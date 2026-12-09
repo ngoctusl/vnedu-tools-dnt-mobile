@@ -136,7 +136,7 @@
         href.includes('app.vnedu.vn') ||
         document.querySelector('#vnedu-v5-root, .x-desktop, #x-desktop, .vnedu-desktop')
       ) {
-        notifyNative('teacher_ready', 'Đã vào khu vực Giáo viên vnEdu');
+        
         return;
       }
 
@@ -153,7 +153,7 @@
           );
           if (!hasLoginOnly) {
             window.__dntTeacherAutoClicked = true;
-            notifyNative('entering_teacher', 'Đang chuyển tới trang Giáo viên...');
+            
             location.href = customTeacherUrl;
             return;
           }
@@ -188,7 +188,7 @@
         if (candidates.length > 0) {
           const target = candidates[0];
           window.__dntTeacherAutoClicked = true;
-          notifyNative('entering_teacher', 'Đang tự động vào mục Giáo viên...');
+          
           setTimeout(() => {
             const targetHref = target.getAttribute('href');
             if (target.tagName === 'A' && targetHref && !targetHref.startsWith('#') && !targetHref.startsWith('javascript')) {

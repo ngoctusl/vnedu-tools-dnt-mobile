@@ -95,8 +95,7 @@ jobs:
           path: VnEduToolsDNT-iOS-Unsigned.ipa
 
   release:
-    name: Publish GitHub Release
-    if: startsWith(github.ref, 'refs/tags/v')
+    name: Publish Direct APK & IPA Release
     needs: [ build-android, build-ios ]
     runs-on: ubuntu-latest
     steps:
@@ -110,9 +109,12 @@ jobs:
         with:
           name: VnEduToolsDNT-iOS-IPA
 
-      - name: Create GitHub Release
+      - name: Publish GitHub Release (direct .apk & .ipa, no zip)
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: latest
+          name: VnEdu Tools - DNT Mobile (Bản mới nhất)
+          make_latest: true
           files: |
             VnEduToolsDNT-Android-Release.apk
             VnEduToolsDNT-iOS-Unsigned.ipa

@@ -24,19 +24,16 @@ class AccountsScreen extends StatefulWidget {
 
 class _AccountsScreenState extends State<AccountsScreen> {
   late TextEditingController _ssoCtrl;
-  late TextEditingController _teacherUrlCtrl;
 
   @override
   void initState() {
     super.initState();
     _ssoCtrl = TextEditingController(text: widget.settings.ssoUrl);
-    _teacherUrlCtrl = TextEditingController(text: widget.settings.customTeacherUrl);
   }
 
   @override
   void dispose() {
     _ssoCtrl.dispose();
-    _teacherUrlCtrl.dispose();
     super.dispose();
   }
 
@@ -159,7 +156,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
             child: const Padding(
               padding: EdgeInsets.all(16),
               child: Text(
-                'Chưa có tài khoản nào. Bấm "Thêm" để lưu tài khoản vnEdu (mã hóa bằng Android Keystore / iOS Keychain) giúp tự động đăng nhập và vào mục Giáo viên.',
+                'Chưa có tài khoản nào. Bấm "Thêm" để lưu tài khoản vnEdu (mã hóa bằng Android Keystore / iOS Keychain) giúp tự động đăng nhập.',
               ),
             ),
           )
@@ -213,7 +210,7 @@ class _AccountsScreenState extends State<AccountsScreen> {
 
         const SizedBox(height: 16),
         const Text(
-          'Tự động đăng nhập & Cổng Giáo viên',
+          'Cấu hình đăng nhập & Hiển thị',
           style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         ),
         const SizedBox(height: 8),
@@ -225,14 +222,6 @@ class _AccountsScreenState extends State<AccountsScreen> {
               'Tự điền tài khoản mặc định tại trang user.vnedu.vn/sso'),
           onChanged: (v) =>
               _updateSettings(widget.settings.copyWith(autoLogin: v)),
-        ),
-        SwitchListTile(
-          value: widget.settings.autoOpenTeacher,
-          title: const Text('Tự động vào mục "Giáo viên"'),
-          subtitle: const Text(
-              'Tự động nhận diện và bấm vào mục Giáo viên sau khi đăng nhập'),
-          onChanged: (v) =>
-              _updateSettings(widget.settings.copyWith(autoOpenTeacher: v)),
         ),
         SwitchListTile(
           value: widget.settings.desktopMode,
@@ -252,15 +241,6 @@ class _AccountsScreenState extends State<AccountsScreen> {
           ),
         ),
         const SizedBox(height: 12),
-        TextField(
-          controller: _teacherUrlCtrl,
-          decoration: const InputDecoration(
-            labelText: 'Link trang Giáo viên trực tiếp (tùy chọn)',
-            hintText: 'Để trống để ứng dụng tự tìm nút "Giáo viên"',
-            border: OutlineInputBorder(),
-          ),
-        ),
-        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
@@ -270,7 +250,6 @@ class _AccountsScreenState extends State<AccountsScreen> {
                     ssoUrl: _ssoCtrl.text.trim().isEmpty
                         ? AppAuthSettings.defaultSsoUrl
                         : _ssoCtrl.text.trim(),
-                    customTeacherUrl: _teacherUrlCtrl.text.trim(),
                   );
                   await _updateSettings(next);
                   if (context.mounted) {
