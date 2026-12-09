@@ -8,7 +8,6 @@ class LookupHubScreen extends StatefulWidget {
   final int initialSubTab; // 0: Học sinh, 1: KHDH/LBG
   final Future<void> Function(String uniqueKey, LocalLbgEdit edit)
       onSaveLocalEdit;
-  final Future<void> Function() onOpenLbgOnWeb;
   final Future<void> Function() onSyncAll;
 
   const LookupHubScreen({
@@ -16,7 +15,6 @@ class LookupHubScreen extends StatefulWidget {
     required this.data,
     this.initialSubTab = 0,
     required this.onSaveLocalEdit,
-    required this.onOpenLbgOnWeb,
     required this.onSyncAll,
   });
 
@@ -80,7 +78,6 @@ class _LookupHubScreenState extends State<LookupHubScreen> {
               : KhdhLbgScreen(
                   data: widget.data,
                   onSaveLocalEdit: widget.onSaveLocalEdit,
-                  onOpenLbgOnWeb: widget.onOpenLbgOnWeb,
                   onSyncLbgFromWeb: widget.onSyncAll,
                 ),
         ),

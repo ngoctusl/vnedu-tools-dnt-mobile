@@ -313,23 +313,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
   }
 
-  Future<void> _openLbgOnWeb() async {
-    final resp = await _bridge.handleRuntimeMessage(
-      source: 'panel',
-      message: {'action': 'MOBILE_GET_URLS', 'payload': {}},
-    );
-    final url = (resp is Map && resp['result'] is Map)
-        ? (resp['result']['lbgUrl'] ?? '').toString()
-        : '';
-    setState(() => _currentTab = 0);
-    if (url.isNotEmpty) {
-      await _bridge.pageController?.loadUrl(
-        urlRequest: URLRequest(url: WebUri(url)),
-      );
-    } else {
-      _showToast('Hãy đăng nhập vnEdu trước để mở Lịch báo giảng.');
-    }
-  }
 
   Future<void> _openSsoLogin({bool clearCookiesFirst = false}) async {
     if (clearCookiesFirst) {
@@ -865,7 +848,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 await _reloadOfflineCache();
                 _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
               },
-              onOpenLbgOnWeb: _openLbgOnWeb,
               onSyncAll: () => _syncAllOfflineData(),
             ),
 

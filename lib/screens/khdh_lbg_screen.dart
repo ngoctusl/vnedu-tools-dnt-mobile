@@ -5,14 +5,12 @@ class KhdhLbgScreen extends StatefulWidget {
   final OfflineDashboardData data;
   final Future<void> Function(String uniqueKey, LocalLbgEdit edit)
       onSaveLocalEdit;
-  final Future<void> Function() onOpenLbgOnWeb;
   final Future<void> Function() onSyncLbgFromWeb;
 
   const KhdhLbgScreen({
     super.key,
     required this.data,
     required this.onSaveLocalEdit,
-    required this.onOpenLbgOnWeb,
     required this.onSyncLbgFromWeb,
   });
 
@@ -21,9 +19,65 @@ class KhdhLbgScreen extends StatefulWidget {
 }
 
 class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
-  String _selectedWeek = 'ALL';
+  String _selectedWeek = '';
   String _selectedClass = 'ALL';
   bool _onlyIssues = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncDefaultWeek();
+  }
+
+  @override
+  void didUpdateWidget(covariant KhdhLbgScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final weeks = _availableWeeks;
+    if (_selectedWeek.isEmpty ||
+        (_selectedWeek != 'ALL' && !weeks.contains(_selectedWeek))) {
+      _syncDefaultWeek();
+    }
+  }
+
+  List<String> get _availableWeeks {
+    final weeks = widget.data.lessons
+        .map((l) => l.weekKey)
+        .where((w) => w.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort((a, b) {
+        final na = int.tryParse(a.replaceAll(RegExp(r'\D'), '')) ?? 0;
+        final nb = int.tryParse(b.replaceAll(RegExp(r'\D'), '')) ?? 0;
+        return na.compareTo(nb);
+      });
+    return weeks;
+  }
+
+  void _syncDefaultWeek() {
+    final weeks = _availableWeeks;
+    if (weeks.isEmpty) {
+      _selectedWeek = 'ALL';
+      return;
+    }
+    final now = DateTime.now();
+    final ddMm =
+        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}';
+    for (final l in widget.data.lessons) {
+      if (l.ngayFull.contains(ddMm) || l.ngay.contains(ddMm)) {
+        _selectedWeek = l.weekKey;
+        return;
+      }
+    }
+    if (widget.data.unsignedAlerts.isNotEmpty) {
+      final w = widget.data.unsignedAlerts.first.tuan.toString();
+      final match = weeks.where((k) => k.replaceAll(RegExp(r'\D'), '') == w);
+      if (match.isNotEmpty) {
+        _selectedWeek = match.first;
+        return;
+      }
+    }
+    _selectedWeek = weeks.last;
+  }
 
   Future<void> _openEditLessonSheet(LessonEntry lesson) async {
     final ppctCtrl = TextEditingController(text: lesson.ppctRaw);
@@ -35,7 +89,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
       isScrollControlled: true,
       useSafeArea: true,
       shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) => Padding(
         padding: EdgeInsets.fromLTRB(
@@ -49,8 +103,19 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade300,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
               Text(
-                'Sửa Lịch báo giảng • ${lesson.mon} (${lesson.lop})',
+                'Chi tiết KHDH • ${lesson.mon} (${lesson.lop})',
                 style: const TextStyle(
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
@@ -80,7 +145,6 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                 controller: ppctCtrl,
                 decoration: const InputDecoration(
                   labelText: 'Tiết PPCT',
-                  border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 10),
@@ -89,7 +153,6 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                 maxLines: 3,
                 decoration: const InputDecoration(
                   labelText: 'Tên bài dạy / Nội dung',
-                  border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 10),
@@ -97,45 +160,30 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                 controller: ghiChuCtrl,
                 decoration: const InputDecoration(
                   labelText: 'Ghi chú',
-                  border: OutlineInputBorder(),
                 ),
               ),
               const SizedBox(height: 14),
-              Row(
-                children: [
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        Navigator.pop(ctx);
-                        await widget.onOpenLbgOnWeb();
-                      },
-                      icon: const Icon(Icons.open_in_browser_rounded),
-                      label: const Text('Sửa trên vnEdu'),
-                    ),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: FilledButton.icon(
-                      onPressed: () async {
-                        final now = DateTime.now();
-                        final stamp =
-                            '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-                        await widget.onSaveLocalEdit(
-                          lesson.uniqueKey,
-                          LocalLbgEdit(
-                            ppctRaw: ppctCtrl.text.trim(),
-                            tenBai: tenBaiCtrl.text.trim(),
-                            ghiChu: ghiChuCtrl.text.trim(),
-                            updatedAt: stamp,
-                          ),
-                        );
-                        if (ctx.mounted) Navigator.pop(ctx);
-                      },
-                      icon: const Icon(Icons.save_rounded),
-                      label: const Text('Lưu ghi chú sửa'),
-                    ),
-                  ),
-                ],
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    final now = DateTime.now();
+                    final stamp =
+                        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+                    await widget.onSaveLocalEdit(
+                      lesson.uniqueKey,
+                      LocalLbgEdit(
+                        ppctRaw: ppctCtrl.text.trim(),
+                        tenBai: tenBaiCtrl.text.trim(),
+                        ghiChu: ghiChuCtrl.text.trim(),
+                        updatedAt: stamp,
+                      ),
+                    );
+                    if (ctx.mounted) Navigator.pop(ctx);
+                  },
+                  icon: const Icon(Icons.save_rounded),
+                  label: const Text('Lưu ghi chú vào máy'),
+                ),
               ),
             ],
           ),
@@ -147,16 +195,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final weeks = widget.data.lessons
-        .map((l) => l.weekKey)
-        .where((w) => w.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort((a, b) {
-        final na = int.tryParse(a.replaceAll(RegExp(r'\D'), '')) ?? 0;
-        final nb = int.tryParse(b.replaceAll(RegExp(r'\D'), '')) ?? 0;
-        return na.compareTo(nb);
-      });
+    final weeks = _availableWeeks;
 
     final classes = widget.data.lessons
         .map((l) => l.lop)
@@ -165,8 +204,15 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
         .toList()
       ..sort();
 
+    final currentWeekValue =
+        (_selectedWeek == 'ALL' || weeks.contains(_selectedWeek))
+            ? _selectedWeek
+            : (weeks.isNotEmpty ? weeks.last : 'ALL');
+
     final filtered = widget.data.lessons.where((l) {
-      if (_selectedWeek != 'ALL' && l.weekKey != _selectedWeek) return false;
+      if (currentWeekValue != 'ALL' && l.weekKey != currentWeekValue) {
+        return false;
+      }
       if (_selectedClass != 'ALL' && l.lop != _selectedClass) return false;
       if (_onlyIssues && !l.hasPpctIssue) return false;
       return true;
@@ -174,43 +220,22 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
 
     return Column(
       children: [
-        // Top action & filter bar
+        // Filter bar
         Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-          color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          color: cs.surface,
           child: Column(
             children: [
               Row(
                 children: [
                   Expanded(
-                    child: FilledButton.icon(
-                      onPressed: widget.onOpenLbgOnWeb,
-                      icon: const Icon(Icons.edit_calendar_rounded, size: 18),
-                      label: const Text('Mở trang sửa LBG trên vnEdu'),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  IconButton.filledTonal(
-                    tooltip: 'Tải lại KHDH từ LBG vnEdu',
-                    onPressed: widget.onSyncLbgFromWeb,
-                    icon: const Icon(Icons.sync_rounded),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
                     child: DropdownButtonFormField<String>(
-                      value: _selectedWeek == 'ALL' || weeks.contains(_selectedWeek)
-                          ? _selectedWeek
-                          : 'ALL',
+                      value: currentWeekValue,
                       isDense: true,
                       decoration: const InputDecoration(
                         labelText: 'Tuần',
-                        border: OutlineInputBorder(),
                         contentPadding:
-                            EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
                       items: [
                         const DropdownMenuItem(
@@ -237,9 +262,8 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                       isDense: true,
                       decoration: const InputDecoration(
                         labelText: 'Lớp',
-                        border: OutlineInputBorder(),
                         contentPadding:
-                            EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                            EdgeInsets.symmetric(horizontal: 12, vertical: 10),
                       ),
                       items: [
                         const DropdownMenuItem(
@@ -252,9 +276,15 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                           setState(() => _selectedClass = v ?? 'ALL'),
                     ),
                   ),
+                  const SizedBox(width: 6),
+                  IconButton.filledTonal(
+                    tooltip: 'Đồng bộ KHDH',
+                    onPressed: widget.onSyncLbgFromWeb,
+                    icon: const Icon(Icons.sync_rounded),
+                  ),
                 ],
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   FilterChip(
@@ -286,7 +316,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                     padding: const EdgeInsets.all(24),
                     child: Text(
                       widget.data.lessons.isEmpty
-                          ? 'Chưa có dữ liệu KHDH / LBG offline.\nHãy bấm nút Đồng bộ hoặc vào tab vnEdu Web.'
+                          ? 'Chưa có dữ liệu KHDH offline.\nHãy đăng nhập vnEdu và bấm nút Đồng bộ ở góc trên.'
                           : 'Không có tiết học nào khớp bộ lọc.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: Colors.grey.shade600),
@@ -301,16 +331,15 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                     final isEdited =
                         widget.data.localEdits.containsKey(l.uniqueKey);
                     return Card(
-                      elevation: 0,
                       margin: const EdgeInsets.only(bottom: 8),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(12),
+                        borderRadius: BorderRadius.circular(16),
                         side: BorderSide(
                           color: l.hasPpctIssue
                               ? Colors.red.shade300
                               : (isEdited
                                   ? Colors.blue.shade300
-                                  : Colors.grey.shade300),
+                                  : const Color(0xFFE2E8F0)),
                         ),
                       ),
                       child: ListTile(
@@ -331,7 +360,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                               decoration: BoxDecoration(
                                 color: l.hasPpctIssue
                                     ? Colors.red.withValues(alpha: 0.1)
-                                    : cs.primaryContainer.withValues(alpha: 0.5),
+                                    : cs.primary.withValues(alpha: 0.1),
                                 borderRadius: BorderRadius.circular(12),
                               ),
                               child: Text(
@@ -360,7 +389,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                               ),
                               if (isEdited)
                                 Text(
-                                  '✏️ Đã sửa nháp trên máy',
+                                  '✏️ Đã lưu ghi chú trên máy',
                                   style: TextStyle(
                                     fontSize: 11,
                                     color: Colors.blue.shade700,

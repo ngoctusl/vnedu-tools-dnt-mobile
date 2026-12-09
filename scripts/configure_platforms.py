@@ -33,6 +33,57 @@ def patch_pub_cache_proguard():
         print("[INFO] No legacy proguard-android.txt found in pub-cache")
 
 
+
+def configure_android_signing():
+    jks = Path("scripts/dnt_upload_key.jks")
+    if not jks.exists():
+        print("[WARN] scripts/dnt_upload_key.jks not found, skipping fixed signing")
+        return
+
+    kts = Path("android/app/build.gradle.kts")
+    if kts.exists():
+        text = kts.read_text(encoding="utf-8")
+        if 'create("release")' not in text:
+            signing_block = """    signingConfigs {
+        create("release") {
+            storeFile = file("../../scripts/dnt_upload_key.jks")
+            storePassword = "dnt_vnedu_2026"
+            keyAlias = "dnt_vnedu_key"
+            keyPassword = "dnt_vnedu_2026"
+        }
+    }
+
+    buildTypes {"""
+            text = text.replace("    buildTypes {", signing_block, 1)
+            text = text.replace(
+                'signingConfig = signingConfigs.getByName("debug")',
+                'signingConfig = signingConfigs.getByName("release")',
+            )
+            kts.write_text(text, encoding="utf-8")
+            print("[OK] Configured fixed release signing in build.gradle.kts")
+
+    groovy = Path("android/app/build.gradle")
+    if groovy.exists():
+        text = groovy.read_text(encoding="utf-8")
+        if "signingConfigs {" not in text:
+            signing_block = """    signingConfigs {
+        release {
+            storeFile file("../../scripts/dnt_upload_key.jks")
+            storePassword "dnt_vnedu_2026"
+            keyAlias "dnt_vnedu_key"
+            keyPassword "dnt_vnedu_2026"
+        }
+    }
+
+    buildTypes {"""
+            text = text.replace("    buildTypes {", signing_block, 1)
+            text = text.replace(
+                "signingConfig signingConfigs.debug",
+                "signingConfig signingConfigs.release",
+            )
+            groovy.write_text(text, encoding="utf-8")
+            print("[OK] Configured fixed release signing in build.gradle")
+
 def configure_android():
     manifest = Path("android/app/src/main/AndroidManifest.xml")
     if manifest.exists():
@@ -125,4 +176,5 @@ if __name__ == "__main__":
     sync_app_version()
     patch_pub_cache_proguard()
     configure_android()
+    configure_android_signing()
     configure_ios()
