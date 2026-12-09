@@ -20,6 +20,7 @@ class BackgroundBridgeService {
   InAppWebViewController? pageController;
   InAppWebViewController? panelController;
 
+  void Function()? onStorageUpdated;
   int _reqCounter = 0;
   final Map<String, Completer<dynamic>> _pendingReplies = {};
 
@@ -59,6 +60,7 @@ class BackgroundBridgeService {
         final changes = await storage.setItems(raw);
         if (changes.isNotEmpty) {
           await _broadcastStorageChanges(changes);
+          onStorageUpdated?.call();
         }
         return true;
       },
@@ -73,6 +75,7 @@ class BackgroundBridgeService {
         final changes = await storage.removeItems(list);
         if (changes.isNotEmpty) {
           await _broadcastStorageChanges(changes);
+          onStorageUpdated?.call();
         }
         return true;
       },
@@ -247,6 +250,8 @@ class BackgroundBridgeService {
         'FIND_SUBSTITUTE_TEACHERS',
         'KET_CHUYEN_LBG',
         'FILL_LBG_NOW',
+        'MOBILE_SIGN_SINGLE_SDB',
+        'MOBILE_GET_URLS',
       };
 
       if (action == 'OPEN_OVERTIME_MODAL') {

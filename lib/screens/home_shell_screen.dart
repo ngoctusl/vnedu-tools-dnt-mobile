@@ -10,8 +10,11 @@ import 'package:share_plus/share_plus.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 import '../services/background_bridge_service.dart';
+import '../services/offline_cache_service.dart';
 import 'accounts_screen.dart';
-import 'quick_actions_view.dart';
+import 'home_dashboard_screen.dart';
+import 'khdh_lbg_screen.dart';
+import 'students_search_screen.dart';
 
 class HomeShellScreen extends StatefulWidget {
   const HomeShellScreen({super.key});
@@ -23,14 +26,20 @@ class HomeShellScreen extends StatefulWidget {
 class _HomeShellScreenState extends State<HomeShellScreen> {
   final AccountVaultService _vault = AccountVaultService();
   final BackgroundBridgeService _bridge = BackgroundBridgeService();
+  late final OfflineCacheService _offlineCache =
+      OfflineCacheService(_bridge.storage);
 
+  // 0: Trang chủ, 1: KHDH/LBG, 2: Học sinh, 3: vnEdu Web, 4: Tài khoản, 5: Bảng Công cụ DNT (overlay tab)
   int _currentTab = 0;
+  int _previousNavTab = 0;
   double _webProgress = 0;
-  String _statusBanner = 'Đang tải trang đăng nhập vnEdu...';
+  String _statusBanner = 'Sẵn sàng';
   bool _initialized = false;
+  bool _isSyncing = false;
 
   List<VnEduAccount> _accounts = [];
   AppAuthSettings _settings = const AppAuthSettings();
+  OfflineDashboardData _dashboardData = const OfflineDashboardData();
 
   String _bridgeJs = '';
   String _autoLoginJs = '';
@@ -43,12 +52,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   @override
   void initState() {
     super.initState();
+    _bridge.onStorageUpdated = _reloadOfflineCache;
     _bootstrap();
   }
 
   Future<void> _bootstrap() async {
     final accounts = await _vault.loadAccounts();
     final settings = await _vault.loadSettings();
+    final offlineData = await _offlineCache.loadDashboardData();
 
     final bridgeJs = await rootBundle
         .loadString('assets/extension/mobile/mobile-chrome-bridge.js');
@@ -59,6 +70,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'assets/extension/scripts/login-info-main.js',
       'assets/extension/libs/excel-reader.js',
       'assets/extension/inject-loader.js',
+      'assets/extension/mobile/mobile-page-bridge.js',
       'assets/extension/scripts/up-giao-an.js',
       'assets/extension/scripts/xuat-lbg.js',
       'assets/extension/scripts/so-ket-watcher.js',
@@ -74,16 +86,26 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     setState(() {
       _accounts = accounts;
       _settings = settings;
+      _dashboardData = offlineData;
       _bridgeJs = bridgeJs;
       _autoLoginJs = autoLoginJs;
       _contentScripts
         ..clear()
         ..addAll(loadedScripts);
       _initialized = true;
-      if (accounts.isEmpty) {
-        _statusBanner = 'Chưa lưu tài khoản — mở tab Tài khoản để lưu đăng nhập tự động';
-      }
+      _statusBanner = offlineData.lastSyncedAt.isNotEmpty
+          ? 'Dữ liệu offline: ${offlineData.lastSyncedAt}'
+          : (accounts.isEmpty
+              ? 'Chưa lưu tài khoản vnEdu'
+              : 'Sẵn sàng đăng nhập vnEdu');
     });
+  }
+
+  Future<void> _reloadOfflineCache() async {
+    final updated = await _offlineCache.loadDashboardData();
+    if (mounted) {
+      setState(() => _dashboardData = updated);
+    }
   }
 
   VnEduAccount? get _activeAccount {
@@ -112,12 +134,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   ) async {
     final lower = url.toLowerCase();
 
-    // Ensure bridge is present
     await controller.evaluateJavascript(
       source: 'window.__dntBridgeRole = "page";\n$_bridgeJs',
     );
 
-    // Inject all VnEdu Tools content scripts on vnedu.vn pages (except pure SSO page)
     if (lower.contains('vnedu.vn') && !lower.contains('user.vnedu.vn')) {
       for (final code in _contentScripts) {
         try {
@@ -128,7 +148,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       }
     }
 
-    // Run SSO Auto-Login & Auto-Navigate to "Giáo viên"
     final acc = _activeAccount;
     final cfg = {
       'username': acc?.username ?? '',
@@ -149,12 +168,140 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
   }
 
+  Future<void> _syncAllOfflineData() async {
+    if (_isSyncing) return;
+    if (_bridge.pageController == null) {
+      _showToast('Chưa mở trang vnEdu Web.');
+      return;
+    }
+
+    final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
+    if (url.contains('user.vnedu.vn') || !url.contains('vnedu.vn')) {
+      _showToast('Hãy đăng nhập vnEdu ở tab "vnEdu Web" trước khi đồng bộ.');
+      setState(() => _currentTab = 3);
+      return;
+    }
+
+    setState(() {
+      _isSyncing = true;
+      _statusBanner = 'Đang đồng bộ TKB, cảnh báo & học sinh về máy...';
+    });
+
+    try {
+      await _bridge.handleRuntimeMessage(
+        source: 'panel',
+        message: {'action': 'REFRESH_LOGIN_INFO'},
+      );
+      await Future.delayed(const Duration(milliseconds: 500));
+
+      await _bridge.handleRuntimeMessage(
+        source: 'panel',
+        message: {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy},
+      );
+      await _bridge.handleRuntimeMessage(
+        source: 'panel',
+        message: {'action': 'REFRESH_UNSIGNED_ALERTS'},
+      );
+      await _bridge.handleRuntimeMessage(
+        source: 'panel',
+        message: {'action': 'REFRESH_STUDENTS'},
+      );
+
+      await _offlineCache.markSyncedNow();
+      await _reloadOfflineCache();
+      _showToast('Đã đồng bộ dữ liệu cá nhân về máy để xem offline!');
+    } catch (e) {
+      _showToast('Lỗi đồng bộ: $e');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSyncing = false;
+          _statusBanner = _dashboardData.lastSyncedAt.isNotEmpty
+              ? 'Đã đồng bộ lúc ${_dashboardData.lastSyncedAt}'
+              : 'Sẵn sàng';
+        });
+      }
+    }
+  }
+
+  Future<Map<String, dynamic>> _signSingleLesson(
+    Map<String, dynamic> payload,
+  ) async {
+    if (_bridge.pageController == null) {
+      return {
+        'ok': false,
+        'error': 'Chưa mở tab vnEdu Web để kết nối phiên đăng nhập.',
+      };
+    }
+    final resp = await _bridge.handleRuntimeMessage(
+      source: 'panel',
+      message: {'action': 'MOBILE_SIGN_SINGLE_SDB', 'payload': payload},
+      onToast: _showToast,
+    );
+    if (resp is Map && resp['result'] is Map) {
+      final result = Map<String, dynamic>.from(resp['result'] as Map);
+      if (result['ok'] == true) {
+        // Refresh unsigned alerts silently after signing
+        _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {'action': 'REFRESH_UNSIGNED_ALERTS'},
+            )
+            .then((_) => _reloadOfflineCache());
+      }
+      return result;
+    }
+    return {
+      'ok': false,
+      'error': 'Không kết nối được phiên vnEdu. Hãy kiểm tra tab vnEdu Web.',
+    };
+  }
+
+  Future<void> _openSdbClassPage(String lop, String tuan) async {
+    final resp = await _bridge.handleRuntimeMessage(
+      source: 'panel',
+      message: {
+        'action': 'MOBILE_GET_URLS',
+        'payload': {'lop': lop, 'tuan': tuan},
+      },
+    );
+    final url = (resp is Map && resp['result'] is Map)
+        ? (resp['result']['sdbUrl'] ?? '').toString()
+        : '';
+    setState(() => _currentTab = 3);
+    if (url.isNotEmpty) {
+      await _bridge.pageController?.loadUrl(
+        urlRequest: URLRequest(url: WebUri(url)),
+      );
+    } else {
+      _showToast('Hãy đăng nhập vnEdu để mở Sổ đầu bài lớp $lop.');
+    }
+  }
+
+  Future<void> _openLbgOnWeb() async {
+    final resp = await _bridge.handleRuntimeMessage(
+      source: 'panel',
+      message: {'action': 'MOBILE_GET_URLS', 'payload': {}},
+    );
+    final url = (resp is Map && resp['result'] is Map)
+        ? (resp['result']['lbgUrl'] ?? '').toString()
+        : '';
+    setState(() => _currentTab = 3);
+    if (url.isNotEmpty) {
+      await _bridge.pageController?.loadUrl(
+        urlRequest: URLRequest(url: WebUri(url)),
+      );
+    } else {
+      _showToast('Hãy đăng nhập vnEdu trước để mở Lịch báo giảng.');
+    }
+  }
+
   Future<void> _openSsoLogin({bool clearCookiesFirst = false}) async {
     if (clearCookiesFirst) {
       await CookieManager.instance().deleteAllCookies();
     }
     setState(() {
-      _currentTab = 0;
+      _currentTab = 3;
       _statusBanner = 'Đang mở trang đăng nhập SSO vnEdu...';
     });
     await _bridge.pageController?.loadUrl(
@@ -163,7 +310,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
   Future<void> _goToTeacherPortal() async {
-    setState(() => _currentTab = 0);
+    setState(() => _currentTab = 3);
     if (_settings.customTeacherUrl.isNotEmpty) {
       await _bridge.pageController?.loadUrl(
         urlRequest: URLRequest(url: WebUri(_settings.customTeacherUrl)),
@@ -195,40 +342,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     );
     await _bridge.pageController?.reload();
     _showToast(next.desktopMode
-        ? 'Đã chuyển sang chế độ Máy tính (khuyên dùng cho vnEdu)'
+        ? 'Đã chuyển sang chế độ Máy tính'
         : 'Đã chuyển sang chế độ Di động');
   }
 
-  Future<void> _openPanelTab(String tabId) async {
-    setState(() => _currentTab = 1);
-    await Future.delayed(const Duration(milliseconds: 120));
-    await _bridge.panelController?.evaluateJavascript(source: '''
-      (function() {
-        var btn = document.querySelector('.tab-btn[data-tab="$tabId"]');
-        if (btn) btn.click();
-      })();
-    ''');
-  }
-
-  Future<void> _runQuickAction(String action, {String? openTabAfter}) async {
-    if (_bridge.pageController == null) {
-      _showToast('Hãy đăng nhập vnEdu ở tab đầu tiên trước.');
-      return;
-    }
-    _showToast('Đang thực hiện...');
-    final res = await _bridge.handleRuntimeMessage(
-      source: 'panel',
-      message: {'action': action},
-      onToast: _showToast,
-    );
-    if (res is Map && res['success'] == false && res['error'] != null) {
-      _showToast(res['error'].toString());
-    } else {
-      _showToast('Đã gửi lệnh thành công!');
-      if (openTabAfter != null) {
-        await _openPanelTab(openTabAfter);
-      }
-    }
+  void _openFullToolsPanel() {
+    setState(() {
+      if (_currentTab != 5) _previousNavTab = _currentTab;
+      _currentTab = 5;
+    });
   }
 
   Future<void> _handleDownloadRequest(DownloadStartRequest req) async {
@@ -286,6 +408,25 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     );
   }
 
+  String get _appBarTitle {
+    switch (_currentTab) {
+      case 0:
+        return 'VnEdu Tools - DNT';
+      case 1:
+        return 'Kế hoạch dạy học & LBG';
+      case 2:
+        return 'Tra cứu Học sinh';
+      case 3:
+        return 'Cổng vnEdu Web';
+      case 4:
+        return 'Tài khoản & Cài đặt';
+      case 5:
+        return 'Bộ Công cụ DNT (8 tab)';
+      default:
+        return 'VnEdu Tools - DNT';
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     if (!_initialized) {
@@ -303,14 +444,22 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       );
     }
 
+    final navIndex = _currentTab == 5 ? _previousNavTab : _currentTab;
+
     return Scaffold(
       appBar: AppBar(
+        leading: _currentTab == 5
+            ? IconButton(
+                icon: const Icon(Icons.arrow_back_rounded),
+                onPressed: () => setState(() => _currentTab = _previousNavTab),
+              )
+            : null,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text(
-              'VnEdu Tools - DNT',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+            Text(
+              _appBarTitle,
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
             ),
             Text(
               _statusBanner,
@@ -320,65 +469,56 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             ),
           ],
         ),
-        actions: _currentTab == 0
-            ? [
-                IconButton(
-                  tooltip: 'Vào mục Giáo viên',
-                  icon: const Icon(Icons.person_pin_rounded),
-                  onPressed: _goToTeacherPortal,
-                ),
-                IconButton(
-                  tooltip: _settings.desktopMode
-                      ? 'Đang ở chế độ Máy tính'
-                      : 'Đang ở chế độ Di động',
-                  icon: Icon(_settings.desktopMode
-                      ? Icons.desktop_windows_rounded
-                      : Icons.phone_android_rounded),
-                  onPressed: _toggleDesktopMode,
-                ),
-                IconButton(
-                  tooltip: 'Tải lại trang',
-                  icon: const Icon(Icons.refresh_rounded),
-                  onPressed: () => _bridge.pageController?.reload(),
-                ),
-                PopupMenuButton<String>(
-                  onSelected: (val) async {
-                    if (val == 'back') {
-                      if (await _bridge.pageController?.canGoBack() ?? false) {
-                        await _bridge.pageController?.goBack();
-                      }
-                    } else if (val == 'forward') {
-                      if (await _bridge.pageController?.canGoForward() ?? false) {
-                        await _bridge.pageController?.goForward();
-                      }
-                    } else if (val == 'sso') {
-                      await _openSsoLogin(clearCookiesFirst: false);
-                    } else if (val == 'relogin') {
-                      await _openSsoLogin(clearCookiesFirst: true);
-                    }
-                  },
-                  itemBuilder: (ctx) => const [
-                    PopupMenuItem(value: 'back', child: Text('⬅️ Quay lại')),
-                    PopupMenuItem(value: 'forward', child: Text('➡️ Tiến tới')),
-                    PopupMenuDivider(),
-                    PopupMenuItem(
-                        value: 'sso', child: Text('🔑 Mở lại trang SSO')),
-                    PopupMenuItem(
-                        value: 'relogin',
-                        child: Text('🔄 Đăng xuất & Đăng nhập lại')),
-                  ],
-                ),
-              ]
-            : _currentTab == 1
-                ? [
-                    IconButton(
-                      tooltip: 'Tải lại bảng công cụ',
-                      icon: const Icon(Icons.refresh_rounded),
-                      onPressed: () => _bridge.panelController?.reload(),
-                    ),
-                  ]
-                : null,
-        bottom: _currentTab == 0 && _webProgress > 0 && _webProgress < 1
+        actions: [
+          if (_currentTab != 5)
+            IconButton(
+              tooltip: 'Mở bộ công cụ DNT (8 tab)',
+              icon: const Icon(Icons.tune_rounded),
+              onPressed: _openFullToolsPanel,
+            ),
+          if (_currentTab == 3) ...[
+            IconButton(
+              tooltip: 'Vào mục Giáo viên',
+              icon: const Icon(Icons.person_pin_rounded),
+              onPressed: _goToTeacherPortal,
+            ),
+            IconButton(
+              tooltip: _settings.desktopMode
+                  ? 'Chế độ Máy tính'
+                  : 'Chế độ Di động',
+              icon: Icon(_settings.desktopMode
+                  ? Icons.desktop_windows_rounded
+                  : Icons.phone_android_rounded),
+              onPressed: _toggleDesktopMode,
+            ),
+            PopupMenuButton<String>(
+              onSelected: (val) async {
+                if (val == 'sync') {
+                  await _syncAllOfflineData();
+                } else if (val == 'reload') {
+                  await _bridge.pageController?.reload();
+                } else if (val == 'back') {
+                  if (await _bridge.pageController?.canGoBack() ?? false) {
+                    await _bridge.pageController?.goBack();
+                  }
+                } else if (val == 'relogin') {
+                  await _openSsoLogin(clearCookiesFirst: true);
+                }
+              },
+              itemBuilder: (ctx) => const [
+                PopupMenuItem(
+                    value: 'sync', child: Text('🔄 Đồng bộ dữ liệu về máy')),
+                PopupMenuItem(value: 'reload', child: Text('↻ Tải lại trang')),
+                PopupMenuItem(value: 'back', child: Text('⬅️ Quay lại')),
+                PopupMenuDivider(),
+                PopupMenuItem(
+                    value: 'relogin',
+                    child: Text('🔑 Đăng xuất & Đăng nhập lại')),
+              ],
+            ),
+          ],
+        ],
+        bottom: _currentTab == 3 && _webProgress > 0 && _webProgress < 1
             ? PreferredSize(
                 preferredSize: const Size.fromHeight(3),
                 child: LinearProgressIndicator(
@@ -394,7 +534,38 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       body: IndexedStack(
         index: _currentTab,
         children: [
-          // TAB 0: vnEdu Portal WebView
+          // 0: Trang chủ (TKB hàng ngày + Cảnh báo + Ký SĐB thủ công)
+          HomeDashboardScreen(
+            data: _dashboardData,
+            activeAccount: _activeAccount,
+            isSyncing: _isSyncing,
+            onSyncOfflineData: _syncAllOfflineData,
+            onSignSingleLesson: _signSingleLesson,
+            onOpenSdbClassPage: _openSdbClassPage,
+            onOpenKhdhIssues: () => setState(() => _currentTab = 1),
+            onOpenAccounts: () => setState(() => _currentTab = 4),
+            onOpenVnEduWeb: () => setState(() => _currentTab = 3),
+          ),
+
+          // 1: KHDH / Sửa Lịch báo giảng
+          KhdhLbgScreen(
+            data: _dashboardData,
+            onSaveLocalEdit: (key, edit) async {
+              await _offlineCache.saveLocalLbgEdit(key, edit);
+              await _reloadOfflineCache();
+              _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
+            },
+            onOpenLbgOnWeb: _openLbgOnWeb,
+            onSyncLbgFromWeb: _syncAllOfflineData,
+          ),
+
+          // 2: Tìm kiếm Học sinh (Offline & Online)
+          StudentsSearchScreen(
+            data: _dashboardData,
+            onSyncStudents: _syncAllOfflineData,
+          ),
+
+          // 3: Trình duyệt vnEdu (Auto-SSO + Auto-Giáo viên)
           InAppWebView(
             initialUrlRequest: URLRequest(url: WebUri(_settings.ssoUrl)),
             initialSettings: _buildVnEduWebViewSettings(_settings.desktopMode),
@@ -440,7 +611,22 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             },
           ),
 
-          // TAB 1: Full 8-tab VnEdu Tools DNT Panel WebView
+          // 4: Tài khoản & Cài đặt
+          AccountsScreen(
+            vault: _vault,
+            accounts: _accounts,
+            settings: _settings,
+            onDataChanged: (accounts, settings) {
+              setState(() {
+                _accounts = accounts;
+                _settings = settings;
+              });
+            },
+            onLoginNow: (clearCookies) =>
+                _openSsoLogin(clearCookiesFirst: clearCookies),
+          ),
+
+          // 5: Bộ Công cụ DNT 8 tab (overlay)
           InAppWebView(
             initialUrlRequest: URLRequest(
               url: WebUri('http://127.0.0.1:8765/panel.html'),
@@ -461,58 +647,57 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               );
             },
           ),
-
-          // TAB 2: Native Quick Actions Dashboard
-          QuickActionsView(
-            activeAccount: _activeAccount,
-            onGoTeacher: _goToTeacherPortal,
-            onOpenToolTab: _openPanelTab,
-            onRunAction: _runQuickAction,
-            onOpenAccounts: () => setState(() => _currentTab = 3),
-          ),
-
-          // TAB 3: Secure Accounts & Auto-Login Settings
-          AccountsScreen(
-            vault: _vault,
-            accounts: _accounts,
-            settings: _settings,
-            onDataChanged: (accounts, settings) {
-              setState(() {
-                _accounts = accounts;
-                _settings = settings;
-              });
-            },
-            onLoginNow: (clearCookies) =>
-                _openSsoLogin(clearCookiesFirst: clearCookies),
-          ),
         ],
       ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentTab,
-        onDestinationSelected: (idx) => setState(() => _currentTab = idx),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.school_outlined),
-            selectedIcon: Icon(Icons.school),
-            label: 'vnEdu',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.build_circle_outlined),
-            selectedIcon: Icon(Icons.build_circle),
-            label: 'Công cụ DNT',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.bolt_outlined),
-            selectedIcon: Icon(Icons.bolt),
-            label: 'Tác vụ nhanh',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.manage_accounts_outlined),
-            selectedIcon: Icon(Icons.manage_accounts),
-            label: 'Tài khoản',
-          ),
-        ],
-      ),
+      bottomNavigationBar: _currentTab == 5
+          ? null
+          : NavigationBar(
+              selectedIndex: navIndex,
+              onDestinationSelected: (idx) => setState(() => _currentTab = idx),
+              destinations: [
+                NavigationDestination(
+                  icon: Badge(
+                    isLabelVisible: _dashboardData.unsignedAlerts.isNotEmpty,
+                    label: Text('${_dashboardData.unsignedAlerts.length}'),
+                    child: const Icon(Icons.calendar_today_outlined),
+                  ),
+                  selectedIcon: Badge(
+                    isLabelVisible: _dashboardData.unsignedAlerts.isNotEmpty,
+                    label: Text('${_dashboardData.unsignedAlerts.length}'),
+                    child: const Icon(Icons.calendar_today_rounded),
+                  ),
+                  label: 'Trang chủ',
+                ),
+                NavigationDestination(
+                  icon: Badge(
+                    isLabelVisible: _dashboardData.ppctIssueCount > 0,
+                    label: Text('${_dashboardData.ppctIssueCount}'),
+                    child: const Icon(Icons.edit_note_outlined),
+                  ),
+                  selectedIcon: Badge(
+                    isLabelVisible: _dashboardData.ppctIssueCount > 0,
+                    label: Text('${_dashboardData.ppctIssueCount}'),
+                    child: const Icon(Icons.edit_note_rounded),
+                  ),
+                  label: 'KHDH',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.person_search_outlined),
+                  selectedIcon: Icon(Icons.person_search_rounded),
+                  label: 'Học sinh',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.language_outlined),
+                  selectedIcon: Icon(Icons.language_rounded),
+                  label: 'vnEdu Web',
+                ),
+                const NavigationDestination(
+                  icon: Icon(Icons.manage_accounts_outlined),
+                  selectedIcon: Icon(Icons.manage_accounts_rounded),
+                  label: 'Tài khoản',
+                ),
+              ],
+            ),
     );
   }
 }

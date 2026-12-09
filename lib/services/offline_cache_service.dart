@@ -1,0 +1,431 @@
+import 'dart:convert';
+import '../services/extension_storage_service.dart';
+
+class LessonEntry {
+  final String weekKey;
+  final String weekLabel;
+  final String thu;
+  final int thuNum;
+  final String ngay;
+  final String ngayFull;
+  final String buoi; // '1' = Sang, '2' = Chieu
+  final String tietTkb;
+  final String lop;
+  final String mon;
+  final String phanMon;
+  final String khoi;
+  final String ppctRaw;
+  final String tenBai;
+  final String ghiChu;
+  final bool hasPpctIssue;
+  final String? ppctIssueMessage;
+
+  const LessonEntry({
+    required this.weekKey,
+    required this.weekLabel,
+    required this.thu,
+    required this.thuNum,
+    required this.ngay,
+    required this.ngayFull,
+    required this.buoi,
+    required this.tietTkb,
+    required this.lop,
+    required this.mon,
+    required this.phanMon,
+    required this.khoi,
+    required this.ppctRaw,
+    required this.tenBai,
+    required this.ghiChu,
+    this.hasPpctIssue = false,
+    this.ppctIssueMessage,
+  });
+
+  String get uniqueKey =>
+      '${weekKey}_${thuNum}_${buoi}_${tietTkb}_${lop}_$mon'.replaceAll(' ', '');
+
+  String get buoiLabel => buoi == '2' ? 'Chiều' : 'Sáng';
+
+  LessonEntry copyWith({
+    String? ppctRaw,
+    String? tenBai,
+    String? ghiChu,
+  }) {
+    return LessonEntry(
+      weekKey: weekKey,
+      weekLabel: weekLabel,
+      thu: thu,
+      thuNum: thuNum,
+      ngay: ngay,
+      ngayFull: ngayFull,
+      buoi: buoi,
+      tietTkb: tietTkb,
+      lop: lop,
+      mon: mon,
+      phanMon: phanMon,
+      khoi: khoi,
+      ppctRaw: ppctRaw ?? this.ppctRaw,
+      tenBai: tenBai ?? this.tenBai,
+      ghiChu: ghiChu ?? this.ghiChu,
+      hasPpctIssue: hasPpctIssue,
+      ppctIssueMessage: ppctIssueMessage,
+    );
+  }
+}
+
+class UnsignedAlertEntry {
+  final int tuan;
+  final String ngay;
+  final int thuNum;
+  final String thuBuoi;
+  final String buoi;
+  final String tiet;
+  final String lop;
+  final String mon;
+  final int soTiet;
+
+  const UnsignedAlertEntry({
+    required this.tuan,
+    required this.ngay,
+    required this.thuNum,
+    required this.thuBuoi,
+    required this.buoi,
+    required this.tiet,
+    required this.lop,
+    required this.mon,
+    required this.soTiet,
+  });
+
+  factory UnsignedAlertEntry.fromMap(Map<String, dynamic> m) {
+    return UnsignedAlertEntry(
+      tuan: (m['tuan'] as num?)?.toInt() ?? 0,
+      ngay: (m['ngay'] ?? '').toString(),
+      thuNum: (m['thuNum'] as num?)?.toInt() ?? 0,
+      thuBuoi: (m['thuBuoi'] ?? '').toString(),
+      buoi: (m['buoi'] ?? '').toString(),
+      tiet: (m['tiet'] ?? '').toString(),
+      lop: (m['lop'] ?? '').toString(),
+      mon: (m['mon'] ?? '').toString(),
+      soTiet: (m['soTiet'] as num?)?.toInt() ?? 1,
+    );
+  }
+}
+
+class StudentEntry {
+  final String hoTen;
+  final String lop;
+  final int classTotal;
+  final int classFemale;
+  final int classBoarding;
+
+  const StudentEntry({
+    required this.hoTen,
+    required this.lop,
+    this.classTotal = 0,
+    this.classFemale = 0,
+    this.classBoarding = 0,
+  });
+}
+
+class LocalLbgEdit {
+  final String ppctRaw;
+  final String tenBai;
+  final String ghiChu;
+  final String updatedAt;
+
+  const LocalLbgEdit({
+    required this.ppctRaw,
+    required this.tenBai,
+    required this.ghiChu,
+    required this.updatedAt,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'ppctRaw': ppctRaw,
+        'tenBai': tenBai,
+        'ghiChu': ghiChu,
+        'updatedAt': updatedAt,
+      };
+
+  factory LocalLbgEdit.fromJson(Map<String, dynamic> json) => LocalLbgEdit(
+        ppctRaw: (json['ppctRaw'] ?? '').toString(),
+        tenBai: (json['tenBai'] ?? '').toString(),
+        ghiChu: (json['ghiChu'] ?? '').toString(),
+        updatedAt: (json['updatedAt'] ?? '').toString(),
+      );
+}
+
+class OfflineDashboardData {
+  final String teacherName;
+  final String schoolYear;
+  final String hocKy;
+  final String lbgUpdatedAt;
+  final String alertsUpdatedAt;
+  final String studentsUpdatedAt;
+  final String lastSyncedAt;
+  final List<LessonEntry> lessons;
+  final List<UnsignedAlertEntry> unsignedAlerts;
+  final List<StudentEntry> students;
+  final Map<String, Map<String, dynamic>> classStats;
+  final int ppctIssueCount;
+  final Map<String, LocalLbgEdit> localEdits;
+  final List<String> reviewPresets;
+
+  const OfflineDashboardData({
+    this.teacherName = '',
+    this.schoolYear = '',
+    this.hocKy = '1',
+    this.lbgUpdatedAt = '',
+    this.alertsUpdatedAt = '',
+    this.studentsUpdatedAt = '',
+    this.lastSyncedAt = '',
+    this.lessons = const [],
+    this.unsignedAlerts = const [],
+    this.students = const [],
+    this.classStats = const {},
+    this.ppctIssueCount = 0,
+    this.localEdits = const {},
+    this.reviewPresets = const [
+      'Học sinh tích cực, hiểu bài.',
+      'Lớp ngoan, chuẩn bị bài tốt.',
+      'Hoàn thành nội dung bài học.',
+      'Học sinh chú ý nghe giảng, thực hành tốt.',
+    ],
+  });
+}
+
+class OfflineCacheService {
+  static const String _localEditsKey = 'mobileLbgLocalEdits';
+  static const String _lastSyncedKey = 'mobileLastSyncedAt';
+
+  final ExtensionStorageService _storage;
+
+  OfflineCacheService(this._storage);
+
+  Future<OfflineDashboardData> loadDashboardData() async {
+    final data = await _storage.getItems([
+      'loginInfo',
+      'lbgKhdhData',
+      'unsignedAlertsData',
+      'savedStudentsByClass',
+      'studentClassStats',
+      'studentsMeta',
+      'savedConfig',
+      _localEditsKey,
+      _lastSyncedKey,
+    ]);
+
+    final loginInfo = data['loginInfo'] is Map
+        ? Map<String, dynamic>.from(data['loginInfo'] as Map)
+        : <String, dynamic>{};
+
+    final teacherName = (loginInfo['hoTen'] ?? '').toString().trim();
+    final schoolYear = (loginInfo['namHoc'] ?? '').toString().trim();
+
+    // Local edits map
+    final rawEdits = data[_localEditsKey];
+    final localEdits = <String, LocalLbgEdit>{};
+    if (rawEdits is Map) {
+      for (final entry in rawEdits.entries) {
+        if (entry.value is Map) {
+          localEdits[entry.key.toString()] = LocalLbgEdit.fromJson(
+            Map<String, dynamic>.from(entry.value as Map),
+          );
+        }
+      }
+    }
+
+    // Lessons from lbgKhdhData
+    final lbg = data['lbgKhdhData'] is Map
+        ? Map<String, dynamic>.from(data['lbgKhdhData'] as Map)
+        : <String, dynamic>{};
+    final hocKy = (lbg['hocKy'] ?? '1').toString();
+    final lbgUpdatedAt = (lbg['updatedAt'] ?? '').toString();
+    final analysis = lbg['analysis'] is Map
+        ? Map<String, dynamic>.from(lbg['analysis'] as Map)
+        : <String, dynamic>{};
+    final ppctIssueCount = (analysis['totalIssues'] as num?)?.toInt() ?? 0;
+    final issueMap = analysis['lessonIssuesMap'] is Map
+        ? Map<String, dynamic>.from(analysis['lessonIssuesMap'] as Map)
+        : <String, dynamic>{};
+
+    final lessons = <LessonEntry>[];
+    final rawLessons = lbg['lessons'];
+    if (rawLessons is List) {
+      for (int i = 0; i < rawLessons.length; i++) {
+        final item = rawLessons[i];
+        if (item is! Map) continue;
+        final m = Map<String, dynamic>.from(item);
+        final weekKey = (m['weekKey'] ?? '').toString();
+        final thuStr = (m['thu'] ?? '').toString();
+        final thuNum = (m['thuNum'] as num?)?.toInt() ??
+            int.tryParse(RegExp(r'\d').firstMatch(thuStr)?.group(0) ?? '0') ??
+            0;
+
+        final issueRaw = issueMap['$i'] ?? issueMap[i.toString()];
+        final hasIssue = issueRaw != null;
+        final issueMsg = issueRaw is Map
+            ? (issueRaw['message'] ?? issueRaw['reason'] ?? 'Nghi ngờ nhảy tiết PPCT')
+                .toString()
+            : (issueRaw is String ? issueRaw : null);
+
+        var entry = LessonEntry(
+          weekKey: weekKey,
+          weekLabel: (m['weekLabel'] ?? 'Tuần $weekKey').toString(),
+          thu: thuStr,
+          thuNum: thuNum,
+          ngay: (m['ngay'] ?? '').toString(),
+          ngayFull: (m['ngayFull'] ?? m['ngay'] ?? '').toString(),
+          buoi: (m['buoi'] ?? '1').toString(),
+          tietTkb: (m['tietTkb'] ?? '').toString(),
+          lop: (m['lop'] ?? '').toString(),
+          mon: (m['mon'] ?? '').toString(),
+          phanMon: (m['phanMon'] ?? '').toString(),
+          khoi: (m['khoi'] ?? '').toString(),
+          ppctRaw: (m['ppctRaw'] ?? '').toString(),
+          tenBai: (m['tenBai'] ?? '').toString(),
+          ghiChu: (m['ghiChu'] ?? '').toString(),
+          hasPpctIssue: hasIssue,
+          ppctIssueMessage: issueMsg,
+        );
+
+        final edit = localEdits[entry.uniqueKey];
+        if (edit != null) {
+          entry = entry.copyWith(
+            ppctRaw: edit.ppctRaw,
+            tenBai: edit.tenBai,
+            ghiChu: edit.ghiChu,
+          );
+        }
+        lessons.add(entry);
+      }
+    }
+
+    // Unsigned alerts
+    final rawAlerts = data['unsignedAlertsData'] is Map
+        ? Map<String, dynamic>.from(data['unsignedAlertsData'] as Map)
+        : <String, dynamic>{};
+    final alertsUpdatedAt = (rawAlerts['updatedAt'] ?? '').toString();
+    final alerts = <UnsignedAlertEntry>[];
+    if (rawAlerts['items'] is List) {
+      for (final a in (rawAlerts['items'] as List)) {
+        if (a is Map) {
+          alerts.add(UnsignedAlertEntry.fromMap(Map<String, dynamic>.from(a)));
+        }
+      }
+    }
+
+    // Students
+    final rawStudents = data['savedStudentsByClass'];
+    final rawStats = data['studentClassStats'];
+    final studentsMeta = data['studentsMeta'] is Map
+        ? Map<String, dynamic>.from(data['studentsMeta'] as Map)
+        : <String, dynamic>{};
+    final studentsUpdatedAt = (studentsMeta['updatedAt'] ?? '').toString();
+
+    final classStats = <String, Map<String, dynamic>>{};
+    if (rawStats is Map) {
+      for (final e in rawStats.entries) {
+        if (e.value is Map) {
+          classStats[e.key.toString()] =
+              Map<String, dynamic>.from(e.value as Map);
+        }
+      }
+    }
+
+    final students = <StudentEntry>[];
+    if (rawStudents is Map) {
+      for (final e in rawStudents.entries) {
+        final lop = e.key.toString();
+        final st = classStats[lop] ?? const {};
+        final list = e.value is List ? (e.value as List) : const [];
+        for (final name in list) {
+          students.add(
+            StudentEntry(
+              hoTen: name.toString(),
+              lop: lop,
+              classTotal: (st['total'] as num?)?.toInt() ?? list.length,
+              classFemale: (st['female'] as num?)?.toInt() ?? 0,
+              classBoarding: (st['boarding'] as num?)?.toInt() ?? 0,
+            ),
+          );
+        }
+      }
+    }
+
+    // Review presets from savedConfig
+    final savedCfg = data['savedConfig'] is Map
+        ? Map<String, dynamic>.from(data['savedConfig'] as Map)
+        : <String, dynamic>{};
+    final rawNx = (savedCfg['nhanXet'] ?? '').toString().trim();
+    final presets = rawNx.isNotEmpty
+        ? rawNx
+            .split(';')
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
+        : const [
+            'Học sinh tích cực, hiểu bài.',
+            'Lớp ngoan, chuẩn bị bài tốt.',
+            'Hoàn thành nội dung bài học.',
+            'Học sinh chú ý nghe giảng, thực hành tốt.',
+          ];
+
+    return OfflineDashboardData(
+      teacherName: teacherName,
+      schoolYear: schoolYear,
+      hocKy: hocKy,
+      lbgUpdatedAt: lbgUpdatedAt,
+      alertsUpdatedAt: alertsUpdatedAt,
+      studentsUpdatedAt: studentsUpdatedAt,
+      lastSyncedAt: (data[_lastSyncedKey] ?? '').toString(),
+      lessons: lessons,
+      unsignedAlerts: alerts,
+      students: students,
+      classStats: classStats,
+      ppctIssueCount: ppctIssueCount,
+      localEdits: localEdits,
+      reviewPresets: presets,
+    );
+  }
+
+  Future<void> saveLocalLbgEdit(String uniqueKey, LocalLbgEdit edit) async {
+    final res = await _storage.getItems([_localEditsKey]);
+    final map = res[_localEditsKey] is Map
+        ? Map<String, dynamic>.from(res[_localEditsKey] as Map)
+        : <String, dynamic>{};
+    map[uniqueKey] = edit.toJson();
+    await _storage.setItems({_localEditsKey: map});
+  }
+
+  Future<void> markSyncedNow() async {
+    final now = DateTime.now();
+    final stamp =
+        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')} '
+        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}';
+    await _storage.setItems({_lastSyncedKey: stamp});
+  }
+
+  static String normalizeVn(String input) {
+    const withDia =
+        'àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ'
+        'ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴĐ';
+    const noDia =
+        'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd'
+        'AAAAAAAAAAAAAAAAAEEEEEEEEEEEIIIIIOOOOOOOOOOOOOOOOOUUUUUUUUUUUYYYYYD';
+    final buf = StringBuffer();
+    for (int i = 0; i < input.length; i++) {
+      final ch = input[i];
+      final idx = withDia.indexOf(ch);
+      buf.write(idx >= 0 ? noDia[idx] : ch);
+    }
+    return buf.toString().toLowerCase().trim();
+  }
+
+  static String encodeExportJson(OfflineDashboardData d) => jsonEncode({
+        'teacherName': d.teacherName,
+        'schoolYear': d.schoolYear,
+        'lessonsCount': d.lessons.length,
+        'studentsCount': d.students.length,
+        'lastSyncedAt': d.lastSyncedAt,
+      });
+}
