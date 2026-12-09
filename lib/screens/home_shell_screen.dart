@@ -13,9 +13,9 @@ import '../services/account_vault_service.dart';
 import '../services/background_bridge_service.dart';
 import '../services/offline_cache_service.dart';
 import 'accounts_screen.dart';
-import 'home_dashboard_screen.dart';
-import 'khdh_lbg_screen.dart';
-import 'students_search_screen.dart';
+import 'lookup_hub_screen.dart';
+import 'notifications_screen.dart';
+import 'timetable_screen.dart';
 
 class HomeShellScreen extends StatefulWidget {
   const HomeShellScreen({super.key});
@@ -30,14 +30,19 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   late final OfflineCacheService _offlineCache =
       OfflineCacheService(_bridge.storage);
 
-  // 0: Trang chủ, 1: KHDH/LBG, 2: Học sinh, 3: vnEdu Web, 4: Tài khoản, 5: Công cụ DNT (overlay)
+  // 0: vnEdu (Trang chủ), 1: TKB, 2: Thông báo, 3: Tra cứu, 4: Tài khoản, 5: Chức năng nghiệp vụ (overlay)
   int _currentTab = 0;
   int _previousNavTab = 0;
-  String _activePluginTab = 'autosign';
+  int _lookupSubTab = 0;
+  int? _jumpWeekNum;
+  int? _jumpThuNum;
+  String _activeFeatureTitle = 'Chức năng';
+
   double _webProgress = 0;
-  String _statusBanner = 'Sẵn sàng';
+  String _statusBanner = 'Đang kết nối vnEdu...';
   bool _initialized = false;
   bool _isSyncing = false;
+  bool _hasAutoSyncedThisSession = false;
 
   List<VnEduAccount> _accounts = [];
   AppAuthSettings _settings = const AppAuthSettings();
@@ -51,15 +56,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
-  static const List<Map<String, String>> _pluginButtons = [
-    {'id': 'autosign', 'label': '✍️ Ký SĐB'},
-    {'id': 'lbg', 'label': '📅 Xuất LBG'},
-    {'id': 'soket', 'label': '📊 GVCN'},
-    {'id': 'upga', 'label': '📚 Giáo Án'},
-    {'id': 'khdh', 'label': '📋 KHDH'},
-    {'id': 'sdb', 'label': '📖 SĐB'},
-    {'id': 'daythay', 'label': '🔄 Dạy thay'},
-    {'id': 'info', 'label': 'ℹ️ Info'},
+  static const List<Map<String, String>> _appFeatures = [
+    {'id': 'autosign', 'emoji': '✍️', 'title': 'Ký Sổ đầu bài', 'sub': 'Tự động & ký nhanh'},
+    {'id': 'lbg', 'emoji': '📅', 'title': 'Xuất Lịch báo giảng', 'sub': 'Ký số & duyệt LBG'},
+    {'id': 'soket', 'emoji': '📊', 'title': 'Sơ kết GVCN', 'sub': 'Điền sơ kết tuần'},
+    {'id': 'upga', 'emoji': '📚', 'title': 'Quản lý Giáo án', 'sub': 'Phân công & tải lên'},
+    {'id': 'khdh', 'emoji': '📋', 'title': 'Phân tích KHDH', 'sub': 'Soi nhảy tiết PPCT'},
+    {'id': 'sdb', 'emoji': '📖', 'title': 'Thống kê SĐB', 'sub': 'Tiết đã ký & thừa giờ'},
+    {'id': 'daythay', 'emoji': '🔄', 'title': 'Tìm GV dạy thay', 'sub': 'Tra cứu tiết trống'},
+    {'id': 'info', 'emoji': 'ℹ️', 'title': 'Thông tin hệ thống', 'sub': 'Phiên & danh sách lớp'},
   ];
 
   @override
@@ -107,10 +112,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         ..addAll(loadedScripts);
       _initialized = true;
       _statusBanner = offlineData.lastSyncedAt.isNotEmpty
-          ? 'Dữ liệu offline: ${offlineData.lastSyncedAt}'
-          : (accounts.isEmpty
-              ? 'Chưa lưu tài khoản vnEdu'
-              : 'Sẵn sàng đăng nhập vnEdu');
+          ? 'Đã đồng bộ ${offlineData.lastSyncedAt}'
+          : (accounts.isEmpty ? 'Chưa lưu tài khoản' : 'Sẵn sàng');
     });
   }
 
@@ -136,6 +139,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       SnackBar(
         content: Text(msg),
         behavior: SnackBarBehavior.floating,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         duration: const Duration(seconds: 3),
       ),
     );
@@ -151,7 +155,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       source: 'window.__dntBridgeRole = "page";\n$_bridgeJs',
     );
 
-    if (lower.contains('vnedu.vn') && !lower.contains('user.vnedu.vn')) {
+    final isWorkspacePage =
+        lower.contains('vnedu.vn') && !lower.contains('user.vnedu.vn');
+
+    if (isWorkspacePage) {
       for (final code in _contentScripts) {
         try {
           await controller.evaluateJavascript(source: code);
@@ -179,25 +186,39 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     } catch (e) {
       debugPrint('Auto-login inject warning: $e');
     }
+
+    // Auto-sync once when teacher enters vnEdu workspace (e.g. /v5/ or /giao-vien)
+    if (isWorkspacePage &&
+        !_hasAutoSyncedThisSession &&
+        (lower.contains('/v5') || lower.contains('giao-vien') || lower.contains('app.'))) {
+      _hasAutoSyncedThisSession = true;
+      Future.delayed(const Duration(seconds: 3), () {
+        if (mounted && !_isSyncing) {
+          _syncAllOfflineData(silent: true);
+        }
+      });
+    }
   }
 
-  Future<void> _syncAllOfflineData() async {
+  Future<void> _syncAllOfflineData({bool silent = false}) async {
     if (_isSyncing) return;
     if (_bridge.pageController == null) {
-      _showToast('Chưa mở trang vnEdu Web.');
+      if (!silent) _showToast('Trang vnEdu chưa sẵn sàng.');
       return;
     }
 
     final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
     if (url.contains('user.vnedu.vn') || !url.contains('vnedu.vn')) {
-      _showToast('Hãy đăng nhập vnEdu ở tab "vnEdu Web" trước khi đồng bộ.');
-      setState(() => _currentTab = 3);
+      if (!silent) {
+        _showToast('Hãy đăng nhập vnEdu ở tab "vnEdu" trước khi đồng bộ.');
+        setState(() => _currentTab = 0);
+      }
       return;
     }
 
     setState(() {
       _isSyncing = true;
-      _statusBanner = 'Đang đồng bộ TKB, cảnh báo & học sinh về máy...';
+      _statusBanner = 'Đang đồng bộ dữ liệu...';
     });
 
     try {
@@ -222,15 +243,17 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
       await _offlineCache.markSyncedNow();
       await _reloadOfflineCache();
-      _showToast('Đã đồng bộ dữ liệu cá nhân về máy để xem offline!');
+      if (!silent) {
+        _showToast('Đã đồng bộ dữ liệu cá nhân về máy!');
+      }
     } catch (e) {
-      _showToast('Lỗi đồng bộ: $e');
+      if (!silent) _showToast('Lỗi đồng bộ: $e');
     } finally {
       if (mounted) {
         setState(() {
           _isSyncing = false;
           _statusBanner = _dashboardData.lastSyncedAt.isNotEmpty
-              ? 'Đã đồng bộ lúc ${_dashboardData.lastSyncedAt}'
+              ? 'Đã đồng bộ ${_dashboardData.lastSyncedAt}'
               : 'Sẵn sàng';
         });
       }
@@ -243,7 +266,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     if (_bridge.pageController == null) {
       return {
         'ok': false,
-        'error': 'Chưa mở tab vnEdu Web để kết nối phiên đăng nhập.',
+        'error': 'Chưa kết nối phiên đăng nhập vnEdu.',
       };
     }
     final resp = await _bridge.handleRuntimeMessage(
@@ -265,7 +288,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     return {
       'ok': false,
-      'error': 'Không kết nối được phiên vnEdu. Hãy kiểm tra tab vnEdu Web.',
+      'error': 'Không kết nối được phiên vnEdu. Hãy kiểm tra tab vnEdu.',
     };
   }
 
@@ -280,7 +303,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     final url = (resp is Map && resp['result'] is Map)
         ? (resp['result']['sdbUrl'] ?? '').toString()
         : '';
-    setState(() => _currentTab = 3);
+    setState(() => _currentTab = 0);
     if (url.isNotEmpty) {
       await _bridge.pageController?.loadUrl(
         urlRequest: URLRequest(url: WebUri(url)),
@@ -298,7 +321,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     final url = (resp is Map && resp['result'] is Map)
         ? (resp['result']['lbgUrl'] ?? '').toString()
         : '';
-    setState(() => _currentTab = 3);
+    setState(() => _currentTab = 0);
     if (url.isNotEmpty) {
       await _bridge.pageController?.loadUrl(
         urlRequest: URLRequest(url: WebUri(url)),
@@ -310,10 +333,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
   Future<void> _openSsoLogin({bool clearCookiesFirst = false}) async {
     if (clearCookiesFirst) {
+      _hasAutoSyncedThisSession = false;
       await CookieManager.instance().deleteAllCookies();
     }
     setState(() {
-      _currentTab = 3;
+      _currentTab = 0;
       _statusBanner = 'Đang mở trang đăng nhập SSO vnEdu...';
     });
     await _bridge.pageController?.loadUrl(
@@ -334,10 +358,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         : 'Đã chuyển sang chế độ Di động');
   }
 
-  Future<void> _openPluginFeature(String tabId) async {
+  Future<void> _openAppFeature(String tabId, String title) async {
     setState(() {
       if (_currentTab != 5) _previousNavTab = _currentTab;
-      _activePluginTab = tabId;
+      _activeFeatureTitle = title;
       _currentTab = 5;
     });
     await Future.delayed(const Duration(milliseconds: 80));
@@ -349,32 +373,139 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     ''');
   }
 
+  Future<void> _showFeaturesSheet() async {
+    await showModalBottomSheet(
+      context: context,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            const Text(
+              'Chức năng nghiệp vụ',
+              style: TextStyle(
+                fontSize: 17,
+                fontWeight: FontWeight.w800,
+                color: Color(0xFF0F172A),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(
+              'Chọn nhanh công cụ tự động hóa trên vnEdu',
+              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+            ),
+            const SizedBox(height: 14),
+            GridView.count(
+              crossAxisCount: 2,
+              shrinkWrap: true,
+              physics: const NeverScrollableScrollPhysics(),
+              mainAxisSpacing: 10,
+              crossAxisSpacing: 10,
+              childAspectRatio: 2.5,
+              children: _appFeatures.map((f) {
+                return Material(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(16),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(16),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openAppFeature(f['id']!, f['title']!);
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 12),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(16),
+                        border: Border.all(color: const Color(0xFFE2E8F0)),
+                      ),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 36,
+                            height: 36,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFEFF6FF),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Text(f['emoji']!,
+                                style: const TextStyle(fontSize: 18)),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  f['title']!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                Text(
+                                  f['sub']!,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<bool> _handleBackGesture() async {
-    // 1. If viewing plugin panel overlay -> return to previous tab
     if (_currentTab == 5) {
       setState(() => _currentTab = _previousNavTab);
       return false;
     }
 
-    // 2. If on vnEdu Web tab and WebView can go back -> go back in WebView
-    if (_currentTab == 3) {
+    if (_currentTab == 0) {
       final canBack = await _bridge.pageController?.canGoBack() ?? false;
       if (canBack) {
         await _bridge.pageController?.goBack();
         return false;
       }
-      setState(() => _currentTab = 0);
-      return false;
+      return true;
     }
 
-    // 3. If on any other tab (KHDH, Học sinh, Tài khoản) -> return to Trang chủ
-    if (_currentTab != 0) {
-      setState(() => _currentTab = 0);
-      return false;
-    }
-
-    // Already on Trang chủ -> allow system back / exit
-    return true;
+    setState(() => _currentTab = 0);
+    return false;
   }
 
   Future<void> _handleDownloadRequest(DownloadStartRequest req) async {
@@ -437,80 +568,18 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       case 0:
         return 'VnEdu Tools - DNT';
       case 1:
-        return 'Kế hoạch dạy học & LBG';
+        return 'Thời khóa biểu';
       case 2:
-        return 'Tra cứu Học sinh';
+        return 'Thông báo';
       case 3:
-        return 'Cổng vnEdu Web';
+        return 'Tra cứu & KHDH';
       case 4:
-        return 'Tài khoản & Cài đặt';
+        return 'Tài khoản';
       case 5:
-        return 'Công cụ DNT';
+        return _activeFeatureTitle;
       default:
         return 'VnEdu Tools - DNT';
     }
-  }
-
-  Widget _buildBottomPluginDock() {
-    final cs = Theme.of(context).colorScheme;
-    return Container(
-      height: 56,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 8,
-            offset: const Offset(0, -2),
-          ),
-        ],
-        border: Border(
-          top: BorderSide(color: Colors.grey.shade200, width: 1),
-        ),
-      ),
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-        itemCount: _pluginButtons.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 8),
-        itemBuilder: (ctx, i) {
-          final btn = _pluginButtons[i];
-          final id = btn['id']!;
-          final isSelected = _currentTab == 5 && _activePluginTab == id;
-          return Material(
-            color: isSelected
-                ? cs.primary
-                : const Color(0xFFEFF4FF),
-            borderRadius: BorderRadius.circular(22),
-            child: InkWell(
-              borderRadius: BorderRadius.circular(22),
-              onTap: () => _openPluginFeature(id),
-              child: AnimatedContainer(
-                duration: const Duration(milliseconds: 180),
-                padding: const EdgeInsets.symmetric(horizontal: 14),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(22),
-                  border: Border.all(
-                    color: isSelected
-                        ? cs.primary
-                        : cs.primary.withValues(alpha: 0.18),
-                  ),
-                ),
-                child: Text(
-                  btn['label']!,
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                    color: isSelected ? Colors.white : const Color(0xFF1E3A8A),
-                  ),
-                ),
-              ),
-            ),
-          );
-        },
-      ),
-    );
   }
 
   @override
@@ -531,6 +600,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
 
     final navIndex = _currentTab == 5 ? _previousNavTab : _currentTab;
+    final totalAlerts =
+        _dashboardData.unsignedAlerts.length + _dashboardData.ppctIssueCount;
 
     return PopScope(
       canPop: false,
@@ -546,68 +617,115 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           leading: _currentTab == 5
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
-                  onPressed: () => setState(() => _currentTab = _previousNavTab),
+                  onPressed: () =>
+                      setState(() => _currentTab = _previousNavTab),
                 )
               : null,
-          title: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          title: Row(
             children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Flexible(
-                    child: Text(
-                      _appBarTitle,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            _appBarTitle,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFEFF6FF),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Text(
+                            'v$kAppVersion',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF2563EB),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    Text(
+                      _statusBanner,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: Color(0xFF64748B),
+                      ),
                     ),
-                  ),
-                  const SizedBox(width: 6),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
-                    decoration: BoxDecoration(
-                      color: Colors.white24,
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                    child: const Text(
-                      'v$kAppVersion',
-                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.white),
-                    ),
-                  ),
-                ],
-              ),
-              Text(
-                _statusBanner,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 11, color: Colors.white70),
+                  ],
+                ),
               ),
             ],
           ),
           actions: [
-            if (_currentTab == 3) ...[
-              IconButton(
-                tooltip: 'Quay lại trang trước',
-                icon: const Icon(Icons.arrow_back_ios_new_rounded, size: 19),
-                onPressed: () async {
-                  if (await _bridge.pageController?.canGoBack() ?? false) {
-                    await _bridge.pageController?.goBack();
-                  }
-                },
+            // Direct Sync Button right next to VnEdu Tools - DNT title
+            Container(
+              margin: const EdgeInsets.only(right: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF6FF),
+                borderRadius: BorderRadius.circular(12),
               ),
-              IconButton(
-                tooltip: _settings.desktopMode
-                    ? 'Chế độ Máy tính'
-                    : 'Chế độ Di động',
-                icon: Icon(_settings.desktopMode
-                    ? Icons.desktop_windows_rounded
-                    : Icons.phone_android_rounded),
-                onPressed: _toggleDesktopMode,
+              child: IconButton(
+                tooltip: 'Đồng bộ dữ liệu cá nhân',
+                onPressed: _isSyncing ? null : () => _syncAllOfflineData(),
+                icon: _isSyncing
+                    ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(
+                        Icons.sync_rounded,
+                        color: Color(0xFF2563EB),
+                        size: 20,
+                      ),
               ),
+            ),
+            // Features Sheet Button (replaces old plugin bar)
+            Container(
+              margin: const EdgeInsets.only(right: 6),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF1F5F9),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: IconButton(
+                tooltip: 'Chức năng nghiệp vụ',
+                icon: const Icon(
+                  Icons.grid_view_rounded,
+                  color: Color(0xFF334155),
+                  size: 20,
+                ),
+                onPressed: _showFeaturesSheet,
+              ),
+            ),
+            if (_currentTab == 0)
               PopupMenuButton<String>(
+                icon: const Icon(Icons.more_vert_rounded,
+                    color: Color(0xFF334155)),
                 onSelected: (val) async {
-                  if (val == 'sync') {
-                    await _syncAllOfflineData();
+                  if (val == 'back') {
+                    if (await _bridge.pageController?.canGoBack() ?? false) {
+                      await _bridge.pageController?.goBack();
+                    }
+                  } else if (val == 'desktop') {
+                    await _toggleDesktopMode();
                   } else if (val == 'reload') {
                     await _bridge.pageController?.reload();
                   } else if (val == 'forward') {
@@ -618,73 +736,46 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                     await _openSsoLogin(clearCookiesFirst: true);
                   }
                 },
-                itemBuilder: (ctx) => const [
+                itemBuilder: (ctx) => [
+                  const PopupMenuItem(
+                      value: 'back', child: Text('⬅️ Quay lại trang trước')),
+                  const PopupMenuItem(
+                      value: 'forward', child: Text('➡️ Tiến tới')),
+                  const PopupMenuItem(
+                      value: 'reload', child: Text('↻ Tải lại trang')),
                   PopupMenuItem(
-                      value: 'sync', child: Text('🔄 Đồng bộ dữ liệu về máy')),
-                  PopupMenuItem(value: 'reload', child: Text('↻ Tải lại trang')),
-                  PopupMenuItem(value: 'forward', child: Text('➡️ Tiến tới')),
-                  PopupMenuDivider(),
-                  PopupMenuItem(
+                    value: 'desktop',
+                    child: Text(_settings.desktopMode
+                        ? '📱 Chế độ Di động'
+                        : '🖥️ Chế độ Máy tính'),
+                  ),
+                  const PopupMenuDivider(),
+                  const PopupMenuItem(
                       value: 'relogin',
                       child: Text('🔑 Đăng xuất & Đăng nhập lại')),
                 ],
               ),
-            ],
-            if (_currentTab == 5)
-              IconButton(
-                tooltip: 'Tải lại bảng công cụ',
-                icon: const Icon(Icons.refresh_rounded),
-                onPressed: () => _bridge.panelController?.reload(),
-              ),
           ],
-          bottom: _currentTab == 3 && _webProgress > 0 && _webProgress < 1
-              ? PreferredSize(
-                  preferredSize: const Size.fromHeight(3),
-                  child: LinearProgressIndicator(
+          bottom: PreferredSize(
+            preferredSize: Size.fromHeight(
+                _currentTab == 0 && _webProgress > 0 && _webProgress < 1
+                    ? 3
+                    : 1),
+            child: _currentTab == 0 && _webProgress > 0 && _webProgress < 1
+                ? LinearProgressIndicator(
                     value: _webProgress,
                     minHeight: 3,
-                    backgroundColor: Colors.white24,
-                    valueColor:
-                        const AlwaysStoppedAnimation<Color>(Colors.amberAccent),
-                  ),
-                )
-              : null,
+                    backgroundColor: const Color(0xFFE2E8F0),
+                    valueColor: const AlwaysStoppedAnimation<Color>(
+                        Color(0xFF2563EB)),
+                  )
+                : const Divider(height: 1, color: Color(0xFFE2E8F0)),
+          ),
         ),
         body: IndexedStack(
           index: _currentTab,
           children: [
-            // 0: Trang chủ (TKB hàng ngày + Cảnh báo + Ký SĐB thủ công)
-            HomeDashboardScreen(
-              data: _dashboardData,
-              activeAccount: _activeAccount,
-              isSyncing: _isSyncing,
-              onSyncOfflineData: _syncAllOfflineData,
-              onSignSingleLesson: _signSingleLesson,
-              onOpenSdbClassPage: _openSdbClassPage,
-              onOpenKhdhIssues: () => setState(() => _currentTab = 1),
-              onOpenAccounts: () => setState(() => _currentTab = 4),
-              onOpenVnEduWeb: () => setState(() => _currentTab = 3),
-            ),
-
-            // 1: KHDH / Sửa Lịch báo giảng
-            KhdhLbgScreen(
-              data: _dashboardData,
-              onSaveLocalEdit: (key, edit) async {
-                await _offlineCache.saveLocalLbgEdit(key, edit);
-                await _reloadOfflineCache();
-                _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
-              },
-              onOpenLbgOnWeb: _openLbgOnWeb,
-              onSyncLbgFromWeb: _syncAllOfflineData,
-            ),
-
-            // 2: Tìm kiếm Học sinh (Offline & Online)
-            StudentsSearchScreen(
-              data: _dashboardData,
-              onSyncStudents: _syncAllOfflineData,
-            ),
-
-            // 3: Trình duyệt vnEdu
+            // 0: Trang chủ vnEdu Web (Auto-SSO)
             InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(_settings.ssoUrl)),
               initialSettings: _buildVnEduWebViewSettings(_settings.desktopMode),
@@ -720,7 +811,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 if (mounted && urlStr.isNotEmpty) {
                   setState(() {
                     _statusBanner = urlStr.contains('user.vnedu.vn')
-                        ? 'Trang đăng nhập SSO vnEdu'
+                        ? 'Đăng nhập SSO vnEdu'
                         : 'vnEdu • ${Uri.tryParse(urlStr)?.host ?? "vnedu.vn"}';
                   });
                 }
@@ -729,6 +820,53 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               onDownloadStartRequest: (controller, req) async {
                 await _handleDownloadRequest(req);
               },
+            ),
+
+            // 1: Thời khóa biểu
+            TimetableScreen(
+              data: _dashboardData,
+              isSyncing: _isSyncing,
+              initialWeekNum: _jumpWeekNum,
+              initialThuNum: _jumpThuNum,
+              onSyncOfflineData: () => _syncAllOfflineData(),
+              onSignSingleLesson: _signSingleLesson,
+              onOpenSdbClassPage: _openSdbClassPage,
+              onOpenVnEduWeb: () => setState(() => _currentTab = 0),
+            ),
+
+            // 2: Thông báo & Cảnh báo
+            NotificationsScreen(
+              data: _dashboardData,
+              hasAccount: _activeAccount != null,
+              isSyncing: _isSyncing,
+              onSyncOfflineData: () => _syncAllOfflineData(),
+              onJumpToTimetable: (tuan, thuNum) {
+                setState(() {
+                  _jumpWeekNum = tuan > 0 ? tuan : null;
+                  _jumpThuNum = (thuNum >= 2 && thuNum <= 7) ? thuNum : null;
+                  _currentTab = 1;
+                });
+              },
+              onJumpToKhdhIssues: () {
+                setState(() {
+                  _lookupSubTab = 1;
+                  _currentTab = 3;
+                });
+              },
+              onJumpToAccounts: () => setState(() => _currentTab = 4),
+            ),
+
+            // 3: Tra cứu (Học sinh & KHDH/LBG)
+            LookupHubScreen(
+              data: _dashboardData,
+              initialSubTab: _lookupSubTab,
+              onSaveLocalEdit: (key, edit) async {
+                await _offlineCache.saveLocalLbgEdit(key, edit);
+                await _reloadOfflineCache();
+                _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
+              },
+              onOpenLbgOnWeb: _openLbgOnWeb,
+              onSyncAll: () => _syncAllOfflineData(),
             ),
 
             // 4: Tài khoản & Cài đặt
@@ -746,7 +884,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   _openSsoLogin(clearCookiesFirst: clearCookies),
             ),
 
-            // 5: Bộ Công cụ DNT 8 tab (overlay)
+            // 5: Chức năng nghiệp vụ tích hợp
             InAppWebView(
               initialUrlRequest: URLRequest(
                 url: WebUri('http://127.0.0.1:8765/panel.html'),
@@ -769,51 +907,40 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             ),
           ],
         ),
-        bottomNavigationBar: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            _buildBottomPluginDock(),
-            if (_currentTab != 5)
-              NavigationBar(
+        bottomNavigationBar: _currentTab == 5
+            ? null
+            : NavigationBar(
                 selectedIndex: navIndex,
                 onDestinationSelected: (idx) =>
                     setState(() => _currentTab = idx),
                 destinations: [
-                  NavigationDestination(
-                    icon: Badge(
-                      isLabelVisible: _dashboardData.unsignedAlerts.isNotEmpty,
-                      label: Text('${_dashboardData.unsignedAlerts.length}'),
-                      child: const Icon(Icons.calendar_today_outlined),
-                    ),
-                    selectedIcon: Badge(
-                      isLabelVisible: _dashboardData.unsignedAlerts.isNotEmpty,
-                      label: Text('${_dashboardData.unsignedAlerts.length}'),
-                      child: const Icon(Icons.calendar_today_rounded),
-                    ),
-                    label: 'Trang chủ',
-                  ),
-                  NavigationDestination(
-                    icon: Badge(
-                      isLabelVisible: _dashboardData.ppctIssueCount > 0,
-                      label: Text('${_dashboardData.ppctIssueCount}'),
-                      child: const Icon(Icons.edit_note_outlined),
-                    ),
-                    selectedIcon: Badge(
-                      isLabelVisible: _dashboardData.ppctIssueCount > 0,
-                      label: Text('${_dashboardData.ppctIssueCount}'),
-                      child: const Icon(Icons.edit_note_rounded),
-                    ),
-                    label: 'KHDH',
-                  ),
-                  const NavigationDestination(
-                    icon: Icon(Icons.person_search_outlined),
-                    selectedIcon: Icon(Icons.person_search_rounded),
-                    label: 'Học sinh',
-                  ),
                   const NavigationDestination(
                     icon: Icon(Icons.language_outlined),
                     selectedIcon: Icon(Icons.language_rounded),
-                    label: 'vnEdu Web',
+                    label: 'vnEdu',
+                  ),
+                  const NavigationDestination(
+                    icon: Icon(Icons.calendar_today_outlined),
+                    selectedIcon: Icon(Icons.calendar_today_rounded),
+                    label: 'TKB',
+                  ),
+                  NavigationDestination(
+                    icon: Badge(
+                      isLabelVisible: totalAlerts > 0,
+                      label: Text('$totalAlerts'),
+                      child: const Icon(Icons.notifications_outlined),
+                    ),
+                    selectedIcon: Badge(
+                      isLabelVisible: totalAlerts > 0,
+                      label: Text('$totalAlerts'),
+                      child: const Icon(Icons.notifications_rounded),
+                    ),
+                    label: 'Thông báo',
+                  ),
+                  const NavigationDestination(
+                    icon: Icon(Icons.manage_search_outlined),
+                    selectedIcon: Icon(Icons.manage_search_rounded),
+                    label: 'Tra cứu',
                   ),
                   const NavigationDestination(
                     icon: Icon(Icons.manage_accounts_outlined),
@@ -822,8 +949,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   ),
                 ],
               ),
-          ],
-        ),
       ),
     );
   }
