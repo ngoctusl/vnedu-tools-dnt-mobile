@@ -7,6 +7,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import '../app_version.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 import '../services/background_bridge_service.dart';
@@ -453,36 +454,58 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   Widget _buildBottomPluginDock() {
     final cs = Theme.of(context).colorScheme;
     return Container(
-      height: 50,
+      height: 56,
       decoration: BoxDecoration(
-        color: cs.surface,
+        color: Colors.white,
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.05),
+            blurRadius: 8,
+            offset: const Offset(0, -2),
+          ),
+        ],
         border: Border(
-          top: BorderSide(color: Colors.grey.shade300, width: 0.8),
+          top: BorderSide(color: Colors.grey.shade200, width: 1),
         ),
       ),
       child: ListView.separated(
         scrollDirection: Axis.horizontal,
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
         itemCount: _pluginButtons.length,
-        separatorBuilder: (_, __) => const SizedBox(width: 6),
+        separatorBuilder: (_, __) => const SizedBox(width: 8),
         itemBuilder: (ctx, i) {
           final btn = _pluginButtons[i];
           final id = btn['id']!;
           final isSelected = _currentTab == 5 && _activePluginTab == id;
-          return FilledButton.tonal(
-            style: FilledButton.styleFrom(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              backgroundColor:
-                  isSelected ? cs.primary : cs.primaryContainer.withValues(alpha: 0.6),
-              foregroundColor: isSelected ? Colors.white : cs.onPrimaryContainer,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(18),
+          return Material(
+            color: isSelected
+                ? cs.primary
+                : const Color(0xFFEFF4FF),
+            borderRadius: BorderRadius.circular(22),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(22),
+              onTap: () => _openPluginFeature(id),
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding: const EdgeInsets.symmetric(horizontal: 14),
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(22),
+                  border: Border.all(
+                    color: isSelected
+                        ? cs.primary
+                        : cs.primary.withValues(alpha: 0.18),
+                  ),
+                ),
+                child: Text(
+                  btn['label']!,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: isSelected ? Colors.white : const Color(0xFF1E3A8A),
+                  ),
+                ),
               ),
-            ),
-            onPressed: () => _openPluginFeature(id),
-            child: Text(
-              btn['label']!,
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
             ),
           );
         },
@@ -529,10 +552,29 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           title: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                _appBarTitle,
-                style:
-                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(
+                    child: Text(
+                      _appBarTitle,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: Colors.white24,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: const Text(
+                      'v$kAppVersion',
+                      style: TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600, color: Colors.white),
+                    ),
+                  ),
+                ],
               ),
               Text(
                 _statusBanner,

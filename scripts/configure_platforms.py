@@ -109,7 +109,20 @@ def configure_ios():
         print("[OK] Patched ios/Podfile")
 
 
+
+def sync_app_version():
+    pub = Path("pubspec.yaml")
+    if not pub.exists():
+        return
+    m = re.search(r"^version:\s*([^+\s]+)", pub.read_text(encoding="utf-8"), re.M)
+    if not m:
+        return
+    ver = m.group(1).strip()
+    Path("lib/app_version.dart").write_text(f"const String kAppVersion = '{ver}';\n", encoding="utf-8")
+    print(f"[OK] Synced lib/app_version.dart -> {ver}")
+
 if __name__ == "__main__":
+    sync_app_version()
     patch_pub_cache_proguard()
     configure_android()
     configure_ios()

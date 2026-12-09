@@ -10,8 +10,24 @@ permissions:
   contents: write
 
 jobs:
+  get-version:
+    name: Read App Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Extract version from pubspec.yaml
+        id: ver
+        run: |
+          VER=$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:\s*([^+[:space:]]+).*/\1/')
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Detected version: v$VER"
+
   build-android:
     name: Build Android (.apk)
+    needs: [ get-version ]
     runs-on: ubuntu-latest
     steps:
       - name: Checkout source
@@ -35,7 +51,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Configure Android & patch plugins
+      - name: Configure Android & sync version
         run: python3 scripts/configure_platforms.py
 
       - name: Generate app icons
@@ -44,17 +60,18 @@ jobs:
       - name: Build Android Release APK
         run: flutter build apk --release
 
-      - name: Rename APK output
-        run: cp build/app/outputs/flutter-apk/app-release.apk VnEduToolsDNT-Android-Release.apk
+      - name: Rename APK with version
+        run: cp build/app/outputs/flutter-apk/app-release.apk "VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk"
 
       - name: Upload Android APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VnEduToolsDNT-Android-APK
-          path: VnEduToolsDNT-Android-Release.apk
+          name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android-APK
+          path: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk
 
   build-ios:
     name: Build iOS (.ipa unsigned)
+    needs: [ get-version ]
     runs-on: macos-latest
     steps:
       - name: Checkout source
@@ -72,7 +89,7 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Configure iOS & patch plugins
+      - name: Configure iOS & sync version
         run: python3 scripts/configure_platforms.py
 
       - name: Generate app icons
@@ -81,40 +98,57 @@ jobs:
       - name: Build iOS Release (no-codesign)
         run: flutter build ios --release --no-codesign
 
-      - name: Package Unsigned IPA
+      - name: Package Unsigned IPA with version
         run: |
           mkdir -p Payload
           cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
-          zip -r VnEduToolsDNT-iOS-Unsigned.ipa Payload
+          zip -r "VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa" Payload
           rm -rf Payload
 
       - name: Upload iOS IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VnEduToolsDNT-iOS-IPA
-          path: VnEduToolsDNT-iOS-Unsigned.ipa
+          name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-IPA
+          path: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa
 
   release:
     name: Publish Direct APK & IPA Release
-    needs: [ build-android, build-ios ]
+    needs: [ get-version, build-android, build-ios ]
     runs-on: ubuntu-latest
     steps:
       - name: Download Android APK
         uses: actions/download-artifact@v4
         with:
-          name: VnEduToolsDNT-Android-APK
+          name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android-APK
 
       - name: Download iOS IPA
         uses: actions/download-artifact@v4
         with:
-          name: VnEduToolsDNT-iOS-IPA
+          name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-IPA
 
       - name: Publish GitHub Release (direct .apk & .ipa, no zip)
+        id: gh_release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: latest
-          name: VnEdu Tools - DNT Mobile (Bản mới nhất)
+          tag_name: v${{ needs.get-version.outputs.version }}
+          name: VnEdu Tools - DNT Mobile v${{ needs.get-version.outputs.version }}
           make_latest: true
+          body: |
+            ### Tải trực tiếp file cài đặt (không nén ZIP):
+            - **Android:** `VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk`
+            - **iOS:** `VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa`
           files: |
-            VnEduToolsDNT-Android-Release.apk
-            VnEduToolsDNT-iOS-Unsigned.ipa
+            VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk
+            VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa
+
+      - name: Print Direct Download Links to Actions Summary
+        run: |
+          VER="${{ needs.get-version.outputs.version }}"
+          BASE="${{ github.server_url }}/${{ github.repository }}/releases/download/v${VER}"
+          {
+            echo "## Tải trực tiếp file cài đặt v${VER} (KHÔNG nén ZIP)"
+            echo "- **Android (.apk):** [VnEduToolsDNT-v${VER}-Android.apk](${BASE}/VnEduToolsDNT-v${VER}-Android.apk)"
+            echo "- **iOS (.ipa):** [VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa](${BASE}/VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa)"
+            echo ""
+            echo "*(Lưu ý: Mục Artifacts phía dưới luôn bị GitHub tự nén .zip; hãy bấm vào 2 link trên hoặc mục **Releases** ở trang chủ kho GitHub để tải thẳng file .apk / .ipa)*"
+          } >> "$GITHUB_STEP_SUMMARY"

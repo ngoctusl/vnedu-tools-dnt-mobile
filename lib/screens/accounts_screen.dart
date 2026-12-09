@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../app_version.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 
@@ -271,6 +272,13 @@ class _AccountsScreenState extends State<AccountsScreen> {
               ),
             ),
           ],
+        ),
+        const SizedBox(height: 20),
+        Center(
+          child: Text(
+            'VnEdu Tools - DNT Mobile • Phiên bản v$kAppVersion',
+            style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+          ),
         ),
       ],
     );
