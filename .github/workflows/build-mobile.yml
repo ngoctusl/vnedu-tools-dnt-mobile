@@ -30,7 +30,7 @@ jobs:
           cache: true
 
       - name: Generate Android platform files
-        run: flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=android .
+        run: flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=android,ios .
 
       - name: Configure AndroidManifest & Gradle
         run: python3 scripts/configure_platforms.py
@@ -66,7 +66,7 @@ jobs:
           cache: true
 
       - name: Generate iOS platform files
-        run: flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=ios .
+        run: flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=android,ios .
 
       - name: Configure Info.plist & Podfile
         run: python3 scripts/configure_platforms.py
