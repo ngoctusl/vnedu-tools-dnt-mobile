@@ -1,4 +1,41 @@
-/* Native-feeling modern mobile styling for integrated feature views (Light & Dark synced) */
+/* =====================================================================
+   VnEdu Tools - DNT Mobile (v1.4.9)
+   Native Material 3 Mobile UI for "Công cụ tiện ích"
+   - Completely replaces desktop Chrome plugin styling
+   - Touch-first 44px controls, clean cards, responsive 1-col mobile forms
+   - 100% synchronized Light & Dark Mode matching Flutter Material 3 theme
+   ===================================================================== */
+
+:root {
+  --primary: #0068b7;
+  --primary-dark: #005294;
+  --primary-soft: #e0f2fe;
+  --accent: #f37021;
+  --accent-soft: #fff7ed;
+  --teal: #0d9488;
+  --teal-soft: #f0fdfa;
+  --emerald: #059669;
+  --emerald-soft: #ecfdf5;
+  --violet: #7c3aed;
+  --violet-soft: #f5f3ff;
+  --danger: #dc2626;
+  --danger-soft: #fef2f2;
+  --bg: #f4f8fc;
+  --card: #ffffff;
+  --surface-alt: #f8fafc;
+  --text: #0f172a;
+  --text-sub: #475569;
+  --text-muted: #64748b;
+  --border: #e2e8f0;
+  --border-light: #e2e8f0;
+  --radius: 16px;
+}
+
+* {
+  box-sizing: border-box !important;
+  -webkit-tap-highlight-color: transparent;
+}
+
 html, body {
   width: 100% !important;
   min-width: 0 !important;
@@ -7,11 +44,12 @@ html, body {
   margin: 0 !important;
   padding: 0 !important;
   overflow-x: hidden !important;
-  background: #f4f8fc !important;
-  color: #0f172a !important;
-  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
+  background: var(--bg) !important;
+  color: var(--text) !important;
+  font-family: "Roboto", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif !important;
+  font-size: 14px !important;
+  line-height: 1.45 !important;
   -webkit-text-size-adjust: 100% !important;
-  -webkit-tap-highlight-color: transparent;
 }
 
 .app-shell {
@@ -20,12 +58,18 @@ html, body {
   max-width: 100vw !important;
   height: 100vh !important;
   border-radius: 0 !important;
-  background: #f4f8fc !important;
+  background: var(--bg) !important;
   box-shadow: none !important;
+  display: flex !important;
+  flex-direction: column !important;
 }
 
-/* Hide legacy extension header (title, v2.88 badge, drag hint) and old tab bar */
+/* Remove ALL desktop extension chrome */
 .app-header,
+.app-footer,
+.opacity-control,
+.font-size-picker,
+.global-actions,
 .tab-bar,
 .drag-hint,
 .header-actions,
@@ -37,80 +81,421 @@ html, body {
   display: none !important;
 }
 
-.tab-panel {
-  padding: 12px 14px 28px 14px !important;
+.tab-content-wrap {
+  flex: 1 1 auto !important;
+  height: 100vh !important;
   overflow-y: auto !important;
+  background: var(--bg) !important;
   -webkit-overflow-scrolling: touch !important;
 }
 
-/* Modernize cards, inputs & buttons inside feature panels */
-.card,
-.panel-section,
-.section-box {
-  background: #ffffff !important;
-  border: 1px solid #e2e8f0 !important;
-  border-radius: 16px !important;
-  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04) !important;
-  margin-bottom: 12px !important;
+.tab-panel {
+  padding: 14px 14px 36px 14px !important;
+  background: var(--bg) !important;
+  overflow-y: auto !important;
 }
 
-button,
-.primary-btn,
-.secondary-btn,
-.small-btn,
+/* =====================================================================
+   MATERIAL 3 CARDS & EXPANSION SECTIONS
+   ===================================================================== */
+.card,
+.section,
+details.section,
+.panel-section,
+.section-box,
+.khdh-toolbar-card,
+.khdh-table-card,
+.dt-card,
+.dt-table-card,
+.info-session-card,
+.info-classes-card,
+.lbg-card,
+.lbg-check-card,
+.kt-random-box {
+  background: var(--card) !important;
+  border: 1px solid var(--border) !important;
+  border-radius: 18px !important;
+  padding: 14px !important;
+  margin-bottom: 12px !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04) !important;
+}
+
+details > summary,
+.section-title,
+.card-title,
+.sdb-collapsible-summary,
+.info-banner-title,
+.dt-title {
+  font-size: 14.5px !important;
+  font-weight: 700 !important;
+  color: var(--text) !important;
+  letter-spacing: -0.1px;
+  cursor: pointer;
+  list-style: none;
+}
+
+details.section > summary {
+  padding: 2px 0 6px 0 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  flex-wrap: wrap !important;
+  gap: 6px !important;
+}
+
+.hint-text {
+  font-size: 12px !important;
+  font-weight: 500 !important;
+  color: var(--text-muted) !important;
+}
+
+/* =====================================================================
+   RESPONSIVE MOBILE FORM LAYOUTS & TOUCH-FRIENDLY INPUTS
+   ===================================================================== */
+.grid-2,
+.grid-3,
+.dt-filter-grid {
+  display: grid !important;
+  grid-template-columns: 1fr !important;
+  gap: 10px !important;
+}
+
+@media (min-width: 560px) {
+  .grid-2 {
+    grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+  }
+  .grid-3 {
+    grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  }
+}
+
+.form-group {
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 5px !important;
+  margin-bottom: 4px !important;
+}
+
+.form-group > label,
+.inline-field > label {
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  color: var(--text-sub) !important;
+}
+
 input[type="text"],
 input[type="number"],
 input[type="password"],
+input[type="search"],
 select,
 textarea {
+  width: 100% !important;
+  min-height: 42px !important;
+  padding: 9px 12px !important;
   font-size: 14px !important;
+  font-family: inherit !important;
+  color: var(--text) !important;
+  background: var(--surface-alt) !important;
+  border: 1.2px solid var(--border) !important;
   border-radius: 12px !important;
+  outline: none !important;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
 }
 
+input[type="text"]:focus,
+input[type="number"]:focus,
+input[type="password"]:focus,
+input[type="search"]:focus,
+select:focus,
+textarea:focus {
+  border-color: var(--primary) !important;
+  box-shadow: 0 0 0 3px rgba(0, 104, 183, 0.14) !important;
+}
+
+textarea {
+  min-height: 82px !important;
+  line-height: 1.45 !important;
+}
+
+/* Compact inline mini-inputs stay readable on mobile */
+.kt-mini-group input[type="text"],
+.kt-mini-group input[type="number"],
+.khdh-toolbar input[type="number"],
+#sdbWeekRangeBox input[type="number"] {
+  width: 56px !important;
+  min-height: 36px !important;
+  padding: 5px 8px !important;
+  text-align: center !important;
+}
+
+.khdh-toolbar,
+.dt-toolbar-strip,
+.dt-action-bar,
+.dt-week-thu-row,
+.kt-random-head,
+.kt-random-row,
+.btn-row {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+
+.khdh-toolbar select,
+#autoSignKhdhWeekSelect,
+#autoSignAfterTimeInput,
+#upGaSyncHocKy,
+#khdhHocKy,
+#sdbRangeMode,
+#sdbConcurrency {
+  width: auto !important;
+  min-width: 110px !important;
+  max-width: 100% !important;
+  min-height: 38px !important;
+  padding: 6px 10px !important;
+}
+
+input[type="checkbox"],
+input[type="radio"] {
+  width: 18px !important;
+  height: 18px !important;
+  accent-color: var(--primary) !important;
+  cursor: pointer;
+}
+
+/* =====================================================================
+   NATIVE MATERIAL 3 BUTTONS (44px touch targets, VnEdu Blue/Orange palette)
+   ===================================================================== */
+.btn,
 .primary-btn,
 .secondary-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 6px !important;
   min-height: 44px !important;
-  font-weight: 600 !important;
+  padding: 10px 16px !important;
+  font-size: 14px !important;
+  font-weight: 700 !important;
+  border-radius: 14px !important;
+  border: none !important;
+  cursor: pointer !important;
+  transition: transform 0.1s ease, opacity 0.15s ease;
 }
 
+.btn:active,
+.primary-btn:active,
+.secondary-btn:active,
+.small-btn:active {
+  transform: scale(0.98);
+}
+
+.btn-row > .btn,
+.btn-row > button {
+  flex: 1 1 140px !important;
+}
+
+.btn-primary,
 .primary-btn {
-  background: linear-gradient(135deg, #0068b7, #0284c7) !important;
+  background: #0068b7 !important;
   color: #ffffff !important;
-  border: none !important;
+  box-shadow: 0 2px 8px rgba(0, 104, 183, 0.22) !important;
+}
+
+.btn-sky {
+  background: #0284c7 !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(2, 132, 199, 0.2) !important;
+}
+
+.btn-emerald,
+.btn-teal {
+  background: #059669 !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(5, 150, 105, 0.2) !important;
+}
+
+.btn-violet {
+  background: #7c3aed !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(124, 58, 237, 0.2) !important;
+}
+
+.btn-danger {
+  background: #dc2626 !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(220, 38, 38, 0.2) !important;
+}
+
+.btn-secondary,
+.secondary-btn,
+.btn-outline {
+  background: #e0f2fe !important;
+  color: #0068b7 !important;
+  border: 1px solid #bae6fd !important;
+  box-shadow: none !important;
+}
+
+.small-btn,
+.kt-mini-btn,
+.info-mini-btn,
+.dt-compact-btn,
+.dt-reload-btn {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 4px !important;
+  min-height: 36px !important;
+  padding: 6px 12px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  border-radius: 10px !important;
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border: 1px solid #cbd5e1 !important;
+  cursor: pointer !important;
+}
+
+/* =====================================================================
+   STATUS PILLS, BANNERS, LOGS & TABLES
+   ===================================================================== */
+.status-pill,
+.info-banner,
+.dt-status-bar {
+  padding: 10px 14px !important;
+  border-radius: 14px !important;
+  font-size: 13px !important;
+  font-weight: 600 !important;
+  line-height: 1.45 !important;
+  margin-top: 8px !important;
+  border: 1px solid var(--border) !important;
+  background: var(--surface-alt) !important;
+  color: var(--text-sub) !important;
+}
+
+.status-pill.sky {
+  background: #e0f2fe !important;
+  color: #0369a1 !important;
+  border-color: #bae6fd !important;
+}
+
+.status-pill.emerald {
+  background: #ecfdf5 !important;
+  color: #047857 !important;
+  border-color: #a7f3d0 !important;
+}
+
+.status-pill.err {
+  background: #fef2f2 !important;
+  color: #b91c1c !important;
+  border-color: #fecaca !important;
+}
+
+.log-box,
+.status-box {
+  border-radius: 14px !important;
+  padding: 10px 12px !important;
+  font-size: 12.5px !important;
+  line-height: 1.5 !important;
+  border: 1px solid var(--border) !important;
+  background: var(--surface-alt) !important;
 }
 
 table {
   display: block;
+  width: 100%;
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
-  max-width: 100%;
-  border-radius: 10px;
+  border-collapse: collapse;
+  border-radius: 12px;
+  font-size: 13px !important;
 }
 
+th, td {
+  padding: 9px 10px !important;
+  border-bottom: 1px solid var(--border) !important;
+}
+
+th {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  font-weight: 700 !important;
+  white-space: nowrap;
+}
+
+/* Modals */
+.student-modal,
+.student-modal-card,
 .student-modal-content,
 .modal-box {
-  width: 95vw !important;
-  max-width: 95vw !important;
+  width: 94vw !important;
+  max-width: 94vw !important;
   max-height: 88vh !important;
-  border-radius: 18px !important;
+  border-radius: 22px !important;
+  overflow: hidden !important;
+  box-shadow: 0 12px 36px rgba(15, 23, 42, 0.24) !important;
+}
+
+.student-modal-header {
+  padding: 14px 16px !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
 }
 
 /* =====================================================================
-   DARK / NIGHT MODE — Synced with VnEdu Tools - DNT App Theme
+   DARK / NIGHT MODE — 100% Material 3 Dark Harmony
    ===================================================================== */
 html.dnt-dark-mode,
 body.dnt-dark-mode,
+body.dark-mode {
+  --primary: #38bdf8;
+  --primary-dark: #0284c7;
+  --primary-soft: rgba(56, 189, 248, 0.16);
+  --accent: #fb923c;
+  --accent-soft: rgba(243, 112, 33, 0.18);
+  --teal: #2dd4bf;
+  --teal-soft: rgba(45, 212, 191, 0.16);
+  --emerald: #34d399;
+  --emerald-soft: rgba(16, 185, 129, 0.18);
+  --violet: #a78bfa;
+  --violet-soft: rgba(167, 139, 250, 0.18);
+  --bg: #0f172a;
+  --card: #1e293b;
+  --surface-alt: #0f172a;
+  --text: #f8fafc;
+  --text-sub: #cbd5e1;
+  --text-muted: #94a3b8;
+  --border: #334155;
+  --border-light: #334155;
+  color-scheme: dark;
+}
+
+body.dnt-dark-mode,
 body.dnt-dark-mode .app-shell,
+body.dnt-dark-mode .tab-content-wrap,
 body.dnt-dark-mode .tab-panel {
   background: #0f172a !important;
   color: #f8fafc !important;
 }
 
 body.dnt-dark-mode .card,
+body.dnt-dark-mode .section,
+body.dnt-dark-mode details.section,
 body.dnt-dark-mode .panel-section,
 body.dnt-dark-mode .section-box,
+body.dnt-dark-mode .khdh-toolbar-card,
+body.dnt-dark-mode .khdh-table-card,
+body.dnt-dark-mode .dt-card,
+body.dnt-dark-mode .dt-table-card,
 body.dnt-dark-mode .info-card,
+body.dnt-dark-mode .info-session-card,
+body.dnt-dark-mode .info-classes-card,
+body.dnt-dark-mode .lbg-card,
+body.dnt-dark-mode .lbg-check-card,
 body.dnt-dark-mode .stat-card,
+body.dnt-dark-mode .kt-random-box,
+body.dnt-dark-mode .student-modal,
+body.dnt-dark-mode .student-modal-card,
 body.dnt-dark-mode .student-modal-content,
 body.dnt-dark-mode .modal-box {
   background: #1e293b !important;
@@ -119,33 +504,108 @@ body.dnt-dark-mode .modal-box {
   box-shadow: none !important;
 }
 
+body.dnt-dark-mode .student-modal-header,
+body.dnt-dark-mode .student-modal-footer,
+body.dnt-dark-mode .student-modal-toolbar,
+body.dnt-dark-mode .dt-card-head,
+body.dnt-dark-mode .khdh-grp-head,
+body.dnt-dark-mode .info-banner,
+body.dnt-dark-mode .dt-status-bar {
+  background: #0f172a !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+}
+
+/* Override hardcoded inline light backgrounds in panel.html */
+body.dnt-dark-mode [style*="background:#fff"],
+body.dnt-dark-mode [style*="background: #fff"],
+body.dnt-dark-mode [style*="background:#f8fafc"],
+body.dnt-dark-mode [style*="background: #f8fafc"],
+body.dnt-dark-mode [style*="background:#f1f5f9"],
+body.dnt-dark-mode [style*="background: #f1f5f9"] {
+  background: #0f172a !important;
+  border-color: #334155 !important;
+  color: #e2e8f0 !important;
+}
+
+body.dnt-dark-mode [style*="background:#ecfdf5"],
+body.dnt-dark-mode [style*="background: #ecfdf5"] {
+  background: rgba(16, 185, 129, 0.18) !important;
+  border-color: rgba(52, 211, 153, 0.45) !important;
+  color: #6ee7b7 !important;
+}
+
+body.dnt-dark-mode [style*="background:#eff6ff"],
+body.dnt-dark-mode [style*="background: #eff6ff"] {
+  background: rgba(56, 189, 248, 0.16) !important;
+  border-color: rgba(56, 189, 248, 0.4) !important;
+  color: #7dd3fc !important;
+}
+
+body.dnt-dark-mode [style*="background:#faf5ff"],
+body.dnt-dark-mode [style*="background: #faf5ff"] {
+  background: rgba(167, 139, 250, 0.18) !important;
+  border-color: rgba(167, 139, 250, 0.4) !important;
+  color: #ddd6fe !important;
+}
+
 body.dnt-dark-mode h1,
 body.dnt-dark-mode h2,
 body.dnt-dark-mode h3,
 body.dnt-dark-mode h4,
+body.dnt-dark-mode summary,
 body.dnt-dark-mode label,
 body.dnt-dark-mode strong,
 body.dnt-dark-mode b,
 body.dnt-dark-mode .section-title,
-body.dnt-dark-mode .card-title {
+body.dnt-dark-mode .card-title,
+body.dnt-dark-mode .sdb-collapsible-summary,
+body.dnt-dark-mode .info-banner-title,
+body.dnt-dark-mode .khdh-grp-title,
+body.dnt-dark-mode .dt-title {
   color: #f8fafc !important;
 }
 
 body.dnt-dark-mode p,
-body.dnt-dark-mode span,
 body.dnt-dark-mode small,
 body.dnt-dark-mode .hint,
+body.dnt-dark-mode .hint-text,
 body.dnt-dark-mode .subtext,
-body.dnt-dark-mode .muted {
+body.dnt-dark-mode .muted,
+body.dnt-dark-mode .khdh-grp-meta,
+body.dnt-dark-mode .dt-summary-hint {
   color: #cbd5e1 !important;
 }
 
-body.dnt-dark-mode input,
+body.dnt-dark-mode [style*="color:#0f172a"],
+body.dnt-dark-mode [style*="color:#1e293b"],
+body.dnt-dark-mode [style*="color:#334155"],
+body.dnt-dark-mode [style*="color:#475569"],
+body.dnt-dark-mode [style*="color:#64748b"] {
+  color: #cbd5e1 !important;
+}
+
+body.dnt-dark-mode [style*="color:#1d4ed8"] {
+  color: #38bdf8 !important;
+}
+
+body.dnt-dark-mode [style*="color:#047857"] {
+  color: #6ee7b7 !important;
+}
+
+body.dnt-dark-mode [style*="color:#b91c1c"] {
+  color: #fca5a5 !important;
+}
+
+body.dnt-dark-mode input[type="text"],
+body.dnt-dark-mode input[type="number"],
+body.dnt-dark-mode input[type="password"],
+body.dnt-dark-mode input[type="search"],
 body.dnt-dark-mode select,
 body.dnt-dark-mode textarea {
   background: #0f172a !important;
   color: #f8fafc !important;
-  border: 1px solid #475569 !important;
+  border-color: #475569 !important;
 }
 
 body.dnt-dark-mode input::placeholder,
@@ -153,17 +613,58 @@ body.dnt-dark-mode textarea::placeholder {
   color: #64748b !important;
 }
 
+body.dnt-dark-mode .btn-secondary,
 body.dnt-dark-mode .secondary-btn,
-body.dnt-dark-mode .small-btn,
-body.dnt-dark-mode button:not(.primary-btn):not(.danger-btn):not(.success-btn) {
+body.dnt-dark-mode .btn-outline {
+  background: rgba(56, 189, 248, 0.16) !important;
+  color: #7dd3fc !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
+
+body.dnt-dark-mode .small-btn:not([style*="background:#059669"]):not([style*="background:#047857"]):not([style*="background:#dc2626"]),
+body.dnt-dark-mode .kt-mini-btn,
+body.dnt-dark-mode .info-mini-btn,
+body.dnt-dark-mode .dt-compact-btn,
+body.dnt-dark-mode .dt-reload-btn {
   background: #334155 !important;
   color: #f8fafc !important;
   border-color: #475569 !important;
 }
 
+body.dnt-dark-mode .btn-primary,
 body.dnt-dark-mode .primary-btn {
-  background: linear-gradient(135deg, #0ea5e9, #0284c7) !important;
+  background: #0284c7 !important;
   color: #ffffff !important;
+}
+
+body.dnt-dark-mode .status-pill,
+body.dnt-dark-mode .kt-badge,
+body.dnt-dark-mode .khdh-summary-pill,
+body.dnt-dark-mode .info-time-badge {
+  background: #0f172a !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+body.dnt-dark-mode .status-pill.sky {
+  background: rgba(56, 189, 248, 0.16) !important;
+  color: #7dd3fc !important;
+  border-color: rgba(56, 189, 248, 0.35) !important;
+}
+
+body.dnt-dark-mode .status-pill.emerald,
+body.dnt-dark-mode .khdh-badge-ok {
+  background: rgba(16, 185, 129, 0.2) !important;
+  color: #6ee7b7 !important;
+  border-color: rgba(52, 211, 153, 0.4) !important;
+}
+
+body.dnt-dark-mode .status-pill.err,
+body.dnt-dark-mode .khdh-badge-err,
+body.dnt-dark-mode .khdh-row-err-tag {
+  background: rgba(239, 68, 68, 0.22) !important;
+  color: #fca5a5 !important;
+  border-color: rgba(248, 113, 113, 0.45) !important;
 }
 
 body.dnt-dark-mode table,
@@ -174,10 +675,15 @@ body.dnt-dark-mode td {
   border-color: #334155 !important;
 }
 
+body.dnt-dark-mode thead tr,
 body.dnt-dark-mode th {
   background: #0f172a !important;
   color: #38bdf8 !important;
   border-color: #334155 !important;
+}
+
+body.dnt-dark-mode tr.khdh-row-err td {
+  background: rgba(239, 68, 68, 0.14) !important;
 }
 
 body.dnt-dark-mode .status-box,

@@ -13,6 +13,9 @@ final InAppLocalhostServer localExtensionServer = InAppLocalhostServer(
 final ValueNotifier<ThemeMode> appThemeModeNotifier =
     ValueNotifier<ThemeMode>(ThemeMode.system);
 
+final ValueNotifier<double> appFontScaleNotifier =
+    ValueNotifier<double>(1.0);
+
 ThemeMode parseAppThemeMode(String mode) {
   switch (mode) {
     case 'light':
@@ -30,6 +33,7 @@ Future<void> main() async {
   try {
     final settings = await AccountVaultService().loadSettings();
     appThemeModeNotifier.value = parseAppThemeMode(settings.themeMode);
+    appFontScaleNotifier.value = settings.fontScale;
   } catch (_) {}
 
   SystemChrome.setSystemUIOverlayStyle(
@@ -348,13 +352,28 @@ class VnEduToolsApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: appThemeModeNotifier,
       builder: (context, mode, _) {
-        return MaterialApp(
-          title: 'VnEdu Tools - DNT',
-          debugShowCheckedModeBanner: false,
-          themeMode: mode,
-          theme: _buildLightTheme(),
-          darkTheme: _buildDarkTheme(),
-          home: const HomeShellScreen(),
+        return ValueListenableBuilder<double>(
+          valueListenable: appFontScaleNotifier,
+          builder: (context, fontScale, _) {
+            final safeScale = fontScale.clamp(0.85, 1.30);
+            return MaterialApp(
+              title: 'VnEdu Tools - DNT',
+              debugShowCheckedModeBanner: false,
+              themeMode: mode,
+              theme: _buildLightTheme(),
+              darkTheme: _buildDarkTheme(),
+              builder: (context, child) {
+                final mq = MediaQuery.of(context);
+                return MediaQuery(
+                  data: mq.copyWith(
+                    textScaler: TextScaler.linear(safeScale),
+                  ),
+                  child: child ?? const SizedBox.shrink(),
+                );
+              },
+              home: const HomeShellScreen(),
+            );
+          },
         );
       },
     );

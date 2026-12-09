@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
@@ -12,6 +13,8 @@ import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 import '../services/background_bridge_service.dart';
 import '../services/lesson_alarm_service.dart';
+import '../services/background_permission_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/offline_cache_service.dart';
 import 'accounts_screen.dart';
 import 'khdh_lbg_screen.dart';
@@ -37,6 +40,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   int _previousNavTab = 0;
   int? _jumpWeekNum;
   int? _jumpThuNum;
+  int _tkbResetTick = 0;
   String _activeFeatureTitle = 'Chức năng';
 
   double _webProgress = 0;
@@ -45,6 +49,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   bool _isSyncing = false;
   bool _hasAutoSyncedThisSession = false;
   DateTime? _lastBackPressedAt;
+  Timer? _storageReloadDebounce;
+  bool? _lastSyncedPanelDark;
+  double? _lastSyncedPanelFontScale;
 
   List<VnEduAccount> _accounts = [];
   AppAuthSettings _settings = const AppAuthSettings();
@@ -121,7 +128,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   @override
   void initState() {
     super.initState();
-    _bridge.onStorageUpdated = _reloadOfflineCache;
+    _bridge.onStorageUpdated = () {
+      _storageReloadDebounce?.cancel();
+      _storageReloadDebounce = Timer(const Duration(milliseconds: 700), () {
+        _reloadOfflineCache(rescheduleAlarms: false);
+      });
+    };
     _bootstrap();
   }
 
@@ -129,10 +141,24 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     final accounts = await _vault.loadAccounts();
     final settings = await _vault.loadSettings();
     final offlineData = await _offlineCache.loadDashboardData();
+    LessonAlarmService.instance.onOpenUnsignedAlerts = () {
+      if (mounted) {
+        setState(() => _currentTab = 2);
+      }
+    };
     await LessonAlarmService.instance.initialize();
     final bellSettings = await LessonAlarmService.instance.loadSettings();
-    if (bellSettings.enabled && offlineData.lessons.isNotEmpty) {
-      LessonAlarmService.instance.rescheduleAll(offlineData.lessons, bellSettings);
+    await _bridge.storage.set({'mobileBellSettings': bellSettings.toJson()});
+    if ((bellSettings.enabled && offlineData.lessons.isNotEmpty) ||
+        (bellSettings.endOfDayUnsignedReminderEnabled &&
+            offlineData.unsignedAlerts.isNotEmpty) ||
+        (bellSettings.lbgNextWeekReminderEnabled &&
+            offlineData.lessons.isNotEmpty)) {
+      LessonAlarmService.instance.rescheduleAll(
+        offlineData.lessons,
+        bellSettings,
+        unsignedAlerts: offlineData.unsignedAlerts,
+      );
     }
 
     final bridgeJs = await rootBundle
@@ -172,31 +198,63 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           ? 'Đã đồng bộ ${offlineData.lastSyncedAt}'
           : (accounts.isEmpty ? 'Chưa lưu tài khoản' : 'Sẵn sàng');
     });
+    Future.delayed(
+      const Duration(milliseconds: 900),
+      _maybePromptBackgroundPermissions,
+    );
   }
 
-  Future<void> _reloadOfflineCache() async {
+  Future<void> _reloadOfflineCache({bool rescheduleAlarms = true}) async {
     final updated = await _offlineCache.loadDashboardData();
-    if (_bellSettings.enabled) {
-      await LessonAlarmService.instance
-          .rescheduleAll(updated.lessons, _bellSettings);
-    }
     if (mounted) {
       setState(() => _dashboardData = updated);
+    }
+    if (rescheduleAlarms &&
+        (_bellSettings.enabled ||
+            _bellSettings.endOfDayUnsignedReminderEnabled ||
+            _bellSettings.lbgNextWeekReminderEnabled)) {
+      try {
+        await LessonAlarmService.instance.rescheduleAll(
+          updated.lessons,
+          _bellSettings,
+          unsignedAlerts: updated.unsignedAlerts,
+        );
+      } catch (e) {
+        debugPrint('Reschedule alarm warning: $e');
+      }
     }
   }
 
   Future<void> _updateBellSettings(LessonBellSettings next) async {
-    await LessonAlarmService.instance.saveSettings(next);
-    final count = await LessonAlarmService.instance
-        .rescheduleAll(_dashboardData.lessons, next);
     if (mounted) {
       setState(() => _bellSettings = next);
+    }
+    try {
+      await LessonAlarmService.instance.saveSettings(next);
+      await _bridge.storage.set({'mobileBellSettings': next.toJson()});
+    } catch (e) {
+      debugPrint('Save bell settings warning: $e');
+    }
+    int count = 0;
+    try {
+      count = await LessonAlarmService.instance.rescheduleAll(
+        _dashboardData.lessons,
+        next,
+        unsignedAlerts: _dashboardData.unsignedAlerts,
+      );
+    } catch (e) {
+      debugPrint('Reschedule bell settings warning: $e');
+    }
+    if (mounted) {
       if (next.enabled) {
         _showToast(count > 0
-            ? 'Đã cập nhật khung giờ & đặt $count báo thức tiết dạy!'
-            : 'Đã lưu khung giờ tiết học (hãy đồng bộ TKB để đặt lịch báo thức).');
+            ? 'Đã lưu cài đặt & đặt $count báo thức tiết dạy!'
+            : 'Đã lưu cài đặt nhắc tiết & SĐB cuối ngày.');
+      } else if (next.endOfDayUnsignedReminderEnabled) {
+        _showToast(
+            'Đã lưu cài đặt (nhắc SĐB cuối ngày lúc ${next.endOfDayUnsignedReminderTime}).');
       } else {
-        _showToast('Đã tắt báo thức nhắc tiết dạy.');
+        _showToast('Đã lưu cài đặt báo thức & nhắc nhở.');
       }
     }
   }
@@ -318,27 +376,29 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     });
 
     try {
-      await _bridge.handleRuntimeMessage(
-        source: 'panel',
-        message: {'action': 'REFRESH_LOGIN_INFO'},
-      );
-      await Future.delayed(const Duration(milliseconds: 500));
+      Future<void> safeStep(Map<String, dynamic> msg, int timeoutSec) async {
+        try {
+          await _bridge
+              .handleRuntimeMessage(source: 'panel', message: msg)
+              .timeout(Duration(seconds: timeoutSec), onTimeout: () => null);
+        } catch (e) {
+          debugPrint('Sync step ${msg['action']} warning: $e');
+        }
+      }
 
-      await _bridge.handleRuntimeMessage(
-        source: 'panel',
-        message: {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy},
-      );
-      await _bridge.handleRuntimeMessage(
-        source: 'panel',
-        message: {'action': 'REFRESH_UNSIGNED_ALERTS'},
-      );
-      await _bridge.handleRuntimeMessage(
-        source: 'panel',
-        message: {'action': 'REFRESH_STUDENTS'},
-      );
+      await safeStep({'action': 'REFRESH_LOGIN_INFO'}, 12);
+      await Future.delayed(const Duration(milliseconds: 300));
+
+      await Future.wait([
+        safeStep(
+            {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy},
+            20),
+        safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20),
+        safeStep({'action': 'REFRESH_STUDENTS'}, 20),
+      ]);
 
       await _offlineCache.markSyncedNow();
-      await _reloadOfflineCache();
+      await _reloadOfflineCache(rescheduleAlarms: true);
       if (!silent) {
         _showToast('Đã đồng bộ dữ liệu cá nhân về máy!');
       }
@@ -388,7 +448,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     };
   }
 
-  Future<Map<String, dynamic>> _searchStudentsOnline(String pattern) async {
+  Future<Map<String, dynamic>> _searchStudentsOnline(
+    String pattern, {
+    String? lop,
+  }) async {
     if (_bridge.pageController == null) {
       return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
     }
@@ -396,7 +459,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       source: 'panel',
       message: {
         'action': 'MOBILE_SEARCH_STUDENT_ONLINE',
-        'payload': {'pattern': pattern},
+        'payload': {
+          'pattern': pattern,
+          if (lop != null && lop.isNotEmpty) 'lop': lop,
+        },
       },
       onToast: _showToast,
     );
@@ -454,6 +520,65 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
 
+  Future<void> _maybePromptBackgroundPermissions() async {
+    if (!mounted) return;
+    final prefs = await SharedPreferences.getInstance();
+    if (!BackgroundPermissionService.instance.isAndroid) {
+      if (prefs.getBool('dnt_ios_perm_prompted_v1') == true) return;
+      await prefs.setBool('dnt_ios_perm_prompted_v1', true);
+      await LessonAlarmService.instance.requestPermissions();
+      return;
+    }
+    if (prefs.getBool('dnt_bg_perm_prompted_v2') == true) return;
+    final status = await BackgroundPermissionService.instance.checkStatus();
+    if (status.allGranted || !mounted) return;
+    await prefs.setBool('dnt_bg_perm_prompted_v2', true);
+    if (!mounted) return;
+    final lines = <String>[
+      '${status.notificationsGranted ? "✅" : "⚠️"} Gửi thông báo (nhắc tiết, SĐB, LBG)',
+      '${status.ignoringBatteryOptimizations ? "✅" : "⚠️"} Chạy nền không bị tiết kiệm pin tắt ngầm',
+      '${status.canScheduleExactAlarms ? "✅" : "⚠️"} Báo thức đúng giờ vào tiết',
+      '${status.canUseFullScreenIntent ? "✅" : "⚠️"} Hiện báo thức khi khóa màn hình',
+      if (!status.storageGranted) '⚠️ Đọc/lưu tệp giáo án & biểu mẫu',
+    ];
+    final grant = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.verified_user_rounded, color: Color(0xFF0068B7)),
+            SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Cấp quyền cần thiết khi bắt đầu',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
+        ),
+        content: Text(
+          'Để ứng dụng hoạt động ổn định (báo thức tiết dạy, nhắc SĐB cuối ngày, nhắc LBG, tải/nộp giáo án), Thầy/Cô nên cấp đủ các quyền sau:\n\n'
+          '${lines.join("\n")}\n\n'
+          'Có thể bấm Cấp quyền nhanh bất cứ lúc nào trong tab Tài khoản.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Để sau'),
+          ),
+          FilledButton.icon(
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.flash_on_rounded, size: 18),
+            label: const Text('Cấp nhanh tất cả'),
+          ),
+        ],
+      ),
+    );
+    if (grant == true) {
+      await BackgroundPermissionService.instance.requestAllPermissions();
+    }
+  }
+
   Future<void> _openSsoLogin({bool clearCookiesFirst = false}) async {
     if (clearCookiesFirst) {
       _hasAutoSyncedThisSession = false;
@@ -471,11 +596,19 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
 
   Future<void> _syncPanelTheme(bool isDark) async {
+    _lastSyncedPanelDark = isDark;
+    final scale = _settings.fontScale.clamp(0.85, 1.30);
+    _lastSyncedPanelFontScale = scale;
     try {
       await _bridge.panelController?.evaluateJavascript(
         source:
             'document.documentElement.classList.toggle("dnt-dark-mode", $isDark);'
-            'if (document.body) document.body.classList.toggle("dnt-dark-mode", $isDark);',
+            'document.documentElement.classList.toggle("dark-mode", $isDark);'
+            'if (document.body) {'
+            '  document.body.classList.toggle("dnt-dark-mode", $isDark);'
+            '  document.body.classList.toggle("dark-mode", $isDark);'
+            '  document.body.style.zoom = "${scale.toStringAsFixed(2)}";'
+            '}',
       );
     } catch (_) {}
   }
@@ -545,7 +678,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Tiện ích giáo viên',
+                      'Công cụ tiện ích',
                       style: TextStyle(
                         fontSize: 16,
                         fontWeight: FontWeight.w800,
@@ -637,7 +770,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                               style: TextStyle(
-                                fontSize: 11,
+                                fontSize: 12,
                                 color: cs.onSurfaceVariant,
                               ),
                             ),
@@ -842,7 +975,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 11.5,
+                  fontSize: 12,
                   fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
                   color: fg,
                 ),
@@ -889,7 +1022,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   icon: Icons.calendar_view_day_outlined,
                   activeIcon: Icons.calendar_view_day_rounded,
                   selected: _currentTab == 1,
-                  onTap: () => setState(() => _currentTab = 1),
+                  onTap: () => setState(() {
+                    _jumpWeekNum = null;
+                    _jumpThuNum = null;
+                    _tkbResetTick++;
+                    _currentTab = 1;
+                  }),
                 ),
                 buildItem(
                   label: 'Thông báo',
@@ -947,8 +1085,27 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final totalAlerts =
-        _dashboardData.unsignedAlerts.length + _dashboardData.ppctIssueCount;
+    if ((_lastSyncedPanelDark != isDark ||
+            _lastSyncedPanelFontScale != _settings.fontScale) &&
+        _bridge.panelController != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncPanelTheme(isDark);
+      });
+    }
+    final finishedAlertCount = LessonAlarmService.filterFinishedUnsignedAlerts(
+      _dashboardData.unsignedAlerts,
+      _bellSettings,
+    ).length;
+    final needNextWeekLbgCount =
+        LessonAlarmService.shouldShowNextWeekLbgReminder(
+      _dashboardData.lessons,
+      _bellSettings,
+    )
+            ? 1
+            : 0;
+    final totalAlerts = finishedAlertCount +
+        _dashboardData.ppctIssueCount +
+        needNextWeekLbgCount;
 
     return PopScope(
       canPop: false,
@@ -1044,7 +1201,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 11,
+                        fontSize: 12,
                         color: isDark
                             ? const Color(0xFF94A3B8)
                             : const Color(0xFF64748B),
@@ -1173,6 +1330,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               isSyncing: _isSyncing,
               initialWeekNum: _jumpWeekNum,
               initialThuNum: _jumpThuNum,
+              resetToCurrentTick: _tkbResetTick,
               onSyncOfflineData: () => _syncAllOfflineData(),
               onSignSingleLesson: _signSingleLesson,
               onOpenSdbClassPage: _openSdbClassPage,
@@ -1182,6 +1340,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             // 2: Thông báo & Cảnh báo
             NotificationsScreen(
               data: _dashboardData,
+              bellSettings: _bellSettings,
               hasAccount: _activeAccount != null,
               isSyncing: _isSyncing,
               onSyncOfflineData: () => _syncAllOfflineData(),
@@ -1215,6 +1374,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               accounts: _accounts,
               settings: _settings,
               bellSettings: _bellSettings,
+              unsignedAlerts: _dashboardData.unsignedAlerts,
               onBellSettingsChanged: _updateBellSettings,
               onDataChanged: (accounts, settings) {
                 setState(() {

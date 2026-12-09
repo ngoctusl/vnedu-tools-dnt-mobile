@@ -71,6 +71,7 @@ class AppAuthSettings {
   final bool autoOpenTeacher;
   final bool desktopMode;
   final String themeMode; // 'system', 'light', 'dark'
+  final double fontScale; // 0.85 .. 1.30 (mặc định 1.0)
 
   const AppAuthSettings({
     this.ssoUrl = defaultSsoUrl,
@@ -79,6 +80,7 @@ class AppAuthSettings {
     this.autoOpenTeacher = true,
     this.desktopMode = true,
     this.themeMode = 'system',
+    this.fontScale = 1.0,
   });
 
   AppAuthSettings copyWith({
@@ -88,6 +90,7 @@ class AppAuthSettings {
     bool? autoOpenTeacher,
     bool? desktopMode,
     String? themeMode,
+    double? fontScale,
   }) {
     return AppAuthSettings(
       ssoUrl: ssoUrl ?? this.ssoUrl,
@@ -96,6 +99,7 @@ class AppAuthSettings {
       autoOpenTeacher: autoOpenTeacher ?? this.autoOpenTeacher,
       desktopMode: desktopMode ?? this.desktopMode,
       themeMode: themeMode ?? this.themeMode,
+      fontScale: (fontScale ?? this.fontScale).clamp(0.85, 1.30),
     );
   }
 
@@ -106,6 +110,7 @@ class AppAuthSettings {
         'autoOpenTeacher': autoOpenTeacher,
         'desktopMode': desktopMode,
         'themeMode': themeMode,
+        'fontScale': fontScale,
       };
 
   factory AppAuthSettings.fromJson(Map<String, dynamic> json) {
@@ -123,6 +128,8 @@ class AppAuthSettings {
       autoOpenTeacher: json['autoOpenTeacher'] != false,
       desktopMode: json['desktopMode'] != false,
       themeMode: safeTheme,
+      fontScale: ((json['fontScale'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.85, 1.30),
     );
   }
 }

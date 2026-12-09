@@ -46,6 +46,11 @@ class LessonBellSettings {
   final String alertMode; // sound_vibrate_tts, sound_vibrate, vibrate_only, tts_only
   final String ringtoneStyle; // alarm, notification, silent
   final bool speakVietnamese; // đọc giọng tiếng Việt
+  final bool endOfDayUnsignedReminderEnabled; // nhắc tiết chưa ký SĐB cuối ngày
+  final String endOfDayUnsignedReminderTime; // mặc định 20:00
+  final bool lbgNextWeekReminderEnabled; // nhắc tạo LBG tuần sau
+  final int lbgNextWeekReminderWeekday; // 1=T2..6=T7 (mặc định), 7=CN
+  final String lbgNextWeekReminderTime; // mặc định 08:00
 
   const LessonBellSettings({
     this.enabled = false,
@@ -60,6 +65,11 @@ class LessonBellSettings {
     this.alertMode = 'sound_vibrate_tts',
     this.ringtoneStyle = 'alarm',
     this.speakVietnamese = true,
+    this.endOfDayUnsignedReminderEnabled = true,
+    this.endOfDayUnsignedReminderTime = '20:00',
+    this.lbgNextWeekReminderEnabled = true,
+    this.lbgNextWeekReminderWeekday = DateTime.saturday,
+    this.lbgNextWeekReminderTime = '08:00',
   });
 
   LessonBellSettings copyWith({
@@ -75,6 +85,11 @@ class LessonBellSettings {
     String? alertMode,
     String? ringtoneStyle,
     bool? speakVietnamese,
+    bool? endOfDayUnsignedReminderEnabled,
+    String? endOfDayUnsignedReminderTime,
+    bool? lbgNextWeekReminderEnabled,
+    int? lbgNextWeekReminderWeekday,
+    String? lbgNextWeekReminderTime,
   }) {
     return LessonBellSettings(
       enabled: enabled ?? this.enabled,
@@ -89,6 +104,16 @@ class LessonBellSettings {
       alertMode: alertMode ?? this.alertMode,
       ringtoneStyle: ringtoneStyle ?? this.ringtoneStyle,
       speakVietnamese: speakVietnamese ?? this.speakVietnamese,
+      endOfDayUnsignedReminderEnabled: endOfDayUnsignedReminderEnabled ??
+          this.endOfDayUnsignedReminderEnabled,
+      endOfDayUnsignedReminderTime:
+          endOfDayUnsignedReminderTime ?? this.endOfDayUnsignedReminderTime,
+      lbgNextWeekReminderEnabled:
+          lbgNextWeekReminderEnabled ?? this.lbgNextWeekReminderEnabled,
+      lbgNextWeekReminderWeekday:
+          lbgNextWeekReminderWeekday ?? this.lbgNextWeekReminderWeekday,
+      lbgNextWeekReminderTime:
+          lbgNextWeekReminderTime ?? this.lbgNextWeekReminderTime,
     );
   }
 
@@ -105,6 +130,11 @@ class LessonBellSettings {
         'alertMode': alertMode,
         'ringtoneStyle': ringtoneStyle,
         'speakVietnamese': speakVietnamese,
+        'endOfDayUnsignedReminderEnabled': endOfDayUnsignedReminderEnabled,
+        'endOfDayUnsignedReminderTime': endOfDayUnsignedReminderTime,
+        'lbgNextWeekReminderEnabled': lbgNextWeekReminderEnabled,
+        'lbgNextWeekReminderWeekday': lbgNextWeekReminderWeekday,
+        'lbgNextWeekReminderTime': lbgNextWeekReminderTime,
       };
 
   factory LessonBellSettings.fromJson(Map<String, dynamic> json) {
@@ -124,6 +154,16 @@ class LessonBellSettings {
       alertMode: (json['alertMode'] ?? 'sound_vibrate_tts').toString(),
       ringtoneStyle: (json['ringtoneStyle'] ?? 'alarm').toString(),
       speakVietnamese: json['speakVietnamese'] != false,
+      endOfDayUnsignedReminderEnabled:
+          json['endOfDayUnsignedReminderEnabled'] != false,
+      endOfDayUnsignedReminderTime:
+          (json['endOfDayUnsignedReminderTime'] ?? '20:00').toString(),
+      lbgNextWeekReminderEnabled: json['lbgNextWeekReminderEnabled'] != false,
+      lbgNextWeekReminderWeekday:
+          parseInt(json['lbgNextWeekReminderWeekday'], DateTime.saturday)
+              .clamp(DateTime.monday, DateTime.sunday),
+      lbgNextWeekReminderTime:
+          (json['lbgNextWeekReminderTime'] ?? '08:00').toString(),
     );
   }
 
@@ -202,6 +242,7 @@ class LessonAlarmService {
   final List<_ScheduledVoiceJob> _voiceJobs = [];
   final Set<String> _spokenKeys = {};
   LessonBellSettings _currentSettings = const LessonBellSettings();
+  VoidCallback? onOpenUnsignedAlerts;
 
   Future<LessonBellSettings> loadSettings() async {
     final prefs = await SharedPreferences.getInstance();
@@ -256,6 +297,10 @@ class LessonAlarmService {
         initSettings,
         onDidReceiveNotificationResponse: (resp) {
           final payload = resp.payload?.trim() ?? '';
+          if (payload == 'OPEN_UNSIGNED_ALERTS') {
+            onOpenUnsignedAlerts?.call();
+            return;
+          }
           if (payload.isNotEmpty && _shouldSpeak(_currentSettings)) {
             speakVietnamese(payload);
           }
@@ -406,14 +451,387 @@ class LessonAlarmService {
     );
   }
 
-  Future<int> rescheduleAll(
+  /// Kiểm tra một tiết chưa ký SĐB đã kết thúc giờ dạy hay chưa
+  /// dựa theo khung giờ tiết học đang cài đặt.
+  static bool isUnsignedAlertFinished(
+    UnsignedAlertEntry alert,
+    LessonBellSettings settings, {
+    DateTime? now,
+  }) {
+    final refNow = now ?? DateTime.now();
+    final today = DateTime(refNow.year, refNow.month, refNow.day);
+
+    DateTime? lessonDay;
+    final m = RegExp(r'^(\d{1,2})/(\d{1,2})(?:/(\d{4}))?$')
+        .firstMatch(alert.ngay.trim());
+    if (m != null) {
+      final d = int.parse(m.group(1)!);
+      final mo = int.parse(m.group(2)!);
+      int y;
+      if (m.group(3) != null) {
+        y = int.parse(m.group(3)!);
+      } else {
+        y = refNow.year;
+        if (refNow.month == 1 && mo == 12) {
+          y = refNow.year - 1;
+        } else if (refNow.month == 12 && mo == 1) {
+          y = refNow.year + 1;
+        }
+      }
+      lessonDay = DateTime(y, mo, d);
+    }
+
+    if (lessonDay != null) {
+      if (lessonDay.isBefore(today)) return true;
+      if (lessonDay.isAfter(today)) return false;
+    } else if (alert.thuNum >= 2 && alert.thuNum <= 7) {
+      final todayThu = refNow.weekday + 1; // Mon=2..Sun=8
+      if (alert.thuNum < todayThu) return true;
+      if (alert.thuNum > todayThu) return false;
+    } else {
+      return true;
+    }
+
+    // Tiết dạy trong ngày hôm nay: chỉ hiển thị sau khi hết tiết dạy
+    final buoiLower = alert.buoi.trim().toLowerCase();
+    final buoiCode =
+        (buoiLower == '2' || buoiLower.contains('chi')) ? '2' : '1';
+    final nums = RegExp(r'\d+')
+        .allMatches(alert.tiet)
+        .map((match) => int.tryParse(match.group(0) ?? '') ?? 0)
+        .where((v) => v >= 1 && v <= 5)
+        .toList();
+    final endTiet = nums.isNotEmpty
+        ? nums.reduce((a, b) => a > b ? a : b)
+        : 5;
+    final range = settings.computePeriodTime(buoiCode, endTiet);
+    final nowMinutes = refNow.hour * 60 + refNow.minute;
+    return nowMinutes >= range.endMinutes;
+  }
+
+  static List<UnsignedAlertEntry> filterFinishedUnsignedAlerts(
+    List<UnsignedAlertEntry> alerts,
+    LessonBellSettings settings, {
+    DateTime? now,
+  }) {
+    final refNow = now ?? DateTime.now();
+    return alerts
+        .where((a) => isUnsignedAlertFinished(a, settings, now: refNow))
+        .toList();
+  }
+
+  String _buildUnsignedSummaryBody(List<UnsignedAlertEntry> alerts) {
+    if (alerts.isEmpty) {
+      return 'Hiện không có tiết nào chưa ký Sổ đầu bài.';
+    }
+    final lines = <String>[];
+    final maxShow = alerts.length > 8 ? 8 : alerts.length;
+    for (int i = 0; i < maxShow; i++) {
+      final a = alerts[i];
+      final tietStr = a.tiet.trim().isNotEmpty ? 'Tiết ${a.tiet}' : '${a.soTiet} tiết';
+      final dayPart = a.ngay.trim().isNotEmpty ? ' (${a.ngay})' : '';
+      lines.add('• Lớp ${a.lop} - ${a.mon}: $tietStr$dayPart');
+    }
+    if (alerts.length > maxShow) {
+      lines.add('... và ${alerts.length - maxShow} mục chưa ký khác');
+    }
+    return lines.join('\n');
+  }
+
+  NotificationDetails _buildUnsignedReminderDetails(
+    String title,
+    String bigBody,
+  ) {
+    final androidDetails = AndroidNotificationDetails(
+      'dnt_unsigned_sdb_eod',
+      'Nhắc tiết chưa ký Sổ đầu bài cuối ngày',
+      channelDescription: 'Hiển thị danh sách tiết chưa ký Sổ đầu bài vào cuối ngày',
+      importance: Importance.high,
+      priority: Priority.high,
+      styleInformation: BigTextStyleInformation(
+        bigBody,
+        contentTitle: title,
+        summaryText: 'Chạm để mở danh sách tiết chưa ký',
+      ),
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    return NotificationDetails(android: androidDetails, iOS: iosDetails);
+  }
+
+  Future<int> _scheduleEndOfDayUnsignedReminders(
+    List<UnsignedAlertEntry> unsignedAlerts,
+    LessonBellSettings settings,
+  ) async {
+    if (!settings.endOfDayUnsignedReminderEnabled || unsignedAlerts.isEmpty) {
+      return 0;
+    }
+    final totalMin = LessonBellSettings.parseHmToMinutes(
+      settings.endOfDayUnsignedReminderTime,
+      20 * 60,
+    );
+    final hour = totalMin ~/ 60;
+    final minute = totalMin % 60;
+    final now = DateTime.now();
+
+    int scheduled = 0;
+    for (int offset = 0; offset < 7; offset++) {
+      final targetDate = DateTime(now.year, now.month, now.day + offset, hour, minute);
+      if (!targetDate.isAfter(now)) continue;
+      final finishedByTarget = filterFinishedUnsignedAlerts(
+        unsignedAlerts,
+        settings,
+        now: targetDate,
+      );
+      if (finishedByTarget.isEmpty) continue;
+      final totalTiet = finishedByTarget.fold<int>(
+          0, (sum, a) => sum + (a.soTiet > 0 ? a.soTiet : 1));
+      final title = '📝 Còn $totalTiet tiết chưa ký Sổ đầu bài';
+      final bigBody = _buildUnsignedSummaryBody(finishedByTarget);
+      final details = _buildUnsignedReminderDetails(title, bigBody);
+      final notifId = 5000 + offset;
+      try {
+        final tzDate = tz.TZDateTime.from(targetDate, tz.local);
+        await _plugin.zonedSchedule(
+          notifId,
+          title,
+          bigBody,
+          tzDate,
+          details,
+          androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: 'OPEN_UNSIGNED_ALERTS',
+        );
+        scheduled++;
+      } catch (_) {
+        try {
+          final tzDate = tz.TZDateTime.from(targetDate, tz.local);
+          await _plugin.zonedSchedule(
+            notifId,
+            title,
+            bigBody,
+            tzDate,
+            details,
+            androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+            uiLocalNotificationDateInterpretation:
+                UILocalNotificationDateInterpretation.absoluteTime,
+            payload: 'OPEN_UNSIGNED_ALERTS',
+          );
+          scheduled++;
+        } catch (e2) {
+          debugPrint('Schedule EOD unsigned reminder failed: $e2');
+        }
+      }
+    }
+    return scheduled;
+  }
+
+  Future<void> testEndOfDayUnsignedReminder(
+    LessonBellSettings settings,
+    List<UnsignedAlertEntry> unsignedAlerts,
+  ) async {
+    _currentSettings = settings;
+    await requestPermissions();
+    final finishedNow =
+        filterFinishedUnsignedAlerts(unsignedAlerts, settings);
+    final hasReal = finishedNow.isNotEmpty;
+    final totalTiet = hasReal
+        ? finishedNow.fold<int>(
+            0, (sum, a) => sum + (a.soTiet > 0 ? a.soTiet : 1))
+        : 2;
+    final title = hasReal
+        ? '📝 Còn $totalTiet tiết chưa ký Sổ đầu bài'
+        : '📝 Mẫu nhắc cuối ngày (${settings.endOfDayUnsignedReminderTime}): Còn 2 tiết chưa ký SĐB';
+    final bigBody = hasReal
+        ? _buildUnsignedSummaryBody(finishedNow)
+        : '• Lớp 7A - Tin học: Tiết 2 (Hôm nay)\n• Lớp 8B - Tin học: Tiết 4 (Hôm nay)\n(Hiện dữ liệu của bạn không có tiết chưa ký nào)';
+    try {
+      await _plugin.show(
+        9998,
+        title,
+        bigBody,
+        _buildUnsignedReminderDetails(title, bigBody),
+        payload: 'OPEN_UNSIGNED_ALERTS',
+      );
+    } catch (e) {
+      debugPrint('Test EOD reminder warning: $e');
+    }
+  }
+
+  static String weekdayLabel(int weekday) {
+    switch (weekday) {
+      case DateTime.monday:
+        return 'Thứ 2';
+      case DateTime.tuesday:
+        return 'Thứ 3';
+      case DateTime.wednesday:
+        return 'Thứ 4';
+      case DateTime.thursday:
+        return 'Thứ 5';
+      case DateTime.friday:
+        return 'Thứ 6';
+      case DateTime.saturday:
+        return 'Thứ 7';
+      case DateTime.sunday:
+        return 'Chủ nhật';
+      default:
+        return 'Thứ 7';
+    }
+  }
+
+  /// Kiểm tra đến ngày nhắc trong tuần (mặc định Thứ 7) mà LBG tuần sau vẫn chưa có tiết nào.
+  static bool shouldShowNextWeekLbgReminder(
+    List<LessonEntry> lessons,
+    LessonBellSettings settings, {
+    DateTime? now,
+  }) {
+    if (!settings.lbgNextWeekReminderEnabled || lessons.isEmpty) return false;
+    final refNow = now ?? DateTime.now();
+    if (refNow.weekday < settings.lbgNextWeekReminderWeekday) return false;
+    return isNextWeekLbgMissing(lessons, now: refNow);
+  }
+
+  static bool isNextWeekLbgMissing(
+    List<LessonEntry> lessons, {
+    DateTime? now,
+  }) {
+    if (lessons.isEmpty) return false;
+    final refNow = now ?? DateTime.now();
+    final today = DateTime(refNow.year, refNow.month, refNow.day);
+    final curMonday = today.subtract(Duration(days: today.weekday - 1));
+    final nextMonday = curMonday.add(const Duration(days: 7));
+    final nextSunday = nextMonday.add(const Duration(days: 6));
+
+    for (final l in lessons) {
+      final d = _parseDate(l.ngayFull);
+      if (d == null) continue;
+      if (!d.isBefore(nextMonday) && !d.isAfter(nextSunday)) {
+        return false; // Đã có tiết LBG cho tuần sau
+      }
+    }
+    return true;
+  }
+
+  static String nextWeekRangeLabel({DateTime? now}) {
+    final refNow = now ?? DateTime.now();
+    final today = DateTime(refNow.year, refNow.month, refNow.day);
+    final curMonday = today.subtract(Duration(days: today.weekday - 1));
+    final nextMonday = curMonday.add(const Duration(days: 7));
+    final nextSunday = nextMonday.add(const Duration(days: 6));
+    String fmt(DateTime d) =>
+        '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
+    return '${fmt(nextMonday)} – ${fmt(nextSunday)}';
+  }
+
+  Future<void> _scheduleNextWeekLbgReminder(
     List<LessonEntry> lessons,
     LessonBellSettings settings,
   ) async {
+    if (!settings.lbgNextWeekReminderEnabled || lessons.isEmpty) return;
+    final now = DateTime.now();
+    final totalMin = LessonBellSettings.parseHmToMinutes(
+      settings.lbgNextWeekReminderTime,
+      8 * 60,
+    );
+    final hour = totalMin ~/ 60;
+    final minute = totalMin % 60;
+
+    // Tìm ngày nhắc gần nhất trong tuần hiện tại hoặc tuần tới
+    final today = DateTime(now.year, now.month, now.day);
+    int deltaDays = settings.lbgNextWeekReminderWeekday - today.weekday;
+    if (deltaDays < 0) deltaDays += 7;
+    var targetDate = DateTime(
+      today.year,
+      today.month,
+      today.day + deltaDays,
+      hour,
+      minute,
+    );
+    if (!targetDate.isAfter(now)) {
+      targetDate = targetDate.add(const Duration(days: 7));
+    }
+
+    if (!isNextWeekLbgMissing(lessons, now: targetDate)) return;
+
+    final rangeStr = nextWeekRangeLabel(now: targetDate);
+    const title = '📅 Nhắc tạo Lịch báo giảng tuần sau';
+    final body =
+        'Tuần tới ($rangeStr) chưa có Lịch báo giảng. Chạm để kiểm tra và tạo LBG.';
+    const androidDetails = AndroidNotificationDetails(
+      'dnt_lbg_next_week_reminder',
+      'Nhắc tạo Lịch báo giảng tuần sau',
+      channelDescription: 'Nhắc tạo Lịch báo giảng khi tuần tới chưa có dữ liệu',
+      importance: Importance.high,
+      priority: Priority.high,
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    const details = NotificationDetails(
+      android: androidDetails,
+      iOS: iosDetails,
+    );
+
+    try {
+      final tzDate = tz.TZDateTime.from(targetDate, tz.local);
+      await _plugin.zonedSchedule(
+        6000,
+        title,
+        body,
+        tzDate,
+        details,
+        androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
+        uiLocalNotificationDateInterpretation:
+            UILocalNotificationDateInterpretation.absoluteTime,
+        payload: 'OPEN_UNSIGNED_ALERTS',
+      );
+    } catch (_) {
+      try {
+        final tzDate = tz.TZDateTime.from(targetDate, tz.local);
+        await _plugin.zonedSchedule(
+          6000,
+          title,
+          body,
+          tzDate,
+          details,
+          androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
+          uiLocalNotificationDateInterpretation:
+              UILocalNotificationDateInterpretation.absoluteTime,
+          payload: 'OPEN_UNSIGNED_ALERTS',
+        );
+      } catch (e2) {
+        debugPrint('Schedule LBG reminder failed: $e2');
+      }
+    }
+  }
+
+  Future<int> rescheduleAll(
+    List<LessonEntry> lessons,
+    LessonBellSettings settings, {
+    List<UnsignedAlertEntry> unsignedAlerts = const [],
+  }) async {
     _currentSettings = settings;
-    await initialize();
-    await _plugin.cancelAll();
+    try {
+      await initialize();
+    } catch (e) {
+      debugPrint('Alarm initialize warning: $e');
+    }
+    try {
+      await _plugin.cancelAll();
+    } catch (e) {
+      debugPrint('Alarm cancelAll warning: $e');
+    }
     _voiceJobs.clear();
+
+    // Always schedule end-of-day unsigned SĐB reminder independently of lesson bells
+    await _scheduleEndOfDayUnsignedReminders(unsignedAlerts, settings);
+    await _scheduleNextWeekLbgReminder(lessons, settings);
 
     if (!settings.enabled || lessons.isEmpty) {
       return 0;
@@ -538,13 +956,25 @@ class LessonAlarmService {
         payload: voiceText,
       );
     } catch (_) {
-      await _plugin.show(
-        9999,
-        '🔔 Chuẩn bị vào tiết 1 • Lớp 7A',
-        'Thử chuông báo thức • VnEdu Tools - DNT',
-        _buildDetails(settings),
-        payload: voiceText,
-      );
+      try {
+        await _plugin.show(
+          9999,
+          '🔔 Chuẩn bị vào tiết 1 • Lớp 7A',
+          'Thử chuông báo thức • VnEdu Tools - DNT',
+          _buildDetails(settings),
+          payload: voiceText,
+        );
+      } catch (e) {
+        debugPrint('Test notification fallback warning: $e');
+      }
+    }
+    if (_shouldSpeak(settings)) {
+      Future.delayed(const Duration(seconds: 5), () {
+        if (!_spokenKeys.contains('test_${triggerAt.millisecondsSinceEpoch}')) {
+          _spokenKeys.add('test_${triggerAt.millisecondsSinceEpoch}');
+          speakVietnamese(voiceText);
+        }
+      });
     }
   }
 

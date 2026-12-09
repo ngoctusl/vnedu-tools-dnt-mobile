@@ -77,7 +77,7 @@
                             <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end;">
                                 <span class="kt-badge clickable" id="studentDataSummary" title="Bấm để xem danh sách học sinh toàn trường">Đang chờ tải DS...</span>
                                 <button type="button" class="kt-mini-btn" id="reloadStudentsBtn" title="Tải lại danh sách học sinh trực tiếp từ hệ thống vnEdu">🔄 Tải lại DS</button>
-                                <label title="Tự động cập nhật danh sách học sinh khi mở hoặc F5 trang vnEdu" style="display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;color:#334155;cursor:pointer;margin:0;white-space:nowrap;">
+                                <label title="Tự động cập nhật danh sách học sinh khi mở hoặc làm mới trang vnEdu" style="display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;color:#334155;cursor:pointer;margin:0;white-space:nowrap;">
                                     <input type="checkbox" id="autoLoadStudentsChk" checked style="width:auto;margin:0;cursor:pointer;"> Tải tự động
                                 </label>
                             </div>
@@ -206,8 +206,20 @@
                 </select>
             </div>
 
+            <div id="autoSignAfterLessonRow" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;flex:0 0 auto;">
+                <label for="autoSignAfterLessonChk" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:#1e293b;margin:0;cursor:pointer;user-select:none;">
+                    <input type="checkbox" id="autoSignAfterLessonChk" style="width:auto;margin:0;cursor:pointer;">
+                    ⏱️ Ký tự động ngay sau tiết dạy
+                </label>
+            </div>
+
+            <div id="autoSignStartTimeRow" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;flex:0 0 auto;">
+                <label for="autoSignAfterTimeInput" style="font-size:12px;font-weight:700;color:#1e293b;margin:0;white-space:nowrap;">⏰ Ký tự động từ sau:</label>
+                <input type="time" id="autoSignAfterTimeInput" value="17:00" style="width:128px;max-width:140px;padding:4px 8px;font-size:13px;font-weight:700;border-radius:8px;" title="Chỉ tự động ký Sổ đầu bài khi thời gian trong ngày từ sau mốc giờ này">
+            </div>
+
             <div class="btn-row" style="align-items:center;">
-                <label title="Ký tự động SĐB khi mở/F5 trang vnEdu nếu có tiết chưa ký đến hôm nay (khi bật sẽ khoá nút Ký SĐB thủ công)" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:#047857;background:#ecfdf5;border:1px solid #a7f3d0;padding:6px 8px;border-radius:7px;cursor:pointer;margin:0;white-space:nowrap;user-select:none;">
+                <label title="Ký tự động SĐB khi mở hoặc làm mới trang vnEdu nếu có tiết chưa ký đến hôm nay (khi bật sẽ khoá nút Ký SĐB thủ công)" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:#047857;background:#ecfdf5;border:1px solid #a7f3d0;padding:6px 8px;border-radius:7px;cursor:pointer;margin:0;white-space:nowrap;user-select:none;">
                     <input type="checkbox" id="autoSignOnLoadChk" style="width:auto;margin:0;cursor:pointer;"> Ký tự động
                 </label>
                 <button type="button" class="btn btn-primary" id="runApiSignBtn" style="flex: 1.25; background: linear-gradient(135deg, #059669, #10b981);" title="Ký SĐB trực tiếp qua API siêu tốc theo LBG/KHDH (tự đồng bộ điểm danh &amp; nhận xét GVCN)">⚡ Ký SĐB</button>
@@ -680,7 +692,7 @@
                         <span>đến</span>
                         <input type="number" id="sdbDenTuan" min="1" max="40" value="18" style="width:40px;padding:2px 3px;font-size:12px;">
                     </div>
-                    <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;color:#475569;cursor:pointer;margin:0;" title="Tự động tải ngầm SĐB ngay khi mở hoặc F5 trang vnEdu">
+                    <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;color:#475569;cursor:pointer;margin:0;" title="Tự động tải ngầm SĐB ngay khi mở hoặc làm mới trang vnEdu">
                         <input type="checkbox" id="sdbAutoLoadBg" style="width:auto;margin:0;"> Tự tải nền
                     </label>
                     <div style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;">

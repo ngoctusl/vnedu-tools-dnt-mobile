@@ -97,6 +97,12 @@ def configure_android():
                 '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n'
                 '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
                 '    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>\n'
+                '    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>\n'
+                '    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>\n'
+                '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
+                '    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>\n'
+                '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n'
+                '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n'
                 '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n'
                 '    <uses-permission android:name="android.permission.VIBRATE"/>\n'
                 '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n\n'
@@ -142,6 +148,31 @@ def configure_android():
         manifest.write_text(text, encoding="utf-8")
         print("[OK] Patched AndroidManifest.xml")
 
+
+    # Write ProGuard/R8 rules to preserve Gson TypeToken generic signatures for flutter_local_notifications
+    proguard_rules = Path("android/app/proguard-rules.pro")
+    proguard_rules.parent.mkdir(parents=True, exist_ok=True)
+    proguard_rules.write_text(
+        """# Preserve generic signatures for Gson TypeToken (fixes flutter_local_notifications R8 crash)
+-keepattributes Signature
+-keepattributes *Annotation*
+-keepattributes EnclosingMethod
+-keepattributes InnerClasses
+
+-keep class com.google.gson.** { *; }
+-keep class * extends com.google.gson.reflect.TypeToken
+-keep public class * extends com.google.gson.TypeAdapter
+-keep public class * extends com.google.gson.TypeAdapterFactory
+-keep public class * extends com.google.gson.JsonSerializer
+-keep public class * extends com.google.gson.JsonDeserializer
+
+-keep class com.dexterous.flutterlocalnotifications.** { *; }
+-dontwarn com.dexterous.flutterlocalnotifications.**
+""",
+        encoding="utf-8",
+    )
+    print("[OK] Wrote android/app/proguard-rules.pro (Gson TypeToken & notifications keep rules)")
+
     kts_path = Path("android/app/build.gradle.kts")
     if kts_path.exists():
         g = kts_path.read_text(encoding="utf-8")
@@ -153,6 +184,18 @@ def configure_android():
                 "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
                 1,
             )
+        if "proguard-rules.pro" not in g:
+            g = g.replace(
+                'signingConfig = signingConfigs.getByName("release")',
+                'signingConfig = signingConfigs.getByName("release")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
+                1,
+            )
+            if "proguard-rules.pro" not in g:
+                g = g.replace(
+                    'signingConfig = signingConfigs.getByName("debug")',
+                    'signingConfig = signingConfigs.getByName("debug")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
+                    1,
+                )
         if "desugar_jdk_libs" not in g:
             g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
         kts_path.write_text(g, encoding="utf-8")
@@ -169,10 +212,227 @@ def configure_android():
                 "compileOptions {\n        coreLibraryDesugaringEnabled true",
                 1,
             )
+        if "proguard-rules.pro" not in g:
+            g = g.replace(
+                "signingConfig signingConfigs.release",
+                'signingConfig signingConfigs.release\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"',
+                1,
+            )
+            if "proguard-rules.pro" not in g:
+                g = g.replace(
+                    "signingConfig signingConfigs.debug",
+                    'signingConfig signingConfigs.debug\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"',
+                    1,
+                )
         if "desugar_jdk_libs" not in g:
             g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
         groovy_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {groovy_path} (desugaring enabled)")
+
+
+
+
+def configure_android_main_activity():
+    kotlin_root = Path("android/app/src/main/kotlin")
+    if not kotlin_root.exists():
+        print("[WARN] android/app/src/main/kotlin not found, skipping MainActivity patch")
+        return
+    candidates = list(kotlin_root.rglob("MainActivity.kt"))
+    if not candidates:
+        print("[WARN] MainActivity.kt not found")
+        return
+    target = candidates[0]
+    old_text = target.read_text(encoding="utf-8")
+    pkg_match = re.search(r"^package\s+([\w.]+)", old_text, re.M)
+    pkg_name = pkg_match.group(1) if pkg_match else "com.dnt.vnedu_tools_dnt"
+
+    kt_code = f"""package {pkg_name}
+
+import android.Manifest
+import android.app.AlarmManager
+import android.app.NotificationManager
+import android.content.pm.PackageManager
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+
+class MainActivity : FlutterActivity() {{
+    private val channelName = "vnedu_tools_dnt/permissions"
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+            .setMethodCallHandler {{ call, result ->
+                when (call.method) {{
+                    "checkPermissions" -> {{
+                        val notifGranted = NotificationManagerCompat.from(this).areNotificationsEnabled()
+                        val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                        val ignoringBattery = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                            pm?.isIgnoringBatteryOptimizations(packageName) ?: true
+                        }} else {{
+                            true
+                        }}
+                        val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                        val canExactAlarm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
+                            am?.canScheduleExactAlarms() ?: true
+                        }} else {{
+                            true
+                        }}
+                        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                        val canFullScreen = if (Build.VERSION.SDK_INT >= 34) {{
+                            nm?.canUseFullScreenIntent() ?: true
+                        }} else {{
+                            true
+                        }}
+                        val storageGranted = if (Build.VERSION.SDK_INT <= 32) {{
+                            ContextCompat.checkSelfPermission(
+                                this,
+                                Manifest.permission.READ_EXTERNAL_STORAGE
+                            ) == PackageManager.PERMISSION_GRANTED
+                        }} else {{
+                            true
+                        }}
+                        result.success(
+                            mapOf(
+                                "notificationsGranted" to notifGranted,
+                                "ignoringBatteryOptimizations" to ignoringBattery,
+                                "canScheduleExactAlarms" to canExactAlarm,
+                                "canUseFullScreenIntent" to canFullScreen,
+                                "storageGranted" to storageGranted,
+                                "manufacturer" to (Build.MANUFACTURER ?: "")
+                            )
+                        )
+                    }}
+                    "requestIgnoreBatteryOptimizations" -> {{
+                        try {{
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                                val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+                                if (pm == null || !pm.isIgnoringBatteryOptimizations(packageName)) {{
+                                    val intent = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {{
+                                        data = Uri.parse("package:$packageName")
+                                    }}
+                                    startActivity(intent)
+                                }}
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            try {{
+                                val fallback = Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                                startActivity(fallback)
+                                result.success(true)
+                            }} catch (_: Exception) {{
+                                result.success(false)
+                            }}
+                        }}
+                    }}
+                    "requestExactAlarmPermission" -> {{
+                        try {{
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
+                                val intent = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {{
+                                    data = Uri.parse("package:$packageName")
+                                }}
+                                startActivity(intent)
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "openAppNotificationSettings" -> {{
+                        try {{
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {{
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                }}
+                            }} else {{
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+                                    data = Uri.parse("package:$packageName")
+                                }}
+                            }}
+                            startActivity(intent)
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "requestStoragePermission" -> {{
+                        try {{
+                            if (Build.VERSION.SDK_INT <= 32) {{
+                                val perms = if (Build.VERSION.SDK_INT <= 29) {{
+                                    arrayOf(
+                                        Manifest.permission.READ_EXTERNAL_STORAGE,
+                                        Manifest.permission.WRITE_EXTERNAL_STORAGE
+                                    )
+                                }} else {{
+                                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
+                                }}
+                                ActivityCompat.requestPermissions(this, perms, 4012)
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "requestFullScreenIntentPermission" -> {{
+                        try {{
+                            if (Build.VERSION.SDK_INT >= 34) {{
+                                val intent = Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT").apply {{
+                                    data = Uri.parse("package:$packageName")
+                                }}
+                                startActivity(intent)
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "openAppBatterySettings" -> {{
+                        val oemIntents = listOf(
+                            Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
+                            Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
+                            Intent().setComponent(ComponentName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity")),
+                            Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
+                            Intent().setComponent(ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
+                        )
+                        var opened = false
+                        for (oi in oemIntents) {{
+                            try {{
+                                if (packageManager.resolveActivity(oi, 0) != null) {{
+                                    startActivity(oi)
+                                    opened = true
+                                    break
+                                }}
+                            }} catch (_: Exception) {{}}
+                        }}
+                        if (!opened) {{
+                            try {{
+                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+                                    data = Uri.parse("package:$packageName")
+                                }}
+                                startActivity(intent)
+                                opened = true
+                            }} catch (_: Exception) {{}}
+                        }}
+                        result.success(opened)
+                    }}
+                    else -> result.notImplemented()
+                }}
+            }}
+    }}
+}}
+"""
+    target.write_text(kt_code, encoding="utf-8")
+    print(f"[OK] Patched {target} with background permission MethodChannel")
 
 
 def configure_ios():
@@ -227,5 +487,6 @@ if __name__ == "__main__":
     sync_app_version()
     patch_pub_cache_proguard()
     configure_android()
+    configure_android_main_activity()
     configure_android_signing()
     configure_ios()

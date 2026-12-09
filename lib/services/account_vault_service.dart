@@ -15,18 +15,41 @@ class AccountVaultService {
   Future<List<VnEduAccount>> loadAccounts() async {
     try {
       final raw = await _secureStorage.read(key: _accountsKey);
-      if (raw == null || raw.isEmpty) return [];
-      return VnEduAccount.decodeList(raw);
+      if (raw != null && raw.isNotEmpty) {
+        return VnEduAccount.decodeList(raw);
+      }
     } catch (_) {
-      return [];
+      // Recover if Android Keystore was invalidated after OS/ROM update
+      try {
+        await _secureStorage.deleteAll();
+      } catch (_) {}
     }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final fallback = prefs.getString('${_accountsKey}_fallback');
+      if (fallback != null && fallback.isNotEmpty) {
+        return VnEduAccount.decodeList(fallback);
+      }
+    } catch (_) {}
+    return [];
   }
 
   Future<void> saveAccounts(List<VnEduAccount> accounts) async {
-    await _secureStorage.write(
-      key: _accountsKey,
-      value: VnEduAccount.encodeList(accounts),
-    );
+    final encoded = VnEduAccount.encodeList(accounts);
+    try {
+      await _secureStorage.write(key: _accountsKey, value: encoded);
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('${_accountsKey}_fallback');
+    } catch (_) {
+      try {
+        await _secureStorage.deleteAll();
+        await _secureStorage.write(key: _accountsKey, value: encoded);
+      } catch (_) {
+        // Safe fallback on devices with broken Keystore so user is never blocked
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('${_accountsKey}_fallback', encoded);
+      }
+    }
   }
 
   Future<VnEduAccount?> getActiveAccount() async {

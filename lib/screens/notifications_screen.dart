@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import '../services/offline_cache_service.dart';
+import '../services/lesson_alarm_service.dart';
 
 class NotificationsScreen extends StatelessWidget {
   final OfflineDashboardData data;
+  final LessonBellSettings bellSettings;
   final bool hasAccount;
   final bool isSyncing;
   final Future<void> Function() onSyncOfflineData;
@@ -13,6 +15,7 @@ class NotificationsScreen extends StatelessWidget {
   const NotificationsScreen({
     super.key,
     required this.data,
+    required this.bellSettings,
     required this.hasAccount,
     required this.isSyncing,
     required this.onSyncOfflineData,
@@ -25,8 +28,20 @@ class NotificationsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final hasAnyAlert =
-        !hasAccount || data.unsignedAlerts.isNotEmpty || data.ppctIssueCount > 0;
+    final finishedUnsignedAlerts =
+        LessonAlarmService.filterFinishedUnsignedAlerts(
+      data.unsignedAlerts,
+      bellSettings,
+    );
+    final needCreateNextWeekLbg =
+        LessonAlarmService.shouldShowNextWeekLbgReminder(
+      data.lessons,
+      bellSettings,
+    );
+    final hasAnyAlert = !hasAccount ||
+        needCreateNextWeekLbg ||
+        finishedUnsignedAlerts.isNotEmpty ||
+        data.ppctIssueCount > 0;
 
     return RefreshIndicator(
       onRefresh: onSyncOfflineData,
@@ -79,6 +94,36 @@ class NotificationsScreen extends StatelessWidget {
               ),
             ),
 
+          if (needCreateNextWeekLbg) ...[
+            const SizedBox(height: 6),
+            Card(
+              color: isDark ? const Color(0xFF422006) : const Color(0xFFFFFBEB),
+              child: ListTile(
+                leading: Icon(
+                  Icons.event_note_rounded,
+                  color: isDark ? const Color(0xFFFBBF24) : const Color(0xFFD97706),
+                ),
+                title: Text(
+                  'Chưa tạo Lịch báo giảng tuần sau',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF92400E),
+                  ),
+                ),
+                subtitle: Text(
+                  'Tuần tới (${LessonAlarmService.nextWeekRangeLabel()}) chưa có tiết nào trong LBG (nhắc từ ${LessonAlarmService.weekdayLabel(bellSettings.lbgNextWeekReminderWeekday)}). Chạm để mở Lịch báo giảng.',
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+                trailing: TextButton(
+                  onPressed: onJumpToKhdhIssues,
+                  child: const Text('Tạo LBG'),
+                ),
+                onTap: onJumpToKhdhIssues,
+              ),
+            ),
+          ],
+
           if (data.ppctIssueCount > 0) ...[
             const SizedBox(height: 6),
             Card(
@@ -115,7 +160,7 @@ class NotificationsScreen extends StatelessWidget {
                 style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
               ),
               const Spacer(),
-              if (data.unsignedAlerts.isNotEmpty)
+              if (finishedUnsignedAlerts.isNotEmpty)
                 Container(
                   padding:
                       const EdgeInsets.symmetric(horizontal: 10, vertical: 3),
@@ -124,7 +169,7 @@ class NotificationsScreen extends StatelessWidget {
                     borderRadius: BorderRadius.circular(14),
                   ),
                   child: Text(
-                    '${data.unsignedAlerts.length} lượt',
+                    '${finishedUnsignedAlerts.length} lượt',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
@@ -136,7 +181,7 @@ class NotificationsScreen extends StatelessWidget {
           ),
           const SizedBox(height: 8),
 
-          if (data.unsignedAlerts.isEmpty)
+          if (finishedUnsignedAlerts.isEmpty)
             Card(
               child: Padding(
                 padding: const EdgeInsets.all(24),
@@ -153,7 +198,7 @@ class NotificationsScreen extends StatelessWidget {
                     Text(
                       data.lastSyncedAt.isEmpty
                           ? 'Chưa có dữ liệu cảnh báo. Hãy đăng nhập vnEdu và bấm Đồng bộ.'
-                          : 'Tuyệt vời! Hiện không có tiết nào chưa ký Sổ đầu bài.',
+                          : (data.unsignedAlerts.isNotEmpty ? 'Hiện chưa có tiết nào đã dạy xong mà chưa ký Sổ đầu bài (tiết chưa hết giờ sẽ tự hiện sau khi hết tiết).' : 'Tuyệt vời! Hiện không có tiết nào chưa ký Sổ đầu bài.'),
                       textAlign: TextAlign.center,
                       style: TextStyle(color: cs.onSurfaceVariant),
                     ),
@@ -162,7 +207,7 @@ class NotificationsScreen extends StatelessWidget {
               ),
             )
           else
-            ...data.unsignedAlerts.map(
+            ...finishedUnsignedAlerts.map(
               (a) => Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 child: ListTile(

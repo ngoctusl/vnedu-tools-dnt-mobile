@@ -120,15 +120,31 @@
     return { info, token, uid, year, classes };
   }
 
+  function extractList(json) {
+    if (!json) return [];
+    if (Array.isArray(json)) return json;
+    if (Array.isArray(json.aRoot)) return json.aRoot;
+    if (Array.isArray(json.data)) return json.data;
+    if (Array.isArray(json.rows)) return json.rows;
+    if (Array.isArray(json.result)) return json.result;
+    if (Array.isArray(json.items)) return json.items;
+    if (json.data && typeof json.data === 'object') {
+      if (Array.isArray(json.data.aRoot)) return json.data.aRoot;
+      if (Array.isArray(json.data.rows)) return json.data.rows;
+      if (Array.isArray(json.data.items)) return json.data.items;
+    }
+    return [];
+  }
+
   function findClassObj(classes, lopName) {
     const target = normVn(lopName).replace(/\s+/g, '');
     if (!target) return null;
     return (
       classes.find(
-        (c) => normVn(c.name || c.ten_lop || c.lop || '').replace(/\s+/g, '') === target
+        (c) => normVn(c.tenLop || c.name || c.ten_lop || c.lop || '').replace(/\s+/g, '') === target
       ) ||
       classes.find((c) =>
-        normVn(c.name || c.ten_lop || c.lop || '').replace(/\s+/g, '').includes(target)
+        normVn(c.tenLop || c.name || c.ten_lop || c.lop || '').replace(/\s+/g, '').includes(target)
       ) ||
       null
     );
@@ -276,9 +292,9 @@
     return { ok: false, error: errMsg, sdbUrl };
   }
 
-  async function searchStudentsOnline(pattern) {
+  async function searchStudentsOnline(pattern, lopHint) {
     const origin = getOrigin();
-    const { token, uid, year } = await getAuthContext();
+    const { info, token, uid, year, classes } = await getAuthContext();
     if (!token) {
       return {
         ok: false,
@@ -289,36 +305,117 @@
     if (!q) {
       return { ok: false, error: 'Vui lòng nhập tên học sinh cần tìm.' };
     }
-    const qs = new URLSearchParams({
-      call: 'edu.hoc_sinh.search',
-      _dc: String(Date.now()),
-      ...(uid ? { my_user_id: String(uid) } : {}),
-      app_nam_hoc: year,
-      my_token: token,
-      pattern: q,
-      page: '1',
-      start: '0',
-      limit: '30',
-    });
-    const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
-      credentials: 'include',
-      headers: { 'X-Requested-With': 'XMLHttpRequest' },
-    });
-    if (!resp.ok) return { ok: false, error: `Lỗi kết nối vnEdu (HTTP ${resp.status})` };
-    const text = await resp.text();
-    let json = null;
+
+    const siteId = String(info.truongId || window.phpviet_site_id || '').trim();
+    let rows = [];
+
+    // 1. Try vnEdu edu.hoc_sinh.search (supports aRoot / data / rows / result)
     try {
-      json = JSON.parse(text);
-    } catch (_) {
-      return { ok: false, error: 'Phiên vnEdu đã hết hạn hoặc cần đăng nhập lại.' };
+      const qs = new URLSearchParams({
+        call: 'edu.hoc_sinh.search',
+        _dc: String(Date.now()),
+        ...(uid ? { my_user_id: String(uid) } : {}),
+        ...(siteId ? { site_id: siteId } : {}),
+        nam_hoc: year,
+        app_nam_hoc: year,
+        my_token: token,
+        pattern: q,
+        query: q,
+        page: '1',
+        start: '0',
+        limit: '30',
+      });
+      const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      if (resp.ok) {
+        const text = await resp.text();
+        try {
+          const json = JSON.parse(text);
+          rows = extractList(json);
+        } catch (_) {}
+      }
+    } catch (_) {}
+
+    // 2. Fallback: query edu.hoc_sinh.getHocSinh directly by class (proven working API on vnEdu v5)
+    if (rows.length === 0 && classes.length > 0) {
+      const qNorm = normVn(q);
+      const targetClasses = [];
+      if (lopHint) {
+        const matchedCls = findClassObj(classes, lopHint);
+        if (matchedCls) targetClasses.push(matchedCls);
+      }
+      if (targetClasses.length === 0) {
+        // Also check if q itself matches a class name, otherwise scan classes
+        const byCls = findClassObj(classes, q);
+        if (byCls) {
+          targetClasses.push(byCls);
+        } else {
+          targetClasses.push(...classes.slice(0, 30));
+        }
+      }
+
+      let cursor = 0;
+      const found = [];
+      const workers = Array.from({ length: Math.min(6, targetClasses.length) }, async () => {
+        while (cursor < targetClasses.length) {
+          const cls = targetClasses[cursor++];
+          if (!cls || !cls.id) continue;
+          const tenLop = String(cls.tenLop || cls.name || cls.ten_lop || cls.lop || '').trim();
+          try {
+            const qs2 = new URLSearchParams({
+              call: 'edu.hoc_sinh.getHocSinh',
+              nam_hoc: year,
+              app_nam_hoc: year,
+              my_token: token,
+              lop_hoc_id: String(cls.id),
+              lop_id: String(cls.id),
+              page: '1',
+              start: '0',
+              limit: '200',
+              ...(uid ? { my_user_id: String(uid) } : {}),
+            });
+            const r2 = await fetch(`${origin}/v5/?${qs2.toString()}`, {
+              credentials: 'include',
+              headers: { 'X-Requested-With': 'XMLHttpRequest' },
+            });
+            if (!r2.ok) continue;
+            const d2 = JSON.parse(await r2.text());
+            const list2 = extractList(d2);
+            for (const item of list2) {
+              if (!item || typeof item !== 'object') continue;
+              const fullName = String(
+                item.full_name ||
+                  item.ho_va_ten ||
+                  item.ho_ten ||
+                  item.ten_hoc_sinh ||
+                  item.name ||
+                  `${item.ho_dem || item.ho || ''} ${item.ten || ''}`
+              )
+                .replace(/\s+/g, ' ')
+                .trim();
+              if (
+                normVn(fullName).includes(qNorm) ||
+                normVn(tenLop).includes(qNorm)
+              ) {
+                found.push(
+                  Object.assign({}, item, {
+                    full_name: fullName,
+                    ten_lop: item.ten_lop || tenLop,
+                    lop_hoc_id: item.lop_hoc_id || String(cls.id),
+                    pupil_id: item.pupil_id || item.hoc_sinh_id || item.id || '',
+                  })
+                );
+              }
+            }
+          } catch (_) {}
+        }
+      });
+      await Promise.all(workers);
+      rows = found.slice(0, 40);
     }
-    const rows = Array.isArray(json?.data)
-      ? json.data
-      : Array.isArray(json?.rows)
-        ? json.rows
-        : Array.isArray(json)
-          ? json
-          : [];
+
     return { ok: true, items: rows };
   }
 
@@ -347,9 +444,11 @@
         call: callName,
         _dc: String(Date.now()),
         ...(uid ? { my_user_id: String(uid) } : {}),
+        nam_hoc: year,
         app_nam_hoc: year,
         my_token: token,
         pupil_id: pupilId,
+        hoc_sinh_id: pupilId,
         ...(siteId ? { site_id: siteId } : {}),
         ...(tinhId ? { tinh_id: tinhId } : {}),
         page: '1',
@@ -375,29 +474,26 @@
       fetchCall('edu.hoc_sinh.getThongtinKyluat'),
     ]);
 
-    let rawInfo = infoRes?.data ?? infoRes ?? {};
-    if (Array.isArray(rawInfo)) {
-      rawInfo = rawInfo[0] || {};
-    }
-    const mergedInfo = Object.assign({}, payload || {}, (rawInfo && typeof rawInfo === 'object') ? rawInfo : {});
+    const infoList = extractList(infoRes);
+    let rawInfo =
+      infoList.length > 0
+        ? infoList[0]
+        : infoRes?.data && typeof infoRes.data === 'object' && !Array.isArray(infoRes.data)
+          ? infoRes.data
+          : infoRes && typeof infoRes === 'object'
+            ? infoRes
+            : {};
+    const mergedInfo = Object.assign(
+      {},
+      payload || {},
+      rawInfo && typeof rawInfo === 'object' ? rawInfo : {}
+    );
     return {
       ok: true,
       info: mergedInfo,
-      htrl: Array.isArray(htrlRes?.data)
-        ? htrlRes.data
-        : Array.isArray(htrlRes?.rows)
-          ? htrlRes.rows
-          : [],
-      khenThuong: Array.isArray(ktRes?.data)
-        ? ktRes.data
-        : Array.isArray(ktRes?.rows)
-          ? ktRes.rows
-          : [],
-      kyLuat: Array.isArray(klRes?.data)
-        ? klRes.data
-        : Array.isArray(klRes?.rows)
-          ? klRes.rows
-          : [],
+      htrl: extractList(htrlRes),
+      khenThuong: extractList(ktRes),
+      kyLuat: extractList(klRes),
     };
   }
 
@@ -415,7 +511,9 @@
       if (request.action === 'MOBILE_SEARCH_STUDENT_ONLINE') {
         const pattern =
           (request.payload && request.payload.pattern) || request.pattern || '';
-        searchStudentsOnline(pattern)
+        const lopHint =
+          (request.payload && request.payload.lop) || request.lop || '';
+        searchStudentsOnline(pattern, lopHint)
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

@@ -126,7 +126,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
               const SizedBox(height: 4),
               Text(
                 'Tuần ${lesson.weekKey.replaceAll(RegExp(r'\D'), '')} • Thứ ${lesson.thuNum} (${lesson.ngayFull}) • Tiết ${lesson.tietTkb}',
-                style: TextStyle(fontSize: 12.5, color: Colors.grey.shade700),
+                style: TextStyle(fontSize: 12.5, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
               ),
               if (lesson.hasPpctIssue) ...[
                 const SizedBox(height: 8),
@@ -138,7 +138,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                   ),
                   child: Text(
                     '⚠️ ${lesson.ppctIssueMessage ?? "Nghi ngờ nhảy tiết PPCT"}',
-                    style: TextStyle(color: Colors.red.shade800, fontSize: 12),
+                    style: TextStyle(color: Theme.of(ctx).brightness == Brightness.dark ? const Color(0xFFFCA5A5) : Colors.red.shade800, fontSize: 12),
                   ),
                 ),
               ],
@@ -235,6 +235,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                     child: DropdownButtonFormField<String>(
                       value: currentWeekValue,
                       isDense: true,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Tuần',
                         contentPadding:
@@ -263,6 +264,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                           ? _selectedClass
                           : 'ALL',
                       isDense: true,
+                      isExpanded: true,
                       decoration: const InputDecoration(
                         labelText: 'Lớp',
                         contentPadding:
@@ -388,7 +390,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                               child: Text(
                                 'PPCT: ${l.ppctRaw.isNotEmpty ? l.ppctRaw : "?"}',
                                 style: TextStyle(
-                                  fontSize: 11.5,
+                                  fontSize: 12.5,
                                   fontWeight: FontWeight.w700,
                                   color: l.hasPpctIssue
                                       ? (isDark ? const Color(0xFFFCA5A5) : Colors.red.shade800)
@@ -413,7 +415,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                 Text(
                                   '✏️ Đã lưu ghi chú trên máy',
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     color: Colors.blue.shade700,
                                     fontWeight: FontWeight.w600,
                                   ),
@@ -422,7 +424,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                 Text(
                                   '⚠️ ${l.ppctIssueMessage ?? "Nhảy tiết PPCT"}',
                                   style: TextStyle(
-                                    fontSize: 11,
+                                    fontSize: 12,
                                     color: Colors.red.shade700,
                                   ),
                                 ),

@@ -8,6 +8,7 @@ class TimetableScreen extends StatefulWidget {
   final bool isSyncing;
   final int? initialWeekNum;
   final int? initialThuNum;
+  final int resetToCurrentTick;
   final Future<void> Function() onSyncOfflineData;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> payload)
       onSignSingleLesson;
@@ -21,6 +22,7 @@ class TimetableScreen extends StatefulWidget {
     required this.isSyncing,
     this.initialWeekNum,
     this.initialThuNum,
+    this.resetToCurrentTick = 0,
     required this.onSyncOfflineData,
     required this.onSignSingleLesson,
     required this.onOpenSdbClassPage,
@@ -46,6 +48,12 @@ class _TimetableScreenState extends State<TimetableScreen> {
   @override
   void didUpdateWidget(covariant TimetableScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.resetToCurrentTick != oldWidget.resetToCurrentTick) {
+      final wd = DateTime.now().weekday;
+      _selectedThu = (wd >= 1 && wd <= 6) ? wd + 1 : 2;
+      _syncDefaultWeek();
+      return;
+    }
     if (widget.initialThuNum != null &&
         widget.initialThuNum != oldWidget.initialThuNum) {
       _selectedThu = widget.initialThuNum!;
@@ -58,7 +66,9 @@ class _TimetableScreenState extends State<TimetableScreen> {
       );
       if (match.isNotEmpty) _selectedWeek = match.first;
     }
-    if (_selectedWeek.isEmpty || !_availableWeeks.contains(_selectedWeek)) {
+    if (_selectedWeek.isEmpty ||
+        !_availableWeeks.contains(_selectedWeek) ||
+        oldWidget.data.lessons.length != widget.data.lessons.length) {
       _syncDefaultWeek();
     }
   }
@@ -84,21 +94,34 @@ class _TimetableScreenState extends State<TimetableScreen> {
       return;
     }
     final now = DateTime.now();
-    final ddMm =
-        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}';
+    final today = DateTime(now.year, now.month, now.day);
+    // Current calendar week: Monday 00:00 through Sunday 23:59:59
+    final weekStart = today.subtract(Duration(days: now.weekday - 1));
+    final weekEnd = weekStart.add(const Duration(days: 6));
+
+    // 1. Exact match: any lesson falling in the current calendar week (Mon..Sun)
+    String? closestWeek;
+    int closestDistDays = 999999;
+
     for (final l in widget.data.lessons) {
-      if (l.ngayFull.contains(ddMm) || l.ngay.contains(ddMm)) {
+      if (l.weekKey.isEmpty) continue;
+      final d = _parseLessonDate(l.ngayFull);
+      if (d == null) continue;
+      if (!d.isBefore(weekStart) && !d.isAfter(weekEnd)) {
         _selectedWeek = l.weekKey;
         return;
       }
-    }
-    if (widget.data.unsignedAlerts.isNotEmpty) {
-      final w = widget.data.unsignedAlerts.first.tuan.toString();
-      final match = weeks.where((k) => k.replaceAll(RegExp(r'\D'), '') == w);
-      if (match.isNotEmpty) {
-        _selectedWeek = match.first;
-        return;
+      final dist = d.difference(today).inDays.abs();
+      if (dist < closestDistDays) {
+        closestDistDays = dist;
+        closestWeek = l.weekKey;
       }
+    }
+
+    // 2. Fallback: week closest to today's date (e.g. during holidays/breaks)
+    if (closestWeek != null && weeks.contains(closestWeek)) {
+      _selectedWeek = closestWeek;
+      return;
     }
     _selectedWeek = weeks.last;
   }
@@ -269,7 +292,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                               preset,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 11.5),
+                              style: const TextStyle(fontSize: 12.5),
                             ),
                             onPressed: () {
                               nhanXetCtrl.text = preset;
@@ -866,7 +889,7 @@ class _LessonCard extends StatelessWidget {
                         Text(
                           timeRangeLabel,
                           style: TextStyle(
-                            fontSize: 11.5,
+                            fontSize: 12.5,
                             fontWeight: FontWeight.w700,
                             color: cs.primary,
                           ),
@@ -890,7 +913,7 @@ class _LessonCard extends StatelessWidget {
                                 Text(
                                   'Báo $alarmTimeLabel',
                                   style: const TextStyle(
-                                    fontSize: 10.5,
+                                    fontSize: 12,
                                     fontWeight: FontWeight.w700,
                                     color: Color(0xFFF37021),
                                   ),
@@ -941,7 +964,7 @@ class _LessonCard extends StatelessWidget {
                               Text(
                                 statusLabel,
                                 style: TextStyle(
-                                  fontSize: 11,
+                                  fontSize: 12,
                                   fontWeight: FontWeight.w700,
                                   color: badgeColor,
                                 ),
@@ -967,7 +990,7 @@ class _LessonCard extends StatelessWidget {
                     Text(
                       'PPCT: ${lesson.ppctRaw.isNotEmpty ? lesson.ppctRaw : "—"}  •  ${lesson.ngayFull}',
                       style: TextStyle(
-                        fontSize: 11.5,
+                        fontSize: 12.5,
                         color: cs.onSurfaceVariant,
                       ),
                     ),

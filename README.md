@@ -1,27 +1,27 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.3`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.16`** *(Dùng cho điện thoại Android và iPhone)*
 
-Đây là ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
+Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
 ---
 
-## 1. Cách tải và cài đặt (Rất đơn giản)
+## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.3`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.16`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.3-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.3-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.16-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.16-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
 ---
 
-## 2. Hướng dẫn các nút trên màn hình (Nhìn hình là hiểu ngay)
+## 2. Hướng dẫn các nút trên màn hình
 
-### A. Các nút ở thanh trên cùng
+### A. Thanh trên cùng
 
-![Hướng dẫn các nút ở thanh trên cùng](docs/images/guide_topbar.png)
+![Hướng dẫn thanh trên cùng](docs/images/guide_topbar.png)
 
 - **Nút 1 — Biểu tượng Đồng bộ (Nút tròn xanh dương có 2 mũi tên xoay):** Bấm vào đây khi đang có mạng để ứng dụng tự tải **Thời khóa biểu**, **cảnh báo chưa ký SĐB** và **danh sách học sinh** lưu sẵn vào điện thoại. Sau khi đồng bộ xong, đi vào vùng sóng yếu hay mất mạng vẫn xem được bình thường.
 
@@ -41,11 +41,11 @@
    - Bấm nút **Tìm vnEdu** để tìm học sinh toàn trường trực tuyến.
    - **Chạm vào tên học sinh** để xem hồ sơ chi tiết: ngày sinh, giới tính, dân tộc, số điện thoại (có nút sao chép nhanh để gọi/nhắn Zalo phụ huynh), địa chỉ, họ tên bố mẹ, quá trình học tập, khen thưởng và kỷ luật.
 5. **Tiện ích (Biểu tượng khối màu cam):** Mở trực tiếp **màn hình Tiện ích** gom toàn bộ công cụ hỗ trợ giáo viên vào một nơi duy nhất (Ký SĐB, Xuất LBG, Lịch báo giảng/KHDH, Sơ kết GVCN, Quản lý Giáo án, Thống kê SĐB, Tìm GV dạy thay...). Toàn bộ giao diện bên trong tự đồng bộ Sáng / Tối theo máy.
-6. **Tài khoản (Hình người):** Nơi lưu tài khoản đăng nhập vnEdu (được khóa bảo mật an toàn trong máy), chọn **Chế độ Sáng / Tối** *(mặc định theo máy)* và cài đặt **Báo thức tiết dạy** (chọn giờ Tiết 1 Sáng/Chiều, báo trước 5–15 phút, kiểu chuông, rung và **giọng nói tiếng Việt** *"Chuẩn bị vào tiết..., tại lớp..."*).
+6. **Tài khoản (Hình người):** Nơi lưu tài khoản đăng nhập vnEdu (được khóa bảo mật an toàn trong máy), chọn **Chế độ Sáng / Tối** *(mặc định theo máy)*, cấp **Quyền chạy nền & Không tiết kiệm pin** (để điện thoại không tắt thông báo ngầm) và cài đặt **Báo thức tiết dạy** (chọn giờ Tiết 1 Sáng/Chiều, báo trước 5–15 phút, kiểu chuông, rung và **giọng nói tiếng Việt** *"Chuẩn bị vào tiết..., tại lớp..."*).
 
 ---
 
-### C. Màn hình Tiện ích (khi bấm nút Tiện ích màu cam ở thanh dưới)
+### C. Màn hình Công cụ tiện ích (khi bấm nút Tiện ích màu cam ở thanh dưới)
 
 ![Màn hình Tiện ích](docs/images/guide_features_menu.png)
 
@@ -57,6 +57,7 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 - **Lịch báo giảng:** Xem lịch dạy theo tuần (mặc định tuần hiện tại), tự báo lỗi nhảy tiết PPCT, ghi chú chỉnh sửa và có sẵn nút **Phân tích KHDH** ngay bên trong.
 - **Thống kê SĐB:** Đếm tổng số tiết đã ký và hỗ trợ tính giờ dạy thừa.
 - **Tìm GV dạy thay:** Tra cứu nhanh giáo viên nào đang trống tiết để nhờ dạy thay.
+- **Thông tin hệ thống:** Xem thông tin phiên đăng nhập và danh sách lớp đang quản lý.
 
 ---
 
@@ -64,16 +65,30 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 1. Bấm vào nút **Tài khoản** (góc dưới bên phải) → bấm **Thêm** → nhập tên đăng nhập và mật khẩu vnEdu rồi bấm **Lưu**.
 2. Quay sang nút **vnEdu** (góc dưới bên trái): ứng dụng sẽ tự động đăng nhập vào trang Giáo viên.
-3. Sau khi đã vào được trang vnEdu, bấm nút **Đồng bộ** (màu xanh ở góc trên) 1 lần để lưu Thời khóa biểu và danh sách học sinh về máy. Từ lần sau ứng dụng sẽ tự động đồng bộ mỗi khi mở.
+3. Sau khi đã vào được trang vnEdu, bấm **biểu tượng Đồng bộ** (nút tròn xanh dương ở góc trên) 1 lần để lưu Thời khóa biểu và danh sách học sinh về máy. Từ lần sau ứng dụng sẽ tự động đồng bộ mỗi khi mở.
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.3`?
+## 4. Có gì mới trong bản cập nhật `v1.4.16`?
 
-- **Gom toàn bộ chức năng mở rộng vào tab `Tiện ích` ngay thanh dưới**: Thay vì bật bảng trượt lên như trước, nay bấm nút **Tiện ích** (màu cam) ở thanh dưới sẽ mở thẳng màn hình lưới 2 cột hiển thị đầy đủ các công cụ giáo viên, thao tác một chạm gọn gàng và dễ nhìn hơn rất nhiều.
-- **Thu gọn nút Đồng bộ góc trên thành biểu tượng tròn**: Bỏ chữ "Đồng bộ" dài dòng, chỉ giữ lại nút tròn màu xanh dương có biểu tượng 2 mũi tên xoay giúp thanh tiêu đề thoáng và gọn gàng hơn.
+- **Chuẩn hóa kích thước font chữ toàn phần mềm & tùy chỉnh cỡ chữ trong Cài đặt**:
+  - Nâng các nhãn chữ quá nhỏ (`10.5pt` – `11.5pt`) trên TKB, Lịch báo giảng, Tài khoản và thanh điều hướng lên cỡ chữ cân đối, dễ đọc hơn ở mức mặc định `100%`.
+  - Thêm mục **Cỡ chữ hiển thị** ngay trong tab **Tài khoản** với 4 mức nhanh (**Nhỏ `90%`**, **Chuẩn `100%`**, **Lớn `110%`**, **Rất lớn `120%`**) cùng thanh trượt tinh chỉnh từ `85%` đến `130%`, áp dụng tức thì cho toàn bộ ứng dụng và cả phần **Công cụ tiện ích**.
 
 ### Các bản cập nhật trước đó
+- **`v1.4.15`**: Hoàn thiện bộ 5 nhóm quyền xin cấp ngay khi mở ứng dụng (kèm hỗ trợ iOS) và mục **Cấp quyền nhanh & Chạy nền** trong tab **Tài khoản**.
+- **`v1.4.14`**: Thêm tùy chọn **Ký tự động ngay sau tiết dạy** trong mục **Tiện ích → Ký SĐB** (tự ẩn ô chọn giờ khi bật).
+- **`v1.4.13`**: Thêm tùy chọn nhắc tạo Lịch báo giảng tuần sau (mặc định Thứ 7) trong tab **Tài khoản** và tự hiện cảnh báo trong tab **Thông báo** nếu chưa tạo LBG tuần kế tiếp.
+- **`v1.4.12`**: Thêm chọn mốc giờ bắt đầu **Ký SĐB tự động** trong ngày; chỉ hiển thị cảnh báo chưa ký SĐB sau khi hết tiết dạy; thêm tùy chọn nhắc tiết chưa ký SĐB cuối ngày (mặc định `20:00`).
+- **`v1.4.11`**: Bổ sung đầy đủ bộ quyền Android cần thiết xin cấp từ đầu (`USE_FULL_SCREEN_INTENT` cho báo thức khi khóa màn hình Android 14/15+, `READ_EXTERNAL_STORAGE` cho Android ≤ 12, và nút mở thẳng **Tự khởi chạy (Autostart)** cho Xiaomi/Redmi, Oppo, Vivo).
+- **`v1.4.10`**: Rà soát và sửa toàn bộ lỗi tiềm ẩn trong mục **Tài khoản** & các màn hình chính (đồng bộ chéo chế độ báo thức – giọng nói, chống tràn Dropdown, tự phục hồi kho lưu tài khoản Keystore).
+- **`v1.4.9`**: Thiết kế lại toàn bộ giao diện **Công cụ tiện ích** theo chuẩn di động Material 3 gọn gàng, nút bấm `44px` dễ chạm, đồng bộ Sáng / Tối đồng nhất.
+- **`v1.4.8`**: TKB luôn tự động chọn đúng **Tuần hiện tại** theo lịch thực tế mỗi lần mở; đổi tiêu đề thành **Công cụ tiện ích**.
+- **`v1.4.7`**: Sửa triệt để lỗi "Không tìm thấy hồ sơ học sinh trên vnEdu" bằng cách hỗ trợ đúng cấu trúc `aRoot` của vnEdu v5 và bổ sung tìm dự phòng trực tiếp theo lớp (`edu.hoc_sinh.getHocSinh`).
+- **`v1.4.6`**: Đồng bộ giao diện Sáng / Tối tức thì cho toàn bộ phần **Tiện ích**, xóa các ô nền trắng chói và giữ màu nút thao tác chuẩn khi dùng Chế độ Tối.
+- **`v1.4.5`**: Sửa triệt để lỗi `TypeToken / R8` gây lỗi đồng bộ và không chỉnh được cài đặt báo thức trên Android; bỏ thanh làm trong suốt & chỉnh cỡ chữ thừa trong phần **Tiện ích**.
+- **`v1.4.4`**: Thêm cơ chế xin quyền chạy nền, bỏ tối ưu hóa pin (không bị tiết kiệm pin tắt ngầm) và quản lý trạng thái quyền ngay trong mục **Tài khoản**.
+- **`v1.4.3`**: Gom toàn bộ chức năng mở rộng vào tab **Tiện ích** dạng lưới 2 cột ngay thanh dưới; thu gọn nút **Đồng bộ** góc trên thành biểu tượng tròn gọn gàng.
 - **`v1.4.2`**: Đồng bộ giao diện Sáng / Tối cho toàn bộ Chức năng mở rộng; đưa xuống thanh điều hướng phía dưới và hỗ trợ cuộn ngang mượt mà.
 - **`v1.4.1`**: Bỏ nút 3 chấm ở tab vnEdu, bỏ công tắc chế độ máy tính và tối ưu khung hiển thị web `1280px` tự co giãn để không bị mất nút trên điện thoại.
 - **`v1.4.0`**: Thêm **Báo thức tiết dạy thông minh** (tiết đầu buổi & tiết giãn cách), tự tính khung giờ từng tiết ngay trên TKB và hỗ trợ đọc nhắc nhở bằng **giọng nói tiếng Việt** *"Chuẩn bị vào tiết..., tại lớp..."*.

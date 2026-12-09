@@ -5,7 +5,7 @@ import '../services/offline_cache_service.dart';
 class StudentsSearchScreen extends StatefulWidget {
   final OfflineDashboardData data;
   final Future<void> Function() onSyncStudents;
-  final Future<Map<String, dynamic>> Function(String pattern)
+  final Future<Map<String, dynamic>> Function(String pattern, {String? lop})
       onSearchOnline;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
       onGetDetailOnline;
@@ -370,7 +370,8 @@ class _StudentProfileSheet extends StatefulWidget {
   final String hoTen;
   final String lop;
   final Map<String, dynamic>? initialItem;
-  final Future<Map<String, dynamic>> Function(String pattern) onSearchByName;
+  final Future<Map<String, dynamic>> Function(String pattern, {String? lop})
+      onSearchByName;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
       onFetchDetail;
   final String Function(Map<String, dynamic> m, List<String> keys) pickField;
@@ -406,7 +407,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     Map<String, dynamic>? target = widget.initialItem;
     String? searchErr;
     if (target == null) {
-      final sRes = await widget.onSearchByName(widget.hoTen);
+      final sRes = await widget.onSearchByName(widget.hoTen, lop: widget.lop);
       if (sRes['ok'] == true && sRes['items'] is List) {
         final list = (sRes['items'] as List).whereType<Map>().toList();
         if (list.isNotEmpty) {

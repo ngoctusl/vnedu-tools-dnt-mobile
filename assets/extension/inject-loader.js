@@ -4149,9 +4149,17 @@
                     rowsMeta
                 );
 
+            const bellStWrap = (isSilentAuto && cfg.autoSignAfterLesson === true)
+                ? await new Promise(resolve => safeStorageGet(['mobileBellSettings'], resolve))
+                : {};
+            const activeBellCfg = bellStWrap.mobileBellSettings || null;
+            const effectiveCandidates = (isSilentAuto && cfg.autoSignAfterLesson === true)
+                ? candidates.filter(ls => isLessonFinishedByBell(ls.ngayFull || ls.ngay, ls.buoi, ls.tietTkb, activeBellCfg))
+                : candidates;
+
             // Nhóm theo (lop||tuan) để mỗi lớp-tuần chỉ tải HTML SĐB 1 lần
             const groupByLopWeek = new Map();
-            candidates.forEach(ls => {
+            effectiveCandidates.forEach(ls => {
                 const lopUp = String(ls.lop || '').trim().toUpperCase();
                 const wMatch = String(ls.weekKey || ls.weekLabel || '').match(/\d+/);
                 const wNum = wMatch ? wMatch[0] : targetWeek;
@@ -5281,12 +5289,87 @@
         }
     }
 
+    function isAfterAutoSignTime(savedConfig) {
+        const raw = String(savedConfig?.autoSignAfterTime || '17:00').trim();
+        const m = /^(\d{1,2}):(\d{2})$/.exec(raw);
+        if (!m) return true;
+        const h = parseInt(m[1], 10);
+        const min = parseInt(m[2], 10);
+        if (isNaN(h) || isNaN(min) || h < 0 || h > 23 || min < 0 || min > 59) return true;
+        const now = new Date();
+        return (now.getHours() * 60 + now.getMinutes()) >= (h * 60 + min);
+    }
+
+    function parseHmToMins(hm, fallbackMin) {
+        const m = /^(\d{1,2}):(\d{2})$/.exec(String(hm || '').trim());
+        if (!m) return fallbackMin;
+        const h = parseInt(m[1], 10), min = parseInt(m[2], 10);
+        if (isNaN(h) || isNaN(min) || h < 0 || h > 23 || min < 0 || min > 59) return fallbackMin;
+        return h * 60 + min;
+    }
+
+    function computePeriodEndMinutes(buoi, tietNum, bellCfg) {
+        const cfg = bellCfg || {};
+        const isAfternoon = String(buoi || '').trim() === '2' || String(buoi || '').toLowerCase().includes('chi');
+        const periodMin = Number(cfg.periodMinutes) || 45;
+        const shortBreak = cfg.shortBreakMinutes !== undefined ? Number(cfg.shortBreakMinutes) : 5;
+        const longBreakAfter = Number(cfg.longBreakAfterPeriod) || 2;
+        const longBreak = cfg.longBreakMinutes !== undefined ? Number(cfg.longBreakMinutes) : 15;
+        let start = isAfternoon
+            ? parseHmToMins(cfg.afternoonStart, 13 * 60 + 30)
+            : parseHmToMins(cfg.morningStart, 7 * 60);
+        const safeTiet = Math.max(1, Math.min(5, Number(tietNum) || 1));
+        for (let k = 1; k < safeTiet; k++) {
+            start += periodMin + (k === longBreakAfter ? longBreak : shortBreak);
+        }
+        return start + periodMin;
+    }
+
+    function isLessonFinishedByBell(ngayStr, buoi, tietStr, bellCfg) {
+        const now = new Date();
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+        const dm = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/.exec(String(ngayStr || '').trim());
+        if (dm) {
+            const d = parseInt(dm[1], 10);
+            const mo = parseInt(dm[2], 10);
+            let y = dm[3] ? parseInt(dm[3], 10) : now.getFullYear();
+            if (!dm[3]) {
+                if (now.getMonth() === 0 && mo === 12) y -= 1;
+                else if (now.getMonth() === 11 && mo === 1) y += 1;
+            }
+            const lessonDay = new Date(y, mo - 1, d).getTime();
+            if (lessonDay < today) return true;
+            if (lessonDay > today) return false;
+        }
+        const nums = (String(tietStr || '').match(/\d+/g) || [])
+            .map(v => parseInt(v, 10))
+            .filter(v => v >= 1 && v <= 5);
+        const endTiet = nums.length ? Math.max(...nums) : 5;
+        const endMins = computePeriodEndMinutes(buoi, endTiet, bellCfg);
+        const nowMins = now.getHours() * 60 + now.getMinutes();
+        return nowMins >= endMins;
+    }
+
     async function checkAndRunSilentAutoSign() {
         if (!isExtContextAlive() || isRunningApiSign) return;
         const uRes = await fetchUnsignedAlertsForRecentWeeks().catch(() => null);
         if (!uRes || !uRes.ok || uRes.totalTiet <= 0 || isRunningApiSign) return;
-        const cfgSt = await new Promise(resolve => safeStorageGet(['savedConfig'], resolve));
+        const cfgSt = await new Promise(resolve => safeStorageGet(['savedConfig', 'mobileBellSettings'], resolve));
         if (!cfgSt.savedConfig || cfgSt.savedConfig.autoSignOnLoad !== true || isRunningApiSign) return;
+        if (cfgSt.savedConfig.autoSignAfterLesson === true) {
+            const bellCfg = cfgSt.mobileBellSettings || null;
+            const finishedItems = (uRes.items || []).filter(it =>
+                isLessonFinishedByBell(it.ngay, it.buoi, it.tiet, bellCfg)
+            );
+            if (finishedItems.length === 0) {
+                console.log('[VnEdu Tools] Tạm hoãn Ký tự động ngay sau tiết dạy: chưa có tiết nào dạy xong.');
+                return;
+            }
+        } else if (!isAfterAutoSignTime(cfgSt.savedConfig)) {
+            const afterStr = String(cfgSt.savedConfig.autoSignAfterTime || '17:00').trim();
+            console.log(`[VnEdu Tools] Tạm hoãn Ký tự động: chưa tới ${afterStr}.`);
+            return;
+        }
 
         // Ký tự động các tuần có tiết chưa ký (ưu tiên tuần trước nếu còn sót rồi tới tuần hiện tại)
         const weeksToSign = Array.from(new Set((uRes.items || []).map(it => String(it.tuan)).filter(Boolean)));

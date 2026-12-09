@@ -132,6 +132,9 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==================== MODULE 1: KÝ SỔ ĐẦU BÀI ====================
     const taskBody = null;
     const autoSignOnLoadChk = document.getElementById('autoSignOnLoadChk');
+    const autoSignAfterTimeInput = document.getElementById('autoSignAfterTimeInput');
+    const autoSignAfterLessonChk = document.getElementById('autoSignAfterLessonChk');
+    const autoSignStartTimeRow = document.getElementById('autoSignStartTimeRow');
     const runApiSignBtn = document.getElementById('runApiSignBtn');
     const runBtn = null;
     const statsBtn = document.getElementById('statsBtn');
@@ -398,6 +401,23 @@ document.addEventListener('DOMContentLoaded', () => {
         ghiDeGVCNInput.checked = config.ghiDeGVCN === true;
         autoCheckThongKeInput.checked = config.autoCheckThongKe !== false;
         if (autoSignOnLoadChk) { autoSignOnLoadChk.checked = config.autoSignOnLoad === true; if (runApiSignBtn && !runApiSignBtn.textContent.includes('Đang ký')) { runApiSignBtn.disabled = autoSignOnLoadChk.checked; runApiSignBtn.style.opacity = autoSignOnLoadChk.checked ? '0.55' : '1'; } }
+        if (autoSignAfterLessonChk) {
+            autoSignAfterLessonChk.addEventListener('change', async () => {
+                const afterLesson = autoSignAfterLessonChk.checked;
+                if (autoSignStartTimeRow) {
+                    autoSignStartTimeRow.style.display = afterLesson ? 'none' : 'flex';
+                }
+                await saveAutoSignData();
+                if (autoSignOnLoadChk && autoSignOnLoadChk.checked && hasChromeRuntime) {
+                    chrome.runtime.sendMessage({ action: 'TRIGGER_SILENT_AUTO_SIGN' }, () => { void chrome.runtime.lastError; });
+                }
+                showToast(afterLesson ? '⏱️ Đã chọn: Ký SĐB tự động ngay sau khi hết tiết dạy' : '⏰ Đã chuyển về: Ký SĐB tự động theo mốc giờ trong ngày');
+            });
+        }
+        if (autoSignAfterTimeInput) { const rawT = String(config.autoSignAfterTime || '17:00').trim(); autoSignAfterTimeInput.value = /^\d{2}:\d{2}$/.test(rawT) ? rawT : '17:00'; }
+        const afterLesson = config.autoSignAfterLesson === true;
+        if (autoSignAfterLessonChk) autoSignAfterLessonChk.checked = afterLesson;
+        if (autoSignStartTimeRow) autoSignStartTimeRow.style.display = afterLesson ? 'none' : 'flex';
         amBaoHoanTatInput.checked = config.amBaoHoanTat !== false;
         if (autoFilterDsSdbInput) autoFilterDsSdbInput.checked = config.autoFilterDsSdb !== false;
         if (autoLoadStudentsChk) autoLoadStudentsChk.checked = config.autoLoadStudents !== false;
@@ -429,6 +449,8 @@ document.addEventListener('DOMContentLoaded', () => {
             ghiDeGVCN: ghiDeGVCNInput.checked,
             autoCheckThongKe: autoCheckThongKeInput.checked,
             autoSignOnLoad: autoSignOnLoadChk ? autoSignOnLoadChk.checked : false,
+            autoSignAfterTime: (autoSignAfterTimeInput && /^\d{2}:\d{2}$/.test(autoSignAfterTimeInput.value)) ? autoSignAfterTimeInput.value : '17:00',
+            autoSignAfterLesson: autoSignAfterLessonChk ? autoSignAfterLessonChk.checked : false,
             amBaoHoanTat: amBaoHoanTatInput.checked,
             autoFilterDsSdb: autoFilterDsSdbInput ? autoFilterDsSdbInput.checked : true,
             autoLoadStudents: autoLoadStudentsChk ? autoLoadStudentsChk.checked : true,
@@ -2318,9 +2340,23 @@ document.addEventListener('DOMContentLoaded', () => {
             if (isAuto && hasChromeRuntime) {
                 chrome.runtime.sendMessage({ action: 'TRIGGER_SILENT_AUTO_SIGN' }, () => { void chrome.runtime.lastError; });
             }
-            showToast(isAuto ? '🤖 Đã BẬT & chạy Ký tự động SĐB!' : '✋ Đã TẮT Ký tự động SĐB');
+            const isAfterLesson = Boolean(autoSignAfterLessonChk && autoSignAfterLessonChk.checked);
+            const afterT = (autoSignAfterTimeInput && /^\d{2}:\d{2}$/.test(autoSignAfterTimeInput.value)) ? autoSignAfterTimeInput.value : '17:00';
+            showToast(isAuto ? (isAfterLesson ? '🤖 Đã BẬT Ký tự động SĐB (ngay sau tiết dạy)!' : `🤖 Đã BẬT Ký tự động SĐB (từ sau ${afterT})!`) : '✋ Đã TẮT Ký tự động SĐB');
         });
     }
+        if (autoSignAfterTimeInput) {
+            autoSignAfterTimeInput.addEventListener('change', async () => {
+                const rawT = String(autoSignAfterTimeInput.value || '17:00').trim();
+                const validT = /^\d{2}:\d{2}$/.test(rawT) ? rawT : '17:00';
+                autoSignAfterTimeInput.value = validT;
+                await saveAutoSignData();
+                if (autoSignOnLoadChk && autoSignOnLoadChk.checked && hasChromeRuntime) {
+                    chrome.runtime.sendMessage({ action: 'TRIGGER_SILENT_AUTO_SIGN' }, () => { void chrome.runtime.lastError; });
+                }
+                showToast(`⏰ Ký SĐB tự động sẽ chạy từ sau ${validT} hằng ngày`);
+            });
+        }
     [xepLoaiInput, tocDoChayInput, ghiDeSdbInput, ghiDeGVCNInput, autoCheckThongKeInput, amBaoHoanTatInput, autoFilterDsSdbInput, autoLoadStudentsChk, ktKieuTenInput].forEach(el => {
             if (el) el.addEventListener('change', () => saveAutoSignData());
         });
