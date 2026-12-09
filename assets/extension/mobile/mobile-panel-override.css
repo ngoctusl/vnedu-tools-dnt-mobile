@@ -1,4 +1,4 @@
-/* Native-feeling modern mobile styling for integrated feature views */
+/* Native-feeling modern mobile styling for integrated feature views (Light & Dark synced) */
 html, body {
   width: 100% !important;
   min-width: 0 !important;
@@ -7,7 +7,8 @@ html, body {
   margin: 0 !important;
   padding: 0 !important;
   overflow-x: hidden !important;
-  background: #f8fafc !important;
+  background: #f4f8fc !important;
+  color: #0f172a !important;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif !important;
   -webkit-text-size-adjust: 100% !important;
   -webkit-tap-highlight-color: transparent;
@@ -19,7 +20,7 @@ html, body {
   max-width: 100vw !important;
   height: 100vh !important;
   border-radius: 0 !important;
-  background: #f8fafc !important;
+  background: #f4f8fc !important;
   box-shadow: none !important;
 }
 
@@ -73,7 +74,8 @@ textarea {
 }
 
 .primary-btn {
-  background: linear-gradient(135deg, #2563eb, #1d4ed8) !important;
+  background: linear-gradient(135deg, #0068b7, #0284c7) !important;
+  color: #ffffff !important;
   border: none !important;
 }
 
@@ -91,4 +93,102 @@ table {
   max-width: 95vw !important;
   max-height: 88vh !important;
   border-radius: 18px !important;
+}
+
+/* =====================================================================
+   DARK / NIGHT MODE — Synced with VnEdu Tools - DNT App Theme
+   ===================================================================== */
+html.dnt-dark-mode,
+body.dnt-dark-mode,
+body.dnt-dark-mode .app-shell,
+body.dnt-dark-mode .tab-panel {
+  background: #0f172a !important;
+  color: #f8fafc !important;
+}
+
+body.dnt-dark-mode .card,
+body.dnt-dark-mode .panel-section,
+body.dnt-dark-mode .section-box,
+body.dnt-dark-mode .info-card,
+body.dnt-dark-mode .stat-card,
+body.dnt-dark-mode .student-modal-content,
+body.dnt-dark-mode .modal-box {
+  background: #1e293b !important;
+  border-color: #334155 !important;
+  color: #f8fafc !important;
+  box-shadow: none !important;
+}
+
+body.dnt-dark-mode h1,
+body.dnt-dark-mode h2,
+body.dnt-dark-mode h3,
+body.dnt-dark-mode h4,
+body.dnt-dark-mode label,
+body.dnt-dark-mode strong,
+body.dnt-dark-mode b,
+body.dnt-dark-mode .section-title,
+body.dnt-dark-mode .card-title {
+  color: #f8fafc !important;
+}
+
+body.dnt-dark-mode p,
+body.dnt-dark-mode span,
+body.dnt-dark-mode small,
+body.dnt-dark-mode .hint,
+body.dnt-dark-mode .subtext,
+body.dnt-dark-mode .muted {
+  color: #cbd5e1 !important;
+}
+
+body.dnt-dark-mode input,
+body.dnt-dark-mode select,
+body.dnt-dark-mode textarea {
+  background: #0f172a !important;
+  color: #f8fafc !important;
+  border: 1px solid #475569 !important;
+}
+
+body.dnt-dark-mode input::placeholder,
+body.dnt-dark-mode textarea::placeholder {
+  color: #64748b !important;
+}
+
+body.dnt-dark-mode .secondary-btn,
+body.dnt-dark-mode .small-btn,
+body.dnt-dark-mode button:not(.primary-btn):not(.danger-btn):not(.success-btn) {
+  background: #334155 !important;
+  color: #f8fafc !important;
+  border-color: #475569 !important;
+}
+
+body.dnt-dark-mode .primary-btn {
+  background: linear-gradient(135deg, #0ea5e9, #0284c7) !important;
+  color: #ffffff !important;
+}
+
+body.dnt-dark-mode table,
+body.dnt-dark-mode tr,
+body.dnt-dark-mode td {
+  background: #1e293b !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+body.dnt-dark-mode th {
+  background: #0f172a !important;
+  color: #38bdf8 !important;
+  border-color: #334155 !important;
+}
+
+body.dnt-dark-mode .status-box,
+body.dnt-dark-mode .log-box,
+body.dnt-dark-mode pre,
+body.dnt-dark-mode code {
+  background: #0f172a !important;
+  color: #e2e8f0 !important;
+  border-color: #334155 !important;
+}
+
+body.dnt-dark-mode a {
+  color: #38bdf8 !important;
 }

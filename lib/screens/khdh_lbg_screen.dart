@@ -6,12 +6,14 @@ class KhdhLbgScreen extends StatefulWidget {
   final Future<void> Function(String uniqueKey, LocalLbgEdit edit)
       onSaveLocalEdit;
   final Future<void> Function() onSyncLbgFromWeb;
+  final VoidCallback? onOpenKhdhAnalyzer;
 
   const KhdhLbgScreen({
     super.key,
     required this.data,
     required this.onSaveLocalEdit,
     required this.onSyncLbgFromWeb,
+    this.onOpenKhdhAnalyzer,
   });
 
   @override
@@ -279,7 +281,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                   ),
                   const SizedBox(width: 6),
                   IconButton.filledTonal(
-                    tooltip: 'Đồng bộ KHDH',
+                    tooltip: 'Đồng bộ Lịch báo giảng',
                     onPressed: widget.onSyncLbgFromWeb,
                     icon: const Icon(Icons.sync_rounded),
                   ),
@@ -291,9 +293,28 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                   FilterChip(
                     selected: _onlyIssues,
                     label: Text(
-                        'Chỉ hiện lỗi PPCT (${widget.data.ppctIssueCount})'),
+                        'Lỗi PPCT (${widget.data.ppctIssueCount})'),
                     onSelected: (v) => setState(() => _onlyIssues = v),
                   ),
+                  const SizedBox(width: 8),
+                  if (widget.onOpenKhdhAnalyzer != null)
+                    FilledButton.tonalIcon(
+                      onPressed: widget.onOpenKhdhAnalyzer,
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
+                        backgroundColor: isDark
+                            ? const Color(0xFF0068B7).withValues(alpha: 0.28)
+                            : const Color(0xFFE0F2FE),
+                        foregroundColor: isDark
+                            ? const Color(0xFF38BDF8)
+                            : const Color(0xFF0068B7),
+                        textStyle: const TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                      icon: const Icon(Icons.fact_check_rounded, size: 17),
+                      label: const Text('Phân tích KHDH'),
+                    ),
                   const Spacer(),
                   Text(
                     '${filtered.length} tiết',
@@ -317,7 +338,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                     padding: const EdgeInsets.all(24),
                     child: Text(
                       widget.data.lessons.isEmpty
-                          ? 'Chưa có dữ liệu KHDH offline.\nHãy đăng nhập vnEdu và bấm nút Đồng bộ ở góc trên.'
+                          ? 'Chưa có dữ liệu Lịch báo giảng offline.\nHãy đăng nhập vnEdu và bấm nút Đồng bộ ở góc trên.'
                           : 'Không có tiết học nào khớp bộ lọc.',
                       textAlign: TextAlign.center,
                       style: TextStyle(color: cs.onSurfaceVariant),

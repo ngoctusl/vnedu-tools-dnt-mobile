@@ -11,6 +11,7 @@ import '../app_version.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 import '../services/background_bridge_service.dart';
+import '../services/lesson_alarm_service.dart';
 import '../services/offline_cache_service.dart';
 import 'accounts_screen.dart';
 import 'khdh_lbg_screen.dart';
@@ -31,7 +32,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   late final OfflineCacheService _offlineCache =
       OfflineCacheService(_bridge.storage);
 
-  // 0: vnEdu (Trang chủ), 1: TKB, 2: Thông báo, 3: Tra cứu, 4: Tài khoản, 5: Chức năng nghiệp vụ (overlay)
+  // 0: vnEdu (Trang chủ), 1: TKB, 2: Thông báo, 3: Tra cứu, 4: Tài khoản, 5: Chức năng mở rộng (overlay)
   int _currentTab = 0;
   int _previousNavTab = 0;
   int? _jumpWeekNum;
@@ -48,6 +49,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   List<VnEduAccount> _accounts = [];
   AppAuthSettings _settings = const AppAuthSettings();
   OfflineDashboardData _dashboardData = const OfflineDashboardData();
+  LessonBellSettings _bellSettings = const LessonBellSettings();
 
   String _bridgeJs = '';
   String _autoLoginJs = '';
@@ -90,15 +92,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'id': '__native_khdh',
       'icon': Icons.edit_calendar_rounded,
       'color': Color(0xFF0068B7),
-      'title': 'KHDH / Lịch báo giảng',
-      'sub': 'Xem tuần & soi PPCT',
-    },
-    {
-      'id': 'khdh',
-      'icon': Icons.fact_check_rounded,
-      'color': Color(0xFF8B5CF6),
-      'title': 'Phân tích KHDH (Web)',
-      'sub': 'Công cụ kiểm tra nâng cao',
+      'title': 'Lịch báo giảng',
+      'sub': 'Xem tuần & phân tích KHDH',
     },
     {
       'id': 'sdb',
@@ -134,6 +129,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     final accounts = await _vault.loadAccounts();
     final settings = await _vault.loadSettings();
     final offlineData = await _offlineCache.loadDashboardData();
+    await LessonAlarmService.instance.initialize();
+    final bellSettings = await LessonAlarmService.instance.loadSettings();
+    if (bellSettings.enabled && offlineData.lessons.isNotEmpty) {
+      LessonAlarmService.instance.rescheduleAll(offlineData.lessons, bellSettings);
+    }
 
     final bridgeJs = await rootBundle
         .loadString('assets/extension/mobile/mobile-chrome-bridge.js');
@@ -161,6 +161,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       _accounts = accounts;
       _settings = settings;
       _dashboardData = offlineData;
+      _bellSettings = bellSettings;
       _bridgeJs = bridgeJs;
       _autoLoginJs = autoLoginJs;
       _contentScripts
@@ -175,8 +176,28 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
   Future<void> _reloadOfflineCache() async {
     final updated = await _offlineCache.loadDashboardData();
+    if (_bellSettings.enabled) {
+      await LessonAlarmService.instance
+          .rescheduleAll(updated.lessons, _bellSettings);
+    }
     if (mounted) {
       setState(() => _dashboardData = updated);
+    }
+  }
+
+  Future<void> _updateBellSettings(LessonBellSettings next) async {
+    await LessonAlarmService.instance.saveSettings(next);
+    final count = await LessonAlarmService.instance
+        .rescheduleAll(_dashboardData.lessons, next);
+    if (mounted) {
+      setState(() => _bellSettings = next);
+      if (next.enabled) {
+        _showToast(count > 0
+            ? 'Đã cập nhật khung giờ & đặt $count báo thức tiết dạy!'
+            : 'Đã lưu khung giờ tiết học (hãy đồng bộ TKB để đặt lịch báo thức).');
+      } else {
+        _showToast('Đã tắt báo thức nhắc tiết dạy.');
+      }
     }
   }
 
@@ -241,6 +262,25 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       );
     } catch (e) {
       debugPrint('Auto-login inject warning: $e');
+    }
+
+    // Safeguard viewport on vnEdu so ExtJS toolbars & buttons never clip or vanish on narrow phone screens
+    if (isWorkspacePage) {
+      try {
+        await controller.evaluateJavascript(source: '''
+          (function() {
+            var meta = document.querySelector('meta[name="viewport"]');
+            if (!meta) {
+              meta = document.createElement('meta');
+              meta.name = 'viewport';
+              document.head && document.head.appendChild(meta);
+            }
+            if (meta) {
+              meta.setAttribute('content', 'width=1280, initial-scale=0.35, minimum-scale=0.2, maximum-scale=3.0, user-scalable=yes');
+            }
+          })();
+        ''');
+      } catch (_) {}
     }
 
     // Auto-sync once when teacher enters vnEdu workspace (e.g. /v5/ or /giao-vien)
@@ -428,17 +468,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     );
   }
 
-  Future<void> _toggleDesktopMode() async {
-    final next = _settings.copyWith(desktopMode: !_settings.desktopMode);
-    await _vault.saveSettings(next);
-    setState(() => _settings = next);
-    await _bridge.pageController?.setSettings(
-      settings: _buildVnEduWebViewSettings(next.desktopMode),
-    );
-    await _bridge.pageController?.reload();
-    _showToast(next.desktopMode
-        ? 'Đã chuyển sang chế độ Máy tính'
-        : 'Đã chuyển sang chế độ Di động');
+
+
+  Future<void> _syncPanelTheme(bool isDark) async {
+    try {
+      await _bridge.panelController?.evaluateJavascript(
+        source:
+            'document.documentElement.classList.toggle("dnt-dark-mode", $isDark);'
+            'if (document.body) document.body.classList.toggle("dnt-dark-mode", $isDark);',
+      );
+    } catch (_) {}
   }
 
   Future<void> _openAppFeature(String tabId, String title) async {
@@ -455,6 +494,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       _currentTab = 5;
     });
     await Future.delayed(const Duration(milliseconds: 80));
+    if (mounted) {
+      await _syncPanelTheme(Theme.of(context).brightness == Brightness.dark);
+    }
     await _bridge.panelController?.evaluateJavascript(source: '''
       (function() {
         var btn = document.querySelector('.tab-btn[data-tab="$tabId"]');
@@ -463,129 +505,153 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     ''');
   }
 
-  Future<void> _showFeaturesSheet() async {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    await showModalBottomSheet(
-      context: context,
-      useSafeArea: true,
-      backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-      ),
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Center(
-              child: Container(
-                width: 40,
-                height: 4,
+  Widget _buildUtilitiesScreen(bool isDark) {
+    final cs = Theme.of(context).colorScheme;
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
+      children: [
+        Container(
+          padding: const EdgeInsets.all(14),
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: isDark
+                  ? const [Color(0xFF0C4A6E), Color(0xFF1E293B)]
+                  : const [Color(0xFFE0F2FE), Color(0xFFFFF7ED)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: isDark
+                  ? const Color(0xFF334155)
+                  : const Color(0xFFBAE6FD),
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 42,
+                height: 42,
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade300,
-                  borderRadius: BorderRadius.circular(4),
+                  color: const Color(0xFFF37021),
+                  borderRadius: BorderRadius.circular(13),
                 ),
+                child: const Icon(Icons.widgets_rounded,
+                    color: Colors.white, size: 22),
               ),
-            ),
-            const SizedBox(height: 14),
-            Text(
-              'Chức năng nghiệp vụ',
-              style: TextStyle(
-                fontSize: 17,
-                fontWeight: FontWeight.w800,
-                color: isDark ? const Color(0xFFF8FAFC) : const Color(0xFF0F172A),
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              'Chọn nhanh công cụ tự động hóa trên vnEdu',
-              style: TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
-            ),
-            const SizedBox(height: 14),
-            GridView.count(
-              crossAxisCount: 2,
-              shrinkWrap: true,
-              physics: const NeverScrollableScrollPhysics(),
-              mainAxisSpacing: 10,
-              crossAxisSpacing: 10,
-              childAspectRatio: 2.5,
-              children: _appFeatures.map((f) {
-                return Material(
-                  color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(16),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(16),
-                    onTap: () {
-                      Navigator.pop(ctx);
-                      _openAppFeature(f['id'] as String, f['title'] as String);
-                    },
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 11),
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(
-                            color: isDark
-                                ? const Color(0xFF334155)
-                                : const Color(0xFFE2E8F0)),
-                      ),
-                      child: Row(
-                        children: [
-                          Container(
-                            width: 38,
-                            height: 38,
-                            alignment: Alignment.center,
-                            decoration: BoxDecoration(
-                              color: (f['color'] as Color)
-                                  .withValues(alpha: isDark ? 0.22 : 0.12),
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            child: Icon(
-                              f['icon'] as IconData,
-                              size: 20,
-                              color: f['color'] as Color,
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              mainAxisAlignment: MainAxisAlignment.center,
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  f['title'] as String,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    fontWeight: FontWeight.w700,
-                                    fontSize: 13,
-                                    color: isDark
-                                        ? const Color(0xFFF8FAFC)
-                                        : const Color(0xFF0F172A),
-                                  ),
-                                ),
-                                Text(
-                                  f['sub'] as String,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: Color(0xFF64748B),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Tiện ích giáo viên',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                        color: isDark
+                            ? const Color(0xFFF8FAFC)
+                            : const Color(0xFF0F172A),
                       ),
                     ),
-                  ),
-                );
-              }).toList(),
-            ),
-          ],
+                    const SizedBox(height: 2),
+                    Text(
+                      'Chọn nhanh các công cụ hỗ trợ ký sổ, LBG, giáo án & thống kê',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
         ),
-      ),
+        const SizedBox(height: 14),
+        GridView.count(
+          crossAxisCount: 2,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          mainAxisSpacing: 10,
+          crossAxisSpacing: 10,
+          childAspectRatio: 2.15,
+          children: _appFeatures.map((f) {
+            final accent = f['color'] as Color;
+            return Material(
+              color: isDark ? const Color(0xFF1E293B) : Colors.white,
+              borderRadius: BorderRadius.circular(18),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(18),
+                onTap: () => _openAppFeature(
+                  f['id'] as String,
+                  f['title'] as String,
+                ),
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(18),
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0xFF334155)
+                          : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Container(
+                        width: 40,
+                        height: 40,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: isDark ? 0.22 : 0.12),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Icon(
+                          f['icon'] as IconData,
+                          size: 21,
+                          color: accent,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              f['title'] as String,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13,
+                                color: isDark
+                                    ? const Color(0xFFF8FAFC)
+                                    : const Color(0xFF0F172A),
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              f['sub'] as String,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
+      ],
     );
   }
 
@@ -659,16 +725,17 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
   }
 
-  InAppWebViewSettings _buildVnEduWebViewSettings(bool desktopMode) {
+  InAppWebViewSettings _buildVnEduWebViewSettings() {
     return InAppWebViewSettings(
       javaScriptEnabled: true,
       domStorageEnabled: true,
       databaseEnabled: true,
       useWideViewPort: true,
-      loadWithOverviewMode: desktopMode,
+      loadWithOverviewMode: true,
       supportZoom: true,
       builtInZoomControls: true,
       displayZoomControls: false,
+      textZoom: 100,
       mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
       allowFileAccessFromFileURLs: true,
       allowUniversalAccessFromFileURLs: true,
@@ -677,7 +744,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       javaScriptCanOpenWindowsAutomatically: true,
       supportMultipleWindows: false,
       useOnDownloadStart: true,
-      userAgent: desktopMode ? _desktopUserAgent : '',
+      userAgent: _desktopUserAgent,
     );
   }
 
@@ -696,10 +763,170 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       case 5:
         return _activeFeatureTitle;
       case 6:
-        return 'KHDH / Lịch báo giảng';
+        return 'Lịch báo giảng';
+      case 7:
+        return 'Tiện ích';
       default:
         return 'VnEdu Tools - DNT';
     }
+  }
+
+  Widget _buildScrollableBottomBar({
+    required bool isDark,
+    required int totalAlerts,
+  }) {
+    final bgColor = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final borderColor =
+        isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final activeBlue =
+        isDark ? const Color(0xFF38BDF8) : const Color(0xFF0068B7);
+    final inactiveColor =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final pillBlue = isDark
+        ? const Color(0xFF0068B7).withValues(alpha: 0.35)
+        : const Color(0xFFE0F2FE);
+    final pillOrange = isDark
+        ? const Color(0xFFF37021).withValues(alpha: 0.25)
+        : const Color(0xFFFFF7ED);
+
+    Widget buildItem({
+      required String label,
+      required IconData icon,
+      required IconData activeIcon,
+      required bool selected,
+      required VoidCallback onTap,
+      bool isOrangeAccent = false,
+      int badgeCount = 0,
+    }) {
+      final fg = selected
+          ? (isOrangeAccent ? const Color(0xFFF37021) : activeBlue)
+          : inactiveColor;
+      final pill = isOrangeAccent ? pillOrange : pillBlue;
+
+      Widget iconWidget = Icon(
+        selected ? activeIcon : icon,
+        size: 22,
+        color: fg,
+      );
+      if (badgeCount > 0) {
+        iconWidget = Badge(
+          backgroundColor: const Color(0xFFF37021),
+          label: Text('$badgeCount'),
+          child: iconWidget,
+        );
+      }
+
+      return InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(16),
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 78),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              AnimatedContainer(
+                duration: const Duration(milliseconds: 180),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                decoration: BoxDecoration(
+                  color: selected ? pill : Colors.transparent,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: iconWidget,
+              ),
+              const SizedBox(height: 3),
+              Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  color: fg,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7;
+
+    return Container(
+      decoration: BoxDecoration(
+        color: bgColor,
+        border: Border(top: BorderSide(color: borderColor, width: 1)),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
+            blurRadius: 10,
+            offset: const Offset(0, -2),
+          ),
+        ],
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 68,
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            physics: const BouncingScrollPhysics(),
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            child: Row(
+              children: [
+                buildItem(
+                  label: 'vnEdu',
+                  icon: Icons.public_outlined,
+                  activeIcon: Icons.public_rounded,
+                  selected: _currentTab == 0,
+                  onTap: () => setState(() => _currentTab = 0),
+                ),
+                buildItem(
+                  label: 'TKB',
+                  icon: Icons.calendar_view_day_outlined,
+                  activeIcon: Icons.calendar_view_day_rounded,
+                  selected: _currentTab == 1,
+                  onTap: () => setState(() => _currentTab = 1),
+                ),
+                buildItem(
+                  label: 'Thông báo',
+                  icon: Icons.notifications_none_rounded,
+                  activeIcon: Icons.notifications_active_rounded,
+                  selected: _currentTab == 2,
+                  badgeCount: totalAlerts,
+                  onTap: () => setState(() => _currentTab = 2),
+                ),
+                buildItem(
+                  label: 'Tra cứu',
+                  icon: Icons.person_search_outlined,
+                  activeIcon: Icons.person_search_rounded,
+                  selected: _currentTab == 3,
+                  onTap: () => setState(() => _currentTab = 3),
+                ),
+                buildItem(
+                  label: 'Tiện ích',
+                  icon: Icons.widgets_outlined,
+                  activeIcon: Icons.widgets_rounded,
+                  selected: isExtSelected,
+                  isOrangeAccent: true,
+                  onTap: () => setState(() => _currentTab = 7),
+                ),
+                buildItem(
+                  label: 'Tài khoản',
+                  icon: Icons.manage_accounts_outlined,
+                  activeIcon: Icons.manage_accounts_rounded,
+                  selected: _currentTab == 4,
+                  onTap: () => setState(() => _currentTab = 4),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   @override
@@ -720,7 +947,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final navIndex = (_currentTab == 5 || _currentTab == 6) ? _previousNavTab : _currentTab;
     final totalAlerts =
         _dashboardData.unsignedAlerts.length + _dashboardData.ppctIssueCount;
 
@@ -830,30 +1056,32 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             ],
           ),
           actions: [
-            // VnEdu Blue Pill Sync Button
+            // VnEdu Blue Compact Icon-Only Sync Button
             Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: Material(
-                color: isDark
-                    ? const Color(0xFF0068B7).withValues(alpha: 0.25)
-                    : const Color(0xFFE0F2FE),
-                borderRadius: BorderRadius.circular(20),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(20),
-                  onTap: _isSyncing ? null : () => _syncAllOfflineData(),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 7),
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        _isSyncing
-                            ? const SizedBox(
-                                width: 15,
-                                height: 15,
+              padding: const EdgeInsets.only(right: 10),
+              child: Tooltip(
+                message: 'Đồng bộ dữ liệu',
+                child: Material(
+                  color: isDark
+                      ? const Color(0xFF0068B7).withValues(alpha: 0.25)
+                      : const Color(0xFFE0F2FE),
+                  shape: const CircleBorder(),
+                  child: InkWell(
+                    customBorder: const CircleBorder(),
+                    onTap: _isSyncing ? null : () => _syncAllOfflineData(),
+                    child: SizedBox(
+                      width: 38,
+                      height: 38,
+                      child: Center(
+                        child: _isSyncing
+                            ? SizedBox(
+                                width: 18,
+                                height: 18,
                                 child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Color(0xFF0068B7),
+                                  strokeWidth: 2.2,
+                                  color: isDark
+                                      ? const Color(0xFF38BDF8)
+                                      : const Color(0xFF0068B7),
                                 ),
                               )
                             : Icon(
@@ -861,89 +1089,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                                 color: isDark
                                     ? const Color(0xFF38BDF8)
                                     : const Color(0xFF0068B7),
-                                size: 17,
+                                size: 21,
                               ),
-                        const SizedBox(width: 4),
-                        Text(
-                          'Đồng bộ',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: isDark
-                                ? const Color(0xFF38BDF8)
-                                : const Color(0xFF0068B7),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-            // VnEdu Orange Accent Apps Button
-            Padding(
-              padding: const EdgeInsets.only(right: 6),
-              child: Material(
-                color: isDark
-                    ? const Color(0xFFF37021).withValues(alpha: 0.22)
-                    : const Color(0xFFFFF7ED),
-                borderRadius: BorderRadius.circular(14),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(14),
-                  onTap: _showFeaturesSheet,
-                  child: const Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Icon(
-                      Icons.apps_rounded,
-                      color: Color(0xFFF37021),
-                      size: 20,
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            if (_currentTab == 0)
-              PopupMenuButton<String>(
-                icon: Icon(Icons.more_vert_rounded,
-                    color: isDark
-                        ? const Color(0xFFE2E8F0)
-                        : const Color(0xFF334155)),
-                onSelected: (val) async {
-                  if (val == 'back') {
-                    if (await _bridge.pageController?.canGoBack() ?? false) {
-                      await _bridge.pageController?.goBack();
-                    }
-                  } else if (val == 'desktop') {
-                    await _toggleDesktopMode();
-                  } else if (val == 'reload') {
-                    await _bridge.pageController?.reload();
-                  } else if (val == 'forward') {
-                    if (await _bridge.pageController?.canGoForward() ?? false) {
-                      await _bridge.pageController?.goForward();
-                    }
-                  } else if (val == 'relogin') {
-                    await _openSsoLogin(clearCookiesFirst: true);
-                  }
-                },
-                itemBuilder: (ctx) => [
-                  const PopupMenuItem(
-                      value: 'back', child: Text('⬅️ Quay lại trang trước')),
-                  const PopupMenuItem(
-                      value: 'forward', child: Text('➡️ Tiến tới')),
-                  const PopupMenuItem(
-                      value: 'reload', child: Text('↻ Tải lại trang')),
-                  PopupMenuItem(
-                    value: 'desktop',
-                    child: Text(_settings.desktopMode
-                        ? '📱 Chế độ Di động'
-                        : '🖥️ Chế độ Máy tính'),
-                  ),
-                  const PopupMenuDivider(),
-                  const PopupMenuItem(
-                      value: 'relogin',
-                      child: Text('🔑 Đăng xuất & Đăng nhập lại')),
-                ],
-              ),
+
+
           ],
           bottom: PreferredSize(
             preferredSize: Size.fromHeight(
@@ -967,7 +1122,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             // 0: Trang chủ vnEdu Web (Auto-SSO)
             InAppWebView(
               initialUrlRequest: URLRequest(url: WebUri(_settings.ssoUrl)),
-              initialSettings: _buildVnEduWebViewSettings(_settings.desktopMode),
+              initialSettings: _buildVnEduWebViewSettings(),
               initialUserScripts: UnmodifiableListView<UserScript>([
                 UserScript(
                   source: 'window.__dntBridgeRole = "page";\n$_bridgeJs',
@@ -1014,6 +1169,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             // 1: Thời khóa biểu
             TimetableScreen(
               data: _dashboardData,
+              bellSettings: _bellSettings,
               isSyncing: _isSyncing,
               initialWeekNum: _jumpWeekNum,
               initialThuNum: _jumpThuNum,
@@ -1058,6 +1214,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               vault: _vault,
               accounts: _accounts,
               settings: _settings,
+              bellSettings: _bellSettings,
+              onBellSettingsChanged: _updateBellSettings,
               onDataChanged: (accounts, settings) {
                 setState(() {
                   _accounts = accounts;
@@ -1068,7 +1226,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   _openSsoLogin(clearCookiesFirst: clearCookies),
             ),
 
-            // 5: Chức năng nghiệp vụ tích hợp
+            // 5: Chức năng mở rộng tích hợp
             InAppWebView(
               initialUrlRequest: URLRequest(
                 url: WebUri('http://127.0.0.1:8765/panel.html'),
@@ -1088,9 +1246,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   onToast: _showToast,
                 );
               },
+              onLoadStop: (controller, url) async {
+                if (mounted) {
+                  await _syncPanelTheme(
+                      Theme.of(context).brightness == Brightness.dark);
+                }
+              },
             ),
 
-            // 6: KHDH / Lịch báo giảng (tách riêng)
+            // 6: Lịch báo giảng (tích hợp Phân tích KHDH)
             KhdhLbgScreen(
               data: _dashboardData,
               onSaveLocalEdit: (key, edit) async {
@@ -1099,53 +1263,18 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
               },
               onSyncLbgFromWeb: () => _syncAllOfflineData(),
+              onOpenKhdhAnalyzer: () =>
+                  _openAppFeature('khdh', 'Phân tích KHDH'),
             ),
+
+            // 7: Tiện ích (gom toàn bộ chức năng mở rộng)
+            _buildUtilitiesScreen(isDark),
           ],
         ),
-        bottomNavigationBar: (_currentTab == 5 || _currentTab == 6)
-            ? null
-            : NavigationBar(
-                selectedIndex: navIndex,
-                onDestinationSelected: (idx) =>
-                    setState(() => _currentTab = idx),
-                destinations: [
-                  const NavigationDestination(
-                    icon: Icon(Icons.public_outlined),
-                    selectedIcon: Icon(Icons.public_rounded),
-                    label: 'vnEdu',
-                  ),
-                  const NavigationDestination(
-                    icon: Icon(Icons.calendar_view_day_outlined),
-                    selectedIcon: Icon(Icons.calendar_view_day_rounded),
-                    label: 'TKB',
-                  ),
-                  NavigationDestination(
-                    icon: Badge(
-                      backgroundColor: const Color(0xFFF37021),
-                      isLabelVisible: totalAlerts > 0,
-                      label: Text('$totalAlerts'),
-                      child: const Icon(Icons.notifications_none_rounded),
-                    ),
-                    selectedIcon: Badge(
-                      backgroundColor: const Color(0xFFF37021),
-                      isLabelVisible: totalAlerts > 0,
-                      label: Text('$totalAlerts'),
-                      child: const Icon(Icons.notifications_active_rounded),
-                    ),
-                    label: 'Thông báo',
-                  ),
-                  const NavigationDestination(
-                    icon: Icon(Icons.person_search_outlined),
-                    selectedIcon: Icon(Icons.person_search_rounded),
-                    label: 'Tra cứu',
-                  ),
-                  const NavigationDestination(
-                    icon: Icon(Icons.manage_accounts_outlined),
-                    selectedIcon: Icon(Icons.manage_accounts_rounded),
-                    label: 'Tài khoản',
-                  ),
-                ],
-              ),
+        bottomNavigationBar: _buildScrollableBottomBar(
+          isDark: isDark,
+          totalAlerts: totalAlerts,
+        ),
       ),
     );
   }

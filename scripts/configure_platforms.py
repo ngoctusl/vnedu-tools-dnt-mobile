@@ -94,10 +94,39 @@ def configure_android():
             text = text.replace(
                 "<application",
                 '    <uses-permission android:name="android.permission.INTERNET"/>\n'
-                '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n\n'
+                '    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>\n'
+                '    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>\n'
+                '    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>\n'
+                '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n'
+                '    <uses-permission android:name="android.permission.VIBRATE"/>\n'
+                '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n\n'
                 "    <application",
                 1,
             )
+        if "ScheduledNotificationBootReceiver" not in text:
+            receivers = (
+                '        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />\n'
+                '        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">\n'
+                '            <intent-filter>\n'
+                '                <action android:name="android.intent.action.BOOT_COMPLETED"/>\n'
+                '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>\n'
+                '                <action android:name="android.intent.action.QUICKBOOT_POWERON" />\n'
+                '                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>\n'
+                '            </intent-filter>\n'
+                '        </receiver>\n'
+                '    </application>'
+            )
+            text = text.replace("    </application>", receivers, 1)
+        if "android.intent.action.TTS_SERVICE" not in text:
+            tts_query = (
+                '    <queries>\n'
+                '        <intent>\n'
+                '            <action android:name="android.intent.action.TTS_SERVICE" />\n'
+                '        </intent>\n'
+                '    </queries>\n'
+                '</manifest>'
+            )
+            text = text.replace("</manifest>", tts_query, 1)
         if "usesCleartextTraffic" not in text:
             text = text.replace(
                 "<application",
@@ -113,17 +142,37 @@ def configure_android():
         manifest.write_text(text, encoding="utf-8")
         print("[OK] Patched AndroidManifest.xml")
 
-    for gradle_path in [
-        Path("android/app/build.gradle.kts"),
-        Path("android/app/build.gradle"),
-    ]:
-        if gradle_path.exists():
-            g = gradle_path.read_text(encoding="utf-8")
-            g = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 21", g)
-            g = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 21", g)
-            g = g.replace("proguard-android.txt", "proguard-android-optimize.txt")
-            gradle_path.write_text(g, encoding="utf-8")
-            print(f"[OK] Patched {gradle_path}")
+    kts_path = Path("android/app/build.gradle.kts")
+    if kts_path.exists():
+        g = kts_path.read_text(encoding="utf-8")
+        g = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 21", g)
+        g = g.replace("proguard-android.txt", "proguard-android-optimize.txt")
+        if "isCoreLibraryDesugaringEnabled" not in g:
+            g = g.replace(
+                "compileOptions {",
+                "compileOptions {\n        isCoreLibraryDesugaringEnabled = true",
+                1,
+            )
+        if "desugar_jdk_libs" not in g:
+            g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+        kts_path.write_text(g, encoding="utf-8")
+        print(f"[OK] Patched {kts_path} (desugaring enabled)")
+
+    groovy_path = Path("android/app/build.gradle")
+    if groovy_path.exists():
+        g = groovy_path.read_text(encoding="utf-8")
+        g = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 21", g)
+        g = g.replace("proguard-android.txt", "proguard-android-optimize.txt")
+        if "coreLibraryDesugaringEnabled" not in g:
+            g = g.replace(
+                "compileOptions {",
+                "compileOptions {\n        coreLibraryDesugaringEnabled true",
+                1,
+            )
+        if "desugar_jdk_libs" not in g:
+            g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
+        groovy_path.write_text(g, encoding="utf-8")
+        print(f"[OK] Patched {groovy_path} (desugaring enabled)")
 
 
 def configure_ios():

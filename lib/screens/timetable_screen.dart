@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
+import '../services/lesson_alarm_service.dart';
 import '../services/offline_cache_service.dart';
 
 class TimetableScreen extends StatefulWidget {
   final OfflineDashboardData data;
+  final LessonBellSettings bellSettings;
   final bool isSyncing;
   final int? initialWeekNum;
   final int? initialThuNum;
@@ -15,6 +17,7 @@ class TimetableScreen extends StatefulWidget {
   const TimetableScreen({
     super.key,
     required this.data,
+    required this.bellSettings,
     required this.isSyncing,
     this.initialWeekNum,
     this.initialThuNum,
@@ -454,6 +457,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
 
     final morning = dayLessons.where((l) => l.buoi != '2').toList();
     final afternoon = dayLessons.where((l) => l.buoi == '2').toList();
+    final alarmKeys =
+        LessonAlarmService.getAlarmLessonKeys(dayLessons, widget.bellSettings);
 
     return RefreshIndicator(
       onRefresh: widget.onSyncOfflineData,
@@ -699,21 +704,49 @@ class _TimetableScreenState extends State<TimetableScreen> {
             if (morning.isNotEmpty) ...[
               const _SessionHeader(
                   title: 'Buổi Sáng', icon: Icons.wb_sunny_outlined),
-              ...morning.map((l) => _LessonCard(
-                    lesson: l,
-                    statusLabel: _signStatusText(l),
-                    onTap: () => _openSignSheet(l),
-                  )),
+              ...morning.map((l) {
+                    final tNum =
+                        int.tryParse(l.tietTkb.replaceAll(RegExp(r'\D'), '')) ??
+                            1;
+                    final timeRange =
+                        widget.bellSettings.computePeriodTime(l.buoi, tNum);
+                    final hasAlarm = alarmKeys.contains(l.uniqueKey);
+                    final alarmLabel = hasAlarm
+                        ? PeriodTimeRange.formatMinutes(timeRange.startMinutes -
+                            widget.bellSettings.leadMinutes)
+                        : '';
+                    return _LessonCard(
+                      lesson: l,
+                      statusLabel: _signStatusText(l),
+                      timeRangeLabel: timeRange.rangeLabel,
+                      alarmTimeLabel: alarmLabel,
+                      onTap: () => _openSignSheet(l),
+                    );
+                  }),
             ],
             if (afternoon.isNotEmpty) ...[
               const SizedBox(height: 8),
               const _SessionHeader(
                   title: 'Buổi Chiều', icon: Icons.wb_twilight_rounded),
-              ...afternoon.map((l) => _LessonCard(
-                    lesson: l,
-                    statusLabel: _signStatusText(l),
-                    onTap: () => _openSignSheet(l),
-                  )),
+              ...afternoon.map((l) {
+                    final tNum =
+                        int.tryParse(l.tietTkb.replaceAll(RegExp(r'\D'), '')) ??
+                            1;
+                    final timeRange =
+                        widget.bellSettings.computePeriodTime(l.buoi, tNum);
+                    final hasAlarm = alarmKeys.contains(l.uniqueKey);
+                    final alarmLabel = hasAlarm
+                        ? PeriodTimeRange.formatMinutes(timeRange.startMinutes -
+                            widget.bellSettings.leadMinutes)
+                        : '';
+                    return _LessonCard(
+                      lesson: l,
+                      statusLabel: _signStatusText(l),
+                      timeRangeLabel: timeRange.rangeLabel,
+                      alarmTimeLabel: alarmLabel,
+                      onTap: () => _openSignSheet(l),
+                    );
+                  }),
             ],
           ],
         ],
@@ -753,17 +786,22 @@ class _SessionHeader extends StatelessWidget {
 class _LessonCard extends StatelessWidget {
   final LessonEntry lesson;
   final String statusLabel;
+  final String timeRangeLabel;
+  final String alarmTimeLabel;
   final VoidCallback onTap;
 
   const _LessonCard({
     required this.lesson,
     required this.statusLabel,
+    required this.timeRangeLabel,
+    required this.alarmTimeLabel,
     required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final bool isUnsigned = statusLabel == 'Chưa ký SĐB';
     final bool isSigned = statusLabel == 'Đã ký SĐB';
     final Color badgeColor = isUnsigned
@@ -777,7 +815,7 @@ class _LessonCard extends StatelessWidget {
         side: BorderSide(
           color: isUnsigned
               ? Colors.orange.withValues(alpha: 0.45)
-              : Colors.grey.shade200,
+              : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
         ),
       ),
       child: InkWell(
@@ -820,6 +858,50 @@ class _LessonCard extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
+                    Row(
+                      children: [
+                        Icon(Icons.access_time_rounded,
+                            size: 13, color: cs.primary),
+                        const SizedBox(width: 4),
+                        Text(
+                          timeRangeLabel,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: cs.primary,
+                          ),
+                        ),
+                        if (alarmTimeLabel.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF37021)
+                                  .withValues(alpha: isDark ? 0.25 : 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                const Icon(Icons.alarm_rounded,
+                                    size: 11.5, color: Color(0xFFF37021)),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'Báo $alarmTimeLabel',
+                                  style: const TextStyle(
+                                    fontSize: 10.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFFF37021),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 4),
                     Row(
                       children: [
                         Expanded(

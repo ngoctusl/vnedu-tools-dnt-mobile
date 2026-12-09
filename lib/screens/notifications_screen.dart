@@ -95,7 +95,7 @@ class NotificationsScreen extends StatelessWidget {
                   ),
                 ),
                 subtitle: const Text(
-                  'Chạm để mở Kế hoạch dạy học kiểm tra và sửa lại phân phối chương trình.',
+                  'Chạm để mở Lịch báo giảng kiểm tra và phân tích KHDH.',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 trailing: TextButton(
