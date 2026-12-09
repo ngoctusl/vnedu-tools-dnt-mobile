@@ -8,6 +8,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
+import 'background_permission_service.dart';
 import 'offline_cache_service.dart';
 
 class PeriodTimeRange {
@@ -47,6 +48,7 @@ class LessonBellSettings {
   final String ringtoneStyle; // alarm, notification, silent
   final bool speakVietnamese; // đọc giọng tiếng Việt
   final bool endOfDayUnsignedReminderEnabled; // nhắc tiết chưa ký SĐB cuối ngày
+  final bool autoSignSdbNotificationEnabled; // thông báo sau khi ký SĐB tự động
   final String endOfDayUnsignedReminderTime; // mặc định 20:00
   final bool lbgNextWeekReminderEnabled; // nhắc tạo LBG tuần sau
   final int lbgNextWeekReminderWeekday; // 1=T2..6=T7 (mặc định), 7=CN
@@ -62,10 +64,11 @@ class LessonBellSettings {
     this.longBreakMinutes = 15,
     this.leadMinutes = 5,
     this.onlyFirstAndGapped = true,
-    this.alertMode = 'sound_vibrate_tts',
+    this.alertMode = 'sound_vibrate',
     this.ringtoneStyle = 'alarm',
-    this.speakVietnamese = true,
+    this.speakVietnamese = false,
     this.endOfDayUnsignedReminderEnabled = true,
+    this.autoSignSdbNotificationEnabled = true,
     this.endOfDayUnsignedReminderTime = '20:00',
     this.lbgNextWeekReminderEnabled = true,
     this.lbgNextWeekReminderWeekday = DateTime.saturday,
@@ -86,6 +89,7 @@ class LessonBellSettings {
     String? ringtoneStyle,
     bool? speakVietnamese,
     bool? endOfDayUnsignedReminderEnabled,
+    bool? autoSignSdbNotificationEnabled,
     String? endOfDayUnsignedReminderTime,
     bool? lbgNextWeekReminderEnabled,
     int? lbgNextWeekReminderWeekday,
@@ -106,6 +110,8 @@ class LessonBellSettings {
       speakVietnamese: speakVietnamese ?? this.speakVietnamese,
       endOfDayUnsignedReminderEnabled: endOfDayUnsignedReminderEnabled ??
           this.endOfDayUnsignedReminderEnabled,
+      autoSignSdbNotificationEnabled: autoSignSdbNotificationEnabled ??
+          this.autoSignSdbNotificationEnabled,
       endOfDayUnsignedReminderTime:
           endOfDayUnsignedReminderTime ?? this.endOfDayUnsignedReminderTime,
       lbgNextWeekReminderEnabled:
@@ -131,6 +137,7 @@ class LessonBellSettings {
         'ringtoneStyle': ringtoneStyle,
         'speakVietnamese': speakVietnamese,
         'endOfDayUnsignedReminderEnabled': endOfDayUnsignedReminderEnabled,
+        'autoSignSdbNotificationEnabled': autoSignSdbNotificationEnabled,
         'endOfDayUnsignedReminderTime': endOfDayUnsignedReminderTime,
         'lbgNextWeekReminderEnabled': lbgNextWeekReminderEnabled,
         'lbgNextWeekReminderWeekday': lbgNextWeekReminderWeekday,
@@ -149,13 +156,23 @@ class LessonBellSettings {
       longBreakAfterPeriod:
           parseInt(json['longBreakAfterPeriod'], 2).clamp(1, 4),
       longBreakMinutes: parseInt(json['longBreakMinutes'], 15).clamp(0, 45),
-      leadMinutes: parseInt(json['leadMinutes'], 5).clamp(0, 30),
+      leadMinutes: parseInt(json['leadMinutes'], 5).clamp(0, 60),
       onlyFirstAndGapped: json['onlyFirstAndGapped'] != false,
-      alertMode: (json['alertMode'] ?? 'sound_vibrate_tts').toString(),
-      ringtoneStyle: (json['ringtoneStyle'] ?? 'alarm').toString(),
-      speakVietnamese: json['speakVietnamese'] != false,
+      alertMode: () {
+        final rawMode = (json['alertMode'] ?? 'sound_vibrate').toString();
+        if (rawMode == 'tts_only' || rawMode == 'tts_vibrate') return 'tts_vibrate';
+        if (rawMode == 'vibrate_only') return 'vibrate_only';
+        return 'sound_vibrate';
+      }(),
+      ringtoneStyle: 'alarm',
+      speakVietnamese: () {
+        final rawMode = (json['alertMode'] ?? 'sound_vibrate').toString();
+        return rawMode == 'tts_only' || rawMode == 'tts_vibrate';
+      }(),
       endOfDayUnsignedReminderEnabled:
           json['endOfDayUnsignedReminderEnabled'] != false,
+      autoSignSdbNotificationEnabled:
+          json['autoSignSdbNotificationEnabled'] != false,
       endOfDayUnsignedReminderTime:
           (json['endOfDayUnsignedReminderTime'] ?? '20:00').toString(),
       lbgNextWeekReminderEnabled: json['lbgNextWeekReminderEnabled'] != false,
@@ -242,6 +259,7 @@ class LessonAlarmService {
   final List<_ScheduledVoiceJob> _voiceJobs = [];
   final Set<String> _spokenKeys = {};
   LessonBellSettings _currentSettings = const LessonBellSettings();
+  String _alarmSoundUri = 'content://settings/system/alarm_alert';
   VoidCallback? onOpenUnsignedAlerts;
 
   Future<LessonBellSettings> loadSettings() async {
@@ -311,6 +329,11 @@ class LessonAlarmService {
     }
 
     try {
+      _alarmSoundUri =
+          await BackgroundPermissionService.instance.getDefaultAlarmSoundUri();
+    } catch (_) {}
+
+    try {
       await _tts.setLanguage('vi-VN');
       await _tts.setSpeechRate(0.48);
       await _tts.setPitch(1.0);
@@ -319,6 +342,7 @@ class LessonAlarmService {
       debugPrint('TTS init warning: $e');
     }
 
+    BackgroundPermissionService.instance.ensureBackgroundWorkerScheduled();
     _startForegroundVoiceWatcher();
     _initialized = true;
   }
@@ -341,17 +365,18 @@ class LessonAlarmService {
   }
 
   bool _shouldSpeak(LessonBellSettings s) {
-    if (!s.speakVietnamese) return false;
-    return s.alertMode == 'sound_vibrate_tts' || s.alertMode == 'tts_only';
+    return s.alertMode == 'tts_vibrate' || s.alertMode == 'tts_only';
   }
 
   Future<void> speakVietnamese(String text) async {
     if (text.trim().isEmpty) return;
     await initialize();
     try {
+      await BackgroundPermissionService.instance.setMaxAlarmVolume();
       await _tts.stop();
       await _tts.setLanguage('vi-VN');
       await _tts.setSpeechRate(0.48);
+      await _tts.setVolume(1.0);
       await _tts.speak(text);
     } catch (e) {
       debugPrint('TTS speak error: $e');
@@ -364,34 +389,34 @@ class LessonAlarmService {
   }
 
   NotificationDetails _buildDetails(LessonBellSettings s) {
-    final wantSound = s.alertMode != 'vibrate_only' &&
-        s.alertMode != 'tts_only' &&
-        s.ringtoneStyle != 'silent';
-    final wantVibrate = s.alertMode != 'tts_only';
-    final isAlarm = s.ringtoneStyle == 'alarm';
+    final wantSound = s.alertMode == 'sound_vibrate';
+    const wantVibrate = true;
+    final useAlarmStream = wantSound;
 
-    final channelId =
-        'dnt_lesson_${s.alertMode}_${s.ringtoneStyle}';
-    final channelName = isAlarm
-        ? 'Báo thức tiết dạy (Chuông báo thức)'
-        : 'Nhắc tiết dạy vnEdu';
+    final channelId = 'dnt_lesson_alarm_v3_${s.alertMode}';
+    final channelName = useAlarmStream
+        ? 'Báo thức tiết dạy (Chuông báo thức + Rung)'
+        : 'Nhắc tiết dạy vnEdu (Rung / Giọng nói)';
 
     final androidDetails = AndroidNotificationDetails(
       channelId,
       channelName,
-      channelDescription: 'Nhắc lịch vào lớp theo Thời khóa biểu vnEdu',
+      channelDescription: 'Nhắc lịch vào lớp bằng âm báo thức âm lượng tối đa',
       importance: Importance.max,
       priority: Priority.max,
       playSound: wantSound,
+      sound: useAlarmStream ? UriAndroidNotificationSound(_alarmSoundUri) : null,
       enableVibration: wantVibrate,
       vibrationPattern: wantVibrate
           ? Int64List.fromList([0, 500, 250, 500, 250, 700])
           : null,
-      audioAttributesUsage: isAlarm
+      audioAttributesUsage: useAlarmStream
           ? AudioAttributesUsage.alarm
           : AudioAttributesUsage.notification,
       category: AndroidNotificationCategory.alarm,
-      fullScreenIntent: isAlarm,
+      fullScreenIntent: useAlarmStream,
+      autoCancel: true,
+      timeoutAfter: wantSound ? 20000 : 12000,
     );
 
     final iosDetails = DarwinNotificationDetails(
@@ -643,9 +668,7 @@ class LessonAlarmService {
         ? finishedNow.fold<int>(
             0, (sum, a) => sum + (a.soTiet > 0 ? a.soTiet : 1))
         : 2;
-    final title = hasReal
-        ? '📝 Còn $totalTiet tiết chưa ký Sổ đầu bài'
-        : '📝 Mẫu nhắc cuối ngày (${settings.endOfDayUnsignedReminderTime}): Còn 2 tiết chưa ký SĐB';
+    final title = '📝 Còn $totalTiet tiết chưa ký Sổ đầu bài';
     final bigBody = hasReal
         ? _buildUnsignedSummaryBody(finishedNow)
         : '• Lớp 7A - Tin học: Tiết 2 (Hôm nay)\n• Lớp 8B - Tin học: Tiết 4 (Hôm nay)\n(Hiện dữ liệu của bạn không có tiết chưa ký nào)';
@@ -827,6 +850,7 @@ class LessonAlarmService {
     } catch (e) {
       debugPrint('Alarm cancelAll warning: $e');
     }
+    await BackgroundPermissionService.instance.cancelNativeLessonAlarms();
     _voiceJobs.clear();
 
     // Always schedule end-of-day unsigned SĐB reminder independently of lesson bells
@@ -850,6 +874,9 @@ class LessonAlarmService {
       byDate.putIfAbsent(l.ngayFull, () => []).add(l);
     }
 
+    if (settings.ringtoneStyle != 'silent' && settings.alertMode != 'vibrate_only') {
+      await BackgroundPermissionService.instance.setMaxAlarmVolume();
+    }
     int scheduledCount = 0;
     int notifId = 1000;
     final details = _buildDetails(settings);
@@ -887,6 +914,18 @@ class LessonAlarmService {
           voiceText: voiceText,
         ));
 
+        if (BackgroundPermissionService.instance.isAndroid) {
+          await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
+            id: notifId++,
+            triggerAt: triggerAt,
+            title: '🔔 Chuẩn bị vào tiết $tietNum • Lớp ${l.lop}',
+            body: '${range.rangeLabel} • ${l.mon} (${l.buoiLabel})',
+            voiceText: voiceText,
+            alertMode: settings.alertMode,
+          );
+          scheduledCount++;
+          continue;
+        }
         try {
           final tzDate = tz.TZDateTime.from(triggerAt, tz.local);
           await _plugin.zonedSchedule(
@@ -926,9 +965,56 @@ class LessonAlarmService {
     return scheduledCount;
   }
 
+  Future<void> showAutoSignSdbCompletedNotification({
+    required String weekLabel,
+    required String summary,
+  }) async {
+    final settings = await loadSettings();
+    if (!settings.autoSignSdbNotificationEnabled) return;
+    if (!_initialized) {
+      await initialize();
+    }
+    final weekSuffix = weekLabel.trim().isNotEmpty ? ' (Tuần ${weekLabel.trim()})' : '';
+    final title = '✅ Đã ký Sổ đầu bài tự động$weekSuffix';
+    final body = summary.trim().isNotEmpty
+        ? 'Đã ký ${summary.trim()}'
+        : 'Đã hoàn tất ký Sổ đầu bài tự động.';
+    final androidDetails = AndroidNotificationDetails(
+      'dnt_auto_sign_sdb_done',
+      'Thông báo sau khi ký SĐB tự động',
+      channelDescription: 'Hiển thị thông báo ngay sau khi ứng dụng tự động ký xong Sổ đầu bài',
+      importance: Importance.high,
+      priority: Priority.high,
+      styleInformation: BigTextStyleInformation(
+        body,
+        contentTitle: title,
+        summaryText: 'VnEdu Tools - DNT',
+      ),
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    try {
+      await _plugin.show(
+        7000,
+        title,
+        body,
+        NotificationDetails(android: androidDetails, iOS: iosDetails),
+        payload: 'OPEN_UNSIGNED_ALERTS',
+      );
+    } catch (e) {
+      debugPrint('Auto-sign SDB notification failed: $e');
+    }
+  }
+
   Future<void> testAlarmIn5Seconds(LessonBellSettings settings) async {
     _currentSettings = settings;
     await requestPermissions();
+    if (settings.ringtoneStyle != 'silent' && settings.alertMode != 'vibrate_only') {
+      await BackgroundPermissionService.instance.setMaxAlarmVolume();
+    }
     final triggerAt = DateTime.now().add(const Duration(seconds: 5));
     final voiceText = settings.buildVoiceMessage(
       tietNum: 1,
@@ -942,6 +1028,17 @@ class LessonAlarmService {
       voiceText: voiceText,
     ));
 
+    if (BackgroundPermissionService.instance.isAndroid) {
+      await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
+        id: 9999,
+        triggerAt: triggerAt,
+        title: '🔔 Chuẩn bị vào tiết 1 • Lớp 7A',
+        body: 'Thử chuông báo thức • VnEdu Tools - DNT',
+        voiceText: voiceText,
+        alertMode: settings.alertMode,
+      );
+      return;
+    }
     try {
       final tzDate = tz.TZDateTime.from(triggerAt, tz.local);
       await _plugin.zonedSchedule(
@@ -968,27 +1065,33 @@ class LessonAlarmService {
         debugPrint('Test notification fallback warning: $e');
       }
     }
-    if (_shouldSpeak(settings)) {
-      Future.delayed(const Duration(seconds: 5), () {
-        if (!_spokenKeys.contains('test_${triggerAt.millisecondsSinceEpoch}')) {
-          _spokenKeys.add('test_${triggerAt.millisecondsSinceEpoch}');
-          speakVietnamese(voiceText);
-        }
-      });
-    }
+    Future.delayed(const Duration(seconds: 5), () {
+      BackgroundPermissionService.instance.vibrateAlarm();
+      if (_shouldSpeak(settings) &&
+          !_spokenKeys.contains('test_${triggerAt.millisecondsSinceEpoch}')) {
+        _spokenKeys.add('test_${triggerAt.millisecondsSinceEpoch}');
+        speakVietnamese(voiceText);
+      }
+    });
+    Future.delayed(const Duration(seconds: 25), () {
+      _plugin.cancel(9999).catchError((_) {});
+    });
   }
 
   void _startForegroundVoiceWatcher() {
     _foregroundTimer?.cancel();
     _foregroundTimer = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (!_currentSettings.enabled || !_shouldSpeak(_currentSettings)) return;
+      if (!_currentSettings.enabled || BackgroundPermissionService.instance.isAndroid) return;
       final now = DateTime.now();
       for (final job in _voiceJobs) {
         if (_spokenKeys.contains(job.key)) continue;
         final diff = now.difference(job.triggerAt).inSeconds;
         if (diff >= 0 && diff <= 20) {
           _spokenKeys.add(job.key);
-          speakVietnamese(job.voiceText);
+          BackgroundPermissionService.instance.vibrateAlarm();
+          if (_shouldSpeak(_currentSettings)) {
+            speakVietnamese(job.voiceText);
+          }
         }
       }
     });

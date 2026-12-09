@@ -4790,7 +4790,15 @@
                         const parts = [];
                         if (signed > 0) parts.push(`${signed} tiết SĐB`);
                         if (gvcnSigned > 0) parts.push(`${gvcnSigned} nhận xét GVCN`);
-                        showCornerAutoSignToast(`✅ Ký tự động (Tuần ${targetWeek}): đã ký ${parts.join(' & ')}!`);
+                        const summaryText = parts.join(' & ');
+                        showCornerAutoSignToast(`✅ Ký tự động (Tuần ${targetWeek}): đã ký ${summaryText}!`);
+                        try {
+                            chrome.runtime.sendMessage({
+                                action: 'NOTIFY_AUTO_SIGN_SDB_DONE',
+                                week: String(targetWeek || ''),
+                                summary: summaryText
+                            }, () => { void chrome.runtime.lastError; });
+                        } catch (_) {}
                     }
                 } else if (cfg.autoCheckThongKe === true && finalStatsRes?.reportObj) {
                     // Chỉ hiện bảng kiểm tra thống kê khi ký thủ công và người dùng tích "Auto thống kê"
@@ -5729,8 +5737,9 @@
             if (request && request.action === 'TOGGLE_API_SIGN_MODAL') {
                 const modal = document.getElementById('vnedu-dnt-apisign-modal');
                 if (modal) {
-                    modal.style.display = (modal.style.display === 'none') ? 'flex' : 'none';
-                    sendResponse({ ok: true, found: true });
+                    const isHidden = modal.style.display === 'none';
+                    modal.style.display = isHidden ? 'flex' : 'none';
+                    sendResponse({ ok: true, found: true, visible: isHidden });
                 } else {
                     sendResponse({ ok: false, found: false, error: 'Chưa có bảng tiến độ Ký API — hãy bấm ⚡ Ký API trước.' });
                 }

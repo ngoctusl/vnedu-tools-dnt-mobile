@@ -488,9 +488,98 @@
       payload || {},
       rawInfo && typeof rawInfo === 'object' ? rawInfo : {}
     );
+
+    const resolveStudentPhotoUrl = (obj) => {
+      if (!obj || typeof obj !== 'object') return '';
+      const priorityKeys = [
+        'avatar',
+        'anh_dai_dien',
+        'anh',
+        'anh_hs',
+        'hinh_anh',
+        'photo',
+        'avatar_url',
+        'image_url',
+        'url_anh',
+        'link_anh',
+        'path_anh',
+        'image',
+        'img',
+      ];
+      let rawVal = '';
+      for (const k of priorityKeys) {
+        const v = obj[k];
+        if (typeof v === 'string' && v.trim() && v.trim() !== 'null') {
+          rawVal = v.trim();
+          break;
+        }
+      }
+      if (!rawVal) {
+        for (const [k, v] of Object.entries(obj)) {
+          if (
+            typeof v === 'string' &&
+            v.trim() &&
+            /(avatar|anh|photo|image|img)/i.test(k) &&
+            (/\.(jpg|jpeg|png|webp|gif)(\?|$)/i.test(v) ||
+              /^https?:\/\//i.test(v) ||
+              /^data:image\//i.test(v) ||
+              v.includes('<img'))
+          ) {
+            rawVal = v.trim();
+            break;
+          }
+        }
+      }
+      if (!rawVal) return '';
+      if (rawVal.includes('<img')) {
+        const m = rawVal.match(/src=["']([^"']+)["']/i);
+        if (m && m[1]) rawVal = m[1].trim();
+      }
+      if (/^data:image\//i.test(rawVal)) return rawVal;
+      if (/^https?:\/\//i.test(rawVal)) return rawVal;
+      if (rawVal.startsWith('//')) return `${window.location.protocol}${rawVal}`;
+      if (rawVal.startsWith('/')) return `${origin}${rawVal}`;
+      return `${origin}/${rawVal.replace(/^\/+/, '')}`;
+    };
+
+    const fetchPhotoAsDataUri = async (url) => {
+      if (!url) return '';
+      if (/^data:image\//i.test(url)) return url;
+      try {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 5000);
+        const resp = await fetch(url, {
+          credentials: 'include',
+          signal: ctrl.signal,
+        });
+        clearTimeout(timer);
+        if (!resp.ok) return '';
+        const ct = (resp.headers.get('content-type') || '').toLowerCase();
+        if (ct && !ct.includes('image') && !ct.includes('octet-stream')) {
+          return '';
+        }
+        const blob = await resp.blob();
+        if (!blob || blob.size < 64 || blob.size > 4 * 1024 * 1024) return '';
+        return await new Promise((resolve) => {
+          const reader = new FileReader();
+          reader.onloadend = () =>
+            resolve(typeof reader.result === 'string' ? reader.result : '');
+          reader.onerror = () => resolve('');
+          reader.readAsDataURL(blob);
+        });
+      } catch (_) {
+        return '';
+      }
+    };
+
+    const photoUrl = resolveStudentPhotoUrl(mergedInfo);
+    const photoDataUri = await fetchPhotoAsDataUri(photoUrl);
+
     return {
       ok: true,
       info: mergedInfo,
+      photoUrl,
+      photoDataUri,
       htrl: extractList(htrlRes),
       khenThuong: extractList(ktRes),
       kyLuat: extractList(klRes),

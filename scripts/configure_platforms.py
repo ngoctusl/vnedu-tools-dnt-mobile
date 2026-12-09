@@ -111,6 +111,7 @@ def configure_android():
             )
         if "ScheduledNotificationBootReceiver" not in text:
             receivers = (
+                '        <receiver android:exported="false" android:name=".VnEduAlarmReceiver" />\n'
                 '        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />\n'
                 '        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">\n'
                 '            <intent-filter>\n'
@@ -168,6 +169,11 @@ def configure_android():
 
 -keep class com.dexterous.flutterlocalnotifications.** { *; }
 -dontwarn com.dexterous.flutterlocalnotifications.**
+-keep class * extends androidx.work.Worker { *; }
+-keep class * extends android.content.BroadcastReceiver { *; }
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
 """,
         encoding="utf-8",
     )
@@ -197,7 +203,9 @@ def configure_android():
                     1,
                 )
         if "desugar_jdk_libs" not in g:
-            g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n'
+            g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n}\n'
+        elif "work-runtime-ktx" not in g:
+            g += '\ndependencies {\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n}\n'
         kts_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {kts_path} (desugaring enabled)")
 
@@ -225,7 +233,9 @@ def configure_android():
                     1,
                 )
         if "desugar_jdk_libs" not in g:
-            g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n}\n'
+            g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n    implementation "androidx.work:work-runtime-ktx:2.9.1"\n}\n'
+        elif "work-runtime-ktx" not in g:
+            g += '\ndependencies {\n    implementation "androidx.work:work-runtime-ktx:2.9.1"\n}\n'
         groovy_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {groovy_path} (desugaring enabled)")
 
@@ -251,13 +261,21 @@ def configure_android_main_activity():
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.pm.PackageManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
@@ -271,6 +289,7 @@ class MainActivity : FlutterActivity() {{
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
+        try {{ VnEduBgWorker.ensureScheduled(applicationContext) }} catch (_: Exception) {{}}
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler {{ call, result ->
                 when (call.method) {{
@@ -425,6 +444,148 @@ class MainActivity : FlutterActivity() {{
                         }}
                         result.success(opened)
                     }}
+                    "setMaxAlarmVolume" -> {{
+                        try {{
+                            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                            if (am != null) {{
+                                val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                                am.setStreamVolume(AudioManager.STREAM_ALARM, maxAlarm, 0)
+                                val maxMusic = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                                am.setStreamVolume(AudioManager.STREAM_MUSIC, maxMusic, 0)
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "getDefaultAlarmSoundUri" -> {{
+                        try {{
+                            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                            result.success(uri?.toString() ?: "content://settings/system/alarm_alert")
+                        }} catch (_: Exception) {{
+                            result.success("content://settings/system/alarm_alert")
+                        }}
+                    }}
+                    "vibrateAlarm" -> {{
+                        try {{
+                            val pattern = longArrayOf(0L, 500L, 220L, 500L, 220L, 700L)
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
+                                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                                val vib = vm?.defaultVibrator
+                                if (vib != null && vib.hasVibrator()) {{
+                                    val effect = VibrationEffect.createWaveform(pattern, -1)
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+                                        val attrs = VibrationAttributes.Builder()
+                                            .setUsage(VibrationAttributes.USAGE_ALARM)
+                                            .build()
+                                        vib.vibrate(effect, attrs)
+                                    }} else {{
+                                        val attrs = AudioAttributes.Builder()
+                                            .setUsage(AudioAttributes.USAGE_ALARM)
+                                            .build()
+                                        @Suppress("DEPRECATION")
+                                        vib.vibrate(effect, attrs)
+                                    }}
+                                }}
+                            }} else {{
+                                @Suppress("DEPRECATION")
+                                val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                                if (vib != null && vib.hasVibrator()) {{
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                                        val effect = VibrationEffect.createWaveform(pattern, -1)
+                                        val attrs = AudioAttributes.Builder()
+                                            .setUsage(AudioAttributes.USAGE_ALARM)
+                                            .build()
+                                        @Suppress("DEPRECATION")
+                                        vib.vibrate(effect, attrs)
+                                    }} else {{
+                                        @Suppress("DEPRECATION")
+                                        vib.vibrate(pattern, -1)
+                                    }}
+                                }}
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "ensureBackgroundWorkerScheduled" -> {{
+                        try {{
+                            VnEduBgWorker.ensureScheduled(applicationContext)
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "scheduleNativeLessonAlarm" -> {{
+                        try {{
+                            val id = (call.argument<Number>("id")?.toInt()) ?: 1000
+                            val triggerAtMs = (call.argument<Number>("triggerAtMs")?.toLong()) ?: 0L
+                            val title = call.argument<String>("title") ?: "Chuẩn bị vào tiết"
+                            val body = call.argument<String>("body") ?: ""
+                            val voiceText = call.argument<String>("voiceText") ?: ""
+                            val alertMode = call.argument<String>("alertMode") ?: "sound_vibrate"
+                            if (triggerAtMs > System.currentTimeMillis()) {{
+                                val intent = Intent(applicationContext, VnEduAlarmReceiver::class.java).apply {{
+                                    putExtra("id", id)
+                                    putExtra("title", title)
+                                    putExtra("body", body)
+                                    putExtra("voiceText", voiceText)
+                                    putExtra("alertMode", alertMode)
+                                }}
+                                val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                                val pi = PendingIntent.getBroadcast(applicationContext, id, intent, flags)
+                                val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                                if (am != null) {{
+                                    try {{
+                                        val showIntent = packageManager.getLaunchIntentForPackage(packageName) ?: Intent(applicationContext, MainActivity::class.java)
+                                        val showPi = PendingIntent.getActivity(applicationContext, 0, showIntent, flags)
+                                        am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMs, showPi), pi)
+                                    }} catch (_: SecurityException) {{
+                                        try {{
+                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                                                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                                            }} else {{
+                                                am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                                            }}
+                                        }} catch (_: Exception) {{}}
+                                    }}
+                                }}
+                                val prefs = getSharedPreferences("dnt_native_alarms", Context.MODE_PRIVATE)
+                                val ids = (prefs.getStringSet("ids", emptySet()) ?: emptySet()).toMutableSet()
+                                ids.add(id.toString())
+                                prefs.edit().putStringSet("ids", ids).apply()
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "cancelNativeLessonAlarms" -> {{
+                        try {{
+                            val prefs = getSharedPreferences("dnt_native_alarms", Context.MODE_PRIVATE)
+                            val ids = prefs.getStringSet("ids", emptySet()) ?: emptySet()
+                            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                            val flags = PendingIntent.FLAG_NO_CREATE or
+                                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                            for (idStr in ids) {{
+                                val id = idStr.toIntOrNull() ?: continue
+                                val intent = Intent(applicationContext, VnEduAlarmReceiver::class.java)
+                                val pi = PendingIntent.getBroadcast(applicationContext, id, intent, flags)
+                                if (pi != null) {{
+                                    am?.cancel(pi)
+                                    pi.cancel()
+                                }}
+                            }}
+                            prefs.edit().remove("ids").apply()
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
                     else -> result.notImplemented()
                 }}
             }}
@@ -433,6 +594,498 @@ class MainActivity : FlutterActivity() {{
 """
     target.write_text(kt_code, encoding="utf-8")
     print(f"[OK] Patched {target} with background permission MethodChannel")
+
+    alarm_receiver_kt = f"""package {pkg_name}
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioManager
+import android.media.RingtoneManager
+import android.os.Build
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.PowerManager
+import android.os.VibrationAttributes
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
+import android.speech.tts.TextToSpeech
+import androidx.core.app.NotificationCompat
+import java.util.Locale
+
+class VnEduAlarmReceiver : BroadcastReceiver() {{
+    override fun onReceive(context: Context, intent: Intent) {{
+        val appCtx = context.applicationContext
+        val id = intent.getIntExtra("id", 1000)
+        val title = intent.getStringExtra("title") ?: "Chuẩn bị vào tiết"
+        val body = intent.getStringExtra("body") ?: ""
+        val voiceText = intent.getStringExtra("voiceText") ?: ""
+        val alertMode = intent.getStringExtra("alertMode") ?: "sound_vibrate"
+
+        val wantSound = alertMode == "sound_vibrate"
+        val wantVoice = alertMode == "tts_vibrate" || alertMode == "tts_only"
+
+        // Wake lock so audio/vibration/TTS finishes cleanly even with screen locked
+        val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        val wakeLock = try {{
+            pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vnedu_dnt:alarm_wake")?.apply {{
+                acquire(25_000L)
+            }}
+        }} catch (_: Exception) {{ null }}
+
+        // 1. Force MAX alarm & media volume when sound or voice is used
+        if (wantSound || wantVoice) {{
+            try {{
+                val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                if (am != null) {{
+                    am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
+                }}
+            }} catch (_: Exception) {{}}
+        }}
+
+        // 2. Native USAGE_ALARM vibration (works on Xiaomi/Redmi HyperOS even in silent mode)
+        try {{
+            val pattern = longArrayOf(0L, 500L, 220L, 500L, 220L, 700L)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
+                val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                val vib = vm?.defaultVibrator
+                if (vib != null && vib.hasVibrator()) {{
+                    val effect = VibrationEffect.createWaveform(pattern, -1)
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+                        val attrs = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build()
+                        vib.vibrate(effect, attrs)
+                    }} else {{
+                        val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+                        @Suppress("DEPRECATION")
+                        vib.vibrate(effect, attrs)
+                    }}
+                }}
+            }} else {{
+                @Suppress("DEPRECATION")
+                val vib = appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                if (vib != null && vib.hasVibrator()) {{
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                        val effect = VibrationEffect.createWaveform(pattern, -1)
+                        val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+                        @Suppress("DEPRECATION")
+                        vib.vibrate(effect, attrs)
+                    }} else {{
+                        @Suppress("DEPRECATION")
+                        vib.vibrate(pattern, -1)
+                    }}
+                }}
+            }}
+        }} catch (_: Exception) {{}}
+
+        // 3. Show auto-dismissing notification (with system Alarm sound if wantSound)
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        if (nm != null) {{
+            val channelId = if (wantSound) "dnt_native_lesson_alarm_sound_v1" else "dnt_native_lesson_alarm_silent_v1"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                val ch = NotificationChannel(
+                    channelId,
+                    if (wantSound) "Báo thức tiết dạy (Chuông báo thức)" else "Nhắc tiết dạy (Rung / Giọng nói)",
+                    NotificationManager.IMPORTANCE_HIGH
+                ).apply {{
+                    enableVibration(true)
+                    vibrationPattern = longArrayOf(0L, 500L, 220L, 500L, 220L, 700L)
+                    if (wantSound) {{
+                        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                        val audioAttrs = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                        setSound(alarmUri, audioAttrs)
+                    }} else {{
+                        setSound(null, null)
+                    }}
+                }}
+                nm.createNotificationChannel(ch)
+            }}
+
+            val launchIntent = appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
+            val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val contentPi = if (launchIntent != null) PendingIntent.getActivity(appCtx, id, launchIntent, piFlags) else null
+
+            val timeoutMs = if (wantSound) 20_000L else 12_000L
+            val builder = NotificationCompat.Builder(appCtx, channelId)
+                .setSmallIcon(appCtx.applicationInfo.icon)
+                .setContentTitle(title)
+                .setContentText(body)
+                .setPriority(NotificationCompat.PRIORITY_MAX)
+                .setCategory(NotificationCompat.CATEGORY_ALARM)
+                .setAutoCancel(true)
+                .setTimeoutAfter(timeoutMs)
+                .setVibrate(longArrayOf(0L, 500L, 220L, 500L, 220L, 700L))
+            if (contentPi != null) {{
+                builder.setContentIntent(contentPi)
+                if (wantSound) builder.setFullScreenIntent(contentPi, true)
+            }}
+            if (!wantSound) {{
+                builder.setSilent(true)
+            }}
+            nm.notify(id, builder.build())
+        }}
+
+        // 4. Native Android Vietnamese TTS when tts_vibrate mode is selected (works even when app is closed!)
+        if (wantVoice && voiceText.isNotBlank()) {{
+            val ttsHolder = arrayOfNulls<TextToSpeech>(1)
+            ttsHolder[0] = TextToSpeech(appCtx) {{ status ->
+                if (status == TextToSpeech.SUCCESS) {{
+                    val tts = ttsHolder[0]
+                    try {{
+                        tts?.language = Locale("vi", "VN")
+                        tts?.setSpeechRate(0.95f)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
+                            tts?.setAudioAttributes(
+                                AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_ALARM)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                    .build()
+                            )
+                            val params = Bundle().apply {{
+                                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                            }}
+                            tts?.speak(voiceText, TextToSpeech.QUEUE_FLUSH, params, "dnt_alarm_$id")
+                        }}
+                    }} catch (_: Exception) {{}}
+                }}
+            }}
+            Handler(Looper.getMainLooper()).postDelayed({{
+                try {{ ttsHolder[0]?.stop(); ttsHolder[0]?.shutdown() }} catch (_: Exception) {{}}
+                try {{ if (wakeLock?.isHeld == true) wakeLock.release() }} catch (_: Exception) {{}}
+            }}, 18_000L)
+        }} else {{
+            Handler(Looper.getMainLooper()).postDelayed({{
+                try {{ if (wakeLock?.isHeld == true) wakeLock.release() }} catch (_: Exception) {{}}
+            }}, 3_000L)
+        }}
+    }}
+}}
+"""
+    (target.parent / "VnEduAlarmReceiver.kt").write_text(alarm_receiver_kt, encoding="utf-8")
+    print(f"[OK] Wrote {target.parent / 'VnEduAlarmReceiver.kt'}")
+
+    bg_worker_kt = f'''package {pkg_name}
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
+import android.webkit.CookieManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.Calendar
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+
+class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appContext, params) {{
+
+    companion object {{
+        private const val WORK_NAME = "vnedu_dnt_bg_autosign"
+        private const val EXT_PREFIX = "flutter.dnt_ext_store__"
+
+        fun ensureScheduled(context: Context) {{
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .build()
+            val req = PeriodicWorkRequestBuilder<VnEduBgWorker>(15, TimeUnit.MINUTES)
+                .setConstraints(constraints)
+                .build()
+            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                WORK_NAME,
+                ExistingPeriodicWorkPolicy.UPDATE,
+                req
+            )
+        }}
+    }}
+
+    override fun doWork(): Result {{
+        val prefs = applicationContext.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        val cfgRaw = prefs.getString("${{EXT_PREFIX}}savedConfig", null) ?: return Result.success()
+        val cfg = try {{ JSONObject(cfgRaw) }} catch (_: Exception) {{ return Result.success() }}
+        if (!cfg.optBoolean("autoSignOnLoad", false)) {{
+            return Result.success()
+        }}
+
+        // Check time window
+        val cal = Calendar.getInstance()
+        val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+        val afterLesson = cfg.optBoolean("autoSignAfterLesson", false)
+        if (afterLesson) {{
+            if (nowMin < 7 * 60 || nowMin > 22 * 60) return Result.success()
+        }} else {{
+            val timeStr = cfg.optString("autoSignAfterTime", "17:00")
+            val parts = timeStr.split(":")
+            val startMin = if (parts.size == 2) {{
+                (parts[0].trim().toIntOrNull() ?: 17) * 60 + (parts[1].trim().toIntOrNull() ?: 0)
+            }} else 17 * 60
+            if (nowMin < startMin || nowMin > 23 * 60 + 30) return Result.success()
+        }}
+
+        // Determine vnEdu origin
+        var origin = "https://vnedu.vn"
+        try {{
+            val loginRaw = prefs.getString("${{EXT_PREFIX}}loginInfo", null)
+            if (!loginRaw.isNullOrBlank()) {{
+                val loginObj = JSONObject(loginRaw)
+                val o = loginObj.optString("origin", "").trim()
+                if (o.startsWith("http")) origin = o.trimEnd('/')
+            }}
+        }} catch (_: Exception) {{}}
+
+        // Read notification preference
+        var notifyOnAutoSign = true
+        try {{
+            val bellRaw = prefs.getString("flutter.dnt_lesson_bell_settings_v1", null)
+            if (!bellRaw.isNullOrBlank()) {{
+                val bellObj = JSONObject(bellRaw)
+                if (bellObj.has("autoSignSdbNotificationEnabled")) {{
+                    notifyOnAutoSign = bellObj.optBoolean("autoSignSdbNotificationEnabled", true)
+                }}
+            }}
+        }} catch (_: Exception) {{}}
+
+        val injectJs = try {{
+            applicationContext.assets.open("flutter_assets/assets/extension/inject-loader.js")
+                .bufferedReader().use {{ it.readText() }}
+        }} catch (_: Exception) {{
+            return Result.success()
+        }}
+
+        val latch = CountDownLatch(1)
+        val injected = AtomicBoolean(false)
+        val mainHandler = Handler(Looper.getMainLooper())
+        var webView: WebView? = null
+
+        val shimJs = """
+            (function() {{
+              if (window.__dntBgShimReady) return;
+              window.__dntBgShimReady = true;
+              window.chrome = window.chrome || {{}};
+              window.chrome.runtime = window.chrome.runtime || {{
+                lastError: null,
+                id: 'vnedu_dnt_mobile_bg',
+                onMessage: {{ addListener: function() {{}} }},
+                sendMessage: function(msg, cb) {{
+                  try {{
+                    if (msg && msg.action === 'NOTIFY_AUTO_SIGN_SDB_DONE') {{
+                      window.__dntBgBridge.onAutoSignDone(String(msg.week || ''), String(msg.summary || ''));
+                    }}
+                  }} catch (_) {{}}
+                  if (typeof cb === 'function') setTimeout(function() {{ cb({{ ok: true }}); }}, 10);
+                }}
+              }};
+              window.chrome.storage = {{
+                onChanged: {{ addListener: function() {{}} }},
+                local: {{
+                  get: function(keys, cb) {{
+                    var out = {{}};
+                    try {{
+                      var raw = window.__dntBgBridge.storageGet(JSON.stringify(keys === undefined ? null : keys));
+                      out = JSON.parse(raw || '{{}}');
+                    }} catch (_) {{}}
+                    if (typeof cb === 'function') cb(out);
+                    return Promise.resolve(out);
+                  }},
+                  set: function(items, cb) {{
+                    try {{ window.__dntBgBridge.storageSet(JSON.stringify(items || {{}})); }} catch (_) {{}}
+                    if (typeof cb === 'function') cb();
+                    return Promise.resolve();
+                  }},
+                  remove: function(keys, cb) {{
+                    if (typeof cb === 'function') cb();
+                    return Promise.resolve();
+                  }}
+                }}
+              }};
+            }})();
+        """.trimIndent()
+
+        mainHandler.post {{
+            try {{
+                val wv = WebView(applicationContext)
+                webView = wv
+                wv.settings.javaScriptEnabled = true
+                wv.settings.domStorageEnabled = true
+                wv.settings.cacheMode = WebSettings.LOAD_DEFAULT
+                wv.settings.userAgentString =
+                    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(wv, true)
+
+                wv.addJavascriptInterface(object {{
+                    @JavascriptInterface
+                    fun storageGet(keysJson: String): String {{
+                        val res = JSONObject()
+                        try {{
+                            val all = prefs.all
+                            if (keysJson == "null" || keysJson.isBlank()) {{
+                                for ((k, v) in all) {{
+                                    if (k.startsWith(EXT_PREFIX) && v is String) {{
+                                        val clean = k.removePrefix(EXT_PREFIX)
+                                        res.put(clean, parseJsonVal(v))
+                                    }}
+                                }}
+                            }} else if (keysJson.startsWith("[")) {{
+                                val arr = JSONArray(keysJson)
+                                for (i in 0 until arr.length()) {{
+                                    val key = arr.optString(i)
+                                    val raw = prefs.getString("$EXT_PREFIX$key", null)
+                                    if (raw != null) res.put(key, parseJsonVal(raw))
+                                }}
+                            }} else if (keysJson.startsWith("{{")) {{
+                                val obj = JSONObject(keysJson)
+                                val it = obj.keys()
+                                while (it.hasNext()) {{
+                                    val key = it.next()
+                                    val raw = prefs.getString("$EXT_PREFIX$key", null)
+                                    res.put(key, if (raw != null) parseJsonVal(raw) else obj.opt(key))
+                                }}
+                            }} else {{
+                                val key = keysJson.trim('"')
+                                val raw = prefs.getString("$EXT_PREFIX$key", null)
+                                if (raw != null) res.put(key, parseJsonVal(raw))
+                            }}
+                        }} catch (_: Exception) {{}}
+                        return res.toString()
+                    }}
+
+                    @JavascriptInterface
+                    fun storageSet(itemsJson: String) {{
+                        try {{
+                            val obj = JSONObject(itemsJson)
+                            val ed = prefs.edit()
+                            val it = obj.keys()
+                            while (it.hasNext()) {{
+                                val key = it.next()
+                                val v = obj.opt(key)
+                                ed.putString("$EXT_PREFIX$key", JSONObject.wrap(v)?.toString() ?: v.toString())
+                            }}
+                            ed.apply()
+                        }} catch (_: Exception) {{}}
+                    }}
+
+                    @JavascriptInterface
+                    fun onAutoSignDone(week: String, summary: String) {{
+                        if (notifyOnAutoSign) {{
+                            showAutoSignNotification(week, summary)
+                        }}
+                        latch.countDown()
+                    }}
+                }}, "__dntBgBridge")
+
+                wv.webViewClient = object : WebViewClient() {{
+                    override fun onPageFinished(view: WebView?, url: String?) {{
+                        val u = url ?: return
+                        if (u.contains("user.vnedu.vn") || u.contains("/sso")) {{
+                            // Session expired, needs interactive login when user opens app
+                            latch.countDown()
+                            return
+                        }}
+                        if (u.contains("vnedu.vn") && injected.compareAndSet(false, true)) {{
+                            view?.evaluateJavascript(shimJs, null)
+                            view?.evaluateJavascript(injectJs, null)
+                        }}
+                    }}
+                }}
+                wv.loadUrl("$origin/v5/")
+            }} catch (_: Exception) {{
+                latch.countDown()
+            }}
+        }}
+
+        try {{
+            latch.await(45, TimeUnit.SECONDS)
+        }} catch (_: InterruptedException) {{}}
+
+        mainHandler.post {{
+            try {{
+                webView?.stopLoading()
+                webView?.destroy()
+                webView = null
+            }} catch (_: Exception) {{}}
+        }}
+        return Result.success()
+    }}
+
+    private fun parseJsonVal(raw: String): Any {{
+        val t = raw.trim()
+        return try {{
+            when {{
+                t.startsWith("{{") -> JSONObject(t)
+                t.startsWith("[") -> JSONArray(t)
+                t == "true" -> true
+                t == "false" -> false
+                t.startsWith(""") && t.endsWith(""") -> JSONArray("[$t]").get(0)
+                t.toLongOrNull() != null -> t.toLong()
+                t.toDoubleOrNull() != null -> t.toDouble()
+                else -> raw
+            }}
+        }} catch (_: Exception) {{ raw }}
+    }}
+
+    private fun showAutoSignNotification(week: String, summary: String) {{
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channelId = "dnt_auto_sign_sdb_done"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            val ch = NotificationChannel(
+                channelId,
+                "Thông báo sau khi ký SĐB tự động",
+                NotificationManager.IMPORTANCE_HIGH
+            )
+            nm.createNotificationChannel(ch)
+        }}
+        val weekSuffix = if (week.isNotBlank()) " (Tuần $week)" else ""
+        val title = "✅ Đã ký Sổ đầu bài tự động$weekSuffix"
+        val body = if (summary.isNotBlank()) "Đã ký $summary" else "Đã hoàn tất ký Sổ đầu bài tự động."
+
+        val launchIntent = applicationContext.packageManager.getLaunchIntentForPackage(applicationContext.packageName)
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val pi = if (launchIntent != null) PendingIntent.getActivity(applicationContext, 7000, launchIntent, piFlags) else null
+
+        val notif = NotificationCompat.Builder(applicationContext, channelId)
+            .setSmallIcon(applicationContext.applicationInfo.icon)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .apply {{ if (pi != null) setContentIntent(pi) }}
+            .build()
+        nm.notify(7000, notif)
+    }}
+}}
+'''
+    (target.parent / "VnEduBgWorker.kt").write_text(bg_worker_kt, encoding="utf-8")
+    print(f"[OK] Wrote {target.parent / 'VnEduBgWorker.kt'}")
 
 
 def configure_ios():

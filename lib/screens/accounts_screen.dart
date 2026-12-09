@@ -138,6 +138,49 @@ class _AccountsScreenState extends State<AccountsScreen>
     } catch (_) {}
   }
 
+  Future<void> _pickCustomLeadMinutes() async {
+    final ctrl = TextEditingController(
+      text: widget.bellSettings.leadMinutes.toString(),
+    );
+    final res = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Tự nhập số phút báo trước'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          decoration: const InputDecoration(
+            labelText: 'Báo trước giờ vào lớp',
+            suffixText: 'phút',
+            helperText: 'Nhập từ 0 đến 60 phút (ví dụ: 3, 7, 20...)',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () {
+              final v = int.tryParse(ctrl.text.trim());
+              if (v == null) return;
+              Navigator.pop(ctx, v.clamp(0, 60));
+            },
+            child: const Text('Lưu'),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (res != null) {
+      await widget.onBellSettingsChanged(
+        widget.bellSettings.copyWith(leadMinutes: res),
+      );
+    }
+  }
+
   Future<void> _pickLbgReminderTime() async {
     final init = LessonBellSettings.parseTimeOfDay(
       widget.bellSettings.lbgNextWeekReminderTime,
@@ -493,6 +536,520 @@ class _AccountsScreenState extends State<AccountsScreen>
         ),
 
         const SizedBox(height: 18),
+        const Text(
+          'Báo thức & Khung giờ tiết học',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: widget.bellSettings.enabled,
+                  title: const Text(
+                    'Bật báo thức nhắc tiết dạy',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
+                  subtitle: const Text(
+                    'Tự tính giờ từng tiết trên TKB và nhắc trước khi vào lớp',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  onChanged: (v) async {
+                    await widget.onBellSettingsChanged(
+                      widget.bellSettings.copyWith(enabled: v),
+                    );
+                    if (v) {
+                      final st = await BackgroundPermissionService.instance
+                          .checkStatus();
+                      if (!st.allGranted) {
+                        await BackgroundPermissionService.instance
+                            .requestAllPermissions();
+                        await _refreshBgPermissions();
+                      }
+                    }
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => _pickSessionStartTime(isMorning: true),
+                        icon: const Icon(Icons.wb_sunny_outlined, size: 18),
+                        label: Text(
+                            'Sáng: ${widget.bellSettings.morningStart}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () =>
+                            _pickSessionStartTime(isMorning: false),
+                        icon: const Icon(Icons.wb_twilight_rounded, size: 18),
+                        label: Text(
+                            'Chiều: ${widget.bellSettings.afternoonStart}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        value: const [35, 40, 45, 50].contains(widget.bellSettings.periodMinutes) ? widget.bellSettings.periodMinutes : 45,
+                        isDense: true,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Mỗi tiết (phút)',
+                          contentPadding: EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10),
+                        ),
+                        items: const [35, 40, 45, 50]
+                            .map((m) => DropdownMenuItem(
+                                value: m, child: Text('$m phút')))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            widget.onBellSettingsChanged(
+                              widget.bellSettings.copyWith(periodMinutes: v),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        value: const [0, 5, 10].contains(widget.bellSettings.shortBreakMinutes) ? widget.bellSettings.shortBreakMinutes : 5,
+                        isDense: true,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Nghỉ giữa tiết',
+                          contentPadding: EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10),
+                        ),
+                        items: const [0, 5, 10]
+                            .map((m) => DropdownMenuItem(
+                                value: m, child: Text('$m phút')))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            widget.onBellSettingsChanged(
+                              widget.bellSettings
+                                  .copyWith(shortBreakMinutes: v),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        value: const [10, 15, 20, 25].contains(widget.bellSettings.longBreakMinutes) ? widget.bellSettings.longBreakMinutes : 15,
+                        isDense: true,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Ra chơi (sau T2)',
+                          contentPadding: EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10),
+                        ),
+                        items: const [10, 15, 20, 25]
+                            .map((m) => DropdownMenuItem(
+                                value: m, child: Text('$m phút')))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            widget.onBellSettingsChanged(
+                              widget.bellSettings.copyWith(longBreakMinutes: v),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: cs.primary.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Khung giờ tự tính:',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: cs.primary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Sáng: ${List.generate(5, (i) => 'T${i + 1} (${widget.bellSettings.computePeriodTime('1', i + 1).startLabel})').join(' • ')}',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Chiều: ${List.generate(5, (i) => 'T${i + 1} (${widget.bellSettings.computePeriodTime('2', i + 1).startLabel})').join(' • ')}',
+                        style: const TextStyle(fontSize: 12.5),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: widget.bellSettings.onlyFirstAndGapped,
+                  title: const Text(
+                    'Chỉ báo tiết đầu buổi & tiết giãn cách',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Ví dụ: dạy T1, trống T2, dạy T3 → báo T1 & T3; dạy liền T1-T2 chỉ báo T1',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                  onChanged: (v) => widget.onBellSettingsChanged(
+                    widget.bellSettings.copyWith(onlyFirstAndGapped: v),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Báo trước giờ vào lớp:',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    ...[0, 5, 10, 15].map((m) {
+                      final sel = widget.bellSettings.leadMinutes == m;
+                      return ChoiceChip(
+                        selected: sel,
+                        showCheckmark: false,
+                        label: Text(m == 0 ? 'Đúng giờ' : 'Trước $m phút'),
+                        onSelected: (_) => widget.onBellSettingsChanged(
+                          widget.bellSettings.copyWith(leadMinutes: m),
+                        ),
+                      );
+                    }),
+                    Builder(
+                      builder: (_) {
+                        final cur = widget.bellSettings.leadMinutes;
+                        final isCustom = !const [0, 5, 10, 15].contains(cur);
+                        return ChoiceChip(
+                          selected: isCustom,
+                          showCheckmark: false,
+                          avatar: const Icon(Icons.edit_rounded, size: 15),
+                          label: Text(
+                            isCustom ? 'Trước $cur phút' : 'Tự nhập',
+                          ),
+                          onSelected: (_) => _pickCustomLeadMinutes(),
+                        );
+                      },
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                DropdownButtonFormField<String>(
+                  value: const ['sound_vibrate', 'tts_vibrate', 'vibrate_only']
+                          .contains(widget.bellSettings.alertMode)
+                      ? widget.bellSettings.alertMode
+                      : 'sound_vibrate',
+                  isDense: true,
+                  isExpanded: true,
+                  decoration: const InputDecoration(
+                    labelText: 'Cách báo thức',
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'sound_vibrate',
+                      child: Text('Chuông báo thức + Rung (Âm lượng tối đa)'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'tts_vibrate',
+                      child: Text('Giọng nói tiếng Việt + Rung'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'vibrate_only',
+                      child: Text('Chỉ Rung (Im lặng)'),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(
+                          alertMode: v,
+                          ringtoneStyle: 'alarm',
+                          speakVietnamese: v == 'tts_vibrate',
+                        ),
+                      );
+                    }
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () => LessonAlarmService.instance
+                            .speakSample(widget.bellSettings),
+                        icon: const Icon(Icons.volume_up_rounded, size: 18),
+                        label: const Text('Nghe thử giọng', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () async {
+                          await LessonAlarmService.instance
+                              .testAlarmIn5Seconds(widget.bellSettings);
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content:
+                                    Text('Sẽ đổ chuông thử sau 5 giây nữa!'),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.alarm_on_rounded, size: 18),
+                        label: const Text('Test chuông (5s)', maxLines: 1, overflow: TextOverflow.ellipsis),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 18),
+        const Text(
+          'Thông báo Sổ đầu bài',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: widget.bellSettings.autoSignSdbNotificationEnabled,
+                  title: const Text(
+                    'Thông báo sau khi ký SĐB tự động',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
+                  subtitle: const Text(
+                    'Hiển thị thông báo ngay sau khi ứng dụng tự động ký xong Sổ đầu bài',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  onChanged: (v) async {
+                    await widget.onBellSettingsChanged(
+                      widget.bellSettings.copyWith(
+                        autoSignSdbNotificationEnabled: v,
+                      ),
+                    );
+                    if (v) {
+                      final st = await BackgroundPermissionService.instance
+                          .checkStatus();
+                      if (!st.notificationsGranted) {
+                        await LessonAlarmService.instance.requestPermissions();
+                        await _refreshBgPermissions();
+                      }
+                    }
+                  },
+                ),
+                const Divider(height: 18),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: widget.bellSettings.endOfDayUnsignedReminderEnabled,
+                  title: const Text(
+                    'Hiển thị tiết chưa ký SĐB cuối ngày',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
+                  subtitle: Text(
+                    'Tự động gửi thông báo liệt kê các tiết chưa ký Sổ đầu bài vào lúc ${widget.bellSettings.endOfDayUnsignedReminderTime} hằng ngày',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  onChanged: (v) async {
+                    await widget.onBellSettingsChanged(
+                      widget.bellSettings.copyWith(
+                        endOfDayUnsignedReminderEnabled: v,
+                      ),
+                    );
+                    if (v) {
+                      final st = await BackgroundPermissionService.instance
+                          .checkStatus();
+                      if (!st.notificationsGranted) {
+                        await LessonAlarmService.instance.requestPermissions();
+                        await _refreshBgPermissions();
+                      }
+                    }
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _pickEndOfDayReminderTime,
+                        icon: const Icon(Icons.schedule_rounded, size: 18),
+                        label: Text(
+                          'Giờ hiển thị: ${widget.bellSettings.endOfDayUnsignedReminderTime}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () async {
+                          await LessonAlarmService.instance
+                              .testEndOfDayUnsignedReminder(
+                            widget.bellSettings,
+                            widget.unsignedAlerts,
+                          );
+                          if (context.mounted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                content: Text(
+                                  'Đã gửi thông báo xem thử tiết chưa ký SĐB!',
+                                ),
+                              ),
+                            );
+                          }
+                        },
+                        icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                        label: const Text(
+                          'Xem thử ngay',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 18),
+        const Text(
+          'Nhắc tạo Lịch báo giảng tuần sau',
+          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+        ),
+        const SizedBox(height: 8),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: widget.bellSettings.lbgNextWeekReminderEnabled,
+                  title: const Text(
+                    'Thông báo nhắc tạo LBG tuần sau',
+                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
+                  ),
+                  subtitle: Text(
+                    'Nếu đến ${LessonAlarmService.weekdayLabel(widget.bellSettings.lbgNextWeekReminderWeekday)} vẫn chưa tạo LBG tuần kế tiếp, ứng dụng sẽ hiện cảnh báo trong Thông báo',
+                    style: const TextStyle(fontSize: 12),
+                  ),
+                  onChanged: (v) async {
+                    await widget.onBellSettingsChanged(
+                      widget.bellSettings.copyWith(
+                        lbgNextWeekReminderEnabled: v,
+                      ),
+                    );
+                    if (v) {
+                      final st = await BackgroundPermissionService.instance
+                          .checkStatus();
+                      if (!st.notificationsGranted) {
+                        await LessonAlarmService.instance.requestPermissions();
+                        await _refreshBgPermissions();
+                      }
+                    }
+                  },
+                ),
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Expanded(
+                      child: DropdownButtonFormField<int>(
+                        value: (widget.bellSettings.lbgNextWeekReminderWeekday >=
+                                    DateTime.monday &&
+                                widget.bellSettings.lbgNextWeekReminderWeekday <=
+                                    DateTime.sunday)
+                            ? widget.bellSettings.lbgNextWeekReminderWeekday
+                            : DateTime.saturday,
+                        isDense: true,
+                        isExpanded: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Ngày nhắc trong tuần',
+                          contentPadding: EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10),
+                        ),
+                        items: const [
+                          DateTime.monday,
+                          DateTime.tuesday,
+                          DateTime.wednesday,
+                          DateTime.thursday,
+                          DateTime.friday,
+                          DateTime.saturday,
+                          DateTime.sunday,
+                        ]
+                            .map((d) => DropdownMenuItem<int>(
+                                  value: d,
+                                  child: Text(LessonAlarmService.weekdayLabel(d)),
+                                ))
+                            .toList(),
+                        onChanged: (v) {
+                          if (v != null) {
+                            widget.onBellSettingsChanged(
+                              widget.bellSettings.copyWith(
+                                lbgNextWeekReminderWeekday: v,
+                              ),
+                            );
+                          }
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _pickLbgReminderTime,
+                        icon: const Icon(Icons.notifications_active_outlined, size: 18),
+                        label: Text(
+                          'Giờ nhắc: ${widget.bellSettings.lbgNextWeekReminderTime}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+
+        const SizedBox(height: 18),
         Row(
           children: [
             const Text(
@@ -692,534 +1249,6 @@ class _AccountsScreenState extends State<AccountsScreen>
           ),
         ],
 
-        const SizedBox(height: 18),
-        const Text(
-          'Báo thức & Khung giờ tiết học',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 8),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: widget.bellSettings.enabled,
-                  title: const Text(
-                    'Bật báo thức nhắc tiết dạy',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
-                  ),
-                  subtitle: const Text(
-                    'Tự tính giờ từng tiết trên TKB và nhắc trước khi vào lớp',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  onChanged: (v) async {
-                    await widget.onBellSettingsChanged(
-                      widget.bellSettings.copyWith(enabled: v),
-                    );
-                    if (v) {
-                      final st = await BackgroundPermissionService.instance
-                          .checkStatus();
-                      if (!st.allGranted) {
-                        await BackgroundPermissionService.instance
-                            .requestAllPermissions();
-                        await _refreshBgPermissions();
-                      }
-                    }
-                  },
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => _pickSessionStartTime(isMorning: true),
-                        icon: const Icon(Icons.wb_sunny_outlined, size: 18),
-                        label: Text(
-                            'Sáng: ${widget.bellSettings.morningStart}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () =>
-                            _pickSessionStartTime(isMorning: false),
-                        icon: const Icon(Icons.wb_twilight_rounded, size: 18),
-                        label: Text(
-                            'Chiều: ${widget.bellSettings.afternoonStart}', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        value: const [35, 40, 45, 50].contains(widget.bellSettings.periodMinutes) ? widget.bellSettings.periodMinutes : 45,
-                        isDense: true,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Mỗi tiết (phút)',
-                          contentPadding: EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 10),
-                        ),
-                        items: const [35, 40, 45, 50]
-                            .map((m) => DropdownMenuItem(
-                                value: m, child: Text('$m phút')))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            widget.onBellSettingsChanged(
-                              widget.bellSettings.copyWith(periodMinutes: v),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        value: const [0, 5, 10].contains(widget.bellSettings.shortBreakMinutes) ? widget.bellSettings.shortBreakMinutes : 5,
-                        isDense: true,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Nghỉ giữa tiết',
-                          contentPadding: EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 10),
-                        ),
-                        items: const [0, 5, 10]
-                            .map((m) => DropdownMenuItem(
-                                value: m, child: Text('$m phút')))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            widget.onBellSettingsChanged(
-                              widget.bellSettings
-                                  .copyWith(shortBreakMinutes: v),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        value: const [10, 15, 20, 25].contains(widget.bellSettings.longBreakMinutes) ? widget.bellSettings.longBreakMinutes : 15,
-                        isDense: true,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Ra chơi (sau T2)',
-                          contentPadding: EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 10),
-                        ),
-                        items: const [10, 15, 20, 25]
-                            .map((m) => DropdownMenuItem(
-                                value: m, child: Text('$m phút')))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            widget.onBellSettingsChanged(
-                              widget.bellSettings.copyWith(longBreakMinutes: v),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(10),
-                  decoration: BoxDecoration(
-                    color: cs.primary.withValues(alpha: 0.08),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Khung giờ tự tính:',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: cs.primary,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Text(
-                        'Sáng: ${List.generate(5, (i) => 'T${i + 1} (${widget.bellSettings.computePeriodTime('1', i + 1).startLabel})').join(' • ')}',
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Chiều: ${List.generate(5, (i) => 'T${i + 1} (${widget.bellSettings.computePeriodTime('2', i + 1).startLabel})').join(' • ')}',
-                        style: const TextStyle(fontSize: 12.5),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 10),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: widget.bellSettings.onlyFirstAndGapped,
-                  title: const Text(
-                    'Chỉ báo tiết đầu buổi & tiết giãn cách',
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    'Ví dụ: dạy T1, trống T2, dạy T3 → báo T1 & T3; dạy liền T1-T2 chỉ báo T1',
-                    style: TextStyle(fontSize: 12.5),
-                  ),
-                  onChanged: (v) => widget.onBellSettingsChanged(
-                    widget.bellSettings.copyWith(onlyFirstAndGapped: v),
-                  ),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Báo trước giờ vào lớp:',
-                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  children: [0, 5, 10, 15].map((m) {
-                    final sel = widget.bellSettings.leadMinutes == m;
-                    return ChoiceChip(
-                      selected: sel,
-                      showCheckmark: false,
-                      label: Text(m == 0 ? 'Đúng giờ' : 'Trước $m phút'),
-                      onSelected: (_) => widget.onBellSettingsChanged(
-                        widget.bellSettings.copyWith(leadMinutes: m),
-                      ),
-                    );
-                  }).toList(),
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: const ['sound_vibrate_tts', 'sound_vibrate', 'vibrate_only', 'tts_only'].contains(widget.bellSettings.alertMode) ? widget.bellSettings.alertMode : 'sound_vibrate_tts',
-                  isDense: true,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Cách báo thức',
-                  ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'sound_vibrate_tts',
-                      child: Text('Chuông + Rung + Giọng nói tiếng Việt'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'sound_vibrate',
-                      child: Text('Chuông + Rung (Không đọc giọng nói)'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'vibrate_only',
-                      child: Text('Chỉ Rung (Im lặng)'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'tts_only',
-                      child: Text('Chỉ đọc giọng nói tiếng Việt'),
-                    ),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      final wantVoice =
-                          v == 'sound_vibrate_tts' || v == 'tts_only';
-                      widget.onBellSettingsChanged(
-                        widget.bellSettings.copyWith(
-                          alertMode: v,
-                          speakVietnamese: wantVoice,
-                        ),
-                      );
-                    }
-                  },
-                ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<String>(
-                  value: const ['alarm', 'notification', 'silent'].contains(widget.bellSettings.ringtoneStyle) ? widget.bellSettings.ringtoneStyle : 'alarm',
-                  isDense: true,
-                  isExpanded: true,
-                  decoration: const InputDecoration(
-                    labelText: 'Kiểu chuông báo',
-                  ),
-                  items: const [
-                    DropdownMenuItem(
-                      value: 'alarm',
-                      child: Text('Chuông báo thức (Âm lượng lớn)'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'notification',
-                      child: Text('Chuông thông báo (Nhẹ nhàng)'),
-                    ),
-                    DropdownMenuItem(
-                      value: 'silent',
-                      child: Text('Không phát chuông'),
-                    ),
-                  ],
-                  onChanged: (v) {
-                    if (v != null) {
-                      widget.onBellSettingsChanged(
-                        widget.bellSettings.copyWith(ringtoneStyle: v),
-                      );
-                    }
-                  },
-                ),
-                const SizedBox(height: 6),
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: widget.bellSettings.speakVietnamese,
-                  title: const Text(
-                    'Đọc nhắc nhở tiếng Việt',
-                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                  ),
-                  subtitle: const Text(
-                    '"Chuẩn bị vào tiết ..., môn ..., tại lớp ..."',
-                    style: TextStyle(fontSize: 12.5),
-                  ),
-                  onChanged: (v) {
-                    var nextMode = widget.bellSettings.alertMode;
-                    if (v && (nextMode == 'sound_vibrate' || nextMode == 'vibrate_only')) {
-                      nextMode = 'sound_vibrate_tts';
-                    } else if (!v && nextMode == 'sound_vibrate_tts') {
-                      nextMode = 'sound_vibrate';
-                    } else if (!v && nextMode == 'tts_only') {
-                      nextMode = 'vibrate_only';
-                    }
-                    widget.onBellSettingsChanged(
-                      widget.bellSettings.copyWith(
-                        speakVietnamese: v,
-                        alertMode: nextMode,
-                      ),
-                    );
-                  },
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: () => LessonAlarmService.instance
-                            .speakSample(widget.bellSettings),
-                        icon: const Icon(Icons.volume_up_rounded, size: 18),
-                        label: const Text('Nghe thử giọng', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: () async {
-                          await LessonAlarmService.instance
-                              .testAlarmIn5Seconds(widget.bellSettings);
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content:
-                                    Text('Sẽ đổ chuông thử sau 5 giây nữa!'),
-                              ),
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.alarm_on_rounded, size: 18),
-                        label: const Text('Test chuông (5s)', maxLines: 1, overflow: TextOverflow.ellipsis),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        const SizedBox(height: 18),
-        const Text(
-          'Nhắc tiết chưa ký Sổ đầu bài cuối ngày',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 8),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: widget.bellSettings.endOfDayUnsignedReminderEnabled,
-                  title: const Text(
-                    'Hiển thị tiết chưa ký SĐB cuối ngày',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
-                  ),
-                  subtitle: Text(
-                    'Tự động gửi thông báo liệt kê các tiết chưa ký Sổ đầu bài vào lúc ${widget.bellSettings.endOfDayUnsignedReminderTime} hằng ngày',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  onChanged: (v) async {
-                    await widget.onBellSettingsChanged(
-                      widget.bellSettings.copyWith(
-                        endOfDayUnsignedReminderEnabled: v,
-                      ),
-                    );
-                    if (v) {
-                      final st = await BackgroundPermissionService.instance
-                          .checkStatus();
-                      if (!st.notificationsGranted) {
-                        await LessonAlarmService.instance.requestPermissions();
-                        await _refreshBgPermissions();
-                      }
-                    }
-                  },
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _pickEndOfDayReminderTime,
-                        icon: const Icon(Icons.schedule_rounded, size: 18),
-                        label: Text(
-                          'Giờ hiển thị: ${widget.bellSettings.endOfDayUnsignedReminderTime}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: FilledButton.tonalIcon(
-                        onPressed: () async {
-                          await LessonAlarmService.instance
-                              .testEndOfDayUnsignedReminder(
-                            widget.bellSettings,
-                            widget.unsignedAlerts,
-                          );
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Đã gửi thông báo xem thử tiết chưa ký SĐB!',
-                                ),
-                              ),
-                            );
-                          }
-                        },
-                        icon: const Icon(Icons.notifications_active_outlined, size: 18),
-                        label: const Text(
-                          'Xem thử ngay',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-
-        const SizedBox(height: 18),
-        const Text(
-          'Nhắc tạo Lịch báo giảng tuần sau',
-          style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-        ),
-        const SizedBox(height: 8),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                SwitchListTile(
-                  contentPadding: EdgeInsets.zero,
-                  value: widget.bellSettings.lbgNextWeekReminderEnabled,
-                  title: const Text(
-                    'Thông báo nhắc tạo LBG tuần sau',
-                    style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14.5),
-                  ),
-                  subtitle: Text(
-                    'Nếu đến ${LessonAlarmService.weekdayLabel(widget.bellSettings.lbgNextWeekReminderWeekday)} vẫn chưa tạo LBG tuần kế tiếp, ứng dụng sẽ hiện cảnh báo trong Thông báo',
-                    style: const TextStyle(fontSize: 12),
-                  ),
-                  onChanged: (v) async {
-                    await widget.onBellSettingsChanged(
-                      widget.bellSettings.copyWith(
-                        lbgNextWeekReminderEnabled: v,
-                      ),
-                    );
-                    if (v) {
-                      final st = await BackgroundPermissionService.instance
-                          .checkStatus();
-                      if (!st.notificationsGranted) {
-                        await LessonAlarmService.instance.requestPermissions();
-                        await _refreshBgPermissions();
-                      }
-                    }
-                  },
-                ),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: DropdownButtonFormField<int>(
-                        value: (widget.bellSettings.lbgNextWeekReminderWeekday >=
-                                    DateTime.monday &&
-                                widget.bellSettings.lbgNextWeekReminderWeekday <=
-                                    DateTime.sunday)
-                            ? widget.bellSettings.lbgNextWeekReminderWeekday
-                            : DateTime.saturday,
-                        isDense: true,
-                        isExpanded: true,
-                        decoration: const InputDecoration(
-                          labelText: 'Ngày nhắc trong tuần',
-                          contentPadding: EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 10),
-                        ),
-                        items: const [
-                          DateTime.monday,
-                          DateTime.tuesday,
-                          DateTime.wednesday,
-                          DateTime.thursday,
-                          DateTime.friday,
-                          DateTime.saturday,
-                          DateTime.sunday,
-                        ]
-                            .map((d) => DropdownMenuItem<int>(
-                                  value: d,
-                                  child: Text(LessonAlarmService.weekdayLabel(d)),
-                                ))
-                            .toList(),
-                        onChanged: (v) {
-                          if (v != null) {
-                            widget.onBellSettingsChanged(
-                              widget.bellSettings.copyWith(
-                                lbgNextWeekReminderWeekday: v,
-                              ),
-                            );
-                          }
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _pickLbgReminderTime,
-                        icon: const Icon(Icons.notifications_active_outlined, size: 18),
-                        label: Text(
-                          'Giờ nhắc: ${widget.bellSettings.lbgNextWeekReminderTime}',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
 
         const SizedBox(height: 12),
         TextField(

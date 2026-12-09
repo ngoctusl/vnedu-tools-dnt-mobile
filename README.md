@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.17`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.27`** *(Dùng cho điện thoại Android và iPhone)*
 
 Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
@@ -8,10 +8,10 @@
 
 ## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.17`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.27`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.17-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.17-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.27-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.27-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
@@ -69,13 +69,20 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.17`?
+## 4. Có gì mới trong bản cập nhật `v1.4.27`?
 
-- **Chuẩn hóa kích thước font chữ toàn phần mềm & tùy chỉnh cỡ chữ trong Cài đặt**:
-  - Nâng các nhãn chữ quá nhỏ (`10.5pt` – `11.5pt`) trên TKB, Lịch báo giảng, Tài khoản và thanh điều hướng lên cỡ chữ cân đối, dễ đọc hơn ở mức mặc định `100%`.
-  - Thêm mục **Cỡ chữ hiển thị** ngay trong tab **Tài khoản** với 4 mức nhanh (**Nhỏ `90%`**, **Chuẩn `100%`**, **Lớn `110%`**, **Rất lớn `120%`**) cùng thanh trượt tinh chỉnh từ `85%` đến `130%`, áp dụng tức thì cho toàn bộ ứng dụng và cả phần **Công cụ tiện ích**.
+- **Tự động ký Sổ đầu bài chạy ngầm hoàn toàn trên Android**: Kể cả khi Thầy/Cô đã tắt màn hình hoặc thoát hẳn ứng dụng, tiến trình nền định kỳ mỗi 15 phút (khi có mạng) sẽ tự kết nối phiên đăng nhập vnEdu để ký SĐB tự động theo đúng khung giờ đã cài và gửi thông báo ngay khi ký xong.
+- **Báo thức vào lớp chạy ngầm độc lập trên Android**: Báo thức giờ vào tiết chạy trực tiếp qua bộ hẹn giờ hệ thống (`AlarmClock`) — tự động đánh thức máy, ép âm lượng tối đa, rung báo thức mạnh và đọc giọng nói tiếng Việt ngay cả khi ứng dụng đã đóng hẳn, rồi tự tắt thông báo sau khi báo xong.
 
 ### Các bản cập nhật trước đó
+- **`v1.4.26`**: Tách gọn 3 chế độ báo thức (*Chuông báo thức + Rung*, *Giọng nói tiếng Việt + Rung*, *Chỉ Rung*) và sửa lỗi rung báo thức trên máy Android.
+- **`v1.4.25`**: Thông báo vào tiết tự động tắt khỏi thanh thông báo ngay sau khi báo xong (sau 12 – 20 giây).
+- **`v1.4.24`**: Chuyển thông báo âm thanh vào lớp sang dùng âm báo thức hệ thống và tự động ép âm lượng báo thức + giọng đọc tiếng Việt lên tối đa.
+- **`v1.4.23`**: Thêm thông báo sau khi ký SĐB tự động (có bật/tắt trong Cài đặt), tự động nhảy sang tab **vnEdu** khi các chức năng **Tiện ích** mở giao diện web, và tối ưu toàn diện bố cục điện thoại tránh xuống dòng thừa.
+- **`v1.4.22`**: Chỉnh lại giao diện **Sơ kết GVCN** (rõ tên chỉ tiêu & 2 ô Từ – Đến, chuẩn Chế độ Tối) và tự chuyển sang tab **vnEdu** khi bấm **Mở Kế hoạch tháng**.
+- **`v1.4.21`**: Thu gọn ô **Tuần nghỉ** trong **Tìm GV dạy thay** để 2 ô **Từ thứ / Đến thứ** không bị cắt chữ; tải và hiển thị ảnh chân dung học sinh khi tra cứu.
+- **`v1.4.19`**: Thêm tùy chọn **Tự nhập** số phút báo trước giờ vào lớp (`0` – `60` phút), làm gọn tiêu đề thông báo nhắc tiết chưa ký SĐB, và chuyển mục **Cấp quyền nhanh & Chạy nền** xuống ngay trên ô Link đăng nhập SSO.
+- **`v1.4.17`**: Chuẩn hóa kích thước font chữ toàn phần mềm và thêm tùy chỉnh **Cỡ chữ hiển thị** (`85%` – `130%`) trong tab **Tài khoản** (áp dụng cả cho **Công cụ tiện ích**).
 - **`v1.4.15`**: Hoàn thiện bộ 5 nhóm quyền xin cấp ngay khi mở ứng dụng (kèm hỗ trợ iOS) và mục **Cấp quyền nhanh & Chạy nền** trong tab **Tài khoản**.
 - **`v1.4.14`**: Thêm tùy chọn **Ký tự động ngay sau tiết dạy** trong mục **Tiện ích → Ký SĐB** (tự ẩn ô chọn giờ khi bật).
 - **`v1.4.13`**: Thêm tùy chọn nhắc tạo Lịch báo giảng tuần sau (mặc định Thứ 7) trong tab **Tài khoản** và tự hiện cảnh báo trong tab **Thông báo** nếu chưa tạo LBG tuần kế tiếp.

@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'extension_storage_service.dart';
+import 'lesson_alarm_service.dart';
 
 /// Acts as the Chrome Extension background service worker inside Flutter:
 /// - Synchronizes chrome.storage.local between vnEdu WebView and Panel WebView
@@ -21,6 +22,7 @@ class BackgroundBridgeService {
   InAppWebViewController? panelController;
 
   void Function()? onStorageUpdated;
+  void Function()? onSwitchToVnEduTab;
   int _reqCounter = 0;
   final Map<String, Completer<dynamic>> _pendingReplies = {};
 
@@ -214,13 +216,30 @@ class BackgroundBridgeService {
       return await _fetchBaseSalaryOnline(force: map?['force'] == true);
     }
 
-    // 3. On-demand script injection into vnEdu page
+    // 2b. Native notification after silent auto-sign SDB completes
+    if (action == 'NOTIFY_AUTO_SIGN_SDB_DONE') {
+      await LessonAlarmService.instance.showAutoSignSdbCompletedNotification(
+        weekLabel: (map?['week'] ?? '').toString(),
+        summary: (map?['summary'] ?? '').toString(),
+      );
+      return {'ok': true};
+    }
+
+    // 3. On-demand script injection into vnEdu page (opens/runs directly on vnEdu tab)
     if (action == 'START_AUTO') {
-      return await injectAssetScriptIntoPage('assets/extension/scripts/auto-sign.js');
+      final res = await injectAssetScriptIntoPage('assets/extension/scripts/auto-sign.js');
+      if (res['success'] == true) {
+        onSwitchToVnEduTab?.call();
+      }
+      return res;
     }
 
     if (action == 'RUN_SO_KET') {
-      return await injectAssetScriptIntoPage('assets/extension/scripts/so-ket-gvcn.js');
+      final res = await injectAssetScriptIntoPage('assets/extension/scripts/so-ket-gvcn.js');
+      if (res['success'] == true) {
+        onSwitchToVnEduTab?.call();
+      }
+      return res;
     }
 
     // 4. Relay panel -> vnEdu page (matching background.js wrapper format)
@@ -258,10 +277,31 @@ class BackgroundBridgeService {
 
       if (action == 'OPEN_OVERTIME_MODAL') {
         final ok = resp is Map && resp['ok'] == true;
+        if (ok) {
+          onSwitchToVnEduTab?.call();
+        }
         return {'success': ok};
       }
       if (action == 'STOP_FETCH_SDB') {
         return {'success': true};
+      }
+      const switchToVnEduActions = {
+        'OPEN_KE_HOACH_THANG',
+        'OPEN_KYSO_FOLDER_FILES',
+        'RUN_API_SIGN',
+        'RUN_API_STATS',
+        'FILL_LBG_NOW',
+      };
+      if (switchToVnEduActions.contains(action) &&
+          resp is Map &&
+          resp['ok'] != false &&
+          resp['success'] != false) {
+        onSwitchToVnEduTab?.call();
+      } else if (action == 'TOGGLE_API_SIGN_MODAL' &&
+          resp is Map &&
+          resp['ok'] == true &&
+          resp['visible'] != false) {
+        onSwitchToVnEduTab?.call();
       }
       if (wrappedActions.contains(action)) {
         return {'success': true, 'result': resp};

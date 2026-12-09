@@ -101,6 +101,64 @@ class BackgroundPermissionService {
     } catch (_) {}
   }
 
+  Future<void> ensureBackgroundWorkerScheduled() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('ensureBackgroundWorkerScheduled');
+    } catch (_) {}
+  }
+
+  Future<void> scheduleNativeLessonAlarm({
+    required int id,
+    required DateTime triggerAt,
+    required String title,
+    required String body,
+    required String voiceText,
+    required String alertMode,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('scheduleNativeLessonAlarm', {
+        'id': id,
+        'triggerAtMs': triggerAt.millisecondsSinceEpoch,
+        'title': title,
+        'body': body,
+        'voiceText': voiceText,
+        'alertMode': alertMode,
+      });
+    } catch (_) {}
+  }
+
+  Future<void> cancelNativeLessonAlarms() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('cancelNativeLessonAlarms');
+    } catch (_) {}
+  }
+
+  Future<void> vibrateAlarm() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('vibrateAlarm');
+    } catch (_) {}
+  }
+
+  Future<void> setMaxAlarmVolume() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('setMaxAlarmVolume');
+    } catch (_) {}
+  }
+
+  Future<String> getDefaultAlarmSoundUri() async {
+    if (!Platform.isAndroid) return 'content://settings/system/alarm_alert';
+    try {
+      final res = await _channel.invokeMethod<String>('getDefaultAlarmSoundUri');
+      if (res != null && res.trim().isNotEmpty) return res.trim();
+    } catch (_) {}
+    return 'content://settings/system/alarm_alert';
+  }
+
   Future<void> openAppBatterySettings() async {
     if (!Platform.isAndroid) return;
     try {

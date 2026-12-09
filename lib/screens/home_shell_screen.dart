@@ -128,6 +128,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   @override
   void initState() {
     super.initState();
+    _bridge.onSwitchToVnEduTab = () {
+      if (mounted) {
+        setState(() => _currentTab = 0);
+      }
+    };
     _bridge.onStorageUpdated = () {
       _storageReloadDebounce?.cancel();
       _storageReloadDebounce = Timer(const Duration(milliseconds: 700), () {
@@ -569,7 +574,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           FilledButton.icon(
             onPressed: () => Navigator.pop(ctx, true),
             icon: const Icon(Icons.flash_on_rounded, size: 18),
-            label: const Text('Cấp nhanh tất cả'),
+            label: const Text('Cấp nhanh tất cả', maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
         ],
       ),

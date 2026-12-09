@@ -1,3 +1,5 @@
+import 'dart:convert';
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/offline_cache_service.dart';
@@ -393,6 +395,8 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
   bool _loading = true;
   String? _error;
   Map<String, dynamic> _info = {};
+  Uint8List? _photoBytes;
+  String _photoUrl = '';
   List<dynamic> _htrl = [];
   List<dynamic> _khenThuong = [];
   List<dynamic> _kyLuat = [];
@@ -443,8 +447,18 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     final detailRes = await widget.onFetchDetail(target);
     if (!mounted) return;
     if (detailRes['ok'] == true) {
+      Uint8List? decodedBytes;
+      final rawDataUri = (detailRes['photoDataUri'] ?? '').toString().trim();
+      if (rawDataUri.startsWith('data:image/') && rawDataUri.contains(',')) {
+        try {
+          decodedBytes = base64Decode(rawDataUri.split(',').last.trim());
+        } catch (_) {}
+      }
+      final rawPhotoUrl = (detailRes['photoUrl'] ?? '').toString().trim();
       setState(() {
         _loading = false;
+        _photoBytes = decodedBytes;
+        _photoUrl = rawPhotoUrl;
         _info = detailRes['info'] is Map
             ? Map<String, dynamic>.from(detailRes['info'] as Map)
             : target!;
@@ -538,13 +552,136 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
               ),
             ),
             const SizedBox(height: 14),
-            Text(
-              widget.hoTen,
-              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
-            ),
-            Text(
-              'Lớp ${widget.lop}',
-              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                GestureDetector(
+                  onTap: (_photoBytes != null || _photoUrl.startsWith('http'))
+                      ? () {
+                          showDialog(
+                            context: context,
+                            builder: (dCtx) => Dialog(
+                              backgroundColor: Colors.transparent,
+                              insetPadding: const EdgeInsets.all(20),
+                              child: Stack(
+                                alignment: Alignment.topRight,
+                                children: [
+                                  ClipRRect(
+                                    borderRadius: BorderRadius.circular(18),
+                                    child: Container(
+                                      color: Colors.black,
+                                      constraints: const BoxConstraints(
+                                        maxHeight: 460,
+                                        maxWidth: 360,
+                                      ),
+                                      child: InteractiveViewer(
+                                        child: _photoBytes != null
+                                            ? Image.memory(
+                                                _photoBytes!,
+                                                fit: BoxFit.contain,
+                                              )
+                                            : Image.network(
+                                                _photoUrl,
+                                                fit: BoxFit.contain,
+                                              ),
+                                      ),
+                                    ),
+                                  ),
+                                  Padding(
+                                    padding: const EdgeInsets.all(8),
+                                    child: CircleAvatar(
+                                      backgroundColor: Colors.black54,
+                                      child: IconButton(
+                                        icon: const Icon(Icons.close_rounded,
+                                            color: Colors.white),
+                                        onPressed: () => Navigator.pop(dCtx),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          );
+                        }
+                      : null,
+                  child: Container(
+                    width: 66,
+                    height: 66,
+                    decoration: BoxDecoration(
+                      color: cs.primary.withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(
+                        color: cs.primary.withValues(alpha: 0.25),
+                        width: 1.2,
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: _loading
+                        ? const Center(
+                            child: SizedBox(
+                              width: 22,
+                              height: 22,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            ),
+                          )
+                        : _photoBytes != null
+                            ? Image.memory(
+                                _photoBytes!,
+                                fit: BoxFit.cover,
+                                width: 66,
+                                height: 66,
+                              )
+                            : (_photoUrl.startsWith('http')
+                                ? Image.network(
+                                    _photoUrl,
+                                    fit: BoxFit.cover,
+                                    width: 66,
+                                    height: 66,
+                                    errorBuilder: (_, __, ___) => Icon(
+                                      Icons.person_rounded,
+                                      size: 34,
+                                      color: cs.primary,
+                                    ),
+                                  )
+                                : Icon(
+                                    Icons.person_rounded,
+                                    size: 34,
+                                    color: cs.primary,
+                                  )),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        widget.hoTen,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        'Lớp ${widget.lop}',
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      if (_photoBytes != null || _photoUrl.startsWith('http'))
+                        Text(
+                          'Chạm vào ảnh để phóng to',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: cs.primary,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             const SizedBox(height: 12),
             if (_loading)
