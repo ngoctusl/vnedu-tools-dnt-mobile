@@ -143,27 +143,48 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
   Future<void> _bootstrap() async {
-    final accounts = await _vault.loadAccounts();
-    final settings = await _vault.loadSettings();
-    final offlineData = await _offlineCache.loadDashboardData();
+    List<VnEduAccount> accounts = [];
+    AppAuthSettings settings = const AppAuthSettings();
+    OfflineDashboardData offlineData = const OfflineDashboardData();
+    LessonBellSettings bellSettings = const LessonBellSettings();
+    try {
+      accounts = await _vault.loadAccounts();
+    } catch (e) {
+      debugPrint('Bootstrap loadAccounts warning: $e');
+    }
+    try {
+      settings = await _vault.loadSettings();
+    } catch (e) {
+      debugPrint('Bootstrap loadSettings warning: $e');
+    }
+    try {
+      offlineData = await _offlineCache.loadDashboardData();
+    } catch (e) {
+      debugPrint('Bootstrap loadDashboardData warning: $e');
+    }
     LessonAlarmService.instance.onOpenUnsignedAlerts = () {
       if (mounted) {
         setState(() => _currentTab = 2);
       }
     };
-    await LessonAlarmService.instance.initialize();
-    final bellSettings = await LessonAlarmService.instance.loadSettings();
-    await _bridge.storage.setItems({'mobileBellSettings': bellSettings.toJson()});
-    if ((bellSettings.enabled && offlineData.lessons.isNotEmpty) ||
-        (bellSettings.endOfDayUnsignedReminderEnabled &&
-            offlineData.unsignedAlerts.isNotEmpty) ||
-        (bellSettings.lbgNextWeekReminderEnabled &&
-            offlineData.lessons.isNotEmpty)) {
-      LessonAlarmService.instance.rescheduleAll(
-        offlineData.lessons,
-        bellSettings,
-        unsignedAlerts: offlineData.unsignedAlerts,
-      );
+    try {
+      await LessonAlarmService.instance.initialize();
+      bellSettings = await LessonAlarmService.instance.loadSettings();
+      await _bridge.storage
+          .setItems({'mobileBellSettings': bellSettings.toJson()});
+      if ((bellSettings.enabled && offlineData.lessons.isNotEmpty) ||
+          (bellSettings.endOfDayUnsignedReminderEnabled &&
+              offlineData.unsignedAlerts.isNotEmpty) ||
+          (bellSettings.lbgNextWeekReminderEnabled &&
+              offlineData.lessons.isNotEmpty)) {
+        LessonAlarmService.instance.rescheduleAll(
+          offlineData.lessons,
+          bellSettings,
+          unsignedAlerts: offlineData.unsignedAlerts,
+        );
+      }
+    } catch (e) {
+      debugPrint('Bootstrap alarm init warning: $e');
     }
 
     final bridgeJs = await rootBundle

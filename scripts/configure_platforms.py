@@ -111,7 +111,16 @@ def configure_android():
             )
         if "ScheduledNotificationBootReceiver" not in text:
             receivers = (
-                '        <receiver android:exported="false" android:name=".VnEduAlarmReceiver" />\n'
+                '        <receiver android:exported="false" android:name=".VnEduAlarmReceiver">\n'
+                '            <intent-filter>\n'
+                '                <action android:name="android.intent.action.BOOT_COMPLETED"/>\n'
+                '                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>\n'
+                '                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>\n'
+                '                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>\n'
+                '                <action android:name="android.intent.action.TIME_SET"/>\n'
+                '                <action android:name="android.intent.action.TIMEZONE_CHANGED"/>\n'
+                '            </intent-filter>\n'
+                '        </receiver>\n'
                 '        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />\n'
                 '        <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">\n'
                 '            <intent-filter>\n'
@@ -169,7 +178,16 @@ def configure_android():
 
 -keep class com.dexterous.flutterlocalnotifications.** { *; }
 -dontwarn com.dexterous.flutterlocalnotifications.**
+-keep class androidx.startup.** { *; }
+-keep class androidx.work.** { *; }
+-keep class androidx.work.impl.** { *; }
+-keep class androidx.work.impl.WorkDatabase { *; }
+-keep class androidx.work.impl.WorkDatabase_Impl { *; }
+-keep class * extends androidx.room.RoomDatabase { *; }
 -keep class * extends androidx.work.Worker { *; }
+-keep class * extends androidx.work.ListenableWorker { *; }
+-dontwarn androidx.work.**
+-dontwarn androidx.room.**
 -keep class * extends android.content.BroadcastReceiver { *; }
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
@@ -283,13 +301,14 @@ import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {{
     private val channelName = "vnedu_tools_dnt/permissions"
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
-        try {{ VnEduBgWorker.ensureScheduled(applicationContext) }} catch (_: Exception) {{}}
+        try {{ VnEduBgWorker.ensureScheduled(applicationContext) }} catch (_: Throwable) {{}}
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler {{ call, result ->
                 when (call.method) {{
@@ -515,7 +534,7 @@ class MainActivity : FlutterActivity() {{
                         try {{
                             VnEduBgWorker.ensureScheduled(applicationContext)
                             result.success(true)
-                        }} catch (_: Exception) {{
+                        }} catch (_: Throwable) {{
                             result.success(false)
                         }}
                     }}
@@ -557,7 +576,15 @@ class MainActivity : FlutterActivity() {{
                                 val prefs = getSharedPreferences("dnt_native_alarms", Context.MODE_PRIVATE)
                                 val ids = (prefs.getStringSet("ids", emptySet()) ?: emptySet()).toMutableSet()
                                 ids.add(id.toString())
-                                prefs.edit().putStringSet("ids", ids).apply()
+                                val payload = JSONObject().apply {{
+                                    put("id", id)
+                                    put("triggerAtMs", triggerAtMs)
+                                    put("title", title)
+                                    put("body", body)
+                                    put("voiceText", voiceText)
+                                    put("alertMode", alertMode)
+                                }}.toString()
+                                prefs.edit().putStringSet("ids", ids).putString("alarm_$id", payload).apply()
                             }}
                             result.success(true)
                         }} catch (_: Exception) {{
@@ -580,7 +607,9 @@ class MainActivity : FlutterActivity() {{
                                     pi.cancel()
                                 }}
                             }}
-                            prefs.edit().remove("ids").apply()
+                            val ed = prefs.edit().remove("ids")
+                            for (idStr in ids) {{ ed.remove("alarm_$idStr") }}
+                            ed.apply()
                             result.success(true)
                         }} catch (_: Exception) {{
                             result.success(false)
@@ -597,6 +626,7 @@ class MainActivity : FlutterActivity() {{
 
     alarm_receiver_kt = f"""package {pkg_name}
 
+import android.app.AlarmManager
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -616,12 +646,81 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import androidx.core.app.NotificationCompat
+import org.json.JSONObject
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 class VnEduAlarmReceiver : BroadcastReceiver() {{
+
+    private fun rescheduleSavedAlarms(appCtx: Context) {{
+        try {{
+            VnEduBgWorker.ensureScheduled(appCtx)
+        }} catch (_: Throwable) {{}}
+        try {{
+            val prefs = appCtx.getSharedPreferences("dnt_native_alarms", Context.MODE_PRIVATE)
+            val ids = (prefs.getStringSet("ids", emptySet()) ?: emptySet()).toMutableSet()
+            if (ids.isEmpty()) return
+            val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val now = System.currentTimeMillis()
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val keptIds = mutableSetOf<String>()
+            val ed = prefs.edit()
+            for (idStr in ids) {{
+                val raw = prefs.getString("alarm_$idStr", null) ?: continue
+                try {{
+                    val obj = JSONObject(raw)
+                    val id = obj.optInt("id", idStr.toIntOrNull() ?: continue)
+                    val triggerAtMs = obj.optLong("triggerAtMs", 0L)
+                    if (triggerAtMs <= now) {{
+                        ed.remove("alarm_$idStr")
+                        continue
+                    }}
+                    val intent = Intent(appCtx, VnEduAlarmReceiver::class.java).apply {{
+                        putExtra("id", id)
+                        putExtra("title", obj.optString("title", "Chuẩn bị vào tiết"))
+                        putExtra("body", obj.optString("body", ""))
+                        putExtra("voiceText", obj.optString("voiceText", ""))
+                        putExtra("alertMode", obj.optString("alertMode", "sound_vibrate"))
+                    }}
+                    val pi = PendingIntent.getBroadcast(appCtx, id, intent, flags)
+                    try {{
+                        val showIntent = appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
+                            ?: Intent(appCtx, MainActivity::class.java)
+                        val showPi = PendingIntent.getActivity(appCtx, 0, showIntent, flags)
+                        am.setAlarmClock(AlarmManager.AlarmClockInfo(triggerAtMs, showPi), pi)
+                    }} catch (_: SecurityException) {{
+                        try {{
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                            }} else {{
+                                am.set(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
+                            }}
+                        }} catch (_: Throwable) {{}}
+                    }}
+                    keptIds.add(idStr)
+                }} catch (_: Throwable) {{}}
+            }}
+            ed.putStringSet("ids", keptIds).apply()
+        }} catch (_: Throwable) {{}}
+    }}
+
     override fun onReceive(context: Context, intent: Intent) {{
         val appCtx = context.applicationContext
+        val action = intent.action
+        if (action == Intent.ACTION_BOOT_COMPLETED ||
+            action == Intent.ACTION_MY_PACKAGE_REPLACED ||
+            action == "android.intent.action.QUICKBOOT_POWERON" ||
+            action == "com.htc.intent.action.QUICKBOOT_POWERON" ||
+            action == Intent.ACTION_TIME_CHANGED ||
+            action == Intent.ACTION_TIMEZONE_CHANGED
+        ) {{
+            rescheduleSavedAlarms(appCtx)
+            return
+        }}
+
         val id = intent.getIntExtra("id", 1000)
         val title = intent.getStringExtra("title") ?: "Chuẩn bị vào tiết"
         val body = intent.getStringExtra("body") ?: ""
@@ -635,9 +734,9 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
         val wakeLock = try {{
             pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vnedu_dnt:alarm_wake")?.apply {{
-                acquire(25_000L)
+                acquire(15_000L)
             }}
-        }} catch (_: Exception) {{ null }}
+        }} catch (_: Throwable) {{ null }}
 
         // 1. Force MAX alarm & media volume when sound or voice is used
         if (wantSound || wantVoice) {{
@@ -647,7 +746,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
                     am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
                 }}
-            }} catch (_: Exception) {{}}
+            }} catch (_: Throwable) {{}}
         }}
 
         // 2. Native USAGE_ALARM vibration (works on Xiaomi/Redmi HyperOS even in silent mode)
@@ -682,7 +781,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     }}
                 }}
             }}
-        }} catch (_: Exception) {{}}
+        }} catch (_: Throwable) {{}}
 
         // 3. Show auto-dismissing notification (with system Alarm sound if wantSound)
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -737,15 +836,35 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             nm.notify(id, builder.build())
         }}
 
-        // 4. Native Android Vietnamese TTS when tts_vibrate mode is selected (works even when app is closed!)
+        // 4. Native Android Vietnamese TTS with goAsync() so OS does not kill receiver mid-speech
         if (wantVoice && voiceText.isNotBlank()) {{
+            val pendingResult = goAsync()
+            val finished = AtomicBoolean(false)
             val ttsHolder = arrayOfNulls<TextToSpeech>(1)
+            val finishAll = {{
+                if (finished.compareAndSet(false, true)) {{
+                    try {{ ttsHolder[0]?.stop(); ttsHolder[0]?.shutdown() }} catch (_: Throwable) {{}}
+                    try {{ if (wakeLock?.isHeld == true) wakeLock.release() }} catch (_: Throwable) {{}}
+                    try {{ pendingResult.finish() }} catch (_: Throwable) {{}}
+                }}
+            }}
+            val uttId = "dnt_alarm_$id"
             ttsHolder[0] = TextToSpeech(appCtx) {{ status ->
                 if (status == TextToSpeech.SUCCESS) {{
                     val tts = ttsHolder[0]
                     try {{
                         tts?.language = Locale("vi", "VN")
                         tts?.setSpeechRate(0.95f)
+                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {{
+                            override fun onStart(utteranceId: String?) {{}}
+                            override fun onDone(utteranceId: String?) {{
+                                Handler(Looper.getMainLooper()).postDelayed({{ finishAll() }}, 350L)
+                            }}
+                            @Deprecated("Deprecated in Java")
+                            override fun onError(utteranceId: String?) {{
+                                Handler(Looper.getMainLooper()).post {{ finishAll() }}
+                            }}
+                        }})
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
                             tts?.setAudioAttributes(
                                 AudioAttributes.Builder()
@@ -756,18 +875,22 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                             val params = Bundle().apply {{
                                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
                             }}
-                            tts?.speak(voiceText, TextToSpeech.QUEUE_FLUSH, params, "dnt_alarm_$id")
+                            tts?.speak(voiceText, TextToSpeech.QUEUE_FLUSH, params, uttId)
+                        }} else {{
+                            finishAll()
                         }}
-                    }} catch (_: Exception) {{}}
+                    }} catch (_: Throwable) {{
+                        finishAll()
+                    }}
+                }} else {{
+                    finishAll()
                 }}
             }}
-            Handler(Looper.getMainLooper()).postDelayed({{
-                try {{ ttsHolder[0]?.stop(); ttsHolder[0]?.shutdown() }} catch (_: Exception) {{}}
-                try {{ if (wakeLock?.isHeld == true) wakeLock.release() }} catch (_: Exception) {{}}
-            }}, 18_000L)
+            // Hard safety timeout (9s < 10s BroadcastReceiver ANR limit)
+            Handler(Looper.getMainLooper()).postDelayed({{ finishAll() }}, 9_000L)
         }} else {{
             Handler(Looper.getMainLooper()).postDelayed({{
-                try {{ if (wakeLock?.isHeld == true) wakeLock.release() }} catch (_: Exception) {{}}
+                try {{ if (wakeLock?.isHeld == true) wakeLock.release() }} catch (_: Throwable) {{}}
             }}, 3_000L)
         }}
     }}
@@ -875,9 +998,17 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
         val injectJs = try {{
             applicationContext.assets.open("flutter_assets/assets/extension/inject-loader.js")
                 .bufferedReader().use {{ it.readText() }}
-        }} catch (_: Exception) {{
+        }} catch (_: Throwable) {{
             return Result.success()
         }}
+        val loginInfoJs = try {{
+            applicationContext.assets.open("flutter_assets/assets/extension/scripts/login-info-main.js")
+                .bufferedReader().use {{ it.readText() }}
+        }} catch (_: Throwable) {{ "" }}
+        val excelReaderJs = try {{
+            applicationContext.assets.open("flutter_assets/assets/extension/libs/excel-reader.js")
+                .bufferedReader().use {{ it.readText() }}
+        }} catch (_: Throwable) {{ "" }}
 
         val latch = CountDownLatch(1)
         val injected = AtomicBoolean(false)
@@ -1011,7 +1142,13 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                         }}
                         if (u.contains("vnedu.vn") && injected.compareAndSet(false, true)) {{
                             view?.evaluateJavascript(shimJs, null)
+                            if (excelReaderJs.isNotBlank()) view?.evaluateJavascript(excelReaderJs, null)
                             view?.evaluateJavascript(injectJs, null)
+                            if (loginInfoJs.isNotBlank()) {{
+                                mainHandler.postDelayed({{
+                                    try {{ view?.evaluateJavascript(loginInfoJs, null) }} catch (_: Throwable) {{}}
+                                }}, 450L)
+                            }}
                         }}
                     }}
                 }}
@@ -1022,7 +1159,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
         }}
 
         try {{
-            latch.await(45, TimeUnit.SECONDS)
+            latch.await(60, TimeUnit.SECONDS)
         }} catch (_: InterruptedException) {{}}
 
         mainHandler.post {{
