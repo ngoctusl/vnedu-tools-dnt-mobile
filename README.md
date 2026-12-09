@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile (Android & iOS) 123123
 
-Ứng dụng di động tích hợp trọn bộ **VnEdu Tools - DNT v2.88** cùng tính năng **lưu trữ tài khoản bảo mật**, **tự động đăng nhập SSO vnEdu** và **tự động vào khu vực Giáo viên**.
+Ứng dụng di động tích hợp trọn bộ **VnEdu Tools - DNT v2.88123123** cùng tính năng **lưu trữ tài khoản bảo mật**, **tự động đăng nhập SSO vnEdu** và **tự động vào khu vực Giáo viên**.
 
 ## Tính năng chính
 - **Tự động đăng nhập SSO vnEdu**: Mở sẵn đường dẫn `https://user.vnedu.vn/sso/?app_id=1&use_cache=1&continue=http://vnedu.vn/security/ssoVnedu`, tự điền tài khoản mặc định đã lưu (mã hóa bằng Android Keystore / iOS Keychain) và tự dừng an toàn nếu trang yêu cầu nhập mã CAPTCHA.
