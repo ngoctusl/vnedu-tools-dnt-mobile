@@ -148,7 +148,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     };
     await LessonAlarmService.instance.initialize();
     final bellSettings = await LessonAlarmService.instance.loadSettings();
-    await _bridge.storage.set({'mobileBellSettings': bellSettings.toJson()});
+    await _bridge.storage.setItems({'mobileBellSettings': bellSettings.toJson()});
     if ((bellSettings.enabled && offlineData.lessons.isNotEmpty) ||
         (bellSettings.endOfDayUnsignedReminderEnabled &&
             offlineData.unsignedAlerts.isNotEmpty) ||
@@ -231,7 +231,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     try {
       await LessonAlarmService.instance.saveSettings(next);
-      await _bridge.storage.set({'mobileBellSettings': next.toJson()});
+      await _bridge.storage.setItems({'mobileBellSettings': next.toJson()});
     } catch (e) {
       debugPrint('Save bell settings warning: $e');
     }
