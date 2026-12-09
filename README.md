@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.28`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.30`** *(Dùng cho điện thoại Android và iPhone)*
 
 Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
@@ -8,10 +8,10 @@
 
 ## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.28`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.30`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.28-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.28-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.30-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.30-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
@@ -41,7 +41,7 @@
    - Bấm nút **Tìm vnEdu** để tìm học sinh toàn trường trực tuyến.
    - **Chạm vào tên học sinh** để xem hồ sơ chi tiết: ngày sinh, giới tính, dân tộc, số điện thoại (có nút sao chép nhanh để gọi/nhắn Zalo phụ huynh), địa chỉ, họ tên bố mẹ, quá trình học tập, khen thưởng và kỷ luật.
 5. **Tiện ích (Biểu tượng khối màu cam):** Mở trực tiếp **màn hình Tiện ích** gom toàn bộ công cụ hỗ trợ giáo viên vào một nơi duy nhất (Ký SĐB, Xuất LBG, Lịch báo giảng/KHDH, Sơ kết GVCN, Quản lý Giáo án, Thống kê SĐB, Tìm GV dạy thay...). Toàn bộ giao diện bên trong tự đồng bộ Sáng / Tối theo máy.
-6. **Tài khoản (Hình người):** Nơi lưu tài khoản đăng nhập vnEdu (được khóa bảo mật an toàn trong máy), chọn **Chế độ Sáng / Tối** *(mặc định theo máy)*, cấp **Quyền chạy nền & Không tiết kiệm pin** (để điện thoại không tắt thông báo ngầm) và cài đặt **Báo thức tiết dạy** (chọn giờ Tiết 1 Sáng/Chiều, báo trước 5–15 phút, kiểu chuông, rung và **giọng nói tiếng Việt** *"Chuẩn bị vào tiết..., tại lớp..."*).
+6. **Cài đặt (Hình bánh răng):** Nơi lưu tài khoản đăng nhập vnEdu (được khóa bảo mật an toàn trong máy), chọn **Chế độ Sáng / Tối** *(mặc định theo máy)*, cấp **Quyền chạy nền & Không tiết kiệm pin** (để điện thoại không tắt thông báo ngầm) và cài đặt **Báo thức tiết dạy** (chọn giờ Tiết 1 Sáng/Chiều, báo trước 5–15 phút, kiểu chuông, rung và **giọng nói tiếng Việt** *"Chuẩn bị vào tiết..., tại lớp..."*).
 
 ---
 
@@ -63,18 +63,18 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 ## 3. Lần đầu mở ứng dụng cần làm gì? (3 bước)
 
-1. Bấm vào nút **Tài khoản** (góc dưới bên phải) → bấm **Thêm** → nhập tên đăng nhập và mật khẩu vnEdu rồi bấm **Lưu**.
+1. Bấm vào nút **Cài đặt** (góc dưới bên phải) → bấm **Thêm** → nhập tên đăng nhập và mật khẩu vnEdu rồi bấm **Lưu**.
 2. Quay sang nút **vnEdu** (góc dưới bên trái): ứng dụng sẽ tự động đăng nhập vào trang Giáo viên.
 3. Sau khi đã vào được trang vnEdu, bấm **biểu tượng Đồng bộ** (nút tròn xanh dương ở góc trên) 1 lần để lưu Thời khóa biểu và danh sách học sinh về máy. Từ lần sau ứng dụng sẽ tự động đồng bộ mỗi khi mở.
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.28`?
+## 4. Có gì mới trong bản cập nhật `v1.4.30`?
 
-- **Tự động ký Sổ đầu bài chạy ngầm hoàn toàn trên Android**: Kể cả khi Thầy/Cô đã tắt màn hình hoặc thoát hẳn ứng dụng, tiến trình nền định kỳ mỗi 15 phút (khi có mạng) sẽ tự kết nối phiên đăng nhập vnEdu để ký SĐB tự động theo đúng khung giờ đã cài và gửi thông báo ngay khi ký xong.
-- **Báo thức vào lớp chạy ngầm độc lập trên Android**: Báo thức giờ vào tiết chạy trực tiếp qua bộ hẹn giờ hệ thống (`AlarmClock`) — tự động đánh thức máy, ép âm lượng tối đa, rung báo thức mạnh và đọc giọng nói tiếng Việt ngay cả khi ứng dụng đã đóng hẳn, rồi tự tắt thông báo sau khi báo xong.
+- **Đổi tên tab Tài khoản thành Cài đặt**: Đổi nhãn và biểu tượng bánh răng cho tab **Cài đặt** ở thanh dưới cùng và tiêu đề màn hình cho đồng nhất, dễ tìm.
 
 ### Các bản cập nhật trước đó
+- **`v1.4.28`**: Bổ sung tiến trình chạy ngầm độc lập trên Android cho cả **Ký SĐB tự động** (định kỳ 15 phút khi có mạng) lẫn **Báo thức vào lớp** (`AlarmClock` tự đánh thức, ép âm lượng tối đa, rung báo thức và đọc tiếng Việt kể cả khi đóng ứng dụng).
 - **`v1.4.26`**: Tách gọn 3 chế độ báo thức (*Chuông báo thức + Rung*, *Giọng nói tiếng Việt + Rung*, *Chỉ Rung*) và sửa lỗi rung báo thức trên máy Android.
 - **`v1.4.25`**: Thông báo vào tiết tự động tắt khỏi thanh thông báo ngay sau khi báo xong (sau 12 – 20 giây).
 - **`v1.4.24`**: Chuyển thông báo âm thanh vào lớp sang dùng âm báo thức hệ thống và tự động ép âm lượng báo thức + giọng đọc tiếng Việt lên tối đa.

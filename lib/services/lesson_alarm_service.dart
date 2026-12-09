@@ -424,7 +424,7 @@ class LessonAlarmService {
       presentBadge: true,
       presentSound: wantSound,
       interruptionLevel:
-          isAlarm ? InterruptionLevel.timeSensitive : InterruptionLevel.active,
+          useAlarmStream ? InterruptionLevel.timeSensitive : InterruptionLevel.active,
     );
 
     return NotificationDetails(android: androidDetails, iOS: iosDetails);

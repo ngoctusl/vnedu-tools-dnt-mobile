@@ -84,7 +84,7 @@ class NotificationsScreen extends StatelessWidget {
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                 ),
                 subtitle: const Text(
-                  'Lưu tài khoản trong tab Tài khoản để tự động đăng nhập SSO vnEdu.',
+                  'Lưu tài khoản trong tab Cài đặt để tự động đăng nhập SSO vnEdu.',
                   style: TextStyle(fontSize: 12.5),
                 ),
                 trailing: TextButton(

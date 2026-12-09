@@ -564,7 +564,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         content: Text(
           'Để ứng dụng hoạt động ổn định (báo thức tiết dạy, nhắc SĐB cuối ngày, nhắc LBG, tải/nộp giáo án), Thầy/Cô nên cấp đủ các quyền sau:\n\n'
           '${lines.join("\n")}\n\n'
-          'Có thể bấm Cấp quyền nhanh bất cứ lúc nào trong tab Tài khoản.',
+          'Có thể bấm Cấp quyền nhanh bất cứ lúc nào trong tab Cài đặt.',
         ),
         actions: [
           TextButton(
@@ -897,7 +897,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       case 3:
         return 'Tra cứu học sinh';
       case 4:
-        return 'Tài khoản';
+        return 'Cài đặt';
       case 5:
         return _activeFeatureTitle;
       case 6:
@@ -1058,9 +1058,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   onTap: () => setState(() => _currentTab = 7),
                 ),
                 buildItem(
-                  label: 'Tài khoản',
-                  icon: Icons.manage_accounts_outlined,
-                  activeIcon: Icons.manage_accounts_rounded,
+                  label: 'Cài đặt',
+                  icon: Icons.settings_outlined,
+                  activeIcon: Icons.settings_rounded,
                   selected: _currentTab == 4,
                   onTap: () => setState(() => _currentTab = 4),
                 ),
