@@ -9,6 +9,10 @@ class LookupHubScreen extends StatefulWidget {
   final Future<void> Function(String uniqueKey, LocalLbgEdit edit)
       onSaveLocalEdit;
   final Future<void> Function() onSyncAll;
+  final Future<Map<String, dynamic>> Function(String pattern)
+      onSearchStudentOnline;
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
+      onGetStudentDetailOnline;
 
   const LookupHubScreen({
     super.key,
@@ -16,6 +20,8 @@ class LookupHubScreen extends StatefulWidget {
     this.initialSubTab = 0,
     required this.onSaveLocalEdit,
     required this.onSyncAll,
+    required this.onSearchStudentOnline,
+    required this.onGetStudentDetailOnline,
   });
 
   @override
@@ -74,6 +80,8 @@ class _LookupHubScreenState extends State<LookupHubScreen> {
               ? StudentsSearchScreen(
                   data: widget.data,
                   onSyncStudents: widget.onSyncAll,
+                  onSearchOnline: widget.onSearchStudentOnline,
+                  onGetDetailOnline: widget.onGetStudentDetailOnline,
                 )
               : KhdhLbgScreen(
                   data: widget.data,

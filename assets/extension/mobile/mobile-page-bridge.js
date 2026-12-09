@@ -195,12 +195,105 @@
     return { ok: false, error: errMsg, sdbUrl };
   }
 
+
+  async function searchStudentsOnline(pattern) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token || !uid) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    }
+    const qs = new URLSearchParams({
+      call: 'edu.hoc_sinh.search',
+      _dc: String(Date.now()),
+      my_user_id: String(uid),
+      app_nam_hoc: year,
+      my_token: token,
+      pattern: String(pattern || '').trim(),
+      page: '1',
+      start: '0',
+      limit: '30',
+    });
+    const resp = await fetch(`${origin}/v5/?${qs.toString()}`, { credentials: 'include' });
+    if (!resp.ok) return { ok: false, error: `HTTP ${resp.status}` };
+    const text = await resp.text();
+    let json = null;
+    try { json = JSON.parse(text); } catch (_) { return { ok: false, error: 'Phản hồi không hợp lệ' }; }
+    const rows = Array.isArray(json?.data) ? json.data : (Array.isArray(json?.rows) ? json.rows : (Array.isArray(json) ? json : []));
+    return { ok: true, items: rows };
+  }
+
+  async function getStudentDetailOnline(payload) {
+    const origin = getOrigin();
+    const { info, token, uid, year } = await getAuthContext();
+    if (!token || !uid) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    }
+    const pupilId = String(payload.pupil_id || payload.id || payload.hoc_sinh_id || '').trim();
+    const siteId = String(payload.site_id || info.truongId || window.phpviet_site_id || '').trim();
+    const tinhId = String(payload.tinh_id || info.tinhId || '53').trim();
+    if (!pupilId) {
+      return { ok: false, error: 'Thiếu pupil_id của học sinh.' };
+    }
+
+    const fetchCall = async (callName) => {
+      const qs = new URLSearchParams({
+        call: callName,
+        _dc: String(Date.now()),
+        my_user_id: String(uid),
+        app_nam_hoc: year,
+        my_token: token,
+        pupil_id: pupilId,
+        ...(siteId ? { site_id: siteId } : {}),
+        ...(tinhId ? { tinh_id: tinhId } : {}),
+        page: '1',
+        start: '0',
+        limit: '25',
+      });
+      try {
+        const r = await fetch(`${origin}/v5/?${qs.toString()}`, { credentials: 'include' });
+        if (!r.ok) return null;
+        return JSON.parse(await r.text());
+      } catch (_) {
+        return null;
+      }
+    };
+
+    const [infoRes, htrlRes, ktRes, klRes] = await Promise.all([
+      fetchCall('edu.hoc_sinh.getInfoByPupilId'),
+      fetchCall('edu.hoc_sinh.getQuatrinhHTRL'),
+      fetchCall('edu.hoc_sinh.getThongtinKhenthuong'),
+      fetchCall('edu.hoc_sinh.getThongtinKyluat'),
+    ]);
+
+    return {
+      ok: true,
+      info: infoRes?.data || infoRes || {},
+      htrl: Array.isArray(htrlRes?.data) ? htrlRes.data : (Array.isArray(htrlRes?.rows) ? htrlRes.rows : []),
+      khenThuong: Array.isArray(ktRes?.data) ? ktRes.data : (Array.isArray(ktRes?.rows) ? ktRes.rows : []),
+      kyLuat: Array.isArray(klRes?.data) ? klRes.data : (Array.isArray(klRes?.rows) ? klRes.rows : []),
+    };
+  }
+
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (!request || !request.action) return;
 
       if (request.action === 'MOBILE_SIGN_SINGLE_SDB') {
         signSingleSdbLesson(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SEARCH_STUDENT_ONLINE') {
+        searchStudentsOnline(request.pattern || '')
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GET_STUDENT_DETAIL') {
+        getStudentDetailOnline(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

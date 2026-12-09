@@ -5,11 +5,17 @@ import '../services/offline_cache_service.dart';
 class StudentsSearchScreen extends StatefulWidget {
   final OfflineDashboardData data;
   final Future<void> Function() onSyncStudents;
+  final Future<Map<String, dynamic>> Function(String pattern)
+      onSearchOnline;
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
+      onGetDetailOnline;
 
   const StudentsSearchScreen({
     super.key,
     required this.data,
     required this.onSyncStudents,
+    required this.onSearchOnline,
+    required this.onGetDetailOnline,
   });
 
   @override
@@ -20,6 +26,9 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _selectedClass = 'ALL';
   String _query = '';
+  bool _searchingOnline = false;
+  List<Map<String, dynamic>> _onlineResults = [];
+  bool _showingOnline = false;
 
   @override
   void dispose() {
@@ -27,17 +36,83 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
     super.dispose();
   }
 
+  Future<void> _runOnlineSearch() async {
+    final q = _searchCtrl.text.trim();
+    if (q.length < 2) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Nhập ít nhất 2 ký tự để tìm trên vnEdu')),
+      );
+      return;
+    }
+    setState(() {
+      _searchingOnline = true;
+      _showingOnline = true;
+    });
+    final res = await widget.onSearchOnline(q);
+    if (!mounted) return;
+    setState(() {
+      _searchingOnline = false;
+      final items = res['items'];
+      _onlineResults = items is List
+          ? items
+              .whereType<Map>()
+              .map((m) => Map<String, dynamic>.from(m))
+              .toList()
+          : [];
+    });
+    if (res['ok'] != true && res['error'] != null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(res['error'].toString())),
+      );
+    }
+  }
+
+  String _pickField(Map<String, dynamic> m, List<String> keys) {
+    for (final k in keys) {
+      final v = m[k];
+      if (v != null && v.toString().trim().isNotEmpty && v.toString() != 'null') {
+        return v.toString().trim();
+      }
+    }
+    return '';
+  }
+
+  Future<void> _openStudentProfileSheet({
+    required String hoTen,
+    required String lop,
+    Map<String, dynamic>? rawOnlineItem,
+  }) async {
+    Map<String, dynamic>? item = rawOnlineItem;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) {
+        return _StudentProfileSheet(
+          hoTen: hoTen,
+          lop: lop,
+          initialItem: item,
+          onSearchByName: widget.onSearchOnline,
+          onFetchDetail: widget.onGetDetailOnline,
+          pickField: _pickField,
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final classes = widget.data.students
-        .map((s) => s.lop)
-        .toSet()
-        .toList()
+    final classes = widget.data.students.map((s) => s.lop).toSet().toList()
       ..sort();
 
     final normQuery = OfflineCacheService.normalizeVn(_query);
-    final results = widget.data.students.where((s) {
+    final offlineResults = widget.data.students.where((s) {
       if (_selectedClass != 'ALL' && s.lop != _selectedClass) return false;
       if (normQuery.isEmpty) return true;
       final normName = OfflineCacheService.normalizeVn(s.hoTen);
@@ -48,35 +123,59 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
           child: Row(
             children: [
               Expanded(
                 child: TextField(
                   controller: _searchCtrl,
-                  onChanged: (v) => setState(() => _query = v),
+                  textInputAction: TextInputAction.search,
+                  onSubmitted: (_) => _runOnlineSearch(),
+                  onChanged: (v) {
+                    setState(() {
+                      _query = v;
+                      if (v.trim().isEmpty) _showingOnline = false;
+                    });
+                  },
                   decoration: InputDecoration(
-                    hintText: 'Tìm tên học sinh hoặc lớp (hỗ trợ không dấu)...',
+                    hintText: 'Tìm tên học sinh hoặc lớp...',
                     prefixIcon: const Icon(Icons.search_rounded),
                     suffixIcon: _query.isNotEmpty
                         ? IconButton(
                             icon: const Icon(Icons.clear_rounded),
                             onPressed: () {
                               _searchCtrl.clear();
-                              setState(() => _query = '');
+                              setState(() {
+                                _query = '';
+                                _showingOnline = false;
+                                _onlineResults = [];
+                              });
                             },
                           )
                         : null,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(14),
-                    ),
                     isDense: true,
                   ),
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              FilledButton(
+                onPressed: _searchingOnline ? null : _runOnlineSearch,
+                style: FilledButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                ),
+                child: _searchingOnline
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(
+                            strokeWidth: 2, color: Colors.white),
+                      )
+                    : const Text('Tìm vnEdu'),
+              ),
+              const SizedBox(width: 4),
               IconButton.filledTonal(
-                tooltip: 'Đồng bộ DS học sinh từ vnEdu',
+                tooltip: 'Đồng bộ DS học sinh offline',
                 onPressed: widget.onSyncStudents,
                 icon: const Icon(Icons.sync_rounded),
               ),
@@ -84,8 +183,27 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
           ),
         ),
 
-        // Class filter chips
-        if (classes.isNotEmpty)
+        if (_showingOnline)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+            child: Row(
+              children: [
+                Text(
+                  'Kết quả từ vnEdu (${_onlineResults.length})',
+                  style: const TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF2563EB)),
+                ),
+                const Spacer(),
+                TextButton(
+                  onPressed: () => setState(() => _showingOnline = false),
+                  child: const Text('Xem DS offline'),
+                ),
+              ],
+            ),
+          )
+        else if (classes.isNotEmpty)
           SizedBox(
             height: 44,
             child: ListView(
@@ -114,90 +232,358 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
             ),
           ),
 
-        // Results
         Expanded(
-          child: widget.data.students.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Icon(Icons.people_outline_rounded,
-                            size: 48, color: Colors.grey.shade400),
-                        const SizedBox(height: 10),
-                        Text(
-                          'Chưa có dữ liệu học sinh offline.\nĐăng nhập vnEdu rồi bấm nút Đồng bộ ở góc trên.',
+          child: _showingOnline
+              ? (_searchingOnline
+                  ? const Center(child: CircularProgressIndicator())
+                  : _onlineResults.isEmpty
+                      ? const Center(
+                          child: Text('Không tìm thấy học sinh trên vnEdu.'),
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
+                          itemCount: _onlineResults.length,
+                          itemBuilder: (ctx, idx) {
+                            final m = _onlineResults[idx];
+                            final name = _pickField(
+                                m, ['full_name', 'ho_ten', 'ten', 'name']);
+                            final lop = _pickField(
+                                m, ['ten_lop', 'lop', 'class_name', 'lop_hoc']);
+                            final dob = _pickField(
+                                m, ['ngay_sinh', 'birthday', 'dob']);
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              child: ListTile(
+                                leading: CircleAvatar(
+                                  backgroundColor:
+                                      cs.primary.withValues(alpha: 0.1),
+                                  foregroundColor: cs.primary,
+                                  child: Text(
+                                    lop.isNotEmpty ? lop : 'HS',
+                                    style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                ),
+                                title: Text(
+                                  name.isNotEmpty ? name : 'Học sinh',
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700),
+                                ),
+                                subtitle: Text(
+                                  'Lớp ${lop.isNotEmpty ? lop : "—"}'
+                                  '${dob.isNotEmpty ? " • NS: $dob" : ""}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                trailing: const Icon(
+                                    Icons.badge_outlined,
+                                    size: 20),
+                                onTap: () => _openStudentProfileSheet(
+                                  hoTen: name,
+                                  lop: lop,
+                                  rawOnlineItem: m,
+                                ),
+                              ),
+                            );
+                          },
+                        ))
+              : (widget.data.students.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Text(
+                          'Chưa có dữ liệu học sinh offline.\nBấm "Tìm vnEdu" để tra trực tiếp hoặc bấm Đồng bộ.',
                           textAlign: TextAlign.center,
                           style: TextStyle(color: Colors.grey.shade700),
                         ),
-                      ],
-                    ),
-                  ),
-                )
-              : results.isEmpty
-                  ? Center(
-                      child: Text(
-                        'Không tìm thấy học sinh phù hợp với "$_query".',
-                        style: TextStyle(color: Colors.grey.shade600),
                       ),
                     )
-                  : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
-                      itemCount: results.length,
-                      itemBuilder: (ctx, idx) {
-                        final st = results[idx];
-                        return Card(
-                          elevation: 0,
-                          margin: const EdgeInsets.only(bottom: 6),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: BorderSide(color: Colors.grey.shade300),
+                  : offlineResults.isEmpty
+                      ? Center(
+                          child: Text(
+                            'Không tìm thấy học sinh phù hợp với "$_query".',
+                            style: TextStyle(color: Colors.grey.shade600),
                           ),
-                          child: ListTile(
-                            leading: CircleAvatar(
-                              backgroundColor: cs.primaryContainer,
-                              foregroundColor: cs.primary,
-                              child: Text(
-                                st.lop,
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                        )
+                      : ListView.builder(
+                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
+                          itemCount: offlineResults.length,
+                          itemBuilder: (ctx, idx) {
+                            final st = offlineResults[idx];
+                            return Card(
+                              margin: const EdgeInsets.only(bottom: 6),
+                              child: ListTile(
+                                onTap: () => _openStudentProfileSheet(
+                                  hoTen: st.hoTen,
+                                  lop: st.lop,
+                                ),
+                                leading: CircleAvatar(
+                                  backgroundColor:
+                                      cs.primary.withValues(alpha: 0.1),
+                                  foregroundColor: cs.primary,
+                                  child: Text(
+                                    st.lop,
+                                    style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                    ),
+                                  ),
+                                ),
+                                title: Text(
+                                  st.hoTen,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w700),
+                                ),
+                                subtitle: Text(
+                                  'Lớp ${st.lop} • Sĩ số: ${st.classTotal}'
+                                  '${st.classFemale > 0 ? " • Nữ: ${st.classFemale}" : ""}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                trailing: IconButton(
+                                  tooltip: 'Sao chép tên & lớp',
+                                  icon:
+                                      const Icon(Icons.copy_rounded, size: 18),
+                                  onPressed: () {
+                                    Clipboard.setData(
+                                      ClipboardData(
+                                          text: '${st.hoTen} (${st.lop})'),
+                                    );
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                            'Đã sao chép: ${st.hoTen} (${st.lop})'),
+                                      ),
+                                    );
+                                  },
                                 ),
                               ),
-                            ),
-                            title: Text(
-                              st.hoTen,
-                              style:
-                                  const TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                            subtitle: Text(
-                              'Lớp ${st.lop} • Sĩ số: ${st.classTotal}'
-                              '${st.classFemale > 0 ? " • Nữ: ${st.classFemale}" : ""}'
-                              '${st.classBoarding > 0 ? " • Bán trú: ${st.classBoarding}" : ""}',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            trailing: IconButton(
-                              tooltip: 'Sao chép tên & lớp',
-                              icon: const Icon(Icons.copy_rounded, size: 18),
-                              onPressed: () {
-                                Clipboard.setData(
-                                  ClipboardData(text: '${st.hoTen} (${st.lop})'),
-                                );
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(
-                                    content: Text(
-                                        'Đã sao chép: ${st.hoTen} (${st.lop})'),
-                                  ),
-                                );
-                              },
-                            ),
-                          ),
-                        );
-                      },
-                    ),
+                            );
+                          },
+                        )),
         ),
       ],
+    );
+  }
+}
+
+class _StudentProfileSheet extends StatefulWidget {
+  final String hoTen;
+  final String lop;
+  final Map<String, dynamic>? initialItem;
+  final Future<Map<String, dynamic>> Function(String pattern) onSearchByName;
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
+      onFetchDetail;
+  final String Function(Map<String, dynamic> m, List<String> keys) pickField;
+
+  const _StudentProfileSheet({
+    required this.hoTen,
+    required this.lop,
+    required this.initialItem,
+    required this.onSearchByName,
+    required this.onFetchDetail,
+    required this.pickField,
+  });
+
+  @override
+  State<_StudentProfileSheet> createState() => _StudentProfileSheetState();
+}
+
+class _StudentProfileSheetState extends State<_StudentProfileSheet> {
+  bool _loading = true;
+  String? _error;
+  Map<String, dynamic> _info = {};
+  List<dynamic> _htrl = [];
+  List<dynamic> _khenThuong = [];
+  List<dynamic> _kyLuat = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _loadDetail();
+  }
+
+  Future<void> _loadDetail() async {
+    Map<String, dynamic>? target = widget.initialItem;
+    if (target == null) {
+      final sRes = await widget.onSearchByName(widget.hoTen);
+      if (sRes['ok'] == true && sRes['items'] is List) {
+        final list = (sRes['items'] as List).whereType<Map>().toList();
+        if (list.isNotEmpty) {
+          final lopClean = widget.lop.trim().toLowerCase();
+          final exact = list.where((e) =>
+              (e['ten_lop'] ?? e['lop'] ?? '')
+                  .toString()
+                  .trim()
+                  .toLowerCase() ==
+              lopClean);
+          target = Map<String, dynamic>.from(
+              exact.isNotEmpty ? exact.first : list.first);
+        }
+      }
+    }
+
+    if (target == null) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = 'Chế độ offline hoặc chưa kết nối được vnEdu để tải hồ sơ chi tiết.';
+        });
+      }
+      return;
+    }
+
+    final detailRes = await widget.onFetchDetail(target);
+    if (!mounted) return;
+    if (detailRes['ok'] == true) {
+      setState(() {
+        _loading = false;
+        _info = detailRes['info'] is Map
+            ? Map<String, dynamic>.from(detailRes['info'] as Map)
+            : target!;
+        _htrl = detailRes['htrl'] is List ? detailRes['htrl'] as List : [];
+        _khenThuong = detailRes['khenThuong'] is List
+            ? detailRes['khenThuong'] as List
+            : [];
+        _kyLuat =
+            detailRes['kyLuat'] is List ? detailRes['kyLuat'] as List : [];
+      });
+    } else {
+      setState(() {
+        _loading = false;
+        _error = (detailRes['error'] ?? 'Không tải được chi tiết').toString();
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final dob = widget.pickField(_info, ['ngay_sinh', 'birthday', 'dob']);
+    final gender = widget.pickField(_info, ['gioi_tinh', 'sex', 'gender']);
+    final ethnic = widget.pickField(_info, ['dan_toc', 'ten_dan_toc']);
+    final phone = widget.pickField(
+        _info, ['dien_thoai', 'sdt', 'mobile', 'so_dien_thoai', 'phone_bo', 'phone_me']);
+    final address =
+        widget.pickField(_info, ['dia_chi', 'cho_o_hien_nay', 'ho_khau']);
+    final father = widget.pickField(_info, ['ho_ten_bo', 'ten_bo']);
+    final mother = widget.pickField(_info, ['ho_ten_me', 'ten_me']);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                decoration: BoxDecoration(
+                  color: Colors.grey.shade300,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+              ),
+            ),
+            const SizedBox(height: 14),
+            Text(
+              widget.hoTen,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            Text(
+              'Lớp ${widget.lop}',
+              style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+            ),
+            const SizedBox(height: 12),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 28),
+                child: Center(child: CircularProgressIndicator()),
+              )
+            else if (_error != null)
+              Card(
+                color: const Color(0xFFFFF7ED),
+                child: Padding(
+                  padding: const EdgeInsets.all(14),
+                  child: Text(_error!,
+                      style: TextStyle(color: Colors.orange.shade900)),
+                ),
+              )
+            else ...[
+              _InfoRow(label: 'Ngày sinh', value: dob),
+              _InfoRow(label: 'Giới tính', value: gender),
+              _InfoRow(label: 'Dân tộc', value: ethnic),
+              _InfoRow(label: 'Điện thoại', value: phone, copyable: true),
+              _InfoRow(label: 'Địa chỉ', value: address),
+              _InfoRow(label: 'Họ tên bố', value: father),
+              _InfoRow(label: 'Họ tên mẹ', value: mother),
+              if (_htrl.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Quá trình học tập (${_htrl.length} mục)',
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+              ],
+              if (_khenThuong.isNotEmpty)
+                Text('Khen thưởng: ${_khenThuong.length} mục',
+                    style: const TextStyle(color: Colors.green)),
+              if (_kyLuat.isNotEmpty)
+                Text('Kỷ luật: ${_kyLuat.length} mục',
+                    style: const TextStyle(color: Colors.red)),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InfoRow extends StatelessWidget {
+  final String label;
+  final String value;
+  final bool copyable;
+
+  const _InfoRow({
+    required this.label,
+    required this.value,
+    this.copyable = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    if (value.isEmpty) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 100,
+            child: Text(
+              label,
+              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
+            ),
+          ),
+          if (copyable)
+            InkWell(
+              onTap: () {
+                Clipboard.setData(ClipboardData(text: value));
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text('Đã sao chép: $value')),
+                );
+              },
+              child: const Padding(
+                padding: EdgeInsets.only(left: 8),
+                child: Icon(Icons.copy_rounded, size: 16),
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

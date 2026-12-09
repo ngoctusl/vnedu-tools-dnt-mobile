@@ -252,6 +252,8 @@ class BackgroundBridgeService {
         'FILL_LBG_NOW',
         'MOBILE_SIGN_SINGLE_SDB',
         'MOBILE_GET_URLS',
+        'MOBILE_SEARCH_STUDENT_ONLINE',
+        'MOBILE_GET_STUDENT_DETAIL',
       };
 
       if (action == 'OPEN_OVERTIME_MODAL') {

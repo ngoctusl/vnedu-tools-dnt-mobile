@@ -292,6 +292,50 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     };
   }
 
+  Future<Map<String, dynamic>> _searchStudentsOnline(String pattern) async {
+    if (_bridge.pageController == null) {
+      return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
+    }
+    final resp = await _bridge.handleRuntimeMessage(
+      source: 'panel',
+      message: {
+        'action': 'MOBILE_SEARCH_STUDENT_ONLINE',
+        'payload': {'pattern': pattern},
+      },
+      onToast: _showToast,
+    );
+    if (resp is Map && resp['result'] is Map) {
+      return Map<String, dynamic>.from(resp['result'] as Map);
+    }
+    return {
+      'ok': false,
+      'error': 'Không kết nối được phiên vnEdu. Hãy kiểm tra tab vnEdu.',
+    };
+  }
+
+  Future<Map<String, dynamic>> _getStudentDetailOnline(
+    Map<String, dynamic> rawItem,
+  ) async {
+    if (_bridge.pageController == null) {
+      return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
+    }
+    final resp = await _bridge.handleRuntimeMessage(
+      source: 'panel',
+      message: {
+        'action': 'MOBILE_GET_STUDENT_DETAIL',
+        'payload': rawItem,
+      },
+      onToast: _showToast,
+    );
+    if (resp is Map && resp['result'] is Map) {
+      return Map<String, dynamic>.from(resp['result'] as Map);
+    }
+    return {
+      'ok': false,
+      'error': 'Không tải được hồ sơ học sinh từ vnEdu.',
+    };
+  }
+
   Future<void> _openSdbClassPage(String lop, String tuan) async {
     final resp = await _bridge.handleRuntimeMessage(
       source: 'panel',
@@ -849,6 +893,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
               },
               onSyncAll: () => _syncAllOfflineData(),
+              onSearchStudentOnline: _searchStudentsOnline,
+              onGetStudentDetailOnline: _getStudentDetailOnline,
             ),
 
             // 4: Tài khoản & Cài đặt
