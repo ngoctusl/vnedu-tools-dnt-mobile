@@ -84,6 +84,52 @@ def configure_android_signing():
             groovy.write_text(text, encoding="utf-8")
             print("[OK] Configured fixed release signing in build.gradle")
 
+
+def configure_gradle_mirrors():
+    """Prefer Google's Maven Central GCS mirror to avoid repo.maven.apache.org HTTP 429 on GitHub Actions."""
+    mirror_url = "https://maven-central.storage-download.googleapis.com/maven2/"
+
+    settings_kts = Path("android/settings.gradle.kts")
+    if settings_kts.exists():
+        s = settings_kts.read_text(encoding="utf-8")
+        if mirror_url not in s:
+            s = s.replace(
+                "repositories {",
+                f'repositories {{\n        maven {{ url = uri("{mirror_url}") }}',
+            )
+            settings_kts.write_text(s, encoding="utf-8")
+            print("[OK] Added Maven Central GCS mirror to android/settings.gradle.kts")
+
+    root_kts = Path("android/build.gradle.kts")
+    if root_kts.exists():
+        b = root_kts.read_text(encoding="utf-8")
+        if mirror_url not in b:
+            b = b.replace(
+                "repositories {",
+                f'repositories {{\n        maven {{ url = uri("{mirror_url}") }}',
+            )
+            root_kts.write_text(b, encoding="utf-8")
+            print("[OK] Added Maven Central GCS mirror to android/build.gradle.kts")
+
+    init_dir = Path.home() / ".gradle" / "init.d"
+    init_dir.mkdir(parents=True, exist_ok=True)
+    init_script = init_dir / "dnt-maven-mirror.gradle"
+    init_script.write_text(
+        f"""allprojects {{
+    buildscript {{
+        repositories {{
+            maven {{ url '{mirror_url}' }}
+        }}
+    }}
+    repositories {{
+        maven {{ url '{mirror_url}' }}
+    }}
+}}
+""",
+        encoding="utf-8",
+    )
+    print(f"[OK] Wrote {init_script}")
+
 def configure_android():
     manifest = Path("android/app/src/main/AndroidManifest.xml")
     if manifest.exists():
@@ -175,6 +221,7 @@ def sync_app_version():
 if __name__ == "__main__":
     sync_app_version()
     patch_pub_cache_proguard()
+    configure_gradle_mirrors()
     configure_android()
     configure_android_signing()
     configure_ios()

@@ -39,6 +39,16 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/pubspec.lock', '**/pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
@@ -58,7 +68,16 @@ jobs:
         run: dart run flutter_launcher_icons
 
       - name: Build Android Release APK
-        run: flutter build apk --release
+        run: |
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt/3..."
+            if flutter build apk --release; then
+              exit 0
+            fi
+            echo "Build failed, waiting 15s before retry..."
+            sleep 15
+          done
+          exit 1
 
       - name: Rename APK with version
         run: cp build/app/outputs/flutter-apk/app-release.apk "VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk"
