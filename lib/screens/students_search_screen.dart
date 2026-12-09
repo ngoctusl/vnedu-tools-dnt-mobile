@@ -84,11 +84,12 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   }) async {
     Map<String, dynamic>? item = rawOnlineItem;
 
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       useSafeArea: true,
-      backgroundColor: Colors.white,
+      backgroundColor: isDark ? const Color(0xFF1E293B) : Colors.white,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
       ),
@@ -193,7 +194,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                   style: const TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF2563EB)),
+                      color: Color(0xFF0068B7)),
                 ),
                 const Spacer(),
                 TextButton(
@@ -335,8 +336,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                                       fontWeight: FontWeight.w700),
                                 ),
                                 subtitle: Text(
-                                  'Lớp ${st.lop} • Sĩ số: ${st.classTotal}'
-                                  '${st.classFemale > 0 ? " • Nữ: ${st.classFemale}" : ""}',
+                                  'Lớp ${st.lop}',
                                   style: const TextStyle(fontSize: 12),
                                 ),
                                 trailing: IconButton(
@@ -404,6 +404,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
 
   Future<void> _loadDetail() async {
     Map<String, dynamic>? target = widget.initialItem;
+    String? searchErr;
     if (target == null) {
       final sRes = await widget.onSearchByName(widget.hoTen);
       if (sRes['ok'] == true && sRes['items'] is List) {
@@ -418,7 +419,13 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
               lopClean);
           target = Map<String, dynamic>.from(
               exact.isNotEmpty ? exact.first : list.first);
+        } else {
+          searchErr = 'Không tìm thấy hồ sơ "${widget.hoTen}" trên vnEdu.';
         }
+      } else {
+        searchErr = (sRes['error'] ??
+                'Chưa kết nối được với vnEdu. Hãy kiểm tra đăng nhập ở tab vnEdu.')
+            .toString();
       }
     }
 
@@ -426,7 +433,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
       if (mounted) {
         setState(() {
           _loading = false;
-          _error = 'Chế độ offline hoặc chưa kết nối được vnEdu để tải hồ sơ chi tiết.';
+          _error = searchErr ?? 'Không tải được hồ sơ chi tiết từ vnEdu.';
         });
       }
       return;

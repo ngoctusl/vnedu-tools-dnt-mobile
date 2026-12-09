@@ -13,7 +13,8 @@ import '../services/account_vault_service.dart';
 import '../services/background_bridge_service.dart';
 import '../services/offline_cache_service.dart';
 import 'accounts_screen.dart';
-import 'lookup_hub_screen.dart';
+import 'khdh_lbg_screen.dart';
+import 'students_search_screen.dart';
 import 'notifications_screen.dart';
 import 'timetable_screen.dart';
 
@@ -33,7 +34,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   // 0: vnEdu (Trang chủ), 1: TKB, 2: Thông báo, 3: Tra cứu, 4: Tài khoản, 5: Chức năng nghiệp vụ (overlay)
   int _currentTab = 0;
   int _previousNavTab = 0;
-  int _lookupSubTab = 0;
   int? _jumpWeekNum;
   int? _jumpThuNum;
   String _activeFeatureTitle = 'Chức năng';
@@ -87,11 +87,18 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'sub': 'Phân công & tải lên',
     },
     {
+      'id': '__native_khdh',
+      'icon': Icons.edit_calendar_rounded,
+      'color': Color(0xFF0068B7),
+      'title': 'KHDH / Lịch báo giảng',
+      'sub': 'Xem tuần & soi PPCT',
+    },
+    {
       'id': 'khdh',
       'icon': Icons.fact_check_rounded,
       'color': Color(0xFF8B5CF6),
-      'title': 'Phân tích KHDH',
-      'sub': 'Soi nhảy tiết PPCT',
+      'title': 'Phân tích KHDH (Web)',
+      'sub': 'Công cụ kiểm tra nâng cao',
     },
     {
       'id': 'sdb',
@@ -435,8 +442,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
   Future<void> _openAppFeature(String tabId, String title) async {
+    if (tabId == '__native_khdh') {
+      setState(() {
+        if (_currentTab != 5 && _currentTab != 6) _previousNavTab = _currentTab;
+        _currentTab = 6;
+      });
+      return;
+    }
     setState(() {
-      if (_currentTab != 5) _previousNavTab = _currentTab;
+      if (_currentTab != 5 && _currentTab != 6) _previousNavTab = _currentTab;
       _activeFeatureTitle = title;
       _currentTab = 5;
     });
@@ -576,7 +590,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
   Future<bool> _handleBackGesture() async {
-    if (_currentTab == 5) {
+    if (_currentTab == 5 || _currentTab == 6) {
       setState(() => _currentTab = _previousNavTab);
       return false;
     }
@@ -676,11 +690,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       case 2:
         return 'Thông báo';
       case 3:
-        return 'Tra cứu & KHDH';
+        return 'Tra cứu học sinh';
       case 4:
         return 'Tài khoản';
       case 5:
         return _activeFeatureTitle;
+      case 6:
+        return 'KHDH / Lịch báo giảng';
       default:
         return 'VnEdu Tools - DNT';
     }
@@ -704,7 +720,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
 
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final navIndex = _currentTab == 5 ? _previousNavTab : _currentTab;
+    final navIndex = (_currentTab == 5 || _currentTab == 6) ? _previousNavTab : _currentTab;
     final totalAlerts =
         _dashboardData.unsignedAlerts.length + _dashboardData.ppctIssueCount;
 
@@ -719,7 +735,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: _currentTab == 5
+          leading: (_currentTab == 5 || _currentTab == 6)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: () =>
@@ -728,7 +744,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               : null,
           title: Row(
             children: [
-              if (_currentTab != 5) ...[
+              if (_currentTab != 5 && _currentTab != 6) ...[
                 Container(
                   width: 34,
                   height: 34,
@@ -1022,25 +1038,19 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               },
               onJumpToKhdhIssues: () {
                 setState(() {
-                  _lookupSubTab = 1;
-                  _currentTab = 3;
+                  _previousNavTab = 2;
+                  _currentTab = 6;
                 });
               },
               onJumpToAccounts: () => setState(() => _currentTab = 4),
             ),
 
-            // 3: Tra cứu (Học sinh & KHDH/LBG)
-            LookupHubScreen(
+            // 3: Tra cứu học sinh (tách riêng khỏi KHDH/LBG)
+            StudentsSearchScreen(
               data: _dashboardData,
-              initialSubTab: _lookupSubTab,
-              onSaveLocalEdit: (key, edit) async {
-                await _offlineCache.saveLocalLbgEdit(key, edit);
-                await _reloadOfflineCache();
-                _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
-              },
-              onSyncAll: () => _syncAllOfflineData(),
-              onSearchStudentOnline: _searchStudentsOnline,
-              onGetStudentDetailOnline: _getStudentDetailOnline,
+              onSyncStudents: () => _syncAllOfflineData(),
+              onSearchOnline: _searchStudentsOnline,
+              onGetDetailOnline: _getStudentDetailOnline,
             ),
 
             // 4: Tài khoản & Cài đặt
@@ -1079,9 +1089,20 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 );
               },
             ),
+
+            // 6: KHDH / Lịch báo giảng (tách riêng)
+            KhdhLbgScreen(
+              data: _dashboardData,
+              onSaveLocalEdit: (key, edit) async {
+                await _offlineCache.saveLocalLbgEdit(key, edit);
+                await _reloadOfflineCache();
+                _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
+              },
+              onSyncLbgFromWeb: () => _syncAllOfflineData(),
+            ),
           ],
         ),
-        bottomNavigationBar: _currentTab == 5
+        bottomNavigationBar: (_currentTab == 5 || _currentTab == 6)
             ? null
             : NavigationBar(
                 selectedIndex: navIndex,

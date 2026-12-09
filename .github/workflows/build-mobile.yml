@@ -92,6 +92,7 @@ jobs:
     name: Build iOS (.ipa unsigned)
     needs: [ get-version ]
     runs-on: macos-latest
+    continue-on-error: true
     steps:
       - name: Checkout source
         uses: actions/checkout@v4
@@ -133,6 +134,7 @@ jobs:
   release:
     name: Publish Direct APK & IPA Release
     needs: [ get-version, build-android, build-ios ]
+    if: always() && needs.build-android.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Download Android APK
@@ -140,10 +142,29 @@ jobs:
         with:
           name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android-APK
 
-      - name: Download iOS IPA
+      - name: Download iOS IPA (if built)
+        if: needs.build-ios.result == 'success'
+        continue-on-error: true
         uses: actions/download-artifact@v4
         with:
           name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-IPA
+
+      - name: Prepare release file list
+        id: files
+        run: |
+          VER="${{ needs.get-version.outputs.version }}"
+          LIST="VnEduToolsDNT-v${VER}-Android.apk"
+          if [ -f "VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa" ]; then
+            LIST="${LIST}"$'\n'"VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa"
+            echo "has_ios=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ios=false" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "list<<EOF"
+            echo "$LIST"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
 
       - name: Publish GitHub Release (direct .apk & .ipa, no zip)
         id: gh_release
@@ -155,10 +176,8 @@ jobs:
           body: |
             ### Tải trực tiếp file cài đặt (không nén ZIP):
             - **Android:** `VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk`
-            - **iOS:** `VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa`
-          files: |
-            VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk
-            VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa
+            - **iOS:** `VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa` *(nếu máy chủ macOS GitHub sẵn sàng)*
+          files: ${{ steps.files.outputs.list }}
 
       - name: Print Direct Download Links to Actions Summary
         run: |
@@ -167,7 +186,9 @@ jobs:
           {
             echo "## Tải trực tiếp file cài đặt v${VER} (KHÔNG nén ZIP)"
             echo "- **Android (.apk):** [VnEduToolsDNT-v${VER}-Android.apk](${BASE}/VnEduToolsDNT-v${VER}-Android.apk)"
-            echo "- **iOS (.ipa):** [VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa](${BASE}/VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa)"
-            echo ""
-            echo "*(Lưu ý: Mục Artifacts phía dưới luôn bị GitHub tự nén .zip; hãy bấm vào 2 link trên hoặc mục **Releases** ở trang chủ kho GitHub để tải thẳng file .apk / .ipa)*"
+            if [ "${{ steps.files.outputs.has_ios }}" = "true" ]; then
+              echo "- **iOS (.ipa):** [VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa](${BASE}/VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa)"
+            else
+              echo "- **iOS (.ipa):** *(Tạm bỏ qua do máy chủ macOS của GitHub đang quá tải)*"
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
