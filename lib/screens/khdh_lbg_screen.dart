@@ -195,6 +195,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final weeks = _availableWeeks;
 
     final classes = widget.data.lessons
@@ -298,7 +299,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                     '${filtered.length} tiết',
                     style: TextStyle(
                       fontSize: 12,
-                      color: Colors.grey.shade700,
+                      color: cs.onSurfaceVariant,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -319,7 +320,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                           ? 'Chưa có dữ liệu KHDH offline.\nHãy đăng nhập vnEdu và bấm nút Đồng bộ ở góc trên.'
                           : 'Không có tiết học nào khớp bộ lọc.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.grey.shade600),
+                      style: TextStyle(color: cs.onSurfaceVariant),
                     ),
                   ),
                 )
@@ -339,7 +340,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                               ? Colors.red.shade300
                               : (isEdited
                                   ? Colors.blue.shade300
-                                  : const Color(0xFFE2E8F0)),
+                                  : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0))),
                         ),
                       ),
                       child: ListTile(
@@ -369,7 +370,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                   fontSize: 11.5,
                                   fontWeight: FontWeight.w700,
                                   color: l.hasPpctIssue
-                                      ? Colors.red.shade800
+                                      ? (isDark ? const Color(0xFFFCA5A5) : Colors.red.shade800)
                                       : cs.primary,
                                 ),
                               ),

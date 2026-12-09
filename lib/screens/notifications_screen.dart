@@ -24,6 +24,7 @@ class NotificationsScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final hasAnyAlert =
         !hasAccount || data.unsignedAlerts.isNotEmpty || data.ppctIssueCount > 0;
 
@@ -60,7 +61,7 @@ class NotificationsScreen extends StatelessWidget {
 
           if (!hasAccount)
             Card(
-              color: const Color(0xFFEFF6FF),
+              color: isDark ? const Color(0xFF172554) : const Color(0xFFE0F2FE),
               child: ListTile(
                 leading: const Icon(Icons.key_rounded, color: Color(0xFF1D4ED8)),
                 title: const Text(
@@ -81,7 +82,7 @@ class NotificationsScreen extends StatelessWidget {
           if (data.ppctIssueCount > 0) ...[
             const SizedBox(height: 6),
             Card(
-              color: const Color(0xFFFEF2F2),
+              color: isDark ? const Color(0xFF450A0A) : const Color(0xFFFEF2F2),
               child: ListTile(
                 leading:
                     Icon(Icons.rule_folder_rounded, color: Colors.red.shade700),
@@ -90,7 +91,7 @@ class NotificationsScreen extends StatelessWidget {
                   style: TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 14,
-                    color: Colors.red.shade800,
+                    color: isDark ? const Color(0xFFFCA5A5) : Colors.red.shade800,
                   ),
                 ),
                 subtitle: const Text(
@@ -127,7 +128,7 @@ class NotificationsScreen extends StatelessWidget {
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w700,
-                      color: Colors.orange.shade900,
+                      color: isDark ? const Color(0xFFFDBA74) : Colors.orange.shade900,
                     ),
                   ),
                 ),
@@ -154,7 +155,7 @@ class NotificationsScreen extends StatelessWidget {
                           ? 'Chưa có dữ liệu cảnh báo. Hãy đăng nhập vnEdu và bấm Đồng bộ.'
                           : 'Tuyệt vời! Hiện không có tiết nào chưa ký Sổ đầu bài.',
                       textAlign: TextAlign.center,
-                      style: TextStyle(color: Colors.grey.shade700),
+                      style: TextStyle(color: cs.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -167,7 +168,7 @@ class NotificationsScreen extends StatelessWidget {
                 child: ListTile(
                   leading: CircleAvatar(
                     backgroundColor: Colors.orange.withValues(alpha: 0.14),
-                    foregroundColor: Colors.orange.shade900,
+                    foregroundColor: isDark ? const Color(0xFFFDBA74) : Colors.orange.shade900,
                     child: Text(
                       a.lop,
                       style: const TextStyle(

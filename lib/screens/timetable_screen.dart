@@ -484,7 +484,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                           : 'Cập nhật theo Lịch báo giảng (LBG) • Bấm Đồng bộ để tải',
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.grey.shade600,
+                        color: cs.onSurfaceVariant,
                       ),
                     ),
                   ],
@@ -596,7 +596,57 @@ class _TimetableScreenState extends State<TimetableScreen> {
               }).toList(),
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
+          if (dayLessons.isNotEmpty) ...[
+            Builder(
+              builder: (_) {
+                final signedCnt = dayLessons
+                    .where((l) => _signStatusText(l) == 'Đã ký SĐB')
+                    .length;
+                final unsignedCnt = dayLessons
+                    .where((l) => _signStatusText(l) == 'Chưa ký SĐB')
+                    .length;
+                return Container(
+                  padding: const EdgeInsets.symmetric(
+                      horizontal: 12, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF1E293B)
+                        : const Color(0xFFE0F2FE).withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: isDark
+                          ? const Color(0xFF334155)
+                          : const Color(0xFFBAE6FD),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.today_rounded,
+                          size: 16,
+                          color: isDark
+                              ? const Color(0xFF38BDF8)
+                              : const Color(0xFF0068B7)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Thứ $_selectedThu: ${dayLessons.length} tiết • Đã ký: $signedCnt${unsignedCnt > 0 ? " • Chưa ký: $unsignedCnt" : ""}',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                            color: isDark
+                                ? const Color(0xFFE2E8F0)
+                                : const Color(0xFF0F172A),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+            const SizedBox(height: 10),
+          ],
 
           if (widget.data.lessons.isEmpty)
             Card(
@@ -639,7 +689,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     const SizedBox(height: 8),
                     Text(
                       'Không có tiết dạy nào vào Thứ $_selectedThu.',
-                      style: TextStyle(color: Colors.grey.shade700),
+                      style: TextStyle(color: cs.onSurfaceVariant),
                     ),
                   ],
                 ),
@@ -836,7 +886,7 @@ class _LessonCard extends StatelessWidget {
                       'PPCT: ${lesson.ppctRaw.isNotEmpty ? lesson.ppctRaw : "—"}  •  ${lesson.ngayFull}',
                       style: TextStyle(
                         fontSize: 11.5,
-                        color: Colors.grey.shade600,
+                        color: cs.onSurfaceVariant,
                       ),
                     ),
                   ],

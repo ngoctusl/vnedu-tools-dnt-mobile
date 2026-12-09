@@ -375,9 +375,14 @@
       fetchCall('edu.hoc_sinh.getThongtinKyluat'),
     ]);
 
+    let rawInfo = infoRes?.data ?? infoRes ?? {};
+    if (Array.isArray(rawInfo)) {
+      rawInfo = rawInfo[0] || {};
+    }
+    const mergedInfo = Object.assign({}, payload || {}, (rawInfo && typeof rawInfo === 'object') ? rawInfo : {});
     return {
       ok: true,
-      info: infoRes?.data || infoRes || {},
+      info: mergedInfo,
       htrl: Array.isArray(htrlRes?.data)
         ? htrlRes.data
         : Array.isArray(htrlRes?.rows)

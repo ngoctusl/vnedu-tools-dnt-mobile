@@ -295,7 +295,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                         child: Text(
                           'Chưa có dữ liệu học sinh offline.\nBấm "Tìm vnEdu" để tra trực tiếp hoặc bấm Đồng bộ.',
                           textAlign: TextAlign.center,
-                          style: TextStyle(color: Colors.grey.shade700),
+                          style: TextStyle(color: cs.onSurfaceVariant),
                         ),
                       ),
                     )
@@ -303,7 +303,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                       ? Center(
                           child: Text(
                             'Không tìm thấy học sinh phù hợp với "$_query".',
-                            style: TextStyle(color: Colors.grey.shade600),
+                            style: TextStyle(color: cs.onSurfaceVariant),
                           ),
                         )
                       : ListView.builder(
@@ -462,16 +462,61 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     }
   }
 
+  String _formatGender(String raw) {
+    final g = raw.trim().toLowerCase();
+    if (g == '1' || g == 'nam' || g == 'male') return 'Nam';
+    if (g == '0' || g == 'nu' || g == 'nữ' || g == 'female') return 'Nữ';
+    return raw;
+  }
+
+  String _summarizeRecord(dynamic rec) {
+    if (rec is! Map) return rec.toString();
+    final m = Map<String, dynamic>.from(rec);
+    final parts = <String>[];
+    for (final k in [
+      'nam_hoc',
+      'ten_lop',
+      'lop',
+      'hoc_luc',
+      'hanh_kiem',
+      'xep_loai',
+      'danh_hieu',
+      'noi_dung',
+      'hinh_thuc',
+      'ly_do',
+      'ngay',
+      'ghi_chu',
+    ]) {
+      final v = m[k]?.toString().trim() ?? '';
+      if (v.isNotEmpty && v != 'null') parts.add(v);
+    }
+    return parts.isNotEmpty ? parts.join(' • ') : m.values.where((v) => v != null && v.toString().trim().isNotEmpty).take(3).join(' • ');
+  }
+
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final dob = widget.pickField(_info, ['ngay_sinh', 'birthday', 'dob']);
-    final gender = widget.pickField(_info, ['gioi_tinh', 'sex', 'gender']);
+    final gender = _formatGender(
+        widget.pickField(_info, ['gioi_tinh', 'ten_gioi_tinh', 'sex', 'gender']));
     final ethnic = widget.pickField(_info, ['dan_toc', 'ten_dan_toc']);
-    final phone = widget.pickField(
-        _info, ['dien_thoai', 'sdt', 'mobile', 'so_dien_thoai', 'phone_bo', 'phone_me']);
-    final address =
-        widget.pickField(_info, ['dia_chi', 'cho_o_hien_nay', 'ho_khau']);
-    final father = widget.pickField(_info, ['ho_ten_bo', 'ten_bo']);
+    final phone = widget.pickField(_info, [
+      'dien_thoai',
+      'sdt',
+      'mobile',
+      'so_dien_thoai',
+      'so_dien_thoai_lien_he',
+      'dien_thoai_bo',
+      'sdt_bo',
+      'phone_bo',
+      'dien_thoai_me',
+      'sdt_me',
+      'phone_me',
+    ]);
+    final address = widget.pickField(_info,
+        ['dia_chi', 'cho_o_hien_nay', 'cho_o_hien_tai', 'ho_khau', 'noi_sinh']);
+    final father = widget.pickField(_info, ['ho_ten_bo', 'ho_ten_cha', 'ten_bo']);
     final mother = widget.pickField(_info, ['ho_ten_me', 'ten_me']);
 
     return Padding(
@@ -486,7 +531,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                 width: 40,
                 height: 4,
                 decoration: BoxDecoration(
-                  color: Colors.grey.shade300,
+                  color: Colors.grey.shade400,
                   borderRadius: BorderRadius.circular(4),
                 ),
               ),
@@ -498,7 +543,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
             ),
             Text(
               'Lớp ${widget.lop}',
-              style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+              style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
             ),
             const SizedBox(height: 12),
             if (_loading)
@@ -508,11 +553,17 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
               )
             else if (_error != null)
               Card(
-                color: const Color(0xFFFFF7ED),
+                color: isDark ? const Color(0xFF431407) : const Color(0xFFFFF7ED),
                 child: Padding(
                   padding: const EdgeInsets.all(14),
-                  child: Text(_error!,
-                      style: TextStyle(color: Colors.orange.shade900)),
+                  child: Text(
+                    _error!,
+                    style: TextStyle(
+                      color: isDark
+                          ? const Color(0xFFFDBA74)
+                          : Colors.orange.shade900,
+                    ),
+                  ),
                 ),
               )
             else ...[
@@ -524,18 +575,50 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
               _InfoRow(label: 'Họ tên bố', value: father),
               _InfoRow(label: 'Họ tên mẹ', value: mother),
               if (_htrl.isNotEmpty) ...[
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Text(
-                  'Quá trình học tập (${_htrl.length} mục)',
+                  'Quá trình học tập (${_htrl.length})',
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
+                const SizedBox(height: 4),
+                ..._htrl.take(6).map((e) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text('• ${_summarizeRecord(e)}',
+                          style: const TextStyle(fontSize: 12.5)),
+                    )),
               ],
-              if (_khenThuong.isNotEmpty)
-                Text('Khen thưởng: ${_khenThuong.length} mục',
-                    style: const TextStyle(color: Colors.green)),
-              if (_kyLuat.isNotEmpty)
-                Text('Kỷ luật: ${_kyLuat.length} mục',
-                    style: const TextStyle(color: Colors.red)),
+              if (_khenThuong.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Khen thưởng (${_khenThuong.length})',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? Colors.green.shade300 : Colors.green.shade700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                ..._khenThuong.take(5).map((e) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text('• ${_summarizeRecord(e)}',
+                          style: const TextStyle(fontSize: 12.5)),
+                    )),
+              ],
+              if (_kyLuat.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  'Kỷ luật (${_kyLuat.length})',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: isDark ? Colors.red.shade300 : Colors.red.shade700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                ..._kyLuat.take(5).map((e) => Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text('• ${_summarizeRecord(e)}',
+                          style: const TextStyle(fontSize: 12.5)),
+                    )),
+              ],
             ],
           ],
         ),
@@ -567,7 +650,7 @@ class _InfoRow extends StatelessWidget {
             width: 100,
             child: Text(
               label,
-              style: TextStyle(color: Colors.grey.shade600, fontSize: 13),
+              style: TextStyle(color: Theme.of(context).colorScheme.onSurfaceVariant, fontSize: 13),
             ),
           ),
           Expanded(

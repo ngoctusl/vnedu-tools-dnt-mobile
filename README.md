@@ -1,80 +1,83 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản hiện tại: `v1.3.7`**
+**Phiên bản mới nhất: `v1.3.8`** *(Dùng cho điện thoại Android và iPhone)*
 
-Ứng dụng di động dành cho giáo viên (**Android `.apk`** & **iOS `.ipa`**), tích hợp trọn bộ công cụ tự động hóa **VnEdu Tools - DNT** trên giao diện hiện đại chuẩn màu thương hiệu **vnEdu** (hỗ trợ **Sáng / Tối tự động theo máy**), **tự động đăng nhập SSO**, **lưu dữ liệu cá nhân xem ngoại tuyến (Offline)** và **tra cứu hồ sơ học sinh trực tuyến**.
-
----
-
-## Toàn bộ tính năng chính
-
-### 1. Cổng vnEdu Web (Tab `vnEdu` — Trang chủ mặc định)
-- **Tự động đăng nhập SSO & vào khu vực Giáo viên**: Tự động điền tài khoản mặc định tại `user.vnedu.vn/sso` và chuyển thẳng vào giao diện Giáo viên.
-- **Vuốt quay lại thông minh**: Ưu tiên đóng cửa sổ/popup đang mở bên trong vnEdu (cửa sổ ExtJS, hộp thoại xác nhận), sau đó mới quay lại trang trước; ở màn hình gốc yêu cầu vuốt 2 lần trong 2 giây mới thoát ứng dụng.
-- **Hỗ trợ chế độ Máy tính / Di động** và tải/chia sẻ trực tiếp tệp PDF, Excel xuất từ vnEdu.
-
-### 2. Thời khóa biểu hàng ngày (Tab `TKB`)
-- **Cập nhật theo Lịch báo giảng (LBG)**: Mặc định mở đúng **Tuần hiện tại** và **Thứ hiện tại** trước.
-- **Trạng thái ký Sổ đầu bài rõ ràng**: Hiển thị trực quan từng tiết là **Đã ký SĐB**, **Chưa ký SĐB**, hoặc **Chưa đến tiết**.
-- **Ký Sổ đầu bài nhanh tại chỗ**: Chạm vào bất kỳ tiết dạy nào để chọn mẫu nhận xét, xếp loại, nhập điểm, kiểm tra miệng, số lượng nghỉ và ký SĐB ngay lập tức hoặc mở thẳng trang SĐB của lớp.
-
-### 3. Thông báo & Cảnh báo (Tab `Thông báo`)
-- Tách riêng toàn bộ **cảnh báo tiết chưa ký Sổ đầu bài**, **cảnh báo nhảy tiết PPCT** và **trạng thái đồng bộ dữ liệu**.
-- Chạm vào từng cảnh báo để nhảy thẳng tới đúng tuần/thứ trên TKB hoặc mở màn hình KHDH để kiểm tra.
-
-### 4. Tra cứu học sinh (Tab `Tra cứu`)
-- **Tra cứu ngoại tuyến (Offline)**: Tìm nhanh học sinh theo tên (hỗ trợ gõ không dấu) hoặc lọc theo lớp, giao diện gọn nhẹ (hiển thị Tên & Lớp, sao chép nhanh 1 chạm).
-- **Tìm trực tuyến trên vnEdu (`Tìm vnEdu`)**: Gọi trực tiếp API `edu.hoc_sinh.search` để tìm học sinh toàn trường ngay cả khi chưa đồng bộ.
-- **Hồ sơ học sinh chi tiết**: Chạm vào học sinh để xem đầy đủ thông tin cá nhân (ngày sinh, giới tính, dân tộc, SĐT có nút sao chép nhanh, địa chỉ, họ tên bố/mẹ) cùng **Quá trình học tập rèn luyện**, **Khen thưởng**, và **Kỷ luật**.
-
-### 5. KHDH / Lịch báo giảng & Bộ chức năng nghiệp vụ (Nút lưới cam trên thanh tiêu đề)
-- **KHDH / Lịch báo giảng (tách riêng)**: Mặc định hiển thị tuần hiện tại, lọc theo lớp/tuần, phát hiện lỗi nhảy tiết PPCT và lưu ghi chú sửa bài trên máy.
-- **Trọn bộ 8 công cụ nghiệp vụ tích hợp sẵn**:
-  1. Ký Sổ đầu bài (tự động & ký nhanh)
-  2. Xuất & Ký số Lịch báo giảng
-  3. Sơ kết GVCN
-  4. Quản lý & Tải lên Giáo án
-  5. Phân tích KHDH (soi nhảy tiết PPCT)
-  6. Thống kê Sổ đầu bài & thừa giờ
-  7. Tìm giáo viên dạy thay
-  8. Thông tin hệ thống (phiên đăng nhập & danh sách lớp)
-
-### 6. Tài khoản, Bảo mật & Giao diện (Tab `Tài khoản`)
-- **Kho tài khoản mã hóa**: Lưu nhiều tài khoản vnEdu an toàn bằng **Android Keystore / iOS Keychain**, chuyển đổi tài khoản nhanh chỉ với 1 chạm.
-- **Chế độ Sáng / Tối (Dark / Night Mode)**: Mặc định tự động **Theo máy**, cho phép chuyển nhanh giữa `Theo máy` / `Sáng` / `Tối`.
-- **Tự động đồng bộ & Nút Đồng bộ nhanh**: Tự động đồng bộ dữ liệu cá nhân khi vào phiên vnEdu và có nút **Đồng bộ** ngay cạnh tiêu đề ứng dụng.
+Đây là ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
 ---
 
-## Nhật ký cập nhật mới nhất (Changelog)
+## 1. Cách tải và cài đặt (Rất đơn giản)
 
-### `v1.3.7` (Mới nhất)
-- **Tách riêng KHDH / Lịch báo giảng** ra khỏi tab **Tra cứu** (đưa vào menu **Chức năng nghiệp vụ** và liên kết trực tiếp từ cảnh báo PPCT).
-- **Làm gọn danh sách Tra cứu học sinh**: Bỏ hiển thị dòng `Sĩ số / Nữ`, chỉ giữ Tên & Lớp.
-- **Sửa lỗi tìm kiếm trực tuyến & tải hồ sơ học sinh**: Sửa lỗi đọc từ khóa `payload.pattern` và tự động lấy `my_token` từ cookie/URL phiên vnEdu đang mở.
-- **Cải thiện GitHub Actions**: Tự động xuất bản file Android `.apk` lên mục **Releases** ngay cả khi máy chủ macOS (build iOS) của GitHub bị quá tải.
-
-### `v1.3.6`
-- **Thiết kế lại giao diện nút bấm & icon chuẩn VnEdu**: Áp dụng bộ màu Xanh VnEdu (`#0068B7`) – Cam VnEdu (`#F37021`), thay icon emoji cũ bằng icon vector sắc nét, thêm logo mini VnEdu - DNT và nút Đồng bộ dạng viên thuốc trên thanh tiêu đề.
-- **Sửa lỗi build Gradle**: Gỡ cấu hình mirror xung đột `PREFER_SETTINGS`, giữ cache Gradle và cơ chế tự thử lại 3 lần.
-
-### `v1.3.5`
-- **Vuốt quay lại thông minh trên tab vnEdu**: Tự động đóng cửa sổ/popup bên trong vnEdu trước khi quay lại hoặc thoát app.
-- **Thêm chế độ Dark / Night Mode** (mặc định theo chế độ hệ thống).
-- **Sửa tương phản màu nút chọn Thứ & Đồng bộ** trên tab TKB và bổ sung ghi chú rõ **Cập nhật theo LBG**.
-
-### `v1.3.4`
-- **Tích hợp API tra cứu & xem hồ sơ học sinh trực tuyến** (`edu.hoc_sinh.search`, `getInfoByPupilId`, `getQuatrinhHTRL`, `getThongtinKhenthuong`, `getThongtinKyluat`).
-
-### `v1.3.3`
-- **Cố định chữ ký số Android (Keystore)** để các phiên bản sau có thể cài đè (update) trực tiếp mà không gặp lỗi *Conflicting app signatures*.
-- **Cập nhật icon mới** (`vnEdu Tools - DNT`), đồng bộ phiên bản tự động giữa giao diện app và tên file `.apk` / `.ipa`.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.3.8`**.
+2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.3.8-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.3.8-iOS-Unsigned.ipa`**.
+3. Mở file vừa tải để cài đặt.
+   - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
 ---
 
-## Hướng dẫn tải và cập nhật
+## 2. Hướng dẫn các nút trên màn hình (Nhìn hình là hiểu ngay)
 
-1. Truy cập mục **Releases** ở trang chủ kho GitHub để tải trực tiếp file cài đặt (không bị nén `.zip`):
-   - **Android:** `VnEduToolsDNT-vX.Y.Z-Android.apk`
-   - **iOS:** `VnEduToolsDNT-vX.Y.Z-iOS-Unsigned.ipa`
-2. Từ bản **v1.3.3** trở lên, bạn chỉ cần mở file `.apk` mới để **cập nhật đè trực tiếp** mà không cần gỡ phiên bản cũ và không mất dữ liệu đã lưu.
+### A. Các nút ở thanh trên cùng
+
+![Hướng dẫn các nút ở thanh trên cùng](docs/images/guide_topbar.png)
+
+- **Nút 1 — Đồng bộ (Màu xanh dương):** Bấm vào đây khi đang có mạng để ứng dụng tự tải **Thời khóa biểu**, **cảnh báo chưa ký SĐB** và **danh sách học sinh** lưu sẵn vào điện thoại. Sau khi đồng bộ xong, đi vào vùng sóng yếu hay mất mạng vẫn xem được bình thường.
+- **Nút 2 — Chức năng nghiệp vụ (Ô lưới 9 chấm màu cam):** Bấm vào đây để mở nhanh toàn bộ các công cụ tự động hóa cho giáo viên (ký SĐB, xuất LBG, xem KHDH, sơ kết GVCN, tải giáo án...).
+- **Nút 3 — Dấu 3 chấm dọc:** Chứa các lệnh hỗ trợ trang web vnEdu như: quay lại trang trước, tải lại trang, chuyển giữa giao diện Máy tính / Điện thoại, hoặc đăng xuất để đổi tài khoản khác.
+
+---
+
+### B. 5 nút chính ở phía dưới màn hình
+
+![Hướng dẫn 5 nút chính ở phía dưới màn hình](docs/images/guide_bottombar.png)
+
+1. **vnEdu (Trang chủ):** Mở thẳng trang web vnEdu quen thuộc. Ứng dụng tự điền tài khoản, tự vào khu vực Giáo viên. Khi Thầy/Cô **vuốt quay lại** trên điện thoại, ứng dụng sẽ tự đóng các cửa sổ con đang bật trên vnEdu trước, không bị văng ra ngoài.
+2. **TKB (Thời khóa biểu):** Tự động cập nhật theo **Lịch báo giảng (LBG)** và mở sẵn đúng **Tuần hiện tại – Thứ hôm nay**.
+   - Mỗi tiết dạy đều ghi rõ: **Đã ký SĐB**, **Chưa ký SĐB** hoặc **Chưa đến tiết**.
+   - Muốn ký nhanh tiết nào, chỉ cần **chạm vào tiết đó** → chọn mẫu nhận xét, xếp loại → bấm Ký là xong.
+3. **Thông báo (Hình chiếc chuông):** Gom toàn bộ **cảnh báo tiết chưa ký Sổ đầu bài** và **lỗi nhảy tiết phân phối chương trình (PPCT)** vào một chỗ. Nếu có dấu chấm cam hiện số ở góc chuông nghĩa là có tiết cần kiểm tra — bấm vào cảnh báo sẽ mở thẳng đúng ngày/tuần đó.
+4. **Tra cứu (Kính lúp):** Tìm nhanh học sinh theo tên (gõ không dấu cũng tìm được) hoặc lọc theo lớp.
+   - Bấm nút **Tìm vnEdu** để tìm học sinh toàn trường trực tuyến.
+   - **Chạm vào tên học sinh** để xem hồ sơ chi tiết: ngày sinh, giới tính, dân tộc, số điện thoại (có nút sao chép nhanh để gọi/nhắn Zalo phụ huynh), địa chỉ, họ tên bố mẹ, quá trình học tập, khen thưởng và kỷ luật.
+5. **Tài khoản (Hình người):** Nơi lưu tài khoản đăng nhập vnEdu (được khóa bảo mật an toàn trong máy), bật/tắt tự động đăng nhập và chọn **Chế độ Sáng / Tối** *(mặc định tự đổi theo chế độ ngày/đêm của điện thoại)*.
+
+---
+
+### C. Bảng Chức năng nghiệp vụ (khi bấm nút lưới màu cam)
+
+![Bảng chức năng nghiệp vụ](docs/images/guide_features_menu.png)
+
+Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng:
+- **Ký Sổ đầu bài:** Tự động điền và ký nhanh nhiều tiết Sổ đầu bài.
+- **Xuất Lịch báo giảng:** Xuất file LBG, hỗ trợ ký số và kiểm tra trạng thái duyệt.
+- **Sơ kết GVCN:** Hỗ trợ điền nhanh nhận xét sơ kết tuần cho lớp chủ nhiệm.
+- **Quản lý Giáo án:** Xem phân công và tải giáo án lên hệ thống nhanh gọn.
+- **KHDH / Lịch báo giảng:** Xem kế hoạch dạy học mặc định theo tuần hiện tại, tự báo lỗi nhảy tiết PPCT và ghi chú chỉnh sửa.
+- **Thống kê SĐB:** Đếm tổng số tiết đã ký và hỗ trợ tính giờ dạy thừa.
+- **Tìm GV dạy thay:** Tra cứu nhanh giáo viên nào đang trống tiết để nhờ dạy thay.
+
+---
+
+## 3. Lần đầu mở ứng dụng cần làm gì? (3 bước)
+
+1. Bấm vào nút **Tài khoản** (góc dưới bên phải) → bấm **Thêm** → nhập tên đăng nhập và mật khẩu vnEdu rồi bấm **Lưu**.
+2. Quay sang nút **vnEdu** (góc dưới bên trái): ứng dụng sẽ tự động đăng nhập vào trang Giáo viên.
+3. Sau khi đã vào được trang vnEdu, bấm nút **Đồng bộ** (màu xanh ở góc trên) 1 lần để lưu Thời khóa biểu và danh sách học sinh về máy. Từ lần sau ứng dụng sẽ tự động đồng bộ mỗi khi mở.
+
+---
+
+## 4. Có gì mới trong bản cập nhật `v1.3.8`?
+
+- **Hiển thị đầy đủ nội dung hồ sơ học sinh**: Tự động chuẩn hóa dữ liệu từ vnEdu (tránh mất thông tin khi máy chủ trả về dạng danh sách), đổi mã giới tính `0/1` thành **Nam / Nữ**, mở rộng đọc số điện thoại bố/mẹ và hiện chi tiết từng dòng **Quá trình học tập**, **Khen thưởng**, **Kỷ luật**.
+- **Thêm thanh tóm tắt nhanh trong Thời khóa biểu**: Ngay phía trên danh sách tiết của mỗi thứ sẽ hiển thị gọn số tiết trong ngày, số tiết đã ký và số tiết chưa ký SĐB.
+- **Sửa lỗi màu chữ Chế độ Tối (Dark Mode)**: Khắc phục triệt để các thẻ cảnh báo nền sáng ở tab Thông báo, KHDH và hồ sơ học sinh để chữ luôn rõ nét khi dùng ban đêm.
+- **Dọn gọn mã nguồn**: Xóa màn hình trung gian cũ không còn dùng sau khi tách riêng LBG/KHDH.
+
+### Các bản cập nhật trước đó
+- **`v1.3.7`**: Tách riêng KHDH / Lịch báo giảng khỏi tab Tra cứu; bỏ dòng sĩ số/nữ trong Tra cứu học sinh; sửa lỗi tìm kiếm học sinh trực tuyến; tự động xuất bản file Android `.apk` lên Releases kể cả khi máy chủ macOS GitHub quá tải.
+- **`v1.3.6`**: Làm mới toàn bộ nút bấm và biểu tượng theo màu Xanh – Cam chuẩn vnEdu, thay các icon cũ bằng biểu tượng rõ nét hơn.
+- **`v1.3.5`**: Thêm **Chế độ Tối (Dark Mode)** tự động theo điện thoại; sửa màu nút chọn Thứ ở TKB cho dễ nhìn; vuốt quay lại trên vnEdu tự đóng cửa sổ con thay vì thoát ứng dụng; ghi rõ TKB cập nhật theo LBG.
+- **`v1.3.4`**: Thêm tính năng tìm học sinh trực tuyến trên toàn trường và xem đầy đủ hồ sơ học sinh (SĐT, bố mẹ, học tập, khen thưởng, kỷ luật).
+- **`v1.3.3`**: Cố định chữ ký ứng dụng Android giúp các bản về sau cài đè trực tiếp không cần gỡ bản cũ; thay biểu tượng ứng dụng `vnEdu Tools - DNT`.
