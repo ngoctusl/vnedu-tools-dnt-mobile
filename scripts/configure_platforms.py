@@ -1,10 +1,36 @@
 #!/usr/bin/env python3
 """
-Configures generated Android and iOS platform files after `flutter create`
+Configures generated Android and iOS platform files after `flutter create` & `flutter pub get`
 so VnEdu Tools - DNT builds cleanly on GitHub Actions for both Android & iOS.
 """
+import os
 import re
 from pathlib import Path
+
+
+def patch_pub_cache_proguard():
+    """Patch legacy proguard-android.txt references in pub-cache plugins for AGP 9+ compatibility."""
+    pub_cache = Path(os.environ.get("PUB_CACHE") or (Path.home() / ".pub-cache"))
+    hosted = pub_cache / "hosted" / "pub.dev"
+    if not hosted.exists():
+        return
+    patched = 0
+    for gradle_file in hosted.rglob("build.gradle*"):
+        if not gradle_file.is_file():
+            continue
+        try:
+            text = gradle_file.read_text(encoding="utf-8", errors="ignore")
+        except Exception:
+            continue
+        if "proguard-android.txt" in text:
+            new_text = text.replace(
+                "proguard-android.txt", "proguard-android-optimize.txt"
+            )
+            gradle_file.write_text(new_text, encoding="utf-8")
+            patched += 1
+            print(f"[OK] Patched proguard-android.txt in {gradle_file}")
+    if patched == 0:
+        print("[INFO] No legacy proguard-android.txt found in pub-cache")
 
 
 def configure_android():
@@ -40,9 +66,9 @@ def configure_android():
     ]:
         if gradle_path.exists():
             g = gradle_path.read_text(encoding="utf-8")
-            # Ensure minSdk is at least 21 for flutter_inappwebview & flutter_secure_storage
             g = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 21", g)
             g = re.sub(r"minSdkVersion\s+flutter\.minSdkVersion", "minSdkVersion 21", g)
+            g = g.replace("proguard-android.txt", "proguard-android-optimize.txt")
             gradle_path.write_text(g, encoding="utf-8")
             print(f"[OK] Patched {gradle_path}")
 
@@ -77,12 +103,13 @@ def configure_ios():
     podfile = Path("ios/Podfile")
     if podfile.exists():
         p = podfile.read_text(encoding="utf-8")
-        p = re.sub(r"#\s*platform :ios,\s*'[^']+'", "platform :ios, '13.0'", p)
-        p = re.sub(r"platform :ios,\s*'1[012]\.\d+'", "platform :ios, '13.0'", p)
+        p = re.sub(r"#\s*platform :ios,\s*'[^']+'", "platform :ios, '14.0'", p)
+        p = re.sub(r"platform :ios,\s*'1[0123]\.\d+'", "platform :ios, '14.0'", p)
         podfile.write_text(p, encoding="utf-8")
         print("[OK] Patched ios/Podfile")
 
 
 if __name__ == "__main__":
+    patch_pub_cache_proguard()
     configure_android()
     configure_ios()

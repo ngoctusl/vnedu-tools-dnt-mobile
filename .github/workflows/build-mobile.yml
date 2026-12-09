@@ -29,16 +29,17 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android platform files
+      - name: Generate platform files
         run: flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=android,ios .
 
-      - name: Configure AndroidManifest & Gradle
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Configure Android & patch plugins
         run: python3 scripts/configure_platforms.py
 
-      - name: Install dependencies & generate app icons
-        run: |
-          flutter pub get
-          dart run flutter_launcher_icons
+      - name: Generate app icons
+        run: dart run flutter_launcher_icons
 
       - name: Build Android Release APK
         run: flutter build apk --release
@@ -65,16 +66,17 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate iOS platform files
+      - name: Generate platform files
         run: flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=android,ios .
 
-      - name: Configure Info.plist & Podfile
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Configure iOS & patch plugins
         run: python3 scripts/configure_platforms.py
 
-      - name: Install dependencies & generate app icons
-        run: |
-          flutter pub get
-          dart run flutter_launcher_icons
+      - name: Generate app icons
+        run: dart run flutter_launcher_icons
 
       - name: Build iOS Release (no-codesign)
         run: flutter build ios --release --no-codesign
