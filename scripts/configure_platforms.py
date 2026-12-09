@@ -986,7 +986,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                             while (it.hasNext()) {{
                                 val key = it.next()
                                 val v = obj.opt(key)
-                                ed.putString("$EXT_PREFIX$key", JSONObject.wrap(v)?.toString() ?: v.toString())
+                                ed.putString("$EXT_PREFIX$key", if (v is String) JSONObject.quote(v) else (v?.toString() ?: "null"))
                             }}
                             ed.apply()
                         }} catch (_: Exception) {{}}
@@ -1043,7 +1043,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                 t.startsWith("[") -> JSONArray(t)
                 t == "true" -> true
                 t == "false" -> false
-                t.startsWith(""") && t.endsWith(""") -> JSONArray("[$t]").get(0)
+                t.startsWith('"') && t.endsWith('"') -> JSONArray("[$t]").get(0)
                 t.toLongOrNull() != null -> t.toLong()
                 t.toDoubleOrNull() != null -> t.toDouble()
                 else -> raw
