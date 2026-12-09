@@ -15,7 +15,44 @@
 
   function storageGet(keys) {
     return new Promise((resolve) => {
-      if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+      window.__dntCloseActivePopup = function() {
+    try {
+      if (window.Ext && Ext.WindowManager && typeof Ext.WindowManager.getActive === 'function') {
+        const win = Ext.WindowManager.getActive();
+        if (win && (!win.isVisible || win.isVisible())) {
+          if (typeof win.close === 'function') {
+            win.close();
+            return true;
+          }
+          if (typeof win.hide === 'function') {
+            win.hide();
+            return true;
+          }
+        }
+      }
+    } catch (_) {}
+
+    try {
+      const wins = Array.from(document.querySelectorAll('.x-window, .x-message-box, .modal.show, .swal2-container, [role="dialog"]'))
+        .filter((el) => {
+          const st = window.getComputedStyle(el);
+          return st.display !== 'none' && st.visibility !== 'hidden' && el.offsetWidth > 0 && el.offsetHeight > 0;
+        });
+      if (wins.length > 0) {
+        wins.sort((a, b) => (parseInt(window.getComputedStyle(b).zIndex || '0', 10) || 0) - (parseInt(window.getComputedStyle(a).zIndex || '0', 10) || 0));
+        const top = wins[0];
+        const closeBtn = top.querySelector('.x-tool-close, .x-tool-img.x-tool-close, .btn-close, .close, .swal2-close, .swal2-cancel, button[aria-label="Close"]');
+        if (closeBtn) {
+          closeBtn.click();
+          return true;
+        }
+      }
+    } catch (_) {}
+
+    return false;
+  };
+
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
         chrome.storage.local.get(keys, (res) => resolve(res || {}));
       } else {
         resolve({});

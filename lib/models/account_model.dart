@@ -70,6 +70,7 @@ class AppAuthSettings {
   final bool autoLogin;
   final bool autoOpenTeacher;
   final bool desktopMode;
+  final String themeMode; // 'system', 'light', 'dark'
 
   const AppAuthSettings({
     this.ssoUrl = defaultSsoUrl,
@@ -77,6 +78,7 @@ class AppAuthSettings {
     this.autoLogin = true,
     this.autoOpenTeacher = true,
     this.desktopMode = true,
+    this.themeMode = 'system',
   });
 
   AppAuthSettings copyWith({
@@ -85,6 +87,7 @@ class AppAuthSettings {
     bool? autoLogin,
     bool? autoOpenTeacher,
     bool? desktopMode,
+    String? themeMode,
   }) {
     return AppAuthSettings(
       ssoUrl: ssoUrl ?? this.ssoUrl,
@@ -92,6 +95,7 @@ class AppAuthSettings {
       autoLogin: autoLogin ?? this.autoLogin,
       autoOpenTeacher: autoOpenTeacher ?? this.autoOpenTeacher,
       desktopMode: desktopMode ?? this.desktopMode,
+      themeMode: themeMode ?? this.themeMode,
     );
   }
 
@@ -101,15 +105,24 @@ class AppAuthSettings {
         'autoLogin': autoLogin,
         'autoOpenTeacher': autoOpenTeacher,
         'desktopMode': desktopMode,
+        'themeMode': themeMode,
       };
 
-  factory AppAuthSettings.fromJson(Map<String, dynamic> json) => AppAuthSettings(
-        ssoUrl: (json['ssoUrl']?.toString().trim().isNotEmpty == true)
-            ? json['ssoUrl'].toString().trim()
-            : defaultSsoUrl,
-        customTeacherUrl: (json['customTeacherUrl'] ?? '').toString().trim(),
-        autoLogin: json['autoLogin'] != false,
-        autoOpenTeacher: json['autoOpenTeacher'] != false,
-        desktopMode: json['desktopMode'] != false,
-      );
+  factory AppAuthSettings.fromJson(Map<String, dynamic> json) {
+    final rawTheme = (json['themeMode'] ?? 'system').toString().trim();
+    final safeTheme =
+        (rawTheme == 'light' || rawTheme == 'dark' || rawTheme == 'system')
+            ? rawTheme
+            : 'system';
+    return AppAuthSettings(
+      ssoUrl: (json['ssoUrl']?.toString().trim().isNotEmpty == true)
+          ? json['ssoUrl'].toString().trim()
+          : defaultSsoUrl,
+      customTeacherUrl: (json['customTeacherUrl'] ?? '').toString().trim(),
+      autoLogin: json['autoLogin'] != false,
+      autoOpenTeacher: json['autoOpenTeacher'] != false,
+      desktopMode: json['desktopMode'] != false,
+      themeMode: safeTheme,
+    );
+  }
 }

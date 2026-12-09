@@ -438,6 +438,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final weeks = _availableWeeks;
     final dayLessons = widget.data.lessons.where((l) {
       if (_selectedWeek.isNotEmpty && l.weekKey != _selectedWeek) return false;
@@ -479,8 +480,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     ),
                     Text(
                       widget.data.lastSyncedAt.isNotEmpty
-                          ? 'Đã lưu offline lúc ${widget.data.lastSyncedAt}'
-                          : 'Kéo xuống hoặc bấm Đồng bộ để tải TKB',
+                          ? 'Cập nhật theo LBG • Đã lưu ${widget.data.lastSyncedAt}'
+                          : 'Cập nhật theo Lịch báo giảng (LBG) • Bấm Đồng bộ để tải',
                       style: TextStyle(
                         fontSize: 12,
                         color: Colors.grey.shade600,
@@ -493,9 +494,11 @@ class _TimetableScreenState extends State<TimetableScreen> {
                 Container(
                   padding: const EdgeInsets.symmetric(horizontal: 10),
                   decoration: BoxDecoration(
-                    color: Colors.white,
+                    color: isDark ? const Color(0xFF1E293B) : Colors.white,
                     borderRadius: BorderRadius.circular(20),
-                    border: Border.all(color: Colors.grey.shade300),
+                    border: Border.all(
+                      color: isDark ? const Color(0xFF475569) : Colors.grey.shade300,
+                    ),
                   ),
                   child: DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
@@ -526,12 +529,22 @@ class _TimetableScreenState extends State<TimetableScreen> {
               const SizedBox(width: 6),
               IconButton.filledTonal(
                 tooltip: 'Đồng bộ dữ liệu từ vnEdu',
+                style: IconButton.styleFrom(
+                  backgroundColor: isDark
+                      ? const Color(0xFF1D4ED8).withValues(alpha: 0.28)
+                      : const Color(0xFFE0F2FE),
+                  foregroundColor:
+                      isDark ? const Color(0xFF60A5FA) : const Color(0xFF0068B7),
+                ),
                 onPressed: widget.isSyncing ? null : widget.onSyncOfflineData,
                 icon: widget.isSyncing
                     ? const SizedBox(
                         width: 16,
                         height: 16,
-                        child: CircularProgressIndicator(strokeWidth: 2),
+                        child: CircularProgressIndicator(
+                          strokeWidth: 2,
+                          color: Color(0xFF0068B7),
+                        ),
                       )
                     : const Icon(Icons.sync_rounded),
               ),
@@ -550,7 +563,33 @@ class _TimetableScreenState extends State<TimetableScreen> {
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
                     selected: isSelected,
-                    label: Text(isToday ? 'Thứ $thu (Nay)' : 'Thứ $thu'),
+                    showCheckmark: false,
+                    backgroundColor:
+                        isDark ? const Color(0xFF1E293B) : Colors.white,
+                    selectedColor:
+                        isDark ? const Color(0xFF0EA5E9) : const Color(0xFF0068B7),
+                    side: BorderSide(
+                      color: isSelected
+                          ? (isDark
+                              ? const Color(0xFF0EA5E9)
+                              : const Color(0xFF0068B7))
+                          : (isDark
+                              ? const Color(0xFF475569)
+                              : const Color(0xFFCBD5E1)),
+                    ),
+                    label: Text(
+                      isToday ? 'Thứ $thu (Nay)' : 'Thứ $thu',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight:
+                            isSelected ? FontWeight.w700 : FontWeight.w600,
+                        color: isSelected
+                            ? Colors.white
+                            : (isDark
+                                ? const Color(0xFFE2E8F0)
+                                : const Color(0xFF1E293B)),
+                      ),
+                    ),
                     onSelected: (_) => setState(() => _selectedThu = thu),
                   ),
                 );
@@ -574,7 +613,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Đăng nhập ở tab vnEdu rồi bấm nút Đồng bộ để xem TKB cả khi không có mạng.',
+                      'TKB được cập nhật theo Lịch báo giảng (LBG). Đăng nhập ở tab vnEdu rồi bấm Đồng bộ để xem offline.',
                       textAlign: TextAlign.center,
                       style:
                           TextStyle(fontSize: 12.5, color: Colors.grey.shade600),

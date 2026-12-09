@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../main.dart';
 import '../app_version.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
@@ -231,6 +232,40 @@ class _AccountsScreenState extends State<AccountsScreen> {
               'Khuyên bật để hiển thị đầy đủ Sổ đầu bài, LBG, Ký số SmartCA'),
           onChanged: (v) =>
               _updateSettings(widget.settings.copyWith(desktopMode: v)),
+        ),
+        const SizedBox(height: 8),
+        const Text(
+          'Giao diện ứng dụng (Sáng / Tối)',
+          style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+        ),
+        const SizedBox(height: 6),
+        SizedBox(
+          width: double.infinity,
+          child: SegmentedButton<String>(
+            segments: const [
+              ButtonSegment<String>(
+                value: 'system',
+                icon: Icon(Icons.brightness_auto_rounded, size: 17),
+                label: Text('Theo máy'),
+              ),
+              ButtonSegment<String>(
+                value: 'light',
+                icon: Icon(Icons.light_mode_rounded, size: 17),
+                label: Text('Sáng'),
+              ),
+              ButtonSegment<String>(
+                value: 'dark',
+                icon: Icon(Icons.dark_mode_rounded, size: 17),
+                label: Text('Tối'),
+              ),
+            ],
+            selected: {widget.settings.themeMode},
+            onSelectionChanged: (sel) async {
+              final mode = sel.first;
+              appThemeModeNotifier.value = parseAppThemeMode(mode);
+              await _updateSettings(widget.settings.copyWith(themeMode: mode));
+            },
+          ),
         ),
 
         const SizedBox(height: 12),
