@@ -105,7 +105,8 @@ def configure_android():
                 '    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29"/>\n'
                 '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n'
                 '    <uses-permission android:name="android.permission.VIBRATE"/>\n'
-                '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n\n'
+                '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n'
+                '    <uses-permission android:name="android.permission.CAMERA"/>\n\n'
                 "    <application",
                 1,
             )
@@ -143,6 +144,22 @@ def configure_android():
                 '</manifest>'
             )
             text = text.replace("</manifest>", tts_query, 1)
+        if "android.permission.CAMERA" not in text:
+            text = text.replace(
+                "<application",
+                '    <uses-permission android:name="android.permission.CAMERA"/>\n    <application',
+                1,
+            )
+        if "FaceScanActivity" not in text:
+            face_act = (
+                '        <activity\n'
+                '            android:name=".FaceScanActivity"\n'
+                '            android:exported="false"\n'
+                '            android:screenOrientation="portrait"\n'
+                '            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />\n'
+                '    </application>'
+            )
+            text = text.replace("    </application>", face_act, 1)
         if "usesCleartextTraffic" not in text:
             text = text.replace(
                 "<application",
@@ -192,6 +209,14 @@ def configure_android():
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
+-keep class org.tensorflow.lite.** { *; }
+-dontwarn org.tensorflow.lite.**
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**
+-keep class com.google.android.gms.vision.** { *; }
+-dontwarn com.google.android.gms.vision.**
+-keep class androidx.camera.** { *; }
+-dontwarn androidx.camera.**
 """,
         encoding="utf-8",
     )
@@ -220,10 +245,28 @@ def configure_android():
                     'signingConfig = signingConfigs.getByName("debug")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
                     1,
                 )
+        if 'noCompress' not in g:
+            g = g.replace(
+                "compileOptions {",
+                'androidResources {\n        noCompress += listOf("tflite")\n    }\n\n    compileOptions {',
+                1,
+            )
         if "desugar_jdk_libs" not in g:
             g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n}\n'
         elif "work-runtime-ktx" not in g:
             g += '\ndependencies {\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n}\n'
+        if "tensorflow-lite" not in g:
+            g += (
+                '\ndependencies {\n'
+                '    implementation("androidx.activity:activity-ktx:1.9.3")\n'
+                '    implementation("androidx.camera:camera-core:1.3.4")\n'
+                '    implementation("androidx.camera:camera-camera2:1.3.4")\n'
+                '    implementation("androidx.camera:camera-lifecycle:1.3.4")\n'
+                '    implementation("androidx.camera:camera-view:1.3.4")\n'
+                '    implementation("com.google.mlkit:face-detection:16.1.7")\n'
+                '    implementation("org.tensorflow:tensorflow-lite:2.14.0")\n'
+                '}\n'
+            )
         kts_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {kts_path} (desugaring enabled)")
 
@@ -250,10 +293,28 @@ def configure_android():
                     'signingConfig signingConfigs.debug\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"',
                     1,
                 )
+        if "noCompress" not in g:
+            g = g.replace(
+                "compileOptions {",
+                'aaptOptions {\n        noCompress "tflite"\n    }\n\n    compileOptions {',
+                1,
+            )
         if "desugar_jdk_libs" not in g:
             g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n    implementation "androidx.work:work-runtime-ktx:2.9.1"\n}\n'
         elif "work-runtime-ktx" not in g:
             g += '\ndependencies {\n    implementation "androidx.work:work-runtime-ktx:2.9.1"\n}\n'
+        if "tensorflow-lite" not in g:
+            g += (
+                '\ndependencies {\n'
+                '    implementation "androidx.activity:activity-ktx:1.9.3"\n'
+                '    implementation "androidx.camera:camera-core:1.3.4"\n'
+                '    implementation "androidx.camera:camera-camera2:1.3.4"\n'
+                '    implementation "androidx.camera:camera-lifecycle:1.3.4"\n'
+                '    implementation "androidx.camera:camera-view:1.3.4"\n'
+                '    implementation "com.google.mlkit:face-detection:16.1.7"\n'
+                '    implementation "org.tensorflow:tensorflow-lite:2.14.0"\n'
+                '}\n'
+            )
         groovy_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {groovy_path} (desugaring enabled)")
 
@@ -305,12 +366,21 @@ import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import android.os.Handler
+import android.os.Looper
 import org.json.JSONObject
+import java.util.concurrent.Executors
 
 class MainActivity : FlutterActivity() {{
     private val channelName = "vnedu_tools_dnt/permissions"
     private var pendingAuthResult: MethodChannel.Result? = null
+    private var pendingFaceScanResult: MethodChannel.Result? = null
     private val reqDeviceAuth = 4099
+    private val reqFaceScan = 4100
+    private val faceExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    @Volatile
+    private var faceEmbedder: FaceEmbedder? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
@@ -674,6 +744,48 @@ class MainActivity : FlutterActivity() {{
                             result.success(false)
                         }}
                     }}
+                    "extractFaceEmbedding" -> {{
+                        val bytes = call.argument<ByteArray>("imageBytes")
+                        if (bytes == null || bytes.size < 100) {{
+                            result.success(null)
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val emb = faceEmbedder ?: FaceEmbedder(applicationContext).also {{ faceEmbedder = it }}
+                                    emb.detectAndExtractFromBytes(bytes) {{ vec ->
+                                        mainHandler.post {{
+                                            if (vec != null) {{
+                                                result.success(vec.map {{ it.toDouble() }})
+                                            }} else {{
+                                                result.success(null)
+                                            }}
+                                        }}
+                                    }}
+                                }} catch (_: Throwable) {{
+                                    mainHandler.post {{ result.success(null) }}
+                                }}
+                            }}
+                        }}
+                    }}
+                    "openLiveFaceScanner" -> {{
+                        try {{
+                            val studentsFilePath = call.argument<String>("studentsFilePath") ?: ""
+                            val classFilter = call.argument<String>("classFilter") ?: ""
+                            val startMode = call.argument<String>("startMode") ?: "camera"
+                            pendingFaceScanResult?.success(null)
+                            pendingFaceScanResult = result
+                            val intent = Intent(this, FaceScanActivity::class.java).apply {{
+                                putExtra("studentsFilePath", studentsFilePath)
+                                putExtra("classFilter", classFilter)
+                                putExtra("startMode", startMode)
+                            }}
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqFaceScan)
+                        }} catch (_: Throwable) {{
+                            pendingFaceScanResult = null
+                            result.success(null)
+                        }}
+                    }}
                     else -> result.notImplemented()
                 }}
             }}
@@ -685,6 +797,23 @@ class MainActivity : FlutterActivity() {{
             val pending = pendingAuthResult
             pendingAuthResult = null
             pending?.success(resultCode == Activity.RESULT_OK)
+            return
+        }}
+        if (requestCode == reqFaceScan) {{
+            val pending = pendingFaceScanResult
+            pendingFaceScanResult = null
+            if (resultCode == Activity.RESULT_OK && data != null) {{
+                val hoTen = data.getStringExtra("hoTen") ?: ""
+                val lop = data.getStringExtra("lop") ?: ""
+                val score = data.getDoubleExtra("score", 0.0)
+                if (hoTen.isNotBlank()) {{
+                    pending?.success(mapOf("hoTen" to hoTen, "lop" to lop, "score" to score))
+                }} else {{
+                    pending?.success(null)
+                }}
+            }} else {{
+                pending?.success(null)
+            }}
             return
         }}
         super.onActivityResult(requestCode, resultCode, data)
@@ -1321,6 +1450,1189 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
 '''
     (target.parent / "VnEduBgWorker.kt").write_text(bg_worker_kt, encoding="utf-8")
     print(f"[OK] Wrote {target.parent / 'VnEduBgWorker.kt'}")
+
+    face_embedder_kt = """package __PKG__
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Rect
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetector
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import org.tensorflow.lite.Interpreter
+import java.io.FileInputStream
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import java.nio.channels.FileChannel
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+class FaceEmbedder(context: Context) {
+    private val appCtx = context.applicationContext
+    private var interpreter: Interpreter? = null
+    private var inputW: Int = 112
+    private var inputH: Int = 112
+    private var outputDim: Int = 192
+
+    private val accurateDetector: FaceDetector by lazy {
+        val opts = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setMinFaceSize(0.08f)
+            .build()
+        FaceDetection.getClient(opts)
+    }
+
+    init {
+        initInterpreter()
+    }
+
+    @Synchronized
+    private fun initInterpreter() {
+        if (interpreter != null) return
+        try {
+            val modelBuf = loadModelBuffer() ?: return
+            val opts = Interpreter.Options().apply {
+                setNumThreads(2)
+            }
+            val interp = Interpreter(modelBuf, opts)
+            val inShape = interp.getInputTensor(0).shape()
+            if (inShape.size >= 3) {
+                inputH = inShape[1]
+                inputW = inShape[2]
+            }
+            val outShape = interp.getOutputTensor(0).shape()
+            if (outShape.isNotEmpty()) {
+                outputDim = outShape[outShape.size - 1]
+            }
+            interpreter = interp
+        } catch (_: Throwable) {
+            interpreter = null
+        }
+    }
+
+    private fun loadModelBuffer(): ByteBuffer? {
+        val assetPath = "flutter_assets/assets/models/mobilefacenet.tflite"
+        try {
+            appCtx.assets.openFd(assetPath).use { fd ->
+                FileInputStream(fd.fileDescriptor).use { fis ->
+                    return fis.channel.map(
+                        FileChannel.MapMode.READ_ONLY,
+                        fd.startOffset,
+                        fd.declaredLength
+                    )
+                }
+            }
+        } catch (_: Throwable) {
+            // Fallback when asset is compressed inside APK
+            return try {
+                val bytes = appCtx.assets.open(assetPath).use { it.readBytes() }
+                ByteBuffer.allocateDirect(bytes.size)
+                    .order(ByteOrder.nativeOrder())
+                    .apply {
+                        put(bytes)
+                        rewind()
+                    }
+            } catch (_: Throwable) {
+                null
+            }
+        }
+    }
+
+    @Synchronized
+    fun extractEmbedding(bitmap: Bitmap, faceRect: Rect): FloatArray? {
+        val interp = interpreter ?: run {
+            initInterpreter()
+            interpreter
+        } ?: return null
+
+        val bw = bitmap.width
+        val bh = bitmap.height
+        if (bw <= 0 || bh <= 0) return null
+
+        val padX = (faceRect.width() * 0.12f).toInt()
+        val padY = (faceRect.height() * 0.12f).toInt()
+        val left = max(0, faceRect.left - padX)
+        val top = max(0, faceRect.top - padY)
+        val right = min(bw, faceRect.right + padX)
+        val bottom = min(bh, faceRect.bottom + padY)
+        val cropW = right - left
+        val cropH = bottom - top
+        if (cropW < 12 || cropH < 12) return null
+
+        var cropped: Bitmap? = null
+        var scaled: Bitmap? = null
+        return try {
+            cropped = Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
+            scaled = Bitmap.createScaledBitmap(cropped, inputW, inputH, true)
+
+            val pixels = IntArray(inputW * inputH)
+            scaled.getPixels(pixels, 0, inputW, 0, 0, inputW, inputH)
+
+            val inputBuf = ByteBuffer.allocateDirect(4 * inputW * inputH * 3)
+                .order(ByteOrder.nativeOrder())
+            for (px in pixels) {
+                val r = ((px shr 16) and 0xFF).toFloat()
+                val g = ((px shr 8) and 0xFF).toFloat()
+                val b = (px and 0xFF).toFloat()
+                inputBuf.putFloat((r - 128.0f) / 128.0f)
+                inputBuf.putFloat((g - 128.0f) / 128.0f)
+                inputBuf.putFloat((b - 128.0f) / 128.0f)
+            }
+            inputBuf.rewind()
+
+            val output = Array(1) { FloatArray(outputDim) }
+            interp.run(inputBuf, output)
+            l2Normalize(output[0])
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { if (scaled != null && scaled != cropped) scaled.recycle() } catch (_: Throwable) {}
+            try { cropped?.recycle() } catch (_: Throwable) {}
+        }
+    }
+
+    fun detectAndExtractFromBytes(bytes: ByteArray, onComplete: (FloatArray?) -> Unit) {
+        val rawBmp = try {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        } catch (_: Throwable) {
+            null
+        }
+        if (rawBmp == null || rawBmp.width < 20 || rawBmp.height < 20) {
+            onComplete(null)
+            return
+        }
+
+        val workBmp = if (rawBmp.width < 220 || rawBmp.height < 220) {
+            val scaled = Bitmap.createScaledBitmap(rawBmp, rawBmp.width * 2, rawBmp.height * 2, true)
+            rawBmp.recycle()
+            scaled
+        } else {
+            rawBmp
+        }
+
+        try {
+            val inputImg = InputImage.fromBitmap(workBmp, 0)
+            accurateDetector.process(inputImg)
+                .addOnSuccessListener { faces ->
+                    val best = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                    val vec = if (best != null) {
+                        extractEmbedding(workBmp, best.boundingBox)
+                    } else {
+                        null
+                    }
+                    try { workBmp.recycle() } catch (_: Throwable) {}
+                    onComplete(vec)
+                }
+                .addOnFailureListener {
+                    try { workBmp.recycle() } catch (_: Throwable) {}
+                    onComplete(null)
+                }
+        } catch (_: Throwable) {
+            try { workBmp.recycle() } catch (_: Throwable) {}
+            onComplete(null)
+        }
+    }
+
+    companion object {
+        fun l2Normalize(vec: FloatArray): FloatArray {
+            var sumSq = 0.0
+            for (v in vec) sumSq += (v * v).toDouble()
+            val norm = sqrt(sumSq).toFloat()
+            if (norm <= 1e-6f) return vec
+            val out = FloatArray(vec.size)
+            for (i in vec.indices) out[i] = vec[i] / norm
+            return out
+        }
+
+        fun cosineSimilarity(a: FloatArray, b: FloatArray): Float {
+            val n = min(a.size, b.size)
+            var dot = 0.0f
+            for (i in 0 until n) dot += a[i] * b[i]
+            return dot
+        }
+    }
+}
+""".replace("__PKG__", pkg_name)
+    (target.parent / "FaceEmbedder.kt").write_text(face_embedder_kt, encoding="utf-8")
+    print(f"[OK] Wrote {target.parent / 'FaceEmbedder.kt'}")
+
+    face_scan_kt = """package __PKG__
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ImageFormat
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.YuvImage
+import android.graphics.drawable.GradientDrawable
+import android.media.ExifInterface
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.util.Size
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetector
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+import kotlin.math.min
+
+class FaceScanActivity : ComponentActivity() {
+
+    private data class StudentEntry(
+        val hoTen: String,
+        val lop: String,
+        val emb: FloatArray
+    )
+
+    private data class OverlayFace(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val hoTen: String?,
+        val lop: String?,
+        val score: Float
+    )
+
+    private data class HitTarget(
+        val rect: RectF,
+        val hoTen: String,
+        val lop: String,
+        val score: Float
+    )
+
+    private lateinit var previewView: PreviewView
+    private lateinit var frozenImageView: ImageView
+    private lateinit var overlayView: FaceOverlayView
+    private lateinit var statusLabel: TextView
+    private lateinit var hintText: TextView
+    private lateinit var captureToggleBtn: TextView
+    private lateinit var galleryBtn: TextView
+    private lateinit var flipBtn: TextView
+
+    private val cameraExecutor = Executors.newSingleThreadExecutor()
+    private val isProcessing = AtomicBoolean(false)
+    private val isFrozen = AtomicBoolean(false)
+    private val captureRequested = AtomicBoolean(false)
+
+    private var lastFrameMs: Long = 0L
+    private var lensFacing: Int = CameraSelector.LENS_FACING_BACK
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var cameraStarted: Boolean = false
+    private var frozenBitmap: Bitmap? = null
+
+    private var embedder: FaceEmbedder? = null
+    private var fastDetector: FaceDetector? = null
+    private var accurateDetector: FaceDetector? = null
+    private var students: List<StudentEntry> = emptyList()
+    private var classFilter: String = ""
+    private var startMode: String = "camera"
+
+    private val reqCameraPerm = 4201
+    private val reqPickImage = 4202
+    private val matchThreshold = 0.52f
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        val studentsFilePath = intent.getStringExtra("studentsFilePath") ?: ""
+        classFilter = (intent.getStringExtra("classFilter") ?: "").trim()
+        startMode = (intent.getStringExtra("startMode") ?: "camera").trim()
+        students = loadStudentEmbeddings(studentsFilePath, classFilter)
+
+        embedder = FaceEmbedder(applicationContext)
+        fastDetector = FaceDetection.getClient(
+            FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
+                .setMinFaceSize(0.12f)
+                .build()
+        )
+        accurateDetector = FaceDetection.getClient(
+            FaceDetectorOptions.Builder()
+                .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+                .setMinFaceSize(0.06f)
+                .build()
+        )
+
+        buildUi()
+
+        if (startMode == "gallery") {
+            openGalleryPicker()
+        } else {
+            ensureCameraAndStart()
+        }
+    }
+
+    private fun dp(v: Float): Int =
+        TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics).toInt()
+
+    private fun buildUi() {
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+
+        previewView = PreviewView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+        root.addView(previewView)
+
+        frozenImageView = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+        root.addView(frozenImageView)
+
+        overlayView = FaceOverlayView(this) { hoTen, lop, score ->
+            val data = Intent().apply {
+                putExtra("hoTen", hoTen)
+                putExtra("lop", lop)
+                putExtra("score", score.toDouble())
+            }
+            setResult(Activity.RESULT_OK, data)
+            finish()
+        }.apply {
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        }
+        root.addView(overlayView)
+
+        // Top control bar
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12f), dp(36f), dp(12f), dp(12f))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.TOP
+            )
+        }
+
+        val closeBtn = createPillButton("✕ Đóng") {
+            setResult(Activity.RESULT_CANCELED)
+            finish()
+        }
+
+        val filterTag = if (classFilter.isNotEmpty() && classFilter != "ALL") " • Lớp $classFilter" else ""
+        statusLabel = TextView(this).apply {
+            text = "Quét mặt HS (${students.size} ảnh$filterTag)"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(175, 15, 23, 42))
+                cornerRadius = dp(20f).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8f)
+                marginEnd = dp(8f)
+            }
+        }
+
+        flipBtn = createPillButton("⇄ Đổi cam") {
+            if (isFrozen.get()) {
+                resumeLiveCamera()
+                return@createPillButton
+            }
+            lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
+                CameraSelector.LENS_FACING_FRONT
+            } else {
+                CameraSelector.LENS_FACING_BACK
+            }
+            bindCameraUseCases()
+        }
+
+        topBar.addView(closeBtn)
+        topBar.addView(statusLabel)
+        topBar.addView(flipBtn)
+        root.addView(topBar)
+
+        // Bottom container: hint + action buttons (Gallery & Capture/Resume)
+        val bottomBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(14f), dp(8f), dp(14f), dp(26f))
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM
+            )
+        }
+
+        hintText = TextView(this).apply {
+            text = "Hướng camera vào học sinh — Chạm tên để xem hồ sơ hoặc ấn Chụp để dừng"
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            gravity = Gravity.CENTER
+            setPadding(dp(14f), dp(8f), dp(14f), dp(8f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(175, 15, 23, 42))
+                cornerRadius = dp(18f).toFloat()
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(12f)
+            }
+        }
+        bottomBox.addView(hintText)
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        galleryBtn = createActionButton("Chọn từ ảnh", Color.argb(215, 30, 41, 59), Color.argb(150, 255, 255, 255)) {
+            openGalleryPicker()
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginEnd = dp(8f)
+            }
+        }
+
+        captureToggleBtn = createActionButton("Chụp / Dừng", Color.parseColor("#0284C7"), Color.parseColor("#7DD3FC")) {
+            if (isFrozen.get()) {
+                resumeLiveCamera()
+            } else {
+                requestFreezeCurrentFrame()
+            }
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(8f)
+            }
+        }
+
+        btnRow.addView(galleryBtn)
+        btnRow.addView(captureToggleBtn)
+        bottomBox.addView(btnRow)
+        root.addView(bottomBox)
+
+        setContentView(root)
+    }
+
+    private fun createPillButton(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(14f), dp(9f), dp(14f), dp(9f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(185, 15, 23, 42))
+                cornerRadius = dp(20f).toFloat()
+                setStroke(dp(1f), Color.argb(110, 255, 255, 255))
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun createActionButton(label: String, fillColor: Int, strokeColor: Int, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(14f), dp(13f), dp(14f), dp(13f))
+            background = GradientDrawable().apply {
+                setColor(fillColor)
+                cornerRadius = dp(24f).toFloat()
+                setStroke(dp(1.5f), strokeColor)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun updateActionButtonStyle(btn: TextView, label: String, fillColor: Int, strokeColor: Int) {
+        btn.text = label
+        btn.background = GradientDrawable().apply {
+            setColor(fillColor)
+            cornerRadius = dp(24f).toFloat()
+            setStroke(dp(1.5f), strokeColor)
+        }
+    }
+
+    private fun ensureCameraAndStart() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startCamera()
+        } else {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), reqCameraPerm)
+        }
+    }
+
+    private fun openGalleryPicker() {
+        try {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+                addCategory(Intent.CATEGORY_OPENABLE)
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(Intent.createChooser(intent, "Chọn ảnh học sinh để nhận diện"), reqPickImage)
+        } catch (_: Throwable) {
+            Toast.makeText(this, "Không thể mở thư viện ảnh trên thiết bị này", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun requestFreezeCurrentFrame() {
+        if (!cameraStarted) {
+            ensureCameraAndStart()
+            return
+        }
+        captureRequested.set(true)
+        hintText.text = "Đang chụp và phân tích khuôn mặt..."
+    }
+
+    private fun resumeLiveCamera() {
+        isFrozen.set(false)
+        captureRequested.set(false)
+        frozenImageView.setImageBitmap(null)
+        frozenImageView.visibility = View.GONE
+        previewView.visibility = View.VISIBLE
+        flipBtn.visibility = View.VISIBLE
+        try { frozenBitmap?.recycle() } catch (_: Throwable) {}
+        frozenBitmap = null
+        overlayView.updateFaces(emptyList(), 1, 1, false)
+        updateActionButtonStyle(captureToggleBtn, "Chụp / Dừng", Color.parseColor("#0284C7"), Color.parseColor("#7DD3FC"))
+        hintText.text = "Hướng camera vào học sinh — Chạm tên để xem hồ sơ hoặc ấn Chụp để dừng"
+        if (!cameraStarted) {
+            ensureCameraAndStart()
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == reqPickImage) {
+            val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
+            if (uri != null) {
+                loadAndAnalyzeGalleryUri(uri)
+            } else if (!cameraStarted && !isFrozen.get()) {
+                // User launched directly in gallery mode and cancelled without picking
+                setResult(Activity.RESULT_CANCELED)
+                finish()
+            }
+        }
+    }
+
+    private fun loadAndAnalyzeGalleryUri(uri: Uri) {
+        isFrozen.set(true)
+        captureRequested.set(false)
+        runOnUiThread {
+            previewView.visibility = View.INVISIBLE
+            frozenImageView.visibility = View.VISIBLE
+            flipBtn.visibility = View.GONE
+            overlayView.updateFaces(emptyList(), 1, 1, true)
+            updateActionButtonStyle(captureToggleBtn, "Quay lại camera", Color.parseColor("#059669"), Color.parseColor("#6EE7B7"))
+            hintText.text = "Đang nhận diện khuôn mặt trong ảnh đã chọn..."
+        }
+        cameraExecutor.execute {
+            val bmp = decodeGalleryBitmap(uri)
+            if (bmp == null) {
+                runOnUiThread {
+                    Toast.makeText(this, "Không đọc được ảnh đã chọn", Toast.LENGTH_SHORT).show()
+                    resumeLiveCamera()
+                }
+                return@execute
+            }
+            freezeAndAnalyzeBitmap(bmp, isFromGallery = true)
+        }
+    }
+
+    private fun decodeGalleryBitmap(uri: Uri): Bitmap? {
+        return try {
+            val optsBounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, optsBounds) }
+            val maxDim = max(optsBounds.outWidth, optsBounds.outHeight)
+            var sample = 1
+            while (maxDim / sample > 1600) sample *= 2
+
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            val raw = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                ?: return null
+
+            var rotation = 0f
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                try {
+                    contentResolver.openInputStream(uri)?.use { exifStream ->
+                        val exif = ExifInterface(exifStream)
+                        rotation = when (exif.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+                            ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                            ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                            ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                            else -> 0f
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+            if (rotation == 0f) {
+                raw
+            } else {
+                val m = Matrix().apply { postRotate(rotation) }
+                val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+                if (rotated != raw) raw.recycle()
+                rotated
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun freezeAndAnalyzeBitmap(bmp: Bitmap, isFromGallery: Boolean) {
+        isFrozen.set(true)
+        val oldFrozen = frozenBitmap
+        frozenBitmap = bmp
+        val imgW = bmp.width
+        val imgH = bmp.height
+
+        runOnUiThread {
+            previewView.visibility = View.INVISIBLE
+            frozenImageView.setImageBitmap(bmp)
+            frozenImageView.visibility = View.VISIBLE
+            flipBtn.visibility = View.GONE
+            if (oldFrozen != null && oldFrozen != bmp) {
+                try { oldFrozen.recycle() } catch (_: Throwable) {}
+            }
+            updateActionButtonStyle(
+                captureToggleBtn,
+                if (isFromGallery) "Quay lại camera" else "Tiếp tục quét",
+                Color.parseColor("#059669"),
+                Color.parseColor("#6EE7B7")
+            )
+            hintText.text = "Đang phân tích khuôn mặt..."
+        }
+
+        val det = accurateDetector ?: fastDetector
+        val emb = embedder
+        if (det == null || emb == null) return
+
+        val inputImg = InputImage.fromBitmap(bmp, 0)
+        det.process(inputImg)
+            .addOnSuccessListener(cameraExecutor) { faces ->
+                val results = mutableListOf<OverlayFace>()
+                val limited = faces.sortedByDescending { it.boundingBox.width() * it.boundingBox.height() }.take(15)
+                var matchedCount = 0
+                for (face in limited) {
+                    val box = face.boundingBox
+                    var bestStudent: StudentEntry? = null
+                    var bestScore = -1f
+                    if (students.isNotEmpty()) {
+                        val vec = emb.extractEmbedding(bmp, box)
+                        if (vec != null) {
+                            for (st in students) {
+                                val sim = FaceEmbedder.cosineSimilarity(vec, st.emb)
+                                if (sim > bestScore) {
+                                    bestScore = sim
+                                    bestStudent = st
+                                }
+                            }
+                        }
+                    }
+                    val matched = bestStudent != null && bestScore >= matchThreshold
+                    if (matched) matchedCount++
+                    results.add(
+                        OverlayFace(
+                            left = box.left.toFloat(),
+                            top = box.top.toFloat(),
+                            right = box.right.toFloat(),
+                            bottom = box.bottom.toFloat(),
+                            hoTen = if (matched) bestStudent?.hoTen else null,
+                            lop = if (matched) bestStudent?.lop else null,
+                            score = bestScore
+                        )
+                    )
+                }
+                runOnUiThread {
+                    if (!isFrozen.get()) return@runOnUiThread
+                    overlayView.updateFaces(results, imgW, imgH, true)
+                    hintText.text = when {
+                        matchedCount > 0 -> "Đã nhận diện $matchedCount/${results.size} khuôn mặt — Chạm vào tên để mở hồ sơ"
+                        results.isNotEmpty() -> "Thấy ${results.size} khuôn mặt nhưng chưa khớp dữ liệu đã đồng bộ"
+                        else -> "Không tìm thấy khuôn mặt rõ trong ảnh này"
+                    }
+                }
+            }
+            .addOnFailureListener {
+                runOnUiThread {
+                    if (isFrozen.get()) {
+                        hintText.text = "Không thể phân tích ảnh này — Thử ảnh khác hoặc tiếp tục quét"
+                    }
+                }
+            }
+    }
+
+    private fun loadStudentEmbeddings(filePath: String, filterLop: String): List<StudentEntry> {
+        if (filePath.isBlank()) return emptyList()
+        val f = File(filePath)
+        if (!f.exists()) return emptyList()
+        val out = mutableListOf<StudentEntry>()
+        try {
+            val root = JSONObject(f.readText(Charsets.UTF_8))
+            val arr = root.optJSONArray("items") ?: return emptyList()
+            val filterLower = filterLop.lowercase()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val hoTen = obj.optString("hoTen", "").trim()
+                val lop = obj.optString("lop", "").trim()
+                if (hoTen.isEmpty()) continue
+                if (filterLower.isNotEmpty() && filterLower != "all" && lop.lowercase() != filterLower) {
+                    continue
+                }
+                val embArr = obj.optJSONArray("emb") ?: continue
+                if (embArr.length() < 32) continue
+                val vec = FloatArray(embArr.length())
+                for (j in 0 until embArr.length()) {
+                    vec[j] = embArr.optDouble(j, 0.0).toFloat()
+                }
+                out.add(StudentEntry(hoTen, lop, FaceEmbedder.l2Normalize(vec)))
+            }
+        } catch (_: Throwable) {}
+        return out
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == reqCameraPerm) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startCamera()
+            } else {
+                Toast.makeText(this, "Cần cấp quyền Camera để quét trực tiếp (vẫn có thể Chọn từ ảnh)", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun startCamera() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            try {
+                cameraProvider = future.get()
+                cameraStarted = true
+                bindCameraUseCases()
+            } catch (_: Throwable) {
+                Toast.makeText(this, "Không thể mở camera trên thiết bị này", Toast.LENGTH_LONG).show()
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun bindCameraUseCases() {
+        val provider = cameraProvider ?: return
+        val selector = CameraSelector.Builder()
+            .requireLensFacing(lensFacing)
+            .build()
+
+        val preview = Preview.Builder().build().also {
+            it.setSurfaceProvider(previewView.surfaceProvider)
+        }
+
+        val analysis = ImageAnalysis.Builder()
+            .setTargetResolution(Size(640, 480))
+            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+            .build()
+
+        analysis.setAnalyzer(cameraExecutor) { imageProxy ->
+            processImageProxy(imageProxy)
+        }
+
+        try {
+            provider.unbindAll()
+            provider.bindToLifecycle(this, selector, preview, analysis)
+        } catch (_: Throwable) {}
+    }
+
+    private fun processImageProxy(imageProxy: ImageProxy) {
+        if (isFrozen.get()) {
+            imageProxy.close()
+            return
+        }
+        val wantCapture = captureRequested.compareAndSet(true, false)
+        val now = System.currentTimeMillis()
+        if (!wantCapture && (now - lastFrameMs < 240L || !isProcessing.compareAndSet(false, true))) {
+            imageProxy.close()
+            return
+        }
+        if (wantCapture && !isProcessing.compareAndSet(false, true)) {
+            captureRequested.set(true)
+            imageProxy.close()
+            return
+        }
+        lastFrameMs = now
+
+        val det = fastDetector
+        val emb = embedder
+        if (det == null || emb == null) {
+            isProcessing.set(false)
+            imageProxy.close()
+            return
+        }
+
+        val uprightBmp = try {
+            imageProxyToUprightBitmap(imageProxy, lensFacing == CameraSelector.LENS_FACING_FRONT)
+        } catch (_: Throwable) {
+            null
+        }
+        imageProxy.close()
+
+        if (uprightBmp == null) {
+            isProcessing.set(false)
+            return
+        }
+
+        if (wantCapture) {
+            isProcessing.set(false)
+            freezeAndAnalyzeBitmap(uprightBmp, isFromGallery = false)
+            return
+        }
+
+        val imgW = uprightBmp.width
+        val imgH = uprightBmp.height
+        val inputImg = InputImage.fromBitmap(uprightBmp, 0)
+
+        det.process(inputImg)
+            .addOnSuccessListener(cameraExecutor) { faces ->
+                val results = mutableListOf<OverlayFace>()
+                val limited = faces.sortedByDescending { it.boundingBox.width() * it.boundingBox.height() }.take(4)
+                for (face in limited) {
+                    val box = face.boundingBox
+                    var bestStudent: StudentEntry? = null
+                    var bestScore = -1f
+                    if (students.isNotEmpty()) {
+                        val vec = emb.extractEmbedding(uprightBmp, box)
+                        if (vec != null) {
+                            for (st in students) {
+                                val sim = FaceEmbedder.cosineSimilarity(vec, st.emb)
+                                if (sim > bestScore) {
+                                    bestScore = sim
+                                    bestStudent = st
+                                }
+                            }
+                        }
+                    }
+                    val matched = bestStudent != null && bestScore >= matchThreshold
+                    results.add(
+                        OverlayFace(
+                            left = box.left.toFloat(),
+                            top = box.top.toFloat(),
+                            right = box.right.toFloat(),
+                            bottom = box.bottom.toFloat(),
+                            hoTen = if (matched) bestStudent?.hoTen else null,
+                            lop = if (matched) bestStudent?.lop else null,
+                            score = bestScore
+                        )
+                    )
+                }
+                try { uprightBmp.recycle() } catch (_: Throwable) {}
+                runOnUiThread {
+                    if (!isFrozen.get()) {
+                        overlayView.updateFaces(results, imgW, imgH, false)
+                    }
+                }
+                isProcessing.set(false)
+            }
+            .addOnFailureListener {
+                try { uprightBmp.recycle() } catch (_: Throwable) {}
+                isProcessing.set(false)
+            }
+    }
+
+    private fun imageProxyToUprightBitmap(image: ImageProxy, mirrorX: Boolean): Bitmap? {
+        val nv21 = yuv420888ToNv21(image) ?: return null
+        val yuv = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
+        val baos = ByteArrayOutputStream()
+        yuv.compressToJpeg(Rect(0, 0, image.width, image.height), 85, baos)
+        val jpegBytes = baos.toByteArray()
+        val raw = BitmapFactory.decodeByteArray(jpegBytes, 0, jpegBytes.size) ?: return null
+
+        val rotation = image.imageInfo.rotationDegrees
+        if (rotation == 0 && !mirrorX) return raw
+
+        val matrix = Matrix()
+        if (rotation != 0) matrix.postRotate(rotation.toFloat())
+        if (mirrorX) matrix.postScale(-1f, 1f)
+        val transformed = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, matrix, true)
+        if (transformed != raw) raw.recycle()
+        return transformed
+    }
+
+    private fun yuv420888ToNv21(image: ImageProxy): ByteArray? {
+        if (image.planes.size < 3) return null
+        val w = image.width
+        val h = image.height
+        val ySize = w * h
+        val uvSize = w * h / 4
+        val nv21 = ByteArray(ySize + uvSize * 2)
+
+        val yPlane = image.planes[0]
+        val uPlane = image.planes[1]
+        val vPlane = image.planes[2]
+
+        val yBuf = yPlane.buffer
+        val uBuf = uPlane.buffer
+        val vBuf = vPlane.buffer
+
+        val yRowStride = yPlane.rowStride
+        val yPixelStride = yPlane.pixelStride
+        var pos = 0
+        for (row in 0 until h) {
+            var colOffset = row * yRowStride
+            for (col in 0 until w) {
+                nv21[pos++] = yBuf.get(colOffset)
+                colOffset += yPixelStride
+            }
+        }
+
+        val uvRowStride = vPlane.rowStride
+        val uvPixelStride = vPlane.pixelStride
+        val uRowStride = uPlane.rowStride
+        val uPixelStride = uPlane.pixelStride
+        val chromaH = h / 2
+        val chromaW = w / 2
+        for (row in 0 until chromaH) {
+            val vRowStart = row * uvRowStride
+            val uRowStart = row * uRowStride
+            for (col in 0 until chromaW) {
+                nv21[pos++] = vBuf.get(vRowStart + col * uvPixelStride)
+                nv21[pos++] = uBuf.get(uRowStart + col * uPixelStride)
+            }
+        }
+        return nv21
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
+        try { fastDetector?.close() } catch (_: Throwable) {}
+        try { accurateDetector?.close() } catch (_: Throwable) {}
+        try { frozenBitmap?.recycle() } catch (_: Throwable) {}
+        try { cameraExecutor.shutdown() } catch (_: Throwable) {}
+    }
+
+    private inner class FaceOverlayView(
+        context: Context,
+        private val onStudentTapped: (String, String, Float) -> Unit
+    ) : View(context) {
+
+        private var faces: List<OverlayFace> = emptyList()
+        private var srcW: Int = 1
+        private var srcH: Int = 1
+        private var isFitCenter: Boolean = false
+        private val hitTargets = mutableListOf<HitTarget>()
+
+        private val matchedBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#10B981")
+            style = Paint.Style.STROKE
+            strokeWidth = dp(3f).toFloat()
+        }
+        private val unknownBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 251, 191, 36)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2f).toFloat()
+        }
+        private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(232, 6, 78, 59)
+            style = Paint.Style.FILL
+        }
+        private val badgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#34D399")
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.5f).toFloat()
+        }
+        private val unknownBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(180, 15, 23, 42)
+            style = Paint.Style.FILL
+        }
+        private val nameTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, resources.displayMetrics)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#A7F3D0")
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+        private val unknownTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#FDE68A")
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11.5f, resources.displayMetrics)
+            typeface = Typeface.DEFAULT_BOLD
+        }
+
+        fun updateFaces(newFaces: List<OverlayFace>, imgW: Int, imgH: Int, fitCenter: Boolean) {
+            faces = newFaces
+            srcW = max(1, imgW)
+            srcH = max(1, imgH)
+            isFitCenter = fitCenter
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            hitTargets.clear()
+            if (faces.isEmpty() || width <= 0 || height <= 0) return
+
+            val vw = width.toFloat()
+            val vh = height.toFloat()
+            val scale = if (isFitCenter) {
+                min(vw / srcW.toFloat(), vh / srcH.toFloat())
+            } else {
+                max(vw / srcW.toFloat(), vh / srcH.toFloat())
+            }
+            val dx = (vw - srcW * scale) / 2f
+            val dy = (vh - srcH * scale) / 2f
+
+            val cornerR = dp(12f).toFloat()
+            val padH = dp(12f).toFloat()
+            val padV = dp(7f).toFloat()
+            val gap = dp(7f).toFloat()
+            val touchMargin = dp(14f).toFloat()
+
+            for (f in faces) {
+                val left = f.left * scale + dx
+                val top = f.top * scale + dy
+                val right = f.right * scale + dx
+                val bottom = f.bottom * scale + dy
+                val boxRect = RectF(left, top, right, bottom)
+
+                if (f.hoTen != null) {
+                    canvas.drawRoundRect(boxRect, cornerR, cornerR, matchedBoxPaint)
+
+                    val pct = (f.score * 100f).toInt().coerceIn(50, 99)
+                    val title = f.hoTen
+                    val lopText = if (!f.lop.isNullOrBlank()) "Lớp ${f.lop}" else "Học sinh"
+                    val sub = "$lopText • $pct% • Chạm xem ›"
+
+                    val titleW = nameTextPaint.measureText(title)
+                    val subW = subTextPaint.measureText(sub)
+                    val badgeW = max(titleW, subW) + padH * 2f
+                    val line1H = nameTextPaint.fontSpacing
+                    val line2H = subTextPaint.fontSpacing
+                    val badgeH = line1H + line2H + padV * 2f
+
+                    val centerX = (left + right) / 2f
+                    val badgeLeft = (centerX - badgeW / 2f).coerceIn(dp(8f).toFloat(), max(dp(8f).toFloat(), vw - badgeW - dp(8f)))
+                    val preferTop = top - gap - badgeH
+                    val badgeTop = if (preferTop >= dp(88f)) {
+                        preferTop
+                    } else {
+                        min(vh - badgeH - dp(132f), bottom + gap)
+                    }
+                    val badgeRect = RectF(badgeLeft, badgeTop, badgeLeft + badgeW, badgeTop + badgeH)
+
+                    canvas.drawRoundRect(badgeRect, dp(12f).toFloat(), dp(12f).toFloat(), badgeBgPaint)
+                    canvas.drawRoundRect(badgeRect, dp(12f).toFloat(), dp(12f).toFloat(), badgeBorderPaint)
+
+                    val textX = badgeRect.left + padH
+                    val titleY = badgeRect.top + padV - nameTextPaint.ascent()
+                    val subY = titleY + line2H
+                    canvas.drawText(title, textX, titleY, nameTextPaint)
+                    canvas.drawText(sub, textX, subY, subTextPaint)
+
+                    val unionHit = RectF(
+                        min(boxRect.left, badgeRect.left) - touchMargin,
+                        min(boxRect.top, badgeRect.top) - touchMargin,
+                        max(boxRect.right, badgeRect.right) + touchMargin,
+                        max(boxRect.bottom, badgeRect.bottom) + touchMargin
+                    )
+                    hitTargets.add(HitTarget(unionHit, f.hoTen, f.lop ?: "", f.score))
+                } else {
+                    canvas.drawRoundRect(boxRect, cornerR, cornerR, unknownBoxPaint)
+                    val label = if (students.isEmpty()) "Chưa đồng bộ ảnh HS" else "Chưa nhận diện"
+                    val lw = unknownTextPaint.measureText(label) + dp(14f)
+                    val lh = unknownTextPaint.fontSpacing + dp(8f)
+                    val cx = (left + right) / 2f
+                    val lx = (cx - lw / 2f).coerceIn(dp(8f).toFloat(), max(dp(8f).toFloat(), vw - lw - dp(8f)))
+                    val ly = if (top - gap - lh >= dp(88f)) top - gap - lh else min(vh - lh - dp(132f), bottom + gap)
+                    val lRect = RectF(lx, ly, lx + lw, ly + lh)
+                    canvas.drawRoundRect(lRect, dp(10f).toFloat(), dp(10f).toFloat(), unknownBgPaint)
+                    canvas.drawText(label, lRect.left + dp(7f), lRect.top + dp(4f) - unknownTextPaint.ascent(), unknownTextPaint)
+                }
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            if (event.action == MotionEvent.ACTION_UP) {
+                val x = event.x
+                val y = event.y
+                for (t in hitTargets) {
+                    if (t.rect.contains(x, y)) {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        onStudentTapped(t.hoTen, t.lop, t.score)
+                        return true
+                    }
+                }
+            }
+            return true
+        }
+    }
+}
+""".replace("__PKG__", pkg_name)
+    (target.parent / "FaceScanActivity.kt").write_text(face_scan_kt, encoding="utf-8")
+    print(f"[OK] Wrote {target.parent / 'FaceScanActivity.kt'}")
 
 
 def configure_ios():

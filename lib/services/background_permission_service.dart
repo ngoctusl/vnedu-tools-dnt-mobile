@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter/services.dart';
 import 'lesson_alarm_service.dart';
 
@@ -194,6 +195,46 @@ class BackgroundPermissionService {
       return res == true;
     } catch (_) {
       return false;
+    }
+  }
+
+  Future<List<double>?> extractFaceEmbedding(Uint8List imageBytes) async {
+    if (!Platform.isAndroid || imageBytes.length < 100) return null;
+    try {
+      final res = await _channel.invokeListMethod<dynamic>(
+        'extractFaceEmbedding',
+        {'imageBytes': imageBytes},
+      );
+      if (res == null || res.length < 32) return null;
+      return res
+          .map((e) => (e is num) ? e.toDouble() : double.tryParse('$e') ?? 0.0)
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<Map<String, dynamic>?> openLiveFaceScanner({
+    required String studentsFilePath,
+    String classFilter = '',
+    String startMode = 'camera',
+  }) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'openLiveFaceScanner',
+        {
+          'studentsFilePath': studentsFilePath,
+          'classFilter': classFilter,
+          'startMode': startMode,
+        },
+      );
+      if (res == null || (res['hoTen'] ?? '').toString().trim().isEmpty) {
+        return null;
+      }
+      return res;
+    } catch (_) {
+      return null;
     }
   }
 
