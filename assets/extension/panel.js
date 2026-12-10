@@ -98,7 +98,40 @@ document.addEventListener('DOMContentLoaded', () => {
             panel.classList.toggle('active', panel.id === `tab-${tabName}`);
         });
         if (save) storageSet({ activeTab: tabName });
+        if (tabName === 'lbg' && typeof window.__dntRefreshLbgTabData === 'function') {
+            window.__dntRefreshLbgTabData();
+        }
     }
+    window.dntSwitchTab = switchTab;
+
+    // Collapsible cards (VD: các mục trong Xuất lịch báo giảng trừ Kết chuyển LBG)
+    (function initCollapsibleCards() {
+        const cards = document.querySelectorAll('.dnt-collapsible-card');
+        cards.forEach(card => {
+            const key = card.getAttribute('data-collapse-key') || '';
+            const defaultCollapsed = card.getAttribute('data-default-collapsed') === '1';
+            let collapsed = defaultCollapsed;
+            try {
+                if (key) {
+                    const saved = localStorage.getItem('dnt_collapse_' + key);
+                    if (saved === '1') collapsed = true;
+                    else if (saved === '0') collapsed = false;
+                }
+            } catch (e) {}
+            card.classList.toggle('is-collapsed', collapsed);
+            const toggle = card.querySelector('.dnt-collapse-toggle');
+            if (toggle) {
+                toggle.addEventListener('click', (e) => {
+                    if (e.target.closest('button, input, select, textarea, a, label')) return;
+                    const next = !card.classList.contains('is-collapsed');
+                    card.classList.toggle('is-collapsed', next);
+                    try {
+                        if (key) localStorage.setItem('dnt_collapse_' + key, next ? '1' : '0');
+                    } catch (err) {}
+                });
+            }
+        });
+    })();
 
     tabBtns.forEach(btn => {
         btn.addEventListener('click', () => switchTab(btn.dataset.tab, true));
@@ -1331,7 +1364,7 @@ document.addEventListener('DOMContentLoaded', () => {
         renderLbgKetChuyenWeekOptions();
         if (!lbgApprovalBanner) return;
         if (!res || !res.ok) {
-            lbgApprovalBanner.textContent = 'ℹ️ Bấm "✅ Kiểm tra duyệt" để xem BGH đã duyệt LBG tới tuần nào.';
+            lbgApprovalBanner.textContent = '⏳ Chưa có thông tin duyệt LBG từ BGH (tự động kiểm tra khi mở).';
             lbgApprovalBanner.style.color = '#475569';
             lbgApprovalBanner.style.background = '#f8fafc';
             lbgApprovalBanner.style.borderColor = '#e2e8f0';
@@ -1387,8 +1420,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     }
 
+    let isCheckingLbgApproval = false;
+    let isLoadingKySoRoot = false;
+    let isLoadingLbgFolderFiles = false;
+
     function checkLbgApprovalStatus(isManual = false) {
-        if (!hasChromeRuntime) return;
+        if (!hasChromeRuntime || isCheckingLbgApproval) return;
+        isCheckingLbgApproval = true;
         hasAutoCheckedLbgApproval = true;
         if (lbgCheckApprovalBtn) {
             lbgCheckApprovalBtn.disabled = true;
@@ -1398,6 +1436,7 @@ document.addEventListener('DOMContentLoaded', () => {
             lbgApprovalBanner.textContent = '⏳ Đang kiểm tra trạng thái BGH duyệt từng tuần LBG...';
         }
         chrome.runtime.sendMessage({ action: 'CHECK_LBG_APPROVAL_STATUS', options: { folderId: selectedKySoFolderId || '' } }, (response) => {
+            isCheckingLbgApproval = false;
             if (lbgCheckApprovalBtn) {
                 lbgCheckApprovalBtn.disabled = false;
                 lbgCheckApprovalBtn.textContent = '✅ Kiểm tra duyệt';
@@ -1483,7 +1522,7 @@ document.addEventListener('DOMContentLoaded', () => {
     function renderKySoFolderTree() {
         if (!lbgFolderTree) return;
         if (kySoRootIds.length === 0) {
-            lbgFolderTree.innerHTML = '<div class="lbg-tree-empty">Chưa có dữ liệu thư mục — bấm <b>🔄 Tải thư mục</b>.</div>';
+            lbgFolderTree.innerHTML = '<div class="lbg-tree-empty">⏳ Đang chờ tải cây thư mục ký số từ vnEdu...</div>';
             return;
         }
         const qNorm = normSearchVn(lbgFolderSearch ? lbgFolderSearch.value : '');
@@ -1538,6 +1577,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const isRoot = targetId === '0';
 
         if (isRoot) {
+            if (isLoadingKySoRoot) return;
+            isLoadingKySoRoot = true;
             if (isManualRefresh) {
                 kySoRootIds = [];
                 kySoNodeMap.clear();
@@ -1558,6 +1599,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         chrome.runtime.sendMessage({ action: 'FETCH_KYSO_FOLDERS', nodeId: targetId }, (response) => {
+            if (isRoot) isLoadingKySoRoot = false;
             if (isRoot && lbgLoadFoldersBtn) {
                 lbgLoadFoldersBtn.disabled = false;
                 lbgLoadFoldersBtn.textContent = '🔄 Tải thư mục';
@@ -1693,6 +1735,7 @@ document.addEventListener('DOMContentLoaded', () => {
             el.addEventListener('click', (e) => {
                 e.preventDefault();
                 setKySoTreeCollapsed(!isKySoTreeCollapsed, true);
+                loadKySoFolderNode('0', false);
             });
         }
     });
@@ -1768,7 +1811,8 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function loadLbgFolderFilesInline(scrollToCard = false) {
-        if (!selectedKySoFolderId || !hasChromeRuntime) return;
+        if (!selectedKySoFolderId || !hasChromeRuntime || isLoadingLbgFolderFiles) return;
+        isLoadingLbgFolderFiles = true;
         const fPath = selectedKySoFolderPath || (`ID ${selectedKySoFolderId}`);
         if (lbgRefreshFilesBtn) {
             lbgRefreshFilesBtn.disabled = true;
@@ -1779,6 +1823,7 @@ document.addEventListener('DOMContentLoaded', () => {
             action: 'LIST_KYSO_FOLDER_FILES',
             options: { folderId: selectedKySoFolderId, folderPath: fPath }
         }, (response) => {
+            isLoadingLbgFolderFiles = false;
             if (lbgRefreshFilesBtn) {
                 lbgRefreshFilesBtn.disabled = false;
                 lbgRefreshFilesBtn.textContent = '🔄 Làm mới';
@@ -1914,20 +1959,15 @@ document.addEventListener('DOMContentLoaded', () => {
         lbgCheckApprovalBtn.addEventListener('click', () => checkLbgApprovalStatus(true));
     }
 
-    // Tự động load cây thư mục gốc & kiểm tra tuần BGH đã duyệt khi chuyển sang tab Xuất LBG
-    document.querySelectorAll('.tab-btn[data-tab="lbg"]').forEach(btn => {
-        btn.addEventListener('click', () => {
-            if (!hasAutoLoadedKySoRoot && kySoRootIds.length === 0) {
-                loadKySoFolderNode('0', false);
-            }
-            if (!hasAutoCheckedLbgApproval) {
-                checkLbgApprovalStatus(false);
-            }
-            if (selectedKySoFolderId) {
-                loadLbgFolderFilesInline(false);
-            }
-        });
-    });
+    // Tự động tải thư mục, kiểm tra duyệt BGH & tải Hồ sơ ký số LBG mỗi khi mở Xuất LBG
+    function refreshLbgTabData() {
+        loadKySoFolderNode('0', false);
+        checkLbgApprovalStatus(false);
+        if (selectedKySoFolderId) {
+            loadLbgFolderFilesInline(false);
+        }
+    }
+    window.__dntRefreshLbgTabData = refreshLbgTabData;
 
     if (lbgKetChuyenBtn) {
         lbgKetChuyenBtn.addEventListener('click', async () => {
@@ -1976,7 +2016,15 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     lbgStatus.textContent = `✅ Đã kết chuyển LBG Tuần ${res.tuanHoc} (${res.ngayKy}) vào "${folderPath}"!`;
                     showToast(`Kết chuyển Tuần ${res.tuanHoc} thành công!`);
-                    setTimeout(() => { checkLbgApprovalStatus(false); loadLbgFolderFilesInline(false); }, 600);
+                    if (lbgFolderFilesCard) {
+                        lbgFolderFilesCard.classList.remove('is-collapsed');
+                        try { localStorage.setItem('dnt_collapse_lbg-files', '0'); } catch (e) {}
+                    }
+                    setTimeout(() => {
+                        checkLbgApprovalStatus(false);
+                        isLoadingLbgFolderFiles = false;
+                        loadLbgFolderFilesInline(false);
+                    }, 500);
                 });
             }
         });
@@ -3510,7 +3558,7 @@ document.addEventListener('DOMContentLoaded', () => {
             rangeMode: sdbRangeMode?.value || 'all',
             tuTuan: sdbTuTuan?.value || '1',
             denTuan: sdbDenTuan?.value || '18',
-            concurrency: sdbConcurrency?.value || '8',
+            concurrency: 'auto',
             autoLoadBg: sdbAutoLoadBg?.checked === true,
             scanAllSchool: sdbScanAllSchool?.checked === true,
             dinhMuc: sdbDinhMuc?.value || '19',
@@ -3537,7 +3585,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sdbWeekRangeBox) sdbWeekRangeBox.style.display = (sdbRangeMode?.value === 'range') ? 'flex' : 'none';
         if (sdbTuTuan && c.tuTuan) sdbTuTuan.value = c.tuTuan;
         if (sdbDenTuan && c.denTuan) sdbDenTuan.value = c.denTuan;
-        if (sdbConcurrency && c.concurrency) sdbConcurrency.value = String(c.concurrency);
+        // Concurrency tự cân đối theo tốc độ mạng
         if (sdbAutoLoadBg) sdbAutoLoadBg.checked = c.autoLoadBg === true;
         if (sdbScanAllSchool) sdbScanAllSchool.checked = c.scanAllSchool === true;
         if (sdbDinhMuc && c.dinhMuc !== undefined) sdbDinhMuc.value = c.dinhMuc;
@@ -4298,10 +4346,10 @@ document.addEventListener('DOMContentLoaded', () => {
             rangeMode: sdbRangeMode?.value || 'all',
             tuTuan: sdbTuTuan?.value || '1',
             denTuan: sdbDenTuan?.value || '18',
-            concurrency: sdbConcurrency?.value || '8',
+            concurrency: 'auto',
             autoLoadBg: sdbAutoLoadBg?.checked === true,
             scanAllSchool: sdbScanAllSchool?.checked === true,
-            concurrency: sdbConcurrency?.value || '8',
+            concurrency: 'auto',
             minConsecutiveWeeks: Math.max(1, parseInt(sdbMinConsecutiveWeeks?.value, 10) || 2),
             forceFullRescan
         };
@@ -4514,15 +4562,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (res.lbgApprovalStatus) {
             applyLbgApprovalStatusUI(res.lbgApprovalStatus, false);
         }
-        setTimeout(() => {
-            if (!hasAutoLoadedKySoRoot && kySoRootIds.length === 0) {
-                loadKySoFolderNode('0', false);
-            }
-            if (!hasAutoCheckedLbgApproval) {
-                checkLbgApprovalStatus(false);
-            }
-        }, 900);
         applyLbgConfig(res.lbgConfig || lbgDefaults);
+        setTimeout(() => {
+            refreshLbgTabData();
+        }, 900);
         if (lbgKetChuyenTuan) {
             const curWkLbg = detectCurrentSchoolWeekVn(cachedSchoolWeeksForLbg, res.lbgKhdhData?.lessons || []);
             if (curWkLbg > 0) {
@@ -5684,7 +5727,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 rangeMode: rangeModeSel?.value || 'all',
                 tuTuan: parseInt(tuTuanInput?.value, 10) || 1,
                 denTuan: parseInt(denTuanInput?.value, 10) || 18,
-                concurrency: parseInt(concurrencySel?.value, 10) || 8,
+                concurrency: 'auto',
                 forceFullRescan
             };
             chrome.runtime.sendMessage({ action: 'FETCH_SDB_SIGNED', options: opts }, (resp) => {
@@ -5709,7 +5752,7 @@ document.addEventListener('DOMContentLoaded', () => {
             el.addEventListener('change', () => {
                 schoolConfig.tuTuan = parseInt(tuTuanInput?.value, 10) || 1;
                 schoolConfig.denTuan = parseInt(denTuanInput?.value, 10) || 18;
-                schoolConfig.concurrency = parseInt(concurrencySel?.value, 10) || 8;
+                schoolConfig.concurrency = 'auto';
                 schoolConfig.defaultQuota = Math.max(1, parseFloat(defaultQuotaInput?.value) || 19);
                 saveSchoolConfig();
                 computeSchoolOvertimeStats();
@@ -5807,7 +5850,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (weekRangeBox) weekRangeBox.style.display = (schoolConfig.rangeMode === 'range') ? 'inline-flex' : 'none';
                 if (tuTuanInput) tuTuanInput.value = String(schoolConfig.tuTuan || 1);
                 if (denTuanInput) denTuanInput.value = String(schoolConfig.denTuan || 18);
-                if (concurrencySel) concurrencySel.value = String(schoolConfig.concurrency || 8);
+                // Concurrency tự cân đối theo tốc độ mạng
                 if (defaultQuotaInput) defaultQuotaInput.value = String(schoolConfig.defaultQuota || 19);
                 if (weeksCountInput && schoolConfig.weeksCountManual > 0) weeksCountInput.value = String(schoolConfig.weeksCountManual);
                 latestClassesInfo = st.schoolClassesInfo || null;

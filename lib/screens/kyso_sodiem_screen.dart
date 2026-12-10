@@ -8,11 +8,13 @@ class KySoSoDiemScreen extends StatefulWidget {
     Map<String, dynamic> payload,
   ) onBridgeCall;
   final VoidCallback onOpenVnEduWeb;
+  final int openTrigger;
 
   const KySoSoDiemScreen({
     super.key,
     required this.onBridgeCall,
     required this.onOpenVnEduWeb,
+    this.openTrigger = 0,
   });
 
   @override
@@ -23,7 +25,9 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
   final TextEditingController _accountCtrl = TextEditingController();
   final TextEditingController _seriCtrl = TextEditingController();
 
-  final Set<int> _selectedRoles = <int>{1, 2, 3}; // 1 = GVBM, 2 = GVCN, 3 = BGH
+  int _roleFilter = 0; // 0 = Tất cả, 1 = GVBM, 2 = GVCN, 3 = BGH
+  List<int> get _activeRoles =>
+      _roleFilter == 0 ? const [1, 2, 3] : <int>[_roleFilter];
   int _trangThaiKy = 1; // 1 = Chưa ký, 2 = Đã ký
   static const int _hocKy = 0; // Mặc định luôn là Cả năm
   String _giaoVienId = '';
@@ -52,6 +56,14 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _initAndLoad();
+  }
+
+  @override
+  void didUpdateWidget(covariant KySoSoDiemScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.openTrigger != oldWidget.openTrigger && !_signing) {
+      _loadList();
+    }
   }
 
   @override
@@ -213,7 +225,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
       _monPhuLoadingIds.clear();
     });
 
-    final roles = _selectedRoles.toList()..sort();
+    final roles = _activeRoles;
     final responses = await Future.wait(
       roles.map(
         (role) => widget.onBridgeCall('MOBILE_SDTH_LIST', {
@@ -803,104 +815,158 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
               Row(
                 children: [
                   Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final r in [
-                            (1, 'GV Bộ môn'),
-                            (2, 'GV Chủ nhiệm'),
-                            (3, 'Ban giám hiệu'),
-                          ]) ...[
-                            FilterChip(
-                              selected: _selectedRoles.contains(r.$1),
-                              label: Text(r.$2, style: const TextStyle(fontSize: 12.5)),
-                              visualDensity: VisualDensity.compact,
-                              onSelected: _signing
-                                  ? null
-                                  : (sel) {
-                                      setState(() {
-                                        if (sel) {
-                                          _selectedRoles.add(r.$1);
-                                        } else if (_selectedRoles.length > 1) {
-                                          _selectedRoles.remove(r.$1);
-                                        }
-                                      });
-                                      _loadList();
-                                    },
-                            ),
-                            const SizedBox(width: 6),
+                    flex: 6,
+                    child: Container(
+                      height: 40,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF1E293B)
+                            : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark
+                              ? const Color(0xFF334155)
+                              : const Color(0xFFCBD5E1),
+                        ),
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<int>(
+                          value: _roleFilter,
+                          isExpanded: true,
+                          isDense: true,
+                          borderRadius: BorderRadius.circular(12),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: cs.onSurface,
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 0, child: Text('Tất cả vai trò', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(value: 1, child: Text('Giáo viên bộ môn', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(value: 2, child: Text('Giáo viên chủ nhiệm', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(value: 3, child: Text('Ban giám hiệu', overflow: TextOverflow.ellipsis)),
                           ],
-                        ],
+                          onChanged: _signing
+                              ? null
+                              : (val) {
+                                  if (val == null || val == _roleFilter) return;
+                                  setState(() => _roleFilter = val);
+                                  _loadList();
+                                },
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  Builder(
-                    builder: (_) {
-                      final hasCreds = _accountCtrl.text.trim().isNotEmpty &&
-                          _seriCtrl.text.trim().isNotEmpty;
-                      return IconButton.filledTonal(
-                        tooltip: hasCreds
-                            ? 'Đã có tài khoản SmartCA'
-                            : 'Chưa có tài khoản SmartCA',
-                        style: IconButton.styleFrom(
-                          backgroundColor: hasCreds
-                              ? const Color(0xFF10B981).withValues(alpha: 0.18)
-                              : Colors.grey.withValues(alpha: 0.18),
-                          foregroundColor: hasCreds
-                              ? const Color(0xFF10B981)
-                              : Colors.grey,
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 4,
+                    child: Container(
+                      height: 40,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF1E293B)
+                            : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: isDark
+                              ? const Color(0xFF334155)
+                              : const Color(0xFFCBD5E1),
                         ),
-                        onPressed: () => setState(
-                            () => _showSmartCaConfig = !_showSmartCaConfig),
-                        icon: Icon(
-                          _showSmartCaConfig
-                              ? Icons.key_off_rounded
-                              : Icons.vpn_key_rounded,
+                      ),
+                      child: DropdownButtonHideUnderline(
+                        child: DropdownButton<int>(
+                          value: _trangThaiKy,
+                          isExpanded: true,
+                          isDense: true,
+                          borderRadius: BorderRadius.circular(12),
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: cs.onSurface,
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 1, child: Text('Chưa ký', overflow: TextOverflow.ellipsis)),
+                            DropdownMenuItem(value: 2, child: Text('Đã ký', overflow: TextOverflow.ellipsis)),
+                          ],
+                          onChanged: _signing
+                              ? null
+                              : (val) {
+                                  if (val == null || val == _trangThaiKy) return;
+                                  setState(() => _trangThaiKy = val);
+                                  _loadList();
+                                },
                         ),
-                      );
-                    },
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton.filledTonal(
-                    tooltip: 'Tải lại danh sách',
-                    onPressed: (_loading || _signing) ? null : _loadList,
-                    icon: const Icon(Icons.refresh_rounded),
+                      ),
+                    ),
                   ),
                 ],
               ),
               const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    ChoiceChip(
-                      selected: _trangThaiKy == 1,
-                      label: const Text('Chưa ký'),
-                      onSelected: _signing
-                          ? null
-                          : (_) {
-                              setState(() => _trangThaiKy = 1);
-                              _loadList();
-                            },
+              Row(
+                children: [
+                  Builder(
+                    builder: (_) {
+                      final hasCreds = _accountCtrl.text.trim().isNotEmpty &&
+                          _seriCtrl.text.trim().isNotEmpty;
+                      final bgColor = hasCreds
+                          ? (isDark
+                              ? const Color(0xFF10B981).withValues(alpha: 0.18)
+                              : const Color(0xFFECFDF5))
+                          : (isDark
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFFF1F5F9));
+                      final fgColor = hasCreds
+                          ? (isDark
+                              ? const Color(0xFF6EE7B7)
+                              : const Color(0xFF047857))
+                          : (isDark
+                              ? const Color(0xFFCBD5E1)
+                              : const Color(0xFF475569));
+                      final borderColor = hasCreds
+                          ? (isDark
+                              ? const Color(0xFF34D399).withValues(alpha: 0.45)
+                              : const Color(0xFF6EE7B7))
+                          : (isDark
+                              ? const Color(0xFF334155)
+                              : const Color(0xFFCBD5E1));
+                      return OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          backgroundColor: bgColor,
+                          foregroundColor: fgColor,
+                          side: BorderSide(color: borderColor),
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          minimumSize: const Size(0, 34),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onPressed: () => setState(
+                            () => _showSmartCaConfig = !_showSmartCaConfig),
+                        child: const Text(
+                          '🔑 SmartCA',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                        ),
+                      );
+                    },
+                  ),
+                  const Spacer(),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                      minimumSize: const Size(0, 34),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
-                    const SizedBox(width: 6),
-                    ChoiceChip(
-                      selected: _trangThaiKy == 2,
-                      label: const Text('Đã ký'),
-                      onSelected: _signing
-                          ? null
-                          : (_) {
-                              setState(() => _trangThaiKy = 2);
-                              _loadList();
-                            },
-                    ),
-
-                  ],
-                ),
+                    onPressed: (_loading || _signing) ? null : _loadList,
+                    icon: const Icon(Icons.refresh_rounded, size: 16),
+                    label: const Text('Làm mới', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                  ),
+                ],
               ),
-              if (_selectedRoles.contains(2) && _trangThaiKy == 1) ...[
+              if ((_roleFilter == 0 || _roleFilter == 2) && _trangThaiKy == 1) ...[
                 const SizedBox(height: 6),
                 Container(
                   width: double.infinity,

@@ -1060,12 +1060,50 @@
     // ==================== TÌM GIÁO VIÊN DẠY THAY (LBG TOÀN TRƯỜNG / THEO TỔ) ====================
     const dayThayExcelCache = new Map(); // key: `${year}_${gvId}_${hk}` -> parsed lessons array
 
+    // ==================== TỰ ĐỘNG CÂN ĐỐI TỐC ĐỘ TẢI THEO TỐC ĐỘ WI-FI / MẠNG ====================
+    function getAdaptiveNetworkProfile({ cap = 12, background = false } = {}) {
+        const conn = (typeof navigator !== 'undefined')
+            ? (navigator.connection || navigator.mozConnection || navigator.webkitConnection || null)
+            : null;
+        const downlink = Number(conn?.downlink) || 0; // Mbps
+        const rtt = Number(conn?.rtt) || 0; // ms
+        const eff = String(conn?.effectiveType || '').toLowerCase();
+        const saveData = conn?.saveData === true;
+
+        let initial = background ? 2 : 6;
+        let maxW = background ? 3 : Math.min(cap, 10);
+        let minW = 1;
+        let label = 'Wi-Fi trung bình';
+
+        if (saveData || eff === 'slow-2g' || eff === '2g' || (downlink > 0 && downlink < 1.5) || rtt > 450) {
+            initial = background ? 1 : 2;
+            maxW = background ? 2 : Math.min(cap, 3);
+            label = 'Mạng chậm';
+        } else if (eff === '3g' || (downlink > 0 && downlink < 5) || rtt > 220) {
+            initial = background ? 2 : 4;
+            maxW = background ? 2 : Math.min(cap, 6);
+            label = 'Mạng vừa';
+        } else if (downlink >= 10 && (rtt === 0 || rtt <= 100)) {
+            initial = background ? 3 : Math.min(cap, 8);
+            maxW = background ? 4 : Math.min(cap, 12);
+            label = 'Wi-Fi nhanh';
+        } else if (downlink >= 5) {
+            initial = background ? 2 : Math.min(cap, 6);
+            maxW = background ? 3 : Math.min(cap, 10);
+            label = 'Wi-Fi ổn định';
+        }
+
+        initial = Math.max(minW, Math.min(maxW, initial));
+        return { initial, min: minW, max: Math.max(minW, maxW), label };
+    }
+
     async function runWithConcurrency(items, maxWorkers, workerFn) {
         const list = Array.isArray(items) ? items : [];
         if (list.length === 0) return [];
         const results = new Array(list.length);
         let nextIdx = 0;
-        const workerCount = Math.min(Math.max(1, maxWorkers || 16), list.length);
+        const prof = getAdaptiveNetworkProfile({ cap: Math.max(2, maxWorkers || 12), background: false });
+        const workerCount = Math.min(prof.initial, list.length);
         const workers = Array.from({ length: workerCount }, async () => {
             while (nextIdx < list.length) {
                 const cur = nextIdx++;
@@ -4027,13 +4065,24 @@
             };
 
             if (totalTasks > 0) {
-                const CONCURRENCY = Math.max(1, Math.min(32, parseInt(options.concurrency ?? st.sdbSalaryConfig?.concurrency, 10) || 8));
-                const yieldMs = 0;
+                const isBgSync = options.backgroundMode === true;
+                const netProf = getAdaptiveNetworkProfile({ cap: isBgSync ? 4 : 12, background: isBgSync });
+                let targetConcurrency = netProf.initial;
+                let activeWorkers = 0;
+                let yieldMs = isBgSync ? 80 : 0;
+                let emaLatencyMs = 0;
+                let recentErrors = 0;
+                let sampleCount = 0;
                 let lastProgMs = 0;
-                setProgress(`⚡ Đang tải ${totalTasks} trang có tiết (${CONCURRENCY} luồng${radarSkipped ? `, bỏ ${radarSkipped} trống` : ''}${cacheHits ? `, đệm ${cacheHits}` : ''})...`, 0, totalTasks);
-                const worker = async () => {
+                setProgress(`⚡ Đang tải ${totalTasks} trang có tiết (tự cân đối ${targetConcurrency} luồng • ${netProf.label}${radarSkipped ? `, bỏ ${radarSkipped} trống` : ''}${cacheHits ? `, đệm ${cacheHits}` : ''})...`, 0, totalTasks);
+                const worker = async (workerIdx) => {
                     while (cursor < totalTasks && !abortSignal.aborted) {
+                        while (workerIdx >= targetConcurrency && cursor < totalTasks && !abortSignal.aborted) {
+                            await new Promise(r => setTimeout(r, 120));
+                        }
+                        if (cursor >= totalTasks || abortSignal.aborted) break;
                         const job = tasks[cursor++];
+                        activeWorkers++;
                         const qs = new URLSearchParams({
                             load: 'app.sodaubai.serv.so_dau_bai',
                             capHoc: job.capHoc,
@@ -4044,9 +4093,12 @@
                             app_nam_hoc: year,
                             my_token: token
                         }).toString();
+                        const reqStart = performance.now();
+                        let reqOk = false;
                         try {
                             const res = await fetch(`${origin}/v5/?${qs}`, { credentials: 'include', signal: abortSignal });
                             if (res.ok) {
+                                reqOk = true;
                                 const htmlTxt = await res.text();
                                 let allClassLessons = [];
                                 if (htmlTxt && htmlTxt.includes('chitiet_id=')) {
@@ -4068,13 +4120,33 @@
                                     if (personalFound.length > 0) allLessons.push(...personalFound);
                                 }
                             }
-                        } catch (_) {}
+                        } catch (_) {} finally {
+                            activeWorkers = Math.max(0, activeWorkers - 1);
+                        }
+                        const reqMs = performance.now() - reqStart;
+                        emaLatencyMs = emaLatencyMs === 0 ? reqMs : (emaLatencyMs * 0.7 + reqMs * 0.3);
+                        if (!reqOk && !abortSignal.aborted) recentErrors++;
+                        sampleCount++;
+                        if (sampleCount >= 4) {
+                            if (recentErrors > 0 || emaLatencyMs > 1200) {
+                                targetConcurrency = Math.max(netProf.min, Math.floor(targetConcurrency * 0.7));
+                                yieldMs = isBgSync ? 180 : 100;
+                            } else if (emaLatencyMs > 700) {
+                                targetConcurrency = Math.max(netProf.min, targetConcurrency - 1);
+                                yieldMs = isBgSync ? 120 : 40;
+                            } else if (emaLatencyMs < 350 && recentErrors === 0) {
+                                targetConcurrency = Math.min(netProf.max, targetConcurrency + 1);
+                                yieldMs = isBgSync ? 60 : 0;
+                            }
+                            recentErrors = 0;
+                            sampleCount = 0;
+                        }
                         doneCount++;
                         if (!abortSignal.aborted && yieldMs > 0) await new Promise(r => setTimeout(r, yieldMs));
                         const nowProgMs = performance.now();
                         if (nowProgMs - lastProgMs >= 250 || doneCount === totalTasks) {
                             lastProgMs = nowProgMs;
-                            setProgress(`⚡ Đang tải SĐB: ${doneCount}/${totalTasks} trang • ${allLessons.length} tiết`, doneCount, totalTasks);
+                            setProgress(`⚡ Đang tải SĐB: ${doneCount}/${totalTasks} trang • ${allLessons.length} tiết (${targetConcurrency} luồng tự động)`, doneCount, totalTasks);
                         }
                         if (!isSchoolMode && doneCount % 24 === 0 && doneCount < totalTasks && allLessons.length > 0 && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
                             const snapLessons = allLessons.slice();
@@ -4092,7 +4164,8 @@
                         }
                     }
                 };
-                await Promise.all(Array.from({ length: Math.min(CONCURRENCY, totalTasks) }, worker));
+                const poolSize = Math.min(netProf.max, totalTasks);
+                await Promise.all(Array.from({ length: poolSize }, (_, idx) => worker(idx)));
             }
 
             allLessons.sort((a, b) => {
@@ -4762,7 +4835,7 @@
             }
 
             // Chạy song song 6 luồng theo từng lớp-tuần để tốc độ nhanh gấp 5–6 lần
-            const API_SIGN_CONCURRENCY = Math.min(6, Math.max(1, activeGroups.length));
+            const API_SIGN_CONCURRENCY = Math.min(getAdaptiveNetworkProfile({ cap: 6, background: false }).initial, Math.max(1, activeGroups.length));
             let grpCursor = 0;
             let lastProgUpdate = 0;
             const updateProgThrottled = (force = false) => {
@@ -5952,7 +6025,7 @@
                                     tuTuan: cfg.tuTuan || '1',
                                     denTuan: cfg.denTuan || '18',
                                     scanAllSchool: cfg.scanAllSchool === true,
-                                    concurrency: cfg.concurrency || '8',
+                                    backgroundMode: true,
                                     minConsecutiveWeeks: cfg.minConsecutiveWeeks || '2',
                                     forceFullRescan: false,
                                     isBgAuto: true

@@ -41,6 +41,9 @@
             <button type="button" class="tab-btn" data-tab="sdb" role="tab" aria-selected="false">
                 <span>📖 SĐB</span>
             </button>
+            <button type="button" class="tab-btn" data-tab="school-ot" role="tab" aria-selected="false">
+                <span>⏱️ Thừa giờ</span>
+            </button>
             <button type="button" class="tab-btn" data-tab="daythay" role="tab" aria-selected="false">
                 <span>🔄 Dạy thay</span>
             </button>
@@ -530,74 +533,78 @@
                 </label>
             </div>
 
-            <div class="card">
-                <div class="card-title">
+            <div class="card dnt-collapsible-card is-collapsed" data-collapse-key="lbg-signers" data-default-collapsed="1">
+                <div class="card-title dnt-collapse-toggle">
                     <span>🖊️ Thông tin người ký duyệt</span>
-                    <span class="hint-text">Tự động lưu</span>
+                    <span style="display:inline-flex;align-items:center;gap:6px;">
+                        <span class="hint-text">Tự động lưu</span>
+                        <span class="dnt-collapse-chevron" aria-hidden="true">▾</span>
+                    </span>
                 </div>
-                <div class="grid-2">
-                    <div class="form-group">
-                        <label for="lbgChucVuBGH">Chức vụ BGH ký</label>
-                        <input type="text" id="lbgChucVuBGH" value="Phó Hiệu trưởng" placeholder="VD: Phó Hiệu trưởng">
-                    </div>
-                    <div class="form-group">
-                        <label for="lbgTenBGH">Tên BGH ký</label>
-                        <input type="text" id="lbgTenBGH" value="Nguyễn Văn Khang" placeholder="VD: Nguyễn Văn Khang">
-                    </div>
-                    <div class="form-group">
-                        <label for="lbgChucVuTCM">Chức vụ TCM</label>
-                        <input type="text" id="lbgChucVuTCM" value="Tổ trưởng chuyên môn" placeholder="VD: Tổ trưởng chuyên môn">
-                    </div>
-                    <div class="form-group">
-                        <label for="lbgTenTCM">Tên người ký (TCM)</label>
-                        <input type="text" id="lbgTenTCM" value="Nguyễn Văn Ngọc" placeholder="VD: Nguyễn Văn Ngọc">
+                <div class="dnt-collapse-body">
+                    <div class="grid-2">
+                        <div class="form-group">
+                            <label for="lbgChucVuBGH">Chức vụ BGH ký</label>
+                            <input type="text" id="lbgChucVuBGH" value="Phó Hiệu trưởng" placeholder="VD: Phó Hiệu trưởng">
+                        </div>
+                        <div class="form-group">
+                            <label for="lbgTenBGH">Tên BGH ký</label>
+                            <input type="text" id="lbgTenBGH" value="Nguyễn Văn Khang" placeholder="VD: Nguyễn Văn Khang">
+                        </div>
+                        <div class="form-group">
+                            <label for="lbgChucVuTCM">Chức vụ TCM</label>
+                            <input type="text" id="lbgChucVuTCM" value="Tổ trưởng chuyên môn" placeholder="VD: Tổ trưởng chuyên môn">
+                        </div>
+                        <div class="form-group">
+                            <label for="lbgTenTCM">Tên người ký (TCM)</label>
+                            <input type="text" id="lbgTenTCM" value="Nguyễn Văn Ngọc" placeholder="VD: Nguyễn Văn Ngọc">
+                        </div>
                     </div>
                 </div>
             </div>
 
-            <div class="card lbg-card">
-                <div class="card-title">
+            <div class="card lbg-card dnt-collapsible-card is-collapsed" data-collapse-key="lbg-options" data-default-collapsed="1">
+                <div class="card-title dnt-collapse-toggle">
                     <span>☑️ Tùy chọn hiển thị trên Lịch báo giảng</span>
+                    <span class="dnt-collapse-chevron" aria-hidden="true">▾</span>
                 </div>
-                <div class="lbg-checklist">
-                    <label class="lbg-check-card">
-                        <input type="checkbox" id="lbg_cb_bo_buoi" checked>
-                        <span>Bỏ các các buổi không có tiết</span>
-                    </label>
-                    <label class="lbg-check-card">
-                        <input type="checkbox" id="lbg_cb_an_phan_mon">
-                        <span>Ẩn cột phân môn</span>
-                    </label>
-                    <label class="lbg-check-card">
-                        <input type="checkbox" id="lbg_cb_gv_ky" checked>
-                        <span>Hiển thị phần Giáo viên ký</span>
-                    </label>
-                    <label class="lbg-check-card">
-                        <input type="checkbox" id="lbg_cb_tcm_ky" checked>
-                        <span>Hiển thị phần TCM ký</span>
-                    </label>
-                    <label class="lbg-check-card">
-                        <input type="checkbox" id="lbg_cb_ld_ky" checked>
-                        <span>Hiển thị phần Lãnh đạo ký</span>
-                    </label>
-                    <label class="lbg-check-card">
-                        <input type="checkbox" id="lbg_cb_nx_ld" checked>
-                        <span>Nhận xét của Lãnh đạo</span>
-                    </label>
-                    <label class="lbg-check-card full-span">
-                        <input type="checkbox" id="lbg_cb_nx_tcm" checked>
-                        <span>Hiển thị phần nhận xét của Tổ chuyên môn</span>
-                    </label>
+                <div class="dnt-collapse-body">
+                    <div class="lbg-checklist">
+                        <label class="lbg-check-card">
+                            <input type="checkbox" id="lbg_cb_bo_buoi" checked>
+                            <span>Bỏ các các buổi không có tiết</span>
+                        </label>
+                        <label class="lbg-check-card">
+                            <input type="checkbox" id="lbg_cb_an_phan_mon">
+                            <span>Ẩn cột phân môn</span>
+                        </label>
+                        <label class="lbg-check-card">
+                            <input type="checkbox" id="lbg_cb_gv_ky" checked>
+                            <span>Hiển thị phần Giáo viên ký</span>
+                        </label>
+                        <label class="lbg-check-card">
+                            <input type="checkbox" id="lbg_cb_tcm_ky" checked>
+                            <span>Hiển thị phần TCM ký</span>
+                        </label>
+                        <label class="lbg-check-card">
+                            <input type="checkbox" id="lbg_cb_ld_ky" checked>
+                            <span>Hiển thị phần Lãnh đạo ký</span>
+                        </label>
+                        <label class="lbg-check-card">
+                            <input type="checkbox" id="lbg_cb_nx_ld" checked>
+                            <span>Nhận xét của Lãnh đạo</span>
+                        </label>
+                        <label class="lbg-check-card full-span">
+                            <input type="checkbox" id="lbg_cb_nx_tcm" checked>
+                            <span>Hiển thị phần nhận xét của Tổ chuyên môn</span>
+                        </label>
+                    </div>
                 </div>
             </div>
 
             <div class="card dnt-lbg-transfer-card">
                 <div class="card-title" style="flex-wrap:wrap;gap:4px;">
                     <span class="dnt-accent-violet">📤 Kết chuyển Lịch báo giảng (Ký số API)</span>
-                    <div style="display:inline-flex;gap:4px;">
-                        <button type="button" class="small-btn" id="lbgCheckApprovalBtn" title="Kiểm tra BGH đã duyệt Lịch báo giảng tới tuần nào">✅ Kiểm tra duyệt</button>
-                        <button type="button" class="small-btn" id="lbgLoadFoldersBtn" title="Tải lại cây thư mục hồ sơ ký số từ vnEdu">🔄 Thư mục</button>
-                    </div>
                 </div>
                 <div id="lbgApprovalBanner" class="dnt-approval-banner">⏳ Đang kiểm tra trạng thái duyệt LBG của BGH...</div>
                 <div class="grid-2" style="gap:8px;margin-bottom:8px;">
@@ -612,37 +619,39 @@
                 </div>
                 <div class="form-group" style="margin:0 0 8px 0;">
                     <div style="display:flex;align-items:stretch;gap:5px;margin-bottom:6px;">
-                        <div id="lbgSelectedFolderBar" class="lbg-folder-selected" style="flex:1;margin-bottom:0;cursor:pointer;user-select:none;" title="Bấm để thu gọn / mở rộng cây thư mục">📁 Chưa chọn thư mục — bấm vào tên thư mục bên dưới để chọn</div>
-                        <button type="button" class="small-btn dnt-btn-tint-blue" id="lbgOpenFolderBtn" title="Tải danh sách hồ sơ đang có trong thư mục đã chọn ngay tại đây">📂 Xem hồ sơ</button>
+                        <div id="lbgSelectedFolderBar" class="lbg-folder-selected" style="flex:1;margin-bottom:0;cursor:pointer;user-select:none;" title="Bấm để mở/thu gọn và tự động tải lại cây thư mục">📁 Chưa chọn thư mục — bấm vào tên thư mục bên dưới để chọn</div>
                     </div>
                     <button type="button" class="btn btn-primary" id="lbgKetChuyenBtn" style="width:100%;margin-bottom:8px;background:linear-gradient(135deg,#059669,#10b981);">📤 Kết chuyển Lịch báo giảng</button>
                     <div id="lbgFolderPickerBody">
                         <input type="text" id="lbgFolderSearch" placeholder="🔍 Lọc nhanh tên thư mục đã mở (VD: Lịch báo giảng, Tổ KHTN)..." style="margin-bottom:5px;padding:4px 8px;font-size:12px;">
                         <div id="lbgFolderTree" class="lbg-folder-tree">
-                            <div class="lbg-tree-empty">⏳ Đang chờ tải cây thư mục ký số...</div>
+                            <div class="lbg-tree-empty">⏳ Đang tải cây thư mục ký số...</div>
                         </div>
                     </div>
                 </div>
             </div>
 
-            <div class="card" id="lbgFolderFilesCard">
-                <div class="card-title" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
-                    <span class="dnt-accent-indigo">📂 Hồ sơ trong thư mục ký số <span id="lbgFolderFilesCount" class="dnt-count-badge">0</span></span>
+            <div class="card dnt-collapsible-card" id="lbgFolderFilesCard" data-collapse-key="lbg-files" data-default-collapsed="0">
+                <div class="card-title dnt-collapse-toggle" style="flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+                    <span class="dnt-accent-indigo">📂 Hồ sơ ký số LBG <span id="lbgFolderFilesCount" class="dnt-count-badge">0</span></span>
                     <div style="display:inline-flex;align-items:center;gap:5px;">
                         <button type="button" class="small-btn dnt-smartca-toggle-btn" id="lbgToggleSmartCaBtn" title="Cấu hình tài khoản ký số VNPT SmartCA">🔑 SmartCA</button>
                         <button type="button" class="small-btn" id="lbgRefreshFilesBtn" title="Làm mới danh sách hồ sơ trong thư mục" style="padding:3px 8px;font-size:11.5px;">🔄 Làm mới</button>
+                        <span class="dnt-collapse-chevron" aria-hidden="true">▾</span>
                     </div>
                 </div>
-                <div id="lbgInlineSmartCaBox" class="dnt-smartca-box" style="display:none;">
-                    <div class="dnt-smartca-title">🔑 Tài khoản VNPT SmartCA (tự lưu cho các lần ký sau)</div>
-                    <div style="display:flex;flex-direction:column;gap:5px;">
-                        <input type="text" id="lbgInlineSmartCaUser" placeholder="Tài khoản SmartCA (số CCCD)">
-                        <input type="text" id="lbgInlineSmartCaSeri" placeholder="Serial CTS (tự nhận khi đã từng ký)">
+                <div class="dnt-collapse-body">
+                    <div id="lbgInlineSmartCaBox" class="dnt-smartca-box" style="display:none;">
+                        <div class="dnt-smartca-title">🔑 Tài khoản VNPT SmartCA (tự lưu cho các lần ký sau)</div>
+                        <div style="display:flex;flex-direction:column;gap:5px;">
+                            <input type="text" id="lbgInlineSmartCaUser" placeholder="Tài khoản SmartCA (số CCCD)">
+                            <input type="text" id="lbgInlineSmartCaSeri" placeholder="Serial CTS (tự nhận khi đã từng ký)">
+                        </div>
                     </div>
-                </div>
-                <div id="lbgFolderFilesMeta" class="dnt-folder-files-meta">Chọn một thư mục ký số ở trên để xem danh sách hồ sơ tại đây.</div>
-                <div id="lbgFolderFilesList" style="display:flex;flex-direction:column;gap:7px;">
-                    <div class="dnt-empty-state">Chưa tải danh sách hồ sơ.</div>
+                    <div id="lbgFolderFilesMeta" class="dnt-folder-files-meta">Chọn một thư mục ký số ở trên để xem danh sách hồ sơ tại đây.</div>
+                    <div id="lbgFolderFilesList" style="display:flex;flex-direction:column;gap:7px;">
+                        <div class="dnt-empty-state">Đang tải danh sách hồ sơ...</div>
+                    </div>
                 </div>
             </div>
 
@@ -752,16 +761,7 @@
                     <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;color:#475569;cursor:pointer;margin:0;" title="Tự động tải ngầm SĐB ngay khi mở hoặc làm mới trang vnEdu">
                         <input type="checkbox" id="sdbAutoLoadBg" style="width:auto;margin:0;"> Tự tải nền
                     </label>
-                    <div style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;">
-                        <label for="sdbConcurrency" style="font-size:12px;font-weight:600;color:#475569;margin:0;white-space:nowrap;">Luồng:</label>
-                        <select id="sdbConcurrency" style="width:auto;padding:2px 5px;font-size:12px;font-weight:600;" title="Số luồng tải đồng thời (mặc định 8 luồng kèm ra-đa tự lọc toàn trường)">
-                            <option value="1">1 luồng</option>
-                            <option value="2">2 luồng</option>
-                            <option value="4">4 luồng</option>
-                            <option value="8" selected>8 luồng (Khuyên dùng)</option>
-                            <option value="16">16 luồng (Tối đa)</option>
-                        </select>
-                    </div>
+
                 </div>
                 <details id="sdbFetchDetailBox" style="display:none;margin-top:5px;">
                     <summary id="sdbFetchDetailSummary" style="font-size:12px;font-weight:600;color:#1d4ed8;cursor:pointer;">📊 Chi tiết các lớp &amp; khối đã tải</summary>
@@ -929,15 +929,7 @@
                         <span>đến</span>
                         <input type="number" id="schoolOtDenTuan" min="1" max="40" value="18" style="width:52px;text-align:center;">
                     </div>
-                    <div style="display:inline-flex;align-items:center;gap:4px;">
-                        <label for="schoolOtConcurrency" style="font-size:12px;font-weight:600;margin:0;white-space:nowrap;">Luồng:</label>
-                        <select id="schoolOtConcurrency" style="width:auto;min-width:96px;font-size:12.5px;font-weight:600;">
-                            <option value="2">2 luồng (Nhẹ)</option>
-                            <option value="4">4 luồng</option>
-                            <option value="8" selected>8 luồng</option>
-                            <option value="12">12 luồng</option>
-                        </select>
-                    </div>
+
                 </div>
                 <div class="grid-2" style="margin-top:10px;">
                     <div class="form-group" style="margin:0;">

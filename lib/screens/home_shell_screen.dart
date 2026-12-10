@@ -39,6 +39,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
   // 0: vnEdu (Trang chủ), 1: TKB, 2: Thông báo, 3: Tra cứu, 4: Tài khoản, 5: Chức năng mở rộng (overlay)
   int _currentTab = 0;
+  int _kySoOpenTrigger = 0;
   int _previousNavTab = 0;
   int? _jumpWeekNum;
   int? _jumpThuNum;
@@ -760,7 +761,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   'mode': 'personal',
                   'rangeMode': 'all',
                   'isBgAuto': true,
-                  'concurrency': 2,
+                  'backgroundMode': true,
                 },
               },
             )
@@ -785,7 +786,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   'scanAllSchool': true,
                   'rangeMode': 'all',
                   'isBgAuto': true,
-                  'concurrency': 2,
+                  'backgroundMode': true,
                 },
               },
             )
@@ -1068,6 +1069,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           _previousNavTab = _currentTab;
         }
         _currentTab = 8;
+        _kySoOpenTrigger++;
       });
       return;
     }
@@ -1085,7 +1087,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     await _bridge.panelController?.evaluateJavascript(source: '''
       (function() {
         var btn = document.querySelector('.tab-btn[data-tab="$tabId"]');
-        if (btn) btn.click();
+        if (btn) {
+          btn.click();
+        } else if (typeof window.dntSwitchTab === 'function') {
+          window.dntSwitchTab('$tabId', true);
+        }
       })();
     ''');
   }
@@ -2023,6 +2029,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               onJumpToKySoSdb: () => setState(() {
                 _previousNavTab = 2;
                 _currentTab = 8;
+                _kySoOpenTrigger++;
               }),
               isFillingSoKet: _isFillingSoKet,
               onAutoFillSoKetGvcn: _autoFillMissingSoKetFromAlert,
@@ -2106,6 +2113,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
             // 8: Ký số Sổ điểm tổng hợp (SmartCA)
             KySoSoDiemScreen(
+              openTrigger: _kySoOpenTrigger,
               onBridgeCall: (action, payload) async {
                 if (_bridge.pageController == null) {
                   return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};

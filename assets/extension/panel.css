@@ -2236,7 +2236,7 @@ body.dark-mode .dt-reload-btn {
     font-size: 12px !important;
 }
 .dt-table {
-    table-layout: fixed;
+    table-layout: auto;
 }
 .dt-table th, .dt-table td {
     padding: 5px 6px;

@@ -1940,37 +1940,77 @@ body.dark-mode .lbg-kyso-preview-link {
   flex-shrink: 0 !important;
 }
 .lbg-kyso-sign-btn {
-  background: #eff6ff !important;
-  color: #0068b7 !important;
-  border: 1px solid #93c5fd !important;
-  padding: 6px 10px !important;
-  border-radius: 10px !important;
+  background: linear-gradient(135deg, #0068b7, #0284c7) !important;
+  color: #ffffff !important;
+  border: 1px solid #0284c7 !important;
+  padding: 9px 16px !important;
+  min-height: 38px !important;
+  border-radius: 12px !important;
   font-weight: 700 !important;
-  font-size: 12px !important;
+  font-size: 13.5px !important;
   white-space: nowrap !important;
   cursor: pointer !important;
+  box-shadow: 0 2px 6px rgba(0, 104, 183, 0.22) !important;
 }
 body.dnt-dark-mode .lbg-kyso-sign-btn,
 body.dark-mode .lbg-kyso-sign-btn {
-  background: rgba(14, 165, 233, 0.2) !important;
-  color: #7dd3fc !important;
-  border-color: rgba(56, 189, 248, 0.45) !important;
+  background: linear-gradient(135deg, #0284c7, #0ea5e9) !important;
+  color: #ffffff !important;
+  border-color: rgba(56, 189, 248, 0.65) !important;
+  box-shadow: 0 2px 8px rgba(14, 165, 233, 0.28) !important;
 }
 .lbg-kyso-del-btn {
   background: #fee2e2 !important;
   color: #b91c1c !important;
   border: 1px solid #fca5a5 !important;
-  padding: 6px 9px !important;
-  border-radius: 10px !important;
-  font-weight: 700 !important;
-  font-size: 12px !important;
+  padding: 3px 6px !important;
+  min-height: 26px !important;
+  min-width: 26px !important;
+  border-radius: 8px !important;
+  font-weight: 600 !important;
+  font-size: 11px !important;
+  line-height: 1 !important;
   cursor: pointer !important;
+  opacity: 0.88 !important;
 }
 body.dnt-dark-mode .lbg-kyso-del-btn,
 body.dark-mode .lbg-kyso-del-btn {
-  background: rgba(239, 68, 68, 0.2) !important;
+  background: rgba(239, 68, 68, 0.16) !important;
   color: #fca5a5 !important;
-  border-color: rgba(248, 113, 113, 0.45) !important;
+  border-color: rgba(248, 113, 113, 0.38) !important;
+}
+
+/* Collapsible cards (Xuất lịch báo giảng) */
+.dnt-collapsible-card > .card-title.dnt-collapse-toggle {
+  cursor: pointer !important;
+  user-select: none !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+}
+.dnt-collapsible-card.is-collapsed > .card-title.dnt-collapse-toggle {
+  margin-bottom: 0 !important;
+}
+.dnt-collapsible-card.is-collapsed > .dnt-collapse-body {
+  display: none !important;
+}
+.dnt-collapse-chevron {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 22px !important;
+  height: 22px !important;
+  border-radius: 999px !important;
+  background: rgba(148, 163, 184, 0.16) !important;
+  color: var(--text-muted) !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  transition: transform 0.18s ease !important;
+  flex-shrink: 0 !important;
+}
+.dnt-collapsible-card.is-collapsed .dnt-collapse-chevron {
+  transform: rotate(-90deg) !important;
 }
 .lbg-kyso-file-meta {
   display: flex !important;
@@ -2360,4 +2400,90 @@ body.dark-mode .school-ot-diff.is-zero {
 body.dnt-dark-mode .school-ot-total-row td,
 body.dark-mode .school-ot-total-row td {
   background: #0f172a !important;
+}
+
+
+/* ===== v1.4.83: Fix Tìm GV dạy thay (#dtResultTable) column overlap, left clipping & vertical stretch ===== */
+.dt-table-wrap > .dt-table,
+#dtResultTable {
+  table-layout: auto !important;
+  min-width: 820px !important;
+  width: 100% !important;
+  border-collapse: collapse !important;
+}
+#dtResultTable th,
+#dtResultTable td {
+  padding: 8px 8px !important;
+  vertical-align: top !important;
+  line-height: 1.4 !important;
+  box-sizing: border-box !important;
+}
+#dtResultTable th {
+  vertical-align: middle !important;
+  white-space: nowrap !important;
+  text-align: center !important;
+}
+#dtResultTable th:nth-child(1),
+#dtResultTable td:nth-child(1) {
+  min-width: 84px !important;
+  width: 84px !important;
+  white-space: nowrap !important;
+  text-align: center !important;
+}
+#dtResultTable th:nth-child(2),
+#dtResultTable td:nth-child(2) {
+  min-width: 46px !important;
+  width: 46px !important;
+  white-space: nowrap !important;
+  text-align: center !important;
+}
+#dtResultTable th:nth-child(3),
+#dtResultTable td:nth-child(3) {
+  min-width: 54px !important;
+  width: 54px !important;
+  white-space: nowrap !important;
+  text-align: center !important;
+}
+#dtResultTable th:nth-child(4),
+#dtResultTable td:nth-child(4) {
+  min-width: 120px !important;
+  max-width: 155px !important;
+  width: auto !important;
+  white-space: normal !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+  text-align: left !important;
+}
+#dtResultTable th:nth-child(5),
+#dtResultTable td:nth-child(5) {
+  min-width: 68px !important;
+  width: 68px !important;
+  white-space: nowrap !important;
+  text-align: center !important;
+}
+#dtResultTable th:nth-child(6),
+#dtResultTable td:nth-child(6) {
+  min-width: 165px !important;
+  max-width: 220px !important;
+  width: auto !important;
+  white-space: normal !important;
+  word-break: break-word !important;
+  overflow-wrap: anywhere !important;
+  text-align: left !important;
+}
+#dtResultTable th:nth-child(7),
+#dtResultTable td:nth-child(7) {
+  min-width: 280px !important;
+  width: auto !important;
+  white-space: normal !important;
+  text-align: left !important;
+}
+#dtResultTable td.dt-empty-cell {
+  text-align: center !important;
+  white-space: normal !important;
+}
+#dtResultTable .dt-subs-list {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  gap: 5px !important;
 }
