@@ -443,8 +443,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                 ),
                                 onPressed: () {
                                   final buf = StringBuffer(
-                                      'BÁO CÁO CẢNH BÁO NHẢY TIẾT PPCT LỊCH BÁO GIẢNG:
-');
+                                      'BÁO CÁO CẢNH BÁO NHẢY TIẾT PPCT LỊCH BÁO GIẢNG:\n');
                                   for (final g in errGroups) {
                                     buf.writeln(
                                         '• ${g.lop} — ${g.label} (${g.ppctRange}):');
