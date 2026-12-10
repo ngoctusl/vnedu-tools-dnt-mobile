@@ -2988,7 +2988,7 @@ class FaceScanActivity : ComponentActivity() {
     private fun resolvePinMode(faces: List<OverlayFace>): Boolean {
         val recognizedCount = faces.count { it.hoTen != null && it.candidates.isNotEmpty() }
         if (recognizedCount == 0) return false
-        return userCompactOverride ?: (recognizedCount >= 4)
+        return userCompactOverride ?: false
     }
 
     private fun applyOverlayAndChips(faces: List<OverlayFace>, imgW: Int, imgH: Int, fitCenter: Boolean) {
@@ -4281,64 +4281,68 @@ class FaceScanActivity : ComponentActivity() {
         }
 
         private val matchedBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(220, 16, 185, 129)
+            color = Color.argb(210, 16, 185, 129)
             style = Paint.Style.STROKE
-            strokeWidth = dp(2.4f).toFloat()
+            strokeWidth = dp(1.1f).toFloat()
         }
         private val unknownBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(165, 251, 191, 36)
+            color = Color.argb(150, 251, 191, 36)
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.8f).toFloat()
+            strokeWidth = dp(0.9f).toFloat()
         }
         private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(105, 6, 78, 59)
+            color = Color.TRANSPARENT
             style = Paint.Style.FILL
         }
         private val badgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(215, 52, 211, 153)
+            color = Color.argb(165, 52, 211, 153)
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.2f).toFloat()
+            strokeWidth = dp(0.75f).toFloat()
         }
         private val suspectBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(215, 245, 158, 11)
+            color = Color.argb(205, 245, 158, 11)
             style = Paint.Style.STROKE
-            strokeWidth = dp(2.2f).toFloat()
+            strokeWidth = dp(1.0f).toFloat()
         }
         private val suspectBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(105, 120, 53, 15)
+            color = Color.TRANSPARENT
             style = Paint.Style.FILL
         }
         private val suspectBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(215, 251, 191, 36)
+            color = Color.argb(165, 251, 191, 36)
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.2f).toFloat()
+            strokeWidth = dp(0.75f).toFloat()
         }
         private val unknownBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(95, 15, 23, 42)
+            color = Color.TRANSPARENT
             style = Paint.Style.FILL
         }
         private val leaderLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(175, 255, 255, 255)
+            color = Color.argb(160, 255, 255, 255)
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.2f).toFloat()
+            strokeWidth = dp(0.75f).toFloat()
+        }
+        private val leaderDotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(195, 52, 211, 153)
+            style = Paint.Style.FILL
         }
         private val nameTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14.5f, resources.displayMetrics)
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 13.5f, resources.displayMetrics)
             typeface = Typeface.DEFAULT_BOLD
-            setShadowLayer(3.5f, 0f, 1.5f, Color.argb(220, 0, 0, 0))
+            setShadowLayer(4.5f, 0f, 1.2f, Color.argb(245, 0, 0, 0))
         }
         private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#A7F3D0")
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11.5f, resources.displayMetrics)
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10.5f, resources.displayMetrics)
             typeface = Typeface.DEFAULT_BOLD
-            setShadowLayer(3.0f, 0f, 1.2f, Color.argb(220, 0, 0, 0))
+            setShadowLayer(4.0f, 0f, 1.0f, Color.argb(245, 0, 0, 0))
         }
         private val suspectSubTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FDE68A")
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11.5f, resources.displayMetrics)
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10.5f, resources.displayMetrics)
             typeface = Typeface.DEFAULT_BOLD
-            setShadowLayer(3.0f, 0f, 1.2f, Color.argb(220, 0, 0, 0))
+            setShadowLayer(4.0f, 0f, 1.0f, Color.argb(245, 0, 0, 0))
         }
         private val pinCertainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(235, 5, 150, 105)
@@ -4383,15 +4387,17 @@ class FaceScanActivity : ComponentActivity() {
             h: Float,
             minTop: Float,
             maxBottom: Float,
-            placed: MutableList<RectF>
+            placed: MutableList<RectF>,
+            faceBoxes: List<RectF> = emptyList(),
+            viewW: Float = 0f
         ): RectF {
             val pad = dp(3f).toFloat()
-            fun overlaps(r: RectF): Boolean {
-                for (p in placed) {
-                    if (r.left < p.right + pad &&
-                        r.right + pad > p.left &&
-                        r.top < p.bottom + pad &&
-                        r.bottom + pad > p.top
+            fun overlapsList(r: RectF, list: List<RectF>, margin: Float): Boolean {
+                for (p in list) {
+                    if (r.left < p.right + margin &&
+                        r.right + margin > p.left &&
+                        r.top < p.bottom + margin &&
+                        r.bottom + margin > p.top
                     ) {
                         return true
                     }
@@ -4399,27 +4405,84 @@ class FaceScanActivity : ComponentActivity() {
                 return false
             }
 
+            val maxTop = max(minTop, maxBottom - h)
+            val step = h + dp(3.5f).toFloat()
             val candidatesY = mutableListOf<Float>()
-            candidatesY.add(preferredTop.coerceIn(minTop, max(minTop, maxBottom - h)))
-            candidatesY.add(altBottomTop.coerceIn(minTop, max(minTop, maxBottom - h)))
-            val step = h + dp(4f).toFloat()
-            for (k in 1..6) {
-                val up = preferredTop - k * step
-                if (up >= minTop) candidatesY.add(up)
-                val down = altBottomTop + k * step
-                if (down + h <= maxBottom) candidatesY.add(down)
+            val seenY = mutableSetOf<Int>()
+            fun addY(yRaw: Float) {
+                val y = yRaw.coerceIn(minTop, maxTop)
+                val key = (y * 2f).toInt()
+                if (seenY.add(key)) candidatesY.add(y)
             }
-            for (y in candidatesY) {
-                val cand = RectF(preferredLeft, y, preferredLeft + w, y + h)
-                if (!overlaps(cand)) {
-                    placed.add(cand)
-                    return cand
+            addY(preferredTop)
+            addY(altBottomTop)
+            for (k in 1..18) {
+                val up = preferredTop - k * step
+                if (up >= minTop) addY(up)
+                val down = altBottomTop + k * step
+                if (down <= maxTop) addY(down)
+            }
+            // Sweep full available vertical space (top & bottom bands) if still crowded
+            var scanY = minTop
+            while (scanY <= maxTop) {
+                addY(scanY)
+                scanY += step
+            }
+
+            val marginX = dp(4f).toFloat()
+            val maxLeft = if (viewW > w + marginX * 2f) viewW - w - marginX else preferredLeft
+            val xOffsets = floatArrayOf(0f, -w * 0.45f, w * 0.45f, -w * 0.9f, w * 0.9f, -w * 1.35f, w * 1.35f)
+            val candidatesX = mutableListOf<Float>()
+            val seenX = mutableSetOf<Int>()
+            for (off in xOffsets) {
+                val cx = (preferredLeft + off).coerceIn(marginX, max(marginX, maxLeft))
+                val key = (cx * 2f).toInt()
+                if (seenX.add(key)) candidatesX.add(cx)
+            }
+
+            // Pass 1: avoid both existing labels AND face boxes
+            if (faceBoxes.isNotEmpty()) {
+                for (x in candidatesX) {
+                    for (y in candidatesY) {
+                        val cand = RectF(x, y, x + w, y + h)
+                        if (!overlapsList(cand, placed, pad) && !overlapsList(cand, faceBoxes, dp(1f).toFloat())) {
+                            placed.add(cand)
+                            return cand
+                        }
+                    }
                 }
             }
-            val fallbackY = preferredTop.coerceIn(minTop, max(minTop, maxBottom - h))
-            val fallback = RectF(preferredLeft, fallbackY, preferredLeft + w, fallbackY + h)
-            placed.add(fallback)
-            return fallback
+            // Pass 2: strictly avoid any overlap with other labels (extend line up/down freely)
+            for (x in candidatesX) {
+                for (y in candidatesY) {
+                    val cand = RectF(x, y, x + w, y + h)
+                    if (!overlapsList(cand, placed, pad)) {
+                        placed.add(cand)
+                        return cand
+                    }
+                }
+            }
+
+            // Pass 3: choose candidate with minimum overlap area
+            var bestRect = RectF(preferredLeft, preferredTop.coerceIn(minTop, maxTop), preferredLeft + w, preferredTop.coerceIn(minTop, maxTop) + h)
+            var bestArea = Float.MAX_VALUE
+            for (x in candidatesX) {
+                for (y in candidatesY) {
+                    val cand = RectF(x, y, x + w, y + h)
+                    var area = 0f
+                    for (p in placed) {
+                        val ox = min(cand.right, p.right) - max(cand.left, p.left)
+                        val oy = min(cand.bottom, p.bottom) - max(cand.top, p.top)
+                        if (ox > 0f && oy > 0f) area += ox * oy
+                    }
+                    if (area < bestArea) {
+                        bestArea = area
+                        bestRect = cand
+                    }
+                }
+            }
+            placed.add(bestRect)
+            return bestRect
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -4450,15 +4513,16 @@ class FaceScanActivity : ComponentActivity() {
             subTextPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, subSp, resources.displayMetrics)
             suspectSubTextPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, subSp, resources.displayMetrics)
 
-            val cornerR = dp(if (multiCrowd) 8f else 12f).toFloat()
-            val padH = dp(if (multiCrowd) 7f else 11f).toFloat()
-            val padV = dp(if (multiCrowd) 3.5f else 6.5f).toFloat()
-            val gap = dp(if (multiCrowd) 4f else 7f).toFloat()
+            val cornerR = dp(if (multiCrowd) 7f else 10f).toFloat()
+            val padH = dp(if (multiCrowd) 5.5f else 8.5f).toFloat()
+            val padV = dp(if (multiCrowd) 2.5f else 4.5f).toFloat()
+            val gap = dp(if (multiCrowd) 2.5f else 5f).toFloat()
             val touchMargin = dp(if (multiCrowd) 6f else 12f).toFloat()
             val isLandscape = vw > vh
             val minTop = dp(if (isLandscape) 60f else 82f).toFloat()
             val maxBottom = vh - dp(if (isLandscape) 96f else 128f).toFloat()
             val placedBadges = mutableListOf<RectF>()
+            val allFaceBoxes = mutableListOf<RectF>()
 
             // Vẽ tất cả khung mặt trước để nhãn nổi rõ ở lớp trên
             for (f in faces) {
@@ -4468,6 +4532,7 @@ class FaceScanActivity : ComponentActivity() {
                     f.right * scale + dx,
                     f.bottom * scale + dy
                 )
+                allFaceBoxes.add(boxRect)
                 val boxPaint = if (f.hoTen != null && f.candidates.isNotEmpty()) {
                     if (f.isCertain) matchedBoxPaint else suspectBoxPaint
                 } else {
@@ -4537,8 +4602,9 @@ class FaceScanActivity : ComponentActivity() {
 
             val hasRecognized = faces.any { it.hoTen != null && it.candidates.isNotEmpty() }
 
-            // Vẽ nhãn bán trong suốt + tránh đè lên nhau (khi hiện tên trực tiếp)
-            for (f in faces) {
+            // Vẽ nhãn trong suốt + tránh đè lên nhau, kéo đường nối lên trên hoặc xuống dưới
+            val orderedFaces = faces.sortedBy { it.left }
+            for (f in orderedFaces) {
                 val left = f.left * scale + dx
                 val top = f.top * scale + dy
                 val right = f.right * scale + dx
@@ -4585,9 +4651,10 @@ class FaceScanActivity : ComponentActivity() {
                     val altBottom = bottom + gap
                     val badgeRect = placeNonOverlappingRect(
                         badgeLeft, preferTop, altBottom, badgeW, badgeH,
-                        minTop, maxBottom, placedBadges
+                        minTop, maxBottom, placedBadges, allFaceBoxes, vw
                     )
 
+                    val isAboveFace = badgeRect.centerY() < (top + bottom) / 2f
                     val distFromFace = if (badgeRect.bottom < top) {
                         top - badgeRect.bottom
                     } else if (badgeRect.top > bottom) {
@@ -4595,15 +4662,20 @@ class FaceScanActivity : ComponentActivity() {
                     } else {
                         0f
                     }
-                    if (distFromFace > gap + dp(4f)) {
-                        leaderLinePaint.color = if (f.isCertain) {
-                            Color.argb(180, 52, 211, 153)
+                    val horizShift = kotlin.math.abs(badgeRect.centerX() - centerX)
+                    if (distFromFace > dp(3f) || horizShift > dp(6f)) {
+                        val lineColor = if (f.isCertain) {
+                            Color.argb(195, 52, 211, 153)
                         } else {
-                            Color.argb(180, 251, 191, 36)
+                            Color.argb(195, 251, 191, 36)
                         }
-                        val startY = if (badgeRect.bottom < top) badgeRect.bottom else badgeRect.top
-                        val endY = if (badgeRect.bottom < top) top else bottom
-                        canvas.drawLine(badgeRect.centerX(), startY, centerX, endY, leaderLinePaint)
+                        leaderLinePaint.color = lineColor
+                        val startY = if (isAboveFace) badgeRect.bottom else badgeRect.top
+                        val endY = if (isAboveFace) top else bottom
+                        val anchorX = badgeRect.centerX().coerceIn(badgeRect.left + dp(8f), badgeRect.right - dp(8f))
+                        canvas.drawLine(anchorX, startY, centerX, endY, leaderLinePaint)
+                        leaderDotPaint.color = lineColor
+                        canvas.drawCircle(centerX, endY, dp(2f).toFloat(), leaderDotPaint)
                     }
 
                     canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), bgPaint)
