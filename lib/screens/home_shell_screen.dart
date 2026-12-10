@@ -49,6 +49,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   String _statusBanner = 'Đang kết nối vnEdu...';
   bool _initialized = false;
   bool _isSyncing = false;
+  bool _isHeavyWifiSyncing = false;
+  DateTime? _lastHeavyWifiSyncAt;
   int _lastNotifiedKySoCount = 0;
   String _lastNotifiedSoKetKey = '';
   bool _isFillingSoKet = false;
@@ -120,6 +122,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'color': Color(0xFF0284C7),
       'title': 'Thống kê SĐB',
       'sub': 'Tiết đã ký & thừa giờ',
+    },
+    {
+      'id': 'school-ot',
+      'icon': Icons.groups_rounded,
+      'color': Color(0xFF7C3AED),
+      'title': 'Thừa giờ toàn trường',
+      'sub': 'Kiêm nhiệm & thống kê',
     },
     {
       'id': 'daythay',
@@ -384,24 +393,93 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       debugPrint('Auto-login inject warning: $e');
     }
 
-    // Safeguard viewport on vnEdu so ExtJS toolbars & buttons never clip or vanish on narrow phone screens
-    if (isWorkspacePage) {
-      try {
-        await controller.evaluateJavascript(source: '''
-          (function() {
-            var meta = document.querySelector('meta[name="viewport"]');
-            if (!meta) {
-              meta = document.createElement('meta');
-              meta.name = 'viewport';
-              document.head && document.head.appendChild(meta);
+    // Adaptive mobile layout & anti-clipping safeguard for vnEdu (SSO + ExtJS workspace)
+    try {
+      final isSsoLogin = lower.contains('user.vnedu.vn');
+      await controller.evaluateJavascript(source: '''
+        (function() {
+          var isSso = ${isSsoLogin ? 'true' : 'false'};
+          var meta = document.querySelector('meta[name="viewport"]');
+          if (!meta) {
+            meta = document.createElement('meta');
+            meta.name = 'viewport';
+            document.head && document.head.appendChild(meta);
+          }
+          if (meta) {
+            if (isSso) {
+              meta.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=0.8, maximum-scale=3.0, user-scalable=yes');
+            } else {
+              var sw = Math.min(window.screen.width || 390, window.screen.height || 844);
+              var targetW = 1080;
+              var initScale = Math.max(0.28, Math.min(1.0, sw / targetW)).toFixed(3);
+              meta.setAttribute('content', 'width=' + targetW + ', initial-scale=' + initScale + ', minimum-scale=0.2, maximum-scale=3.5, user-scalable=yes');
             }
-            if (meta) {
-              meta.setAttribute('content', 'width=1280, initial-scale=0.35, minimum-scale=0.2, maximum-scale=3.0, user-scalable=yes');
+          }
+
+          if (!document.getElementById('dnt-vnedu-mobile-fit')) {
+            var st = document.createElement('style');
+            st.id = 'dnt-vnedu-mobile-fit';
+            st.textContent = isSso
+              ? 'html,body{max-width:100vw!important;overflow-x:hidden!important;} form,input,button,.btn{max-width:100%!important;box-sizing:border-box!important;}'
+              : [
+                  'html, body { -webkit-text-size-adjust: 100% !important; touch-action: manipulation; }',
+                  '.x-toolbar, .x-toolbar-ct, .x-panel-tbar, .x-panel-bbar, .x-tab-strip-wrap { overflow-x: auto !important; overflow-y: visible !important; -webkit-overflow-scrolling: touch !important; }',
+                  '.x-toolbar .x-btn, .x-toolbar button, .x-panel-footer .x-btn { flex-shrink: 0 !important; }',
+                  '.x-grid3-scroller, .x-panel-body, .x-window-body { -webkit-overflow-scrolling: touch !important; }',
+                  '.x-window, .x-message-box { max-width: calc(100vw - 12px) !important; max-height: calc(100vh - 12px) !important; }',
+                  '.x-window-body { overflow: auto !important; max-height: calc(100vh - 110px) !important; }',
+                  '.x-window-footer, .x-panel-fbar { overflow-x: auto !important; -webkit-overflow-scrolling: touch !important; }',
+                  '.x-btn button, .x-btn-text { min-height: 24px !important; line-height: 20px !important; }',
+                  '.x-menu { max-height: calc(100vh - 24px) !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch !important; }'
+                ].join('\n');
+            (document.head || document.documentElement).appendChild(st);
+          }
+
+          if (!isSso && !window.__dntVneduClampObserver) {
+            var clampTimer = null;
+            var clampFloating = function() {
+              try {
+                var vw = window.innerWidth || document.documentElement.clientWidth || 1080;
+                var vh = window.innerHeight || document.documentElement.clientHeight || 1920;
+                var els = document.querySelectorAll('.x-window, .x-message-box, .x-menu');
+                for (var i = 0; i < els.length; i++) {
+                  var el = els[i];
+                  if (!el || el.style.display === 'none' || el.style.visibility === 'hidden') continue;
+                  var r = el.getBoundingClientRect();
+                  if (r.width <= 0 || r.height <= 0) continue;
+                  var curLeft = parseFloat(el.style.left);
+                  var curTop = parseFloat(el.style.top);
+                  if (!isNaN(curLeft)) {
+                    var maxLeft = Math.max(4, vw - Math.min(r.width, vw - 8) - 4);
+                    if (curLeft < 4) el.style.left = '4px';
+                    else if (curLeft > maxLeft) el.style.left = maxLeft + 'px';
+                  }
+                  if (!isNaN(curTop)) {
+                    var maxTop = Math.max(4, vh - Math.min(r.height, vh - 8) - 4);
+                    if (curTop < 4) el.style.top = '4px';
+                    else if (curTop > maxTop) el.style.top = maxTop + 'px';
+                  }
+                }
+              } catch (_) {}
+            };
+            var scheduleClamp = function() {
+              if (clampTimer) return;
+              clampTimer = setTimeout(function() {
+                clampTimer = null;
+                clampFloating();
+              }, 120);
+            };
+            var obs = new MutationObserver(scheduleClamp);
+            if (document.body) {
+              obs.observe(document.body, { childList: true, subtree: false, attributes: true, attributeFilter: ['style', 'class'] });
             }
-          })();
-        ''');
-      } catch (_) {}
-    }
+            window.addEventListener('resize', scheduleClamp);
+            window.__dntVneduClampObserver = obs;
+            scheduleClamp();
+          }
+        })();
+      ''');
+    } catch (_) {}
 
     // Auto-sync once when teacher enters vnEdu workspace (e.g. /v5/ or /giao-vien)
     if (isWorkspacePage &&
@@ -418,6 +496,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
   Future<void> _syncAllOfflineData({bool silent = false}) async {
     if (_isSyncing) return;
+    if (silent) {
+      if (!_settings.autoSyncAllOnWifi) return;
+      final netType = await BackgroundPermissionService.instance.getNetworkType();
+      if (netType != 'wifi') {
+        debugPrint('Skip silent auto-sync because network=$netType (Wi-Fi only).');
+        return;
+      }
+    }
     if (_bridge.pageController == null) {
       if (!silent) _showToast('Trang vnEdu chưa sẵn sàng.');
       return;
@@ -448,16 +534,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         }
       }
 
+      // Tầng 1 (Nhẹ nhất & Cấp thiết nhất): Phiên đăng nhập -> TKB/LBG -> Tiết chưa ký SĐB
       await safeStep({'action': 'REFRESH_LOGIN_INFO'}, 12);
       await Future.delayed(const Duration(milliseconds: 300));
-
-      await Future.wait([
-        safeStep(
-            {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy},
-            20),
-        safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20),
-        safeStep({'action': 'REFRESH_STUDENTS'}, 20),
-      ]);
+      await safeStep(
+          {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 20);
+      await Future.delayed(Duration(milliseconds: silent ? 450 : 200));
+      await safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20);
+      await Future.delayed(Duration(milliseconds: silent ? 450 : 200));
 
       if (_bellSettings.autoSyncKySoSdbEnabled) {
         try {
@@ -490,10 +574,21 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             return <Map<String, dynamic>>[];
           }
 
-          final results = await Future.wait([fetchSdth(1), fetchSdth(2), fetchSdth(3)]);
-          final gvbmItems = results[0];
-          final gvcnItems = results[1];
-          final bghItems = results[2];
+          late final List<Map<String, dynamic>> gvbmItems;
+          late final List<Map<String, dynamic>> gvcnItems;
+          late final List<Map<String, dynamic>> bghItems;
+          if (silent) {
+            gvbmItems = await fetchSdth(1);
+            await Future.delayed(const Duration(milliseconds: 350));
+            gvcnItems = await fetchSdth(2);
+            await Future.delayed(const Duration(milliseconds: 350));
+            bghItems = await fetchSdth(3);
+          } else {
+            final results = await Future.wait([fetchSdth(1), fetchSdth(2), fetchSdth(3)]);
+            gvbmItems = results[0];
+            gvcnItems = results[1];
+            bghItems = results[2];
+          }
           int gvcnReadyCount = 0;
           final names = <String>[];
           for (final it in gvbmItems) {
@@ -606,20 +701,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         }
       }
 
+      // Tầng 2b (Nhẹ/Trung bình): Danh sách học sinh
+      await safeStep({'action': 'REFRESH_STUDENTS'}, 20);
       await _offlineCache.markSyncedNow();
       await _reloadOfflineCache(rescheduleAlarms: true);
-      if (_dashboardData.students.isNotEmpty) {
-        unawaited(
-          FaceRecognitionService.instance.startBackgroundAutoSync(
-            students: _dashboardData.students,
-            onSearchOnline: _searchStudentsOnline,
-            onGetDetailOnline: _getStudentDetailOnline,
-          ),
-        );
-      }
       if (!silent) {
         _showToast('Đã đồng bộ dữ liệu cá nhân về máy!');
       }
+      // Tầng 3 & 4 (Nặng -> Ít cấp thiết nhất): chỉ chạy ngầm tuần tự với luồng nhẹ khi có Wi-Fi & bật tùy chọn
+      unawaited(_runThrottledWifiHeavySync());
     } catch (e) {
       if (!silent) _showToast('Lỗi đồng bộ: $e');
     } finally {
@@ -631,6 +721,92 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               : 'Sẵn sàng';
         });
       }
+    }
+  }
+
+  /// Tầng 3 & 4 tải ngầm theo thứ tự ưu tiên từ nhẹ -> nặng khi có Wi-Fi:
+  /// 1) SĐB cá nhân (2 luồng nhẹ, tận dụng bộ nhớ đệm dùng chung)
+  /// 2) SĐB toàn trường (2 luồng nhẹ, tự cập nhật bản mới nhất cho cả cá nhân & toàn trường)
+  /// 3) Đồng bộ ảnh khuôn mặt học sinh (nặng nhất, ưu tiên thấp nhất)
+  Future<void> _runThrottledWifiHeavySync() async {
+    if (_isHeavyWifiSyncing || !_settings.autoSyncAllOnWifi) return;
+    final now = DateTime.now();
+    if (_lastHeavyWifiSyncAt != null &&
+        now.difference(_lastHeavyWifiSyncAt!) < const Duration(minutes: 25)) {
+      return;
+    }
+    Future<bool> stillAllowedOnWifi() async {
+      if (!mounted || !_settings.autoSyncAllOnWifi) return false;
+      final net = await BackgroundPermissionService.instance.getNetworkType();
+      return net == 'wifi';
+    }
+
+    if (!await stillAllowedOnWifi()) return;
+    _isHeavyWifiSyncing = true;
+    _lastHeavyWifiSyncAt = now;
+    try {
+      // Nghỉ 2s để nhường băng thông cho thao tác người dùng
+      await Future.delayed(const Duration(seconds: 2));
+      if (!await stillAllowedOnWifi()) return;
+
+      // Bước 3a: SĐB cá nhân (2 luồng nhẹ)
+      try {
+        await _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {
+                'action': 'FETCH_SDB_SIGNED',
+                'options': {
+                  'mode': 'personal',
+                  'rangeMode': 'all',
+                  'isBgAuto': true,
+                  'concurrency': 2,
+                },
+              },
+            )
+            .timeout(const Duration(seconds: 90), onTimeout: () => null);
+      } catch (e) {
+        debugPrint('Wi-Fi bg personal SĐB warning: $e');
+      }
+
+      // Nghỉ 3s giữa 2 tác vụ nặng để tránh chiếm dụng mạng điện thoại
+      await Future.delayed(const Duration(seconds: 3));
+      if (!await stillAllowedOnWifi()) return;
+
+      // Bước 3b: SĐB toàn trường (2 luồng nhẹ, dùng chung cache với SĐB cá nhân)
+      try {
+        await _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {
+                'action': 'FETCH_SDB_SIGNED',
+                'options': {
+                  'mode': 'school',
+                  'scanAllSchool': true,
+                  'rangeMode': 'all',
+                  'isBgAuto': true,
+                  'concurrency': 2,
+                },
+              },
+            )
+            .timeout(const Duration(seconds: 180), onTimeout: () => null);
+      } catch (e) {
+        debugPrint('Wi-Fi bg school SĐB warning: $e');
+      }
+
+      // Nghỉ 2s trước tác vụ nặng nhất: đồng bộ ảnh học sinh
+      await Future.delayed(const Duration(seconds: 2));
+      if (!await stillAllowedOnWifi()) return;
+
+      if (_dashboardData.students.isNotEmpty) {
+        await FaceRecognitionService.instance.startBackgroundAutoSync(
+          students: _dashboardData.students,
+          onSearchOnline: _searchStudentsOnline,
+          onGetDetailOnline: _getStudentDetailOnline,
+        );
+      }
+    } finally {
+      _isHeavyWifiSyncing = false;
     }
   }
 
@@ -976,100 +1152,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               ),
             ],
           ),
-        ),
-        const SizedBox(height: 10),
-        Builder(
-          builder: (_) {
-            final unsignedCnt = LessonAlarmService.filterFinishedUnsignedAlerts(
-              _dashboardData.unsignedAlerts,
-              _bellSettings,
-            ).length;
-            final ppctCnt = _dashboardData.ppctIssueCount;
-            final syncText = _dashboardData.lastSyncedAt.isNotEmpty
-                ? 'Đã đồng bộ ${_dashboardData.lastSyncedAt}'
-                : 'Chưa đồng bộ dữ liệu';
-            return Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
-              decoration: BoxDecoration(
-                color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(
-                  color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
-                ),
-              ),
-              child: Row(
-                children: [
-                  Icon(
-                    _dashboardData.lastSyncedAt.isNotEmpty
-                        ? Icons.cloud_done_rounded
-                        : Icons.cloud_off_rounded,
-                    size: 16,
-                    color: _dashboardData.lastSyncedAt.isNotEmpty
-                        ? const Color(0xFF10B981)
-                        : cs.onSurfaceVariant,
-                  ),
-                  const SizedBox(width: 6),
-                  Expanded(
-                    child: Text(
-                      syncText,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                  if (unsignedCnt > 0) ...[
-                    InkWell(
-                      onTap: () => setState(() => _currentTab = 2),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFF37021).withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '$unsignedCnt chưa ký',
-                          style: const TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFFEA580C),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                  ],
-                  if (ppctCnt > 0)
-                    InkWell(
-                      onTap: () => setState(() {
-                        _previousNavTab = 7;
-                        _currentTab = 6;
-                      }),
-                      borderRadius: BorderRadius.circular(10),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: Colors.red.withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                        child: Text(
-                          '$ppctCnt lỗi PPCT',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: isDark ? const Color(0xFFFCA5A5) : Colors.red.shade700,
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            );
-          },
         ),
         const SizedBox(height: 12),
         GridView.count(
@@ -1696,16 +1778,37 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                         ),
                       ],
                     ),
-                    Text(
-                      _statusBanner,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: isDark
-                            ? const Color(0xFFCBD5E1)
-                            : const Color(0xFF475569),
-                      ),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(
+                          _dashboardData.lastSyncedAt.isNotEmpty
+                              ? Icons.cloud_done_rounded
+                              : Icons.cloud_off_rounded,
+                          size: 14,
+                          color: _dashboardData.lastSyncedAt.isNotEmpty
+                              ? const Color(0xFF10B981)
+                              : (isDark
+                                  ? const Color(0xFF94A3B8)
+                                  : const Color(0xFF64748B)),
+                        ),
+                        const SizedBox(width: 5),
+                        Flexible(
+                          child: Text(
+                            _statusBanner,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              fontStyle: FontStyle.italic,
+                              color: isDark
+                                  ? const Color(0xFFCBD5E1)
+                                  : const Color(0xFF334155),
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

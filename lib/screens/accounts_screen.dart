@@ -1086,6 +1086,21 @@ class _AccountsScreenState extends State<AccountsScreen>
                   onChanged: (v) =>
                       _updateSettings(widget.settings.copyWith(autoLogin: v)),
                 ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  value: widget.settings.autoSyncAllOnWifi,
+                  title: const Text(
+                    'Tự động tải ngầm dữ liệu khi có Wi-Fi',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                  ),
+                  subtitle: const Text(
+                    'Chỉ tự tải ngầm khi kết nối Wi-Fi, giới hạn luồng nhẹ để không nghẽn mạng. Ưu tiên: TKB & nhắc việc → Ký số & Sơ kết → SĐB cá nhân → SĐB toàn trường & ảnh HS.',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  onChanged: (v) => _updateSettings(
+                    widget.settings.copyWith(autoSyncAllOnWifi: v),
+                  ),
+                ),
                 Theme(
                   data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
                   child: ExpansionTile(

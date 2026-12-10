@@ -1665,6 +1665,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 updateSelectedKySoFolderBar();
                 renderKySoFolderTree();
                 saveLbgConfig();
+                loadLbgFolderFilesInline(false);
             }
         });
         lbgFolderTree.addEventListener('dblclick', (e) => {
@@ -1695,33 +1696,206 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
     });
+    const lbgFolderFilesCard = document.getElementById('lbgFolderFilesCard');
+    const lbgFolderFilesCount = document.getElementById('lbgFolderFilesCount');
+    const lbgFolderFilesMeta = document.getElementById('lbgFolderFilesMeta');
+    const lbgFolderFilesList = document.getElementById('lbgFolderFilesList');
+    const lbgRefreshFilesBtn = document.getElementById('lbgRefreshFilesBtn');
+    const lbgToggleSmartCaBtn = document.getElementById('lbgToggleSmartCaBtn');
+    const lbgInlineSmartCaBox = document.getElementById('lbgInlineSmartCaBox');
+    const lbgInlineSmartCaUser = document.getElementById('lbgInlineSmartCaUser');
+    const lbgInlineSmartCaSeri = document.getElementById('lbgInlineSmartCaSeri');
+
+    function updateInlineSmartCaKeyStyle() {
+        if (!lbgToggleSmartCaBtn) return;
+        const hasBoth = Boolean((lbgInlineSmartCaUser?.value || '').trim() && (lbgInlineSmartCaSeri?.value || '').trim());
+        lbgToggleSmartCaBtn.classList.toggle('has-smartca', hasBoth);
+    }
+
+    function persistInlineSmartCa() {
+        updateInlineSmartCaKeyStyle();
+        storageSet({
+            kySoSmartCaConfig: {
+                userid: (lbgInlineSmartCaUser?.value || '').trim(),
+                seri: (lbgInlineSmartCaSeri?.value || '').trim()
+            }
+        });
+    }
+
+    if (lbgToggleSmartCaBtn && lbgInlineSmartCaBox) {
+        lbgToggleSmartCaBtn.addEventListener('click', () => {
+            const isHidden = lbgInlineSmartCaBox.style.display === 'none';
+            lbgInlineSmartCaBox.style.display = isHidden ? 'block' : 'none';
+        });
+    }
+    if (lbgInlineSmartCaUser) lbgInlineSmartCaUser.addEventListener('input', persistInlineSmartCa);
+    if (lbgInlineSmartCaSeri) lbgInlineSmartCaSeri.addEventListener('input', persistInlineSmartCa);
+
+
+    function renderInlineKySoFolderFiles(files) {
+        if (!lbgFolderFilesList) return;
+        if (!Array.isArray(files) || files.length === 0) {
+            lbgFolderFilesList.innerHTML = '<div class="dnt-empty-state">Thư mục này chưa có tệp hồ sơ nào.</div>';
+            return;
+        }
+        lbgFolderFilesList.innerHTML = files.map((f, idx) => {
+            const badgeHtml = !f.hasAnySigned
+                ? '<span class="lbg-kyso-badge is-none">⏳ Chưa ai ký</span>'
+                : (f.userSigned
+                    ? '<span class="lbg-kyso-badge is-signed">✅ Bạn đã ký</span>'
+                    : '<span class="lbg-kyso-badge is-pending">⏳ Bạn chưa ký</span>');
+            const signersHtml = (Array.isArray(f.signers) && f.signers.length > 0)
+                ? `<span class="lbg-kyso-signers">🔑 ${escHtmlLbg(f.signers.join(', '))}</span>`
+                : '';
+            return `
+                <div class="lbg-kyso-file-item" data-file-id="${escHtmlLbg(f.id)}">
+                    <div class="lbg-kyso-file-top">
+                        <a href="#" class="lbg-kyso-preview-link" data-file-id="${escHtmlLbg(f.id)}" data-file-name="${escHtmlLbg(f.name)}" data-file-url="${escHtmlLbg(f.safeUrl || '')}">
+                            <span class="lbg-kyso-idx">#${idx + 1}</span> 📄 ${escHtmlLbg(f.name)}
+                        </a>
+                        <div class="lbg-kyso-actions">
+                            <button type="button" class="lbg-kyso-sign-btn" data-file-id="${escHtmlLbg(f.id)}">✍️ Ký số</button>
+                            <button type="button" class="lbg-kyso-del-btn" data-file-id="${escHtmlLbg(f.id)}" data-file-name="${escHtmlLbg(f.name)}" title="Xoá tệp này">🗑</button>
+                        </div>
+                    </div>
+                    <div class="lbg-kyso-file-meta">
+                        ${badgeHtml}
+                        ${signersHtml}
+                    </div>
+                </div>
+            `;
+        }).join('');
+    }
+
+    function loadLbgFolderFilesInline(scrollToCard = false) {
+        if (!selectedKySoFolderId || !hasChromeRuntime) return;
+        const fPath = selectedKySoFolderPath || (`ID ${selectedKySoFolderId}`);
+        if (lbgRefreshFilesBtn) {
+            lbgRefreshFilesBtn.disabled = true;
+            lbgRefreshFilesBtn.textContent = '⏳...';
+        }
+        if (lbgFolderFilesMeta) lbgFolderFilesMeta.textContent = `⏳ Đang tải hồ sơ trong "${fPath}"...`;
+        chrome.runtime.sendMessage({
+            action: 'LIST_KYSO_FOLDER_FILES',
+            options: { folderId: selectedKySoFolderId, folderPath: fPath }
+        }, (response) => {
+            if (lbgRefreshFilesBtn) {
+                lbgRefreshFilesBtn.disabled = false;
+                lbgRefreshFilesBtn.textContent = '🔄 Làm mới';
+            }
+            const r = response?.result || response;
+            if (chrome.runtime.lastError || !r || !r.ok) {
+                const err = chrome.runtime.lastError?.message || response?.error || r?.error || 'Không tải được danh sách hồ sơ.';
+                if (lbgFolderFilesMeta) lbgFolderFilesMeta.textContent = '❌ ' + err;
+                return;
+            }
+            if (r.smartCa) {
+                if (lbgInlineSmartCaUser && !lbgInlineSmartCaUser.value.trim() && r.smartCa.userid) {
+                    lbgInlineSmartCaUser.value = r.smartCa.userid;
+                }
+                if (lbgInlineSmartCaSeri && !lbgInlineSmartCaSeri.value.trim() && r.smartCa.seri) {
+                    lbgInlineSmartCaSeri.value = r.smartCa.seri;
+                }
+                updateInlineSmartCaKeyStyle();
+            }
+            if (lbgFolderFilesCount) lbgFolderFilesCount.textContent = String(r.count ?? (r.files?.length || 0));
+            if (lbgFolderFilesMeta) lbgFolderFilesMeta.textContent = `📁 ${fPath} • Cập nhật lúc ${new Date().toLocaleTimeString('vi-VN', { hour12: false })}`;
+            renderInlineKySoFolderFiles(r.files || []);
+            if (scrollToCard && lbgFolderFilesCard) {
+                lbgFolderFilesCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+        });
+    }
+
+    if (lbgRefreshFilesBtn) {
+        lbgRefreshFilesBtn.addEventListener('click', () => loadLbgFolderFilesInline(false));
+    }
+
+    if (lbgFolderFilesList) {
+        lbgFolderFilesList.addEventListener('click', (e) => {
+            const pvLink = e.target.closest('.lbg-kyso-preview-link');
+            if (pvLink) {
+                e.preventDefault();
+                const fid = pvLink.getAttribute('data-file-id');
+                const fname = pvLink.getAttribute('data-file-name') || '';
+                const furl = pvLink.getAttribute('data-file-url') || '';
+                if (fid && hasChromeRuntime) {
+                    chrome.runtime.sendMessage({
+                        action: 'PREVIEW_KYSO_FOLDER_FILE',
+                        options: { folderId: selectedKySoFolderId, fileId: fid, fileName: fname, fallbackUrl: furl }
+                    }, () => {});
+                }
+                return;
+            }
+
+            const delBtn = e.target.closest('.lbg-kyso-del-btn');
+            if (delBtn && !delBtn.disabled) {
+                const fid = delBtn.getAttribute('data-file-id');
+                const fname = delBtn.getAttribute('data-file-name') || ('ID ' + fid);
+                if (!fid || !window.confirm(`Bạn có chắc muốn xoá tệp "${fname}" khỏi thư mục ký số không?`)) return;
+                delBtn.disabled = true;
+                delBtn.textContent = '⏳';
+                chrome.runtime.sendMessage({
+                    action: 'DELETE_KYSO_FOLDER_FILE',
+                    options: { folderId: selectedKySoFolderId, fileId: fid }
+                }, (response) => {
+                    const r = response?.result || response;
+                    if (!chrome.runtime.lastError && r && r.ok) {
+                        const row = delBtn.closest('.lbg-kyso-file-item');
+                        if (row) row.remove();
+                        const remain = lbgFolderFilesList.querySelectorAll('.lbg-kyso-file-item').length;
+                        if (lbgFolderFilesCount) lbgFolderFilesCount.textContent = String(remain);
+                        lbgStatus.textContent = `✅ Đã xoá "${fname}" khỏi thư mục ký số.`;
+                        showToast('Đã xoá tệp');
+                    } else {
+                        delBtn.disabled = false;
+                        delBtn.textContent = '🗑';
+                        lbgStatus.textContent = '❌ ' + (r?.error || 'Xoá tệp thất bại.');
+                    }
+                });
+                return;
+            }
+
+            const signBtn = e.target.closest('.lbg-kyso-sign-btn');
+            if (signBtn && !signBtn.disabled) {
+                const fid = signBtn.getAttribute('data-file-id');
+                if (!fid || !hasChromeRuntime) return;
+                signBtn.disabled = true;
+                const prev = signBtn.textContent;
+                signBtn.textContent = '⏳...';
+                chrome.runtime.sendMessage({
+                    action: 'SIGN_KYSO_FOLDER_FILE',
+                    options: {
+                        folderId: selectedKySoFolderId,
+                        fileId: fid,
+                        userid: (lbgInlineSmartCaUser?.value || '').trim(),
+                        seri: (lbgInlineSmartCaSeri?.value || '').trim()
+                    }
+                }, (response) => {
+                    signBtn.disabled = false;
+                    signBtn.textContent = prev;
+                    const r = response?.result || response;
+                    if (chrome.runtime.lastError || !r || !r.ok) {
+                        if (r?.needSmartCa && lbgInlineSmartCaBox) {
+                            lbgInlineSmartCaBox.style.display = 'block';
+                        }
+                        lbgStatus.textContent = '❌ ' + (chrome.runtime.lastError?.message || response?.error || r?.error || 'Không mở được ký số SmartCA.');
+                        return;
+                    }
+                    lbgStatus.textContent = `✍️ Đang ký số SmartCA cho "${r.name || ('ID ' + fid)}"...`;
+                });
+            }
+        });
+    }
+
     if (lbgOpenFolderBtn) {
         lbgOpenFolderBtn.addEventListener('click', () => {
             if (!selectedKySoFolderId) {
-                lbgStatus.textContent = '⚠️ Vui lòng chọn một thư mục trước khi bấm Mở thư mục.';
+                lbgStatus.textContent = '⚠️ Vui lòng chọn một thư mục trước khi bấm Xem hồ sơ.';
                 showToast('Chưa chọn thư mục');
                 return;
             }
-            if (!hasChromeRuntime) return;
-            lbgOpenFolderBtn.disabled = true;
-            const prevTxt = lbgOpenFolderBtn.textContent;
-            lbgOpenFolderBtn.textContent = '⏳ Đang mở...';
-            chrome.runtime.sendMessage({
-                action: 'OPEN_KYSO_FOLDER_FILES',
-                options: {
-                    folderId: selectedKySoFolderId,
-                    folderPath: selectedKySoFolderPath || (`ID ${selectedKySoFolderId}`)
-                }
-            }, (response) => {
-                lbgOpenFolderBtn.disabled = false;
-                lbgOpenFolderBtn.textContent = prevTxt;
-                if (chrome.runtime.lastError || !response?.success || !response?.result?.ok) {
-                    const err = chrome.runtime.lastError?.message || response?.error || response?.result?.error || 'Không mở được thư mục.';
-                    lbgStatus.textContent = '❌ ' + err;
-                    return;
-                }
-                lbgStatus.textContent = `📂 Đang xem ${response.result.count} tệp trong "${selectedKySoFolderPath || selectedKySoFolderId}".`;
-            });
+            loadLbgFolderFilesInline(true);
         });
     }
 
@@ -1748,6 +1922,9 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (!hasAutoCheckedLbgApproval) {
                 checkLbgApprovalStatus(false);
+            }
+            if (selectedKySoFolderId) {
+                loadLbgFolderFilesInline(false);
             }
         });
     });
@@ -1799,7 +1976,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     lbgStatus.textContent = `✅ Đã kết chuyển LBG Tuần ${res.tuanHoc} (${res.ngayKy}) vào "${folderPath}"!`;
                     showToast(`Kết chuyển Tuần ${res.tuanHoc} thành công!`);
-                    setTimeout(() => checkLbgApprovalStatus(false), 600);
+                    setTimeout(() => { checkLbgApprovalStatus(false); loadLbgFolderFilesInline(false); }, 600);
                 });
             }
         });
@@ -2427,6 +2604,66 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     // ==================== AUTO-SAVE & STUDENT LISTENERS (MODULE 1) ====================
+    function detectCurrentSchoolWeekVn(schoolWeeksList, lbgLessons = []) {
+        const vnNow = new Date(Date.now() + 7 * 3600000);
+        const todayUtcMs = Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate());
+        const parseDateUtc = (raw) => {
+            if (!raw) return NaN;
+            if (typeof raw === 'number' && raw > 1e11) return raw;
+            const str = String(raw).trim();
+            const mIso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+            if (mIso) return Date.UTC(+mIso[1], +mIso[2] - 1, +mIso[3]);
+            const mVn = str.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+            if (mVn) {
+                let y = +mVn[3];
+                if (y < 100) y += 2000;
+                return Date.UTC(y, +mVn[2] - 1, +mVn[1]);
+            }
+            return NaN;
+        };
+
+        const swArr = Array.isArray(schoolWeeksList) ? schoolWeeksList : (Array.isArray(schoolWeeksList?.weeks) ? schoolWeeksList.weeks : []);
+        if (swArr.length > 0) {
+            const normSw = swArr
+                .map(w => {
+                    const t = parseInt(String(w?.tuan || w?.week || w?.id || '').replace(/\D/g, ''), 10);
+                    const sMs = typeof w?.startMs === 'number' ? w.startMs : parseDateUtc(w?.tuNgay || w?.tu_ngay);
+                    const rawEnd = typeof w?.endMs === 'number' ? w.endMs : parseDateUtc(w?.denNgay || w?.den_ngay);
+                    if (!t || t < 1 || t > 40 || isNaN(sMs)) return null;
+                    const eMs = isNaN(rawEnd) ? (sMs + 6 * 86400000) : Math.max(rawEnd, sMs + 6 * 86400000);
+                    return { tuan: t, startMs: sMs, endMs: eMs };
+                })
+                .filter(Boolean)
+                .sort((a, b) => a.startMs - b.startMs);
+
+            const exact = normSw.find(w => todayUtcMs >= w.startMs && todayUtcMs <= w.endMs);
+            if (exact) return exact.tuan;
+            const started = normSw.filter(w => w.startMs <= todayUtcMs);
+            if (started.length > 0) return started[started.length - 1].tuan;
+        }
+
+        if (Array.isArray(lbgLessons) && lbgLessons.length > 0) {
+            const byW = new Map();
+            for (const l of lbgLessons) {
+                const wk = parseInt(String(l.weekKey || l.tuan || '').replace(/\D/g, ''), 10);
+                const dMs = parseDateUtc(l.ngayFull || l.ngay);
+                if (!wk || wk < 1 || wk > 40 || isNaN(dMs)) continue;
+                const d = new Date(dMs);
+                const dow = d.getUTCDay();
+                const mon = dMs + (dow === 0 ? -6 : 1 - dow) * 86400000;
+                const sun = mon + 6 * 86400000;
+                if (!byW.has(wk)) byW.set(wk, { tuan: wk, startMs: mon, endMs: sun });
+            }
+            const lbgWeeks = Array.from(byW.values()).sort((a, b) => a.startMs - b.startMs);
+            const exactLbg = lbgWeeks.find(w => todayUtcMs >= w.startMs && todayUtcMs <= w.endMs);
+            if (exactLbg) return exactLbg.tuan;
+            const startedLbg = lbgWeeks.filter(w => w.startMs <= todayUtcMs);
+            if (startedLbg.length > 0) return startedLbg[startedLbg.length - 1].tuan;
+        }
+
+        return 0;
+    }
+
     function populateAutoSignKhdhWeeks(khdhData, schoolWeeksList) {
         if (!autoSignKhdhWeekSelect) return;
         const prev = autoSignKhdhWeekSelect.value || 'CURRENT';
@@ -2440,11 +2677,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
         const sorted = Array.from(wkSet).sort((a, b) => a - b);
 
-        let curWk = 0;
-        const nowMs = Date.now();
-        const matched = (schoolWeeksList || []).find(w => nowMs >= w.startMs && nowMs <= (w.endMs + 86400000));
-        if (matched) curWk = Number(matched.tuan);
-        else if (sorted.length > 0) curWk = sorted[sorted.length - 1];
+        let curWk = detectCurrentSchoolWeekVn(schoolWeeksList, khdhData?.lessons || []);
+        if (!curWk && sorted.length > 0) curWk = sorted[sorted.length - 1];
 
         let optsHtml = `<option value="CURRENT">Tuần hiện tại${curWk ? ' (Tuần ' + curWk + ')' : ''}</option>`;
         optsHtml += '<option value="ALL">Tất cả tuần</option>';
@@ -2463,10 +2697,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let targetWeek = autoSignKhdhWeekSelect ? autoSignKhdhWeekSelect.value : 'CURRENT';
         if (targetWeek === 'CURRENT') {
-            const nowMs = Date.now();
-            const matched = (schoolWeeksList || []).find(w => nowMs >= w.startMs && nowMs <= (w.endMs + 86400000));
-            if (matched) {
-                targetWeek = String(matched.tuan);
+            const curWk = detectCurrentSchoolWeekVn(schoolWeeksList, lessons);
+            if (curWk > 0) {
+                targetWeek = String(curWk);
             } else {
                 let maxW = 0;
                 lessons.forEach(l => {
@@ -4093,7 +4326,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (sdbForceReloadBtn) {
         sdbForceReloadBtn.addEventListener('click', async () => {
             if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-                await new Promise(resolve => chrome.storage.local.remove(['sdbSignedData', 'sdbWeekCache', 'sdbSignedProgress'], resolve));
+                await new Promise(resolve => chrome.storage.local.remove(['sdbSignedData', 'sdbSchoolData', 'sdbWeekCache', 'sdbSignedProgress'], resolve));
             }
             cachedSdbData = null;
             renderSdbProgressState(null);
@@ -4290,15 +4523,14 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         }, 900);
         applyLbgConfig(res.lbgConfig || lbgDefaults);
-        if (lbgKetChuyenTuan && !res.lbgConfig?.ketChuyenTuan) {
-            const nowMs = Date.now();
-            const curSw = cachedSchoolWeeksForLbg.find(w => w?.startMs && w?.endMs && nowMs >= w.startMs && nowMs <= w.endMs + 86400000);
-            if (curSw?.tuan) {
-                lbgKetChuyenTuan.value = String(curSw.tuan);
-                syncLbgKetChuyenDateForWeek(curSw.tuan);
+        if (lbgKetChuyenTuan) {
+            const curWkLbg = detectCurrentSchoolWeekVn(cachedSchoolWeeksForLbg, res.lbgKhdhData?.lessons || []);
+            if (curWkLbg > 0) {
+                lbgKetChuyenTuan.value = String(curWkLbg);
+                syncLbgKetChuyenDateForWeek(curWkLbg);
+            } else if (lbgKetChuyenNgay && !lbgKetChuyenNgay.value) {
+                syncLbgKetChuyenDateForWeek(lbgKetChuyenTuan.value);
             }
-        } else if (lbgKetChuyenTuan && lbgKetChuyenNgay && !lbgKetChuyenNgay.value) {
-            syncLbgKetChuyenDateForWeek(lbgKetChuyenTuan.value);
         }
 
         // Load saved student list summary
@@ -4347,6 +4579,15 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             if (changes.schoolWeeks && Array.isArray(changes.schoolWeeks.newValue)) {
                 cachedSchoolWeeksForOt = changes.schoolWeeks.newValue;
+                cachedSchoolWeeksForLbg = changes.schoolWeeks.newValue;
+                populateAutoSignKhdhWeeks(cachedKhdhData || null, changes.schoolWeeks.newValue);
+                if (lbgKetChuyenTuan) {
+                    const curWkLive = detectCurrentSchoolWeekVn(changes.schoolWeeks.newValue, cachedKhdhData?.lessons || []);
+                    if (curWkLive > 0) {
+                        lbgKetChuyenTuan.value = String(curWkLive);
+                        syncLbgKetChuyenDateForWeek(curWkLive);
+                    }
+                }
                 populateAutoSignKhdhWeeks(cachedKhdhData, cachedSchoolWeeksForOt);
             }
             if (changes.savedStudentsByClass) {
@@ -4913,5 +5154,685 @@ document.addEventListener('DOMContentLoaded', () => {
             }
         });
     }
+
+
+    // ==================== TAB: THỪA GIỜ TOÀN TRƯỜNG (KHÔNG TÍNH TIỀN) ====================
+    (function initSchoolOvertimeTab() {
+        const summaryPill = document.getElementById('schoolOtSummaryPill');
+        const reloadBtn = document.getElementById('schoolOtReloadBtn');
+        const forceReloadBtn = document.getElementById('schoolOtForceReloadBtn');
+        const stopBtn = document.getElementById('schoolOtStopBtn');
+        const exportBtn = document.getElementById('schoolOtExportExcelBtn');
+        const progressWrap = document.getElementById('schoolOtProgressWrap');
+        const progressFill = document.getElementById('schoolOtProgressFill');
+        const progressMeta = document.getElementById('schoolOtProgressMeta');
+        const rangeModeSel = document.getElementById('schoolOtRangeMode');
+        const weekRangeBox = document.getElementById('schoolOtWeekRangeBox');
+        const tuTuanInput = document.getElementById('schoolOtTuTuan');
+        const denTuanInput = document.getElementById('schoolOtDenTuan');
+        const concurrencySel = document.getElementById('schoolOtConcurrency');
+        const defaultQuotaInput = document.getElementById('schoolOtDefaultQuota');
+        const weeksCountInput = document.getElementById('schoolOtWeeksCount');
+        const autoGvcnBtn = document.getElementById('schoolOtAutoGvcnBtn');
+        const teacherCountBadge = document.getElementById('schoolOtTeacherCountBadge');
+        const configSearchInput = document.getElementById('schoolOtConfigSearch');
+        const configTbody = document.getElementById('schoolOtConfigTbody');
+        const resultSearchInput = document.getElementById('schoolOtResultSearch');
+        const resultFilterSel = document.getElementById('schoolOtResultFilter');
+        const resultSortSel = document.getElementById('schoolOtResultSort');
+        const resultTbody = document.getElementById('schoolOtResultTbody');
+        const kpiTeachers = document.getElementById('schoolOtKpiTeachers');
+        const kpiTaught = document.getElementById('schoolOtKpiTaught');
+        const kpiOvertime = document.getElementById('schoolOtKpiOvertime');
+        const kpiShortage = document.getElementById('schoolOtKpiShortage');
+
+        if (!summaryPill || !resultTbody) return;
+
+        let latestSchoolData = null;
+        let latestClassesInfo = null;
+        let latestSchoolWeeks = [];
+        let schoolConfig = {
+            defaultQuota: 19,
+            rangeMode: 'all',
+            tuTuan: 1,
+            denTuan: 18,
+            concurrency: 8,
+            weeksCountManual: 0,
+            teachers: {} // normName -> { name, quota, cn, kn, note, manualCn }
+        };
+        let isSchoolBusy = false;
+        let latestComputedStats = [];
+        let latestWeekNums = [];
+
+        function normKey(s) {
+            return String(s || '')
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+                .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+        }
+
+        function fmtNum(v) {
+            const n = Number(v) || 0;
+            return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+        }
+
+        function saveSchoolConfig() {
+            storageSet({ schoolOvertimeConfig: schoolConfig });
+        }
+
+        function setSchoolBusyUi(busy) {
+            isSchoolBusy = busy;
+            if (reloadBtn) {
+                reloadBtn.disabled = busy;
+                reloadBtn.textContent = busy ? '⏳ Đang tải...' : '🔄 Tải toàn trường';
+            }
+            if (forceReloadBtn) forceReloadBtn.disabled = busy;
+            if (stopBtn) stopBtn.style.display = busy ? 'inline-flex' : 'none';
+            if (progressWrap) progressWrap.style.display = busy ? 'flex' : 'none';
+        }
+
+        function renderSchoolProgress(prog) {
+            if (!prog) {
+                if (isSchoolBusy) return;
+                if (progressWrap) progressWrap.style.display = 'none';
+                return;
+            }
+            if (progressWrap) progressWrap.style.display = 'flex';
+            const pct = Math.max(0, Math.min(100, Number(prog.pct) || 0));
+            if (progressFill) progressFill.style.width = `${pct}%`;
+            if (progressMeta) {
+                const etaSec = prog.estRemainingMs > 0 ? Math.ceil(prog.estRemainingMs / 1000) : 0;
+                progressMeta.textContent = etaSec > 0 ? `${pct}% (~${etaSec}s)` : `${pct}%`;
+            }
+        }
+
+        function buildHomeroomMap() {
+            const map = new Map(); // normName -> { lop, rawName }
+            const classes = latestClassesInfo?.classes || [];
+            classes.forEach(c => {
+                const gvcn = String(c.gvcn || c.tenGvcn || c.chuNhiem || '').trim();
+                const lop = String(c.tenLop || '').trim().toUpperCase();
+                if (!gvcn || !lop) return;
+                const k = normKey(gvcn);
+                if (!k) return;
+                if (!map.has(k)) {
+                    map.set(k, { lops: [lop], rawName: gvcn });
+                } else if (!map.get(k).lops.includes(lop)) {
+                    map.get(k).lops.push(lop);
+                }
+            });
+            return map;
+        }
+
+        function syncTeachersRegistry(autoApplyGvcn = false) {
+            const homeroomMap = buildHomeroomMap();
+            const discovered = new Map(); // normKey -> displayName
+            (latestSchoolData?.lessons || []).forEach(ls => {
+                const raw = String(ls.giaoVien || '').trim();
+                const k = normKey(raw);
+                if (k && !discovered.has(k)) discovered.set(k, raw);
+            });
+            homeroomMap.forEach((v, k) => {
+                if (!discovered.has(k)) discovered.set(k, v.rawName);
+            });
+            Object.entries(schoolConfig.teachers || {}).forEach(([k, v]) => {
+                if (k && !discovered.has(k)) discovered.set(k, v?.name || k);
+            });
+
+            const defQuota = Math.max(1, parseFloat(schoolConfig.defaultQuota) || 19);
+            let changed = false;
+            discovered.forEach((dispName, k) => {
+                const hr = homeroomMap.get(k);
+                const cur = schoolConfig.teachers[k];
+                if (!cur) {
+                    schoolConfig.teachers[k] = {
+                        name: dispName,
+                        quota: defQuota,
+                        cn: hr ? 4 : 0,
+                        kn: 0,
+                        note: hr ? `GVCN ${hr.lops.join(', ')}` : '',
+                        manualCn: false
+                    };
+                    changed = true;
+                } else {
+                    if (!cur.name && dispName) { cur.name = dispName; changed = true; }
+                    if (autoApplyGvcn && hr) {
+                        cur.cn = 4;
+                        cur.manualCn = false;
+                        if (!cur.note) cur.note = `GVCN ${hr.lops.join(', ')}`;
+                        changed = true;
+                    } else if (hr && !cur.manualCn && (cur.cn === 0 || cur.cn === undefined)) {
+                        cur.cn = 4;
+                        if (!cur.note) cur.note = `GVCN ${hr.lops.join(', ')}`;
+                        changed = true;
+                    }
+                }
+            });
+            if (changed) saveSchoolConfig();
+            return { discovered, homeroomMap };
+        }
+
+        function computeSchoolOvertimeStats() {
+            const lessons = Array.isArray(latestSchoolData?.lessons) ? latestSchoolData.lessons : [];
+            const { discovered, homeroomMap } = syncTeachersRegistry(false);
+
+            const weekSet = new Set();
+            const byTeacher = new Map(); // normKey -> lessons[]
+            lessons.forEach(ls => {
+                const wn = parseInt(String(ls.weekKey || '').replace(/\D/g, ''), 10);
+                if (wn >= 1 && wn <= 45) weekSet.add(wn);
+                const k = normKey(ls.giaoVien || '');
+                if (!k) return;
+                if (!byTeacher.has(k)) byTeacher.set(k, []);
+                byTeacher.get(k).push(ls);
+            });
+
+            const weekNums = Array.from(weekSet).sort((a, b) => a - b);
+            latestWeekNums = weekNums;
+            const autoWeeks = weekNums.length > 0 ? weekNums.length : 1;
+            const soTuan = Math.max(1, parseInt(weeksCountInput?.value, 10) || autoWeeks);
+            if (weeksCountInput && (!schoolConfig.weeksCountManual || schoolConfig.weeksCountManual <= 0) && weekNums.length > 0) {
+                weeksCountInput.value = String(weekNums.length);
+            }
+
+            const defQuota = Math.max(1, parseFloat(defaultQuotaInput?.value) || schoolConfig.defaultQuota || 19);
+            const stats = [];
+
+            discovered.forEach((dispName, k) => {
+                const cfg = schoolConfig.teachers[k] || { name: dispName, quota: defQuota, cn: 0, kn: 0, note: '' };
+                const tLessons = byTeacher.get(k) || [];
+                const hr = homeroomMap.get(k);
+                const quotaPerWeek = Math.max(0, Number(cfg.quota ?? defQuota));
+                const cnPerWeek = Math.max(0, Number(cfg.cn) || 0);
+                const knPerWeek = Math.max(0, Number(cfg.kn) || 0);
+                const taught = tLessons.length;
+                const extraTotal = (cnPerWeek + knPerWeek) * soTuan;
+                const totalWithExtra = taught + extraTotal;
+                const totalQuota = quotaPerWeek * soTuan;
+                const overtime = totalWithExtra - totalQuota;
+
+                stats.push({
+                    key: k,
+                    name: cfg.name || dispName,
+                    homeroomLop: hr ? hr.lops.join(', ') : '',
+                    note: cfg.note || (hr ? `GVCN ${hr.lops.join(', ')}` : ''),
+                    quotaPerWeek,
+                    cnPerWeek,
+                    knPerWeek,
+                    soTuan,
+                    taught,
+                    extraTotal,
+                    totalWithExtra,
+                    totalQuota,
+                    overtime,
+                    lessons: tLessons
+                });
+            });
+
+            latestComputedStats = stats;
+            return { stats, weekNums };
+        }
+
+        function renderConfigTable() {
+            if (!configTbody) return;
+            const q = normKey(configSearchInput?.value || '');
+            const list = latestComputedStats
+                .slice()
+                .sort((a, b) => a.name.localeCompare(b.name, 'vi'))
+                .filter(item => !q || normKey(item.name).includes(q) || normKey(item.note).includes(q));
+
+            if (teacherCountBadge) teacherCountBadge.textContent = String(latestComputedStats.length);
+
+            if (list.length === 0) {
+                configTbody.innerHTML = '<tr><td colspan="6" class="dnt-empty-state">Chưa có danh sách giáo viên — bấm <b>🔄 Tải toàn trường</b>.</td></tr>';
+                return;
+            }
+
+            configTbody.innerHTML = list.map((item, idx) => {
+                const hrTag = item.homeroomLop ? ` <span class="school-ot-hr-tag">CN ${escKhdh(item.homeroomLop)}</span>` : '';
+                return `
+                    <tr data-gv-key="${escKhdh(item.key)}">
+                        <td style="text-align:center;">${idx + 1}</td>
+                        <td><b>${escKhdh(item.name)}</b>${hrTag}</td>
+                        <td><input type="number" class="school-ot-inp" data-field="quota" step="0.5" min="0" max="40" value="${item.quotaPerWeek}"></td>
+                        <td><input type="number" class="school-ot-inp" data-field="cn" step="0.5" min="0" max="20" value="${item.cnPerWeek}"></td>
+                        <td><input type="number" class="school-ot-inp" data-field="kn" step="0.5" min="0" max="20" value="${item.knPerWeek}"></td>
+                        <td><input type="text" class="school-ot-note-inp" data-field="note" placeholder="Chức vụ..." value="${escKhdh(item.note || '')}"></td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        function renderResultsTable() {
+            if (!resultTbody) return;
+            const q = normKey(resultSearchInput?.value || '');
+            const filterMode = resultFilterSel?.value || 'all';
+            const sortMode = resultSortSel?.value || 'over_desc';
+
+            let totalTaught = 0;
+            let totalOver = 0;
+            let totalShort = 0;
+            latestComputedStats.forEach(s => {
+                totalTaught += s.totalWithExtra;
+                if (s.overtime > 0) totalOver += s.overtime;
+                else if (s.overtime < 0) totalShort += Math.abs(s.overtime);
+            });
+
+            if (kpiTeachers) kpiTeachers.textContent = String(latestComputedStats.length);
+            if (kpiTaught) kpiTaught.textContent = fmtNum(totalTaught);
+            if (kpiOvertime) kpiOvertime.textContent = `+${fmtNum(totalOver)}`;
+            if (kpiShortage) kpiShortage.textContent = totalShort > 0 ? `-${fmtNum(totalShort)}` : '0';
+
+            let filtered = latestComputedStats.filter(s => {
+                if (q && !normKey(s.name).includes(q) && !normKey(s.note).includes(q)) return false;
+                if (filterMode === 'over') return s.overtime > 0;
+                if (filterMode === 'short') return s.overtime < 0;
+                return true;
+            });
+
+            filtered.sort((a, b) => {
+                if (sortMode === 'name_asc') return a.name.localeCompare(b.name, 'vi');
+                if (sortMode === 'taught_desc') return b.totalWithExtra - a.totalWithExtra || a.name.localeCompare(b.name, 'vi');
+                return b.overtime - a.overtime || a.name.localeCompare(b.name, 'vi');
+            });
+
+            if (filtered.length === 0) {
+                resultTbody.innerHTML = '<tr><td colspan="8" class="dnt-empty-state">Không có giáo viên phù hợp.</td></tr>';
+                return;
+            }
+
+            let sumSdb = 0, sumExtra = 0, sumAll = 0, sumQuota = 0, sumOt = 0;
+            const rowsHtml = filtered.map((s, idx) => {
+                sumSdb += s.taught;
+                sumExtra += s.extraTotal;
+                sumAll += s.totalWithExtra;
+                sumQuota += s.totalQuota;
+                sumOt += s.overtime;
+                const otCls = s.overtime > 0 ? 'is-over' : (s.overtime < 0 ? 'is-short' : 'is-zero');
+                const otLabel = s.overtime > 0 ? `+${fmtNum(s.overtime)}` : fmtNum(s.overtime);
+                const subNote = s.note ? `<div class="school-ot-subnote">${escKhdh(s.note)}</div>` : '';
+                return `
+                    <tr>
+                        <td style="text-align:center;">${idx + 1}</td>
+                        <td><b>${escKhdh(s.name)}</b>${subNote}</td>
+                        <td style="text-align:center;">${fmtNum(s.taught)}</td>
+                        <td style="text-align:center;">${fmtNum(s.extraTotal)}</td>
+                        <td style="text-align:center;font-weight:700;">${fmtNum(s.totalWithExtra)}</td>
+                        <td style="text-align:center;">${fmtNum(s.totalQuota)}</td>
+                        <td style="text-align:center;"><span class="school-ot-diff ${otCls}">${otLabel}</span></td>
+                        <td style="text-align:center;">
+                            <button type="button" class="small-btn school-ot-view-btn" data-gv-key="${escKhdh(s.key)}" title="Xem chi tiết theo tuần & tháng">👁️</button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            const sumOtCls = sumOt > 0 ? 'is-over' : (sumOt < 0 ? 'is-short' : 'is-zero');
+            const sumOtLbl = sumOt > 0 ? `+${fmtNum(sumOt)}` : fmtNum(sumOt);
+            const totalRowHtml = `
+                <tr class="school-ot-total-row">
+                    <td colspan="2" style="text-align:center;font-weight:700;">TỔNG (${filtered.length} GV)</td>
+                    <td style="text-align:center;font-weight:700;">${fmtNum(sumSdb)}</td>
+                    <td style="text-align:center;font-weight:700;">${fmtNum(sumExtra)}</td>
+                    <td style="text-align:center;font-weight:700;">${fmtNum(sumAll)}</td>
+                    <td style="text-align:center;font-weight:700;">${fmtNum(sumQuota)}</td>
+                    <td style="text-align:center;"><span class="school-ot-diff ${sumOtCls}">${sumOtLbl}</span></td>
+                    <td></td>
+                </tr>
+            `;
+            resultTbody.innerHTML = rowsHtml + totalRowHtml;
+        }
+
+        function renderAllSchoolOt(data) {
+            latestSchoolData = data || null;
+            if (!latestSchoolData || !Array.isArray(latestSchoolData.lessons) || latestSchoolData.lessons.length === 0) {
+                summaryPill.className = 'khdh-summary-pill';
+                summaryPill.textContent = '⏳ Chưa tải SĐB toàn trường';
+            } else {
+                const srcLbl = latestSchoolData.source === 'personal_sync' ? ' • đồng bộ từ SĐB cá nhân' : '';
+                summaryPill.className = 'khdh-summary-pill ok';
+                summaryPill.textContent = `✅ ${latestSchoolData.teachersCount || 0} GV • ${latestSchoolData.lessons.length} tiết • ${latestSchoolData.distinctWeeksCount || 0} tuần (${latestSchoolData.updatedAt || ''}${srcLbl})`;
+            }
+            computeSchoolOvertimeStats();
+            renderConfigTable();
+            renderResultsTable();
+        }
+
+        function buildTeacherMatrixForPreview(stat) {
+            const lessons = stat.lessons || [];
+            const weekNums = latestWeekNums.length > 0 ? latestWeekNums : [1];
+            const swMap = new Map();
+            (latestSchoolWeeks || []).forEach(w => {
+                const wn = parseInt(w.tuan || w.week || w.id, 10);
+                if (wn >= 1) swMap.set(wn, w);
+            });
+
+            const monthByWeek = new Map();
+            for (const wn of weekNums) {
+                let mNum = 0;
+                const sw = swMap.get(wn);
+                if (sw && sw.startMs) mNum = new Date(sw.startMs + 3 * 86400000).getUTCMonth() + 1;
+                if (!mNum) {
+                    const sample = lessons.find(l => parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10) === wn && l.ngay);
+                    if (sample) {
+                        const dm = String(sample.ngay).match(/\d{1,2}[\/\-.](\d{1,2})/);
+                        if (dm) mNum = parseInt(dm[1], 10);
+                    }
+                }
+                if (!mNum) mNum = 8 + Math.floor((wn - 1) / 4);
+                if (mNum > 12) mNum -= 12;
+                monthByWeek.set(wn, mNum);
+            }
+
+            const monthGroups = [];
+            for (const wn of weekNums) {
+                const m = monthByWeek.get(wn);
+                const last = monthGroups[monthGroups.length - 1];
+                if (last && last.month === m) last.weeks.push(wn);
+                else monthGroups.push({ month: m, weeks: [wn] });
+            }
+
+            const pairMap = new Map();
+            lessons.forEach(l => {
+                const monLabel = l.phanMon ? `${l.mon} (${l.phanMon})` : (l.mon || 'Khác');
+                const lop = String(l.lop || '').toUpperCase();
+                const wn = parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10);
+                const key = `${monLabel}||${lop}`;
+                if (!pairMap.has(key)) pairMap.set(key, { mon: monLabel, lop, weekCounts: new Map(), total: 0 });
+                const g = pairMap.get(key);
+                g.weekCounts.set(wn, (g.weekCounts.get(wn) || 0) + 1);
+                g.total++;
+            });
+            const rows = Array.from(pairMap.values()).sort((a, b) =>
+                a.mon.localeCompare(b.mon, 'vi') || a.lop.localeCompare(b.lop, undefined, { numeric: true })
+            );
+
+            const weekTotals = new Map();
+            for (const wn of weekNums) {
+                let sum = stat.cnPerWeek + stat.knPerWeek;
+                rows.forEach(r => { sum += (r.weekCounts.get(wn) || 0); });
+                weekTotals.set(wn, sum);
+            }
+            const totalTeachingAndExtra = Array.from(weekTotals.values()).reduce((a, b) => a + b, 0);
+            const totalQuota = stat.quotaPerWeek * weekNums.length;
+            const totalOvertime = totalTeachingAndExtra - totalQuota;
+
+            const monthlyMap = new Map();
+            for (const wn of weekNums) {
+                const m = monthByWeek.get(wn);
+                if (!monthlyMap.has(m)) monthlyMap.set(m, { month: m, weekCount: 0, actual: 0, quota: 0, overtime: 0 });
+                const mm = monthlyMap.get(m);
+                mm.weekCount++;
+                mm.quota += stat.quotaPerWeek;
+                mm.actual += (weekTotals.get(wn) || 0);
+                mm.overtime = mm.actual - mm.quota;
+            }
+
+            return {
+                teacherName: stat.name,
+                homeroomLop: stat.homeroomLop,
+                dinhMucTuan: stat.quotaPerWeek,
+                cnPerWeek: stat.cnPerWeek,
+                knPerWeek: stat.knPerWeek,
+                weekNums,
+                monthGroups,
+                rows,
+                weekTotals,
+                totalTeachingAndExtra,
+                totalQuota,
+                totalOvertime,
+                monthlySummary: Array.from(monthlyMap.values())
+            };
+        }
+
+        async function exportSchoolOvertimeExcel() {
+            if (!latestComputedStats || latestComputedStats.length === 0) {
+                showToast('⚠️ Chưa có dữ liệu SĐB toàn trường để xuất!', true);
+                return;
+            }
+            const sorted = latestComputedStats.slice().sort((a, b) => b.overtime - a.overtime || a.name.localeCompare(b.name, 'vi'));
+            const weekRangeStr = latestWeekNums.length > 0
+                ? `Tuần ${latestWeekNums[0]} → Tuần ${latestWeekNums[latestWeekNums.length - 1]} (${latestWeekNums.length} tuần)`
+                : `${sorted[0]?.soTuan || 1} tuần`;
+
+            const thS = 'border:.5pt solid #000;padding:5px 7px;background:#cfe2f3;font-weight:bold;text-align:center;font-family:"Times New Roman",serif;font-size:11pt;';
+            const tdS = 'border:.5pt solid #000;padding:4px 7px;font-family:"Times New Roman",serif;font-size:11pt;vertical-align:middle;';
+            let sumSdb = 0, sumExtra = 0, sumAll = 0, sumQuota = 0, sumOt = 0;
+
+            const bodyRows = sorted.map((s, idx) => {
+                sumSdb += s.taught;
+                sumExtra += s.extraTotal;
+                sumAll += s.totalWithExtra;
+                sumQuota += s.totalQuota;
+                sumOt += s.overtime;
+                const otColor = s.overtime > 0 ? 'color:#047857;font-weight:bold;' : (s.overtime < 0 ? 'color:#dc2626;font-weight:bold;' : '');
+                return `<tr>
+                    <td style="${tdS}text-align:center;">${idx + 1}</td>
+                    <td style="${tdS}font-weight:bold;">${escKhdh(s.name)}</td>
+                    <td style="${tdS}">${escKhdh(s.note || '')}</td>
+                    <td style="${tdS}text-align:center;">${fmtNum(s.quotaPerWeek)}</td>
+                    <td style="${tdS}text-align:center;">${fmtNum(s.cnPerWeek)}</td>
+                    <td style="${tdS}text-align:center;">${fmtNum(s.knPerWeek)}</td>
+                    <td style="${tdS}text-align:center;">${s.soTuan}</td>
+                    <td style="${tdS}text-align:center;">${fmtNum(s.taught)}</td>
+                    <td style="${tdS}text-align:center;">${fmtNum(s.extraTotal)}</td>
+                    <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(s.totalWithExtra)}</td>
+                    <td style="${tdS}text-align:center;">${fmtNum(s.totalQuota)}</td>
+                    <td style="${tdS}text-align:center;${otColor}">${s.overtime > 0 ? '+' : ''}${fmtNum(s.overtime)}</td>
+                </tr>`;
+            }).join('');
+
+            const htmlDoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>table{border-collapse:collapse;}</style></head><body>
+                <table>
+                    <tr><th colspan="12" style="font-family:'Times New Roman',serif;font-size:14pt;font-weight:bold;padding:8px;text-align:center;">BẢNG THỐNG KÊ TIẾT THỪA GIỜ TOÀN TRƯỜNG</th></tr>
+                    <tr><th colspan="12" style="font-family:'Times New Roman',serif;font-size:11pt;font-style:italic;padding:4px;text-align:center;">Phạm vi: ${escKhdh(weekRangeStr)} • Tổng số GV: ${sorted.length} (Chỉ thống kê tiết, không tính tiền)</th></tr>
+                    <tr>
+                        <th style="${thS}">STT</th>
+                        <th style="${thS}">Họ và tên giáo viên</th>
+                        <th style="${thS}">Chức vụ / Ghi chú</th>
+                        <th style="${thS}">ĐM/tuần</th>
+                        <th style="${thS}">CN/tuần</th>
+                        <th style="${thS}">KN/tuần</th>
+                        <th style="${thS}">Số tuần</th>
+                        <th style="${thS}">Tiết thực dạy (SĐB)</th>
+                        <th style="${thS}">Tổng CN + KN</th>
+                        <th style="${thS}">Tổng tiết quy đổi</th>
+                        <th style="${thS}">Tổng định mức</th>
+                        <th style="${thS}">Thừa / Thiếu (tiết)</th>
+                    </tr>
+                    ${bodyRows}
+                    <tr style="background:#e8e4d8;font-weight:bold;">
+                        <td colspan="7" style="${tdS}text-align:center;font-weight:bold;">TỔNG CỘNG TOÀN TRƯỜNG</td>
+                        <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(sumSdb)}</td>
+                        <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(sumExtra)}</td>
+                        <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(sumAll)}</td>
+                        <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(sumQuota)}</td>
+                        <td style="${tdS}text-align:center;font-weight:bold;color:#dc2626;">${sumOt > 0 ? '+' : ''}${fmtNum(sumOt)}</td>
+                    </tr>
+                </table>
+            </body></html>`;
+
+            const bytes = new TextEncoder().encode('\uFEFF' + htmlDoc);
+            const filename = `Thong_ke_thua_gio_toan_truong.xls`;
+            const mime = 'application/vnd.ms-excel';
+            try {
+                if (typeof window.__dntShareFile === 'function') {
+                    const ok = await window.__dntShareFile(bytes, filename, mime);
+                    if (ok) { showToast('📤 Đã mở chia sẻ file Excel toàn trường!'); return; }
+                }
+                const blob = new Blob([bytes], { type: mime });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1500);
+                showToast('📥 Đã xuất bảng thống kê thừa giờ toàn trường!');
+            } catch (e) {
+                showToast('❌ Lỗi xuất Excel: ' + (e?.message || e), true);
+            }
+        }
+
+        function triggerSchoolFetch(forceFullRescan = false) {
+            if (!hasChromeRuntime) return;
+            setSchoolBusyUi(true);
+            const opts = {
+                mode: 'school',
+                scanAllSchool: true,
+                rangeMode: rangeModeSel?.value || 'all',
+                tuTuan: parseInt(tuTuanInput?.value, 10) || 1,
+                denTuan: parseInt(denTuanInput?.value, 10) || 18,
+                concurrency: parseInt(concurrencySel?.value, 10) || 8,
+                forceFullRescan
+            };
+            chrome.runtime.sendMessage({ action: 'FETCH_SDB_SIGNED', options: opts }, (resp) => {
+                setSchoolBusyUi(false);
+                if (chrome.runtime.lastError || !resp || !resp.ok) {
+                    showToast('⚠️ ' + (resp?.error || chrome.runtime.lastError?.message || 'Không thể tải SĐB toàn trường.'), true);
+                    return;
+                }
+                showToast(`✅ Đã tải SĐB toàn trường: ${resp.teachersCount || 0} GV • ${resp.count || 0} tiết (${resp.elapsedSec || 0}s)`);
+            });
+        }
+
+        if (rangeModeSel) {
+            rangeModeSel.addEventListener('change', () => {
+                if (weekRangeBox) weekRangeBox.style.display = rangeModeSel.value === 'range' ? 'inline-flex' : 'none';
+                schoolConfig.rangeMode = rangeModeSel.value;
+                saveSchoolConfig();
+            });
+        }
+        [tuTuanInput, denTuanInput, concurrencySel, defaultQuotaInput].forEach(el => {
+            if (!el) return;
+            el.addEventListener('change', () => {
+                schoolConfig.tuTuan = parseInt(tuTuanInput?.value, 10) || 1;
+                schoolConfig.denTuan = parseInt(denTuanInput?.value, 10) || 18;
+                schoolConfig.concurrency = parseInt(concurrencySel?.value, 10) || 8;
+                schoolConfig.defaultQuota = Math.max(1, parseFloat(defaultQuotaInput?.value) || 19);
+                saveSchoolConfig();
+                computeSchoolOvertimeStats();
+                renderConfigTable();
+                renderResultsTable();
+            });
+        });
+        if (weeksCountInput) {
+            weeksCountInput.addEventListener('change', () => {
+                schoolConfig.weeksCountManual = Math.max(1, parseInt(weeksCountInput.value, 10) || 1);
+                saveSchoolConfig();
+                computeSchoolOvertimeStats();
+                renderResultsTable();
+            });
+        }
+        if (autoGvcnBtn) {
+            autoGvcnBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                syncTeachersRegistry(true);
+                computeSchoolOvertimeStats();
+                renderConfigTable();
+                renderResultsTable();
+                showToast('✨ Đã tự động điền 4 tiết/tuần cho các GVCN!');
+            });
+        }
+        if (configSearchInput) configSearchInput.addEventListener('input', renderConfigTable);
+        if (resultSearchInput) resultSearchInput.addEventListener('input', renderResultsTable);
+        if (resultFilterSel) resultFilterSel.addEventListener('change', renderResultsTable);
+        if (resultSortSel) resultSortSel.addEventListener('change', renderResultsTable);
+
+        if (configTbody) {
+            configTbody.addEventListener('input', (e) => {
+                const inp = e.target;
+                const tr = inp.closest('tr[data-gv-key]');
+                if (!tr) return;
+                const key = tr.getAttribute('data-gv-key');
+                const field = inp.getAttribute('data-field');
+                if (!key || !field || !schoolConfig.teachers[key]) return;
+                if (field === 'note') {
+                    schoolConfig.teachers[key].note = inp.value;
+                } else {
+                    const val = Math.max(0, parseFloat(inp.value) || 0);
+                    schoolConfig.teachers[key][field] = val;
+                    if (field === 'cn') schoolConfig.teachers[key].manualCn = true;
+                }
+                saveSchoolConfig();
+                computeSchoolOvertimeStats();
+                renderResultsTable();
+            });
+        }
+
+        if (resultTbody) {
+            resultTbody.addEventListener('click', (e) => {
+                const btn = e.target.closest('.school-ot-view-btn');
+                if (!btn) return;
+                const key = btn.getAttribute('data-gv-key');
+                const stat = latestComputedStats.find(s => s.key === key);
+                if (!stat) return;
+                const rep = buildTeacherMatrixForPreview(stat);
+                const metaEl = document.getElementById('sdbOtModalMeta');
+                const wrapEl = document.getElementById('sdbOtPreviewWrap');
+                const modalEl = document.getElementById('sdbOvertimeModal');
+                if (metaEl) metaEl.textContent = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${fmtNum(rep.totalTeachingAndExtra)} • Định mức: ${fmtNum(rep.totalQuota)} • Thừa/Thiếu: ${rep.totalOvertime > 0 ? '+' : ''}${fmtNum(rep.totalOvertime)} tiết`;
+                if (wrapEl) wrapEl.innerHTML = buildOvertimeHtmlTables(rep, false);
+                if (modalEl) modalEl.classList.remove('hidden');
+            });
+        }
+
+        if (reloadBtn) reloadBtn.addEventListener('click', () => triggerSchoolFetch(false));
+        if (forceReloadBtn) {
+            forceReloadBtn.addEventListener('click', async () => {
+                if (hasChromeStorage) {
+                    await new Promise(resolve => chrome.storage.local.remove(['sdbSignedData', 'sdbSchoolData', 'sdbWeekCache', 'sdbSignedProgress'], resolve));
+                }
+                renderAllSchoolOt(null);
+                showToast('🗑️ Đã xoá bộ nhớ đệm SĐB dùng chung!');
+            });
+        }
+        if (stopBtn) {
+            stopBtn.addEventListener('click', () => {
+                if (hasChromeRuntime) chrome.runtime.sendMessage({ action: 'STOP_FETCH_SDB' }, () => {});
+                setSchoolBusyUi(false);
+                showToast('⏹️ Đã dừng tải SĐB.');
+            });
+        }
+        if (exportBtn) exportBtn.addEventListener('click', exportSchoolOvertimeExcel);
+
+        if (hasChromeStorage) {
+            chrome.storage.local.get(['sdbSchoolData', 'schoolOvertimeConfig', 'schoolClassesInfo', 'schoolWeeks', 'sdbSignedProgress'], (st) => {
+                if (st.schoolOvertimeConfig && typeof st.schoolOvertimeConfig === 'object') {
+                    schoolConfig = { ...schoolConfig, ...st.schoolOvertimeConfig, teachers: { ...(st.schoolOvertimeConfig.teachers || {}) } };
+                }
+                if (rangeModeSel) rangeModeSel.value = schoolConfig.rangeMode || 'all';
+                if (weekRangeBox) weekRangeBox.style.display = (schoolConfig.rangeMode === 'range') ? 'inline-flex' : 'none';
+                if (tuTuanInput) tuTuanInput.value = String(schoolConfig.tuTuan || 1);
+                if (denTuanInput) denTuanInput.value = String(schoolConfig.denTuan || 18);
+                if (concurrencySel) concurrencySel.value = String(schoolConfig.concurrency || 8);
+                if (defaultQuotaInput) defaultQuotaInput.value = String(schoolConfig.defaultQuota || 19);
+                if (weeksCountInput && schoolConfig.weeksCountManual > 0) weeksCountInput.value = String(schoolConfig.weeksCountManual);
+                latestClassesInfo = st.schoolClassesInfo || null;
+                latestSchoolWeeks = st.schoolWeeks?.weeks || [];
+                renderAllSchoolOt(st.sdbSchoolData || null);
+                if (st.sdbSignedProgress) renderSchoolProgress(st.sdbSignedProgress);
+            });
+
+            chrome.storage.onChanged.addListener((changes, area) => {
+                if (area !== 'local') return;
+                if (changes.schoolClassesInfo) {
+                    latestClassesInfo = changes.schoolClassesInfo.newValue || null;
+                    renderAllSchoolOt(latestSchoolData);
+                }
+                if (changes.schoolWeeks) {
+                    latestSchoolWeeks = changes.schoolWeeks.newValue?.weeks || [];
+                }
+                if (changes.sdbSchoolData) {
+                    renderAllSchoolOt(changes.sdbSchoolData.newValue || null);
+                }
+                if (changes.sdbSignedProgress) {
+                    renderSchoolProgress(changes.sdbSignedProgress.newValue || null);
+                }
+            });
+        }
+    })();
 
 });

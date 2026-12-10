@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/offline_cache_service.dart';
 
 class KhdhLbgScreen extends StatefulWidget {
@@ -26,6 +27,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   String _selectedWeek = '';
   String _selectedClass = 'ALL';
   bool _onlyIssues = false;
+  bool _warningsExpanded = true;
 
   @override
   void initState() {
@@ -348,6 +350,242 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
             ],
           ),
         ),
+
+        // Cảnh báo Lịch báo giảng (nhảy tiết / trùng tiết PPCT & duyệt BGH — giống plugin cũ)
+        if (widget.data.lbgWarningGroups.isNotEmpty ||
+            widget.data.lbgMaxApprovedWeek > 0 ||
+            widget.data.lbgMaxTcmWeek > 0 ||
+            widget.data.lbgMissingTransferWeeks.isNotEmpty)
+          Builder(
+            builder: (_) {
+              final errGroups = widget.data.lbgWarningGroups
+                  .where((g) => g.hasIssues)
+                  .toList();
+              final hasMissingTransfer =
+                  widget.data.lbgMissingTransferWeeks.isNotEmpty;
+              final hasAnyWarn = errGroups.isNotEmpty || hasMissingTransfer;
+              final borderClr = hasAnyWarn
+                  ? (isDark
+                      ? const Color(0xFFF87171).withValues(alpha: 0.45)
+                      : Colors.red.shade200)
+                  : (isDark
+                      ? const Color(0xFF34D399).withValues(alpha: 0.4)
+                      : Colors.green.shade200);
+              final bgClr = hasAnyWarn
+                  ? (isDark
+                      ? const Color(0xFFEF4444).withValues(alpha: 0.12)
+                      : const Color(0xFFFEF2F2))
+                  : (isDark
+                      ? const Color(0xFF10B981).withValues(alpha: 0.12)
+                      : const Color(0xFFECFDF5));
+
+              return Container(
+                margin: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+                decoration: BoxDecoration(
+                  color: bgClr,
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(color: borderClr),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    InkWell(
+                      borderRadius: BorderRadius.circular(16),
+                      onTap: () => setState(
+                          () => _warningsExpanded = !_warningsExpanded),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        child: Row(
+                          children: [
+                            Icon(
+                              hasAnyWarn
+                                  ? Icons.warning_amber_rounded
+                                  : Icons.verified_rounded,
+                              size: 19,
+                              color: hasAnyWarn
+                                  ? (isDark
+                                      ? const Color(0xFFFCA5A5)
+                                      : Colors.red.shade700)
+                                  : (isDark
+                                      ? const Color(0xFF6EE7B7)
+                                      : Colors.green.shade700),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                errGroups.isNotEmpty
+                                    ? 'Cảnh báo LBG: ${widget.data.ppctIssueCount} lỗi PPCT (${errGroups.length} môn–lớp)'
+                                    : (hasMissingTransfer
+                                        ? 'Cảnh báo LBG: Chưa kết chuyển Tuần ${widget.data.lbgMissingTransferWeeks.join(', ')}'
+                                        : 'Cảnh báo LBG: Chuẩn 0 lỗi PPCT (${widget.data.lbgWarningGroups.length} môn–lớp)'),
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w700,
+                                  color: hasAnyWarn
+                                      ? (isDark
+                                          ? const Color(0xFFFCA5A5)
+                                          : Colors.red.shade800)
+                                      : (isDark
+                                          ? const Color(0xFF6EE7B7)
+                                          : Colors.green.shade800),
+                                ),
+                              ),
+                            ),
+                            if (errGroups.isNotEmpty)
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 2),
+                                  minimumSize: const Size(0, 28),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                onPressed: () {
+                                  final buf = StringBuffer(
+                                      'BÁO CÁO CẢNH BÁO NHẢY TIẾT PPCT LỊCH BÁO GIẢNG:
+');
+                                  for (final g in errGroups) {
+                                    buf.writeln(
+                                        '• ${g.lop} — ${g.label} (${g.ppctRange}):');
+                                    for (final t in g.issueTexts) {
+                                      buf.writeln('   - $t');
+                                    }
+                                  }
+                                  Clipboard.setData(
+                                      ClipboardData(text: buf.toString()));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                          '📋 Đã sao chép danh sách lỗi Lịch báo giảng!'),
+                                      duration: Duration(seconds: 2),
+                                    ),
+                                  );
+                                },
+                                icon: const Icon(Icons.copy_rounded, size: 15),
+                                label: const Text('Copy lỗi',
+                                    style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700)),
+                              ),
+                            Icon(
+                              _warningsExpanded
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                              size: 20,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_warningsExpanded) ...[
+                      if (widget.data.lbgMaxApprovedWeek > 0 ||
+                          widget.data.lbgMaxTcmWeek > 0)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                          child: Text(
+                            hasMissingTransfer
+                                ? '⚠️ BGH đã duyệt tới Tuần ${widget.data.lbgMaxApprovedWeek} • Chưa kết chuyển: Tuần ${widget.data.lbgMissingTransferWeeks.join(', ')}'
+                                : (widget.data.lbgMaxApprovedWeek > 0
+                                    ? '✅ BGH đã duyệt LBG tới Tuần ${widget.data.lbgMaxApprovedWeek}'
+                                    : '🟡 TCM đã duyệt tới Tuần ${widget.data.lbgMaxTcmWeek} — chờ BGH duyệt'),
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: hasMissingTransfer
+                                  ? (isDark
+                                      ? const Color(0xFFFCD34D)
+                                      : Colors.amber.shade900)
+                                  : cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      if (errGroups.isNotEmpty)
+                        ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 170),
+                          child: ListView.separated(
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.fromLTRB(10, 0, 10, 10),
+                            itemCount: errGroups.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 6),
+                            itemBuilder: (_, idx) {
+                              final g = errGroups[idx];
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                onTap: () {
+                                  setState(() {
+                                    _selectedWeek = 'ALL';
+                                    _selectedClass = g.lop;
+                                    _onlyIssues = true;
+                                  });
+                                },
+                                child: Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 8),
+                                  decoration: BoxDecoration(
+                                    color: cs.surface,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isDark
+                                          ? const Color(0xFF334155)
+                                          : Colors.red.shade100,
+                                    ),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Expanded(
+                                            child: Text(
+                                              '${g.lop} — ${g.label} (${g.ppctRange})',
+                                              style: TextStyle(
+                                                fontSize: 12.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: cs.onSurface,
+                                              ),
+                                            ),
+                                          ),
+                                          Text(
+                                            '${g.issueTexts.length} lỗi',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: isDark
+                                                  ? const Color(0xFFFCA5A5)
+                                                  : Colors.red.shade700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 3),
+                                      ...g.issueTexts.take(3).map(
+                                            (t) => Text(
+                                              '• $t',
+                                              style: TextStyle(
+                                                fontSize: 11.5,
+                                                color: isDark
+                                                    ? const Color(0xFFFCA5A5)
+                                                    : Colors.red.shade800,
+                                              ),
+                                            ),
+                                          ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
+              );
+            },
+          ),
 
         // Lesson list
         Expanded(

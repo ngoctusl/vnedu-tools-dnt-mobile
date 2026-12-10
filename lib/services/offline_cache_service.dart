@@ -155,6 +155,26 @@ class LocalLbgEdit {
       );
 }
 
+class LbgWarningGroup {
+  final String lop;
+  final String label;
+  final int lessonCount;
+  final int distinctWeeks;
+  final String ppctRange;
+  final List<String> issueTexts;
+
+  const LbgWarningGroup({
+    required this.lop,
+    required this.label,
+    required this.lessonCount,
+    required this.distinctWeeks,
+    required this.ppctRange,
+    required this.issueTexts,
+  });
+
+  bool get hasIssues => issueTexts.isNotEmpty;
+}
+
 class OfflineDashboardData {
   final String teacherName;
   final String schoolYear;
@@ -168,6 +188,10 @@ class OfflineDashboardData {
   final List<StudentEntry> students;
   final Map<String, Map<String, dynamic>> classStats;
   final int ppctIssueCount;
+  final List<LbgWarningGroup> lbgWarningGroups;
+  final int lbgMaxApprovedWeek;
+  final int lbgMaxTcmWeek;
+  final List<int> lbgMissingTransferWeeks;
   final int kySoGvbmPendingCount;
   final int kySoGvcnReadyCount;
   final int kySoGvcnTotalCount;
@@ -194,6 +218,10 @@ class OfflineDashboardData {
     this.students = const [],
     this.classStats = const {},
     this.ppctIssueCount = 0,
+    this.lbgWarningGroups = const [],
+    this.lbgMaxApprovedWeek = 0,
+    this.lbgMaxTcmWeek = 0,
+    this.lbgMissingTransferWeeks = const [],
     this.kySoGvbmPendingCount = 0,
     this.kySoGvcnReadyCount = 0,
     this.kySoGvcnTotalCount = 0,
@@ -228,6 +256,7 @@ class OfflineCacheService {
     final data = await _storage.getItems([
       'loginInfo',
       'lbgKhdhData',
+      'lbgApprovalStatus',
       'unsignedAlertsData',
       'savedStudentsByClass',
       'studentClassStats',
@@ -272,6 +301,48 @@ class OfflineCacheService {
     final issueMap = analysis['lessonIssuesMap'] is Map
         ? Map<String, dynamic>.from(analysis['lessonIssuesMap'] as Map)
         : <String, dynamic>{};
+    final lbgWarningGroups = <LbgWarningGroup>[];
+    final rawAnalyzed = analysis['analyzed'];
+    if (rawAnalyzed is List) {
+      for (final item in rawAnalyzed) {
+        if (item is! Map) continue;
+        final g = Map<String, dynamic>.from(item);
+        final fp = g['firstPpct'];
+        final lp = g['lastPpct'];
+        final rangeTxt = (fp != null && lp != null) ? 'PPCT $fp→$lp' : 'Chưa rõ PPCT';
+        final rawIssues = g['issues'];
+        final texts = <String>[];
+        if (rawIssues is List) {
+          for (final it in rawIssues) {
+            if (it is Map && (it['text'] ?? '').toString().trim().isNotEmpty) {
+              texts.add(it['text'].toString().trim());
+            } else if (it is String && it.trim().isNotEmpty) {
+              texts.add(it.trim());
+            }
+          }
+        }
+        lbgWarningGroups.add(LbgWarningGroup(
+          lop: (g['lop'] ?? '').toString().trim(),
+          label: (g['label'] ?? g['mon'] ?? '').toString().trim(),
+          lessonCount: (g['lessonCount'] as num?)?.toInt() ?? 0,
+          distinctWeeks: (g['distinctWeeks'] as num?)?.toInt() ?? 0,
+          ppctRange: rangeTxt,
+          issueTexts: texts,
+        ));
+      }
+    }
+    final approval = data['lbgApprovalStatus'] is Map
+        ? Map<String, dynamic>.from(data['lbgApprovalStatus'] as Map)
+        : <String, dynamic>{};
+    final lbgMaxApprovedWeek = (approval['maxApprovedWeek'] as num?)?.toInt() ?? 0;
+    final lbgMaxTcmWeek = (approval['maxTcmWeek'] as num?)?.toInt() ?? 0;
+    final lbgMissingTransferWeeks = <int>[];
+    if (approval['missingTransferWeeks'] is List) {
+      for (final w in (approval['missingTransferWeeks'] as List)) {
+        final wn = int.tryParse(w.toString()) ?? 0;
+        if (wn > 0) lbgMissingTransferWeeks.add(wn);
+      }
+    }
 
     final lessons = <LessonEntry>[];
     final rawLessons = lbg['lessons'];
@@ -435,6 +506,10 @@ class OfflineCacheService {
       students: students,
       classStats: classStats,
       ppctIssueCount: ppctIssueCount,
+      lbgWarningGroups: lbgWarningGroups,
+      lbgMaxApprovedWeek: lbgMaxApprovedWeek,
+      lbgMaxTcmWeek: lbgMaxTcmWeek,
+      lbgMissingTransferWeeks: lbgMissingTransferWeeks,
       kySoGvbmPendingCount: kySoGvbmPendingCount,
       kySoGvcnReadyCount: kySoGvcnReadyCount,
       kySoGvcnTotalCount: kySoGvcnTotalCount,

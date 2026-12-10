@@ -1499,12 +1499,20 @@
 
   async function resolveHomeroomClass(origin, token, uid, year, preferredLopId) {
     const { info, classes } = await getAuthContext();
-    const myName = normVn(info.teacherName || info.fullName || info.hoTen || info.userName || '');
+    const extraSt = await storageGet(['schoolClassesInfo', 'savedConfig']);
+    const scInfo = extraSt.schoolClassesInfo || {};
+    const savedCfg = extraSt.savedConfig || {};
+    const homeroomClasses = Array.isArray(scInfo.homeroomClasses) ? scInfo.homeroomClasses : [];
+    const allClasses = Array.isArray(scInfo.classes) && scInfo.classes.length > 0 ? scInfo.classes : (classes || []);
+
+    const myName = normVn(
+      info.hoTen || savedCfg.tenGiaoVien || info.teacherName || info.fullName || info.userName || ''
+    );
     const myUidStr = String(uid || info.myUserId || '').trim();
-    const myGvIdStr = String(info.giaoVienId || info.gvId || '').trim();
+    const myGvIdStr = String(info.giaoVienId || info.gvId || window.phpviet_gv_id || '').trim();
 
     if (preferredLopId) {
-      const found = (classes || []).find((c) => String(c.id || c.lop_hoc_id || '') === String(preferredLopId));
+      const found = allClasses.find((c) => String(c.id || c.lop_hoc_id || '') === String(preferredLopId));
       return {
         isGvcn: true,
         lopHocId: String(preferredLopId),
@@ -1512,56 +1520,117 @@
       };
     }
 
-    // 1. Thử lấy danh sách lớp từ Sổ chủ nhiệm (chỉ trả về các lớp GV có quyền trên Sổ chủ nhiệm)
-    let scnList = [];
-    try {
-      const qs = new URLSearchParams({
-        call: 'app.sochunhiem.serv.lop.getLopHocByCondition',
-        caps: '(2,3)',
-        mau: 'thcs',
-        _dc: String(Date.now()),
-        my_user_id: myUidStr,
-        app_nam_hoc: String(year),
-        my_token: token,
-        diem_truong_id: '0',
-        khoi_id: '0',
-        cuoi_cap: '0',
-        page: '1',
-        start: '0',
-        limit: '100',
-      });
-      const resp = await fetch(`${origin}/v5/?${qs.toString()}`, { credentials: 'include' });
-      if (resp.ok) {
-        const txt = (await resp.text()).trim();
-        if (txt && (txt[0] === '{' || txt[0] === '[')) {
-          scnList = extractList(JSON.parse(txt));
+    // 1. Ưu tiên tuyệt đối: schoolClassesInfo.homeroomClasses đã quét chuẩn từ vnEdu
+    if (homeroomClasses.length > 0) {
+      const firstHr = homeroomClasses[0];
+      const lid = String(firstHr.id || firstHr.lop_hoc_id || '').trim();
+      const lname = String(firstHr.tenLop || firstHr.ten_lop || firstHr.name || '').trim();
+      if (lid) {
+        return { isGvcn: true, lopHocId: lid, lopName: lname };
+      }
+      if (lname) {
+        const matched = findClassObj(allClasses, lname);
+        if (matched && matched.id) {
+          return { isGvcn: true, lopHocId: String(matched.id), lopName: String(matched.tenLop || lname) };
         }
       }
-    } catch (_) {}
+    }
+
+    // 2. Lớp chủ nhiệm cấu hình thủ công trong savedConfig.chuNhiemLop
+    const cfgHrRaw = String(savedCfg.chuNhiemLop || '').trim();
+    if (cfgHrRaw) {
+      const firstToken = cfgHrRaw.split(/[,;\s]+/).map((x) => x.trim()).filter(Boolean)[0] || '';
+      if (firstToken) {
+        const matched = findClassObj(allClasses, firstToken);
+        if (matched && matched.id) {
+          return { isGvcn: true, lopHocId: String(matched.id), lopName: String(matched.tenLop || firstToken) };
+        }
+      }
+    }
 
     const matchTeacher = (c) => {
       if (!c || typeof c !== 'object') return false;
-      const gvId = String(c.giao_vien_id || c.gvcn_id || c.giao_vien_chu_nhiem_id || c.user_id_gvcn || '').trim();
-      if (myUidStr && gvId && gvId === myUidStr) return true;
-      if (myGvIdStr && gvId && gvId === myGvIdStr) return true;
-      const gvName = normVn(c.ten_gvcn || c.gvcn_name || c.giao_vien_chu_nhiem || c.gvcn || c.ho_ten_gvcn || '');
+      const ids = [
+        c.gvcnId, c.gvcn2Id, c.chu_nhiem_id, c.chu_nhiem2_id,
+        c.gv_id, c.gvcn_id, c.giao_vien_cn_id, c.gv_chu_nhiem_id,
+        c.giao_vien_id, c.giao_vien_chu_nhiem_id, c.user_id_gvcn,
+      ].map((x) => String(x || '').trim()).filter(Boolean);
+      if (myGvIdStr && ids.includes(myGvIdStr)) return true;
+      if (myUidStr && ids.includes(myUidStr)) return true;
+      const gvName = normVn(
+        c.tenGvcn || c.ten_gvcn || c.gvcn_name || c.giao_vien_chu_nhiem || c.gvcn || c.ho_ten_gvcn || c.full_name || ''
+      );
       if (myName && gvName && (gvName === myName || gvName.includes(myName) || myName.includes(gvName))) return true;
       return false;
     };
 
-    // Tìm lớp khớp GVCN trong danh sách Sổ chủ nhiệm hoặc danh sách lớp toàn trường
-    const pick =
-      scnList.find(matchTeacher) ||
-      (classes || []).find(matchTeacher) ||
-      (scnList.length === 1 ? scnList[0] : null);
-
-    if (pick) {
-      const lid = String(pick.id || pick.lop_hoc_id || '').trim();
-      const lname = String(pick.tenLop || pick.ten_lop || pick.name || pick.lop || '').trim();
-      if (lid) {
-        return { isGvcn: true, lopHocId: lid, lopName: lname };
-      }
+    // 3. Quét danh sách lớp đã cache với đúng key (gvcnId, gvcn2Id, tenGvcn)
+    const cachedPick = allClasses.find(matchTeacher);
+    if (cachedPick && (cachedPick.id || cachedPick.lop_hoc_id)) {
+      return {
+        isGvcn: true,
+        lopHocId: String(cachedPick.id || cachedPick.lop_hoc_id),
+        lopName: String(cachedPick.tenLop || cachedPick.ten_lop || cachedPick.name || ''),
+      };
     }
+
+    // 4. Gọi trực tiếp edu.lop_hoc.getLop và app.sochunhiem.serv.lop.getLopHocByCondition
+    const fetchArr = async (qsObj) => {
+      try {
+        const resp = await fetch(`${origin}/v5/?${new URLSearchParams(qsObj).toString()}`, { credentials: 'include' });
+        if (!resp.ok) return [];
+        const txt = (await resp.text()).trim();
+        if (!txt || (txt[0] !== '{' && txt[0] !== '[')) return [];
+        return extractList(JSON.parse(txt));
+      } catch (_) {
+        return [];
+      }
+    };
+
+    const liveLop = await fetchArr({
+      call: 'edu.lop_hoc.getLop',
+      nam_hoc: String(year),
+      _dc: String(Date.now()),
+      my_user_id: myUidStr,
+      app_nam_hoc: String(year),
+      my_token: token,
+      page: '1',
+      start: '0',
+      limit: '10000',
+    });
+    const pickLive = liveLop.find(matchTeacher);
+    if (pickLive && (pickLive.id || pickLive.lop_hoc_id)) {
+      return {
+        isGvcn: true,
+        lopHocId: String(pickLive.id || pickLive.lop_hoc_id),
+        lopName: String(pickLive.ten_lop || pickLive.tenLop || pickLive.name || ''),
+      };
+    }
+
+    const scnList = await fetchArr({
+      call: 'app.sochunhiem.serv.lop.getLopHocByCondition',
+      caps: '(2,3)',
+      mau: 'thcs',
+      _dc: String(Date.now()),
+      my_user_id: myUidStr,
+      app_nam_hoc: String(year),
+      my_token: token,
+      diem_truong_id: '0',
+      khoi_id: '0',
+      cuoi_cap: '0',
+      page: '1',
+      start: '0',
+      limit: '100',
+    });
+    const pickScn = scnList.find(matchTeacher) || (scnList.length === 1 ? scnList[0] : null);
+    if (pickScn && (pickScn.id || pickScn.lop_hoc_id)) {
+      return {
+        isGvcn: true,
+        lopHocId: String(pickScn.id || pickScn.lop_hoc_id),
+        lopName: String(pickScn.ten_lop || pickScn.tenLop || pickScn.name || pickScn.lop || ''),
+      };
+    }
+
     return { isGvcn: false, lopHocId: '', lopName: '' };
   }
 

@@ -898,13 +898,68 @@
     let hasAutoFetchedSdbThisLoad = false;
 
     async function fetchCurrentWeekFromVnEdu(origin, token, year, schoolWeeks = [], lbgLessons = []) {
-        // 1. Ưu tiên tìm tuần chứa ngày hôm nay trong danh sách schoolWeeks chính thức
-        const nowMs = Date.now();
-        if (Array.isArray(schoolWeeks) && schoolWeeks.length > 0) {
-            const cur = schoolWeeks.find(w => nowMs >= w.startMs && nowMs <= (w.endMs + 86400000));
-            if (cur && cur.tuan >= 1 && cur.tuan <= 40) return cur.tuan;
+        // Tính ngày hôm nay theo giờ Việt Nam (UTC+7) để tránh lệch sáng Thứ 2 hoặc Chủ nhật
+        const vnNow = new Date(Date.now() + 7 * 3600000);
+        const todayUtcMs = Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate());
+        const parseDateUtc = (raw) => {
+            if (!raw) return NaN;
+            if (typeof raw === 'number' && raw > 1e11) return raw;
+            const str = String(raw).trim();
+            const mIso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+            if (mIso) return Date.UTC(+mIso[1], +mIso[2] - 1, +mIso[3]);
+            const mVn = str.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+            if (mVn) {
+                let y = +mVn[3];
+                if (y < 100) y += 2000;
+                return Date.UTC(y, +mVn[2] - 1, +mVn[1]);
+            }
+            return NaN;
+        };
+
+        // 1. Ưu tiên tìm tuần chứa ngày hôm nay (cả Chủ nhật) trong danh sách schoolWeeks chính thức
+        const swList = Array.isArray(schoolWeeks) ? schoolWeeks : (Array.isArray(schoolWeeks?.weeks) ? schoolWeeks.weeks : []);
+        if (swList.length > 0) {
+            const normSw = swList
+                .map(w => {
+                    const t = parseInt(String(w?.tuan || w?.week || w?.id || '').replace(/\D/g, ''), 10);
+                    const sMs = typeof w?.startMs === 'number' ? w.startMs : parseDateUtc(w?.tuNgay || w?.tu_ngay);
+                    const rawEnd = typeof w?.endMs === 'number' ? w.endMs : parseDateUtc(w?.denNgay || w?.den_ngay);
+                    if (!t || t < 1 || t > 40 || isNaN(sMs)) return null;
+                    const eMs = isNaN(rawEnd) ? (sMs + 6 * 86400000) : Math.max(rawEnd, sMs + 6 * 86400000);
+                    return { tuan: t, startMs: sMs, endMs: eMs };
+                })
+                .filter(Boolean)
+                .sort((a, b) => a.startMs - b.startMs);
+
+            const cur = normSw.find(w => todayUtcMs >= w.startMs && todayUtcMs <= w.endMs);
+            if (cur) return cur.tuan;
+
+            // Nếu đang rơi vào ngày nghỉ giữa 2 tuần, lấy tuần gần nhất đã bắt đầu (không nhảy tới tuần cuối năm)
+            const started = normSw.filter(w => w.startMs <= todayUtcMs);
+            if (started.length > 0) return started[started.length - 1].tuan;
         }
-        // 2. Gọi API getTuanHienTai (chỉ bắt đúng key tuan/tuan_hoc/tuan_thu, không bắt nhầm id/ngày)
+
+        // 2. Dự phòng theo ngày học thực tế trong LBG
+        if (Array.isArray(lbgLessons) && lbgLessons.length > 0) {
+            const byW = new Map();
+            for (const l of lbgLessons) {
+                const wk = parseInt(String(l.weekKey || l.tuan || '').replace(/\D/g, ''), 10);
+                const dMs = parseDateUtc(l.ngayFull || l.ngay);
+                if (!wk || wk < 1 || wk > 40 || isNaN(dMs)) continue;
+                const d = new Date(dMs);
+                const dow = d.getUTCDay();
+                const mon = dMs + (dow === 0 ? -6 : 1 - dow) * 86400000;
+                const sun = mon + 6 * 86400000;
+                if (!byW.has(wk)) byW.set(wk, { tuan: wk, startMs: mon, endMs: sun });
+            }
+            const lbgWeeks = Array.from(byW.values()).sort((a, b) => a.startMs - b.startMs);
+            const curLbg = lbgWeeks.find(w => todayUtcMs >= w.startMs && todayUtcMs <= w.endMs);
+            if (curLbg) return curLbg.tuan;
+            const startedLbg = lbgWeeks.filter(w => w.startMs <= todayUtcMs);
+            if (startedLbg.length > 0) return startedLbg[startedLbg.length - 1].tuan;
+        }
+
+        // 3. Gọi API getTuanHienTai
         try {
             const qs = new URLSearchParams({
                 call: 'edu.phan_phoi_chuong_trinh_tuan.getTuanHienTai',
@@ -922,13 +977,14 @@
                 }
             }
         } catch (_) {}
-        // 3. Dự phòng: lấy tuần lớn nhất đã có trong LBG
+
+        // 4. Dự phòng cuối cùng: tuần lớn nhất đã có trong LBG
         let maxLbgWk = 0;
         (lbgLessons || []).forEach(l => {
             const wk = parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10);
             if (wk > maxLbgWk && wk <= 40) maxLbgWk = wk;
         });
-        return maxLbgWk >= 1 ? maxLbgWk : 18;
+        return maxLbgWk >= 1 ? maxLbgWk : 1;
     }
 
 
@@ -2799,6 +2855,264 @@
             setTimeout(() => form.remove(), 1500);
         };
 
+        const mode = String(options.mode || 'modal').trim();
+
+        const summarizeHistory = (histRows, autoLearnSeriCb = null) => {
+            if (!Array.isArray(histRows) || histRows.length === 0) {
+                return { userSigned: false, signers: [], hasAnySigned: false, tip: '' };
+            }
+            const signers = [];
+            const seen = new Set();
+            let userSigned = false;
+            const tipLines = [];
+            for (const h of histRows) {
+                const verRaw = h.version ?? h.phien_ban ?? h.ver ?? '';
+                const verNum = verRaw !== '' && /^\d+$/.test(String(verRaw).trim()) ? parseInt(String(verRaw).trim(), 10) : -1;
+                const sName = String(
+                    h.ten_nguoi_ky || h.nguoi_ky || h.full_name || h.fullname || h.ho_ten ||
+                    h.ten_giao_vien || h.giao_vien || h.user_name || h.ten_gv || h.ten_nguoi_thuc_hien || h.created_by_name || h.nguoi_tao || ''
+                ).replace(/<[^>]+>/g, '').trim();
+                const sNote = String(h.ghi_chu || h.note || h.hanh_dong || h.action || h.noi_dung || h.mo_ta || h.trang_thai || '').replace(/<[^>]+>/g, '').trim();
+                const sSeri = String(h.tai_khoan_ky_so || h.seri || h.serial || h.serial_number || h.cert_serial || '').trim();
+                const sSys = String(h.he_thong_ky_so || h.system || h.provider || '').trim();
+                const sTime = String(h.thoi_gian_ky || h.ngay_ky || h.thoi_gian || h.created_at || h.ngay_tao || h.date || '').trim();
+                const sUid = String(h.user_id ?? h.nguoi_ky_id ?? h.created_by ?? '').trim();
+                const isDefaultVer = (verNum === 0) || /phiên\s*bản\s*mặc\s*định/i.test(sNote);
+                const isDeleted = /đã\s*xóa|xóa\s*phiên\s*bản|hủy/i.test(sNote);
+                const isRealSigned = !isDefaultVer && !isDeleted && (
+                    verNum > 0 || Boolean(sSeri) || Boolean(sSys) || /ký\s*số\s*thành\s*công|đã\s*ký/i.test(sNote)
+                );
+                if (sName || sNote) {
+                    const verLbl = verNum >= 0 ? `v${verNum}` : '';
+                    tipLines.push([verLbl, sName, sSys, sTime, sNote].filter(Boolean).join(' • '));
+                }
+                if (isRealSigned) {
+                    const isMe = (sUid && sUid === String(uid)) || (myNameNorm && sName && normVnStr(sName).includes(myNameNorm));
+                    if (isMe) {
+                        userSigned = true;
+                        if (sSeri && typeof autoLearnSeriCb === 'function') autoLearnSeriCb(sSeri);
+                    }
+                    if (sName && !seen.has(sName)) {
+                        seen.add(sName);
+                        signers.push(sName);
+                    }
+                }
+            }
+            return {
+                userSigned,
+                signers,
+                hasAnySigned: userSigned || signers.length > 0,
+                tip: tipLines.join('\n')
+            };
+        };
+
+        if (mode === 'delete') {
+            const fid = String(options.fileId || '').trim();
+            if (!fid) return { ok: false, error: 'Thiếu ID tệp cần xoá.' };
+            try {
+                const numId = /^\d+$/.test(fid) ? Number(fid) : fid;
+                const delUrl = `${origin}/v5/?call=app.kyso.serv.file.delete&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+                const delBody = new URLSearchParams({
+                    my_token: token,
+                    my_user_id: String(uid),
+                    app_nam_hoc: year,
+                    list_id: JSON.stringify([numId]),
+                    folder_id: folderId
+                });
+                const dResp = await fetch(delUrl, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: delBody.toString()
+                });
+                const dTxt = await dResp.text();
+                let dJson = null;
+                try { dJson = JSON.parse(dTxt); } catch (_) {}
+                if (dResp.ok && !(dJson && (dJson.success === false || dJson.ok === false || dJson.error))) {
+                    return { ok: true, fileId: fid, msg: dJson?.msg || 'Đã xoá tệp thành công.' };
+                }
+                return { ok: false, error: dJson?.msg || dJson?.message || dJson?.error || `Xoá thất bại (HTTP ${dResp.status})` };
+            } catch (err) {
+                return { ok: false, error: err?.message || 'Lỗi xoá tệp.' };
+            }
+        }
+
+        if (mode === 'list') {
+            try {
+                const data = await fetchList();
+                const detectedSc = detectSmartCaFromBrowser();
+                const savedSc = st.kySoSmartCaConfig || {};
+                let scUid = (savedSc.userid && String(savedSc.userid).trim() !== String(uid)) ? String(savedSc.userid).trim() : '';
+                if (!scUid && detectedSc.userid && String(detectedSc.userid).trim() !== String(uid)) scUid = String(detectedSc.userid).trim();
+                let scSeri = String(savedSc.seri || detectedSc.seri || '').trim();
+                if (!scUid || !scSeri) {
+                    const fromApi = await fetchSmartCaCredentialsFromVnEdu();
+                    if (!scUid && fromApi.userid) scUid = fromApi.userid;
+                    if (!scSeri && fromApi.seri) scSeri = fromApi.seri;
+                }
+
+                const items = (data.rows || []).map((r) => {
+                    const fileId = String(r?.id ?? r?.file_id ?? r?.ho_so_id ?? '').trim();
+                    const name = String(r.ten_file || r.file_name || r.ten_ho_so || r.ten || r.name || r.title || '(Không tên)').trim();
+                    const rawUrl = String(r.url || r.file_url || r.link || r.path_file || '').trim();
+                    const safeUrl = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : (rawUrl && rawUrl.startsWith('/') ? `${origin}${rawUrl}` : '');
+                    return { id: fileId, name, safeUrl, userSigned: false, signers: [], hasAnySigned: false, tip: '' };
+                });
+
+                let cursor = 0;
+                const worker = async () => {
+                    while (cursor < items.length) {
+                        const it = items[cursor++];
+                        if (!it.id) continue;
+                        try {
+                            const hRows = await fetchFileHistory(it.id);
+                            const sum = summarizeHistory(hRows, (learnedSeri) => {
+                                if (!scSeri && learnedSeri) scSeri = learnedSeri;
+                            });
+                            it.userSigned = sum.userSigned;
+                            it.signers = sum.signers;
+                            it.hasAnySigned = sum.hasAnySigned;
+                            it.tip = sum.tip;
+                        } catch (_) {}
+                    }
+                };
+                await Promise.all(Array.from({ length: Math.min(6, items.length) }, worker));
+
+                if (scUid || scSeri) {
+                    safeStorageSet({ kySoSmartCaConfig: { userid: scUid, seri: scSeri } });
+                }
+
+                return {
+                    ok: true,
+                    folderId,
+                    folderPath,
+                    count: items.length,
+                    total: data.total,
+                    smartCa: { userid: scUid, seri: scSeri },
+                    files: items
+                };
+            } catch (err) {
+                return { ok: false, error: err?.message || 'Lỗi tải danh sách hồ sơ trong thư mục.' };
+            }
+        }
+
+        if (mode === 'sign') {
+            const fid = String(options.fileId || '').trim();
+            if (!fid) return { ok: false, error: 'Thiếu ID tệp cần ký.' };
+            try {
+                const res = await callSignFileKySo(fid);
+                const fileList = Array.isArray(res.parsed?.data?.data)
+                    ? res.parsed.data.data
+                    : (Array.isArray(res.parsed?.data) ? res.parsed.data : []);
+                const fileMeta = fileList[0] || { id: fid, version: '0', itype: 'pdf' };
+                if (!(res.ok && res.parsed?.success !== false)) {
+                    return { ok: false, error: res.parsed?.msg || res.parsed?.message || res.parsed?.error || `Lỗi tải thông tin ký số (HTTP ${res.status})` };
+                }
+                const savedSc = st.kySoSmartCaConfig || {};
+                const detSc = detectSmartCaFromBrowser();
+                let scUid = String(options.userid || savedSc.userid || detSc.userid || '').trim();
+                if (scUid === String(uid)) scUid = '';
+                let scSeri = String(options.seri || savedSc.seri || detSc.seri || '').trim();
+                if (!scUid || !scSeri) {
+                    const fromApi = await fetchSmartCaCredentialsFromVnEdu();
+                    if (!scUid && fromApi.userid) scUid = fromApi.userid;
+                    if (!scSeri && fromApi.seri) scSeri = fromApi.seri;
+                }
+                if (!scUid || !scSeri) {
+                    return { ok: false, needSmartCa: true, error: 'Thiếu Tài khoản SmartCA (CCCD) hoặc Serial CTS — hãy nhập ở mục SmartCA rồi bấm Ký số lại.' };
+                }
+                safeStorageSet({ kySoSmartCaConfig: { userid: scUid, seri: scSeri } });
+                openTemplateKySoSmartCA(fileMeta, { userid: scUid, seri: scSeri }, () => {
+                    try {
+                        if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+                            chrome.runtime.sendMessage({ action: 'KYSO_FOLDER_FILE_SIGNED', fileId: fid, folderId }, () => {});
+                        }
+                    } catch (_) {}
+                });
+                return { ok: true, fileId: fid, name: fileMeta.name || ('ID ' + fid) };
+            } catch (err) {
+                return { ok: false, error: err?.message || 'Lỗi mở giao diện ký số SmartCA.' };
+            }
+        }
+
+        if (mode === 'preview') {
+            const fid = String(options.fileId || '').trim();
+            if (!fid) return { ok: false, error: 'Thiếu ID tệp để xem nhanh.' };
+            const fname = String(options.fileName || ('ID ' + fid));
+            const furl = String(options.fallbackUrl || '');
+            const doc = document;
+            const esc = (x) => String(x ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+            doc.getElementById('vnedu-dnt-pdf-preview-modal')?.remove();
+            const pvOverlay = doc.createElement('div');
+            pvOverlay.id = 'vnedu-dnt-pdf-preview-modal';
+            pvOverlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.72);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:12px;font-family:"Segoe UI",Arial,sans-serif;';
+            const pvCard = doc.createElement('div');
+            pvCard.style.cssText = 'background:#ffffff;border-radius:10px;width:96vw;height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,0.48);overflow:hidden;border:2px solid #0284c7;';
+            pvCard.innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:linear-gradient(135deg,#0369a1,#0284c7);color:#fff;gap:8px;flex-shrink:0;">
+                    <div style="min-width:0;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📄 ${esc(fname)}</div>
+                    <button type="button" id="vnedu-dnt-pv-close" style="background:#dc2626;color:#fff;border:none;padding:5px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;flex-shrink:0;">✕ Đóng</button>
+                </div>
+                <div id="vnedu-dnt-pv-loading" style="padding:18px;text-align:center;font-size:13px;color:#475569;font-weight:600;">⏳ Đang tải file PDF...</div>
+                <iframe id="vnedu-dnt-pv-iframe" style="display:none;flex:1;width:100%;height:100%;border:none;background:#525659;"></iframe>
+            `;
+            pvOverlay.appendChild(pvCard);
+            doc.body.appendChild(pvOverlay);
+            let blobUrlToRevoke = '';
+            const closePv = () => {
+                if (blobUrlToRevoke) { try { URL.revokeObjectURL(blobUrlToRevoke); } catch (_) {} }
+                pvOverlay.remove();
+            };
+            pvOverlay.addEventListener('click', (ev) => { if (ev.target === pvOverlay) closePv(); });
+            pvCard.querySelector('#vnedu-dnt-pv-close').addEventListener('click', closePv);
+            const loadEl = pvCard.querySelector('#vnedu-dnt-pv-loading');
+            const ifrEl = pvCard.querySelector('#vnedu-dnt-pv-iframe');
+            (async () => {
+                try {
+                    const res = await callSignFileKySo(fid);
+                    const fileList = Array.isArray(res.parsed?.data?.data) ? res.parsed.data.data : (Array.isArray(res.parsed?.data) ? res.parsed.data : []);
+                    const fm = fileList[0] || {};
+                    const objUrl = String(fm.url_obj || '').trim();
+                    const fileUrl = String(fm.url_file || furl || '').trim();
+                    let shown = false;
+                    if (objUrl && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                        const b64Res = await new Promise((resolve) => {
+                            chrome.runtime.sendMessage({ action: 'FETCH_PDF_BASE64', url: objUrl }, (r) => {
+                                resolve(!chrome.runtime.lastError && r?.ok && r.base64 ? r.base64 : '');
+                            });
+                        });
+                        if (b64Res) {
+                            const bin = atob(b64Res);
+                            const u8 = new Uint8Array(bin.length);
+                            for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+                            blobUrlToRevoke = URL.createObjectURL(new Blob([u8], { type: 'application/pdf' }));
+                            ifrEl.src = blobUrlToRevoke;
+                            ifrEl.style.display = 'block';
+                            loadEl.style.display = 'none';
+                            shown = true;
+                        }
+                    }
+                    if (!shown && fileUrl) {
+                        ifrEl.src = fileUrl;
+                        ifrEl.style.display = 'block';
+                        loadEl.style.display = 'none';
+                        shown = true;
+                    }
+                    if (!shown) {
+                        loadEl.style.color = '#dc2626';
+                        loadEl.textContent = '❌ Không tìm thấy đường dẫn file PDF.';
+                    }
+                } catch (err) {
+                    loadEl.style.color = '#dc2626';
+                    loadEl.textContent = '❌ Lỗi tải PDF: ' + (err?.message || 'Không xác định');
+                }
+            })();
+            return { ok: true, fileId: fid };
+        }
+
         try {
             const data = await fetchList();
             const doc = document;
@@ -2892,7 +3206,6 @@
                     return `<tr style="border-bottom:1px solid #e2e8f0;" data-file-id="${esc(fileId)}">` +
                         `<td style="padding:7px 8px;text-align:center;color:#64748b;">${idx + 1}</td>` +
                         `<td style="padding:7px 8px;">${nameCell}</td>` +
-                        `<td style="padding:7px 8px;white-space:nowrap;text-align:center;color:#475569;">${esc(ngay)}</td>` +
                         `<td style="padding:7px 8px;text-align:center;white-space:nowrap;">` +
                             `<button type="button" class="vnedu-kyso-sign-btn" data-sign-id="${esc(fileId)}" style="background:#eff6ff;color:#1d4ed8;border:1.5px solid #93c5fd;min-width:108px;justify-content:center;padding:6px 14px;white-space:nowrap;border-radius:7px;cursor:pointer;font-weight:700;font-size:13.5px;display:inline-flex;align-items:center;gap:7px;box-shadow:0 1px 2px rgba(37,99,235,0.12);" title="Mở ký số SmartCA cho tệp này"><svg width="22" height="22" viewBox="0 0 32 32" fill="none" style="flex-shrink:0;vertical-align:middle;"><g transform="rotate(-14 15 17)"><rect x="5" y="9" width="14" height="17" rx="1.6" fill="#527aa0" stroke="#355573" stroke-width="1.2"/></g><g transform="rotate(-8 16 16)"><rect x="8.5" y="6.5" width="15" height="19" rx="1.5" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/><path d="M11.5 11H18.5M11.5 14.5H17M11.5 18H16" stroke="#cbd5e1" stroke-width="1.3" stroke-linecap="round"/></g><path d="M23.2 5.2L26.2 6.8L19.6 19.4L16.6 17.8L23.2 5.2Z" fill="#527fa8" stroke="#2c4c6b" stroke-width="1.1" stroke-linejoin="round"/><path d="M24.2 3.3L27.2 4.9L26.2 6.8L23.2 5.2L24.2 3.3Z" fill="#c75c63" stroke="#8f363d" stroke-width="1"/><path d="M16.6 17.8L19.6 19.4L16.3 22.3L16.6 17.8Z" fill="#e8cfa8" stroke="#9a7b4f" stroke-width="0.9" stroke-linejoin="round"/><path d="M16.4 21.1L17.4 21.6L16.3 22.3L16.4 21.1Z" fill="#334155"/></svg><span>Ký số</span></button>` +
                         `</td>` +
@@ -2949,7 +3262,6 @@
                             <tr style="background:#f1f5f9;border-bottom:2px solid #cbd5e1;text-align:left;">
                                 <th style="padding:8px;width:42px;text-align:center;">STT</th>
                                 <th style="padding:8px;">Tên tệp / Hồ sơ</th>
-                                <th style="padding:8px;width:148px;text-align:center;">Ngày upload</th>
                                 <th style="padding:8px;width:128px;text-align:center;">Ký số</th>
                                 <th style="padding:8px;width:260px;">Lịch sử ký</th>
                                 <th style="padding:8px;width:60px;text-align:center;">Xoá</th>
@@ -3344,7 +3656,7 @@
         const year = String(info?.namHoc || new Date().getFullYear()).trim();
         if (!token) return { ok: false, error: 'Chưa có token đăng nhập vnEdu. Hãy F5 trang vnEdu.' };
 
-        const st = await new Promise(r => safeStorageGet(['schoolClassesInfo', 'lbgKhdhData', 'vneduRows', 'savedConfig', 'sdbWeekCache', 'sdbSalaryConfig'], r));
+        const st = await new Promise(r => safeStorageGet(['schoolClassesInfo', 'lbgKhdhData', 'vneduRows', 'savedConfig', 'sdbWeekCache', 'sdbSalaryConfig', 'sdbSignedData', 'sdbSchoolData'], r));
         let allClasses = st.schoolClassesInfo?.classes || [];
         if (allClasses.length === 0 && info?.myUserId) {
             const fetched = await fetchAllClassesFromVnEdu(info);
@@ -3354,8 +3666,23 @@
             return { ok: false, error: 'Chưa có danh sách lớp & ID lớp. Hãy vào tab Info bấm "Quét lại thông tin".' };
         }
 
+        const isSchoolMode = options.mode === 'school';
         const teacherName = (options.teacherName || info?.hoTen || st.savedConfig?.tenGiaoVien || '').trim();
-        const scanAllSchool = options.scanAllSchool === true;
+        const teacherNameNormFilter = normVnStr(teacherName);
+        const filterLessonsForTeacher = (arr) => {
+            if (!Array.isArray(arr) || arr.length === 0) return [];
+            if (!teacherNameNormFilter) return arr.slice();
+            return arr.filter(ls => {
+                const gNorm = normVnStr(ls.giaoVien || '');
+                return gNorm && (gNorm.includes(teacherNameNormFilter) || teacherNameNormFilter.includes(gNorm));
+            });
+        };
+        const getSharedSchoolLessons = (clsId, w) => {
+            const entry = weekCache[`school|${year}|${clsId}|${w}`];
+            if (entry && Array.isArray(entry.lessons)) return entry.lessons;
+            return null;
+        };
+        const scanAllSchool = isSchoolMode || options.scanAllSchool === true;
         const forceFullRescan = options.forceFullRescan === true;
         const rangeMode = options.rangeMode || 'all';
         const weekCache = (!forceFullRescan && st.sdbWeekCache && typeof st.sdbWeekCache === 'object') ? { ...st.sdbWeekCache } : {};
@@ -3484,9 +3811,15 @@
                     let maxSignedThu = 0;
                     let cachedCount = 0;
                     for (const cls of targetClasses) {
+                        const schoolArr = getSharedSchoolLessons(cls.id, w);
                         const ck = `v2|${year}|${cls.id}|${w}|${teacherName.toLowerCase()}`;
-                        if (!Array.isArray(weekCache[ck])) { missingCache = true; break; }
-                        for (const item of weekCache[ck]) {
+                        if (isSchoolMode) {
+                            if (!Array.isArray(schoolArr)) { missingCache = true; break; }
+                            continue;
+                        }
+                        const personalArr = Array.isArray(schoolArr) ? filterLessonsForTeacher(schoolArr) : weekCache[ck];
+                        if (!Array.isArray(personalArr)) { missingCache = true; break; }
+                        for (const item of personalArr) {
                             cachedCount++;
                             const dMs = parseVnDateDayMs(item.ngayFull || item.ngay);
                             if (dMs > maxSignedDateMs) maxSignedDateMs = dMs;
@@ -3535,7 +3868,7 @@
                 return { ok: true, skippedBgAuto: true, reason: 'up_to_date' };
             }
 
-            if (teacherNormForRadar && uidForRadar && weeksToRadar.length > 0 && !abortSignal.aborted) {
+            if (!isSchoolMode && teacherNormForRadar && uidForRadar && weeksToRadar.length > 0 && !abortSignal.aborted) {
                 safeStorageSet({
                     sdbSignedProgress: {
                         msg: `📡 Đang dò tiết dạy toàn trường (${weeksToRadar.length} tuần)...`,
@@ -3621,7 +3954,18 @@
                 const useLbgPruning = !scanAllSchool && lbgPairs.size > 0 && lbgClassSet.has(tenLopUp) && !homeroomSet.has(tenLopUp);
 
                 for (let w = tuTuan; w <= denTuan; w++) {
+                    const schoolKey = `school|${year}|${cls.id}|${w}`;
                     const cacheKey = `v2|${year}|${cls.id}|${w}|${teacherName.toLowerCase()}`;
+                    const sharedArr = getSharedSchoolLessons(cls.id, w);
+                    if (isSchoolMode) {
+                        if (!forceFullRescan && w < denTuan && Array.isArray(sharedArr)) {
+                            allLessons.push(...sharedArr);
+                            cacheHits++;
+                            continue;
+                        }
+                        tasks.push({ cls, khoiNum, capHoc, tuan: w, cacheKey, schoolKey });
+                        continue;
+                    }
                     // Nếu ra-đa MAU_2 đã xác minh tuần w nhưng giáo viên KHÔNG có tiết ở lớp này -> bỏ qua & lưu cache rỗng
                     if (radarVerifiedWeeks.has(w) && !radarPairs.has(`${tenLopUp}||${w}`)) {
                         weekCache[cacheKey] = [];
@@ -3632,13 +3976,20 @@
                     if (!radarVerifiedWeeks.has(w) && useLbgPruning && !weekNeedsRefresh.has(w) && !lbgPairs.has(`${tenLopUp}||${w}`)) {
                         continue;
                     }
-                    // Dùng cache cho các tuần đã đủ theo LBG / ngày hiện tại; chỉ tải lại tuần chưa đủ & tuần mới nhất
-                    if (!forceFullRescan && !weekNeedsRefresh.has(w) && Array.isArray(weekCache[cacheKey])) {
-                        allLessons.push(...weekCache[cacheKey]);
-                        cacheHits++;
-                        continue;
+                    // Dùng cache dùng chung (ưu tiên bản mới nhất từ schoolKey, fallback sang personal cacheKey)
+                    if (!forceFullRescan && !weekNeedsRefresh.has(w)) {
+                        if (Array.isArray(sharedArr)) {
+                            allLessons.push(...filterLessonsForTeacher(sharedArr));
+                            cacheHits++;
+                            continue;
+                        }
+                        if (Array.isArray(weekCache[cacheKey])) {
+                            allLessons.push(...weekCache[cacheKey]);
+                            cacheHits++;
+                            continue;
+                        }
                     }
-                    tasks.push({ cls, khoiNum, capHoc, tuan: w, cacheKey });
+                    tasks.push({ cls, khoiNum, capHoc, tuan: w, cacheKey, schoolKey });
                 }
             }
 
@@ -3697,23 +4048,25 @@
                             const res = await fetch(`${origin}/v5/?${qs}`, { credentials: 'include', signal: abortSignal });
                             if (res.ok) {
                                 const htmlTxt = await res.text();
-                                let found = [];
-                                // Lọc nhanh bằng chuỗi trước khi gọi DOMParser để tránh parse 72 dòng HTML không cần thiết
-                                const teacherLastWord = teacherName ? teacherName.trim().split(/\s+/).pop() : '';
-                                const maybeHasTeacher = !teacherLastWord
-                                    || htmlTxt.includes(teacherName)
-                                    || htmlTxt.includes(teacherLastWord);
-                                if (htmlTxt && htmlTxt.includes('chitiet_id=') && maybeHasTeacher) {
-                                    const parsed = window.VnEduExcelReader.parseSdbFastHtml(htmlTxt, {
+                                let allClassLessons = [];
+                                if (htmlTxt && htmlTxt.includes('chitiet_id=')) {
+                                    const parsedAll = window.VnEduExcelReader.parseSdbFastHtml(htmlTxt, {
                                         tenLop: job.cls.tenLop,
                                         khoi: job.khoiNum,
                                         tuanHoc: job.tuan,
-                                        teacherName
+                                        teacherName: ''
                                     });
-                                    found = parsed.lessons || [];
+                                    allClassLessons = parsedAll.lessons || [];
                                 }
-                                weekCache[job.cacheKey] = found;
-                                if (found.length > 0) allLessons.push(...found);
+                                const nowMs = Date.now();
+                                weekCache[job.schoolKey] = { fetchedAtMs: nowMs, lessons: allClassLessons };
+                                const personalFound = filterLessonsForTeacher(allClassLessons);
+                                weekCache[job.cacheKey] = personalFound;
+                                if (isSchoolMode) {
+                                    if (allClassLessons.length > 0) allLessons.push(...allClassLessons);
+                                } else {
+                                    if (personalFound.length > 0) allLessons.push(...personalFound);
+                                }
                             }
                         } catch (_) {}
                         doneCount++;
@@ -3723,7 +4076,7 @@
                             lastProgMs = nowProgMs;
                             setProgress(`⚡ Đang tải SĐB: ${doneCount}/${totalTasks} trang • ${allLessons.length} tiết`, doneCount, totalTasks);
                         }
-                        if (doneCount % 24 === 0 && doneCount < totalTasks && allLessons.length > 0 && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                        if (!isSchoolMode && doneCount % 24 === 0 && doneCount < totalTasks && allLessons.length > 0 && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
                             const snapLessons = allLessons.slice();
                             safeStorageSet({
                                 sdbSignedData: {
@@ -3772,40 +4125,145 @@
                 count: countByClass[String(c.tenLop || '').toUpperCase()] || 0
             })).sort((a, b) => a.tenLop.localeCompare(b.tenLop, undefined, { numeric: true }));
 
-            const distinctWeeksSet = new Set(allLessons.map(l => l.weekKey).filter(Boolean));
+            const finishedAtMs = Date.now();
+            const updatedAtStr = new Date(finishedAtMs).toLocaleTimeString('vi-VN', { hour12: false });
             const elapsedSec = ((performance.now() - tStart) / 1000).toFixed(1);
-            const payload = {
-                teacherName,
-                rangeMode,
-                tuTuan,
-                denTuan,
-                scanAllSchool,
-                scannedClassesCount: targetClasses.length,
-                distinctWeeksCount: distinctWeeksSet.size,
-                elapsedSec,
-                cacheHits,
-                fetchedRequests: totalTasks,
-                classBreakdown,
-                updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
-                lessons: allLessons,
-                analysis
+
+            const sortLessonsStd = (arr) => arr.sort((a, b) => {
+                const wa = parseInt(String(a.weekKey || '').replace(/\D/g, ''), 10) || 0;
+                const wb = parseInt(String(b.weekKey || '').replace(/\D/g, ''), 10) || 0;
+                if (wa !== wb) return wa - wb;
+                const ta = parseInt(String(a.thu || '').replace(/\D/g, ''), 10) || 0;
+                const tb = parseInt(String(b.thu || '').replace(/\D/g, ''), 10) || 0;
+                if (ta !== tb) return ta - tb;
+                return String(a.tietTkb || '').localeCompare(String(b.tietTkb || ''), undefined, { numeric: true })
+                    || String(a.lop || '').localeCompare(String(b.lop || ''), undefined, { numeric: true });
+            });
+
+            const buildPersonalPayloadFromLessons = (pLessons, extraMeta = {}) => {
+                sortLessonsStd(pLessons);
+                const pAnalysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
+                    ? window.VnEduExcelReader.analyzeLbgLessons(pLessons, hocKyForAnalysis, minConsecutiveWeeks)
+                    : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: pLessons.length, lessonIssuesMap: {} };
+                const pCountByClass = {};
+                pLessons.forEach(l => {
+                    const k = String(l.lop || '').toUpperCase();
+                    pCountByClass[k] = (pCountByClass[k] || 0) + 1;
+                });
+                const pBreakdown = targetClasses.map(c => ({
+                    tenLop: String(c.tenLop || '').toUpperCase(),
+                    khoi: String(c.khoi || (String(c.tenLop || '').match(/^\d+/)?.[0] || '')),
+                    id: String(c.id || ''),
+                    count: pCountByClass[String(c.tenLop || '').toUpperCase()] || 0
+                })).sort((a, b) => a.tenLop.localeCompare(b.tenLop, undefined, { numeric: true }));
+                const pWeeks = new Set(pLessons.map(l => l.weekKey).filter(Boolean));
+                return {
+                    teacherName,
+                    rangeMode,
+                    tuTuan,
+                    denTuan,
+                    scanAllSchool,
+                    scannedClassesCount: targetClasses.length,
+                    distinctWeeksCount: pWeeks.size,
+                    elapsedSec,
+                    cacheHits,
+                    fetchedRequests: totalTasks,
+                    classBreakdown: pBreakdown,
+                    updatedAt: updatedAtStr,
+                    updatedAtMs: finishedAtMs,
+                    lessons: pLessons,
+                    analysis: pAnalysis,
+                    ...extraMeta
+                };
             };
 
-            // Ghi dấu thời điểm tải tươi cho các tuần vừa quét (phục vụ kiểm tra cache khi chưa có LBG)
-            const finishedAtMs = Date.now();
+            const buildSchoolPayloadFromCache = (schoolLessons, tStartW, tEndW, extraMeta = {}) => {
+                sortLessonsStd(schoolLessons);
+                const sWeeks = new Set(schoolLessons.map(l => l.weekKey).filter(Boolean));
+                const sTeachers = new Set(schoolLessons.map(l => normVnStr(l.giaoVien || '')).filter(Boolean));
+                return {
+                    year,
+                    rangeMode,
+                    tuTuan: tStartW,
+                    denTuan: tEndW,
+                    scannedClassesCount: allClasses.length,
+                    distinctWeeksCount: sWeeks.size,
+                    teachersCount: sTeachers.size,
+                    elapsedSec,
+                    cacheHits,
+                    fetchedRequests: totalTasks,
+                    updatedAt: updatedAtStr,
+                    updatedAtMs: finishedAtMs,
+                    lessons: schoolLessons,
+                    ...extraMeta
+                };
+            };
+
             weekNeedsRefresh.forEach(w => {
                 weekCache[`__meta|${year}|${w}|${teacherName.toLowerCase()}`] = { fetchedAtMs: finishedAtMs };
             });
 
-            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-                await new Promise(resolve => safeStorageSet({
-                    sdbSignedData: payload,
-                    sdbWeekCache: weekCache,
-                    sdbSignedProgress: null
-                }, resolve));
+            const toSave = {
+                sdbWeekCache: weekCache,
+                sdbSignedProgress: null
+            };
+            let returnPayload = null;
+
+            if (isSchoolMode) {
+                const schoolPayload = buildSchoolPayloadFromCache(allLessons, tuTuan, denTuan, { source: 'school' });
+                toSave.sdbSchoolData = schoolPayload;
+                // Tự động cập nhật SĐB cá nhân nếu bản toàn trường này mới hơn
+                const prevPersonalMs = Number(st.sdbSignedData?.updatedAtMs || 0);
+                if (finishedAtMs >= prevPersonalMs) {
+                    const personalLessons = filterLessonsForTeacher(allLessons);
+                    toSave.sdbSignedData = buildPersonalPayloadFromLessons(personalLessons, { source: 'school_sync' });
+                }
+                returnPayload = {
+                    ok: true,
+                    mode: 'school',
+                    count: schoolPayload.lessons.length,
+                    teachersCount: schoolPayload.teachersCount,
+                    scannedClasses: allClasses.length,
+                    distinctWeeks: schoolPayload.distinctWeeksCount,
+                    elapsedSec
+                };
+            } else {
+                const personalPayload = buildPersonalPayloadFromLessons(allLessons, { source: 'personal' });
+                toSave.sdbSignedData = personalPayload;
+                // Tự động gộp các lớp/tuần mới nhất vào dữ liệu toàn trường dùng chung nếu đã có hoặc đã lưu cache school|
+                const existingSchool = st.sdbSchoolData;
+                const sTu = existingSchool ? Math.min(existingSchool.tuTuan || tuTuan, tuTuan) : tuTuan;
+                const sDen = existingSchool ? Math.max(existingSchool.denTuan || denTuan, denTuan) : denTuan;
+                const mergedSchoolLessons = [];
+                let hasSchoolCacheEntries = false;
+                for (const cls of allClasses) {
+                    for (let w = sTu; w <= sDen; w++) {
+                        const entry = weekCache[`school|${year}|${cls.id}|${w}`];
+                        if (entry && Array.isArray(entry.lessons)) {
+                            hasSchoolCacheEntries = true;
+                            if (entry.lessons.length > 0) mergedSchoolLessons.push(...entry.lessons);
+                        }
+                    }
+                }
+                if (hasSchoolCacheEntries && (existingSchool || mergedSchoolLessons.length > 0)) {
+                    toSave.sdbSchoolData = buildSchoolPayloadFromCache(mergedSchoolLessons, sTu, sDen, { source: 'personal_sync' });
+                }
+                returnPayload = {
+                    ok: true,
+                    mode: 'personal',
+                    count: personalPayload.lessons.length,
+                    scannedClasses: targetClasses.length,
+                    distinctWeeks: personalPayload.distinctWeeksCount,
+                    elapsedSec,
+                    totalIssues: personalPayload.analysis.totalIssues
+                };
             }
-            console.log(`✅ [VnEdu Tools - DNT] SĐB v1.17: ${allLessons.length} tiết (${totalTasks} lượt mới, ${cacheHits} lượt đệm) trong ${elapsedSec}s.`);
-            return { ok: true, count: allLessons.length, scannedClasses: targetClasses.length, distinctWeeks: distinctWeeksSet.size, elapsedSec, totalIssues: analysis.totalIssues };
+
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                await new Promise(resolve => safeStorageSet(toSave, resolve));
+            }
+            console.log(`✅ [VnEdu Tools - DNT] SĐB (${isSchoolMode ? 'toàn trường' : 'cá nhân'}): ${allLessons.length} tiết (${totalTasks} lượt mới, ${cacheHits} lượt đệm) trong ${elapsedSec}s.`);
+            return returnPayload;
         } catch (err) {
             if (!isExtContextAlive() || /Extension context invalidated/i.test(String(err?.message || ''))) return { ok: false, error: 'Tiện ích vừa được tải lại — hãy F5 trang vnEdu.' };
             console.warn('⚠️ [VnEdu Tools - DNT] Lỗi tải SĐB đã ký:', err);
@@ -4674,6 +5132,8 @@
                             const clsObj = classByName.get(grp.lop);
                             if (!clsObj || !clsObj.id) continue;
                             const prefix = `v2|${year}|${clsObj.id}|${grp.tuan}|`;
+                            const schoolKey = `school|${year}|${clsObj.id}|${grp.tuan}`;
+                            delete nextWc[schoolKey];
                             Object.keys(nextWc).forEach(k => { if (k.startsWith(prefix)) delete nextWc[k]; });
                         }
                         safeStorageSet({ sdbWeekCache: nextWc }, resolve);
@@ -5706,6 +6166,22 @@
             }
             if (request && request.action === 'OPEN_KYSO_FOLDER_FILES') {
                 openKySoFolderFilesFromVnEdu(request.options || {}).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'LIST_KYSO_FOLDER_FILES') {
+                openKySoFolderFilesFromVnEdu({ ...(request.options || {}), mode: 'list' }).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'DELETE_KYSO_FOLDER_FILE') {
+                openKySoFolderFilesFromVnEdu({ ...(request.options || {}), mode: 'delete' }).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'SIGN_KYSO_FOLDER_FILE') {
+                openKySoFolderFilesFromVnEdu({ ...(request.options || {}), mode: 'sign' }).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'PREVIEW_KYSO_FOLDER_FILE') {
+                openKySoFolderFilesFromVnEdu({ ...(request.options || {}), mode: 'preview' }).then(sendResponse);
                 return true;
             }
             if (request && request.action === 'OPEN_KE_HOACH_THANG') {

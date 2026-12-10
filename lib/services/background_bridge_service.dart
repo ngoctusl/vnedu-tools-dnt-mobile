@@ -307,6 +307,10 @@ class BackgroundBridgeService {
         'FETCH_KYSO_FOLDERS',
         'CHECK_LBG_APPROVAL_STATUS',
         'OPEN_KYSO_FOLDER_FILES',
+        'LIST_KYSO_FOLDER_FILES',
+        'DELETE_KYSO_FOLDER_FILE',
+        'SIGN_KYSO_FOLDER_FILE',
+        'PREVIEW_KYSO_FOLDER_FILE',
         'FETCH_DAY_THAY_INIT',
         'FIND_SUBSTITUTE_TEACHERS',
         'KET_CHUYEN_LBG',
@@ -341,7 +345,8 @@ class BackgroundBridgeService {
       }
       const switchToVnEduActions = {
         'OPEN_KE_HOACH_THANG',
-        'OPEN_KYSO_FOLDER_FILES',
+        'SIGN_KYSO_FOLDER_FILE',
+        'PREVIEW_KYSO_FOLDER_FILE',
         'RUN_API_SIGN',
         'FILL_LBG_NOW',
       };

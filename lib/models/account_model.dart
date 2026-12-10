@@ -72,6 +72,7 @@ class AppAuthSettings {
   final bool desktopMode;
   final String themeMode; // 'system', 'light', 'dark'
   final double fontScale; // 0.85 .. 1.30 (mặc định 1.0)
+  final bool autoSyncAllOnWifi;
 
   const AppAuthSettings({
     this.ssoUrl = defaultSsoUrl,
@@ -81,6 +82,7 @@ class AppAuthSettings {
     this.desktopMode = true,
     this.themeMode = 'system',
     this.fontScale = 1.0,
+    this.autoSyncAllOnWifi = true,
   });
 
   AppAuthSettings copyWith({
@@ -91,6 +93,7 @@ class AppAuthSettings {
     bool? desktopMode,
     String? themeMode,
     double? fontScale,
+    bool? autoSyncAllOnWifi,
   }) {
     return AppAuthSettings(
       ssoUrl: ssoUrl ?? this.ssoUrl,
@@ -100,6 +103,7 @@ class AppAuthSettings {
       desktopMode: desktopMode ?? this.desktopMode,
       themeMode: themeMode ?? this.themeMode,
       fontScale: (fontScale ?? this.fontScale).clamp(0.85, 1.30),
+      autoSyncAllOnWifi: autoSyncAllOnWifi ?? this.autoSyncAllOnWifi,
     );
   }
 
@@ -111,6 +115,7 @@ class AppAuthSettings {
         'desktopMode': desktopMode,
         'themeMode': themeMode,
         'fontScale': fontScale,
+        'autoSyncAllOnWifi': autoSyncAllOnWifi,
       };
 
   factory AppAuthSettings.fromJson(Map<String, dynamic> json) {
@@ -130,6 +135,7 @@ class AppAuthSettings {
       themeMode: safeTheme,
       fontScale: ((json['fontScale'] as num?)?.toDouble() ?? 1.0)
           .clamp(0.85, 1.30),
+      autoSyncAllOnWifi: json['autoSyncAllOnWifi'] != false,
     );
   }
 }
