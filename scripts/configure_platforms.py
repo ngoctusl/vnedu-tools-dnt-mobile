@@ -137,6 +137,8 @@ def configure_android():
         if "android.intent.action.TTS_SERVICE" not in text:
             tts_query = (
                 '    <queries>\n'
+                '        <package android:name="com.vnptit.vnpt_kyso_v2" />\n'
+                '        <package android:name="com.vnptit.vnpt_kyso" />\n'
                 '        <package android:name="vn.vnpt.smartca" />\n'
                 '        <package android:name="com.vnpt.smartca" />\n'
                 '        <package android:name="com.vnptit.smartca" />\n'
@@ -864,6 +866,8 @@ class MainActivity : FlutterActivity() {{
                     "openSmartCaApp" -> {{
                         try {{
                             val pkgCandidates = listOf(
+                                "com.vnptit.vnpt_kyso_v2",
+                                "com.vnptit.vnpt_kyso",
                                 "vn.vnpt.smartca",
                                 "com.vnpt.smartca",
                                 "com.vnptit.smartca",

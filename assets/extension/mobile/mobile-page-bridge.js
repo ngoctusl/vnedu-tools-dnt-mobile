@@ -771,48 +771,109 @@
         ''
     ).trim();
 
-    if ((!smartcaaccount || !smartcaseri) && token) {
-      const pickDeep = (obj, found = { userid: '', seri: '' }) => {
-        if (!obj || typeof obj !== 'object') return found;
-        if (Array.isArray(obj)) {
-          for (const it of obj) pickDeep(it, found);
-          return found;
-        }
-        for (const [k, v] of Object.entries(obj)) {
-          if (v && typeof v === 'object') {
-            pickDeep(v, found);
-          } else if (v !== null && v !== undefined) {
-            const s = String(v).trim();
-            if (!s || s === String(uid)) continue;
-            const kl = k.toLowerCase();
-            if (/^0\d{11}$/.test(s) && !/id_truong|school|lop|folder|file/.test(kl)) {
-              found.userid = s;
-            } else if (!found.userid && /^(?:userid|user_id_smartca|smartca_user|smartca_id|smartcaaccount|cccd|cmnd|so_cccd)$/.test(kl)) {
-              found.userid = s;
-            }
-            if (!found.seri && (/^(?:seri|serial|serial_number|serialnumber|cert_serial|serial_cts|smartcaseri)$/.test(kl) || (/^[0-9a-f]{24,64}$/i.test(s) && !/token|hash|sign|session/.test(kl)))) {
-              found.seri = s;
-            }
+    const pickDeep = (obj, found = { userid: '', seri: '' }) => {
+      if (!obj || typeof obj !== 'object') return found;
+      if (Array.isArray(obj)) {
+        for (const it of obj) pickDeep(it, found);
+        return found;
+      }
+      for (const [k, v] of Object.entries(obj)) {
+        if (v && typeof v === 'object') {
+          pickDeep(v, found);
+        } else if (v !== null && v !== undefined) {
+          const s = String(v).trim();
+          if (!s || s === String(uid) || s === 'null' || s === 'undefined') continue;
+          const kl = k.toLowerCase();
+          if (/^0\d{11}$/.test(s) && !/id_truong|school|lop|folder|file/.test(kl)) {
+            found.userid = s;
+          } else if (
+            !found.userid &&
+            /^(?:userid|user_id_smartca|smartca_user|smartca_id|smartcaaccount|smartca_account|username_smartca|cccd|cmnd|mst|so_cccd|so_dinh_danh|ma_thue_bao|thue_bao|tai_khoan_smartca|account_smartca)$/.test(kl)
+          ) {
+            found.userid = s;
+          } else if (
+            !found.userid &&
+            /^\d{9,12}$/.test(s) &&
+            /smartca|kyso|cccd|cmnd|thue_bao|account|tai_khoan/.test(kl)
+          ) {
+            found.userid = s;
+          }
+          if (
+            !found.seri &&
+            (/^(?:seri|serial|serial_number|serialnumber|cert_serial|certserial|serial_cts|so_seri|credential_id|smartcaseri|smartca_seri)$/.test(kl) ||
+              (/^[0-9a-f]{24,64}$/i.test(s) && !/token|hash|sign|session|md5|sha/.test(kl)))
+          ) {
+            found.seri = s;
           }
         }
-        return found;
+      }
+      return found;
+    };
+
+    // 1) Quét localStorage / sessionStorage của trình duyệt vnEdu
+    if (!smartcaaccount || !smartcaseri) {
+      const scanStore = (store) => {
+        if (!store) return;
+        try {
+          for (let i = 0; i < store.length; i++) {
+            const k = String(store.key(i) || '');
+            const v = String(store.getItem(k) || '').trim();
+            if (!v) continue;
+            if (!smartcaaccount && /smartca.*user|user.*smartca|kyso.*user|smartca.*acc|cccd/i.test(k) && /^[0-9A-Za-z._-]{6,32}$/.test(v) && v !== String(uid)) {
+              smartcaaccount = v;
+            }
+            if (!smartcaseri && /smartca.*seri|seri.*smartca|kyso.*seri|cert.*seri/i.test(k) && /^[0-9a-fA-F]{16,64}$/.test(v)) {
+              smartcaseri = v;
+            }
+            if (v.startsWith('{') && v.endsWith('}')) {
+              try {
+                const got = pickDeep(JSON.parse(v));
+                if (!smartcaaccount && got.userid) smartcaaccount = got.userid;
+                if (!smartcaseri && got.seri) smartcaseri = got.seri;
+              } catch (_) {}
+            }
+          }
+        } catch (_) {}
       };
-      try {
-        const q = `call=app.kyso.serv.base.checkCredentials&type=smartca&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
-        const body = new URLSearchParams({ my_token: token, my_user_id: String(uid), app_nam_hoc: year });
-        const resp = await fetch(`${origin}/v5/?${q}`, {
-          method: 'POST',
-          credentials: 'include',
-          headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
-          body: body.toString(),
-        });
-        if (resp.ok) {
-          const j = await resp.json().catch(() => null);
+      scanStore(window.localStorage);
+      scanStore(window.sessionStorage);
+    }
+
+    // 2) Thử các biến thể API checkCredentials trên vnEdu
+    if ((!smartcaaccount || !smartcaseri) && token) {
+      const variants = [
+        `call=app.kyso.serv.base.checkCredentials&type=smartca&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
+        `call=app.kyso.serv.base.checkCredentials&type=1&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
+        `call=app.kyso.serv.base.checkCredentials&type=2&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
+        `call=app.kyso.serv.base.checkCredentials&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
+      ];
+      for (const q of variants) {
+        if (smartcaaccount && smartcaseri) break;
+        try {
+          const body = new URLSearchParams({ my_token: token, my_user_id: String(uid || ''), app_nam_hoc: year });
+          const resp = await fetch(`${origin}/v5/?${q}`, {
+            method: 'POST',
+            credentials: 'include',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+            body: body.toString(),
+          });
+          if (!resp.ok) continue;
+          const txt = await resp.text();
+          let j = null;
+          try { j = JSON.parse(txt); } catch (_) {}
           if (j) {
             const got = pickDeep(j);
             if (!smartcaaccount && got.userid) smartcaaccount = got.userid;
             if (!smartcaseri && got.seri) smartcaseri = got.seri;
           }
+        } catch (_) {}
+      }
+    }
+
+    if (smartcaaccount || smartcaseri) {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.set({ dntSmartCaConfig: { smartcaaccount, smartcaseri } });
         }
       } catch (_) {}
     }
@@ -894,7 +955,11 @@
     if (!resp.ok || !json) {
       return { ok: false, error: `Lỗi lấy danh sách file ký số (HTTP ${resp.status}).` };
     }
-    const files = extractList(json);
+    let files = extractList(json);
+    if (files.length === 0 && json && typeof json === 'object') {
+      const alt = json.list_file || json.dataKy || json.files || json.data?.list_file || json.data?.dataKy || json.data?.files;
+      if (Array.isArray(alt)) files = alt;
+    }
     if (files.length === 0 && json.success === false) {
       return { ok: false, error: json.message || json.msg || 'Không lấy được file ký số.' };
     }
@@ -932,8 +997,19 @@
     const txt = await resp.text();
     let json = null;
     try { json = JSON.parse(txt); } catch (_) {}
-    const ok = resp.ok && json && json.success !== false && json.status !== 0;
-    return { ok: Boolean(ok), data: json, error: json?.message || json?.msg || json?.error || '' };
+    const hasErr =
+      !json ||
+      json.success === false ||
+      json.success === 0 ||
+      json.success === '0' ||
+      json.status === false ||
+      json.status === 0 ||
+      json.status === '0' ||
+      (typeof json.code === 'number' && json.code < 0) ||
+      Boolean(json.error);
+    const ok = resp.ok && !hasErr;
+    const errMsg = json?.message || json?.msg || json?.error || (!ok ? txt.slice(0, 180) : '');
+    return { ok: Boolean(ok), data: json, error: errMsg };
   }
 
   async function checkFileKySoSmartCa(payload) {
@@ -1021,23 +1097,41 @@
     const items = extractList(json);
     let signedCount = 0;
     const unsignedSubjects = [];
+    const stripHtml = (v) => String(v || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     for (const row of items) {
       if (!row || typeof row !== 'object') continue;
-      const ttk = row.trang_thai_ky ?? row.trang_thai ?? row.status ?? row.da_ky;
-      const ttkStr = normVn(ttk);
-      const ngayKy = String(row.ngay_ky || row.thoi_gian_ky || row.signed_at || '').trim();
-      const monName = String(row.ten_mon || row.ten_mon_hoc || row.mon || row.subject || row.ten_gv || 'Môn').trim();
+      const ttk = row.trang_thai_ky ?? row.trang_thai ?? row.status ?? row.da_ky ?? row.tinh_trang ?? row.trang_thai_text;
+      const ttkStr = normVn(stripHtml(ttk));
+      const allValsNorm = normVn(
+        Object.values(row)
+          .filter((v) => v !== null && v !== undefined && typeof v !== 'object')
+          .map(stripHtml)
+          .join(' ')
+      );
+      const ngayKy = stripHtml(row.ngay_ky || row.thoi_gian_ky || row.signed_at || row.ngay_ky_so || '');
+      const monName = stripHtml(row.ten_mon || row.ten_mon_hoc || row.mon || row.subject || row.ten_gv || 'Môn');
+      const explicitlyUnsigned =
+        ttkStr.includes('chua ky') ||
+        allValsNorm.includes('chua ky') ||
+        row.da_ky === 0 ||
+        row.da_ky === '0' ||
+        row.da_ky === false ||
+        row.is_signed === false ||
+        row.is_signed === 0;
       const isSigned =
-        ttk === 2 ||
-        ttk === '2' ||
-        ttk === true ||
-        row.da_ky === 1 ||
-        row.da_ky === '1' ||
-        row.da_ky === true ||
-        row.is_signed === true ||
-        row.is_signed === 1 ||
-        ttkStr.includes('da ky') ||
-        (ngayKy.length > 0 && ttk !== 1 && ttk !== '1' && !ttkStr.includes('chua ky'));
+        !explicitlyUnsigned &&
+        (ttk === 2 ||
+          ttk === '2' ||
+          ttk === true ||
+          row.da_ky === 1 ||
+          row.da_ky === '1' ||
+          row.da_ky === true ||
+          row.is_signed === true ||
+          row.is_signed === 1 ||
+          ttkStr.includes('da ky') ||
+          allValsNorm.includes('da ky') ||
+          ngayKy.length > 0);
+      row.__dnt_signed = isSigned;
       if (isSigned) {
         signedCount++;
       } else {

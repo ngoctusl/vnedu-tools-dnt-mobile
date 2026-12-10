@@ -34,6 +34,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
   bool _cancelRequested = false;
   bool _showSmartCaConfig = false;
   String? _error;
+  String? _signError;
   String _signProgressText = '';
   int _signDone = 0;
   int _signTotal = 0;
@@ -78,7 +79,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
     return st != null && st['readyForGvcn'] == true;
   }
 
-  Future<void> _initAndLoad() async {
+  Future<void> _fetchSmartCaInfo({bool showFeedback = false}) async {
     final infoRes = await widget.onBridgeCall('MOBILE_SDTH_GET_SMARTCA_INFO', {});
     if (!mounted) return;
     if (infoRes['ok'] == true) {
@@ -90,12 +91,42 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
       if (ser.isNotEmpty && _seriCtrl.text.trim().isEmpty) {
         _seriCtrl.text = ser;
       }
-      _giaoVienId = (infoRes['giaoVienId'] ?? '').toString().trim();
-      _namHoc = (infoRes['namHoc'] ?? '').toString().trim();
-      if (_accountCtrl.text.trim().isEmpty || _seriCtrl.text.trim().isEmpty) {
-        _showSmartCaConfig = true;
+      final gv = (infoRes['giaoVienId'] ?? '').toString().trim();
+      final nh = (infoRes['namHoc'] ?? '').toString().trim();
+      if (gv.isNotEmpty) _giaoVienId = gv;
+      if (nh.isNotEmpty) _namHoc = nh;
+      setState(() {
+        if (_accountCtrl.text.trim().isEmpty || _seriCtrl.text.trim().isEmpty) {
+          _showSmartCaConfig = true;
+        } else if (!showFeedback) {
+          _showSmartCaConfig = false;
+        }
+      });
+      if (showFeedback) {
+        final okBoth = _accountCtrl.text.trim().isNotEmpty && _seriCtrl.text.trim().isNotEmpty;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              okBoth
+                  ? 'Đã tự lấy tài khoản SmartCA: ${_accountCtrl.text.trim()}'
+                  : 'vnEdu chưa trả về đủ tài khoản/Serial CTS SmartCA. Thầy vui lòng kiểm tra hoặc nhập tay.',
+            ),
+          ),
+        );
       }
+    } else if (showFeedback) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            (infoRes['error'] ?? 'Chưa kết nối được phiên đăng nhập vnEdu.').toString(),
+          ),
+        ),
+      );
     }
+  }
+
+  Future<void> _initAndLoad() async {
+    await _fetchSmartCaInfo();
     await _loadList();
   }
 
@@ -122,6 +153,10 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
 
   Future<void> _loadList() async {
     if (_loading) return;
+    if (_accountCtrl.text.trim().isEmpty || _seriCtrl.text.trim().isEmpty) {
+      await _fetchSmartCaInfo();
+      if (!mounted) return;
+    }
     setState(() {
       _loading = true;
       _error = null;
@@ -213,7 +248,8 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                     final ttk = r['trang_thai_ky'] ?? r['trang_thai'] ?? r['status'] ?? r['da_ky'];
                     final ngayKy = _pick(r, ['ngay_ky', 'thoi_gian_ky', 'signed_at']);
                     final ttkStr = (ttk ?? '').toString().toLowerCase();
-                    final signed = ttk == 2 ||
+                    final signed = r['__dnt_signed'] == true ||
+                        ttk == 2 ||
                         ttk == '2' ||
                         ttk == true ||
                         r['da_ky'] == 1 ||
@@ -300,6 +336,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
     setState(() {
       _signing = true;
       _cancelRequested = false;
+      _signError = null;
       _signDone = 0;
       _signTotal = listIds.length;
       _signProgressText = 'Đang lấy danh sách tệp ký số từ vnEdu...';
@@ -390,10 +427,11 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
 
         if (hashRes['ok'] != true) {
           final err = (hashRes['error'] ?? 'Lỗi gửi lệnh ký SmartCA (ID $fid)').toString();
+          setState(() => _signError = err);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(err)),
           );
-          continue;
+          break;
         }
 
         setState(() {
@@ -648,6 +686,15 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                           border: OutlineInputBorder(),
                         ),
                       ),
+                      const SizedBox(height: 8),
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(
+                          onPressed: _signing ? null : () => _fetchSmartCaInfo(showFeedback: true),
+                          icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+                          label: const Text('Tự lấy từ vnEdu'),
+                        ),
+                      ),
                     ],
                   ),
                 ),
@@ -655,6 +702,38 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
             ],
           ),
         ),
+
+        if (_signError != null && _signError!.isNotEmpty)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 4),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.red.withValues(alpha: 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.red.withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.error_outline_rounded, color: Colors.red, size: 18),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    _signError!,
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: isDark ? const Color(0xFFFCA5A5) : Colors.red.shade800,
+                    ),
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded, size: 16),
+                  onPressed: () => setState(() => _signError = null),
+                ),
+              ],
+            ),
+          ),
 
         if (_signing)
           Container(
