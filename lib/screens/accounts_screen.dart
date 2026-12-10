@@ -1235,7 +1235,7 @@ class _AccountsScreenState extends State<AccountsScreen>
           const SizedBox(height: 8),
           Card(
             child: ListTile(
-              leading: const Icon(Icons.notifications_active_rounded,
+              leading: Icon(Icons.notifications_active_rounded,
                   color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF7DD3FC) : const Color(0xFF0068B7)),
               title: const Text(
                 'Cấp quyền thông báo nhanh',

@@ -177,6 +177,21 @@ def configure_android():
 
 
     # Write ProGuard/R8 rules to preserve Gson TypeToken generic signatures for flutter_local_notifications
+    # Fix AGP 9 duplicate namespace error for org.tensorflow:tensorflow-lite & tensorflow-lite-api
+    gradle_props = Path("android/gradle.properties")
+    if gradle_props.exists():
+        gp = gradle_props.read_text(encoding="utf-8")
+        if "android.uniquePackageNames" not in gp:
+            if gp and not gp.endswith("\n"):
+                gp += "\n"
+            gp += "android.uniquePackageNames=false\n"
+            gradle_props.write_text(gp, encoding="utf-8")
+            print("[OK] Added android.uniquePackageNames=false to android/gradle.properties")
+    else:
+        gradle_props.parent.mkdir(parents=True, exist_ok=True)
+        gradle_props.write_text("android.uniquePackageNames=false\n", encoding="utf-8")
+        print("[OK] Created android/gradle.properties with android.uniquePackageNames=false")
+
     proguard_rules = Path("android/app/proguard-rules.pro")
     proguard_rules.parent.mkdir(parents=True, exist_ok=True)
     proguard_rules.write_text(

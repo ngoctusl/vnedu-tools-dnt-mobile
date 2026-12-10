@@ -595,7 +595,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                 ),
                 onPressed: widget.isSyncing ? null : widget.onSyncOfflineData,
                 icon: widget.isSyncing
-                    ? const SizedBox(
+                    ? SizedBox(
                         width: 16,
                         height: 16,
                         child: CircularProgressIndicator(
