@@ -272,7 +272,13 @@ class BackgroundBridgeService {
       if (pageController == null) {
         return {'success': false, 'error': 'Chưa mở trang vnEdu. Hãy đăng nhập trước.'};
       }
-      final resp = await dispatchToController(pageController, message);
+      final resp = await dispatchToController(
+        pageController,
+        message,
+        timeout: action == 'MOBILE_SDTH_SIGN_HASH'
+            ? const Duration(seconds: 360)
+            : const Duration(seconds: 90),
+      );
 
       // Match background.js wrapped response format for known actions
       const wrappedActions = {
@@ -305,6 +311,7 @@ class BackgroundBridgeService {
         'MOBILE_SDTH_CHECK_MON_PHU',
         'MOBILE_SDTH_GET_FILES',
         'MOBILE_SDTH_HASH_FILE',
+        'MOBILE_SDTH_SIGN_HASH',
         'MOBILE_SDTH_CHECK_FILE',
         'MOBILE_SDTH_UPDATE_STATUS',
       };

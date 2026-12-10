@@ -11,6 +11,7 @@ class NotificationsScreen extends StatelessWidget {
   final void Function(int tuan, int thuNum) onJumpToTimetable;
   final VoidCallback onJumpToKhdhIssues;
   final VoidCallback onJumpToAccounts;
+  final VoidCallback onJumpToKySoSdb;
 
   const NotificationsScreen({
     super.key,
@@ -22,6 +23,7 @@ class NotificationsScreen extends StatelessWidget {
     required this.onJumpToTimetable,
     required this.onJumpToKhdhIssues,
     required this.onJumpToAccounts,
+    required this.onJumpToKySoSdb,
   });
 
   @override
@@ -38,7 +40,13 @@ class NotificationsScreen extends StatelessWidget {
       data.lessons,
       bellSettings,
     );
+    final kySoTotalPending = data.kySoGvbmPendingCount +
+        data.kySoGvcnReadyCount +
+        data.kySoBghPendingCount;
+    final showKySoAlert =
+        bellSettings.kySoSdbReminderEnabled && kySoTotalPending > 0;
     final hasAnyAlert = !hasAccount ||
+        showKySoAlert ||
         needCreateNextWeekLbg ||
         finishedUnsignedAlerts.isNotEmpty ||
         data.ppctIssueCount > 0;
@@ -93,6 +101,46 @@ class NotificationsScreen extends StatelessWidget {
                 ),
               ),
             ),
+
+          if (showKySoAlert) ...[
+            const SizedBox(height: 6),
+            Card(
+              color: isDark ? const Color(0xFF1E1B4B) : const Color(0xFFEEF2FF),
+              child: ListTile(
+                leading: Icon(
+                  Icons.draw_rounded,
+                  color: isDark ? const Color(0xFFA5B4FC) : const Color(0xFF4338CA),
+                ),
+                title: Text(
+                  'Có $kySoTotalPending tệp SĐB điện tử cần ký số',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: isDark ? const Color(0xFFE0E7FF) : const Color(0xFF312E81),
+                  ),
+                ),
+                subtitle: Text(
+                  [
+                    if (data.kySoGvbmPendingCount > 0)
+                      '${data.kySoGvbmPendingCount} tệp GVBM',
+                    if (data.kySoGvcnReadyCount > 0)
+                      '${data.kySoGvcnReadyCount} tệp GVCN đã đủ môn phụ',
+                    if (data.kySoBghPendingCount > 0)
+                      '${data.kySoBghPendingCount} tệp BGH',
+                    if (data.kySoPendingNames.isNotEmpty)
+                      data.kySoPendingNames.take(3).join(', ') +
+                          (data.kySoPendingNames.length > 3 ? '...' : ''),
+                  ].join(' • '),
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+                trailing: TextButton(
+                  onPressed: onJumpToKySoSdb,
+                  child: const Text('Ký số ngay'),
+                ),
+                onTap: onJumpToKySoSdb,
+              ),
+            ),
+          ],
 
           if (needCreateNextWeekLbg) ...[
             const SizedBox(height: 6),

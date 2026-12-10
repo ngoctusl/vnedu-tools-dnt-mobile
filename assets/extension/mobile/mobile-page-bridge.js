@@ -925,18 +925,51 @@
       return { ok: false, error: `Không tải được danh sách Sổ điểm tổng hợp (HTTP ${resp.status}).` };
     }
     let items = extractList(json);
-    if (String(payload.role ?? '1') === '2' && gvId) {
+    let detectedAcc = '';
+    let detectedSeri = '';
+    for (const it of items) {
+      if (!it || typeof it !== 'object') continue;
+      const u = String(it.user_kyso || '').trim();
+      const e = String(it.email_kyso || '').trim();
+      if (!detectedAcc && u && u !== 'null') detectedAcc = u;
+      if (!detectedSeri && e && e !== 'null') detectedSeri = e;
+      if (detectedAcc && detectedSeri) break;
+    }
+    if (detectedAcc || detectedSeri) {
+      try {
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+          chrome.storage.local.set({
+            dntSmartCaConfig: {
+              smartcaaccount: detectedAcc,
+              smartcaseri: detectedSeri,
+            },
+          });
+        }
+      } catch (_) {}
+    }
+    if (String(payload.role ?? '1') === '2') {
+      const myNameNorm = normVn(info.teacherName || info.fullName || info.hoTen || '');
       items = items.filter((it) => {
         if (!it || typeof it !== 'object') return true;
         const g = String(
           it.gvcn_id ?? it.giao_vien_chu_nhiem_id ?? it.chu_nhiem_id ?? it.id_gvcn ?? it.gv_chu_nhiem_id ?? ''
         ).trim();
-        if (g && g !== '0' && g !== gvId && g !== String(uid || '')) return false;
+        if (gvId && g && g !== '0' && g !== gvId && g !== String(uid || '')) return false;
+        const gName = normVn(it.gvcn_name || '');
+        if (myNameNorm && gName && gName !== myNameNorm) return false;
         return true;
       });
     }
     const total = Number(json.total ?? json.totalCount ?? json.data?.total ?? items.length) || items.length;
-    return { ok: true, items, total, giaoVienId: gvId, namHoc: year };
+    return {
+      ok: true,
+      items,
+      total,
+      giaoVienId: gvId,
+      namHoc: year,
+      smartcaaccount: detectedAcc,
+      smartcaseri: detectedSeri,
+    };
   }
 
   async function getFilesKySoSmartCa(payload) {
@@ -965,13 +998,17 @@
     if (!resp.ok || !json) {
       return { ok: false, error: `Lỗi lấy danh sách file ký số (HTTP ${resp.status}).` };
     }
+    if (json.success === false || json.success === 0 || json.success === '0') {
+      return {
+        ok: false,
+        error: json.msg || json.message || json.error || 'Không lấy được file ký số SmartCA.',
+        raw: json,
+      };
+    }
     let files = extractList(json);
     if (files.length === 0 && json && typeof json === 'object') {
       const alt = json.list_file || json.dataKy || json.files || json.data?.list_file || json.data?.dataKy || json.data?.files;
       if (Array.isArray(alt)) files = alt;
-    }
-    if (files.length === 0 && json.success === false) {
-      return { ok: false, error: json.message || json.msg || 'Không lấy được file ký số.' };
     }
     return { ok: true, files, raw: json, rawText: txt.slice(0, 300) };
   }
@@ -1028,6 +1065,37 @@
       hasErrKeyword;
     const ok = resp.ok && !hasErr;
     const errMsg = json?.message || json?.msg || json?.error || (!ok ? txt.slice(0, 220) : '');
+    return { ok: Boolean(ok), data: json, error: errMsg, rawText: txt.slice(0, 300) };
+  }
+
+  async function signHashSmartCa(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    const smartcaaccount = String(payload.smartcaaccount || '').trim();
+    const smartcaseri = String(payload.smartcaseri || '').trim();
+    const items = Array.isArray(payload.data) ? payload.data : [];
+    if (items.length === 0) return { ok: false, error: 'Không có dữ liệu hash để gửi ký số.' };
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: year,
+      data: JSON.stringify(items),
+      smartcaaccount,
+      smartcaseri,
+    });
+    const url = `${origin}/v5/?call=app.kyso.hocba.serv.smartca.sign&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      body: body.toString(),
+    });
+    const txt = await resp.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    const ok = resp.ok && json && json.success !== false && json.success !== 0 && json.success !== '0' && !json.error;
+    const errMsg = json?.msg || json?.message || json?.error || (!ok ? txt.slice(0, 220) : '');
     return { ok: Boolean(ok), data: json, error: errMsg, rawText: txt.slice(0, 300) };
   }
 
@@ -1116,9 +1184,12 @@
     const items = extractList(json);
     let signedCount = 0;
     const unsignedSubjects = [];
+    const unsignedTeachers = [];
+    const seenUnsignedTeacherNorm = new Set();
     const stripHtml = (v) => String(v || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     for (const row of items) {
       if (!row || typeof row !== 'object') continue;
+      const rawStatus = row.status;
       const ttk =
         row.trang_thai_ky ??
         row.trang_thai ??
@@ -1128,10 +1199,17 @@
         row.trang_thai_text ??
         row.trang_thai_ky_so;
       const ttkStr = normVn(stripHtml(ttk));
-      const ngayKy = stripHtml(row.ngay_ky || row.thoi_gian_ky || row.signed_at || row.ngay_ky_so || '');
+      const ngayKy = stripHtml(
+        row.ngay_ky || row.thoi_gian_ky || row.signed_at || row.ngay_ky_so || ''
+      );
       const chuKy = stripHtml(row.chu_ky || row.nguoi_ky_so || row.file_ky || '');
-      const monName = stripHtml(row.ten_mon || row.ten_mon_hoc || row.mon || row.subject || row.ten_gv || 'Môn');
+      const monName = stripHtml(
+        row.ten_mon_hoc || row.ten_mon || row.mon || row.subject || row.full_name || row.ten_gv || 'Môn'
+      );
       const explicitlyUnsigned =
+        rawStatus === 0 ||
+        rawStatus === '0' ||
+        rawStatus === false ||
         ttkStr.includes('chua ky') ||
         row.da_ky === 0 ||
         row.da_ky === '0' ||
@@ -1140,7 +1218,10 @@
         row.is_signed === 0;
       const isSigned =
         !explicitlyUnsigned &&
-        (ttk === 2 ||
+        (rawStatus === 1 ||
+          rawStatus === '1' ||
+          rawStatus === true ||
+          ttk === 2 ||
           ttk === '2' ||
           ttk === true ||
           row.da_ky === 1 ||
@@ -1159,6 +1240,14 @@
         signedCount++;
       } else {
         unsignedSubjects.push(monName);
+        const gvName = stripHtml(
+          row.full_name || row.ten_gv || row.giao_vien || row.ho_ten || monName
+        );
+        const gvNorm = normVn(gvName);
+        if (gvName && !seenUnsignedTeacherNorm.has(gvNorm)) {
+          seenUnsignedTeacherNorm.add(gvNorm);
+          unsignedTeachers.push(gvName);
+        }
       }
     }
     const total = items.length;
@@ -1171,6 +1260,7 @@
       signedCount,
       unsignedCount,
       unsignedSubjects,
+      unsignedTeachers,
       readyForGvcn: total > 0 && unsignedCount === 0,
     };
   }
@@ -1248,6 +1338,13 @@
 
       if (request.action === 'MOBILE_SDTH_HASH_FILE') {
         hashFileSmartCa(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SDTH_SIGN_HASH') {
+        signHashSmartCa(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

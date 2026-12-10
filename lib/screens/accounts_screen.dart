@@ -1862,6 +1862,55 @@ class _AccountsScreenState extends State<AccountsScreen>
                       ),
                     ],
                   ),
+                  const SizedBox(height: 14),
+                  _buildAlarmSectionHeader(
+                      context, Icons.draw_rounded, 'Ký số SĐB điện tử (SmartCA)'),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: widget.bellSettings.autoSyncKySoSdbEnabled,
+                    title: const Text(
+                      'Tự động tải dữ liệu Ký số SĐB',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    ),
+                    subtitle: const Text(
+                      'Tự động kiểm tra danh sách SĐB chưa ký (GVBM & GVCN) mỗi khi đồng bộ vnEdu',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    onChanged: (v) async {
+                      await widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(
+                          autoSyncKySoSdbEnabled: v,
+                        ),
+                      );
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: widget.bellSettings.kySoSdbReminderEnabled,
+                    title: const Text(
+                      'Nhắc nhở khi có file SĐB cần ký số',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    ),
+                    subtitle: const Text(
+                      'Hiện cảnh báo trong tab Thông báo và gửi thông báo điện thoại khi có tệp chờ ký số',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    onChanged: (v) async {
+                      await widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(
+                          kySoSdbReminderEnabled: v,
+                        ),
+                      );
+                      if (v) {
+                        final st = await BackgroundPermissionService.instance
+                            .checkStatus();
+                        if (!st.notificationsGranted) {
+                          await LessonAlarmService.instance.requestPermissions();
+                          await _refreshBgPermissions();
+                        }
+                      }
+                    },
+                  ),
                 ],
               ),
             ],

@@ -168,6 +168,11 @@ class OfflineDashboardData {
   final List<StudentEntry> students;
   final Map<String, Map<String, dynamic>> classStats;
   final int ppctIssueCount;
+  final int kySoGvbmPendingCount;
+  final int kySoGvcnReadyCount;
+  final int kySoGvcnTotalCount;
+  final int kySoBghPendingCount;
+  final List<String> kySoPendingNames;
   final Map<String, LocalLbgEdit> localEdits;
   final List<String> reviewPresets;
 
@@ -184,6 +189,11 @@ class OfflineDashboardData {
     this.students = const [],
     this.classStats = const {},
     this.ppctIssueCount = 0,
+    this.kySoGvbmPendingCount = 0,
+    this.kySoGvcnReadyCount = 0,
+    this.kySoGvcnTotalCount = 0,
+    this.kySoBghPendingCount = 0,
+    this.kySoPendingNames = const [],
     this.localEdits = const {},
     this.reviewPresets = const [
       'Học sinh tích cực, hiểu bài.',
@@ -197,6 +207,7 @@ class OfflineDashboardData {
 class OfflineCacheService {
   static const String _localEditsKey = 'mobileLbgLocalEdits';
   static const String _lastSyncedKey = 'mobileLastSyncedAt';
+  static const String _kySoSdbSummaryKey = 'mobileKySoSdbSummary';
 
   final ExtensionStorageService _storage;
 
@@ -213,6 +224,7 @@ class OfflineCacheService {
       'savedConfig',
       _localEditsKey,
       _lastSyncedKey,
+      _kySoSdbSummaryKey,
     ]);
 
     final loginInfo = data['loginInfo'] is Map
@@ -371,6 +383,17 @@ class OfflineCacheService {
             'Học sinh chú ý nghe giảng, thực hành tốt.',
           ];
 
+    final kySoRaw = data[_kySoSdbSummaryKey] is Map
+        ? Map<String, dynamic>.from(data[_kySoSdbSummaryKey] as Map)
+        : <String, dynamic>{};
+    final kySoGvbmPendingCount = (kySoRaw['gvbmPendingCount'] as num?)?.toInt() ?? 0;
+    final kySoGvcnReadyCount = (kySoRaw['gvcnReadyCount'] as num?)?.toInt() ?? 0;
+    final kySoGvcnTotalCount = (kySoRaw['gvcnTotalCount'] as num?)?.toInt() ?? 0;
+    final kySoBghPendingCount = (kySoRaw['bghPendingCount'] as num?)?.toInt() ?? 0;
+    final kySoPendingNames = kySoRaw['pendingNames'] is List
+        ? (kySoRaw['pendingNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : <String>[];
+
     return OfflineDashboardData(
       teacherName: teacherName,
       schoolYear: schoolYear,
@@ -384,9 +407,33 @@ class OfflineCacheService {
       students: students,
       classStats: classStats,
       ppctIssueCount: ppctIssueCount,
+      kySoGvbmPendingCount: kySoGvbmPendingCount,
+      kySoGvcnReadyCount: kySoGvcnReadyCount,
+      kySoGvcnTotalCount: kySoGvcnTotalCount,
+      kySoBghPendingCount: kySoBghPendingCount,
+      kySoPendingNames: kySoPendingNames,
       localEdits: localEdits,
       reviewPresets: presets,
     );
+  }
+
+  Future<void> saveKySoSdbSummary({
+    required int gvbmPendingCount,
+    required int gvcnReadyCount,
+    required int gvcnTotalCount,
+    int bghPendingCount = 0,
+    required List<String> pendingNames,
+  }) async {
+    await _storage.setItems({
+      _kySoSdbSummaryKey: {
+        'gvbmPendingCount': gvbmPendingCount,
+        'gvcnReadyCount': gvcnReadyCount,
+        'gvcnTotalCount': gvcnTotalCount,
+        'bghPendingCount': bghPendingCount,
+        'pendingNames': pendingNames.take(8).toList(),
+        'updatedAt': DateTime.now().toIso8601String(),
+      },
+    });
   }
 
   Future<void> saveLocalLbgEdit(String uniqueKey, LocalLbgEdit edit) async {

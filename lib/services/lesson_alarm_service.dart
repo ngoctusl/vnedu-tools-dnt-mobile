@@ -59,6 +59,8 @@ class LessonBellSettings {
   final bool autoDismissAutoSignSdb; // tự tắt thông báo sau khi ký SĐB tự động
   final bool autoDismissUnsignedEod; // tự tắt thông báo tiết chưa ký cuối ngày
   final bool autoDismissLbgNextWeek; // tự tắt thông báo nhắc tạo LBG tuần sau
+  final bool autoSyncKySoSdbEnabled; // tự động tải dữ liệu Ký số SĐB khi đồng bộ
+  final bool kySoSdbReminderEnabled; // nhắc nhở trong Thông báo khi có file SĐB cần ký số
 
   const LessonBellSettings({
     this.enabled = false,
@@ -85,6 +87,8 @@ class LessonBellSettings {
     this.autoDismissAutoSignSdb = false,
     this.autoDismissUnsignedEod = false,
     this.autoDismissLbgNextWeek = false,
+    this.autoSyncKySoSdbEnabled = true,
+    this.kySoSdbReminderEnabled = true,
   });
 
   LessonBellSettings copyWith({
@@ -112,6 +116,8 @@ class LessonBellSettings {
     bool? autoDismissAutoSignSdb,
     bool? autoDismissUnsignedEod,
     bool? autoDismissLbgNextWeek,
+    bool? autoSyncKySoSdbEnabled,
+    bool? kySoSdbReminderEnabled,
   }) {
     return LessonBellSettings(
       enabled: enabled ?? this.enabled,
@@ -148,6 +154,10 @@ class LessonBellSettings {
           autoDismissUnsignedEod ?? this.autoDismissUnsignedEod,
       autoDismissLbgNextWeek:
           autoDismissLbgNextWeek ?? this.autoDismissLbgNextWeek,
+      autoSyncKySoSdbEnabled:
+          autoSyncKySoSdbEnabled ?? this.autoSyncKySoSdbEnabled,
+      kySoSdbReminderEnabled:
+          kySoSdbReminderEnabled ?? this.kySoSdbReminderEnabled,
     );
   }
 
@@ -176,6 +186,8 @@ class LessonBellSettings {
         'autoDismissAutoSignSdb': autoDismissAutoSignSdb,
         'autoDismissUnsignedEod': autoDismissUnsignedEod,
         'autoDismissLbgNextWeek': autoDismissLbgNextWeek,
+        'autoSyncKySoSdbEnabled': autoSyncKySoSdbEnabled,
+        'kySoSdbReminderEnabled': kySoSdbReminderEnabled,
       };
 
   factory LessonBellSettings.fromJson(Map<String, dynamic> json) {
@@ -222,6 +234,8 @@ class LessonBellSettings {
       autoDismissAutoSignSdb: json['autoDismissAutoSignSdb'] == true,
       autoDismissUnsignedEod: json['autoDismissUnsignedEod'] == true,
       autoDismissLbgNextWeek: json['autoDismissLbgNextWeek'] == true,
+      autoSyncKySoSdbEnabled: json['autoSyncKySoSdbEnabled'] != false,
+      kySoSdbReminderEnabled: json['kySoSdbReminderEnabled'] != false,
     );
   }
 
@@ -864,6 +878,52 @@ class LessonAlarmService {
     String fmt(DateTime d) =>
         '${d.day.toString().padLeft(2, '0')}/${d.month.toString().padLeft(2, '0')}';
     return '${fmt(nextMonday)} – ${fmt(nextSunday)}';
+  }
+
+  Future<void> showKySoSdbPendingNotification({
+    required int gvbmCount,
+    required int gvcnReadyCount,
+    int bghCount = 0,
+    required List<String> sampleNames,
+    required LessonBellSettings settings,
+  }) async {
+    if (!settings.kySoSdbReminderEnabled) return;
+    final total = gvbmCount + gvcnReadyCount + bghCount;
+    if (total <= 0) return;
+    if (!_initialized) {
+      await initialize();
+    }
+    final parts = <String>[];
+    if (gvbmCount > 0) parts.add('$gvbmCount tệp GVBM');
+    if (gvcnReadyCount > 0) parts.add('$gvcnReadyCount tệp GVCN đã đủ môn phụ');
+    if (bghCount > 0) parts.add('$bghCount tệp BGH');
+    final preview = sampleNames.take(3).join(', ');
+    final body =
+        '${parts.join(' • ')}${preview.isNotEmpty ? ' ($preview${sampleNames.length > 3 ? '...' : ''})' : ''}. Chạm để mở Ký số SĐB.';
+    const androidDetails = AndroidNotificationDetails(
+      'dnt_kyso_sdb_reminder',
+      'Nhắc ký số SĐB điện tử',
+      channelDescription: 'Thông báo khi có tệp SĐB điện tử chờ ký số SmartCA',
+      importance: Importance.high,
+      priority: Priority.high,
+      autoCancel: true,
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    try {
+      await _plugin.show(
+        8810,
+        '✍️ Có $total tệp SĐB cần ký số',
+        body,
+        const NotificationDetails(android: androidDetails, iOS: iosDetails),
+        payload: 'kyso_sdb',
+      );
+    } catch (e) {
+      debugPrint('showKySoSdbPendingNotification warning: $e');
+    }
   }
 
   Future<void> _scheduleNextWeekLbgReminder(

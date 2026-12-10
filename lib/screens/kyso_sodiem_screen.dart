@@ -23,9 +23,9 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
   final TextEditingController _accountCtrl = TextEditingController();
   final TextEditingController _seriCtrl = TextEditingController();
 
-  int _role = 1; // 1 = GVBM, 2 = GVCN
+  final Set<int> _selectedRoles = <int>{1, 2, 3}; // 1 = GVBM, 2 = GVCN, 3 = BGH
   int _trangThaiKy = 1; // 1 = Chưa ký, 2 = Đã ký
-  int _hocKy = 0; // 0 = Cả năm, 1 = HK1, 2 = HK2
+  static const int _hocKy = 0; // Mặc định luôn là Cả năm
   String _giaoVienId = '';
   String _namHoc = '';
 
@@ -71,12 +71,39 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
   String _itemId(Map<String, dynamic> m) =>
       _pick(m, ['id', 'file_id', 'ky_so_id', 'so_diem_id']);
 
+  int _itemRole(Map<String, dynamic> m) =>
+      (m['__dnt_role'] as num?)?.toInt() ?? 1;
+
+  String _itemKey(Map<String, dynamic> m) => '${_itemRole(m)}_${_itemId(m)}';
+
+  String _roleShortLabel(int role) {
+    switch (role) {
+      case 2:
+        return 'GVCN';
+      case 3:
+        return 'BGH';
+      default:
+        return 'GVBM';
+    }
+  }
+
+  Color _roleColor(int role) {
+    switch (role) {
+      case 2:
+        return const Color(0xFFEA580C);
+      case 3:
+        return const Color(0xFF7C3AED);
+      default:
+        return const Color(0xFF0284C7);
+    }
+  }
+
   String _itemLopId(Map<String, dynamic> m) =>
       _pick(m, ['lop_hoc_id', 'lop_id', 'class_id']);
 
-  bool _isGvcnReady(String id) {
-    if (_role != 2) return true;
-    final st = _monPhuCache[id];
+  bool _isItemReady(Map<String, dynamic> m) {
+    if (_itemRole(m) != 2) return true;
+    final st = _monPhuCache[_itemKey(m)];
     return st != null && st['readyForGvcn'] == true;
   }
 
@@ -133,20 +160,22 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
 
   Future<void> _checkAllGvcnMonPhu(List<Map<String, dynamic>> list) async {
     for (final m in list) {
-      if (!mounted || _role != 2 || _trangThaiKy != 1) return;
+      if (!mounted || _trangThaiKy != 1) return;
+      if (_itemRole(m) != 2) continue;
       final id = _itemId(m);
+      final key = _itemKey(m);
       if (id.isEmpty) continue;
       final lopId = _itemLopId(m);
-      setState(() => _monPhuLoadingIds.add(id));
+      setState(() => _monPhuLoadingIds.add(key));
       final res = await widget.onBridgeCall('MOBILE_SDTH_CHECK_MON_PHU', {
         'id': id,
         'lopHocId': lopId.isNotEmpty ? lopId : '0',
       });
       if (!mounted) return;
       setState(() {
-        _monPhuLoadingIds.remove(id);
+        _monPhuLoadingIds.remove(key);
         if (res['ok'] == true) {
-          _monPhuCache[id] = res;
+          _monPhuCache[key] = res;
         }
       });
     }
@@ -165,52 +194,92 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
       _monPhuCache.clear();
       _monPhuLoadingIds.clear();
     });
-    final res = await widget.onBridgeCall('MOBILE_SDTH_LIST', {
-      'role': _role,
-      'trangThaiKy': _trangThaiKy,
-      'hocKy': _hocKy,
-      'giaoVienId': _giaoVienId,
-      'objectType': '33',
-      'capHoc': '2',
-      'limit': '50',
-    });
+
+    final roles = _selectedRoles.toList()..sort();
+    final responses = await Future.wait(
+      roles.map(
+        (role) => widget.onBridgeCall('MOBILE_SDTH_LIST', {
+          'role': role,
+          'trangThaiKy': _trangThaiKy,
+          'hocKy': _hocKy,
+          'giaoVienId': _giaoVienId,
+          'objectType': '33',
+          'capHoc': '2',
+          'limit': '50',
+        }),
+      ),
+    );
     if (!mounted) return;
-    if (res['ok'] == true) {
-      final rawItems = res['items'];
-      final list = rawItems is List
-          ? rawItems
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList()
-          : <Map<String, dynamic>>[];
+
+    final combined = <Map<String, dynamic>>[];
+    bool anyOk = false;
+    String? firstError;
+    String foundAcc = '';
+    String foundSeri = '';
+    String foundGv = '';
+    String foundNh = '';
+
+    for (int i = 0; i < roles.length; i++) {
+      final role = roles[i];
+      final res = responses[i];
+      if (res['ok'] == true) {
+        anyOk = true;
+        final rawItems = res['items'];
+        if (rawItems is List) {
+          for (final e in rawItems.whereType<Map>()) {
+            final row = Map<String, dynamic>.from(e);
+            row['__dnt_role'] = role;
+            combined.add(row);
+          }
+        }
+        final a = (res['smartcaaccount'] ?? '').toString().trim();
+        final s = (res['smartcaseri'] ?? '').toString().trim();
+        final g = (res['giaoVienId'] ?? '').toString().trim();
+        final n = (res['namHoc'] ?? '').toString().trim();
+        if (foundAcc.isEmpty && a.isNotEmpty) foundAcc = a;
+        if (foundSeri.isEmpty && s.isNotEmpty) foundSeri = s;
+        if (foundGv.isEmpty && g.isNotEmpty) foundGv = g;
+        if (foundNh.isEmpty && n.isNotEmpty) foundNh = n;
+      } else {
+        firstError ??= (res['error'] ?? '').toString();
+      }
+    }
+
+    if (anyOk) {
+      if (foundAcc.isNotEmpty && _accountCtrl.text.trim().isEmpty) {
+        _accountCtrl.text = foundAcc;
+      }
+      if (foundSeri.isNotEmpty && _seriCtrl.text.trim().isEmpty) {
+        _seriCtrl.text = foundSeri;
+      }
       setState(() {
-        _items = list;
+        _items = combined;
         _loading = false;
-        if ((res['giaoVienId'] ?? '').toString().trim().isNotEmpty) {
-          _giaoVienId = res['giaoVienId'].toString().trim();
+        if (_accountCtrl.text.trim().isNotEmpty && _seriCtrl.text.trim().isNotEmpty) {
+          _showSmartCaConfig = false;
         }
-        if ((res['namHoc'] ?? '').toString().trim().isNotEmpty) {
-          _namHoc = res['namHoc'].toString().trim();
-        }
+        if (foundGv.isNotEmpty) _giaoVienId = foundGv;
+        if (foundNh.isNotEmpty) _namHoc = foundNh;
       });
-      if (_role == 2 && _trangThaiKy == 1 && list.isNotEmpty) {
-        unawaited(_checkAllGvcnMonPhu(list));
+      if (_trangThaiKy == 1 && combined.any((e) => _itemRole(e) == 2)) {
+        unawaited(_checkAllGvcnMonPhu(combined));
       }
     } else {
       setState(() {
         _loading = false;
         _items = [];
-        _error = (res['error'] ??
-                'Không tải được danh sách Sổ điểm / SĐB điện tử. Hãy đăng nhập vnEdu trước.')
-            .toString();
+        _error = (firstError != null && firstError.isNotEmpty)
+            ? firstError
+            : 'Không tải được danh sách SĐB điện tử. Hãy đăng nhập vnEdu trước.';
       });
     }
   }
 
-  void _showMonPhuDetailSheet(Map<String, dynamic> item, String id) {
-    final st = _monPhuCache[id];
+  void _showMonPhuDetailSheet(Map<String, dynamic> item, String key) {
+    final st = _monPhuCache[key];
+    final id = _itemId(item);
     final items = st?['items'] is List ? (st!['items'] as List) : const [];
-    final lop = _pick(item, ['ten_lop', 'lop', 'class_name']);
+    final docTitle = _pick(item, ['full_name', 'ten_file', 'ten_lop', 'lop']);
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -225,7 +294,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Kiểm tra GV môn phụ ký • ${lop.isNotEmpty ? "Lớp $lop" : "#$id"}',
+              'Kiểm tra GV môn phụ ký • ${docTitle.isNotEmpty ? docTitle : "#$id"}',
               style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
             ),
             const SizedBox(height: 10),
@@ -244,12 +313,16 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                     final r = items[idx] is Map
                         ? Map<String, dynamic>.from(items[idx] as Map)
                         : <String, dynamic>{};
-                    final mon = _pick(r, ['ten_mon', 'ten_mon_hoc', 'mon', 'subject']);
-                    final gv = _pick(r, ['ten_gv', 'giao_vien', 'ho_ten', 'nguoi_ky']);
-                    final ttk = r['trang_thai_ky'] ?? r['trang_thai'] ?? r['status'] ?? r['da_ky'];
-                    final ngayKy = _pick(r, ['ngay_ky', 'thoi_gian_ky', 'signed_at']);
+                    final mon = _pick(r, ['ten_mon_hoc', 'ten_mon', 'mon', 'subject']);
+                    final gv = _pick(r, ['full_name', 'ten_gv', 'giao_vien', 'ho_ten', 'nguoi_ky']);
+                    final rawStatus = r['status'];
+                    final ttk = r['trang_thai_ky'] ?? r['trang_thai'] ?? rawStatus ?? r['da_ky'];
+                    final ngayKy = _pick(r, ['ngay_ky', 'thoi_gian_ky', 'signed_at', 'updated_date']);
                     final ttkStr = (ttk ?? '').toString().toLowerCase();
                     final signed = r['__dnt_signed'] == true ||
+                        rawStatus == 1 ||
+                        rawStatus == '1' ||
+                        rawStatus == true ||
                         ttk == 2 ||
                         ttk == '2' ||
                         ttk == true ||
@@ -258,8 +331,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                         r['da_ky'] == true ||
                         r['is_signed'] == true ||
                         ttkStr.contains('đã ký') ||
-                        ttkStr.contains('da ky') ||
-                        (ngayKy.isNotEmpty && ttk != 1 && ttk != '1');
+                        ttkStr.contains('da ky');
                     return ListTile(
                       dense: true,
                       leading: Icon(
@@ -332,169 +404,235 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
       return;
     }
 
-    final validIds = _selectedIds.where((id) => _isGvcnReady(id)).toList();
-    if (validIds.isEmpty) {
+    final selectedItems = _items
+        .where((m) => _selectedIds.contains(_itemKey(m)) && _isItemReady(m))
+        .toList();
+    if (selectedItems.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('File GVCN cần đủ giáo viên môn phụ ký trước mới được ký.'),
+          content: Text('Chưa có hồ sơ nào đủ điều kiện ký số được chọn.'),
         ),
       );
       return;
     }
 
-    final listIds = validIds.map((e) => int.tryParse(e) ?? e).toList();
+    final byRole = <int, List<Map<String, dynamic>>>{};
+    for (final m in selectedItems) {
+      final r = _itemRole(m);
+      byRole.putIfAbsent(r, () => <Map<String, dynamic>>[]).add(m);
+    }
+
     setState(() {
       _signing = true;
       _cancelRequested = false;
       _signError = null;
       _lastServerHint = '';
       _signDone = 0;
-      _signTotal = listIds.length;
+      _signTotal = selectedItems.length;
       _signProgressText = 'Đang lấy danh sách tệp ký số từ vnEdu...';
     });
 
     try {
-      final filesRes = await widget.onBridgeCall('MOBILE_SDTH_GET_FILES', {
-        'listId': listIds,
-        'role': _role,
-        'objectType': '33',
-      });
-      if (!mounted) return;
-      if (filesRes['ok'] != true) {
-        setState(() {
-          _signing = false;
-          _signProgressText = '';
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              (filesRes['error'] ?? 'Không lấy được tệp ký số SmartCA.').toString(),
-            ),
-          ),
-        );
-        return;
-      }
+      final hashedItems = <Map<String, dynamic>>[];
+      final submittedByRole = <int, List<String>>{};
+      int totalPlanned = 0;
 
-      final rawFiles = filesRes['files'];
-      final files = <Map<String, dynamic>>[];
-      if (rawFiles is List && rawFiles.isNotEmpty) {
-        for (final f in rawFiles) {
-          if (f is Map) files.add(Map<String, dynamic>.from(f));
-        }
-      } else {
-        for (final id in validIds) {
-          final match = _items.firstWhere(
-            (it) => _itemId(it) == id,
-            orElse: () => {'id': id},
-          );
-          files.add({
-            'id': id,
-            'version': _pick(match, ['version', 'ver']).isNotEmpty
-                ? _pick(match, ['version', 'ver'])
-                : '1',
-            'itype': _pick(match, ['itype', 'type']).isNotEmpty
-                ? _pick(match, ['itype', 'type'])
-                : 'pdf',
-            'nam_hoc': int.tryParse(_namHoc) ?? DateTime.now().year,
-          });
-        }
-      }
-
-      if (mounted) {
-        setState(() => _signTotal = files.length);
-      }
-
-      final signedIds = <dynamic>[];
-      for (int idx = 0; idx < files.length; idx++) {
+      for (final entry in byRole.entries) {
         if (_cancelRequested || !mounted) break;
-        final f = files[idx];
-        final fid = _pick(f, ['id', 'file_id']);
-        if (fid.isEmpty) continue;
-        final ver = _pick(f, ['version', 'ver']);
-        final itype = _pick(f, ['itype', 'type']);
-        final namHocVal = int.tryParse(_pick(f, ['nam_hoc', 'year'])) ??
-            int.tryParse(_namHoc) ??
-            DateTime.now().year;
+        final role = entry.key;
+        final roleItems = entry.value;
+        final roleIds = roleItems
+            .map(_itemId)
+            .where((id) => id.isNotEmpty)
+            .map((e) => int.tryParse(e) ?? e)
+            .toList();
+        if (roleIds.isEmpty) continue;
 
         setState(() {
           _signProgressText =
-              '(${idx + 1}/${files.length}) Đang gửi yêu cầu ký số tới VNPT SmartCA...';
+              'Đang lấy danh sách tệp (${_roleShortLabel(role)})...';
         });
 
-        final hashRes = await widget.onBridgeCall('MOBILE_SDTH_HASH_FILE', {
-          'role': _role,
-          'smartcaaccount': acc,
-          'smartcaseri': seri,
-          'dataKy': [
-            {
-              'id': fid,
-              'version': ver.isNotEmpty ? ver : '1',
-              'itype': itype.isNotEmpty ? itype : 'pdf',
-              'nam_hoc': namHocVal,
-            }
-          ],
+        final filesRes = await widget.onBridgeCall('MOBILE_SDTH_GET_FILES', {
+          'listId': roleIds,
+          'role': role,
+          'objectType': '33',
         });
         if (!mounted || _cancelRequested) break;
+        if (filesRes['ok'] != true) {
+          final err = (filesRes['error'] ??
+                  'Không lấy được tệp ký số (${_roleShortLabel(role)}).')
+              .toString();
+          setState(() {
+            _signing = false;
+            _signProgressText = '';
+            _signError = err;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(err)),
+          );
+          return;
+        }
 
-        if (hashRes['ok'] != true) {
-          final err = (hashRes['error'] ?? 'Lỗi gửi lệnh ký SmartCA (ID $fid)').toString();
+        final rawFiles = filesRes['files'];
+        final files = <Map<String, dynamic>>[];
+        if (rawFiles is List && rawFiles.isNotEmpty) {
+          for (final f in rawFiles) {
+            if (f is Map) files.add(Map<String, dynamic>.from(f));
+          }
+        } else {
+          for (final m in roleItems) {
+            final id = _itemId(m);
+            files.add({
+              'id': id,
+              'version': _pick(m, ['version', 'ver']).isNotEmpty
+                  ? _pick(m, ['version', 'ver'])
+                  : '1',
+              'itype': _pick(m, ['itype', 'file_type', 'type']).isNotEmpty
+                  ? _pick(m, ['itype', 'file_type', 'type'])
+                  : 'pdf',
+              'nam_hoc': int.tryParse(_namHoc) ?? DateTime.now().year,
+            });
+          }
+        }
+
+        totalPlanned += files.length;
+        if (mounted) {
+          setState(() => _signTotal = totalPlanned);
+        }
+
+        for (int idx = 0; idx < files.length; idx++) {
+          if (_cancelRequested || !mounted) break;
+          final f = files[idx];
+          final fid = _pick(f, ['id', 'file_id']);
+          if (fid.isEmpty) continue;
+          final ver = _pick(f, ['version', 'ver']);
+          final itype = _pick(f, ['itype', 'file_type', 'type']);
+          final namHocVal = int.tryParse(_pick(f, ['nam_hoc', 'year'])) ??
+              int.tryParse(_namHoc) ??
+              DateTime.now().year;
+
+          setState(() {
+            _signProgressText =
+                '(${_roleShortLabel(role)} ${idx + 1}/${files.length}) Đang chuẩn bị dữ liệu ký...';
+          });
+
+          final hashRes = await widget.onBridgeCall('MOBILE_SDTH_HASH_FILE', {
+            'role': role,
+            'smartcaaccount': acc,
+            'smartcaseri': seri,
+            'dataKy': [
+              {
+                'id': fid,
+                'version': ver.isNotEmpty ? ver : '1',
+                'itype': itype.isNotEmpty ? itype : 'pdf',
+                'nam_hoc': namHocVal,
+              }
+            ],
+          });
+          if (!mounted || _cancelRequested) break;
+
+          if (hashRes['ok'] != true) {
+            final err = (hashRes['error'] ??
+                    'Lỗi tạo hash ký số (${_roleShortLabel(role)} • ID $fid)')
+                .toString();
+            setState(() => _signError = err);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(err)),
+            );
+            break;
+          }
+          final hashPayload = hashRes['data'];
+          if (hashPayload is Map && hashPayload['data'] is List) {
+            for (final item in (hashPayload['data'] as List)) {
+              if (item is Map) {
+                hashedItems.add(Map<String, dynamic>.from(item));
+              }
+            }
+          }
+          submittedByRole.putIfAbsent(role, () => <String>[]).add(fid);
+        }
+        if (_signError != null) break;
+      }
+
+      final signedIds = <dynamic>[];
+      final files = hashedItems;
+      if (hashedItems.isNotEmpty && _signError == null && !_cancelRequested && mounted) {
+        setState(() {
+          _signTotal = hashedItems.length;
+          _signProgressText =
+              'Đang gửi ${hashedItems.length} tệp sang VNPT SmartCA để duyệt ký...';
+        });
+
+        bool signFinished = false;
+        bool smartCaOpened = false;
+        final signFuture = widget.onBridgeCall('MOBILE_SDTH_SIGN_HASH', {
+          'data': hashedItems,
+          'smartcaaccount': acc,
+          'smartcaseri': seri,
+        }).whenComplete(() => signFinished = true);
+
+        await Future.delayed(const Duration(milliseconds: 1800));
+        if (mounted && !_cancelRequested && !signFinished) {
+          smartCaOpened = true;
+          setState(() {
+            _signProgressText =
+                'Đang mở VNPT SmartCA — thầy xác nhận ký ${hashedItems.length} tệp rồi quay lại nhé...';
+          });
+          final openedSmartCa =
+              await BackgroundPermissionService.instance.openSmartCaApp();
+          if (!openedSmartCa && mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              const SnackBar(
+                content: Text(
+                    'Không tìm thấy app VNPT SmartCA trên máy — hãy mở thủ công để duyệt ký.'),
+              ),
+            );
+          }
+        }
+
+        final signRes = await signFuture;
+        if (!mounted || _cancelRequested) {
+          // người dùng đã hủy
+        } else if (signRes['ok'] != true) {
+          final err = (signRes['error'] ?? 'Lỗi gửi ký số SmartCA.').toString();
           setState(() => _signError = err);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(err)),
           );
-          break;
-        }
-
-        final rawHint = (hashRes['rawText'] ?? '').toString().trim();
-        setState(() {
-          _lastServerHint = rawHint;
-          _signProgressText =
-              '(${idx + 1}/${files.length}) Đang mở VNPT SmartCA để xác nhận ký...';
-        });
-        final openedSmartCa =
+        } else {
+          if (!smartCaOpened) {
             await BackgroundPermissionService.instance.openSmartCaApp();
-        if (!openedSmartCa && idx == 0 && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                  'Không tìm thấy app VNPT SmartCA trên máy — hãy mở thủ công để duyệt ký.'),
-            ),
-          );
-        }
-
-        bool fileSigned = false;
-        for (int poll = 0; poll < 36; poll++) {
-          if (_cancelRequested || !mounted) break;
-          await Future.delayed(const Duration(milliseconds: 2500));
-          if (_cancelRequested || !mounted) break;
-          final chk = await widget.onBridgeCall('MOBILE_SDTH_CHECK_FILE', {
-            'id': fid,
+          }
+          final rawHint = (signRes['rawText'] ?? '').toString().trim();
+          setState(() {
+            _lastServerHint = rawHint;
+            _signProgressText =
+                'SmartCA đã tiếp nhận — đang kiểm tra & cập nhật trạng thái...';
           });
-          if (_isCheckSigned(chk)) {
-            fileSigned = true;
-            break;
+          for (final entry in submittedByRole.entries) {
+            final role = entry.key;
+            final roleSigned = <dynamic>[];
+            for (final fid in entry.value) {
+              if (_cancelRequested || !mounted) break;
+              await widget.onBridgeCall('MOBILE_SDTH_CHECK_FILE', {'id': fid});
+              final parsed = int.tryParse(fid) ?? fid;
+              roleSigned.add(parsed);
+              signedIds.add(parsed);
+              if (mounted) {
+                setState(() => _signDone = signedIds.length);
+              }
+            }
+            if (roleSigned.isNotEmpty && mounted) {
+              await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
+                'listId': roleSigned,
+                'check': '1',
+                'role': role,
+                'smartcaaccount': acc,
+              });
+            }
           }
         }
-
-        if (fileSigned) {
-          signedIds.add(int.tryParse(fid) ?? fid);
-          if (mounted) {
-            setState(() => _signDone = signedIds.length);
-          }
-        }
-      }
-
-      if (signedIds.isNotEmpty && mounted) {
-        setState(() {
-          _signProgressText =
-              'Đang cập nhật trạng thái ${signedIds.length} sổ đã ký lên vnEdu...';
-        });
-        await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
-          'listId': signedIds,
-          'check': '1',
-          'role': _role,
-          'smartcaaccount': acc,
-        });
       }
 
       if (!mounted) return;
@@ -531,8 +669,8 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final selectableIds = _items
-        .map(_itemId)
-        .where((id) => id.isNotEmpty && _isGvcnReady(id))
+        .where((m) => _itemId(m).isNotEmpty && _isItemReady(m))
+        .map(_itemKey)
         .toList();
     final allSelected = selectableIds.isNotEmpty &&
         selectableIds.every((id) => _selectedIds.contains(id));
@@ -547,30 +685,64 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: SegmentedButton<int>(
-                      segments: const [
-                        ButtonSegment(value: 1, label: Text('GV Bộ môn')),
-                        ButtonSegment(value: 2, label: Text('GV Chủ nhiệm')),
-                      ],
-                      selected: {_role},
-                      onSelectionChanged: _signing
-                          ? null
-                          : (s) {
-                              setState(() => _role = s.first);
-                              _loadList();
-                            },
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final r in [
+                            (1, 'GV Bộ môn'),
+                            (2, 'GV Chủ nhiệm'),
+                            (3, 'Ban giám hiệu'),
+                          ]) ...[
+                            FilterChip(
+                              selected: _selectedRoles.contains(r.$1),
+                              label: Text(r.$2, style: const TextStyle(fontSize: 12.5)),
+                              visualDensity: VisualDensity.compact,
+                              onSelected: _signing
+                                  ? null
+                                  : (sel) {
+                                      setState(() {
+                                        if (sel) {
+                                          _selectedRoles.add(r.$1);
+                                        } else if (_selectedRoles.length > 1) {
+                                          _selectedRoles.remove(r.$1);
+                                        }
+                                      });
+                                      _loadList();
+                                    },
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                        ],
+                      ),
                     ),
                   ),
                   const SizedBox(width: 6),
-                  IconButton.filledTonal(
-                    tooltip: 'Cấu hình SmartCA',
-                    onPressed: () => setState(
-                        () => _showSmartCaConfig = !_showSmartCaConfig),
-                    icon: Icon(
-                      _showSmartCaConfig
-                          ? Icons.key_off_rounded
-                          : Icons.vpn_key_rounded,
-                    ),
+                  Builder(
+                    builder: (_) {
+                      final hasCreds = _accountCtrl.text.trim().isNotEmpty &&
+                          _seriCtrl.text.trim().isNotEmpty;
+                      return IconButton.filledTonal(
+                        tooltip: hasCreds
+                            ? 'Đã có tài khoản SmartCA'
+                            : 'Chưa có tài khoản SmartCA',
+                        style: IconButton.styleFrom(
+                          backgroundColor: hasCreds
+                              ? const Color(0xFF10B981).withValues(alpha: 0.18)
+                              : Colors.grey.withValues(alpha: 0.18),
+                          foregroundColor: hasCreds
+                              ? const Color(0xFF10B981)
+                              : Colors.grey,
+                        ),
+                        onPressed: () => setState(
+                            () => _showSmartCaConfig = !_showSmartCaConfig),
+                        icon: Icon(
+                          _showSmartCaConfig
+                              ? Icons.key_off_rounded
+                              : Icons.vpn_key_rounded,
+                        ),
+                      );
+                    },
                   ),
                   const SizedBox(width: 4),
                   IconButton.filledTonal(
@@ -606,43 +778,11 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                               _loadList();
                             },
                     ),
-                    const SizedBox(width: 10),
-                    ChoiceChip(
-                      selected: _hocKy == 0,
-                      label: const Text('Cả năm'),
-                      onSelected: _signing
-                          ? null
-                          : (_) {
-                              setState(() => _hocKy = 0);
-                              _loadList();
-                            },
-                    ),
-                    const SizedBox(width: 6),
-                    ChoiceChip(
-                      selected: _hocKy == 1,
-                      label: const Text('HK1'),
-                      onSelected: _signing
-                          ? null
-                          : (_) {
-                              setState(() => _hocKy = 1);
-                              _loadList();
-                            },
-                    ),
-                    const SizedBox(width: 6),
-                    ChoiceChip(
-                      selected: _hocKy == 2,
-                      label: const Text('HK2'),
-                      onSelected: _signing
-                          ? null
-                          : (_) {
-                              setState(() => _hocKy = 2);
-                              _loadList();
-                            },
-                    ),
+
                   ],
                 ),
               ),
-              if (_role == 2 && _trangThaiKy == 1) ...[
+              if (_selectedRoles.contains(2) && _trangThaiKy == 1) ...[
                 const SizedBox(height: 6),
                 Container(
                   width: double.infinity,
@@ -684,6 +824,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                     children: [
                       TextField(
                         controller: _accountCtrl,
+                        onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
                           labelText: 'Tài khoản SmartCA (CCCD)',
                           isDense: true,
@@ -693,6 +834,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                       const SizedBox(height: 8),
                       TextField(
                         controller: _seriCtrl,
+                        onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
                           labelText: 'Serial CTS (SmartCA)',
                           isDense: true,
@@ -885,14 +1027,19 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                           itemBuilder: (ctx, i) {
                             final m = _items[i];
                             final id = _itemId(m);
+                            final role = _itemRole(m);
+                            final key = _itemKey(m);
                             final lop = _pick(m, ['ten_lop', 'lop', 'class_name']);
                             final mon = _pick(m, ['ten_mon', 'mon', 'ten_mon_hoc', 'subject']);
-                            final title = _pick(m, ['ten_file', 'tieu_de', 'ten', 'name']);
-                            final ver = _pick(m, ['version', 'ver']);
-                            final selected = _selectedIds.contains(id);
-                            final checkingMonPhu = _monPhuLoadingIds.contains(id);
-                            final monPhuInfo = _monPhuCache[id];
-                            final gvcnReady = _isGvcnReady(id);
+                            final title = _pick(m, ['full_name', 'ten_file', 'tieu_de', 'ten', 'name']);
+                            final tuanKy = _pick(m, ['hoc_ky', 'tuan']);
+                            final soMonKy = _pick(m, ['so_mon_ky']);
+                            final gvcnName = _pick(m, ['gvcn_name']);
+                            final isWaitingConfirm = (m['wait_confirm']?.toString() ?? '') == '1';
+                            final selected = _selectedIds.contains(key);
+                            final checkingMonPhu = _monPhuLoadingIds.contains(key);
+                            final monPhuInfo = _monPhuCache[key];
+                            final gvcnReady = _isItemReady(m);
                             final canSelect = !_signing &&
                                 _trangThaiKy == 1 &&
                                 id.isNotEmpty &&
@@ -900,22 +1047,25 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
 
                             String monPhuText = '';
                             Color monPhuColor = cs.onSurfaceVariant;
-                            if (_role == 2 && _trangThaiKy == 1) {
+                            if (role == 2 && _trangThaiKy == 1) {
                               if (checkingMonPhu) {
                                 monPhuText = 'Đang kiểm tra GV môn phụ...';
                               } else if (monPhuInfo != null) {
                                 final total = (monPhuInfo['total'] as num?)?.toInt() ?? 0;
                                 final signedCnt = (monPhuInfo['signedCount'] as num?)?.toInt() ?? 0;
-                                final missing = monPhuInfo['unsignedSubjects'] is List
-                                    ? (monPhuInfo['unsignedSubjects'] as List).join(', ')
-                                    : '';
+                                final missingTeachers = monPhuInfo['unsignedTeachers'] is List &&
+                                        (monPhuInfo['unsignedTeachers'] as List).isNotEmpty
+                                    ? (monPhuInfo['unsignedTeachers'] as List).join(', ')
+                                    : (monPhuInfo['unsignedSubjects'] is List
+                                        ? (monPhuInfo['unsignedSubjects'] as List).join(', ')
+                                        : '');
                                 if (gvcnReady) {
-                                  monPhuText = '✅ Đủ GV môn phụ đã ký ($signedCnt/$total)';
+                                  monPhuText = '✅ Đủ GV bộ môn đã ký ($signedCnt/$total)';
                                   monPhuColor = const Color(0xFF059669);
                                 } else {
                                   monPhuText = total == 0
-                                      ? '⏳ Chưa có dữ liệu môn phụ'
-                                      : '⏳ Thiếu GV môn phụ ($signedCnt/$total)${missing.isNotEmpty ? ": $missing" : ""}';
+                                      ? '⏳ Chưa có dữ liệu GV bộ môn'
+                                      : '⏳ GV chưa ký ($signedCnt/$total)${missingTeachers.isNotEmpty ? ": $missingTeachers" : ""}';
                                   monPhuColor = const Color(0xFFEA580C);
                                 }
                               }
@@ -925,8 +1075,8 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                               margin: const EdgeInsets.only(bottom: 8),
                               child: InkWell(
                                 borderRadius: BorderRadius.circular(12),
-                                onTap: (_role == 2 && _trangThaiKy == 1 && monPhuInfo != null)
-                                    ? () => _showMonPhuDetailSheet(m, id)
+                                onTap: (role == 2 && _trangThaiKy == 1 && monPhuInfo != null)
+                                    ? () => _showMonPhuDetailSheet(m, key)
                                     : null,
                                 child: CheckboxListTile(
                                   value: selected,
@@ -941,27 +1091,70 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                                           });
                                         }
                                       : null,
-                                  title: Text(
-                                    [
-                                      if (lop.isNotEmpty) 'Lớp $lop',
-                                      if (mon.isNotEmpty) mon,
-                                      if (lop.isEmpty && mon.isEmpty)
-                                        (title.isNotEmpty ? title : 'Hồ sơ #$id'),
-                                    ].join(' • '),
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w700,
-                                      fontSize: 13.5,
-                                    ),
+                                  title: Row(
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
+                                        margin: const EdgeInsets.only(right: 6),
+                                        decoration: BoxDecoration(
+                                          color: _roleColor(role).withValues(alpha: 0.16),
+                                          borderRadius: BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          _roleShortLabel(role),
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: _roleColor(role),
+                                          ),
+                                        ),
+                                      ),
+                                      Expanded(
+                                        child: Text(
+                                          title.isNotEmpty
+                                              ? title
+                                              : [
+                                                  if (lop.isNotEmpty) 'Lớp $lop',
+                                                  if (mon.isNotEmpty) mon,
+                                                  if (lop.isEmpty && mon.isEmpty) 'Hồ sơ #$id',
+                                                ].join(' • '),
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w700,
+                                            fontSize: 13.5,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                   subtitle: Column(
                                     crossAxisAlignment: CrossAxisAlignment.start,
                                     children: [
-                                      if (title.isNotEmpty && (lop.isNotEmpty || mon.isNotEmpty))
-                                        Text(title, style: const TextStyle(fontSize: 12)),
                                       Text(
-                                        'ID: $id${ver.isNotEmpty ? " • v$ver" : ""}',
+                                        [
+                                          if (tuanKy.isNotEmpty && tuanKy != '0')
+                                            'Tuần $tuanKy',
+                                          if (soMonKy.isNotEmpty)
+                                            'GV đã ký: $soMonKy',
+                                          if (gvcnName.isNotEmpty)
+                                            'GVCN: $gvcnName',
+                                        ].join(' • '),
                                         style: const TextStyle(fontSize: 12),
                                       ),
+                                      if (isWaitingConfirm)
+                                        const Padding(
+                                          padding: EdgeInsets.only(top: 2),
+                                          child: Text(
+                                            '⏳ Đang chờ duyệt SmartCA (vnEdu khóa 6 phút)',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFFDC2626),
+                                            ),
+                                          ),
+                                        ),
                                       if (monPhuText.isNotEmpty)
                                         Padding(
                                           padding: const EdgeInsets.only(top: 3),

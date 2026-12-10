@@ -49,6 +49,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   String _statusBanner = 'Đang kết nối vnEdu...';
   bool _initialized = false;
   bool _isSyncing = false;
+  int _lastNotifiedKySoCount = 0;
   bool _hasAutoSyncedThisSession = false;
   DateTime? _lastBackPressedAt;
   Timer? _storageReloadDebounce;
@@ -455,6 +456,93 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20),
         safeStep({'action': 'REFRESH_STUDENTS'}, 20),
       ]);
+
+      if (_bellSettings.autoSyncKySoSdbEnabled) {
+        try {
+          Future<List<Map<String, dynamic>>> fetchSdth(int role) async {
+            final resp = await _bridge
+                .handleRuntimeMessage(
+                  source: 'panel',
+                  message: {
+                    'action': 'MOBILE_SDTH_LIST',
+                    'payload': {
+                      'role': role,
+                      'trangThaiKy': 1,
+                      'hocKy': 0,
+                      'objectType': '33',
+                      'capHoc': '2',
+                      'limit': '50',
+                    },
+                  },
+                )
+                .timeout(const Duration(seconds: 20), onTimeout: () => null);
+            final r = (resp is Map && resp['result'] is Map)
+                ? Map<String, dynamic>.from(resp['result'] as Map)
+                : (resp is Map ? Map<String, dynamic>.from(resp) : null);
+            if (r != null && r['ok'] == true && r['items'] is List) {
+              return (r['items'] as List)
+                  .whereType<Map>()
+                  .map((e) => Map<String, dynamic>.from(e))
+                  .toList();
+            }
+            return <Map<String, dynamic>>[];
+          }
+
+          final results = await Future.wait([fetchSdth(1), fetchSdth(2), fetchSdth(3)]);
+          final gvbmItems = results[0];
+          final gvcnItems = results[1];
+          final bghItems = results[2];
+          int gvcnReadyCount = 0;
+          final names = <String>[];
+          for (final it in gvbmItems) {
+            final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+            if (n.isNotEmpty) names.add(n);
+          }
+          for (final it in gvcnItems) {
+            final soMon = (it['so_mon_ky'] ?? '').toString().trim();
+            final parts = soMon.split('/');
+            if (parts.length == 2) {
+              final a = int.tryParse(parts[0].trim()) ?? 0;
+              final b = int.tryParse(parts[1].trim()) ?? 0;
+              if (b > 0 && a >= b) {
+                gvcnReadyCount++;
+                final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+                if (n.isNotEmpty && !names.contains(n)) names.add(n);
+              }
+            }
+          }
+          for (final it in bghItems) {
+            final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+            if (n.isNotEmpty && !names.contains(n)) names.add(n);
+          }
+          await _offlineCache.saveKySoSdbSummary(
+            gvbmPendingCount: gvbmItems.length,
+            gvcnReadyCount: gvcnReadyCount,
+            gvcnTotalCount: gvcnItems.length,
+            bghPendingCount: bghItems.length,
+            pendingNames: names,
+          );
+          final totalPending = gvbmItems.length + gvcnReadyCount + bghItems.length;
+          if (_bellSettings.kySoSdbReminderEnabled &&
+              totalPending > 0 &&
+              totalPending != _lastNotifiedKySoCount) {
+            _lastNotifiedKySoCount = totalPending;
+            unawaited(
+              LessonAlarmService.instance.showKySoSdbPendingNotification(
+                gvbmCount: gvbmItems.length,
+                gvcnReadyCount: gvcnReadyCount,
+                bghCount: bghItems.length,
+                sampleNames: names,
+                settings: _bellSettings,
+              ),
+            );
+          } else if (totalPending == 0) {
+            _lastNotifiedKySoCount = 0;
+          }
+        } catch (e) {
+          debugPrint('Auto-sync Ký số SĐB warning: $e');
+        }
+      }
 
       await _offlineCache.markSyncedNow();
       await _reloadOfflineCache(rescheduleAlarms: true);
@@ -1373,8 +1461,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     )
             ? 1
             : 0;
+    final kySoBadge = (_bellSettings.kySoSdbReminderEnabled &&
+            (_dashboardData.kySoGvbmPendingCount +
+                    _dashboardData.kySoGvcnReadyCount +
+                    _dashboardData.kySoBghPendingCount) >
+                0)
+        ? 1
+        : 0;
     final totalAlerts = finishedAlertCount +
         _dashboardData.ppctIssueCount +
+        kySoBadge +
         needNextWeekLbgCount;
 
     return PopScope(
@@ -1687,6 +1783,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 });
               },
               onJumpToAccounts: () => setState(() => _currentTab = 4),
+              onJumpToKySoSdb: () => setState(() {
+                _previousNavTab = 2;
+                _currentTab = 8;
+              }),
             ),
 
             // 3: Tra cứu học sinh (tách riêng khỏi KHDH/LBG)
