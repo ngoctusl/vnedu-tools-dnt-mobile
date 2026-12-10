@@ -311,6 +311,27 @@ class BackgroundPermissionService {
     }
   }
 
+  Future<Map<String, dynamic>?> openPersonCounter({
+    required String className,
+    required int rosterCount,
+    String startMode = 'camera',
+  }) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMethod<dynamic>('openPersonCounter', {
+        'className': className,
+        'rosterCount': rosterCount,
+        'startMode': startMode,
+      });
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String> getNetworkType() async {
     if (!Platform.isAndroid) return 'wifi';
     try {

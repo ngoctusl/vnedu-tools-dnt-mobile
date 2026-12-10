@@ -168,6 +168,17 @@ def configure_android():
                 '    </application>'
             )
             text = text.replace("    </application>", face_act, 1)
+        if "PersonCounterActivity" not in text:
+            person_act = (
+                '        <activity\n'
+                '            android:name=".PersonCounterActivity"\n'
+                '            android:exported="false"\n'
+                '            android:screenOrientation="fullSensor"\n'
+                '            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"\n'
+                '            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />\n'
+                '    </application>'
+            )
+            text = text.replace("    </application>", person_act, 1)
         if "usesCleartextTraffic" not in text:
             text = text.replace(
                 "<application",
@@ -234,6 +245,8 @@ def configure_android():
 }
 -keep class org.tensorflow.lite.** { *; }
 -dontwarn org.tensorflow.lite.**
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
 -keep class com.google.mlkit.** { *; }
@@ -404,8 +417,10 @@ class MainActivity : FlutterActivity() {{
     private val channelName = "vnedu_tools_dnt/permissions"
     private var pendingAuthResult: MethodChannel.Result? = null
     private var pendingFaceScanResult: MethodChannel.Result? = null
+    private var pendingPersonCountResult: MethodChannel.Result? = null
     private val reqDeviceAuth = 4099
     private val reqFaceScan = 4100
+    private val reqPersonCount = 4101
     private val faceExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
@@ -963,6 +978,25 @@ class MainActivity : FlutterActivity() {{
                             result.success(null)
                         }}
                     }}
+                    "openPersonCounter" -> {{
+                        try {{
+                            val className = call.argument<String>("className") ?: ""
+                            val rosterCount = call.argument<Int>("rosterCount") ?: 0
+                            val startMode = call.argument<String>("startMode") ?: "camera"
+                            pendingPersonCountResult?.success(null)
+                            pendingPersonCountResult = result
+                            val intent = Intent(this, PersonCounterActivity::class.java).apply {{
+                                putExtra("className", className)
+                                putExtra("rosterCount", rosterCount)
+                                putExtra("startMode", startMode)
+                            }}
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqPersonCount)
+                        }} catch (_: Throwable) {{
+                            pendingPersonCountResult = null
+                            result.success(null)
+                        }}
+                    }}
                     "openSmartCaApp" -> {{
                         try {{
                             val pkgCandidates = listOf(
@@ -1076,6 +1110,25 @@ class MainActivity : FlutterActivity() {{
                 }} else {{
                     pending?.success(null)
                 }}
+            }} else {{
+                pending?.success(null)
+            }}
+            return
+        }}
+        if (requestCode == reqPersonCount) {{
+            val pending = pendingPersonCountResult
+            pendingPersonCountResult = null
+            if (resultCode == Activity.RESULT_OK && data != null) {{
+                pending?.success(mapOf(
+                    "className" to (data.getStringExtra("className") ?: ""),
+                    "totalRoster" to data.getIntExtra("totalRoster", 0),
+                    "detectedCount" to data.getIntExtra("detectedCount", 0),
+                    "manualAdded" to data.getIntExtra("manualAdded", 0),
+                    "manualRemoved" to data.getIntExtra("manualRemoved", 0),
+                    "finalCount" to data.getIntExtra("finalCount", 0),
+                    "absentCount" to data.getIntExtra("absentCount", 0),
+                    "timestampMs" to data.getLongExtra("timestampMs", System.currentTimeMillis())
+                ))
             }} else {{
                 pending?.success(null)
             }}
@@ -4777,6 +4830,1031 @@ class FaceScanActivity : ComponentActivity() {
 """.replace("__PKG__", pkg_name)
     (target.parent / "FaceScanActivity.kt").write_text(face_scan_kt, encoding="utf-8")
     print(f"[OK] Wrote {target.parent / 'FaceScanActivity.kt'}")
+
+    person_counter_kt = r"""package __PKG__
+
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.PointF
+import android.graphics.RectF
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.util.Size
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
+import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.camera.core.AspectRatio
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
+import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.FloatBuffer
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.max
+import kotlin.math.min
+
+class PersonCounterActivity : ComponentActivity() {
+
+    private data class PersonBox(
+        val left: Float,
+        val top: Float,
+        val right: Float,
+        val bottom: Float,
+        val score: Float
+    )
+
+    private lateinit var previewView: PreviewView
+    private lateinit var frozenImageView: ImageView
+    private lateinit var overlayView: PersonOverlayView
+    private lateinit var classTitleView: TextView
+    private lateinit var countPillView: TextView
+    private lateinit var hintTextView: TextView
+    private lateinit var captureBtn: TextView
+    private lateinit var galleryBtn: TextView
+    private lateinit var sensitivityBtn: TextView
+    private lateinit var undoBtn: TextView
+    private lateinit var saveBtn: TextView
+    private lateinit var torchBtn: TextView
+    private lateinit var switchCamBtn: TextView
+
+    private val aiExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val isProcessingFrame = AtomicBoolean(false)
+    private val isFrozen = AtomicBoolean(false)
+    private val isDestroyedFlag = AtomicBoolean(false)
+
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var boundCamera: Camera? = null
+    private var imageCapture: ImageCapture? = null
+    private var useFrontCamera: Boolean = false
+    private var torchEnabled: Boolean = false
+    private var currentZoomRatio: Float = 1f
+    private var cameraStarted: Boolean = false
+
+    private var className: String = ""
+    private var totalRoster: Int = 0
+    private var startMode: String = "camera"
+
+    private var ortEnv: OrtEnvironment? = null
+    private var ortSession: OrtSession? = null
+    private var ortInputName: String = "images"
+    private val modelReady = AtomicBoolean(false)
+    private var modelLoadError: String? = null
+
+    private var sensitivityLevel: Int = 1 // 0=Thấp (0.40), 1=Vừa (0.28), 2=Cao (0.18)
+    private fun currentConfThreshold(): Float = when (sensitivityLevel) {
+        0 -> 0.40f
+        2 -> 0.18f
+        else -> 0.28f
+    }
+    private fun sensitivityLabel(): String = when (sensitivityLevel) {
+        0 -> "Nhạy: Thấp"
+        2 -> "Nhạy: Cao"
+        else -> "Nhạy: Vừa"
+    }
+
+    private var frozenBitmap: Bitmap? = null
+    private var detectedBoxes: MutableList<PersonBox> = mutableListOf()
+    private var removedIndices: MutableSet<Int> = mutableSetOf()
+    private var manualPoints: MutableList<PointF> = mutableListOf()
+    private val undoStack: MutableList<String> = mutableListOf() // "add" or "rem:<idx>"
+    private var currentImgW: Int = 1
+    private var currentImgH: Int = 1
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            if (startMode == "gallery") {
+                galleryLauncher.launch("image/*")
+            } else {
+                startCamera()
+            }
+        } else {
+            hintTextView.text = "Cần cấp quyền Camera để đếm học sinh (hoặc chọn ảnh sẵn)"
+        }
+    }
+
+    private val galleryLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            analyzeGalleryUri(uri)
+        } else if (!isFrozen.get() && !cameraStarted) {
+            startCamera()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        className = (intent.getStringExtra("className") ?: "").trim()
+        totalRoster = max(0, intent.getIntExtra("rosterCount", 0))
+        startMode = (intent.getStringExtra("startMode") ?: "camera").trim()
+
+        buildUi()
+        loadYoloModelAsync()
+
+        if (startMode == "gallery") {
+            galleryLauncher.launch("image/*")
+        } else if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startCamera()
+        } else {
+            permissionLauncher.launch(Manifest.permission.CAMERA)
+        }
+    }
+
+    private fun dp(v: Float): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, v, resources.displayMetrics
+    ).toInt()
+
+    private fun makePillBtn(label: String, bgColor: Int, strokeColor: Int, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
+            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            background = GradientDrawable().apply {
+                setColor(bgColor)
+                cornerRadius = dp(20f).toFloat()
+                setStroke(dp(1f), strokeColor)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun buildUi() {
+        val root = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+
+        previewView = PreviewView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+        root.addView(previewView)
+
+        frozenImageView = ImageView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            setBackgroundColor(Color.BLACK)
+            visibility = View.GONE
+        }
+        root.addView(frozenImageView)
+
+        overlayView = PersonOverlayView(this).apply {
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+        }
+        root.addView(overlayView)
+
+        // Top Bar
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(36f), dp(12f), dp(10f))
+            setBackgroundColor(Color.argb(140, 15, 23, 42))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+        }
+
+        val topRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+
+        val backBtn = makePillBtn("←", Color.argb(160, 30, 41, 59), Color.argb(140, 148, 163, 184)) {
+            setResult(Activity.RESULT_CANCELED)
+            finish()
+        }
+        topRow.addView(backBtn)
+
+        classTitleView = TextView(this).apply {
+            text = if (className.isNotEmpty()) {
+                if (totalRoster > 0) "Đếm HS • Lớp $className (Sỹ số $totalRoster)" else "Đếm HS • Lớp $className"
+            } else {
+                "Đếm học sinh (AI Phát hiện người)"
+            }
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14.5f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(10f), 0, dp(8f), 0)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        topRow.addView(classTitleView)
+
+        sensitivityBtn = makePillBtn(sensitivityLabel(), Color.argb(180, 14, 116, 144), Color.argb(200, 56, 189, 248)) {
+            sensitivityLevel = (sensitivityLevel + 1) % 3
+            sensitivityBtn.text = sensitivityLabel()
+            val bmp = frozenBitmap
+            if (isFrozen.get() && bmp != null) {
+                runFrozenDetection(bmp)
+            }
+        }
+        topRow.addView(sensitivityBtn)
+        topBar.addView(topRow)
+
+        val statRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8f), 0, 0)
+        }
+
+        countPillView = TextView(this).apply {
+            text = "⏳ Đang khởi động AI đếm người..."
+            setTextColor(Color.WHITE)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f)
+            typeface = Typeface.DEFAULT_BOLD
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(210, 15, 118, 110))
+                cornerRadius = dp(16f).toFloat()
+                setStroke(dp(1f), Color.argb(200, 94, 234, 212))
+            }
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+        statRow.addView(countPillView)
+
+        undoBtn = makePillBtn("↩ Hoàn tác", Color.argb(185, 71, 85, 105), Color.argb(180, 203, 213, 225)) {
+            performUndo()
+        }.apply {
+            visibility = View.GONE
+            (layoutParams as? LinearLayout.LayoutParams)?.leftMargin = dp(8f)
+        }
+        val undoLp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            leftMargin = dp(8f)
+        }
+        statRow.addView(undoBtn, undoLp)
+        topBar.addView(statRow)
+
+        hintTextView = TextView(this).apply {
+            text = "Hướng camera về phía lớp — bấm Chụp đếm để quét nét toàn lớp"
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(dp(2f), dp(5f), dp(2f), 0)
+        }
+        topBar.addView(hintTextView)
+        root.addView(topBar)
+
+        // Bottom Bar
+        val bottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12f), dp(10f), dp(12f), dp(24f))
+            setBackgroundColor(Color.argb(165, 15, 23, 42))
+            layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        }
+
+        val row1 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+
+        galleryBtn = makePillBtn("🖼️ Chọn ảnh", Color.argb(200, 51, 65, 85), Color.argb(180, 148, 163, 184)) {
+            galleryLauncher.launch("image/*")
+        }
+        captureBtn = makePillBtn("📷 Chụp đếm", Color.argb(235, 2, 132, 199), Color.argb(220, 125, 211, 252)) {
+            if (isFrozen.get()) {
+                resumeLiveCamera()
+            } else {
+                captureHighResPhoto()
+            }
+        }
+        saveBtn = makePillBtn("✅ Lưu kết quả", Color.argb(235, 5, 150, 105), Color.argb(220, 110, 231, 183)) {
+            finishAndReturnCount()
+        }
+
+        val btnLp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(4f)
+            marginEnd = dp(4f)
+        }
+        row1.addView(galleryBtn, btnLp)
+        row1.addView(captureBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.15f).apply {
+            marginStart = dp(4f)
+            marginEnd = dp(4f)
+        })
+        row1.addView(saveBtn, btnLp)
+        bottomBar.addView(row1)
+
+        val row2 = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(0, dp(8f), 0, 0)
+        }
+        torchBtn = makePillBtn("🔦 Đèn tắt", Color.argb(170, 30, 41, 59), Color.argb(150, 148, 163, 184)) {
+            toggleTorch()
+        }
+        switchCamBtn = makePillBtn("🔄 Đổi camera", Color.argb(170, 30, 41, 59), Color.argb(150, 148, 163, 184)) {
+            if (isFrozen.get()) resumeLiveCamera()
+            useFrontCamera = !useFrontCamera
+            startCamera()
+        }
+        val row2Lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+            marginStart = dp(6f)
+            marginEnd = dp(6f)
+        }
+        row2.addView(torchBtn, row2Lp)
+        row2.addView(switchCamBtn, row2Lp)
+        bottomBar.addView(row2)
+
+        root.addView(bottomBar)
+        setContentView(root)
+    }
+
+    private fun loadYoloModelAsync() {
+        aiExecutor.execute {
+            try {
+                val modelFile = File(cacheDir, "yolo11n_640.onnx")
+                if (!modelFile.exists() || modelFile.length() < 1000000L) {
+                    val assetPath = "flutter_assets/assets/models/yolo11n_640.onnx"
+                    assets.open(assetPath).use { input ->
+                        FileOutputStream(modelFile).use { output ->
+                            input.copyTo(output)
+                        }
+                    }
+                }
+                val env = OrtEnvironment.getEnvironment()
+                val opts = OrtSession.SessionOptions().apply {
+                    setIntraOpNumThreads(4)
+                    setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                }
+                val session = env.createSession(modelFile.absolutePath, opts)
+                ortEnv = env
+                ortSession = session
+                ortInputName = session.inputNames.firstOrNull() ?: "images"
+                modelReady.set(true)
+                mainHandler.post {
+                    updateCountBanner()
+                    val bmp = frozenBitmap
+                    if (isFrozen.get() && bmp != null) {
+                        runFrozenDetection(bmp)
+                    }
+                }
+            } catch (e: Throwable) {
+                modelLoadError = e.message ?: "Lỗi nạp mô hình AI"
+                mainHandler.post {
+                    countPillView.text = "⚠️ Lỗi AI: $modelLoadError"
+                }
+            }
+        }
+    }
+
+    private fun startCamera() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            if (isDestroyedFlag.get()) return@addListener
+            try {
+                val provider = future.get()
+                cameraProvider = provider
+                provider.unbindAll()
+
+                val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                val preview = Preview.Builder()
+                    .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .build()
+                    .also { it.setSurfaceProvider(previewView.surfaceProvider) }
+
+                val capture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .build()
+                imageCapture = capture
+
+                val analysis = ImageAnalysis.Builder()
+                    .setTargetResolution(Size(960, 720))
+                    .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                    .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
+                    .build()
+
+                analysis.setAnalyzer(aiExecutor) { imageProxy ->
+                    processLiveFrame(imageProxy)
+                }
+
+                boundCamera = provider.bindToLifecycle(this, selector, preview, capture, analysis)
+                currentZoomRatio = 1f
+                torchEnabled = false
+                torchBtn.text = "🔦 Đèn tắt"
+                cameraStarted = true
+            } catch (e: Throwable) {
+                hintTextView.text = "Không mở được camera: ${e.message}"
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun toggleTorch() {
+        val cam = boundCamera ?: return
+        if (!cam.cameraInfo.hasFlashUnit()) return
+        torchEnabled = !torchEnabled
+        cam.cameraControl.enableTorch(torchEnabled)
+        torchBtn.text = if (torchEnabled) "🔦 Đèn bật" else "🔦 Đèn tắt"
+    }
+
+    private fun applyCameraZoom(targetRatio: Float) {
+        val cam = boundCamera ?: return
+        val zs = cam.cameraInfo.zoomState.value ?: return
+        val clamped = targetRatio.coerceIn(zs.minZoomRatio, min(zs.maxZoomRatio, 6f))
+        currentZoomRatio = clamped
+        cam.cameraControl.setZoomRatio(clamped)
+    }
+
+    private fun imageProxyToBitmap(imageProxy: ImageProxy): Bitmap? {
+        return try {
+            val plane = imageProxy.planes[0]
+            val buf = plane.buffer
+            val pixelStride = plane.pixelStride
+            val rowStride = plane.rowStride
+            val w = imageProxy.width
+            val h = imageProxy.height
+            val rowPadding = rowStride - pixelStride * w
+            val bmp = Bitmap.createBitmap(w + rowPadding / pixelStride, h, Bitmap.Config.ARGB_8888)
+            buf.rewind()
+            bmp.copyPixelsFromBuffer(buf)
+            val cropped = if (rowPadding > 0) Bitmap.createBitmap(bmp, 0, 0, w, h) else bmp
+            if (cropped !== bmp) bmp.recycle()
+            val rot = imageProxy.imageInfo.rotationDegrees
+            if (rot != 0) {
+                val m = Matrix().apply { postRotate(rot.toFloat()) }
+                val rotated = Bitmap.createBitmap(cropped, 0, 0, cropped.width, cropped.height, m, true)
+                cropped.recycle()
+                rotated
+            } else {
+                cropped
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun processLiveFrame(imageProxy: ImageProxy) {
+        if (isFrozen.get() || !modelReady.get() || isDestroyedFlag.get() || !isProcessingFrame.compareAndSet(false, true)) {
+            imageProxy.close()
+            return
+        }
+        try {
+            val bmp = imageProxyToBitmap(imageProxy)
+            imageProxy.close()
+            if (bmp != null) {
+                val boxes = detectPersonsSingle(bmp, currentConfThreshold())
+                val bw = bmp.width
+                val bh = bmp.height
+                bmp.recycle()
+                if (!isFrozen.get() && !isDestroyedFlag.get()) {
+                    mainHandler.post {
+                        if (isFrozen.get()) return@post
+                        detectedBoxes = boxes.toMutableList()
+                        removedIndices.clear()
+                        manualPoints.clear()
+                        undoStack.clear()
+                        currentImgW = bw
+                        currentImgH = bh
+                        overlayView.updateState(detectedBoxes, removedIndices, manualPoints, bw, bh, false)
+                        updateCountBanner()
+                    }
+                }
+            }
+        } catch (_: Throwable) {
+            try { imageProxy.close() } catch (_: Throwable) {}
+        } finally {
+            isProcessingFrame.set(false)
+        }
+    }
+
+    private fun captureHighResPhoto() {
+        val cap = imageCapture ?: return
+        hintTextView.text = "⏳ Đang chụp & quét mật độ cao toàn lớp..."
+        val tmpFile = File(cacheDir, "person_count_capture.jpg")
+        val opts = ImageCapture.OutputFileOptions.Builder(tmpFile).build()
+        cap.takePicture(opts, aiExecutor, object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                val bmp = decodeOrientedBitmap(tmpFile.absolutePath, 1920)
+                if (bmp != null) {
+                    mainHandler.post {
+                        enterFrozenMode(bmp)
+                        runFrozenDetection(bmp)
+                    }
+                }
+            }
+            override fun onError(exception: ImageCaptureException) {
+                mainHandler.post {
+                    hintTextView.text = "Lỗi chụp ảnh: ${exception.message}"
+                }
+            }
+        })
+    }
+
+    private fun analyzeGalleryUri(uri: Uri) {
+        hintTextView.text = "⏳ Đang nạp ảnh & đếm người..."
+        aiExecutor.execute {
+            try {
+                val tmpFile = File(cacheDir, "person_count_gallery.jpg")
+                contentResolver.openInputStream(uri)?.use { input ->
+                    FileOutputStream(tmpFile).use { output -> input.copyTo(output) }
+                }
+                val bmp = decodeOrientedBitmap(tmpFile.absolutePath, 1920)
+                if (bmp != null) {
+                    mainHandler.post {
+                        enterFrozenMode(bmp)
+                        if (modelReady.get()) {
+                            runFrozenDetection(bmp)
+                        } else {
+                            hintTextView.text = "⏳ Đang khởi động mô hình AI đếm người..."
+                        }
+                    }
+                }
+            } catch (e: Throwable) {
+                mainHandler.post {
+                    hintTextView.text = "Không đọc được ảnh: ${e.message}"
+                }
+            }
+        }
+    }
+
+    private fun decodeOrientedBitmap(path: String, maxSide: Int): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(path, bounds)
+            var sample = 1
+            while (max(bounds.outWidth / sample, bounds.outHeight / sample) > maxSide * 2) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            var bmp = BitmapFactory.decodeFile(path, opts) ?: return null
+            val exif = android.media.ExifInterface(path)
+            val ori = exif.getAttributeInt(android.media.ExifInterface.TAG_ORIENTATION, android.media.ExifInterface.ORIENTATION_NORMAL)
+            val rot = when (ori) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (rot != 0f) {
+                val m = Matrix().apply { postRotate(rot) }
+                val rotated = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
+                bmp.recycle()
+                bmp = rotated
+            }
+            if (max(bmp.width, bmp.height) > maxSide) {
+                val sc = maxSide.toFloat() / max(bmp.width, bmp.height).toFloat()
+                val scaled = Bitmap.createScaledBitmap(bmp, max(1, (bmp.width * sc).toInt()), max(1, (bmp.height * sc).toInt()), true)
+                bmp.recycle()
+                bmp = scaled
+            }
+            bmp
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun enterFrozenMode(bmp: Bitmap) {
+        isFrozen.set(true)
+        frozenBitmap?.let { if (!it.isRecycled && it !== bmp) it.recycle() }
+        frozenBitmap = bmp
+        frozenImageView.setImageBitmap(bmp)
+        frozenImageView.visibility = View.VISIBLE
+        previewView.visibility = View.INVISIBLE
+        captureBtn.text = "🔄 Quét lại"
+        hintTextView.text = "Chạm vào khung xanh để bớt (-1) • Chạm chỗ trống để cộng (+1)"
+    }
+
+    private fun resumeLiveCamera() {
+        isFrozen.set(false)
+        frozenImageView.visibility = View.GONE
+        previewView.visibility = View.VISIBLE
+        captureBtn.text = "📷 Chụp đếm"
+        removedIndices.clear()
+        manualPoints.clear()
+        undoStack.clear()
+        undoBtn.visibility = View.GONE
+        hintTextView.text = "Hướng camera về phía lớp — bấm Chụp đếm để quét nét toàn lớp"
+        if (!cameraStarted && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startCamera()
+        }
+    }
+
+    private fun runFrozenDetection(bmp: Bitmap) {
+        if (!modelReady.get()) return
+        val conf = currentConfThreshold()
+        hintTextView.text = "⏳ Đang quét mật độ cao toàn lớp..."
+        aiExecutor.execute {
+            val boxes = detectPersonsHighDensity(bmp, conf)
+            val bw = bmp.width
+            val bh = bmp.height
+            mainHandler.post {
+                if (!isFrozen.get()) return@post
+                detectedBoxes = boxes.toMutableList()
+                removedIndices.clear()
+                manualPoints.clear()
+                undoStack.clear()
+                currentImgW = bw
+                currentImgH = bh
+                overlayView.updateState(detectedBoxes, removedIndices, manualPoints, bw, bh, true)
+                updateCountBanner()
+                hintTextView.text = "Chạm số/khung để bớt (-1) • Chạm vị trí HS bị khuất để cộng (+1)"
+            }
+        }
+    }
+
+    private fun detectPersonsHighDensity(bmp: Bitmap, confThreshold: Float): List<PersonBox> {
+        val all = mutableListOf<PersonBox>()
+        all.addAll(detectPersonsSingle(bmp, confThreshold))
+        // Tiled left + right overlapping crops for wide/crowded classrooms
+        val w = bmp.width
+        val h = bmp.height
+        if (w >= 640 && h >= 420) {
+            val tileW = (w * 0.56f).toInt().coerceAtMost(w)
+            val leftCrop = Bitmap.createBitmap(bmp, 0, 0, tileW, h)
+            val leftBoxes = detectPersonsSingle(leftCrop, confThreshold)
+            leftCrop.recycle()
+            all.addAll(leftBoxes)
+
+            val rightStart = (w - tileW).coerceAtLeast(0)
+            val rightCrop = Bitmap.createBitmap(bmp, rightStart, 0, tileW, h)
+            val rightBoxes = detectPersonsSingle(rightCrop, confThreshold).map {
+                PersonBox(it.left + rightStart, it.top, it.right + rightStart, it.bottom, it.score)
+            }
+            rightCrop.recycle()
+            all.addAll(rightBoxes)
+        }
+        return applyNms(all, 0.48f)
+    }
+
+    private fun detectPersonsSingle(bmp: Bitmap, confThreshold: Float): List<PersonBox> {
+        val env = ortEnv ?: return emptyList()
+        val session = ortSession ?: return emptyList()
+        val inputSize = 640
+        val srcW = bmp.width
+        val srcH = bmp.height
+        val scale = min(inputSize.toFloat() / srcW.toFloat(), inputSize.toFloat() / srcH.toFloat())
+        val newW = max(1, (srcW * scale).toInt())
+        val newH = max(1, (srcH * scale).toInt())
+        val padX = (inputSize - newW) / 2
+        val padY = (inputSize - newH) / 2
+
+        val letterbox = Bitmap.createBitmap(inputSize, inputSize, Bitmap.Config.ARGB_8888)
+        val c = Canvas(letterbox)
+        c.drawColor(Color.rgb(114, 114, 114))
+        val scaled = Bitmap.createScaledBitmap(bmp, newW, newH, true)
+        c.drawBitmap(scaled, padX.toFloat(), padY.toFloat(), null)
+        if (scaled !== bmp) scaled.recycle()
+
+        val pixels = IntArray(inputSize * inputSize)
+        letterbox.getPixels(pixels, 0, inputSize, 0, 0, inputSize, inputSize)
+        letterbox.recycle()
+
+        val area = inputSize * inputSize
+        val floatBuf = FloatBuffer.allocate(3 * area)
+        val arr = floatBuf.array()
+        for (i in 0 until area) {
+            val px = pixels[i]
+            arr[i] = ((px shr 16) and 0xFF) / 255.0f
+            arr[area + i] = ((px shr 8) and 0xFF) / 255.0f
+            arr[area * 2 + i] = (px and 0xFF) / 255.0f
+        }
+        floatBuf.rewind()
+
+        val shape = longArrayOf(1L, 3L, inputSize.toLong(), inputSize.toLong())
+        val candidates = mutableListOf<PersonBox>()
+        OnnxTensor.createTensor(env, floatBuf, shape).use { tensor ->
+            session.run(mapOf(ortInputName to tensor)).use { results ->
+                val rawOut = results[0].value
+                @Suppress("UNCHECKED_CAST")
+                val out3d = rawOut as? Array<Array<FloatArray>> ?: return emptyList()
+                val mat = out3d[0] // [84][8400]
+                if (mat.size < 5) return emptyList()
+                val numAnchors = mat[0].size
+                val cxArr = mat[0]
+                val cyArr = mat[1]
+                val wArr = mat[2]
+                val hArr = mat[3]
+                val personArr = mat[4] // COCO class 0 = person
+
+                for (i in 0 until numAnchors) {
+                    val score = personArr[i]
+                    if (score < confThreshold) continue
+                    val cx = cxArr[i]
+                    val cy = cyArr[i]
+                    val bw = wArr[i]
+                    val bh = hArr[i]
+                    val x1 = ((cx - bw / 2f) - padX) / scale
+                    val y1 = ((cy - bh / 2f) - padY) / scale
+                    val x2 = ((cx + bw / 2f) - padX) / scale
+                    val y2 = ((cy + bh / 2f) - padY) / scale
+                    val cl = x1.coerceIn(0f, srcW.toFloat())
+                    val ct = y1.coerceIn(0f, srcH.toFloat())
+                    val cr = x2.coerceIn(0f, srcW.toFloat())
+                    val cb = y2.coerceIn(0f, srcH.toFloat())
+                    if (cr - cl >= 10f && cb - ct >= 14f) {
+                        candidates.add(PersonBox(cl, ct, cr, cb, score))
+                    }
+                }
+            }
+        }
+        return applyNms(candidates, 0.48f)
+    }
+
+    private fun applyNms(boxes: List<PersonBox>, iouThreshold: Float): List<PersonBox> {
+        if (boxes.size <= 1) return boxes
+        val sorted = boxes.sortedByDescending { it.score }
+        val kept = mutableListOf<PersonBox>()
+        for (cand in sorted) {
+            var suppressed = false
+            for (k in kept) {
+                if (iou(cand, k) > iouThreshold) {
+                    suppressed = true
+                    break
+                }
+            }
+            if (!suppressed) kept.add(cand)
+        }
+        return kept.sortedBy { it.left }
+    }
+
+    private fun iou(a: PersonBox, b: PersonBox): Float {
+        val ix1 = max(a.left, b.left)
+        val iy1 = max(a.top, b.top)
+        val ix2 = min(a.right, b.right)
+        val iy2 = min(a.bottom, b.bottom)
+        val iw = max(0f, ix2 - ix1)
+        val ih = max(0f, iy2 - iy1)
+        val inter = iw * ih
+        if (inter <= 0f) return 0f
+        val areaA = max(1f, (a.right - a.left) * (a.bottom - a.top))
+        val areaB = max(1f, (b.right - b.left) * (b.bottom - b.top))
+        return inter / (areaA + areaB - inter)
+    }
+
+    private fun currentFinalCount(): Int {
+        val aiKept = max(0, detectedBoxes.size - removedIndices.size)
+        return aiKept + manualPoints.size
+    }
+
+    private fun updateCountBanner() {
+        val finalCount = currentFinalCount()
+        val bg = countPillView.background as? GradientDrawable
+        if (totalRoster > 0) {
+            val absent = totalRoster - finalCount
+            val statusTxt = when {
+                absent > 0 -> "Vắng: $absent"
+                absent == 0 -> "Đủ sỹ số!"
+                else -> "Dư: +${-absent}"
+            }
+            countPillView.text = "👥 Có mặt: $finalCount / $totalRoster • $statusTxt"
+            val fill = when {
+                absent > 0 -> Color.argb(220, 180, 83, 9)
+                absent == 0 -> Color.argb(220, 4, 120, 87)
+                else -> Color.argb(220, 3, 105, 161)
+            }
+            bg?.setColor(fill)
+        } else {
+            countPillView.text = "👥 Phát hiện: $finalCount người"
+            bg?.setColor(Color.argb(220, 15, 118, 110))
+        }
+        undoBtn.visibility = if (undoStack.isNotEmpty() && isFrozen.get()) View.VISIBLE else View.GONE
+    }
+
+    private fun performUndo() {
+        if (undoStack.isEmpty()) return
+        val last = undoStack.removeAt(undoStack.size - 1)
+        if (last == "add" && manualPoints.isNotEmpty()) {
+            manualPoints.removeAt(manualPoints.size - 1)
+        } else if (last.startsWith("rem:")) {
+            val idx = last.removePrefix("rem:").toIntOrNull()
+            if (idx != null) removedIndices.remove(idx)
+        }
+        overlayView.updateState(detectedBoxes, removedIndices, manualPoints, currentImgW, currentImgH, isFrozen.get())
+        updateCountBanner()
+    }
+
+    private fun finishAndReturnCount() {
+        val finalCount = currentFinalCount()
+        val absentCount = if (totalRoster > 0) max(0, totalRoster - finalCount) else 0
+        val data = Intent().apply {
+            putExtra("className", className)
+            putExtra("totalRoster", totalRoster)
+            putExtra("detectedCount", detectedBoxes.size)
+            putExtra("manualAdded", manualPoints.size)
+            putExtra("manualRemoved", removedIndices.size)
+            putExtra("finalCount", finalCount)
+            putExtra("absentCount", absentCount)
+            putExtra("timestampMs", System.currentTimeMillis())
+        }
+        setResult(Activity.RESULT_OK, data)
+        finish()
+    }
+
+    override fun onDestroy() {
+        isDestroyedFlag.set(true)
+        super.onDestroy()
+        try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
+        try { ortSession?.close() } catch (_: Throwable) {}
+        try { frozenBitmap?.recycle() } catch (_: Throwable) {}
+        aiExecutor.shutdownNow()
+    }
+
+    private inner class PersonOverlayView(context: Context) : View(context) {
+        private var boxes: List<PersonBox> = emptyList()
+        private var removed: Set<Int> = emptySet()
+        private var manuals: List<PointF> = emptyList()
+        private var srcW: Int = 1
+        private var srcH: Int = 1
+        private var isFitCenter: Boolean = false
+
+        private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(215, 16, 185, 129)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.1f).toFloat()
+        }
+        private val dotFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(225, 5, 150, 105)
+            style = Paint.Style.FILL
+        }
+        private val manualFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 2, 132, 199)
+            style = Paint.Style.FILL
+        }
+        private val dotBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1f).toFloat()
+        }
+        private val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10.5f, resources.displayMetrics)
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+        }
+
+        private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                if (!isFrozen.get()) applyCameraZoom(currentZoomRatio * detector.scaleFactor)
+                return true
+            }
+        })
+
+        fun updateState(
+            newBoxes: List<PersonBox>,
+            newRemoved: Set<Int>,
+            newManuals: List<PointF>,
+            imgW: Int,
+            imgH: Int,
+            fitCenter: Boolean
+        ) {
+            boxes = newBoxes
+            removed = newRemoved.toSet()
+            manuals = newManuals.toList()
+            srcW = max(1, imgW)
+            srcH = max(1, imgH)
+            isFitCenter = fitCenter
+            invalidate()
+        }
+
+        private fun computeTransform(): Triple<Float, Float, Float> {
+            val vw = width.toFloat()
+            val vh = height.toFloat()
+            val scale = if (isFitCenter) {
+                min(vw / srcW.toFloat(), vh / srcH.toFloat())
+            } else {
+                max(vw / srcW.toFloat(), vh / srcH.toFloat())
+            }
+            val dx = (vw - srcW * scale) / 2f
+            val dy = (vh - srcH * scale) / 2f
+            return Triple(scale, dx, dy)
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            if (width <= 0 || height <= 0) return
+            val (scale, dx, dy) = computeTransform()
+            val dotR = dp(10f).toFloat()
+            val cornerR = dp(6f).toFloat()
+            var displayNum = 0
+
+            for (i in boxes.indices) {
+                if (removed.contains(i)) continue
+                displayNum++
+                val b = boxes[i]
+                val rect = RectF(b.left * scale + dx, b.top * scale + dy, b.right * scale + dx, b.bottom * scale + dy)
+                canvas.drawRoundRect(rect, cornerR, cornerR, boxPaint)
+
+                val cx = rect.centerX()
+                val cy = (rect.top + dotR * 0.6f).coerceIn(dp(75f).toFloat(), height - dp(95f).toFloat())
+                canvas.drawCircle(cx, cy, dotR, dotFillPaint)
+                canvas.drawCircle(cx, cy, dotR, dotBorderPaint)
+                val ty = cy - (numPaint.ascent() + numPaint.descent()) / 2f
+                canvas.drawText("$displayNum", cx, ty, numPaint)
+            }
+
+            for (pt in manuals) {
+                displayNum++
+                val cx = pt.x * scale + dx
+                val cy = pt.y * scale + dy
+                canvas.drawCircle(cx, cy, dotR, manualFillPaint)
+                canvas.drawCircle(cx, cy, dotR, dotBorderPaint)
+                val ty = cy - (numPaint.ascent() + numPaint.descent()) / 2f
+                canvas.drawText("$displayNum", cx, ty, numPaint)
+            }
+        }
+
+        override fun onTouchEvent(event: MotionEvent): Boolean {
+            scaleDetector.onTouchEvent(event)
+            if (event.action == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
+                val tx = event.x
+                val ty = event.y
+                if (!isFrozen.get()) {
+                    // Tap-to-focus in live camera
+                    val cam = boundCamera
+                    if (cam != null) {
+                        val pt = previewView.meteringPointFactory.createPoint(tx, ty)
+                        val action = FocusMeteringAction.Builder(pt).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+                        cam.cameraControl.startFocusAndMetering(action)
+                    }
+                    return true
+                }
+                // Frozen photo mode: tap existing dot/box to remove (-1), or tap empty spot to add (+1)
+                val (scale, dx, dy) = computeTransform()
+                val hitR = dp(20f).toFloat()
+                // 1. Check manual points first
+                for (mi in manualPoints.indices.reversed()) {
+                    val mx = manualPoints[mi].x * scale + dx
+                    val my = manualPoints[mi].y * scale + dy
+                    if ((tx - mx) * (tx - mx) + (ty - my) * (ty - my) <= hitR * hitR) {
+                        manualPoints.removeAt(mi)
+                        updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
+                        updateCountBanner()
+                        return true
+                    }
+                }
+                // 2. Check AI boxes/dots
+                val dotR = dp(10f).toFloat()
+                for (i in detectedBoxes.indices) {
+                    if (removedIndices.contains(i)) continue
+                    val b = detectedBoxes[i]
+                    val rect = RectF(b.left * scale + dx, b.top * scale + dy, b.right * scale + dx, b.bottom * scale + dy)
+                    val cx = rect.centerX()
+                    val cy = (rect.top + dotR * 0.6f).coerceIn(dp(75f).toFloat(), height - dp(95f).toFloat())
+                    val hitDot = (tx - cx) * (tx - cx) + (ty - cy) * (ty - cy) <= hitR * hitR
+                    if (hitDot || rect.contains(tx, ty)) {
+                        removedIndices.add(i)
+                        undoStack.add("rem:$i")
+                        updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
+                        updateCountBanner()
+                        return true
+                    }
+                }
+                // 3. Empty spot inside image -> add manual student (+1)
+                val imgX = (tx - dx) / scale
+                val imgY = (ty - dy) / scale
+                if (imgX >= 0f && imgX <= srcW.toFloat() && imgY >= 0f && imgY <= srcH.toFloat()) {
+                    manualPoints.add(PointF(imgX, imgY))
+                    undoStack.add("add")
+                    updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
+                    updateCountBanner()
+                }
+                return true
+            }
+            return true
+        }
+    }
+}
+""".replace("__PKG__", pkg_name)
+    (target.parent / "PersonCounterActivity.kt").write_text(person_counter_kt, encoding="utf-8")
+    print(f"[OK] Wrote {target.parent / 'PersonCounterActivity.kt'}")
 
 
 def configure_ios():

@@ -21,6 +21,7 @@ import 'accounts_screen.dart';
 import 'khdh_lbg_screen.dart';
 import '../services/daily_reminder_service.dart';
 import 'daily_reminder_screen.dart';
+import 'student_count_screen.dart';
 import 'kyso_sodiem_screen.dart';
 import 'students_search_screen.dart';
 import 'notifications_screen.dart';
@@ -146,6 +147,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'color': Color(0xFFD97706),
       'title': 'Nhắc nhở hàng ngày',
       'sub': 'Đi trường & trông lớp',
+    },
+    {
+      'id': '__native_student_count',
+      'icon': Icons.groups_3_rounded,
+      'color': Color(0xFF059669),
+      'title': 'Đếm học sinh',
+      'sub': 'Phát hiện người theo lớp',
     },
     {
       'id': 'info',
@@ -1022,7 +1030,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   Future<void> _openAppFeature(String tabId, String title) async {
     if (tabId == '__native_khdh') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 6;
@@ -1031,7 +1039,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_kyso_sdth') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 8;
@@ -1041,15 +1049,24 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_daily_reminder') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 9;
       });
       return;
     }
+    if (tabId == '__native_student_count') {
+      setState(() {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
+          _previousNavTab = _currentTab;
+        }
+        _currentTab = 10;
+      });
+      return;
+    }
     setState(() {
-      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9) {
+      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
         _previousNavTab = _currentTab;
       }
       _activeFeatureTitle = title;
@@ -1222,7 +1239,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
   Future<bool> _handleBackGesture() async {
-    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9) {
+    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10) {
       setState(() => _currentTab = _previousNavTab);
       return false;
     }
@@ -1451,6 +1468,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         return 'Ký số SĐB';
       case 9:
         return 'Nhắc nhở hàng ngày';
+      case 10:
+        return 'Đếm học sinh';
       default:
         return 'VnEdu Tools - DNT';
     }
@@ -1538,7 +1557,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       );
     }
 
-    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8 || _currentTab == 9;
+    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10;
 
     return Container(
       decoration: BoxDecoration(
@@ -1683,7 +1702,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9)
+          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: () =>
@@ -1692,7 +1711,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               : null,
           title: Row(
             children: [
-              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9) ...[
+              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) ...[
                 Container(
                   width: 34,
                   height: 34,
@@ -2115,6 +2134,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             DailyReminderScreen(
               data: _dashboardData,
               bellSettings: _bellSettings,
+            ),
+
+            // 10: Đếm học sinh theo lớp (AI phát hiện người offline)
+            StudentCountScreen(
+              data: _dashboardData,
             ),
           ],
         ),
