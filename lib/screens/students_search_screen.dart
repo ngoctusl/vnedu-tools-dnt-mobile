@@ -278,52 +278,59 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
         ),
 
         if (Platform.isAndroid)
-          Padding(
-            padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
-            child: Row(
-              children: [
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: () => _launchLiveFaceScan(startMode: 'camera'),
-                    icon: const Icon(Icons.face_retouching_natural_rounded,
-                        size: 18),
-                    label: Text(
-                      _indexedFaceCount > 0
-                          ? 'Quét mặt'
-                          : 'Quét khuôn mặt HS',
-                      overflow: TextOverflow.ellipsis,
+          ValueListenableBuilder<FaceBgSyncState>(
+            valueListenable: FaceRecognitionService.instance.bgSyncNotifier,
+            builder: (ctx, bgState, _) {
+              final count = bgState.indexedCount > 0
+                  ? bgState.indexedCount
+                  : _indexedFaceCount;
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: () =>
+                            _launchLiveFaceScan(startMode: 'camera'),
+                        icon: const Icon(
+                            Icons.face_retouching_natural_rounded,
+                            size: 18),
+                        label: const Text(
+                          'Nhận diện học sinh',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 9),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                      ),
                     ),
-                    style: FilledButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 8),
-                      visualDensity: VisualDensity.compact,
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: () => _openFaceIndexSheet(),
+                      icon: bgState.isRunning
+                          ? const SizedBox(
+                              width: 14,
+                              height: 14,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.sync_rounded, size: 16),
+                      label: Text(
+                        bgState.isRunning
+                            ? 'Ngầm ${bgState.done}/${bgState.total}'
+                            : '$count ảnh',
+                      ),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 9),
+                        visualDensity: VisualDensity.compact,
+                      ),
                     ),
-                  ),
+                  ],
                 ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: () => _launchLiveFaceScan(startMode: 'gallery'),
-                  icon: const Icon(Icons.image_search_rounded, size: 17),
-                  label: const Text('Chọn ảnh'),
-                  style: OutlinedButton.styleFrom(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                OutlinedButton.icon(
-                  onPressed: () => _openFaceIndexSheet(),
-                  icon: const Icon(Icons.sync_rounded, size: 16),
-                  label: Text('$_indexedFaceCount'),
-                  style: OutlinedButton.styleFrom(
-                    padding:
-                        const EdgeInsets.symmetric(horizontal: 9, vertical: 8),
-                    visualDensity: VisualDensity.compact,
-                  ),
-                ),
-              ],
-            ),
+              );
+            },
           ),
 
         if (_showingOnline)
@@ -1298,6 +1305,7 @@ class _FaceIndexSheet extends StatefulWidget {
 class _FaceIndexSheetState extends State<_FaceIndexSheet> {
   String _targetClass = 'ALL';
   int _storedCount = 0;
+  bool _autoSyncEnabled = true;
   bool _indexing = false;
   bool _cancelRequested = false;
   int _done = 0;
@@ -1315,8 +1323,12 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
 
   Future<void> _loadCount() async {
     final map = await FaceRecognitionService.instance.loadAll();
+    final autoOn = await FaceRecognitionService.instance.isAutoSyncEnabled();
     if (!mounted) return;
-    setState(() => _storedCount = map.length);
+    setState(() {
+      _storedCount = map.length;
+      _autoSyncEnabled = autoOn;
+    });
     widget.onCountChanged(map.length);
   }
 
@@ -1489,7 +1501,34 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
               ],
             ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
+          SwitchListTile(
+            dense: true,
+            contentPadding: EdgeInsets.zero,
+            value: _autoSyncEnabled,
+            title: const Text(
+              'Tự động cập nhật dữ liệu ảnh ngầm',
+              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+            ),
+            subtitle: const Text(
+              'Tự động tải ảnh học sinh còn thiếu ở chế độ nền sau mỗi lần đồng bộ vnEdu',
+              style: TextStyle(fontSize: 12),
+            ),
+            onChanged: _indexing
+                ? null
+                : (v) async {
+                    setState(() => _autoSyncEnabled = v);
+                    await FaceRecognitionService.instance.setAutoSyncEnabled(v);
+                    if (v && widget.allStudents.isNotEmpty) {
+                      FaceRecognitionService.instance.startBackgroundAutoSync(
+                        students: widget.allStudents,
+                        onSearchOnline: widget.onSearchOnline,
+                        onGetDetailOnline: widget.onGetDetailOnline,
+                      );
+                    }
+                  },
+          ),
+          const SizedBox(height: 8),
           if (widget.allStudents.isEmpty)
             OutlinedButton.icon(
               onPressed: _indexing
@@ -1594,7 +1633,7 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
                   child: FilledButton.icon(
                     onPressed: () => Navigator.pop(context, true),
                     icon: const Icon(Icons.videocam_rounded),
-                    label: const Text('Mở camera quét'),
+                    label: const Text('Nhận diện học sinh'),
                   ),
                 ),
               ],

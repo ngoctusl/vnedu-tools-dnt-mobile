@@ -421,6 +421,52 @@ class _AccountsScreenState extends State<AccountsScreen>
     }
   }
 
+  Widget _buildAutoDismissTile({
+    required bool value,
+    required ValueChanged<bool> onChanged,
+    String durationLabel = '20 giây',
+  }) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      margin: const EdgeInsets.only(top: 4, bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Colors.white.withValues(alpha: 0.05)
+            : Colors.blueGrey.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          color: isDark
+              ? Colors.white.withValues(alpha: 0.12)
+              : Colors.blueGrey.withValues(alpha: 0.18),
+        ),
+      ),
+      child: SwitchListTile(
+        dense: true,
+        contentPadding: EdgeInsets.zero,
+        secondary: Icon(
+          value ? Icons.timer_off_outlined : Icons.push_pin_outlined,
+          size: 19,
+          color: value
+              ? (isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8))
+              : (isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309)),
+        ),
+        title: Text(
+          'Tự tắt thông báo sau $durationLabel',
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+        ),
+        subtitle: Text(
+          value
+              ? 'Đang chọn: Tự ẩn sau $durationLabel'
+              : 'Đang chọn: Giữ nguyên trên thanh thông báo đến khi tự xóa',
+          style: const TextStyle(fontSize: 11.5),
+        ),
+        value: value,
+        onChanged: onChanged,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -944,6 +990,16 @@ class _AccountsScreenState extends State<AccountsScreen>
                     );
                   },
                 ),
+                if (widget.bellSettings.showPhoneNotification)
+                  _buildAutoDismissTile(
+                    value: widget.bellSettings.autoDismissLessonAlarm,
+                    durationLabel: '15–20 giây',
+                    onChanged: (v) {
+                      widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(autoDismissLessonAlarm: v),
+                      );
+                    },
+                  ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -1020,6 +1076,15 @@ class _AccountsScreenState extends State<AccountsScreen>
                     }
                   },
                 ),
+                if (widget.bellSettings.autoSignSdbNotificationEnabled)
+                  _buildAutoDismissTile(
+                    value: widget.bellSettings.autoDismissAutoSignSdb,
+                    onChanged: (v) {
+                      widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(autoDismissAutoSignSdb: v),
+                      );
+                    },
+                  ),
                 const Divider(height: 18),
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1048,6 +1113,15 @@ class _AccountsScreenState extends State<AccountsScreen>
                     }
                   },
                 ),
+                if (widget.bellSettings.endOfDayUnsignedReminderEnabled)
+                  _buildAutoDismissTile(
+                    value: widget.bellSettings.autoDismissUnsignedEod,
+                    onChanged: (v) {
+                      widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(autoDismissUnsignedEod: v),
+                      );
+                    },
+                  ),
                 const SizedBox(height: 8),
                 Row(
                   children: [
@@ -1135,6 +1209,15 @@ class _AccountsScreenState extends State<AccountsScreen>
                     }
                   },
                 ),
+                if (widget.bellSettings.lbgNextWeekReminderEnabled)
+                  _buildAutoDismissTile(
+                    value: widget.bellSettings.autoDismissLbgNextWeek,
+                    onChanged: (v) {
+                      widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(autoDismissLbgNextWeek: v),
+                      );
+                    },
+                  ),
                 const SizedBox(height: 8),
                 Row(
                   children: [

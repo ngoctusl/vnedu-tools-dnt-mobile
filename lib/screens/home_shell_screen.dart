@@ -14,6 +14,7 @@ import '../services/account_vault_service.dart';
 import '../services/background_bridge_service.dart';
 import '../services/lesson_alarm_service.dart';
 import '../services/background_permission_service.dart';
+import '../services/face_recognition_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/offline_cache_service.dart';
 import 'accounts_screen.dart';
@@ -449,6 +450,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
       await _offlineCache.markSyncedNow();
       await _reloadOfflineCache(rescheduleAlarms: true);
+      if (_dashboardData.students.isNotEmpty) {
+        unawaited(
+          FaceRecognitionService.instance.startBackgroundAutoSync(
+            students: _dashboardData.students,
+            onSearchOnline: _searchStudentsOnline,
+            onGetDetailOnline: _getStudentDetailOnline,
+          ),
+        );
+      }
       if (!silent) {
         _showToast('Đã đồng bộ dữ liệu cá nhân về máy!');
       }

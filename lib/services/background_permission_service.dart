@@ -118,6 +118,7 @@ class BackgroundPermissionService {
     required String alertMode,
     int volumePercent = 100,
     bool showNotification = true,
+    bool autoDismiss = true,
   }) async {
     if (!Platform.isAndroid) return;
     try {
@@ -130,6 +131,7 @@ class BackgroundPermissionService {
         'alertMode': alertMode,
         'volumePercent': volumePercent.clamp(10, 100),
         'showNotification': showNotification,
+        'autoDismiss': autoDismiss,
       });
     } catch (_) {}
   }

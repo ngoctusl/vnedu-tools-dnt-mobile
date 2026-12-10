@@ -55,6 +55,10 @@ class LessonBellSettings {
   final bool lbgNextWeekReminderEnabled; // nhắc tạo LBG tuần sau
   final int lbgNextWeekReminderWeekday; // 1=T2..6=T7 (mặc định), 7=CN
   final String lbgNextWeekReminderTime; // mặc định 08:00
+  final bool autoDismissLessonAlarm; // tự tắt thông báo báo thức vào tiết
+  final bool autoDismissAutoSignSdb; // tự tắt thông báo sau khi ký SĐB tự động
+  final bool autoDismissUnsignedEod; // tự tắt thông báo tiết chưa ký cuối ngày
+  final bool autoDismissLbgNextWeek; // tự tắt thông báo nhắc tạo LBG tuần sau
 
   const LessonBellSettings({
     this.enabled = false,
@@ -77,6 +81,10 @@ class LessonBellSettings {
     this.lbgNextWeekReminderEnabled = true,
     this.lbgNextWeekReminderWeekday = DateTime.saturday,
     this.lbgNextWeekReminderTime = '08:00',
+    this.autoDismissLessonAlarm = true,
+    this.autoDismissAutoSignSdb = false,
+    this.autoDismissUnsignedEod = false,
+    this.autoDismissLbgNextWeek = false,
   });
 
   LessonBellSettings copyWith({
@@ -100,6 +108,10 @@ class LessonBellSettings {
     bool? lbgNextWeekReminderEnabled,
     int? lbgNextWeekReminderWeekday,
     String? lbgNextWeekReminderTime,
+    bool? autoDismissLessonAlarm,
+    bool? autoDismissAutoSignSdb,
+    bool? autoDismissUnsignedEod,
+    bool? autoDismissLbgNextWeek,
   }) {
     return LessonBellSettings(
       enabled: enabled ?? this.enabled,
@@ -128,6 +140,14 @@ class LessonBellSettings {
           lbgNextWeekReminderWeekday ?? this.lbgNextWeekReminderWeekday,
       lbgNextWeekReminderTime:
           lbgNextWeekReminderTime ?? this.lbgNextWeekReminderTime,
+      autoDismissLessonAlarm:
+          autoDismissLessonAlarm ?? this.autoDismissLessonAlarm,
+      autoDismissAutoSignSdb:
+          autoDismissAutoSignSdb ?? this.autoDismissAutoSignSdb,
+      autoDismissUnsignedEod:
+          autoDismissUnsignedEod ?? this.autoDismissUnsignedEod,
+      autoDismissLbgNextWeek:
+          autoDismissLbgNextWeek ?? this.autoDismissLbgNextWeek,
     );
   }
 
@@ -152,6 +172,10 @@ class LessonBellSettings {
         'lbgNextWeekReminderEnabled': lbgNextWeekReminderEnabled,
         'lbgNextWeekReminderWeekday': lbgNextWeekReminderWeekday,
         'lbgNextWeekReminderTime': lbgNextWeekReminderTime,
+        'autoDismissLessonAlarm': autoDismissLessonAlarm,
+        'autoDismissAutoSignSdb': autoDismissAutoSignSdb,
+        'autoDismissUnsignedEod': autoDismissUnsignedEod,
+        'autoDismissLbgNextWeek': autoDismissLbgNextWeek,
       };
 
   factory LessonBellSettings.fromJson(Map<String, dynamic> json) {
@@ -194,6 +218,10 @@ class LessonBellSettings {
               .clamp(DateTime.monday, DateTime.sunday),
       lbgNextWeekReminderTime:
           (json['lbgNextWeekReminderTime'] ?? '08:00').toString(),
+      autoDismissLessonAlarm: json['autoDismissLessonAlarm'] != false,
+      autoDismissAutoSignSdb: json['autoDismissAutoSignSdb'] == true,
+      autoDismissUnsignedEod: json['autoDismissUnsignedEod'] == true,
+      autoDismissLbgNextWeek: json['autoDismissLbgNextWeek'] == true,
     );
   }
 
@@ -501,7 +529,7 @@ class LessonAlarmService {
       category: AndroidNotificationCategory.alarm,
       fullScreenIntent: useAlarmStream,
       autoCancel: true,
-      timeoutAfter: wantSound ? 20000 : 12000,
+      timeoutAfter: s.autoDismissLessonAlarm ? (wantSound ? 20000 : 12000) : null,
     );
 
     final iosDetails = DarwinNotificationDetails(
@@ -650,14 +678,17 @@ class LessonAlarmService {
 
   NotificationDetails _buildUnsignedReminderDetails(
     String title,
-    String bigBody,
-  ) {
+    String bigBody, {
+    bool autoDismiss = false,
+  }) {
     final androidDetails = AndroidNotificationDetails(
       'dnt_unsigned_sdb_eod',
       'Nhắc tiết chưa ký Sổ đầu bài cuối ngày',
       channelDescription: 'Hiển thị danh sách tiết chưa ký Sổ đầu bài vào cuối ngày',
       importance: Importance.high,
       priority: Priority.high,
+      autoCancel: true,
+      timeoutAfter: autoDismiss ? 20000 : null,
       styleInformation: BigTextStyleInformation(
         bigBody,
         contentTitle: title,
@@ -701,7 +732,7 @@ class LessonAlarmService {
           0, (sum, a) => sum + (a.soTiet > 0 ? a.soTiet : 1));
       final title = '📝 Còn $totalTiet tiết chưa ký Sổ đầu bài';
       final bigBody = _buildUnsignedSummaryBody(finishedByTarget);
-      final details = _buildUnsignedReminderDetails(title, bigBody);
+      final details = _buildUnsignedReminderDetails(title, bigBody, autoDismiss: settings.autoDismissUnsignedEod);
       final notifId = 5000 + offset;
       try {
         final tzDate = tz.TZDateTime.from(targetDate, tz.local);
@@ -762,7 +793,7 @@ class LessonAlarmService {
         9998,
         title,
         bigBody,
-        _buildUnsignedReminderDetails(title, bigBody),
+        _buildUnsignedReminderDetails(title, bigBody, autoDismiss: settings.autoDismissUnsignedEod),
         payload: 'OPEN_UNSIGNED_ALERTS',
       );
     } catch (e) {
@@ -869,19 +900,21 @@ class LessonAlarmService {
     const title = '📅 Nhắc tạo Lịch báo giảng tuần sau';
     final body =
         'Tuần tới ($rangeStr) chưa có Lịch báo giảng. Chạm để kiểm tra và tạo LBG.';
-    const androidDetails = AndroidNotificationDetails(
+    final androidDetails = AndroidNotificationDetails(
       'dnt_lbg_next_week_reminder',
       'Nhắc tạo Lịch báo giảng tuần sau',
       channelDescription: 'Nhắc tạo Lịch báo giảng khi tuần tới chưa có dữ liệu',
       importance: Importance.high,
       priority: Priority.high,
+      autoCancel: true,
+      timeoutAfter: settings.autoDismissLbgNextWeek ? 20000 : null,
     );
     const iosDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
     );
-    const details = NotificationDetails(
+    final details = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
     );
@@ -1021,6 +1054,7 @@ class LessonAlarmService {
             alertMode: settings.alertMode,
             volumePercent: settings.alarmVolumePercent,
             showNotification: settings.showPhoneNotification,
+            autoDismiss: settings.autoDismissLessonAlarm,
           );
           scheduledCount++;
           continue;
@@ -1084,6 +1118,8 @@ class LessonAlarmService {
       channelDescription: 'Hiển thị thông báo ngay sau khi ứng dụng tự động ký xong Sổ đầu bài',
       importance: Importance.high,
       priority: Priority.high,
+      autoCancel: true,
+      timeoutAfter: settings.autoDismissAutoSignSdb ? 20000 : null,
       styleInformation: BigTextStyleInformation(
         body,
         contentTitle: title,
@@ -1146,6 +1182,7 @@ class LessonAlarmService {
         alertMode: settings.alertMode,
         volumePercent: settings.alarmVolumePercent,
         showNotification: settings.showPhoneNotification,
+        autoDismiss: settings.autoDismissLessonAlarm,
       );
       return;
     }
@@ -1183,9 +1220,11 @@ class LessonAlarmService {
         speakVietnamese(voiceText);
       }
     });
-    Future.delayed(const Duration(seconds: 25), () {
-      _plugin.cancel(9999).catchError((_) {});
-    });
+    if (settings.autoDismissLessonAlarm) {
+      Future.delayed(const Duration(seconds: 25), () {
+        _plugin.cancel(9999).catchError((_) {});
+      });
+    }
   }
 
   void _startForegroundVoiceWatcher() {
