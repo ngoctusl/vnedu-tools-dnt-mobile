@@ -688,7 +688,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                     style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
                   ),
                   subtitle: Text(
-                    'Chỉ báo chắc chắn (xanh) khi các mô hình cùng chốt 1 học sinh; lệch nhau sẽ chuyển sang Top 3 nghi ngờ (cam).',
+                    'Quét trực tiếp dùng 1 mô hình nhanh nhất để mượt; khi Chụp/Dừng hoặc Chọn ảnh sẽ hiện nhanh trước rồi tự tinh chỉnh thêm các mô hình nặng ở nền.',
                     style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                   ),
                 ),
