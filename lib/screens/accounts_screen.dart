@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import '../main.dart';
 import '../app_version.dart';
@@ -6,6 +7,7 @@ import '../services/account_vault_service.dart';
 import '../services/lesson_alarm_service.dart';
 import '../services/background_permission_service.dart';
 import '../services/offline_cache_service.dart';
+import '../services/face_recognition_service.dart';
 
 class AccountsScreen extends StatefulWidget {
   final AccountVaultService vault;
@@ -45,6 +47,9 @@ class _AccountsScreenState extends State<AccountsScreen>
     WidgetsBinding.instance.addObserver(this);
     _ssoCtrl = TextEditingController(text: widget.settings.ssoUrl);
     _refreshBgPermissions();
+    if (Platform.isAndroid) {
+      FaceRecognitionService.instance.refreshModelsState();
+    }
   }
 
   @override
@@ -464,6 +469,353 @@ class _AccountsScreenState extends State<AccountsScreen>
         value: value,
         onChanged: onChanged,
       ),
+    );
+  }
+
+  Future<void> _confirmDeleteFaceModel(FaceModelInfo model) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Xóa mô hình ${model.shortName}?'),
+        content: Text(
+          'Xóa file mô hình (~${model.sizeMb.toStringAsFixed(0)} MB) để giải phóng bộ nhớ máy. Bạn luôn có thể tải lại sau.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) {
+      await FaceRecognitionService.instance.deleteModel(model.id);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Đã xóa mô hình ${model.shortName}.')),
+        );
+      }
+    }
+  }
+
+  Widget _buildFaceModelsCard(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return ValueListenableBuilder<FaceModelsState>(
+      valueListenable: FaceRecognitionService.instance.modelsNotifier,
+      builder: (context, st, _) {
+        final activeCount = st.enabledIds.length;
+        final statusLabel = activeCount > 1 && st.ensembleMode
+            ? 'Kết hợp $activeCount mô hình'
+            : (activeCount > 1
+                ? 'Đang bật $activeCount mô hình'
+                : '1 mô hình');
+        return Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.face_retouching_natural_rounded,
+                        color: cs.primary, size: 22),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Mô hình nhận diện học sinh',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: cs.primaryContainer.withValues(alpha: 0.7),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        statusLabel,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: cs.onPrimaryContainer,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Mặc định dùng sẵn FaceNet-512. Bạn có thể tải thêm mô hình chính xác cao (nên dùng Wi-Fi) để chạy riêng hoặc kết hợp nhiều mô hình giúp giảm nhận nhầm tối đa.',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: cs.onSurfaceVariant,
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: st.ensembleMode,
+                  onChanged: (v) =>
+                      FaceRecognitionService.instance.setEnsembleMode(v),
+                  title: const Text(
+                    'Kết hợp các mô hình đã bật (Đồng thuận)',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: Text(
+                    'Chỉ báo chắc chắn (xanh) khi các mô hình cùng chốt 1 học sinh; lệch nhau sẽ chuyển sang Top 3 nghi ngờ (cam).',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ),
+                if (st.errorMessage != null && st.errorMessage!.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? const Color(0xFF450A0A)
+                          : const Color(0xFFFEF2F2),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      st.errorMessage!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: isDark
+                            ? const Color(0xFFFCA5A5)
+                            : Colors.red.shade800,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 6),
+                ...FaceRecognitionService.modelCatalog.map((m) {
+                  final isDownloaded = st.downloadedIds.contains(m.id);
+                  final isEnabled = st.enabledIds.contains(m.id);
+                  final isDownloading = st.downloadingId == m.id;
+                  final busyOther =
+                      st.downloadingId != null && st.downloadingId != m.id;
+                  final sizeText = m.builtIn
+                      ? '~${m.sizeMb.toStringAsFixed(0)} MB (sẵn trong app)'
+                      : '~${m.sizeMb.toStringAsFixed(0)} MB';
+
+                  final badgeBg = m.id == 'arcface_r50'
+                      ? (isDark
+                          ? const Color(0xFF064E3B)
+                          : const Color(0xFFD1FAE5))
+                      : m.id == 'arcface_r100'
+                          ? (isDark
+                              ? const Color(0xFF4C1D95)
+                              : const Color(0xFFEDE9FE))
+                          : (isDark
+                              ? Colors.white.withValues(alpha: 0.1)
+                              : cs.surfaceContainerHighest);
+                  final badgeFg = m.id == 'arcface_r50'
+                      ? (isDark
+                          ? const Color(0xFF6EE7B7)
+                          : const Color(0xFF047857))
+                      : m.id == 'arcface_r100'
+                          ? (isDark
+                              ? const Color(0xFFC4B5FD)
+                              : const Color(0xFF6D28D9))
+                          : cs.onSurfaceVariant;
+
+                  return Container(
+                    margin: const EdgeInsets.only(top: 8),
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Colors.white.withValues(alpha: 0.04)
+                          : cs.surfaceContainerLowest,
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: isEnabled
+                            ? cs.primary.withValues(alpha: 0.45)
+                            : cs.outlineVariant.withValues(alpha: 0.6),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Checkbox(
+                              value: isEnabled,
+                              visualDensity: VisualDensity.compact,
+                              onChanged: isDownloaded
+                                  ? (val) {
+                                      if (val == false &&
+                                          st.enabledIds.length <= 1) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          const SnackBar(
+                                            content: Text(
+                                                'Cần giữ ít nhất 1 mô hình đang bật.'),
+                                          ),
+                                        );
+                                        return;
+                                      }
+                                      FaceRecognitionService.instance
+                                          .setModelEnabled(m.id, val == true);
+                                    }
+                                  : null,
+                            ),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Text(
+                                        m.name,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13.5,
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: badgeBg,
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          m.badge,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: badgeFg,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    '$sizeText • ${m.description}',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (!m.builtIn && !isDownloaded && !isDownloading)
+                              FilledButton.tonal(
+                                onPressed: busyOther
+                                    ? null
+                                    : () async {
+                                        final ok = await FaceRecognitionService
+                                            .instance
+                                            .downloadModel(m.id);
+                                        if (ok && context.mounted) {
+                                          ScaffoldMessenger.of(context)
+                                              .showSnackBar(
+                                            SnackBar(
+                                              content: Text(
+                                                  'Đã tải & bật ${m.shortName}. Mở tab Tra cứu để tự đồng bộ bổ sung dữ liệu ảnh.'),
+                                            ),
+                                          );
+                                        }
+                                      },
+                                style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 6),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text(
+                                  'Tải về',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              ),
+                            if (!m.builtIn && isDownloaded && !isDownloading)
+                              IconButton(
+                                tooltip: 'Xóa mô hình',
+                                icon: Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 20,
+                                  color: cs.error,
+                                ),
+                                onPressed: () => _confirmDeleteFaceModel(m),
+                              ),
+                          ],
+                        ),
+                        if (isDownloading) ...[
+                          const SizedBox(height: 8),
+                          LinearProgressIndicator(
+                            value: st.downloadProgress > 0
+                                ? st.downloadProgress
+                                : null,
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  'Đang tải ${(st.downloadProgress * 100).toStringAsFixed(0)}% (${(st.downloadedBytes / (1024 * 1024)).toStringAsFixed(1)} / ${(st.totalBytes / (1024 * 1024)).toStringAsFixed(1)} MB)',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: cs.primary,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: () => FaceRecognitionService.instance
+                                    .cancelModelDownload(),
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 2),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text('Hủy',
+                                    style: TextStyle(fontSize: 12)),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ],
+                    ),
+                  );
+                }),
+                const SizedBox(height: 8),
+                Text(
+                  'Mẹo: Sau khi tải và bật mô hình mới, ứng dụng sẽ tự động đồng bộ bổ sung dữ liệu khuôn mặt học sinh khi bạn mở tab Tra cứu.',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    color: cs.onSurfaceVariant,
+                    fontStyle: FontStyle.italic,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -1479,7 +1831,10 @@ class _AccountsScreenState extends State<AccountsScreen>
             ),
           ),
         ],
-
+        if (Platform.isAndroid) ...[
+          const SizedBox(height: 12),
+          _buildFaceModelsCard(context),
+        ],
 
         const SizedBox(height: 12),
         TextField(

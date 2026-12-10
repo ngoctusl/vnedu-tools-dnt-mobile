@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.51`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.52`** *(Dùng cho điện thoại Android và iPhone)*
 
 Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
@@ -8,10 +8,10 @@
 
 ## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.51`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.52`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.51-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.51-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.52-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.52-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
@@ -69,8 +69,9 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.51`?
+## 4. Có gì mới trong bản cập nhật `v1.4.52`?
 
+- **Quản lý & kết hợp nhiều mô hình nhận diện học sinh trong Cài đặt (`v1.4.52`):** Mặc định dùng sẵn **FaceNet-512** (nhẹ, không cần tải thêm). Trong tab **Cài đặt → Mô hình nhận diện học sinh** (Android), Thầy/Cô có thể tùy chọn tải thêm các mô hình chính xác cao (**ArcFace Nhẹ ~13 MB**, **ArcFace R50 ~166 MB — Khuyên dùng**, **ArcFace R100 ~249 MB — Tối đa**), xóa giải phóng bộ nhớ bất cứ lúc nào, và bật chế độ **Kết hợp các mô hình đã bật (Đồng thuận)** để chỉ báo chắc chắn (màu xanh) khi các mô hình cùng chốt 1 học sinh.
 - **Cho phép ẩn/hiện các thông tin phụ trong hồ sơ học sinh (`v1.4.51`):** Khi mở chi tiết một học sinh ở mục **Tra cứu**, ứng dụng ưu tiên hiển thị gọn gàng các thông tin quan trọng nhất (Mã học sinh, CCCD/Số định danh, Ngày sinh, Giới tính, Dân tộc, Điện thoại, Địa chỉ, Họ tên & SĐT bố mẹ/người giám hộ, Khen thưởng, Kỷ luật). Toàn bộ các mục phụ ít dùng hơn và *Quá trình học tập* được gom vào nút **Hiện thêm thông tin khác / Ẩn bớt thông tin phụ** ngay bên dưới để Thầy/Cô chạm mở khi cần, đồng thời tự động ghi nhớ trạng thái ẩn/hiện cho các lần xem sau.
 - **Nâng cấp lớn độ chính xác nhận diện khuôn mặt học sinh (`v1.4.50`):** Thay thế mô hình nhận diện cũ bằng **FaceNet-512** (vector đặc trưng 512 chiều) kết hợp căn chỉnh chuẩn mắt và cân bằng sáng khuôn mặt, giảm rõ rệt tình trạng nhận nhầm giữa các em học sinh; dữ liệu khuôn mặt cũ được tự động làm mới khi đồng bộ lại.
 

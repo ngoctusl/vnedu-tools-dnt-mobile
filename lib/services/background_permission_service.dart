@@ -216,10 +216,41 @@ class BackgroundPermissionService {
     }
   }
 
+  Future<Map<String, List<double>>?> extractFaceEmbeddingsMulti(
+    Uint8List imageBytes,
+    List<Map<String, String>> models,
+  ) async {
+    if (!Platform.isAndroid || imageBytes.length < 100) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'extractFaceEmbeddingsMulti',
+        {
+          'imageBytes': imageBytes,
+          'models': models,
+        },
+      );
+      if (res == null || res.isEmpty) return null;
+      final out = <String, List<double>>{};
+      for (final e in res.entries) {
+        if (e.value is List && (e.value as List).length >= 32) {
+          out[e.key] = (e.value as List)
+              .map((v) =>
+                  (v is num) ? v.toDouble() : double.tryParse('$v') ?? 0.0)
+              .toList();
+        }
+      }
+      return out.isEmpty ? null : out;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<Map<String, dynamic>?> openLiveFaceScanner({
     required String studentsFilePath,
     String classFilter = '',
     String startMode = 'camera',
+    String modelsJson = '',
+    bool ensembleMode = true,
   }) async {
     if (!Platform.isAndroid) return null;
     try {
@@ -229,6 +260,8 @@ class BackgroundPermissionService {
           'studentsFilePath': studentsFilePath,
           'classFilter': classFilter,
           'startMode': startMode,
+          'modelsJson': modelsJson,
+          'ensembleMode': ensembleMode,
         },
       );
       if (res == null || (res['hoTen'] ?? '').toString().trim().isEmpty) {

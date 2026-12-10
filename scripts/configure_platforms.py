@@ -226,6 +226,8 @@ def configure_android():
 }
 -keep class org.tensorflow.lite.** { *; }
 -dontwarn org.tensorflow.lite.**
+-keep class ai.onnxruntime.** { *; }
+-dontwarn ai.onnxruntime.**
 -keep class com.google.mlkit.** { *; }
 -dontwarn com.google.mlkit.**
 -keep class com.google.android.gms.vision.** { *; }
@@ -280,6 +282,7 @@ def configure_android():
                 '    implementation("androidx.camera:camera-view:1.3.4")\n'
                 '    implementation("com.google.mlkit:face-detection:16.1.7")\n'
                 '    implementation("org.tensorflow:tensorflow-lite:2.14.0")\n'
+                '    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")\n'
                 '}\n'
             )
         kts_path.write_text(g, encoding="utf-8")
@@ -328,6 +331,7 @@ def configure_android():
                 '    implementation "androidx.camera:camera-view:1.3.4"\n'
                 '    implementation "com.google.mlkit:face-detection:16.1.7"\n'
                 '    implementation "org.tensorflow:tensorflow-lite:2.14.0"\n'
+                '    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.20.0"\n'
                 '}\n'
             )
         groovy_path.write_text(g, encoding="utf-8")
@@ -785,17 +789,62 @@ class MainActivity : FlutterActivity() {{
                             }}
                         }}
                     }}
+                    "extractFaceEmbeddingsMulti" -> {{
+                        val bytes = call.argument<ByteArray>("imageBytes")
+                        val rawModels = call.argument<List<Map<String, Any?>>>("models")
+                        if (bytes == null || bytes.size < 100) {{
+                            result.success(null)
+                        }} else {{
+                            val specs = mutableListOf<FaceEmbedder.ModelSpec>()
+                            if (rawModels != null) {{
+                                for (m in rawModels) {{
+                                    val mid = (m["id"] as? String)?.trim() ?: ""
+                                    val mpath = (m["path"] as? String)?.trim() ?: ""
+                                    if (mid.isNotEmpty()) {{
+                                        specs.add(FaceEmbedder.ModelSpec(mid, mpath))
+                                    }}
+                                }}
+                            }}
+                            if (specs.isEmpty()) {{
+                                specs.add(FaceEmbedder.ModelSpec("facenet_512", ""))
+                            }}
+                            faceExecutor.execute {{
+                                try {{
+                                    val emb = faceEmbedder ?: FaceEmbedder(applicationContext).also {{ faceEmbedder = it }}
+                                    emb.detectAndExtractMultiFromBytes(bytes, specs) {{ map ->
+                                        mainHandler.post {{
+                                            if (map.isNotEmpty()) {{
+                                                val out = HashMap<String, List<Double>>()
+                                                for ((k, vec) in map) {{
+                                                    out[k] = vec.map {{ it.toDouble() }}
+                                                }}
+                                                result.success(out)
+                                            }} else {{
+                                                result.success(null)
+                                            }}
+                                        }}
+                                    }}
+                                }} catch (_: Throwable) {{
+                                    mainHandler.post {{ result.success(null) }}
+                                }}
+                            }}
+                        }}
+                    }}
                     "openLiveFaceScanner" -> {{
                         try {{
                             val studentsFilePath = call.argument<String>("studentsFilePath") ?: ""
                             val classFilter = call.argument<String>("classFilter") ?: ""
                             val startMode = call.argument<String>("startMode") ?: "camera"
+                            val modelsJson = call.argument<String>("modelsJson") ?: ""
+                            val ensembleMode = call.argument<Boolean>("ensembleMode") ?: true
                             pendingFaceScanResult?.success(null)
                             pendingFaceScanResult = result
                             val intent = Intent(this, FaceScanActivity::class.java).apply {{
                                 putExtra("studentsFilePath", studentsFilePath)
                                 putExtra("classFilter", classFilter)
                                 putExtra("startMode", startMode)
+                                putExtra("modelsJson", modelsJson)
+                                putExtra("ensembleMode", ensembleMode)
                             }}
                             @Suppress("DEPRECATION")
                             startActivityForResult(intent, reqFaceScan)
@@ -1482,6 +1531,9 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
 
     face_embedder_kt = """package __PKG__
 
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -1496,21 +1548,32 @@ import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.face.FaceLandmark
 import org.tensorflow.lite.Interpreter
+import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.FloatBuffer
 import java.nio.channels.FileChannel
-import kotlin.math.abs
+import java.util.Collections
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
 
 class FaceEmbedder(context: Context) {
+    data class ModelSpec(
+        val id: String,
+        val filePath: String = ""
+    )
+
     private val appCtx = context.applicationContext
-    private var interpreter: Interpreter? = null
-    private var inputW: Int = 160
-    private var inputH: Int = 160
-    private var outputDim: Int = 512
+    private var tfliteInterpreter: Interpreter? = null
+    private var tfliteW: Int = 160
+    private var tfliteH: Int = 160
+    private var tfliteOutDim: Int = 512
+
+    private var ortEnv: OrtEnvironment? = null
+    private val onnxSessions = HashMap<String, OrtSession>()
+    private val onnxPaths = HashMap<String, String>()
 
     private val accurateDetector: FaceDetector by lazy {
         val opts = FaceDetectorOptions.Builder()
@@ -1522,35 +1585,59 @@ class FaceEmbedder(context: Context) {
     }
 
     init {
-        initInterpreter()
+        initTfliteInterpreter()
     }
 
     @Synchronized
-    private fun initInterpreter() {
-        if (interpreter != null) return
+    private fun initTfliteInterpreter() {
+        if (tfliteInterpreter != null) return
         try {
-            val modelBuf = loadModelBuffer() ?: return
+            val modelBuf = loadAssetModelBuffer("flutter_assets/assets/models/facenet_512.tflite") ?: return
             val opts = Interpreter.Options().apply {
                 setNumThreads(4)
             }
             val interp = Interpreter(modelBuf, opts)
             val inShape = interp.getInputTensor(0).shape()
             if (inShape.size >= 3) {
-                inputH = inShape[1]
-                inputW = inShape[2]
+                tfliteH = inShape[1]
+                tfliteW = inShape[2]
             }
             val outShape = interp.getOutputTensor(0).shape()
             if (outShape.isNotEmpty()) {
-                outputDim = outShape[outShape.size - 1]
+                tfliteOutDim = outShape[outShape.size - 1]
             }
-            interpreter = interp
+            tfliteInterpreter = interp
         } catch (_: Throwable) {
-            interpreter = null
+            tfliteInterpreter = null
         }
     }
 
-    private fun loadModelBuffer(): ByteBuffer? {
-        val assetPath = "flutter_assets/assets/models/facenet_512.tflite"
+    @Synchronized
+    private fun getOrLoadOnnxSession(modelId: String, filePath: String): OrtSession? {
+        if (filePath.isBlank()) return null
+        val existing = onnxSessions[modelId]
+        if (existing != null && onnxPaths[modelId] == filePath) {
+            return existing
+        }
+        val f = File(filePath)
+        if (!f.exists() || f.length() < 1024 * 512) return null
+        return try {
+            val env = ortEnv ?: OrtEnvironment.getEnvironment().also { ortEnv = it }
+            val opts = OrtSession.SessionOptions().apply {
+                setIntraOpNumThreads(4)
+                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            }
+            val session = env.createSession(f.absolutePath, opts)
+            try { existing?.close() } catch (_: Throwable) {}
+            onnxSessions[modelId] = session
+            onnxPaths[modelId] = filePath
+            session
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun loadAssetModelBuffer(assetPath: String): ByteBuffer? {
         try {
             appCtx.assets.openFd(assetPath).use { fd ->
                 FileInputStream(fd.fileDescriptor).use { fis ->
@@ -1577,11 +1664,18 @@ class FaceEmbedder(context: Context) {
     }
 
     /**
-     * Căn chỉnh khuôn mặt về chuẩn ArcFace 112x112 dựa theo tọa độ 2 mắt
-     * (2-point Similarity Transform: xoay + tỉ lệ đều + tịnh tiến, không làm méo mặt).
-     * Fallback: cắt hình vuông có đệm 8% quanh bounding box nếu thiếu điểm mắt.
+     * Căn chỉnh khuôn mặt bằng biến đổi đồng dạng 2 mắt (Similarity Transform).
+     * - FaceNet-512 (160x160): chuẩn MTCNN (55.2, 66.4) & (104.8, 66.4)
+     * - ArcFace ONNX (112x112): chuẩn InsightFace (38.2946, 51.6963) & (73.5318, 51.5014)
      */
-    private fun createAlignedFaceBitmap(bitmap: Bitmap, face: Face? = null, faceRect: Rect): Bitmap? {
+    private fun createAlignedFaceBitmap(
+        bitmap: Bitmap,
+        face: Face?,
+        faceRect: Rect,
+        targetW: Int,
+        targetH: Int,
+        isArcFace: Boolean
+    ): Bitmap? {
         val bw = bitmap.width
         val bh = bitmap.height
         if (bw <= 0 || bh <= 0) return null
@@ -1589,23 +1683,31 @@ class FaceEmbedder(context: Context) {
         val lEye = face?.getLandmark(FaceLandmark.LEFT_EYE)?.position
         val rEye = face?.getLandmark(FaceLandmark.RIGHT_EYE)?.position
         if (lEye != null && rEye != null) {
-            // Sắp xếp theo trục X trong ảnh để bất biến với camera trước/sau bị lật gương
             val leftPt = if (lEye.x <= rEye.x) lEye else rEye
             val rightPt = if (lEye.x <= rEye.x) rEye else lEye
             val eyeDx = rightPt.x - leftPt.x
             val eyeDy = rightPt.y - leftPt.y
             val eyeDist = sqrt((eyeDx * eyeDx + eyeDy * eyeDy).toDouble()).toFloat()
             if (eyeDist >= 10f) {
-                val scaleX = inputW / 160.0f
-                val scaleY = inputH / 160.0f
                 val srcPts = floatArrayOf(leftPt.x, leftPt.y, rightPt.x, rightPt.y)
-                val dstPts = floatArrayOf(
-                    55.2f * scaleX, 66.4f * scaleY,
-                    104.8f * scaleX, 66.4f * scaleY
-                )
+                val dstPts = if (isArcFace) {
+                    val sx = targetW / 112.0f
+                    val sy = targetH / 112.0f
+                    floatArrayOf(
+                        38.2946f * sx, 51.6963f * sy,
+                        73.5318f * sx, 51.5014f * sy
+                    )
+                } else {
+                    val sx = targetW / 160.0f
+                    val sy = targetH / 160.0f
+                    floatArrayOf(
+                        55.2f * sx, 66.4f * sy,
+                        104.8f * sx, 66.4f * sy
+                    )
+                }
                 val matrix = Matrix()
                 if (matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 2)) {
-                    val outBmp = Bitmap.createBitmap(inputW, inputH, Bitmap.Config.ARGB_8888)
+                    val outBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
                     val canvas = Canvas(outBmp)
                     val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
                     canvas.drawBitmap(bitmap, matrix, paint)
@@ -1614,7 +1716,6 @@ class FaceEmbedder(context: Context) {
             }
         }
 
-        // Fallback: cắt hình vuông tâm mặt
         val side = (max(faceRect.width(), faceRect.height()) * 1.16f).toInt().coerceAtLeast(16)
         val cx = faceRect.centerX()
         val cy = faceRect.centerY()
@@ -1629,7 +1730,7 @@ class FaceEmbedder(context: Context) {
         var cropped: Bitmap? = null
         return try {
             cropped = Bitmap.createBitmap(bitmap, left, top, cropW, cropH)
-            Bitmap.createScaledBitmap(cropped, inputW, inputH, true)
+            Bitmap.createScaledBitmap(cropped, targetW, targetH, true)
         } catch (_: Throwable) {
             null
         } finally {
@@ -1637,16 +1738,15 @@ class FaceEmbedder(context: Context) {
         }
     }
 
-    private fun runSingleInference(interp: Interpreter, pixels: IntArray, flipHorizontal: Boolean): FloatArray {
-        // Chuẩn hóa từng ảnh (Per-Image Standardization) đúng chuẩn FaceNet-512: x' = (x - mean) / max(std, 1/sqrt(N))
-        val totalVals = inputW * inputH * 3
+    private fun runFaceNetInference(interp: Interpreter, pixels: IntArray, flipHorizontal: Boolean): FloatArray {
+        val totalVals = tfliteW * tfliteH * 3
         val rgb = FloatArray(totalVals)
         var sum = 0.0
         var idx = 0
-        for (y in 0 until inputH) {
-            val rowOffset = y * inputW
-            for (x in 0 until inputW) {
-                val srcX = if (flipHorizontal) (inputW - 1 - x) else x
+        for (y in 0 until tfliteH) {
+            val rowOffset = y * tfliteW
+            for (x in 0 until tfliteW) {
+                val srcX = if (flipHorizontal) (tfliteW - 1 - x) else x
                 val px = pixels[rowOffset + srcX]
                 val r = ((px shr 16) and 0xFF).toFloat()
                 val g = ((px shr 8) and 0xFF).toFloat()
@@ -1672,45 +1772,90 @@ class FaceEmbedder(context: Context) {
             inputBuf.putFloat((v - mean) / std)
         }
         inputBuf.rewind()
-        val output = Array(1) { FloatArray(outputDim) }
+        val output = Array(1) { FloatArray(tfliteOutDim) }
         interp.run(inputBuf, output)
         return l2Normalize(output[0])
     }
 
+    private fun runOnnxArcFaceInference(
+        env: OrtEnvironment,
+        session: OrtSession,
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        flipHorizontal: Boolean
+    ): FloatArray? {
+        val hw = w * h
+        val data = FloatArray(3 * hw)
+        for (y in 0 until h) {
+            val rowOffset = y * w
+            for (x in 0 until w) {
+                val srcX = if (flipHorizontal) (w - 1 - x) else x
+                val px = pixels[rowOffset + srcX]
+                val outIdx = rowOffset + x
+                val r = (((px shr 16) and 0xFF).toFloat() - 127.5f) / 127.5f
+                val g = (((px shr 8) and 0xFF).toFloat() - 127.5f) / 127.5f
+                val b = ((px and 0xFF).toFloat() - 127.5f) / 127.5f
+                data[outIdx] = r
+                data[hw + outIdx] = g
+                data[2 * hw + outIdx] = b
+            }
+        }
+        val inputName = session.inputNames.firstOrNull() ?: return null
+        val shape = longArrayOf(1L, 3L, h.toLong(), w.toLong())
+        var tensor: OnnxTensor? = null
+        var result: OrtSession.Result? = null
+        return try {
+            tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), shape)
+            result = session.run(Collections.singletonMap(inputName, tensor))
+            val rawOut = result.get(0).value
+            val vec: FloatArray? = when (rawOut) {
+                is Array<*> -> (rawOut.firstOrNull() as? FloatArray)
+                is FloatArray -> rawOut
+                else -> null
+            }
+            if (vec != null && vec.size >= 32) l2Normalize(vec) else null
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { result?.close() } catch (_: Throwable) {}
+            try { tensor?.close() } catch (_: Throwable) {}
+        }
+    }
+
     @Synchronized
     fun extractEmbedding(bitmap: Bitmap, face: Face, useFlipTta: Boolean = true): FloatArray? {
-        return extractEmbeddingInternal(bitmap, face, face.boundingBox, useFlipTta)
+        return extractFaceNetInternal(bitmap, face, face.boundingBox, useFlipTta)
     }
 
     @Synchronized
     fun extractEmbedding(bitmap: Bitmap, faceRect: Rect, useFlipTta: Boolean = true): FloatArray? {
-        return extractEmbeddingInternal(bitmap, null, faceRect, useFlipTta)
+        return extractFaceNetInternal(bitmap, null, faceRect, useFlipTta)
     }
 
-    private fun extractEmbeddingInternal(
+    private fun extractFaceNetInternal(
         bitmap: Bitmap,
         face: Face?,
         faceRect: Rect,
         useFlipTta: Boolean
     ): FloatArray? {
-        val interp = interpreter ?: run {
-            initInterpreter()
-            interpreter
+        val interp = tfliteInterpreter ?: run {
+            initTfliteInterpreter()
+            tfliteInterpreter
         } ?: return null
 
-        val aligned = createAlignedFaceBitmap(bitmap, face, faceRect) ?: return null
+        val aligned = createAlignedFaceBitmap(bitmap, face, faceRect, tfliteW, tfliteH, isArcFace = false)
+            ?: return null
         return try {
-            val pixels = IntArray(inputW * inputH)
-            aligned.getPixels(pixels, 0, inputW, 0, 0, inputW, inputH)
-            val v1 = runSingleInference(interp, pixels, false)
+            val pixels = IntArray(tfliteW * tfliteH)
+            aligned.getPixels(pixels, 0, tfliteW, 0, 0, tfliteW, tfliteH)
+            val v1 = runFaceNetInference(interp, pixels, false)
             if (!useFlipTta) {
                 v1
             } else {
-                val v2 = runSingleInference(interp, pixels, true)
+                val v2 = runFaceNetInference(interp, pixels, true)
                 val merged = FloatArray(v1.size)
-                for (i in v1.indices) {
-                    merged[i] = v1[i] + v2[i]
-                }
+                for (i in v1.indices) merged[i] = v1[i] + v2[i]
                 l2Normalize(merged)
             }
         } catch (_: Throwable) {
@@ -1720,14 +1865,69 @@ class FaceEmbedder(context: Context) {
         }
     }
 
+    @Synchronized
+    fun extractEmbeddingsMulti(
+        bitmap: Bitmap,
+        face: Face,
+        specs: List<ModelSpec>,
+        useFlipTta: Boolean = true
+    ): Map<String, FloatArray> {
+        val out = LinkedHashMap<String, FloatArray>()
+        var arcAlignedPixels: IntArray? = null
+
+        for (spec in specs) {
+            if (spec.id == "facenet_512") {
+                val vec = extractFaceNetInternal(bitmap, face, face.boundingBox, useFlipTta)
+                if (vec != null) out[spec.id] = vec
+            } else {
+                val session = getOrLoadOnnxSession(spec.id, spec.filePath) ?: continue
+                val env = ortEnv ?: continue
+                if (arcAlignedPixels == null) {
+                    val aligned = createAlignedFaceBitmap(bitmap, face, face.boundingBox, 112, 112, isArcFace = true)
+                    if (aligned != null) {
+                        val px = IntArray(112 * 112)
+                        aligned.getPixels(px, 0, 112, 0, 0, 112, 112)
+                        try { aligned.recycle() } catch (_: Throwable) {}
+                        arcAlignedPixels = px
+                    }
+                }
+                val px = arcAlignedPixels ?: continue
+                val v1 = runOnnxArcFaceInference(env, session, px, 112, 112, false) ?: continue
+                if (!useFlipTta) {
+                    out[spec.id] = v1
+                } else {
+                    val v2 = runOnnxArcFaceInference(env, session, px, 112, 112, true)
+                    if (v2 != null && v2.size == v1.size) {
+                        val merged = FloatArray(v1.size)
+                        for (i in v1.indices) merged[i] = v1[i] + v2[i]
+                        out[spec.id] = l2Normalize(merged)
+                    } else {
+                        out[spec.id] = v1
+                    }
+                }
+            }
+        }
+        return out
+    }
+
     fun detectAndExtractFromBytes(bytes: ByteArray, onComplete: (FloatArray?) -> Unit) {
+        detectAndExtractMultiFromBytes(bytes, listOf(ModelSpec("facenet_512", ""))) { map ->
+            onComplete(map["facenet_512"])
+        }
+    }
+
+    fun detectAndExtractMultiFromBytes(
+        bytes: ByteArray,
+        specs: List<ModelSpec>,
+        onComplete: (Map<String, FloatArray>) -> Unit
+    ) {
         val rawBmp = try {
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
         } catch (_: Throwable) {
             null
         }
         if (rawBmp == null || rawBmp.width < 20 || rawBmp.height < 20) {
-            onComplete(null)
+            onComplete(emptyMap())
             return
         }
 
@@ -1744,22 +1944,33 @@ class FaceEmbedder(context: Context) {
             accurateDetector.process(inputImg)
                 .addOnSuccessListener { faces ->
                     val best = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
-                    val vec = if (best != null) {
-                        extractEmbedding(workBmp, best, useFlipTta = true)
+                    val res = if (best != null) {
+                        extractEmbeddingsMulti(workBmp, best, specs, useFlipTta = true)
                     } else {
-                        null
+                        emptyMap()
                     }
                     try { workBmp.recycle() } catch (_: Throwable) {}
-                    onComplete(vec)
+                    onComplete(res)
                 }
                 .addOnFailureListener {
                     try { workBmp.recycle() } catch (_: Throwable) {}
-                    onComplete(null)
+                    onComplete(emptyMap())
                 }
         } catch (_: Throwable) {
             try { workBmp.recycle() } catch (_: Throwable) {}
-            onComplete(null)
+            onComplete(emptyMap())
         }
+    }
+
+    @Synchronized
+    fun close() {
+        try { tfliteInterpreter?.close() } catch (_: Throwable) {}
+        tfliteInterpreter = null
+        for (sess in onnxSessions.values) {
+            try { sess.close() } catch (_: Throwable) {}
+        }
+        onnxSessions.clear()
+        onnxPaths.clear()
     }
 
     companion object {
@@ -1835,6 +2046,7 @@ import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -1847,10 +2059,17 @@ import kotlin.math.min
 
 class FaceScanActivity : ComponentActivity() {
 
+    private data class ActiveModelConfig(
+        val id: String,
+        val name: String,
+        val filePath: String,
+        val weight: Float
+    )
+
     private data class StudentEntry(
         val hoTen: String,
         val lop: String,
-        val emb: FloatArray
+        val embs: Map<String, FloatArray>
     )
 
     private data class CandidateMatch(
@@ -1864,7 +2083,7 @@ class FaceScanActivity : ComponentActivity() {
         var cy: Float,
         var size: Float,
         var lastSeenMs: Long,
-        val history: ArrayDeque<FloatArray>
+        val history: ArrayDeque<Map<String, FloatArray>>
     )
 
     private data class OverlayFace(
@@ -1912,12 +2131,10 @@ class FaceScanActivity : ComponentActivity() {
     private var students: List<StudentEntry> = emptyList()
     private var classFilter: String = ""
     private var startMode: String = "camera"
-
-    // Ngưỡng 3 mức hiệu chỉnh cho FaceNet-512 (VGGFace2 512 chiều) + khoảng cách margin với người thứ 2
-    private val certainThreshold = 0.56f
-    private val strongCertainThreshold = 0.68f
-    private val minCertainMargin = 0.08f
-    private val suspectThreshold = 0.42f
+    private var activeModels: List<ActiveModelConfig> = listOf(
+        ActiveModelConfig("facenet_512", "FaceNet-512", "", 0.25f)
+    )
+    private var ensembleMode: Boolean = true
     private val liveTracks = mutableListOf<TrackedFace>()
 
     private val requestCameraLauncher = registerForActivityResult(
@@ -1951,6 +2168,8 @@ class FaceScanActivity : ComponentActivity() {
         val studentsFilePath = intent.getStringExtra("studentsFilePath") ?: ""
         classFilter = (intent.getStringExtra("classFilter") ?: "").trim()
         startMode = (intent.getStringExtra("startMode") ?: "camera").trim()
+        ensembleMode = intent.getBooleanExtra("ensembleMode", true)
+        activeModels = parseActiveModels(intent.getStringExtra("modelsJson") ?: "")
         students = loadStudentEmbeddings(studentsFilePath, classFilter)
 
         embedder = FaceEmbedder(applicationContext)
@@ -2045,7 +2264,12 @@ class FaceScanActivity : ComponentActivity() {
 
         val filterTag = if (classFilter.isNotEmpty() && classFilter != "ALL") " • Lớp $classFilter" else ""
         statusLabel = TextView(this).apply {
-            text = "Quét mặt HS (${students.size} ảnh$filterTag)"
+            val modelTag = if (activeModels.size > 1 && ensembleMode) {
+                " • ${activeModels.size} mô hình"
+            } else {
+                " • ${activeModels.first().name}"
+            }
+            text = "Nhận diện (${students.size}$filterTag)$modelTag"
             setTextColor(Color.WHITE)
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
             typeface = Typeface.DEFAULT_BOLD
@@ -2323,50 +2547,151 @@ class FaceScanActivity : ComponentActivity() {
             .show()
     }
 
-    private fun matchTopCandidates(vec: FloatArray): Triple<Boolean, List<CandidateMatch>, Float> {
-        if (students.isEmpty()) return Triple(false, emptyList(), -1f)
+    private fun parseActiveModels(modelsJson: String): List<ActiveModelConfig> {
+        val out = mutableListOf<ActiveModelConfig>()
+        try {
+            if (modelsJson.isNotBlank()) {
+                val arr = JSONArray(modelsJson)
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optString("id", "").trim()
+                    val name = obj.optString("name", id).trim()
+                    val path = obj.optString("path", "").trim()
+                    val weight = obj.optDouble("weight", 0.35).toFloat().coerceIn(0.1f, 1.0f)
+                    if (id.isNotEmpty()) {
+                        if (id == "facenet_512" || (path.isNotEmpty() && File(path).exists())) {
+                            out.add(ActiveModelConfig(id, name, path, weight))
+                        }
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+        if (out.isEmpty()) {
+            out.add(ActiveModelConfig("facenet_512", "FaceNet-512", "", 0.25f))
+        }
+        return if (!ensembleMode && out.size > 1) {
+            listOf(out.maxByOrNull { it.weight } ?: out.first())
+        } else {
+            out
+        }
+    }
+
+    private fun activeModelSpecs(): List<FaceEmbedder.ModelSpec> =
+        activeModels.map { FaceEmbedder.ModelSpec(it.id, it.filePath) }
+
+    /**
+     * Quy đổi điểm cosine thô của từng mô hình về thang tin cậy chung [0.0 .. 0.99]:
+     * suspect -> 0.52 | certain -> 0.78 | strong -> 0.94
+     */
+    private fun calibrateScore(modelId: String, rawSim: Float): Float {
+        val (suspect, certain, strong) = when (modelId) {
+            "facenet_512" -> Triple(0.42f, 0.56f, 0.68f)
+            "arcface_mbf" -> Triple(0.30f, 0.42f, 0.56f)
+            else -> Triple(0.28f, 0.40f, 0.55f)
+        }
+        return when {
+            rawSim <= 0f -> 0f
+            rawSim < suspect -> (rawSim / suspect) * 0.52f
+            rawSim < certain -> 0.52f + ((rawSim - suspect) / (certain - suspect)) * 0.26f
+            rawSim < strong -> 0.78f + ((rawSim - certain) / (strong - certain)) * 0.16f
+            else -> (0.94f + ((rawSim - strong) / (1.0f - strong)) * 0.05f).coerceAtMost(0.99f)
+        }
+    }
+
+    private fun matchTopCandidatesMulti(vecsByModel: Map<String, FloatArray>): Triple<Boolean, List<CandidateMatch>, Float> {
+        if (students.isEmpty() || vecsByModel.isEmpty()) return Triple(false, emptyList(), -1f)
+
+        val perModelTop1 = HashMap<String, StudentEntry>()
+        for (m in activeModels) {
+            val qVec = vecsByModel[m.id] ?: continue
+            var bestSt: StudentEntry? = null
+            var bestCal = -1f
+            for (st in students) {
+                val sVec = st.embs[m.id] ?: continue
+                val cal = calibrateScore(m.id, FaceEmbedder.cosineSimilarity(qVec, sVec))
+                if (cal > bestCal) {
+                    bestCal = cal
+                    bestSt = st
+                }
+            }
+            if (bestSt != null && bestCal >= 0.48f) {
+                perModelTop1[m.id] = bestSt
+            }
+        }
+
         var top1: StudentEntry? = null
         var s1 = -1f
         var top2: StudentEntry? = null
         var s2 = -1f
         var top3: StudentEntry? = null
         var s3 = -1f
+
         for (st in students) {
-            val sim = FaceEmbedder.cosineSimilarity(vec, st.emb)
+            var wSum = 0f
+            var scoreSum = 0f
+            for (m in activeModels) {
+                val qVec = vecsByModel[m.id] ?: continue
+                val sVec = st.embs[m.id] ?: continue
+                val cal = calibrateScore(m.id, FaceEmbedder.cosineSimilarity(qVec, sVec))
+                scoreSum += cal * m.weight
+                wSum += m.weight
+            }
+            if (wSum <= 0f) continue
+            val combined = scoreSum / wSum
             when {
-                sim > s1 -> {
+                combined > s1 -> {
                     top3 = top2; s3 = s2
                     top2 = top1; s2 = s1
-                    top1 = st; s1 = sim
+                    top1 = st; s1 = combined
                 }
-                sim > s2 -> {
+                combined > s2 -> {
                     top3 = top2; s3 = s2
-                    top2 = st; s2 = sim
+                    top2 = st; s2 = combined
                 }
-                sim > s3 -> {
-                    top3 = st; s3 = sim
+                combined > s3 -> {
+                    top3 = st; s3 = combined
                 }
             }
         }
+
         val list = mutableListOf<CandidateMatch>()
-        if (top1 != null && s1 >= suspectThreshold) {
+        if (top1 != null && s1 >= 0.52f) {
             list.add(CandidateMatch(top1.hoTen, top1.lop, s1))
         }
-        if (top2 != null && s2 >= suspectThreshold - 0.05f && (s1 - s2) <= 0.14f) {
+        if (top2 != null && s2 >= 0.46f && (s1 - s2) <= 0.16f) {
             list.add(CandidateMatch(top2.hoTen, top2.lop, s2))
         }
-        if (top3 != null && s3 >= suspectThreshold - 0.06f && (s1 - s3) <= 0.16f) {
+        if (top3 != null && s3 >= 0.44f && (s1 - s3) <= 0.18f) {
             list.add(CandidateMatch(top3.hoTen, top3.lop, s3))
         }
+
         val margin = s1 - s2
-        val isCertain = top1 != null && (
-            s1 >= strongCertainThreshold ||
-            (s1 >= certainThreshold && margin >= minCertainMargin)
+        var isCertain = top1 != null && (
+            s1 >= 0.90f ||
+            (s1 >= 0.78f && margin >= 0.06f)
         )
+
+        if (isCertain && top1 != null && ensembleMode && perModelTop1.size >= 2) {
+            var agreeCount = 0
+            for ((_, votedSt) in perModelTop1) {
+                if (votedSt.hoTen == top1.hoTen && votedSt.lop == top1.lop) {
+                    agreeCount++
+                }
+            }
+            val needAgree = if (perModelTop1.size == 2) 2 else ((perModelTop1.size + 1) / 2)
+            if (agreeCount < needAgree) {
+                isCertain = false
+            }
+        }
+
         return Triple(isCertain, list, s1)
     }
 
-    private fun smoothLiveEmbedding(box: Rect, rawVec: FloatArray, nowMs: Long): FloatArray {
+    private fun smoothLiveEmbeddings(
+        box: Rect,
+        rawVecs: Map<String, FloatArray>,
+        nowMs: Long
+    ): Map<String, FloatArray> {
         liveTracks.removeAll { nowMs - it.lastSeenMs > 1200L }
         val cx = box.exactCenterX()
         val cy = box.exactCenterY()
@@ -2382,25 +2707,35 @@ class FaceScanActivity : ComponentActivity() {
             }
         }
         if (matchedTrack == null) {
-            val dq = ArrayDeque<FloatArray>()
-            dq.addLast(rawVec)
+            val dq = ArrayDeque<Map<String, FloatArray>>()
+            dq.addLast(rawVecs)
             liveTracks.add(TrackedFace(cx, cy, sz, nowMs, dq))
-            return rawVec
+            return rawVecs
         }
         matchedTrack.cx = cx
         matchedTrack.cy = cy
         matchedTrack.size = sz
         matchedTrack.lastSeenMs = nowMs
-        matchedTrack.history.addLast(rawVec)
+        matchedTrack.history.addLast(rawVecs)
         while (matchedTrack.history.size > 3) {
             matchedTrack.history.removeFirst()
         }
-        if (matchedTrack.history.size == 1) return rawVec
-        val merged = FloatArray(rawVec.size)
-        for (v in matchedTrack.history) {
-            for (i in merged.indices) merged[i] += v[i]
+        if (matchedTrack.history.size == 1) return rawVecs
+
+        val mergedMap = LinkedHashMap<String, FloatArray>()
+        for ((modelId, curVec) in rawVecs) {
+            val merged = FloatArray(curVec.size)
+            var count = 0
+            for (hMap in matchedTrack.history) {
+                val hv = hMap[modelId]
+                if (hv != null && hv.size == curVec.size) {
+                    for (i in merged.indices) merged[i] += hv[i]
+                    count++
+                }
+            }
+            mergedMap[modelId] = if (count > 1) FaceEmbedder.l2Normalize(merged) else curVec
         }
-        return FaceEmbedder.l2Normalize(merged)
+        return mergedMap
     }
 
     private fun freezeAndAnalyzeBitmap(bmp: Bitmap, isFromGallery: Boolean) {
@@ -2424,13 +2759,18 @@ class FaceScanActivity : ComponentActivity() {
                 Color.parseColor("#059669"),
                 Color.parseColor("#6EE7B7")
             )
-            hintText.text = "Đang phân tích khuôn mặt..."
+            hintText.text = if (activeModels.size > 1) {
+                "Đang phân tích bằng ${activeModels.size} mô hình..."
+            } else {
+                "Đang phân tích khuôn mặt..."
+            }
         }
 
         val det = accurateDetector ?: fastDetector
         val emb = embedder
         if (det == null || emb == null) return
 
+        val specs = activeModelSpecs()
         val inputImg = InputImage.fromBitmap(bmp, 0)
         det.process(inputImg)
             .addOnSuccessListener(cameraExecutor) { faces ->
@@ -2444,9 +2784,9 @@ class FaceScanActivity : ComponentActivity() {
                     var cands: List<CandidateMatch> = emptyList()
                     var bestScore = -1f
                     if (students.isNotEmpty()) {
-                        val vec = emb.extractEmbedding(bmp, face, useFlipTta = true)
-                        if (vec != null) {
-                            val (cert, topList, topScore) = matchTopCandidates(vec)
+                        val vecs = emb.extractEmbeddingsMulti(bmp, face, specs, useFlipTta = true)
+                        if (vecs.isNotEmpty()) {
+                            val (cert, topList, topScore) = matchTopCandidatesMulti(vecs)
                             isCertain = cert
                             cands = topList
                             bestScore = topScore
@@ -2507,13 +2847,34 @@ class FaceScanActivity : ComponentActivity() {
                 if (filterLower.isNotEmpty() && filterLower != "all" && lop.lowercase() != filterLower) {
                     continue
                 }
-                val embArr = obj.optJSONArray("emb") ?: continue
-                if (embArr.length() < 32) continue
-                val vec = FloatArray(embArr.length())
-                for (j in 0 until embArr.length()) {
-                    vec[j] = embArr.optDouble(j, 0.0).toFloat()
+                val embsMap = HashMap<String, FloatArray>()
+                val embsObj = obj.optJSONObject("embs")
+                if (embsObj != null) {
+                    val keys = embsObj.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val a = embsObj.optJSONArray(k) ?: continue
+                        if (a.length() < 32) continue
+                        val vec = FloatArray(a.length())
+                        for (j in 0 until a.length()) {
+                            vec[j] = a.optDouble(j, 0.0).toFloat()
+                        }
+                        embsMap[k] = FaceEmbedder.l2Normalize(vec)
+                    }
                 }
-                out.add(StudentEntry(hoTen, lop, FaceEmbedder.l2Normalize(vec)))
+                if (!embsMap.containsKey("facenet_512")) {
+                    val embArr = obj.optJSONArray("emb")
+                    if (embArr != null && embArr.length() >= 32) {
+                        val vec = FloatArray(embArr.length())
+                        for (j in 0 until embArr.length()) {
+                            vec[j] = embArr.optDouble(j, 0.0).toFloat()
+                        }
+                        embsMap["facenet_512"] = FaceEmbedder.l2Normalize(vec)
+                    }
+                }
+                if (embsMap.isNotEmpty()) {
+                    out.add(StudentEntry(hoTen, lop, embsMap))
+                }
             }
         } catch (_: Throwable) {}
         return out
@@ -2567,7 +2928,8 @@ class FaceScanActivity : ComponentActivity() {
         }
         val wantCapture = captureRequested.compareAndSet(true, false)
         val now = System.currentTimeMillis()
-        if (!wantCapture && (now - lastFrameMs < 240L || !isProcessing.compareAndSet(false, true))) {
+        val frameGap = if (activeModels.size > 1) 360L else 240L
+        if (!wantCapture && (now - lastFrameMs < frameGap || !isProcessing.compareAndSet(false, true))) {
             imageProxy.close()
             return
         }
@@ -2637,10 +2999,16 @@ class FaceScanActivity : ComponentActivity() {
                     var cands: List<CandidateMatch> = emptyList()
                     var bestScore = -1f
                     if (students.isNotEmpty()) {
-                        val rawVec = emb.extractEmbedding(uprightBmp, face, useFlipTta = true)
-                        if (rawVec != null) {
-                            val smoothed = smoothLiveEmbedding(box, rawVec, frameNow)
-                            val (cert, topList, topScore) = matchTopCandidates(smoothed)
+                        val specs = activeModelSpecs()
+                        val rawVecs = emb.extractEmbeddingsMulti(
+                            uprightBmp,
+                            face,
+                            specs,
+                            useFlipTta = (specs.size == 1)
+                        )
+                        if (rawVecs.isNotEmpty()) {
+                            val smoothed = smoothLiveEmbeddings(box, rawVecs, frameNow)
+                            val (cert, topList, topScore) = matchTopCandidatesMulti(smoothed)
                             isCertain = cert
                             cands = topList
                             bestScore = topScore
@@ -2741,6 +3109,7 @@ class FaceScanActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
+        try { embedder?.close() } catch (_: Throwable) {}
         try { fastDetector?.close() } catch (_: Throwable) {}
         try { accurateDetector?.close() } catch (_: Throwable) {}
         try { frozenBitmap?.recycle() } catch (_: Throwable) {}

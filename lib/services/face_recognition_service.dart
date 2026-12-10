@@ -9,11 +9,83 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'background_permission_service.dart';
 import 'offline_cache_service.dart';
 
+class FaceModelInfo {
+  final String id;
+  final String name;
+  final String shortName;
+  final String badge;
+  final String description;
+  final double sizeMb;
+  final bool builtIn;
+  final double weight;
+  final String downloadUrl;
+
+  const FaceModelInfo({
+    required this.id,
+    required this.name,
+    required this.shortName,
+    required this.badge,
+    required this.description,
+    required this.sizeMb,
+    required this.builtIn,
+    required this.weight,
+    required this.downloadUrl,
+  });
+}
+
+class FaceModelsState {
+  final Set<String> downloadedIds;
+  final Set<String> enabledIds;
+  final bool ensembleMode;
+  final String? downloadingId;
+  final double downloadProgress;
+  final int downloadedBytes;
+  final int totalBytes;
+  final String? errorMessage;
+
+  const FaceModelsState({
+    this.downloadedIds = const {'facenet_512'},
+    this.enabledIds = const {'facenet_512'},
+    this.ensembleMode = true,
+    this.downloadingId,
+    this.downloadProgress = 0.0,
+    this.downloadedBytes = 0,
+    this.totalBytes = 0,
+    this.errorMessage,
+  });
+
+  FaceModelsState copyWith({
+    Set<String>? downloadedIds,
+    Set<String>? enabledIds,
+    bool? ensembleMode,
+    String? downloadingId,
+    bool clearDownloading = false,
+    double? downloadProgress,
+    int? downloadedBytes,
+    int? totalBytes,
+    String? errorMessage,
+    bool clearError = false,
+  }) {
+    return FaceModelsState(
+      downloadedIds: downloadedIds ?? this.downloadedIds,
+      enabledIds: enabledIds ?? this.enabledIds,
+      ensembleMode: ensembleMode ?? this.ensembleMode,
+      downloadingId:
+          clearDownloading ? null : (downloadingId ?? this.downloadingId),
+      downloadProgress: downloadProgress ?? this.downloadProgress,
+      downloadedBytes: downloadedBytes ?? this.downloadedBytes,
+      totalBytes: totalBytes ?? this.totalBytes,
+      errorMessage: clearError ? null : (errorMessage ?? this.errorMessage),
+    );
+  }
+}
+
 class FaceEmbeddingEntry {
   final String key;
   final String hoTen;
   final String lop;
   final List<double> emb;
+  final Map<String, List<double>> embs;
   final String photoUrl; // URL/tên file ảnh trên vnEdu để phát hiện khi ảnh thay đổi
 
   const FaceEmbeddingEntry({
@@ -21,25 +93,64 @@ class FaceEmbeddingEntry {
     required this.hoTen,
     required this.lop,
     required this.emb,
+    this.embs = const {},
     this.photoUrl = '',
   });
+
+  Map<String, List<double>> get effectiveEmbs {
+    if (embs.isNotEmpty) return embs;
+    if (emb.length >= 32) return {'facenet_512': emb};
+    return const {};
+  }
+
+  bool hasAllModels(Iterable<String> modelIds) {
+    final map = effectiveEmbs;
+    for (final id in modelIds) {
+      final v = map[id];
+      if (v == null || v.length < 32) return false;
+    }
+    return true;
+  }
 
   Map<String, dynamic> toJson() => {
         'key': key,
         'hoTen': hoTen,
         'lop': lop,
         'emb': emb,
+        if (embs.isNotEmpty) 'embs': embs,
         if (photoUrl.isNotEmpty) 'photoUrl': photoUrl,
       };
 
   static FaceEmbeddingEntry? fromJson(Map<String, dynamic> m) {
     final hoTen = (m['hoTen'] ?? '').toString().trim();
     final lop = (m['lop'] ?? '').toString().trim();
+    if (hoTen.isEmpty) return null;
+
+    final embsMap = <String, List<double>>{};
+    final rawEmbs = m['embs'];
+    if (rawEmbs is Map) {
+      for (final e in rawEmbs.entries) {
+        if (e.value is List && (e.value as List).length >= 32) {
+          embsMap[e.key.toString()] = (e.value as List)
+              .map((v) =>
+                  (v is num) ? v.toDouble() : double.tryParse('$v') ?? 0.0)
+              .toList();
+        }
+      }
+    }
+
+    List<double> primaryEmb = const [];
     final rawEmb = m['emb'];
-    if (hoTen.isEmpty || rawEmb is! List || rawEmb.length < 32) return null;
-    final emb = rawEmb
-        .map((e) => (e is num) ? e.toDouble() : double.tryParse('$e') ?? 0.0)
-        .toList();
+    if (rawEmb is List && rawEmb.length >= 32) {
+      primaryEmb = rawEmb
+          .map((e) => (e is num) ? e.toDouble() : double.tryParse('$e') ?? 0.0)
+          .toList();
+      embsMap.putIfAbsent('facenet_512', () => primaryEmb);
+    } else if (embsMap.isNotEmpty) {
+      primaryEmb = embsMap['facenet_512'] ?? embsMap.values.first;
+    }
+    if (primaryEmb.length < 32 && embsMap.isEmpty) return null;
+
     final key = (m['key'] ?? FaceRecognitionService.makeKey(hoTen, lop))
         .toString()
         .trim();
@@ -48,7 +159,8 @@ class FaceEmbeddingEntry {
       key: key,
       hoTen: hoTen,
       lop: lop,
-      emb: emb,
+      emb: primaryEmb,
+      embs: embsMap,
       photoUrl: photoUrl,
     );
   }
@@ -131,13 +243,333 @@ class FaceRecognitionService {
     'face_embeddings_v2.json',
   ];
   static const String _autoSyncPrefKey = 'dnt_auto_face_sync_v1';
+  static const String _enabledModelsPrefKey = 'dnt_face_enabled_models_v1';
+  static const String _ensemblePrefKey = 'dnt_face_ensemble_mode_v1';
   static const int _noPhotoRetryDays = 7;
+
+  static const List<FaceModelInfo> modelCatalog = [
+    FaceModelInfo(
+      id: 'facenet_512',
+      name: 'FaceNet-512',
+      shortName: 'FaceNet-512',
+      badge: 'Mặc định',
+      description: 'Có sẵn trong ứng dụng, nhẹ và nhanh (VGGFace2).',
+      sizeMb: 24.0,
+      builtIn: true,
+      weight: 0.25,
+      downloadUrl: '',
+    ),
+    FaceModelInfo(
+      id: 'arcface_mbf',
+      name: 'ArcFace Nhẹ (w600k_mbf)',
+      shortName: 'ArcFace Nhẹ',
+      badge: 'Gọn nhẹ',
+      description: 'Nhẹ ~13 MB, kết hợp tốt với FaceNet trên máy cấu hình thấp.',
+      sizeMb: 13.0,
+      builtIn: false,
+      weight: 0.30,
+      downloadUrl:
+          'https://huggingface.co/deepghs/insightface/resolve/4e1f33d3fe0e50a0945f3a53ab94ae8977ae7ddb/buffalo_s/w600k_mbf.onnx',
+    ),
+    FaceModelInfo(
+      id: 'arcface_r50',
+      name: 'ArcFace R50 (w600k_r50)',
+      shortName: 'ArcFace R50',
+      badge: 'Khuyên dùng',
+      description:
+          'Độ chính xác rất cao cho khuôn mặt Á Đông (WebFace600K), giảm nhận nhầm rõ rệt.',
+      sizeMb: 166.3,
+      builtIn: false,
+      weight: 0.55,
+      downloadUrl:
+          'https://huggingface.co/Aitrepreneur/insightface/resolve/main/models/buffalo_l/w600k_r50.onnx',
+    ),
+    FaceModelInfo(
+      id: 'arcface_r100',
+      name: 'ArcFace R100 (glintr100)',
+      shortName: 'ArcFace R100',
+      badge: 'Tối đa',
+      description:
+          'Mạng 100 tầng học trên Glint360K, kiểm chứng chéo cực chuẩn khi kết hợp.',
+      sizeMb: 248.6,
+      builtIn: false,
+      weight: 0.65,
+      downloadUrl:
+          'https://huggingface.co/LPDoctor/insightface/resolve/25226b4048397eb2adc0fa5a3c21f416005fc228/models/antelopev2/glintr100.onnx',
+    ),
+  ];
 
   final ValueNotifier<FaceBgSyncState> bgSyncNotifier =
       ValueNotifier<FaceBgSyncState>(const FaceBgSyncState());
 
+  final ValueNotifier<FaceModelsState> modelsNotifier =
+      ValueNotifier<FaceModelsState>(const FaceModelsState());
+
   bool _bgCancelRequested = false;
   bool _manualIndexingActive = false;
+  bool _downloadCancelRequested = false;
+  http.Client? _activeDownloadClient;
+
+  Future<Directory> _getModelsDir() async {
+    final dir = await getApplicationDocumentsDirectory();
+    final d = Directory('${dir.path}/face_models');
+    if (!await d.exists()) {
+      await d.create(recursive: true);
+    }
+    return d;
+  }
+
+  Future<File> _getModelFile(String modelId) async {
+    final d = await _getModelsDir();
+    return File('${d.path}/$modelId.onnx');
+  }
+
+  FaceModelInfo? getModelInfo(String id) {
+    for (final m in modelCatalog) {
+      if (m.id == id) return m;
+    }
+    return null;
+  }
+
+  Future<FaceModelsState> refreshModelsState() async {
+    final downloaded = <String>{'facenet_512'};
+    for (final m in modelCatalog) {
+      if (m.builtIn) continue;
+      try {
+        final f = await _getModelFile(m.id);
+        if (await f.exists() && await f.length() > 1024 * 1024) {
+          downloaded.add(m.id);
+        }
+      } catch (_) {}
+    }
+
+    Set<String> enabled = {'facenet_512'};
+    bool ensemble = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedList = prefs.getStringList(_enabledModelsPrefKey);
+      if (savedList != null && savedList.isNotEmpty) {
+        enabled = savedList.where((id) => downloaded.contains(id)).toSet();
+      }
+      if (enabled.isEmpty) enabled = {'facenet_512'};
+      ensemble = prefs.getBool(_ensemblePrefKey) ?? true;
+    } catch (_) {}
+
+    final next = modelsNotifier.value.copyWith(
+      downloadedIds: Set<String>.unmodifiable(downloaded),
+      enabledIds: Set<String>.unmodifiable(enabled),
+      ensembleMode: ensemble,
+    );
+    modelsNotifier.value = next;
+    return next;
+  }
+
+  Future<void> setModelEnabled(String modelId, bool enabled) async {
+    final cur = await refreshModelsState();
+    if (!cur.downloadedIds.contains(modelId)) return;
+    final nextSet = Set<String>.from(cur.enabledIds);
+    if (enabled) {
+      nextSet.add(modelId);
+    } else {
+      if (nextSet.length <= 1 && nextSet.contains(modelId)) {
+        return; // Luôn giữ ít nhất 1 mô hình đang bật
+      }
+      nextSet.remove(modelId);
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_enabledModelsPrefKey, nextSet.toList());
+    } catch (_) {}
+    modelsNotifier.value = cur.copyWith(
+      enabledIds: Set<String>.unmodifiable(nextSet),
+      clearError: true,
+    );
+  }
+
+  Future<void> setEnsembleMode(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_ensemblePrefKey, enabled);
+    } catch (_) {}
+    modelsNotifier.value = modelsNotifier.value.copyWith(
+      ensembleMode: enabled,
+      clearError: true,
+    );
+  }
+
+  void cancelModelDownload() {
+    _downloadCancelRequested = true;
+    try {
+      _activeDownloadClient?.close();
+    } catch (_) {}
+    _activeDownloadClient = null;
+  }
+
+  Future<bool> downloadModel(String modelId) async {
+    final info = getModelInfo(modelId);
+    if (info == null || info.builtIn || info.downloadUrl.isEmpty) return false;
+    if (modelsNotifier.value.downloadingId != null) return false;
+
+    _downloadCancelRequested = false;
+    modelsNotifier.value = modelsNotifier.value.copyWith(
+      downloadingId: modelId,
+      downloadProgress: 0.0,
+      downloadedBytes: 0,
+      totalBytes: (info.sizeMb * 1024 * 1024).round(),
+      clearError: true,
+    );
+
+    final targetFile = await _getModelFile(modelId);
+    final tmpFile = File('${targetFile.path}.tmp');
+    final client = http.Client();
+    _activeDownloadClient = client;
+    IOSink? sink;
+
+    try {
+      final req = http.Request('GET', Uri.parse(info.downloadUrl));
+      final resp = await client.send(req).timeout(const Duration(seconds: 30));
+      if (resp.statusCode != 200) {
+        throw Exception('Máy chủ trả về mã ${resp.statusCode}');
+      }
+      final total = resp.contentLength ?? (info.sizeMb * 1024 * 1024).round();
+      if (await tmpFile.exists()) await tmpFile.delete();
+      sink = tmpFile.openWrite();
+
+      int received = 0;
+      int lastEmitMs = 0;
+      await for (final chunk in resp.stream) {
+        if (_downloadCancelRequested) {
+          throw Exception('CANCELLED');
+        }
+        sink.add(chunk);
+        received += chunk.length;
+        final now = DateTime.now().millisecondsSinceEpoch;
+        if (now - lastEmitMs >= 160 || received >= total) {
+          lastEmitMs = now;
+          final pct = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
+          modelsNotifier.value = modelsNotifier.value.copyWith(
+            downloadingId: modelId,
+            downloadProgress: pct,
+            downloadedBytes: received,
+            totalBytes: total,
+          );
+        }
+      }
+      await sink.flush();
+      await sink.close();
+      sink = null;
+
+      if (await tmpFile.length() < 1024 * 1024) {
+        throw Exception('File tải về bị lỗi hoặc không đầy đủ');
+      }
+      if (await targetFile.exists()) await targetFile.delete();
+      await tmpFile.rename(targetFile.path);
+
+      final updated = await refreshModelsState();
+      final nextEnabled = Set<String>.from(updated.enabledIds)..add(modelId);
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setStringList(_enabledModelsPrefKey, nextEnabled.toList());
+      } catch (_) {}
+      modelsNotifier.value = updated.copyWith(
+        enabledIds: Set<String>.unmodifiable(nextEnabled),
+        clearDownloading: true,
+        downloadProgress: 1.0,
+        clearError: true,
+      );
+      return true;
+    } catch (e) {
+      try {
+        await sink?.close();
+      } catch (_) {}
+      try {
+        if (await tmpFile.exists()) await tmpFile.delete();
+      } catch (_) {}
+      final cancelled =
+          _downloadCancelRequested || e.toString().contains('CANCELLED');
+      modelsNotifier.value = modelsNotifier.value.copyWith(
+        clearDownloading: true,
+        downloadProgress: 0.0,
+        errorMessage: cancelled
+            ? null
+            : 'Tải ${info.shortName} thất bại. Kiểm tra mạng Wi-Fi rồi thử lại.',
+        clearError: cancelled,
+      );
+      return false;
+    } finally {
+      try {
+        client.close();
+      } catch (_) {}
+      if (_activeDownloadClient == client) {
+        _activeDownloadClient = null;
+      }
+    }
+  }
+
+  Future<void> deleteModel(String modelId) async {
+    final info = getModelInfo(modelId);
+    if (info == null || info.builtIn) return;
+    try {
+      final f = await _getModelFile(modelId);
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+    final cur = await refreshModelsState();
+    final nextEnabled = Set<String>.from(cur.enabledIds)..remove(modelId);
+    if (nextEnabled.isEmpty) nextEnabled.add('facenet_512');
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList(_enabledModelsPrefKey, nextEnabled.toList());
+    } catch (_) {}
+    modelsNotifier.value = cur.copyWith(
+      enabledIds: Set<String>.unmodifiable(nextEnabled),
+      clearError: true,
+    );
+  }
+
+  Future<List<Map<String, dynamic>>> getActiveNativeModelConfigs() async {
+    final st = await refreshModelsState();
+    final out = <Map<String, dynamic>>[];
+    for (final m in modelCatalog) {
+      if (!st.enabledIds.contains(m.id)) continue;
+      if (m.builtIn) {
+        out.add({
+          'id': m.id,
+          'name': m.shortName,
+          'path': '',
+          'weight': m.weight,
+        });
+      } else {
+        final f = await _getModelFile(m.id);
+        if (await f.exists() && await f.length() > 1024 * 1024) {
+          out.add({
+            'id': m.id,
+            'name': m.shortName,
+            'path': f.path,
+            'weight': m.weight,
+          });
+        }
+      }
+    }
+    if (out.isEmpty) {
+      out.add({
+        'id': 'facenet_512',
+        'name': 'FaceNet-512',
+        'path': '',
+        'weight': 0.25,
+      });
+    }
+    return out;
+  }
+
+  Future<List<Map<String, String>>> _getNativeExtractSpecs() async {
+    final cfgs = await getActiveNativeModelConfigs();
+    return cfgs
+        .map((c) => {
+              'id': (c['id'] ?? '').toString(),
+              'path': (c['path'] ?? '').toString(),
+            })
+        .toList();
+  }
 
   static String makeKey(String hoTen, String lop) {
     final n = OfflineCacheService.normalizeVn(hoTen).trim();
@@ -370,9 +802,11 @@ class FaceRecognitionService {
     final photoBytes = await _extractPhotoBytesFromDetail(detailRes);
     if (photoBytes == null) return null;
 
-    final emb = await BackgroundPermissionService.instance
-        .extractFaceEmbedding(photoBytes);
-    if (emb == null || emb.length < 32) return null;
+    final specs = await _getNativeExtractSpecs();
+    final embsMap = await BackgroundPermissionService.instance
+        .extractFaceEmbeddingsMulti(photoBytes, specs);
+    if (embsMap == null || embsMap.isEmpty) return null;
+    final primaryEmb = embsMap['facenet_512'] ?? embsMap.values.first;
 
     final rawUrl = (detailRes['photoUrl'] ?? '').toString().trim();
     final photoSig = _isValidPhotoUrl(rawUrl)
@@ -383,7 +817,8 @@ class FaceRecognitionService {
       key: makeKey(st.hoTen, st.lop),
       hoTen: st.hoTen,
       lop: st.lop,
-      emb: emb,
+      emb: primaryEmb,
+      embs: embsMap,
       photoUrl: photoSig,
     );
   }
@@ -408,20 +843,33 @@ class FaceRecognitionService {
         : 'bytes:${photoBytes.length}';
     final key = makeKey(cleanName, cleanLop);
     final store = await loadAll();
+    final specs = await _getNativeExtractSpecs();
+    final activeIds = specs.map((e) => e['id'] ?? '').where((e) => e.isNotEmpty).toList();
     final existing = store[key];
-    if (existing != null && existing.photoUrl.isNotEmpty && existing.photoUrl == photoSig) {
-      return; // Ảnh trên vnEdu giống hệt ảnh đã lưu -> không cần trích xuất lại
+    if (existing != null &&
+        existing.photoUrl.isNotEmpty &&
+        existing.photoUrl == photoSig &&
+        existing.hasAllModels(activeIds)) {
+      return; // Ảnh giống hệt & đã đủ vector cho mọi mô hình đang bật
     }
 
-    final emb = await BackgroundPermissionService.instance
-        .extractFaceEmbedding(photoBytes);
-    if (emb == null || emb.length < 32) return;
+    final embsMap = await BackgroundPermissionService.instance
+        .extractFaceEmbeddingsMulti(photoBytes, specs);
+    if (embsMap == null || embsMap.isEmpty) return;
+
+    final merged = <String, List<double>>{};
+    if (existing != null && existing.photoUrl == photoSig) {
+      merged.addAll(existing.effectiveEmbs);
+    }
+    merged.addAll(embsMap);
+    final primaryEmb = merged['facenet_512'] ?? merged.values.first;
 
     store[key] = FaceEmbeddingEntry(
       key: key,
       hoTen: cleanName,
       lop: cleanLop,
-      emb: emb,
+      emb: primaryEmb,
+      embs: merged,
       photoUrl: photoSig,
     );
     await saveAll(store);
@@ -449,11 +897,18 @@ class FaceRecognitionService {
     final nowMs = DateTime.now().millisecondsSinceEpoch;
     final retryWindowMs = _noPhotoRetryDays * 24 * 3600 * 1000;
 
+    final activeSpecs = await _getNativeExtractSpecs();
+    final activeIds = activeSpecs
+        .map((e) => e['id'] ?? '')
+        .where((e) => e.isNotEmpty)
+        .toList();
+
     final pending = <StudentEntry>[];
     int skippedExisting = 0;
     for (final st in students) {
       final key = makeKey(st.hoTen, st.lop);
-      if (store.containsKey(key)) {
+      final existing = store[key];
+      if (existing != null && existing.hasAllModels(activeIds)) {
         skippedExisting++;
         continue;
       }
@@ -513,7 +968,24 @@ class FaceRecognitionService {
           );
           if (_bgCancelRequested || _manualIndexingActive) break;
           if (entry != null) {
-            store[key] = entry;
+            final prev = store[key];
+            if (prev != null &&
+                (prev.photoUrl.isEmpty || prev.photoUrl == entry.photoUrl)) {
+              final mergedEmbs = <String, List<double>>{
+                ...prev.effectiveEmbs,
+                ...entry.effectiveEmbs,
+              };
+              store[key] = FaceEmbeddingEntry(
+                key: entry.key,
+                hoTen: entry.hoTen,
+                lop: entry.lop,
+                emb: mergedEmbs['facenet_512'] ?? entry.emb,
+                embs: mergedEmbs,
+                photoUrl: entry.photoUrl,
+              );
+            } else {
+              store[key] = entry;
+            }
             noPhotoMap.remove(key);
             newlyIndexed++;
             unsaved++;
@@ -616,7 +1088,24 @@ class FaceRecognitionService {
             break;
           }
           if (entry != null) {
-            store[key] = entry;
+            final prev = store[key];
+            if (prev != null &&
+                (prev.photoUrl.isEmpty || prev.photoUrl == entry.photoUrl)) {
+              final mergedEmbs = <String, List<double>>{
+                ...prev.effectiveEmbs,
+                ...entry.effectiveEmbs,
+              };
+              store[key] = FaceEmbeddingEntry(
+                key: entry.key,
+                hoTen: entry.hoTen,
+                lop: entry.lop,
+                emb: mergedEmbs['facenet_512'] ?? entry.emb,
+                embs: mergedEmbs,
+                photoUrl: entry.photoUrl,
+              );
+            } else {
+              store[key] = entry;
+            }
             noPhotoMap.remove(key);
             newlyIndexed++;
             unsavedCount++;

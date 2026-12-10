@@ -73,10 +73,16 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
     final hasInFilter = filterClass.isEmpty ||
         stored.values.any(
             (e) => e.lop.trim().toLowerCase() == filterClass.toLowerCase());
+    final activeModelCfgs =
+        await FaceRecognitionService.instance.getActiveNativeModelConfigs();
+    final ensembleMode =
+        FaceRecognitionService.instance.modelsNotifier.value.ensembleMode;
     final matched = await BackgroundPermissionService.instance.openLiveFaceScanner(
       studentsFilePath: storePath,
       classFilter: hasInFilter ? filterClass : '',
       startMode: startMode,
+      modelsJson: jsonEncode(activeModelCfgs),
+      ensembleMode: ensembleMode,
     );
     if (!mounted || matched == null) return;
     final hoTen = (matched['hoTen'] ?? '').toString().trim();
