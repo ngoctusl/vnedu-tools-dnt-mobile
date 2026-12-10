@@ -1,0 +1,530 @@
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'background_permission_service.dart';
+import 'lesson_alarm_service.dart';
+import 'offline_cache_service.dart';
+
+class CustomDailyReminder {
+  final String id;
+  final String title;
+  final String timeHm; // HH:mm
+  final List<int> weekdays; // 1=T2..7=CN
+  final bool enabled;
+
+  const CustomDailyReminder({
+    required this.id,
+    required this.title,
+    required this.timeHm,
+    this.weekdays = const [1, 2, 3, 4, 5, 6],
+    this.enabled = true,
+  });
+
+  CustomDailyReminder copyWith({
+    String? id,
+    String? title,
+    String? timeHm,
+    List<int>? weekdays,
+    bool? enabled,
+  }) {
+    return CustomDailyReminder(
+      id: id ?? this.id,
+      title: title ?? this.title,
+      timeHm: timeHm ?? this.timeHm,
+      weekdays: weekdays ?? this.weekdays,
+      enabled: enabled ?? this.enabled,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'title': title,
+        'timeHm': timeHm,
+        'weekdays': weekdays,
+        'enabled': enabled,
+      };
+
+  factory CustomDailyReminder.fromJson(Map<String, dynamic> m) {
+    final rawDays = m['weekdays'];
+    final days = rawDays is List
+        ? rawDays
+            .map((e) => int.tryParse('$e') ?? 0)
+            .where((d) => d >= 1 && d <= 7)
+            .toList()
+        : <int>[1, 2, 3, 4, 5, 6];
+    return CustomDailyReminder(
+      id: (m['id'] ?? '').toString(),
+      title: (m['title'] ?? '').toString(),
+      timeHm: (m['timeHm'] ?? '07:00').toString(),
+      weekdays: days.isEmpty ? const [1, 2, 3, 4, 5, 6] : days,
+      enabled: m['enabled'] != false,
+    );
+  }
+}
+
+class DailyReminderSettings {
+  static const String storageKey = 'dnt_daily_reminder_settings_v1';
+
+  final bool enabled;
+  // 1. Nhắc chuẩn bị đi trường theo TKB
+  final bool remindBeforeTeaching;
+  final int teachLeadMinutes; // 15, 20, 30, 45, 60
+  final bool remindMorningSession;
+  final bool remindAfternoonSession;
+  final bool remindOnlyFirstPerSession;
+
+  // 2. Nhắc lên chủ nhiệm trông lớp / truy bài
+  final bool remindHomeroom;
+  final String homeroomClassOverride;
+  final bool homeroomMorningEnabled;
+  final String homeroomMorningTime; // HH:mm
+  final bool homeroomAfternoonEnabled;
+  final String homeroomAfternoonTime; // HH:mm
+  final List<int> homeroomWeekdays; // 1=T2..7=CN
+
+  // 3. Nhắc đi nhắc lại cho đến khi giáo viên nhận ra
+  final bool repeatUntilAck;
+  final int repeatIntervalMinutes; // 2, 3, 5, 10
+  final int repeatMaxCount; // 5, 10, 15, 20
+  final String alertMode; // sound_vibrate, tts_vibrate, vibrate_only
+  final int volumePercent; // 10..100
+
+  // 4. Nhắc việc hàng ngày tuỳ chỉnh
+  final List<CustomDailyReminder> customReminders;
+
+  const DailyReminderSettings({
+    this.enabled = false,
+    this.remindBeforeTeaching = true,
+    this.teachLeadMinutes = 30,
+    this.remindMorningSession = true,
+    this.remindAfternoonSession = true,
+    this.remindOnlyFirstPerSession = true,
+    this.remindHomeroom = true,
+    this.homeroomClassOverride = '',
+    this.homeroomMorningEnabled = true,
+    this.homeroomMorningTime = '06:30',
+    this.homeroomAfternoonEnabled = false,
+    this.homeroomAfternoonTime = '13:15',
+    this.homeroomWeekdays = const [1, 2, 3, 4, 5, 6],
+    this.repeatUntilAck = true,
+    this.repeatIntervalMinutes = 3,
+    this.repeatMaxCount = 10,
+    this.alertMode = 'sound_vibrate',
+    this.volumePercent = 100,
+    this.customReminders = const [],
+  });
+
+  DailyReminderSettings copyWith({
+    bool? enabled,
+    bool? remindBeforeTeaching,
+    int? teachLeadMinutes,
+    bool? remindMorningSession,
+    bool? remindAfternoonSession,
+    bool? remindOnlyFirstPerSession,
+    bool? remindHomeroom,
+    String? homeroomClassOverride,
+    bool? homeroomMorningEnabled,
+    String? homeroomMorningTime,
+    bool? homeroomAfternoonEnabled,
+    String? homeroomAfternoonTime,
+    List<int>? homeroomWeekdays,
+    bool? repeatUntilAck,
+    int? repeatIntervalMinutes,
+    int? repeatMaxCount,
+    String? alertMode,
+    int? volumePercent,
+    List<CustomDailyReminder>? customReminders,
+  }) {
+    return DailyReminderSettings(
+      enabled: enabled ?? this.enabled,
+      remindBeforeTeaching: remindBeforeTeaching ?? this.remindBeforeTeaching,
+      teachLeadMinutes: teachLeadMinutes ?? this.teachLeadMinutes,
+      remindMorningSession: remindMorningSession ?? this.remindMorningSession,
+      remindAfternoonSession:
+          remindAfternoonSession ?? this.remindAfternoonSession,
+      remindOnlyFirstPerSession:
+          remindOnlyFirstPerSession ?? this.remindOnlyFirstPerSession,
+      remindHomeroom: remindHomeroom ?? this.remindHomeroom,
+      homeroomClassOverride:
+          homeroomClassOverride ?? this.homeroomClassOverride,
+      homeroomMorningEnabled:
+          homeroomMorningEnabled ?? this.homeroomMorningEnabled,
+      homeroomMorningTime: homeroomMorningTime ?? this.homeroomMorningTime,
+      homeroomAfternoonEnabled:
+          homeroomAfternoonEnabled ?? this.homeroomAfternoonEnabled,
+      homeroomAfternoonTime:
+          homeroomAfternoonTime ?? this.homeroomAfternoonTime,
+      homeroomWeekdays: homeroomWeekdays ?? this.homeroomWeekdays,
+      repeatUntilAck: repeatUntilAck ?? this.repeatUntilAck,
+      repeatIntervalMinutes:
+          repeatIntervalMinutes ?? this.repeatIntervalMinutes,
+      repeatMaxCount: repeatMaxCount ?? this.repeatMaxCount,
+      alertMode: alertMode ?? this.alertMode,
+      volumePercent: (volumePercent ?? this.volumePercent).clamp(10, 100),
+      customReminders: customReminders ?? this.customReminders,
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'enabled': enabled,
+        'remindBeforeTeaching': remindBeforeTeaching,
+        'teachLeadMinutes': teachLeadMinutes,
+        'remindMorningSession': remindMorningSession,
+        'remindAfternoonSession': remindAfternoonSession,
+        'remindOnlyFirstPerSession': remindOnlyFirstPerSession,
+        'remindHomeroom': remindHomeroom,
+        'homeroomClassOverride': homeroomClassOverride,
+        'homeroomMorningEnabled': homeroomMorningEnabled,
+        'homeroomMorningTime': homeroomMorningTime,
+        'homeroomAfternoonEnabled': homeroomAfternoonEnabled,
+        'homeroomAfternoonTime': homeroomAfternoonTime,
+        'homeroomWeekdays': homeroomWeekdays,
+        'repeatUntilAck': repeatUntilAck,
+        'repeatIntervalMinutes': repeatIntervalMinutes,
+        'repeatMaxCount': repeatMaxCount,
+        'alertMode': alertMode,
+        'volumePercent': volumePercent,
+        'customReminders': customReminders.map((e) => e.toJson()).toList(),
+      };
+
+  factory DailyReminderSettings.fromJson(Map<String, dynamic> m) {
+    final rawDays = m['homeroomWeekdays'];
+    final days = rawDays is List
+        ? rawDays
+            .map((e) => int.tryParse('$e') ?? 0)
+            .where((d) => d >= 1 && d <= 7)
+            .toList()
+        : <int>[1, 2, 3, 4, 5, 6];
+    final rawCustom = m['customReminders'];
+    final customs = rawCustom is List
+        ? rawCustom
+            .whereType<Map>()
+            .map((e) =>
+                CustomDailyReminder.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : <CustomDailyReminder>[];
+    return DailyReminderSettings(
+      enabled: m['enabled'] == true,
+      remindBeforeTeaching: m['remindBeforeTeaching'] != false,
+      teachLeadMinutes:
+          ((m['teachLeadMinutes'] as num?)?.toInt() ?? 30).clamp(5, 120),
+      remindMorningSession: m['remindMorningSession'] != false,
+      remindAfternoonSession: m['remindAfternoonSession'] != false,
+      remindOnlyFirstPerSession: m['remindOnlyFirstPerSession'] != false,
+      remindHomeroom: m['remindHomeroom'] != false,
+      homeroomClassOverride: (m['homeroomClassOverride'] ?? '').toString(),
+      homeroomMorningEnabled: m['homeroomMorningEnabled'] != false,
+      homeroomMorningTime: (m['homeroomMorningTime'] ?? '06:30').toString(),
+      homeroomAfternoonEnabled: m['homeroomAfternoonEnabled'] == true,
+      homeroomAfternoonTime: (m['homeroomAfternoonTime'] ?? '13:15').toString(),
+      homeroomWeekdays: days.isEmpty ? const [1, 2, 3, 4, 5, 6] : days,
+      repeatUntilAck: m['repeatUntilAck'] != false,
+      repeatIntervalMinutes:
+          ((m['repeatIntervalMinutes'] as num?)?.toInt() ?? 3).clamp(1, 30),
+      repeatMaxCount:
+          ((m['repeatMaxCount'] as num?)?.toInt() ?? 10).clamp(1, 25),
+      alertMode: (m['alertMode'] ?? 'sound_vibrate').toString(),
+      volumePercent:
+          ((m['volumePercent'] as num?)?.toInt() ?? 100).clamp(10, 100),
+      customReminders: customs,
+    );
+  }
+}
+
+class UpcomingDailyReminder {
+  final int id;
+  final DateTime triggerAt;
+  final String category; // teaching, homeroom, custom
+  final String title;
+  final String body;
+  final String voiceText;
+
+  const UpcomingDailyReminder({
+    required this.id,
+    required this.triggerAt,
+    required this.category,
+    required this.title,
+    required this.body,
+    required this.voiceText,
+  });
+}
+
+class DailyReminderService {
+  DailyReminderService._();
+  static final DailyReminderService instance = DailyReminderService._();
+
+  static const int minAlarmId = 80000;
+  static const int maxAlarmId = 89999;
+
+  Future<DailyReminderSettings> loadSettings() async {
+    final prefs = await SharedPreferences.getInstance();
+    final raw = prefs.getString(DailyReminderSettings.storageKey);
+    if (raw == null || raw.trim().isEmpty) {
+      return const DailyReminderSettings();
+    }
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        return DailyReminderSettings.fromJson(
+            Map<String, dynamic>.from(decoded));
+      }
+    } catch (_) {}
+    return const DailyReminderSettings();
+  }
+
+  Future<void> saveSettings(DailyReminderSettings settings) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(
+      DailyReminderSettings.storageKey,
+      jsonEncode(settings.toJson()),
+    );
+  }
+
+  DateTime? _parseNgayFull(String raw) {
+    final m = RegExp(r'^(\d{1,2})\/(\d{1,2})\/(\d{4})$').firstMatch(raw.trim());
+    if (m == null) return null;
+    final d = int.tryParse(m.group(1)!) ?? 0;
+    final mo = int.tryParse(m.group(2)!) ?? 0;
+    final y = int.tryParse(m.group(3)!) ?? 0;
+    if (d < 1 || d > 31 || mo < 1 || mo > 12 || y < 2020) return null;
+    return DateTime(y, mo, d);
+  }
+
+  int _parseTietNum(String raw) {
+    final m = RegExp(r'\d+').firstMatch(raw);
+    return int.tryParse(m?.group(0) ?? '') ?? 0;
+  }
+
+  List<UpcomingDailyReminder> computeUpcomingReminders({
+    required DailyReminderSettings settings,
+    required LessonBellSettings bellSettings,
+    required OfflineDashboardData data,
+    DateTime? now,
+    int horizonDays = 7,
+  }) {
+    final refNow = now ?? DateTime.now();
+    final list = <UpcomingDailyReminder>[];
+    int nextId = minAlarmId + 10;
+
+    final hrClass = settings.homeroomClassOverride.trim().isNotEmpty
+        ? settings.homeroomClassOverride.trim()
+        : data.soKetLopName.trim();
+
+    // 1. Nhắc chuẩn bị đi trường theo TKB thực tế
+    if (settings.remindBeforeTeaching && data.lessons.isNotEmpty) {
+      // Group lessons by date (yyyy-mm-dd) and session ('1' = Sáng, '2' = Chiều)
+      final byDateSession = <String, List<LessonEntry>>{};
+      final horizonEnd = DateTime(refNow.year, refNow.month, refNow.day)
+          .add(Duration(days: horizonDays + 1));
+      final todayStart = DateTime(refNow.year, refNow.month, refNow.day);
+
+      for (final les in data.lessons) {
+        final d = _parseNgayFull(les.ngayFull);
+        if (d == null) continue;
+        if (d.isBefore(todayStart) || !d.isBefore(horizonEnd)) continue;
+        final buoi = les.buoi == '2' ? '2' : '1';
+        if (buoi == '1' && !settings.remindMorningSession) continue;
+        if (buoi == '2' && !settings.remindAfternoonSession) continue;
+        final key =
+            '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}_$buoi';
+        byDateSession.putIfAbsent(key, () => <LessonEntry>[]).add(les);
+      }
+
+      final sortedKeys = byDateSession.keys.toList()..sort();
+      for (final key in sortedKeys) {
+        final parts = key.split('_');
+        final dateParts = parts[0].split('-');
+        final buoi = parts[1];
+        final dayDate = DateTime(
+          int.parse(dateParts[0]),
+          int.parse(dateParts[1]),
+          int.parse(dateParts[2]),
+        );
+        final lessons = byDateSession[key]!;
+        lessons.sort((a, b) =>
+            _parseTietNum(a.tietTkb).compareTo(_parseTietNum(b.tietTkb)));
+
+        final targets = <LessonEntry>[];
+        int? prevTiet;
+        for (final les in lessons) {
+          final t = _parseTietNum(les.tietTkb);
+          if (t < 1 || t > 5) continue;
+          if (targets.isEmpty) {
+            targets.add(les);
+          } else if (!settings.remindOnlyFirstPerSession &&
+              prevTiet != null &&
+              t - prevTiet >= 2) {
+            targets.add(les);
+          }
+          prevTiet = t;
+        }
+
+        for (final les in targets) {
+          final tiet = _parseTietNum(les.tietTkb);
+          final range = bellSettings.computePeriodTime(buoi, tiet);
+          final startDt = DateTime(
+            dayDate.year,
+            dayDate.month,
+            dayDate.day,
+            range.startMinutes ~/ 60,
+            range.startMinutes % 60,
+          );
+          final triggerAt =
+              startDt.subtract(Duration(minutes: settings.teachLeadMinutes));
+          if (!triggerAt.isAfter(refNow)) continue;
+
+          final buoiText = buoi == '2' ? 'Chiều' : 'Sáng';
+          final title = '🏫 Chuẩn bị đi trường ($buoiText • Tiết $tiet)';
+          final body =
+              'Còn ${settings.teachLeadMinutes} phút nữa đến Tiết $tiet (${range.startLabel}) lớp ${les.lop} - ${les.mon}.';
+          final voice =
+              'Nhắc chuẩn bị đi trường. Còn ${settings.teachLeadMinutes} phút nữa đến tiết $tiet, lúc ${range.startLabel}, lớp ${les.lop}, môn ${les.mon}.';
+
+          list.add(UpcomingDailyReminder(
+            id: nextId++,
+            triggerAt: triggerAt,
+            category: 'teaching',
+            title: title,
+            body: body,
+            voiceText: voice,
+          ));
+        }
+      }
+    }
+
+    // 2. Nhắc lên chủ nhiệm trông lớp / truy bài
+    if (settings.remindHomeroom) {
+      final clsLabel = hrClass.isNotEmpty ? ' lớp $hrClass' : '';
+      for (int offset = 0; offset < horizonDays; offset++) {
+        final d = DateTime(refNow.year, refNow.month, refNow.day + offset);
+        if (!settings.homeroomWeekdays.contains(d.weekday)) continue;
+
+        if (settings.homeroomMorningEnabled) {
+          final mins = LessonBellSettings.parseHmToMinutes(
+              settings.homeroomMorningTime, 6 * 60 + 30);
+          final triggerAt =
+              DateTime(d.year, d.month, d.day, mins ~/ 60, mins % 60);
+          if (triggerAt.isAfter(refNow)) {
+            list.add(UpcomingDailyReminder(
+              id: nextId++,
+              triggerAt: triggerAt,
+              category: 'homeroom',
+              title: '👩‍🏫 Lên chủ nhiệm trông lớp$clsLabel (Sáng)',
+              body:
+                  'Đã đến giờ chuẩn bị lên lớp$clsLabel kiểm tra sĩ số, truy bài đầu giờ sáng.',
+              voiceText:
+                  'Nhắc giáo viên chủ nhiệm. Đã đến giờ lên lớp$clsLabel trông lớp và truy bài đầu giờ sáng.',
+            ));
+          }
+        }
+
+        if (settings.homeroomAfternoonEnabled) {
+          final mins = LessonBellSettings.parseHmToMinutes(
+              settings.homeroomAfternoonTime, 13 * 60 + 15);
+          final triggerAt =
+              DateTime(d.year, d.month, d.day, mins ~/ 60, mins % 60);
+          if (triggerAt.isAfter(refNow)) {
+            list.add(UpcomingDailyReminder(
+              id: nextId++,
+              triggerAt: triggerAt,
+              category: 'homeroom',
+              title: '👩‍🏫 Lên chủ nhiệm trông lớp$clsLabel (Chiều)',
+              body:
+                  'Đã đến giờ chuẩn bị lên lớp$clsLabel ổn định nền nếp đầu giờ chiều.',
+              voiceText:
+                  'Nhắc giáo viên chủ nhiệm. Đã đến giờ lên lớp$clsLabel trông lớp đầu giờ chiều.',
+            ));
+          }
+        }
+      }
+    }
+
+    // 3. Nhắc việc cá nhân tuỳ chỉnh
+    for (final c in settings.customReminders) {
+      if (!c.enabled || c.title.trim().isEmpty) continue;
+      final mins = LessonBellSettings.parseHmToMinutes(c.timeHm, 7 * 60);
+      for (int offset = 0; offset < horizonDays; offset++) {
+        final d = DateTime(refNow.year, refNow.month, refNow.day + offset);
+        if (!c.weekdays.contains(d.weekday)) continue;
+        final triggerAt =
+            DateTime(d.year, d.month, d.day, mins ~/ 60, mins % 60);
+        if (!triggerAt.isAfter(refNow)) continue;
+        list.add(UpcomingDailyReminder(
+          id: nextId++,
+          triggerAt: triggerAt,
+          category: 'custom',
+          title: '📌 ${c.title.trim()}',
+          body: 'Nhắc việc hàng ngày lúc ${c.timeHm}.',
+          voiceText: 'Nhắc việc hàng ngày: ${c.title.trim()}.',
+        ));
+      }
+    }
+
+    list.sort((a, b) => a.triggerAt.compareTo(b.triggerAt));
+    return list;
+  }
+
+  Future<int> rescheduleAll({
+    required DailyReminderSettings settings,
+    required LessonBellSettings bellSettings,
+    required OfflineDashboardData data,
+  }) async {
+    await BackgroundPermissionService.instance.cancelNativeAlarmRange(
+      minId: minAlarmId,
+      maxId: maxAlarmId,
+    );
+    if (!settings.enabled) return 0;
+
+    final upcoming = computeUpcomingReminders(
+      settings: settings,
+      bellSettings: bellSettings,
+      data: data,
+    );
+
+    final repeatInterval =
+        settings.repeatUntilAck ? settings.repeatIntervalMinutes : 0;
+    final repeatMax = settings.repeatUntilAck ? settings.repeatMaxCount : 0;
+
+    int count = 0;
+    for (final item in upcoming) {
+      if (item.id > maxAlarmId) break;
+      await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
+        id: item.id,
+        triggerAt: item.triggerAt,
+        title: item.title,
+        body: item.body,
+        voiceText: item.voiceText,
+        alertMode: settings.alertMode,
+        volumePercent: settings.volumePercent,
+        showNotification: true,
+        autoDismiss: !settings.repeatUntilAck,
+        repeatIntervalMinutes: repeatInterval,
+        repeatMaxCount: repeatMax,
+      );
+      count++;
+    }
+    return count;
+  }
+
+  Future<void> testReminderNow(DailyReminderSettings settings) async {
+    final triggerAt = DateTime.now().add(const Duration(seconds: 5));
+    final repeatInterval =
+        settings.repeatUntilAck ? settings.repeatIntervalMinutes : 0;
+    final repeatMax = settings.repeatUntilAck ? settings.repeatMaxCount : 0;
+    await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
+      id: maxAlarmId,
+      triggerAt: triggerAt,
+      title: '🏫 Thử nhắc nhở hàng ngày',
+      body: settings.repeatUntilAck
+          ? 'Thông báo sẽ tự nhắc lại mỗi ${settings.repeatIntervalMinutes} phút cho đến khi bạn bấm Đã nhận.'
+          : 'Đây là thông báo thử nghiệm chuẩn bị đi trường / lên lớp.',
+      voiceText:
+          'Đây là thông báo thử nghiệm nhắc nhở hàng ngày. Vui lòng bấm Đã nhận trên màn hình để tắt nhắc.',
+      alertMode: settings.alertMode,
+      volumePercent: settings.volumePercent,
+      showNotification: true,
+      autoDismiss: !settings.repeatUntilAck,
+      repeatIntervalMinutes: repeatInterval,
+      repeatMaxCount: repeatMax,
+    );
+  }
+}

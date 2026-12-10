@@ -657,6 +657,8 @@ class MainActivity : FlutterActivity() {{
                             val volumePercent = (call.argument<Number>("volumePercent")?.toInt() ?: 100).coerceIn(10, 100)
                             val showNotification = call.argument<Boolean>("showNotification") ?: true
                             val autoDismiss = call.argument<Boolean>("autoDismiss") ?: true
+                            val repeatIntervalMinutes = (call.argument<Number>("repeatIntervalMinutes")?.toInt() ?: 0).coerceIn(0, 60)
+                            val repeatMaxCount = (call.argument<Number>("repeatMaxCount")?.toInt() ?: 0).coerceIn(0, 30)
                             if (triggerAtMs > System.currentTimeMillis()) {{
                                 val intent = Intent(applicationContext, VnEduAlarmReceiver::class.java).apply {{
                                     putExtra("id", id)
@@ -667,6 +669,9 @@ class MainActivity : FlutterActivity() {{
                                     putExtra("volumePercent", volumePercent)
                                     putExtra("showNotification", showNotification)
                                     putExtra("autoDismiss", autoDismiss)
+                                    putExtra("repeatIntervalMinutes", repeatIntervalMinutes)
+                                    putExtra("repeatMaxCount", repeatMaxCount)
+                                    putExtra("repeatStep", 1)
                                 }}
                                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                                     (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
@@ -700,6 +705,9 @@ class MainActivity : FlutterActivity() {{
                                     put("volumePercent", volumePercent)
                                     put("showNotification", showNotification)
                                     put("autoDismiss", autoDismiss)
+                                    put("repeatIntervalMinutes", repeatIntervalMinutes)
+                                    put("repeatMaxCount", repeatMaxCount)
+                                    put("repeatStep", 1)
                                 }}.toString()
                                 prefs.edit().putStringSet("ids", ids).putString("alarm_$id", payload).apply()
                             }}
@@ -715,18 +723,56 @@ class MainActivity : FlutterActivity() {{
                             val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
                             val flags = PendingIntent.FLAG_NO_CREATE or
                                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                            val kept = mutableSetOf<String>()
+                            val ed = prefs.edit()
                             for (idStr in ids) {{
                                 val id = idStr.toIntOrNull() ?: continue
+                                if (id >= 80000) {{
+                                    kept.add(idStr)
+                                    continue
+                                }}
                                 val intent = Intent(applicationContext, VnEduAlarmReceiver::class.java)
                                 val pi = PendingIntent.getBroadcast(applicationContext, id, intent, flags)
                                 if (pi != null) {{
                                     am?.cancel(pi)
                                     pi.cancel()
                                 }}
+                                ed.remove("alarm_$idStr")
                             }}
-                            val ed = prefs.edit().remove("ids")
-                            for (idStr in ids) {{ ed.remove("alarm_$idStr") }}
-                            ed.apply()
+                            ed.putStringSet("ids", kept).apply()
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "cancelNativeAlarmRange" -> {{
+                        try {{
+                            val minId = call.argument<Number>("minId")?.toInt() ?: 80000
+                            val maxId = call.argument<Number>("maxId")?.toInt() ?: 89999
+                            val prefs = getSharedPreferences("dnt_native_alarms", Context.MODE_PRIVATE)
+                            val ids = prefs.getStringSet("ids", emptySet()) ?: emptySet()
+                            val am = getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                            val flags = PendingIntent.FLAG_NO_CREATE or
+                                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                            val kept = mutableSetOf<String>()
+                            val ed = prefs.edit()
+                            for (idStr in ids) {{
+                                val id = idStr.toIntOrNull() ?: continue
+                                if (id in minId..maxId) {{
+                                    val intent = Intent(applicationContext, VnEduAlarmReceiver::class.java)
+                                    val pi = PendingIntent.getBroadcast(applicationContext, id, intent, flags)
+                                    if (pi != null) {{
+                                        am?.cancel(pi)
+                                        pi.cancel()
+                                    }}
+                                    try {{ nm?.cancel(id) }} catch (_: Throwable) {{}}
+                                    ed.remove("alarm_$idStr")
+                                }} else {{
+                                    kept.add(idStr)
+                                }}
+                            }}
+                            ed.putStringSet("ids", kept).apply()
                             result.success(true)
                         }} catch (_: Exception) {{
                             result.success(false)
@@ -1051,6 +1097,9 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         putExtra("volumePercent", obj.optInt("volumePercent", 100).coerceIn(10, 100))
                         putExtra("showNotification", obj.optBoolean("showNotification", true))
                         putExtra("autoDismiss", obj.optBoolean("autoDismiss", true))
+                        putExtra("repeatIntervalMinutes", obj.optInt("repeatIntervalMinutes", 0))
+                        putExtra("repeatMaxCount", obj.optInt("repeatMaxCount", 0))
+                        putExtra("repeatStep", obj.optInt("repeatStep", 1))
                     }}
                     val pi = PendingIntent.getBroadcast(appCtx, id, intent, flags)
                     try {{
@@ -1074,9 +1123,43 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         }} catch (_: Throwable) {{}}
     }}
 
+    companion object {{
+        const val ACTION_ACK_ALARM = "vn.dnt.vnedutools.ACTION_ACK_ALARM"
+        @Volatile
+        private var activeRingtone: android.media.Ringtone? = null
+    }}
+
     override fun onReceive(context: Context, intent: Intent) {{
         val appCtx = context.applicationContext
         val action = intent.action
+        if (action == ACTION_ACK_ALARM) {{
+            val ackId = intent.getIntExtra("id", -1)
+            try {{ activeRingtone?.stop(); activeRingtone = null }} catch (_: Throwable) {{}}
+            if (ackId >= 0) {{
+                try {{
+                    val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                    nm?.cancel(ackId)
+                }} catch (_: Throwable) {{}}
+                try {{
+                    val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                    val cancelIntent = Intent(appCtx, VnEduAlarmReceiver::class.java)
+                    val piFlags = PendingIntent.FLAG_NO_CREATE or
+                        (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                    val pi = PendingIntent.getBroadcast(appCtx, ackId, cancelIntent, piFlags)
+                    if (pi != null) {{
+                        am?.cancel(pi)
+                        pi.cancel()
+                    }}
+                }} catch (_: Throwable) {{}}
+                try {{
+                    val prefs = appCtx.getSharedPreferences("dnt_native_alarms", Context.MODE_PRIVATE)
+                    val ids = (prefs.getStringSet("ids", emptySet()) ?: emptySet()).toMutableSet()
+                    ids.remove(ackId.toString())
+                    prefs.edit().putStringSet("ids", ids).remove("alarm_$ackId").apply()
+                }} catch (_: Throwable) {{}}
+            }}
+            return
+        }}
         if (action == Intent.ACTION_BOOT_COMPLETED ||
             action == Intent.ACTION_MY_PACKAGE_REPLACED ||
             action == "android.intent.action.QUICKBOOT_POWERON" ||
@@ -1096,6 +1179,69 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         val volumePercent = intent.getIntExtra("volumePercent", 100).coerceIn(10, 100)
         val showNotification = intent.getBooleanExtra("showNotification", true)
         val autoDismiss = intent.getBooleanExtra("autoDismiss", true)
+        val repeatIntervalMinutes = intent.getIntExtra("repeatIntervalMinutes", 0).coerceIn(0, 60)
+        val repeatMaxCount = intent.getIntExtra("repeatMaxCount", 0).coerceIn(0, 30)
+        val repeatStep = intent.getIntExtra("repeatStep", 1).coerceAtLeast(1)
+        val isRepeating = repeatIntervalMinutes > 0 && repeatMaxCount > 1
+
+        // Schedule next repeat occurrence until teacher acknowledges
+        if (isRepeating && repeatStep < repeatMaxCount) {{
+            try {{
+                val nextTriggerAtMs = System.currentTimeMillis() + repeatIntervalMinutes * 60_000L
+                val nextStep = repeatStep + 1
+                val nextIntent = Intent(appCtx, VnEduAlarmReceiver::class.java).apply {{
+                    putExtra("id", id)
+                    putExtra("title", title)
+                    putExtra("body", body)
+                    putExtra("voiceText", voiceText)
+                    putExtra("alertMode", alertMode)
+                    putExtra("volumePercent", volumePercent)
+                    putExtra("showNotification", showNotification)
+                    putExtra("autoDismiss", false)
+                    putExtra("repeatIntervalMinutes", repeatIntervalMinutes)
+                    putExtra("repeatMaxCount", repeatMaxCount)
+                    putExtra("repeatStep", nextStep)
+                }}
+                val nextFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                val nextPi = PendingIntent.getBroadcast(appCtx, id, nextIntent, nextFlags)
+                val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+                if (am != null) {{
+                    try {{
+                        val showIntent = appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
+                            ?: Intent(appCtx, MainActivity::class.java)
+                        val showPi = PendingIntent.getActivity(appCtx, 0, showIntent, nextFlags)
+                        am.setAlarmClock(AlarmManager.AlarmClockInfo(nextTriggerAtMs, showPi), nextPi)
+                    }} catch (_: SecurityException) {{
+                        try {{
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                                am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, nextTriggerAtMs, nextPi)
+                            }} else {{
+                                am.set(AlarmManager.RTC_WAKEUP, nextTriggerAtMs, nextPi)
+                            }}
+                        }} catch (_: Throwable) {{}}
+                    }}
+                }}
+                val prefs = appCtx.getSharedPreferences("dnt_native_alarms", Context.MODE_PRIVATE)
+                val ids = (prefs.getStringSet("ids", emptySet()) ?: emptySet()).toMutableSet()
+                ids.add(id.toString())
+                val payload = JSONObject().apply {{
+                    put("id", id)
+                    put("triggerAtMs", nextTriggerAtMs)
+                    put("title", title)
+                    put("body", body)
+                    put("voiceText", voiceText)
+                    put("alertMode", alertMode)
+                    put("volumePercent", volumePercent)
+                    put("showNotification", showNotification)
+                    put("autoDismiss", false)
+                    put("repeatIntervalMinutes", repeatIntervalMinutes)
+                    put("repeatMaxCount", repeatMaxCount)
+                    put("repeatStep", nextStep)
+                }}.toString()
+                prefs.edit().putStringSet("ids", ids).putString("alarm_$id", payload).apply()
+            }} catch (_: Throwable) {{}}
+        }}
 
         val wantSound = alertMode == "sound_vibrate"
         val wantVoice = alertMode == "tts_vibrate" || alertMode == "tts_only"
@@ -1172,6 +1318,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
                             .build()
                     }}
+                    try {{ activeRingtone?.stop() }} catch (_: Throwable) {{}}
+                    activeRingtone = ring
                     ring.play()
                     Handler(Looper.getMainLooper()).postDelayed({{
                         try {{ if (ring.isPlaying) ring.stop() }} catch (_: Throwable) {{}}
@@ -1210,21 +1358,36 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                 (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
             val contentPi = if (launchIntent != null) PendingIntent.getActivity(appCtx, id, launchIntent, piFlags) else null
 
+            val displayTitle = if (isRepeating && repeatStep > 1) "$title (nhắc lần $repeatStep)" else title
+            val displayBody = if (isRepeating) "$body • Bấm 'Đã nhận' để tắt nhắc lặp lại." else body
             val timeoutMs = if (wantSound) 20_000L else 12_000L
             val builder = NotificationCompat.Builder(appCtx, channelId)
                 .setSmallIcon(appCtx.applicationInfo.icon)
-                .setContentTitle(title)
-                .setContentText(body)
+                .setContentTitle(displayTitle)
+                .setContentText(displayBody)
+                .setStyle(NotificationCompat.BigTextStyle().bigText(displayBody))
                 .setPriority(NotificationCompat.PRIORITY_MAX)
                 .setCategory(NotificationCompat.CATEGORY_ALARM)
-                .setAutoCancel(true)
+                .setAutoCancel(!isRepeating)
+                .setOngoing(isRepeating)
                 .setVibrate(longArrayOf(0L, 500L, 220L, 500L, 220L, 700L))
-            if (autoDismiss) {{
-                builder.setTimeoutAfter(timeoutMs)
-            }}
-            if (contentPi != null) {{
-                builder.setContentIntent(contentPi)
-                if (wantSound) builder.setFullScreenIntent(contentPi, true)
+            if (isRepeating) {{
+                val ackIntent = Intent(appCtx, VnEduAlarmReceiver::class.java).apply {{
+                    this.action = ACTION_ACK_ALARM
+                    putExtra("id", id)
+                }}
+                val ackPi = PendingIntent.getBroadcast(appCtx, id + 500_000, ackIntent, piFlags)
+                builder.addAction(0, "✅ Đã nhận (Tắt nhắc)", ackPi)
+                builder.setDeleteIntent(ackPi)
+                builder.setContentIntent(ackPi)
+            }} else {{
+                if (autoDismiss) {{
+                    builder.setTimeoutAfter(timeoutMs)
+                }}
+                if (contentPi != null) {{
+                    builder.setContentIntent(contentPi)
+                    if (wantSound) builder.setFullScreenIntent(contentPi, true)
+                }}
             }}
             if (!wantSound) {{
                 builder.setSilent(true)

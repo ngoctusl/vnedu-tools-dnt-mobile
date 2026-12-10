@@ -119,6 +119,8 @@ class BackgroundPermissionService {
     int volumePercent = 100,
     bool showNotification = true,
     bool autoDismiss = true,
+    int repeatIntervalMinutes = 0,
+    int repeatMaxCount = 0,
   }) async {
     if (!Platform.isAndroid) return;
     try {
@@ -132,6 +134,8 @@ class BackgroundPermissionService {
         'volumePercent': volumePercent.clamp(10, 100),
         'showNotification': showNotification,
         'autoDismiss': autoDismiss,
+        'repeatIntervalMinutes': repeatIntervalMinutes.clamp(0, 60),
+        'repeatMaxCount': repeatMaxCount.clamp(0, 30),
       });
     } catch (_) {}
   }
@@ -140,6 +144,19 @@ class BackgroundPermissionService {
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod('cancelNativeLessonAlarms');
+    } catch (_) {}
+  }
+
+  Future<void> cancelNativeAlarmRange({
+    required int minId,
+    required int maxId,
+  }) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('cancelNativeAlarmRange', {
+        'minId': minId,
+        'maxId': maxId,
+      });
     } catch (_) {}
   }
 
