@@ -50,6 +50,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   bool _initialized = false;
   bool _isSyncing = false;
   int _lastNotifiedKySoCount = 0;
+  String _lastNotifiedSoKetKey = '';
+  bool _isFillingSoKet = false;
   bool _hasAutoSyncedThisSession = false;
   DateTime? _lastBackPressedAt;
   Timer? _storageReloadDebounce;
@@ -541,6 +543,66 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           }
         } catch (e) {
           debugPrint('Auto-sync Ký số SĐB warning: $e');
+        }
+      }
+
+      if (_bellSettings.soKetGvcnReminderEnabled) {
+        try {
+          final skResp = await _bridge
+              .handleRuntimeMessage(
+                source: 'panel',
+                message: {
+                  'action': 'MOBILE_SOKET_GET_STATUS',
+                  'payload': {'thang': 0},
+                },
+              )
+              .timeout(const Duration(seconds: 20), onTimeout: () => null);
+          final sk = (skResp is Map && skResp['result'] is Map)
+              ? Map<String, dynamic>.from(skResp['result'] as Map)
+              : (skResp is Map ? Map<String, dynamic>.from(skResp) : null);
+          if (sk != null && sk['ok'] == true) {
+            final isGvcn = sk['isGvcn'] == true;
+            final thang = (sk['thang'] as num?)?.toInt() ?? 0;
+            final lopName = (sk['lopName'] ?? '').toString();
+            final totalW = (sk['totalWeeksInMonth'] as num?)?.toInt() ?? 0;
+            final rawMiss = isGvcn && sk['missingEndedWeeks'] is List
+                ? (sk['missingEndedWeeks'] as List).whereType<Map>().toList()
+                : <Map>[];
+            final missLabels = rawMiss.map((w) {
+              final wim = w['weekInMonth'] ?? '';
+              final th = w['tuanHoc'] ?? '';
+              final tn = (w['tuNgay'] ?? '').toString();
+              final dn = (w['denNgay'] ?? '').toString();
+              return 'Tuần $wim (T$th${tn.isNotEmpty && dn.isNotEmpty ? ': $tn–$dn' : ''})';
+            }).toList();
+            final missNums = rawMiss
+                .map((w) => int.tryParse((w['weekInMonth'] ?? '').toString()) ?? 0)
+                .where((n) => n > 0)
+                .toList();
+            await _offlineCache.saveSoKetGvcnSummary(
+              thang: thang,
+              lopName: lopName,
+              totalWeeksInMonth: totalW,
+              missingWeekLabels: missLabels,
+              missingWeekNums: missNums,
+            );
+            final key = '$thang:${missNums.join(',')}';
+            if (missLabels.isNotEmpty && key != _lastNotifiedSoKetKey) {
+              _lastNotifiedSoKetKey = key;
+              unawaited(
+                LessonAlarmService.instance.showSoKetGvcnPendingNotification(
+                  thang: thang,
+                  lopName: lopName,
+                  missingWeekLabels: missLabels,
+                  settings: _bellSettings,
+                ),
+              );
+            } else if (missLabels.isEmpty) {
+              _lastNotifiedSoKetKey = '';
+            }
+          }
+        } catch (e) {
+          debugPrint('Auto-sync Sơ kết GVCN warning: $e');
         }
       }
 
@@ -1174,6 +1236,73 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     } catch (_) {}
   }
 
+  Future<void> _autoFillMissingSoKetFromAlert() async {
+    if (_isFillingSoKet) return;
+    if (_dashboardData.soKetMissingWeekNums.isEmpty) return;
+    setState(() => _isFillingSoKet = true);
+    try {
+      final resp = await _bridge
+          .handleRuntimeMessage(
+            source: 'panel',
+            message: {
+              'action': 'MOBILE_SOKET_AUTO_FILL',
+              'payload': {
+                'thang': _dashboardData.soKetMonth,
+                'targetWeeks': _dashboardData.soKetMissingWeekNums,
+                'onlyEmpty': true,
+              },
+            },
+          )
+          .timeout(const Duration(seconds: 35), onTimeout: () => null);
+      final r = (resp is Map && resp['result'] is Map)
+          ? Map<String, dynamic>.from(resp['result'] as Map)
+          : (resp is Map ? Map<String, dynamic>.from(resp) : null);
+      if (r != null && r['ok'] == true) {
+        await _offlineCache.saveSoKetGvcnSummary(
+          thang: _dashboardData.soKetMonth,
+          lopName: _dashboardData.soKetLopName,
+          totalWeeksInMonth: _dashboardData.soKetTotalWeeksInMonth,
+          missingWeekLabels: const [],
+          missingWeekNums: const [],
+        );
+        _lastNotifiedSoKetKey = '';
+        await _reloadDashboardFromCache();
+        if (mounted) {
+          final filled = (r['filledWeeks'] is List)
+              ? (r['filledWeeks'] as List).map((e) => 'Tuần $e').join(', ')
+              : '';
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                filled.isNotEmpty
+                    ? 'Đã tự điền & lưu Sơ kết $filled (Tháng ${_dashboardData.soKetMonth}) — giữ nguyên Kế hoạch chung!'
+                    : 'Đã hoàn tất kiểm tra Sơ kết GVCN.',
+              ),
+            ),
+          );
+        }
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Chưa điền được Sơ kết: ${r?['error'] ?? 'Hãy mở tab vnEdu để đảm bảo đã đăng nhập.'}',
+              ),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Lỗi điền Sơ kết GVCN: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isFillingSoKet = false);
+    }
+  }
+
   void _switchBackToVnEduTab() {
     if (mounted) {
       setState(() => _currentTab = 0);
@@ -1468,9 +1597,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 0)
         ? 1
         : 0;
+    final soKetBadge = (_bellSettings.soKetGvcnReminderEnabled &&
+            _dashboardData.soKetMissingWeekLabels.isNotEmpty)
+        ? 1
+        : 0;
     final totalAlerts = finishedAlertCount +
         _dashboardData.ppctIssueCount +
         kySoBadge +
+        soKetBadge +
         needNextWeekLbgCount;
 
     return PopScope(
@@ -1787,6 +1921,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 _previousNavTab = 2;
                 _currentTab = 8;
               }),
+              isFillingSoKet: _isFillingSoKet,
+              onAutoFillSoKetGvcn: _autoFillMissingSoKetFromAlert,
             ),
 
             // 3: Tra cứu học sinh (tách riêng khỏi KHDH/LBG)

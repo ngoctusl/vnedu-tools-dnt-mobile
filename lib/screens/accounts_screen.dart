@@ -1911,6 +1911,33 @@ class _AccountsScreenState extends State<AccountsScreen>
                       }
                     },
                   ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: widget.bellSettings.soKetGvcnReminderEnabled,
+                    title: const Text(
+                      'Nhắc khi hết tuần chưa điền Sơ kết GVCN',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    ),
+                    subtitle: const Text(
+                      'Tự kiểm tra số tuần theo LBG và báo nhắc trong Thông báo nếu hết tuần mà chưa điền Sơ kết',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    onChanged: (v) async {
+                      await widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(
+                          soKetGvcnReminderEnabled: v,
+                        ),
+                      );
+                      if (v) {
+                        final st = await BackgroundPermissionService.instance
+                            .checkStatus();
+                        if (!st.notificationsGranted) {
+                          await LessonAlarmService.instance.requestPermissions();
+                          await _refreshBgPermissions();
+                        }
+                      }
+                    },
+                  ),
                 ],
               ),
             ],

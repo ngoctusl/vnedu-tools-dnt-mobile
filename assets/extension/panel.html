@@ -270,7 +270,29 @@
 
         <!-- ==================== TAB 2: SƠ KẾT GVCN ==================== -->
         <section class="tab-panel" id="tab-soket" role="tabpanel">
-            <div class="card" style="padding: 6px 9px;">
+            <div class="card" style="padding: 7px 9px;">
+                <div class="soket-top-row" style="margin-bottom: 6px;">
+                    <div class="inline-field">
+                        <label for="soKetThang">Tháng:</label>
+                        <select id="soKetThang" style="min-width: 108px;">
+                            <option value="0">Tự động (LBG)</option>
+                            <option value="8">Tháng 8</option>
+                            <option value="9">Tháng 9</option>
+                            <option value="10">Tháng 10</option>
+                            <option value="11">Tháng 11</option>
+                            <option value="12">Tháng 12</option>
+                            <option value="1">Tháng 1</option>
+                            <option value="2">Tháng 2</option>
+                            <option value="3">Tháng 3</option>
+                            <option value="4">Tháng 4</option>
+                            <option value="5">Tháng 5</option>
+                        </select>
+                    </div>
+                    <button type="button" class="small-btn" id="soKetCheckBtn" style="padding: 4px 8px; font-size: 11.5px;">🔄 Kiểm tra tuần LBG</button>
+                </div>
+                <div id="soKetLbgInfo" style="font-size: 11.5px; color: #0f766e; background: #f0fdfa; border: 1px solid #99f6e4; border-radius: 6px; padding: 5px 8px; margin-bottom: 6px; line-height: 1.45;">
+                    📅 Tự tính số tuần trong tháng theo Lịch báo giảng (3–5 tuần) • Giữ nguyên 100% Kế hoạch chung &amp; nội dung khác.
+                </div>
                 <div class="soket-top-row">
                     <div class="inline-field">
                         <label for="tuTuan">Từ tuần:</label>
@@ -411,11 +433,15 @@
                 </div>
             </div>
 
+            <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#334155;margin:4px 2px 8px 2px;cursor:pointer;">
+                <input type="checkbox" id="soKetOnlyEmpty" checked style="width:15px;height:15px;">
+                <span>Chỉ điền tuần chưa có số liệu (giữ nguyên tuần đã điền &amp; Kế hoạch chung)</span>
+            </label>
             <div class="btn-row">
-                <button type="button" class="btn btn-teal" id="soKetBtn" style="flex: 2;">🚀 Tự động điền Sơ kết</button>
+                <button type="button" class="btn btn-teal" id="soKetBtn" style="flex: 2;">🚀 Tự động điền &amp; Lưu Sơ kết</button>
                 <button type="button" class="btn btn-secondary" id="soKetOpenKhtBtn" style="flex: 1.05;" title="Mở thẳng Sổ chủ nhiệm → Kế hoạch tháng trên trang vnEdu">📂 Mở Kế hoạch tháng</button>
             </div>
-            <div class="status-pill teal" id="soKetStatus">Sẵn sàng — Mở bảng Sơ kết hàng tuần trên vnEdu rồi bấm điền.</div>
+            <div class="status-pill teal" id="soKetStatus">Sẵn sàng — Tự tính số tuần theo LBG, chỉ điền bảng Sơ kết &amp; giữ nguyên nội dung khác.</div>
         </section>
 
         <!-- ==================== TAB 3: UP GIÁO ÁN ==================== -->

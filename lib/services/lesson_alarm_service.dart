@@ -61,6 +61,7 @@ class LessonBellSettings {
   final bool autoDismissLbgNextWeek; // tự tắt thông báo nhắc tạo LBG tuần sau
   final bool autoSyncKySoSdbEnabled; // tự động tải dữ liệu Ký số SĐB khi đồng bộ
   final bool kySoSdbReminderEnabled; // nhắc nhở trong Thông báo khi có file SĐB cần ký số
+  final bool soKetGvcnReminderEnabled; // nhắc nhở khi hết tuần mà chưa điền Sơ kết GVCN
 
   const LessonBellSettings({
     this.enabled = false,
@@ -89,6 +90,7 @@ class LessonBellSettings {
     this.autoDismissLbgNextWeek = false,
     this.autoSyncKySoSdbEnabled = true,
     this.kySoSdbReminderEnabled = true,
+    this.soKetGvcnReminderEnabled = true,
   });
 
   LessonBellSettings copyWith({
@@ -118,6 +120,7 @@ class LessonBellSettings {
     bool? autoDismissLbgNextWeek,
     bool? autoSyncKySoSdbEnabled,
     bool? kySoSdbReminderEnabled,
+    bool? soKetGvcnReminderEnabled,
   }) {
     return LessonBellSettings(
       enabled: enabled ?? this.enabled,
@@ -158,6 +161,8 @@ class LessonBellSettings {
           autoSyncKySoSdbEnabled ?? this.autoSyncKySoSdbEnabled,
       kySoSdbReminderEnabled:
           kySoSdbReminderEnabled ?? this.kySoSdbReminderEnabled,
+      soKetGvcnReminderEnabled:
+          soKetGvcnReminderEnabled ?? this.soKetGvcnReminderEnabled,
     );
   }
 
@@ -188,6 +193,7 @@ class LessonBellSettings {
         'autoDismissLbgNextWeek': autoDismissLbgNextWeek,
         'autoSyncKySoSdbEnabled': autoSyncKySoSdbEnabled,
         'kySoSdbReminderEnabled': kySoSdbReminderEnabled,
+        'soKetGvcnReminderEnabled': soKetGvcnReminderEnabled,
       };
 
   factory LessonBellSettings.fromJson(Map<String, dynamic> json) {
@@ -236,6 +242,7 @@ class LessonBellSettings {
       autoDismissLbgNextWeek: json['autoDismissLbgNextWeek'] == true,
       autoSyncKySoSdbEnabled: json['autoSyncKySoSdbEnabled'] != false,
       kySoSdbReminderEnabled: json['kySoSdbReminderEnabled'] != false,
+      soKetGvcnReminderEnabled: json['soKetGvcnReminderEnabled'] != false,
     );
   }
 
@@ -923,6 +930,46 @@ class LessonAlarmService {
       );
     } catch (e) {
       debugPrint('showKySoSdbPendingNotification warning: $e');
+    }
+  }
+
+  Future<void> showSoKetGvcnPendingNotification({
+    required int thang,
+    required String lopName,
+    required List<String> missingWeekLabels,
+    required LessonBellSettings settings,
+  }) async {
+    if (!settings.soKetGvcnReminderEnabled) return;
+    if (missingWeekLabels.isEmpty) return;
+    if (!_initialized) {
+      await initialize();
+    }
+    final lopPrefix = lopName.trim().isNotEmpty ? 'Lớp ${lopName.trim()} • ' : '';
+    final body =
+        '$lopPrefix${missingWeekLabels.join(', ')} đã hết tuần nhưng chưa điền Sơ kết. Mở tab Thông báo để tự điền 1 chạm.';
+    const androidDetails = AndroidNotificationDetails(
+      'dnt_soket_gvcn_reminder',
+      'Nhắc điền Sơ kết GVCN cuối tuần',
+      channelDescription: 'Thông báo khi hết tuần học mà chưa điền bảng Sơ kết GVCN',
+      importance: Importance.high,
+      priority: Priority.high,
+      autoCancel: true,
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    try {
+      await _plugin.show(
+        8811,
+        '📋 Chưa điền Sơ kết GVCN Tháng $thang',
+        body,
+        const NotificationDetails(android: androidDetails, iOS: iosDetails),
+        payload: 'soket_gvcn',
+      );
+    } catch (e) {
+      debugPrint('showSoKetGvcnPendingNotification warning: $e');
     }
   }
 

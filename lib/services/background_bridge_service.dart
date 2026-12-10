@@ -325,6 +325,8 @@ class BackgroundBridgeService {
         'MOBILE_SDTH_SIGN_HASH',
         'MOBILE_SDTH_CHECK_FILE',
         'MOBILE_SDTH_UPDATE_STATUS',
+        'MOBILE_SOKET_GET_STATUS',
+        'MOBILE_SOKET_AUTO_FILL',
       };
 
       if (action == 'OPEN_OVERTIME_MODAL') {

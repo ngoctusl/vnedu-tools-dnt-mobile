@@ -173,6 +173,11 @@ class OfflineDashboardData {
   final int kySoGvcnTotalCount;
   final int kySoBghPendingCount;
   final List<String> kySoPendingNames;
+  final int soKetMonth;
+  final String soKetLopName;
+  final int soKetTotalWeeksInMonth;
+  final List<String> soKetMissingWeekLabels;
+  final List<int> soKetMissingWeekNums;
   final Map<String, LocalLbgEdit> localEdits;
   final List<String> reviewPresets;
 
@@ -194,6 +199,11 @@ class OfflineDashboardData {
     this.kySoGvcnTotalCount = 0,
     this.kySoBghPendingCount = 0,
     this.kySoPendingNames = const [],
+    this.soKetMonth = 0,
+    this.soKetLopName = '',
+    this.soKetTotalWeeksInMonth = 0,
+    this.soKetMissingWeekLabels = const [],
+    this.soKetMissingWeekNums = const [],
     this.localEdits = const {},
     this.reviewPresets = const [
       'Học sinh tích cực, hiểu bài.',
@@ -208,6 +218,7 @@ class OfflineCacheService {
   static const String _localEditsKey = 'mobileLbgLocalEdits';
   static const String _lastSyncedKey = 'mobileLastSyncedAt';
   static const String _kySoSdbSummaryKey = 'mobileKySoSdbSummary';
+  static const String _soKetGvcnSummaryKey = 'mobileSoKetGvcnSummary';
 
   final ExtensionStorageService _storage;
 
@@ -225,6 +236,7 @@ class OfflineCacheService {
       _localEditsKey,
       _lastSyncedKey,
       _kySoSdbSummaryKey,
+      _soKetGvcnSummaryKey,
     ]);
 
     final loginInfo = data['loginInfo'] is Map
@@ -394,6 +406,22 @@ class OfflineCacheService {
         ? (kySoRaw['pendingNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
         : <String>[];
 
+    final soKetRaw = data[_soKetGvcnSummaryKey] is Map
+        ? Map<String, dynamic>.from(data[_soKetGvcnSummaryKey] as Map)
+        : <String, dynamic>{};
+    final soKetMonth = (soKetRaw['thang'] as num?)?.toInt() ?? 0;
+    final soKetLopName = (soKetRaw['lopName'] ?? '').toString();
+    final soKetTotalWeeksInMonth = (soKetRaw['totalWeeksInMonth'] as num?)?.toInt() ?? 0;
+    final soKetMissingWeekLabels = soKetRaw['missingWeekLabels'] is List
+        ? (soKetRaw['missingWeekLabels'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : <String>[];
+    final soKetMissingWeekNums = soKetRaw['missingWeekNums'] is List
+        ? (soKetRaw['missingWeekNums'] as List)
+            .map((e) => int.tryParse(e.toString()) ?? 0)
+            .where((e) => e > 0)
+            .toList()
+        : <int>[];
+
     return OfflineDashboardData(
       teacherName: teacherName,
       schoolYear: schoolYear,
@@ -412,6 +440,11 @@ class OfflineCacheService {
       kySoGvcnTotalCount: kySoGvcnTotalCount,
       kySoBghPendingCount: kySoBghPendingCount,
       kySoPendingNames: kySoPendingNames,
+      soKetMonth: soKetMonth,
+      soKetLopName: soKetLopName,
+      soKetTotalWeeksInMonth: soKetTotalWeeksInMonth,
+      soKetMissingWeekLabels: soKetMissingWeekLabels,
+      soKetMissingWeekNums: soKetMissingWeekNums,
       localEdits: localEdits,
       reviewPresets: presets,
     );
@@ -431,6 +464,25 @@ class OfflineCacheService {
         'gvcnTotalCount': gvcnTotalCount,
         'bghPendingCount': bghPendingCount,
         'pendingNames': pendingNames.take(8).toList(),
+        'updatedAt': DateTime.now().toIso8601String(),
+      },
+    });
+  }
+
+  Future<void> saveSoKetGvcnSummary({
+    required int thang,
+    required String lopName,
+    required int totalWeeksInMonth,
+    required List<String> missingWeekLabels,
+    required List<int> missingWeekNums,
+  }) async {
+    await _storage.setItems({
+      _soKetGvcnSummaryKey: {
+        'thang': thang,
+        'lopName': lopName,
+        'totalWeeksInMonth': totalWeeksInMonth,
+        'missingWeekLabels': missingWeekLabels,
+        'missingWeekNums': missingWeekNums,
         'updatedAt': DateTime.now().toIso8601String(),
       },
     });

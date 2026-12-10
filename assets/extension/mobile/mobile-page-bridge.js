@@ -1265,6 +1265,626 @@
     };
   }
 
+
+  // =========================================================================
+  // SỔ CHỦ NHIỆM - KẾ HOẠCH THÁNG / SƠ KẾT GVCN (API trực tiếp + tính tuần theo LBG)
+  // =========================================================================
+  const SOKET_DEFAULTS = {
+    tuTuan: 1,
+    denTuan: 4,
+    xepLoaiChung: 'Tốt',
+    min_di_muon: 0, max_di_muon: 3,
+    min_bo_tiet: 0, max_bo_tiet: 1,
+    min_chuan_bi: 0, max_chuan_bi: 2,
+    min_duoi_5: 0, max_duoi_5: 3,
+    min_yeu_kem: 0, max_yeu_kem: 1,
+    min_thai_do: 0, max_thai_do: 2,
+    min_diem_tot: 3, max_diem_tot: 7,
+    min_viec_tot: 2, max_viec_tot: 6,
+    min_khen: 1, max_khen: 5,
+    min_phe_binh: 0, max_phe_binh: 4,
+    min_tiet_trong: 0, max_tiet_trong: 2,
+    min_tu_quan: 0, max_tu_quan: 3,
+  };
+
+  function skRandInt(min, max) {
+    let mn = parseInt(min, 10);
+    let mx = parseInt(max, 10);
+    if (isNaN(mn)) mn = 0;
+    if (isNaN(mx)) mx = mn;
+    if (mn > mx) { const tmp = mn; mn = mx; mx = tmp; }
+    return Math.floor(Math.random() * (mx - mn + 1)) + mn;
+  }
+
+  function skParseDateMs(raw) {
+    if (!raw) return NaN;
+    if (typeof raw === 'number' && raw > 1e11) return raw;
+    const str = String(raw).trim();
+    const mIso = str.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+    if (mIso) return Date.UTC(+mIso[1], +mIso[2] - 1, +mIso[3]);
+    const mVn = str.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+    if (mVn) {
+      let y = +mVn[3];
+      if (y < 100) y += 2000;
+      return Date.UTC(y, +mVn[2] - 1, +mVn[1]);
+    }
+    return NaN;
+  }
+
+  function skFmtDdMm(ms) {
+    if (!ms || isNaN(ms)) return '';
+    const d = new Date(ms);
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    return `${dd}/${mm}`;
+  }
+
+  async function resolveSchoolWeeksForSoKet(origin, token, uid, year) {
+    const st = await storageGet(['schoolWeeks', 'lbgKhdhData']);
+    let weeks = Array.isArray(st.schoolWeeks)
+      ? st.schoolWeeks
+      : (Array.isArray(st.schoolWeeks?.weeks) ? st.schoolWeeks.weeks : []);
+
+    // Nếu chưa có trong storage, gọi trực tiếp PPCT tuần từ vnEdu
+    if ((!weeks || weeks.length === 0) && token) {
+      for (const cap of [2, 3, 1]) {
+        try {
+          const qs = new URLSearchParams({
+            call: 'edu.phan_phoi_chuong_trinh_tuan.getList',
+            _dc: String(Date.now()),
+            my_user_id: String(uid || ''),
+            app_nam_hoc: String(year),
+            my_token: token,
+            nam_hoc: String(year),
+            cap: String(cap),
+            page: '1',
+            start: '0',
+            limit: '100',
+          });
+          const resp = await fetch(`${origin}/v5/?${qs.toString()}`, { credentials: 'include' });
+          if (!resp.ok) continue;
+          const j = await resp.json();
+          const arr = extractList(j);
+          if (arr.length > 0) {
+            weeks = arr
+              .map((w) => {
+                const tuan = parseInt(String(w.tuan || w.tuan_hoc || w.ten_tuan || w.id || '').replace(/\D/g, ''), 10);
+                const sMs = skParseDateMs(w.tu_ngay || w.ngay_bat_dau || w.start_date || w.tuNgay);
+                const eMs = skParseDateMs(w.den_ngay || w.ngay_ket_thuc || w.end_date || w.denNgay);
+                if (!tuan || isNaN(sMs)) return null;
+                return {
+                  tuan,
+                  startMs: sMs,
+                  endMs: isNaN(eMs) ? sMs + 5 * 86400000 : eMs,
+                  tuNgay: skFmtDdMm(sMs),
+                  denNgay: skFmtDdMm(isNaN(eMs) ? sMs + 5 * 86400000 : eMs),
+                };
+              })
+              .filter(Boolean);
+            if (weeks.length > 0) break;
+          }
+        } catch (_) {}
+      }
+    }
+
+    // Fallback: dựng danh sách tuần từ ngày học thực tế trong LBG
+    if ((!weeks || weeks.length === 0) && Array.isArray(st.lbgKhdhData?.lessons)) {
+      const byW = new Map();
+      for (const l of st.lbgKhdhData.lessons) {
+        const wn = parseInt(String(l.weekKey || l.tuan || '').replace(/\D/g, ''), 10);
+        const dMs = skParseDateMs(l.ngayFull || l.ngay);
+        if (!wn || isNaN(dMs)) continue;
+        const cur = byW.get(wn) || { tuan: wn, minMs: dMs, maxMs: dMs };
+        if (dMs < cur.minMs) cur.minMs = dMs;
+        if (dMs > cur.maxMs) cur.maxMs = dMs;
+        byW.set(wn, cur);
+      }
+      weeks = Array.from(byW.values())
+        .sort((a, b) => a.tuan - b.tuan)
+        .map((x) => {
+          const d = new Date(x.minMs);
+          const dow = d.getUTCDay(); // 0=CN, 1=T2..6=T7
+          const monOffset = dow === 0 ? -6 : 1 - dow;
+          const startMs = x.minMs + monOffset * 86400000;
+          const endMs = startMs + 5 * 86400000;
+          return {
+            tuan: x.tuan,
+            startMs,
+            endMs,
+            tuNgay: skFmtDdMm(startMs),
+            denNgay: skFmtDdMm(endMs),
+          };
+        });
+    }
+
+    return (weeks || [])
+      .map((w) => {
+        const tuan = parseInt(String(w.tuan || w.week || w.id || '').replace(/\D/g, ''), 10);
+        const startMs = typeof w.startMs === 'number' ? w.startMs : skParseDateMs(w.tuNgay || w.tu_ngay);
+        const endMs = typeof w.endMs === 'number' ? w.endMs : (isNaN(startMs) ? NaN : startMs + 5 * 86400000);
+        if (!tuan || isNaN(startMs)) return null;
+        return {
+          tuan,
+          startMs,
+          endMs: isNaN(endMs) ? startMs + 5 * 86400000 : endMs,
+          tuNgay: w.tuNgay || skFmtDdMm(startMs),
+          denNgay: w.denNgay || skFmtDdMm(isNaN(endMs) ? startMs + 5 * 86400000 : endMs),
+        };
+      })
+      .filter(Boolean)
+      .sort((a, b) => a.tuan - b.tuan);
+  }
+
+  function computeLbgMonthWeeks(schoolWeeks, requestedMonth) {
+    // Dùng UTC +7h (giờ Việt Nam) để tính ngày hiện tại ổn định
+    const nowLocalMs = Date.now() + 7 * 3600 * 1000;
+    const nowDate = new Date(nowLocalMs);
+    const todayUtcMs = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate());
+    const nowHourVn = nowDate.getUTCHours();
+
+    const byMonth = new Map();
+    let currentWeekObj = null;
+    for (const w of schoolWeeks) {
+      // Thứ 5 của tuần (startMs + 3 ngày) quyết định tuần thuộc tháng nào (khớp 100% kế hoạch tháng vnEdu)
+      const midMs = w.startMs + 3 * 86400000;
+      const m = new Date(midMs).getUTCMonth() + 1;
+      if (!byMonth.has(m)) byMonth.set(m, []);
+      byMonth.get(m).push({ ...w, month: m });
+      if (todayUtcMs >= w.startMs && todayUtcMs <= w.endMs + 86400000) {
+        currentWeekObj = { ...w, month: m };
+      }
+    }
+
+    let thang = parseInt(requestedMonth, 10) || 0;
+    if (thang < 1 || thang > 12) {
+      thang = currentWeekObj ? currentWeekObj.month : (nowDate.getUTCMonth() + 1);
+    }
+
+    let list = byMonth.get(thang) || [];
+    // Nếu không có dữ liệu LBG cho tháng này (VD chưa đồng bộ), suy 4 tuần cơ bản
+    const fromLbg = list.length > 0;
+    if (!fromLbg) {
+      const y = nowDate.getUTCFullYear();
+      const firstDay = Date.UTC(y, thang - 1, 1);
+      const lastDay = Date.UTC(y, thang, 0);
+      const tmp = [];
+      let cur = firstDay;
+      let idx = 1;
+      while (cur <= lastDay && idx <= 5) {
+        const d = new Date(cur);
+        const dow = d.getUTCDay();
+        const mon = cur + (dow === 0 ? -6 : 1 - dow) * 86400000;
+        const sat = mon + 5 * 86400000;
+        const midM = new Date(mon + 3 * 86400000).getUTCMonth() + 1;
+        if (midM === thang && !tmp.some((x) => x.startMs === mon)) {
+          tmp.push({
+            tuan: idx,
+            startMs: mon,
+            endMs: sat,
+            tuNgay: skFmtDdMm(mon),
+            denNgay: skFmtDdMm(sat),
+            month: thang,
+          });
+          idx++;
+        }
+        cur += 7 * 86400000;
+      }
+      list = tmp;
+    }
+
+    const weeks = list.map((w, i) => {
+      // Hết tuần: đã qua ngày kết thúc (Chủ nhật / tuần sau) HOẶC đang là ngày Thứ 7 từ 12:00 trưa trở đi
+      const isEnded = todayUtcMs > w.endMs || (todayUtcMs === w.endMs && nowHourVn >= 12);
+      const isCurrent = todayUtcMs >= w.startMs && todayUtcMs <= w.endMs + 86400000;
+      return {
+        weekInMonth: i + 1,
+        tuanHoc: w.tuan,
+        tuNgay: w.tuNgay || skFmtDdMm(w.startMs),
+        denNgay: w.denNgay || skFmtDdMm(w.endMs),
+        startMs: w.startMs,
+        endMs: w.endMs,
+        isEnded,
+        isCurrent,
+      };
+    });
+
+    return {
+      thang,
+      fromLbg,
+      totalWeeksInMonth: weeks.length,
+      weeks,
+      availableMonths: Array.from(byMonth.keys()),
+    };
+  }
+
+  async function resolveHomeroomClass(origin, token, uid, year, preferredLopId) {
+    const { info, classes } = await getAuthContext();
+    const myName = normVn(info.teacherName || info.fullName || info.hoTen || info.userName || '');
+    const myUidStr = String(uid || info.myUserId || '').trim();
+    const myGvIdStr = String(info.giaoVienId || info.gvId || '').trim();
+
+    if (preferredLopId) {
+      const found = (classes || []).find((c) => String(c.id || c.lop_hoc_id || '') === String(preferredLopId));
+      return {
+        isGvcn: true,
+        lopHocId: String(preferredLopId),
+        lopName: found ? String(found.tenLop || found.ten_lop || found.name || '') : '',
+      };
+    }
+
+    // 1. Thử lấy danh sách lớp từ Sổ chủ nhiệm (chỉ trả về các lớp GV có quyền trên Sổ chủ nhiệm)
+    let scnList = [];
+    try {
+      const qs = new URLSearchParams({
+        call: 'app.sochunhiem.serv.lop.getLopHocByCondition',
+        caps: '(2,3)',
+        mau: 'thcs',
+        _dc: String(Date.now()),
+        my_user_id: myUidStr,
+        app_nam_hoc: String(year),
+        my_token: token,
+        diem_truong_id: '0',
+        khoi_id: '0',
+        cuoi_cap: '0',
+        page: '1',
+        start: '0',
+        limit: '100',
+      });
+      const resp = await fetch(`${origin}/v5/?${qs.toString()}`, { credentials: 'include' });
+      if (resp.ok) {
+        const txt = (await resp.text()).trim();
+        if (txt && (txt[0] === '{' || txt[0] === '[')) {
+          scnList = extractList(JSON.parse(txt));
+        }
+      }
+    } catch (_) {}
+
+    const matchTeacher = (c) => {
+      if (!c || typeof c !== 'object') return false;
+      const gvId = String(c.giao_vien_id || c.gvcn_id || c.giao_vien_chu_nhiem_id || c.user_id_gvcn || '').trim();
+      if (myUidStr && gvId && gvId === myUidStr) return true;
+      if (myGvIdStr && gvId && gvId === myGvIdStr) return true;
+      const gvName = normVn(c.ten_gvcn || c.gvcn_name || c.giao_vien_chu_nhiem || c.gvcn || c.ho_ten_gvcn || '');
+      if (myName && gvName && (gvName === myName || gvName.includes(myName) || myName.includes(gvName))) return true;
+      return false;
+    };
+
+    // Tìm lớp khớp GVCN trong danh sách Sổ chủ nhiệm hoặc danh sách lớp toàn trường
+    const pick =
+      scnList.find(matchTeacher) ||
+      (classes || []).find(matchTeacher) ||
+      (scnList.length === 1 ? scnList[0] : null);
+
+    if (pick) {
+      const lid = String(pick.id || pick.lop_hoc_id || '').trim();
+      const lname = String(pick.tenLop || pick.ten_lop || pick.name || pick.lop || '').trim();
+      if (lid) {
+        return { isGvcn: true, lopHocId: lid, lopName: lname };
+      }
+    }
+    return { isGvcn: false, lopHocId: '', lopName: '' };
+  }
+
+  async function loadKeHoachThangData(origin, token, uid, year, lopHocId, thang) {
+    const url = `${origin}/v5/?load=app.sochunhiem.serv.keHoachThang&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: String(year),
+      winid: 'dnt_ke_hoach_thang',
+      lop_hoc_id: String(lopHocId),
+      thang: String(thang),
+    });
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    if (!resp.ok) {
+      return { ok: false, error: `HTTP ${resp.status} khi tải Kế hoạch tháng ${thang}` };
+    }
+    const html = await resp.text();
+    if (!html || html.length < 50) {
+      return { ok: false, error: 'Phản hồi Kế hoạch tháng rỗng hoặc hết phiên đăng nhập.' };
+    }
+
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+
+    // 1. Trích xuất nguyên bản nội dung Kế hoạch tháng (noi_dung:html) — tuyệt đối không sửa
+    let noiDungHtml = '';
+    let foundNoiDungField = false;
+    const ndEl =
+      doc.querySelector('textarea[name="noi_dung:html"]') ||
+      doc.querySelector('textarea[name="noi_dung"]') ||
+      doc.querySelector('textarea#noi_dung') ||
+      doc.querySelector('textarea[name*="noi_dung"]');
+    if (ndEl) {
+      foundNoiDungField = true;
+      noiDungHtml = ndEl.value != null ? ndEl.value : (ndEl.textContent || '');
+    }
+
+    // 2. Trích xuất toàn bộ dữ liệu bảng sơ kết hiện có: data[M][muc_id], data[M][tuan-K]
+    const existingRows = {}; // { [mucId]: { muc_id, 'tuan-1': val, ... } }
+    let maxFormWeek = 0;
+    const fields = doc.querySelectorAll('input[name^="data["], select[name^="data["], textarea[name^="data["]');
+    fields.forEach((el) => {
+      const nm = el.getAttribute('name') || '';
+      const m = nm.match(/^data\[(\d+)\]\[([^\]]+)\]$/);
+      if (!m) return;
+      const mucId = parseInt(m[1], 10);
+      const colKey = m[2];
+      if (!existingRows[mucId]) existingRows[mucId] = { muc_id: String(mucId) };
+      let val = '';
+      if (el.tagName === 'SELECT') {
+        const selOpt = el.querySelector('option[selected]') || el.options[el.selectedIndex];
+        val = selOpt ? selOpt.value : (el.value || '');
+      } else if (el.tagName === 'TEXTAREA') {
+        val = el.value != null ? el.value : (el.textContent || '');
+      } else {
+        val = el.getAttribute('value') != null ? el.getAttribute('value') : (el.value || '');
+      }
+      existingRows[mucId][colKey] = String(val).trim();
+      const wm = colKey.match(/^tuan-(\d+)$/);
+      if (wm) {
+        const wn = parseInt(wm[1], 10);
+        if (wn > maxFormWeek) maxFormWeek = wn;
+      }
+    });
+
+    // Fallback: nếu form dùng table rows có input không có name chuẩn (rất hiếm)
+    const hasTableFields = Object.keys(existingRows).length >= 10;
+
+    return {
+      ok: true,
+      foundNoiDungField,
+      noiDungHtml,
+      existingRows,
+      hasTableFields,
+      maxFormWeek: maxFormWeek || 5,
+    };
+  }
+
+  function isSoKetWeekFilled(existingRows, weekIdx) {
+    const colKey = `tuan-${weekIdx}`;
+    let filledCount = 0;
+    let hasXepLoai = false;
+    for (let m = 1; m <= 13; m++) {
+      const row = existingRows[m];
+      const v = row && row[colKey] != null ? String(row[colKey]).trim() : '';
+      if (v !== '') {
+        filledCount++;
+        if (m === 13) hasXepLoai = true;
+      }
+    }
+    return filledCount >= 7 || (hasXepLoai && filledCount >= 4);
+  }
+
+  async function getSoKetGvcnStatus(payload = {}) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    }
+
+    const cls = await resolveHomeroomClass(origin, token, uid, year, payload.lopHocId || '');
+    if (!cls.isGvcn || !cls.lopHocId) {
+      return {
+        ok: true,
+        isGvcn: false,
+        lopHocId: '',
+        lopName: '',
+        thang: parseInt(payload.thang, 10) || (new Date().getMonth() + 1),
+        totalWeeksInMonth: 0,
+        weeks: [],
+        missingEndedWeeks: [],
+        missingEndedWeekNums: [],
+        filledWeekNums: [],
+      };
+    }
+
+    const schoolWeeks = await resolveSchoolWeeksForSoKet(origin, token, uid, year);
+    const monthInfo = computeLbgMonthWeeks(schoolWeeks, payload.thang);
+    const loaded = await loadKeHoachThangData(origin, token, uid, year, cls.lopHocId, monthInfo.thang);
+    if (!loaded.ok) {
+      return { ok: false, error: loaded.error };
+    }
+
+    const weeksWithStatus = monthInfo.weeks.map((w) => {
+      const isFilled = isSoKetWeekFilled(loaded.existingRows, w.weekInMonth);
+      return { ...w, isFilled };
+    });
+
+    const missingEndedWeeks = weeksWithStatus.filter((w) => w.isEnded && !w.isFilled);
+    const filledWeekNums = weeksWithStatus.filter((w) => w.isFilled).map((w) => w.weekInMonth);
+
+    return {
+      ok: true,
+      isGvcn: true,
+      lopHocId: cls.lopHocId,
+      lopName: cls.lopName,
+      thang: monthInfo.thang,
+      fromLbg: monthInfo.fromLbg,
+      totalWeeksInMonth: weeksWithStatus.length,
+      weeks: weeksWithStatus,
+      missingEndedWeeks,
+      missingEndedWeekNums: missingEndedWeeks.map((w) => w.weekInMonth),
+      filledWeekNums,
+      hasNoiDung: Boolean(loaded.noiDungHtml && loaded.noiDungHtml.trim().length > 0),
+    };
+  }
+
+  async function autoFillSoKetGvcn(payload = {}) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy đăng nhập trước.' };
+    }
+
+    const st = await storageGet(['soKetConfigV2']);
+    const cfg = Object.assign({}, SOKET_DEFAULTS, st.soKetConfigV2 || {}, payload.config || {});
+
+    const cls = await resolveHomeroomClass(origin, token, uid, year, payload.lopHocId || '');
+    if (!cls.isGvcn || !cls.lopHocId) {
+      return { ok: false, error: 'Không tìm thấy lớp chủ nhiệm của tài khoản hiện tại.' };
+    }
+
+    const schoolWeeks = await resolveSchoolWeeksForSoKet(origin, token, uid, year);
+    const monthInfo = computeLbgMonthWeeks(schoolWeeks, payload.thang);
+    const loaded = await loadKeHoachThangData(origin, token, uid, year, cls.lopHocId, monthInfo.thang);
+    if (!loaded.ok) {
+      return { ok: false, error: loaded.error };
+    }
+    if (!loaded.hasTableFields || !loaded.foundNoiDungField) {
+      return {
+        ok: false,
+        error: 'Không đọc được đầy đủ biểu mẫu Kế hoạch tháng từ vnEdu (đã hủy lưu để bảo toàn kế hoạch gốc).',
+      };
+    }
+
+    const totalWeeks = Math.max(1, Math.min(5, monthInfo.totalWeeksInMonth || 4));
+    const onlyEmpty = payload.onlyEmpty !== false;
+
+    let targetWeeks = [];
+    if (Array.isArray(payload.targetWeeks) && payload.targetWeeks.length > 0) {
+      targetWeeks = payload.targetWeeks
+        .map((n) => parseInt(n, 10))
+        .filter((n) => n >= 1 && n <= totalWeeks);
+    } else if (payload.onlyEndedMissing === true) {
+      targetWeeks = monthInfo.weeks
+        .filter((w) => w.isEnded && !isSoKetWeekFilled(loaded.existingRows, w.weekInMonth))
+        .map((w) => w.weekInMonth);
+    } else {
+      const tu = Math.max(1, Math.min(totalWeeks, parseInt(cfg.tuTuan, 10) || 1));
+      const den = Math.max(1, Math.min(totalWeeks, parseInt(cfg.denTuan, 10) || totalWeeks));
+      const sW = Math.min(tu, den);
+      const eW = Math.max(tu, den);
+      for (let w = sW; w <= eW; w++) targetWeeks.push(w);
+    }
+
+    if (onlyEmpty) {
+      targetWeeks = targetWeeks.filter((w) => !isSoKetWeekFilled(loaded.existingRows, w));
+    }
+
+    targetWeeks = Array.from(new Set(targetWeeks)).sort((a, b) => a - b);
+    if (targetWeeks.length === 0) {
+      return {
+        ok: true,
+        skipped: true,
+        thang: monthInfo.thang,
+        lopName: cls.lopName,
+        totalWeeksInMonth: totalWeeks,
+        filledWeeks: [],
+        countFilled: 0,
+        msg: `Tháng ${monthInfo.thang} (${totalWeeks} tuần theo LBG) không có tuần trống cần điền.`,
+      };
+    }
+
+    // Clone toàn bộ dữ liệu cũ (giữ nguyên mọi tuần và mọi mục hiện có)
+    const nextRows = {};
+    Object.keys(loaded.existingRows).forEach((k) => {
+      nextRows[k] = Object.assign({}, loaded.existingRows[k]);
+    });
+
+    const genForMuc = (mucId) => {
+      switch (mucId) {
+        case 1: return String(skRandInt(cfg.min_di_muon, cfg.max_di_muon));
+        case 2: return String(skRandInt(cfg.min_bo_tiet, cfg.max_bo_tiet));
+        case 3: return String(skRandInt(cfg.min_chuan_bi, cfg.max_chuan_bi));
+        case 4: return String(skRandInt(cfg.min_duoi_5, cfg.max_duoi_5));
+        case 5: return String(skRandInt(cfg.min_yeu_kem, cfg.max_yeu_kem));
+        case 6: return String(skRandInt(cfg.min_thai_do, cfg.max_thai_do));
+        case 7: return String(skRandInt(cfg.min_diem_tot, cfg.max_diem_tot));
+        case 8: return String(skRandInt(cfg.min_viec_tot, cfg.max_viec_tot));
+        case 9: return String(skRandInt(cfg.min_khen, cfg.max_khen));
+        case 10: return String(skRandInt(cfg.min_phe_binh, cfg.max_phe_binh));
+        case 11: return String(skRandInt(cfg.min_tiet_trong, cfg.max_tiet_trong));
+        case 12: return String(skRandInt(cfg.min_tu_quan, cfg.max_tu_quan));
+        case 13: return String(cfg.xepLoaiChung || 'Tốt');
+        default: return '';
+      }
+    };
+
+    let countFilled = 0;
+    for (let m = 1; m <= 13; m++) {
+      if (!nextRows[m]) nextRows[m] = { muc_id: String(m) };
+      nextRows[m].muc_id = String(m);
+      for (const w of targetWeeks) {
+        nextRows[m][`tuan-${w}`] = genForMuc(m);
+        countFilled++;
+      }
+    }
+
+    // Dựng payload POST đúng chuẩn app.sochunhiem.serv.keHoach.saveKeHoachThang
+    const form = new URLSearchParams();
+    form.append('my_token', token);
+    form.append('my_user_id', String(uid || ''));
+    form.append('app_nam_hoc', String(year));
+    form.append('lop_hoc_id', String(cls.lopHocId));
+    form.append('thang', String(monthInfo.thang));
+    // Giữ nguyên 100% nội dung Kế hoạch chung / Sinh hoạt tuần / Biện pháp thực hiện
+    form.append('noi_dung:html', loaded.noiDungHtml);
+
+    const mucIds = Object.keys(nextRows)
+      .map((x) => parseInt(x, 10))
+      .filter((x) => !isNaN(x))
+      .sort((a, b) => a - b);
+
+    for (const m of mucIds) {
+      const row = nextRows[m];
+      form.append(`data[${m}][muc_id]`, String(row.muc_id || m));
+      const colKeys = Object.keys(row)
+        .filter((k) => k !== 'muc_id')
+        .sort((a, b) => {
+          const na = parseInt(a.replace(/\D/g, ''), 10) || 0;
+          const nb = parseInt(b.replace(/\D/g, ''), 10) || 0;
+          return na - nb;
+        });
+      for (const ck of colKeys) {
+        const val = row[ck] == null ? '' : String(row[ck]);
+        if (val !== '' || targetWeeks.includes(parseInt(ck.replace(/\D/g, ''), 10))) {
+          form.append(`data[${m}][${ck}]`, val);
+        }
+      }
+    }
+
+    const saveUrl = `${origin}/v5/?call=app.sochunhiem.serv.keHoach.saveKeHoachThang&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const saveResp = await fetch(saveUrl, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: form.toString(),
+    });
+    const saveTxt = await saveResp.text();
+    let saveJson = null;
+    try { saveJson = JSON.parse(saveTxt); } catch (_) {}
+
+    const success = saveResp.ok && saveJson && saveJson.success === true;
+    if (!success) {
+      return {
+        ok: false,
+        error: saveJson?.msg || saveJson?.message || `Lưu Sơ kết thất bại (HTTP ${saveResp.status})`,
+      };
+    }
+
+    return {
+      ok: true,
+      thang: monthInfo.thang,
+      lopHocId: cls.lopHocId,
+      lopName: cls.lopName,
+      totalWeeksInMonth: totalWeeks,
+      filledWeeks: targetWeeks,
+      countFilled,
+      msg: saveJson.msg || 'Thực hiện thành công.',
+    };
+  }
+
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (!request || !request.action) return;
@@ -1359,6 +1979,20 @@
 
       if (request.action === 'MOBILE_SDTH_UPDATE_STATUS') {
         updateStatusFileKySoSmartCa(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SOKET_GET_STATUS') {
+        getSoKetGvcnStatus(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SOKET_AUTO_FILL') {
+        autoFillSoKetGvcn(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

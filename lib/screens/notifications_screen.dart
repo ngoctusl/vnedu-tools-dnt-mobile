@@ -12,6 +12,8 @@ class NotificationsScreen extends StatelessWidget {
   final VoidCallback onJumpToKhdhIssues;
   final VoidCallback onJumpToAccounts;
   final VoidCallback onJumpToKySoSdb;
+  final Future<void> Function() onAutoFillSoKetGvcn;
+  final bool isFillingSoKet;
 
   const NotificationsScreen({
     super.key,
@@ -24,6 +26,8 @@ class NotificationsScreen extends StatelessWidget {
     required this.onJumpToKhdhIssues,
     required this.onJumpToAccounts,
     required this.onJumpToKySoSdb,
+    required this.onAutoFillSoKetGvcn,
+    this.isFillingSoKet = false,
   });
 
   @override
@@ -45,8 +49,11 @@ class NotificationsScreen extends StatelessWidget {
         data.kySoBghPendingCount;
     final showKySoAlert =
         bellSettings.kySoSdbReminderEnabled && kySoTotalPending > 0;
+    final showSoKetAlert = bellSettings.soKetGvcnReminderEnabled &&
+        data.soKetMissingWeekLabels.isNotEmpty;
     final hasAnyAlert = !hasAccount ||
         showKySoAlert ||
+        showSoKetAlert ||
         needCreateNextWeekLbg ||
         finishedUnsignedAlerts.isNotEmpty ||
         data.ppctIssueCount > 0;
@@ -138,6 +145,35 @@ class NotificationsScreen extends StatelessWidget {
                   child: const Text('Ký số ngay'),
                 ),
                 onTap: onJumpToKySoSdb,
+              ),
+            ),
+          ],
+
+          if (showSoKetAlert) ...[
+            const SizedBox(height: 6),
+            Card(
+              color: isDark ? const Color(0xFF042F2E) : const Color(0xFFF0FDFA),
+              child: ListTile(
+                leading: Icon(
+                  Icons.fact_check_rounded,
+                  color: isDark ? const Color(0xFF2DD4BF) : const Color(0xFF0F766E),
+                ),
+                title: Text(
+                  'Chưa điền Sơ kết GVCN Tháng ${data.soKetMonth} (${data.soKetMissingWeekLabels.length} tuần)',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                    color: isDark ? const Color(0xFFCCFBF1) : const Color(0xFF115E59),
+                  ),
+                ),
+                subtitle: Text(
+                  '${data.soKetLopName.isNotEmpty ? 'Lớp ${data.soKetLopName} • ' : ''}${data.soKetMissingWeekLabels.join(', ')}${data.soKetTotalWeeksInMonth > 0 ? ' (Tháng có ${data.soKetTotalWeeksInMonth} tuần theo LBG)' : ''}',
+                  style: const TextStyle(fontSize: 12.5),
+                ),
+                trailing: FilledButton.tonal(
+                  onPressed: isFillingSoKet ? null : onAutoFillSoKetGvcn,
+                  child: Text(isFillingSoKet ? 'Đang điền...' : 'Điền ngay'),
+                ),
               ),
             ),
           ],

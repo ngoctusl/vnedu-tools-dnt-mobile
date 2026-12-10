@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.73`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.74`** *(Dùng cho điện thoại Android và iPhone)*
 
 Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
@@ -8,10 +8,10 @@
 
 ## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.73`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.74`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.73-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.73-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.74-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.74-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
@@ -69,7 +69,9 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.73`?
+## 4. Có gì mới trong bản cập nhật `v1.4.74`?
+
+- **Tự động điền & lưu Sơ kết GVCN trực tiếp qua API vnEdu, tính số tuần chuẩn theo LBG & nhắc khi hết tuần (`v1.4.74`):** Gọi trực tiếp `app.sochunhiem.serv.keHoachThang` và `saveKeHoachThang`, chỉ điền đúng 13 chỉ tiêu Sơ kết GVCN và **giữ nguyên 100%** Kế hoạch chung, Nội dung sinh hoạt tuần, Biện pháp thực hiện cùng các tuần đã điền; tự tính chính xác mỗi tháng có 3, 4 hay 5 tuần dựa theo Lịch báo giảng (`schoolWeeks`/LBG), đồng thời gửi **thông báo nhắc nhở + nút Điền ngay 1 chạm** trong tab Thông báo nếu hết tuần mà chưa điền Sơ kết.
 
 - **Tự động mở VNPT SmartCA khi ký số Lịch báo giảng & tự quay lại ứng dụng khi ký xong (`v1.4.73`):** Khi Thầy/Cô gửi lệnh ký số ở mục **Xuất Lịch báo giảng**, ứng dụng tự động chuyển sang app **VNPT SmartCA** (kèm nút mở nhanh). Ngay khi SmartCA xác nhận ký hoàn tất (áp dụng cho cả **Ký số SĐB** và **Xuất Lịch báo giảng**), ứng dụng tự động quay trở lại **VnEdu Tools - DNT** để xem kết quả ngay.
 

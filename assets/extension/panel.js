@@ -814,23 +814,121 @@ document.addEventListener('DOMContentLoaded', () => {
         showToast('Đã đặt lại mặc định');
     });
 
+    const soKetThangEl = document.getElementById('soKetThang');
+    const soKetCheckBtn = document.getElementById('soKetCheckBtn');
+    const soKetLbgInfo = document.getElementById('soKetLbgInfo');
+    const soKetOnlyEmptyEl = document.getElementById('soKetOnlyEmpty');
+    let soKetLastStatus = null;
+
+    function syncSoKetWeekSelectors(totalWeeks, missingEndedWeekNums = []) {
+        const maxW = Math.max(1, Math.min(5, parseInt(totalWeeks, 10) || 4));
+        const tuEl = document.getElementById('tuTuan');
+        const denEl = document.getElementById('denTuan');
+        if (!tuEl || !denEl) return;
+        const buildOpts = (sel, val) => {
+            sel.innerHTML = '';
+            for (let i = 1; i <= maxW; i++) {
+                const o = document.createElement('option');
+                o.value = String(i);
+                o.textContent = String(i);
+                sel.appendChild(o);
+            }
+            sel.value = String(Math.max(1, Math.min(maxW, val)));
+        };
+        if (Array.isArray(missingEndedWeekNums) && missingEndedWeekNums.length > 0) {
+            buildOpts(tuEl, missingEndedWeekNums[0]);
+            buildOpts(denEl, missingEndedWeekNums[missingEndedWeekNums.length - 1]);
+        } else {
+            const curTu = parseInt(tuEl.value, 10) || 1;
+            buildOpts(tuEl, Math.min(curTu, maxW));
+            buildOpts(denEl, maxW);
+        }
+    }
+
+    function refreshSoKetStatusFromApi(silent = false) {
+        if (!hasChromeRuntime) return;
+        const thangVal = parseInt(soKetThangEl?.value || '0', 10) || 0;
+        if (!silent && soKetLbgInfo) {
+            soKetLbgInfo.textContent = '🔄 Đang đọc số tuần từ LBG & kiểm tra Sơ kết trên vnEdu...';
+        }
+        chrome.runtime.sendMessage({
+            action: 'MOBILE_SOKET_GET_STATUS',
+            payload: { thang: thangVal }
+        }, (response) => {
+            const r = response?.result || response;
+            if (chrome.runtime.lastError || !r || !r.ok) {
+                if (!silent && soKetLbgInfo) {
+                    soKetLbgInfo.textContent = '⚠️ ' + (chrome.runtime.lastError?.message || r?.error || 'Chưa tải được trạng thái Sơ kết (hãy đăng nhập vnEdu trước).');
+                }
+                return;
+            }
+            soKetLastStatus = r;
+            if (!r.isGvcn) {
+                if (soKetLbgInfo) {
+                    soKetLbgInfo.textContent = 'ℹ️ Tài khoản hiện tại không thấy lớp chủ nhiệm trên Sổ chủ nhiệm.';
+                }
+                return;
+            }
+            if (soKetThangEl && thangVal === 0 && r.thang) {
+                soKetThangEl.value = String(r.thang);
+            }
+            syncSoKetWeekSelectors(r.totalWeeksInMonth, r.missingEndedWeekNums || []);
+            if (soKetLbgInfo) {
+                const weekBadges = (r.weeks || []).map(w => {
+                    const stIcon = w.isFilled ? '✅' : (w.isEnded ? '❗' : '⬜');
+                    return `${stIcon} T${w.weekInMonth} (Tuần học ${w.tuanHoc}: ${w.tuNgay}–${w.denNgay})`;
+                }).join(' • ');
+                const lopTxt = r.lopName ? `Lớp ${r.lopName} • ` : '';
+                const missCount = (r.missingEndedWeeks || []).length;
+                const missHint = missCount > 0 ? ` — <b>Còn ${missCount} tuần đã hết chưa điền!</b>` : '';
+                soKetLbgInfo.innerHTML = `📅 <b>${lopTxt}Tháng ${r.thang} (${r.totalWeeksInMonth} tuần theo LBG)</b>${missHint}<br>${weekBadges}`;
+            }
+        });
+    }
+
+    if (soKetCheckBtn) {
+        soKetCheckBtn.addEventListener('click', () => refreshSoKetStatusFromApi(false));
+    }
+    if (soKetThangEl) {
+        soKetThangEl.addEventListener('change', () => refreshSoKetStatusFromApi(false));
+    }
+    // Tự kiểm tra trạng thái khi mở panel
+    setTimeout(() => refreshSoKetStatusFromApi(true), 900);
+
     soKetBtn.addEventListener('click', async () => {
         await saveSoKetConfig();
-        soKetStatus.textContent = '🔄 Đang điền bảng Sơ kết...';
+        const cfgNow = collectSoKetConfig();
+        const thangVal = parseInt(soKetThangEl?.value || '0', 10) || (soKetLastStatus?.thang || 0);
+        const onlyEmpty = soKetOnlyEmptyEl ? soKetOnlyEmptyEl.checked : true;
+        soKetBtn.disabled = true;
+        soKetStatus.textContent = '🔄 Đang đọc Kế hoạch tháng & tự điền bảng Sơ kết (giữ nguyên nội dung khác)...';
         if (hasChromeRuntime) {
-            chrome.runtime.sendMessage({ action: 'RUN_SO_KET' }, (response) => {
-                if (chrome.runtime.lastError || (response && !response.success)) {
-                    soKetStatus.textContent = '❌ Lỗi: ' + (chrome.runtime.lastError?.message || response?.error || 'Không thể chạy script');
+            chrome.runtime.sendMessage({
+                action: 'MOBILE_SOKET_AUTO_FILL',
+                payload: {
+                    thang: thangVal,
+                    onlyEmpty,
+                    config: cfgNow
+                }
+            }, (response) => {
+                soKetBtn.disabled = false;
+                const r = response?.result || response;
+                if (chrome.runtime.lastError || !r || !r.ok) {
+                    const errMsg = chrome.runtime.lastError?.message || r?.error || 'Không thể lưu Sơ kết qua API.';
+                    soKetStatus.textContent = '❌ ' + errMsg;
                     return;
                 }
-                const r = response?.result;
-                if (r && r.countFilled > 0) {
-                    soKetStatus.textContent = `✅ Đã điền xong ${r.countFilled} ô (Tuần ${r.tuTuan} → Tuần ${r.denTuan})!`;
-                    showToast(`Đã điền ${r.countFilled} ô Sơ kết`);
-                } else {
-                    soKetStatus.textContent = '⚠️ Không tìm thấy ô bảng Sơ kết trên màn hình hiện tại. Hãy mở đúng bảng Sơ kết hàng tuần!';
+                if (r.skipped) {
+                    soKetStatus.textContent = 'ℹ️ ' + (r.msg || 'Các tuần được chọn đều đã có dữ liệu (bỏ tick "Chỉ điền tuần trống" nếu muốn ghi đè).');
+                    return;
                 }
+                const wks = (r.filledWeeks || []).map(w => `Tuần ${w}`).join(', ');
+                soKetStatus.textContent = `✅ Đã điền & lưu ${r.countFilled} ô (${wks} - Tháng ${r.thang}/${r.totalWeeksInMonth} tuần LBG${r.lopName ? ' • ' + r.lopName : ''})! Đã giữ nguyên toàn bộ Kế hoạch chung.`;
+                showToast(`Đã lưu Sơ kết ${wks} (Tháng ${r.thang})`);
+                refreshSoKetStatusFromApi(true);
             });
+        } else {
+            soKetBtn.disabled = false;
         }
     });
 
