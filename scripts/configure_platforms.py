@@ -1508,9 +1508,9 @@ import kotlin.math.sqrt
 class FaceEmbedder(context: Context) {
     private val appCtx = context.applicationContext
     private var interpreter: Interpreter? = null
-    private var inputW: Int = 112
-    private var inputH: Int = 112
-    private var outputDim: Int = 192
+    private var inputW: Int = 160
+    private var inputH: Int = 160
+    private var outputDim: Int = 512
 
     private val accurateDetector: FaceDetector by lazy {
         val opts = FaceDetectorOptions.Builder()
@@ -1531,7 +1531,7 @@ class FaceEmbedder(context: Context) {
         try {
             val modelBuf = loadModelBuffer() ?: return
             val opts = Interpreter.Options().apply {
-                setNumThreads(2)
+                setNumThreads(4)
             }
             val interp = Interpreter(modelBuf, opts)
             val inShape = interp.getInputTensor(0).shape()
@@ -1550,7 +1550,7 @@ class FaceEmbedder(context: Context) {
     }
 
     private fun loadModelBuffer(): ByteBuffer? {
-        val assetPath = "flutter_assets/assets/models/mobilefacenet.tflite"
+        val assetPath = "flutter_assets/assets/models/facenet_512.tflite"
         try {
             appCtx.assets.openFd(assetPath).use { fd ->
                 FileInputStream(fd.fileDescriptor).use { fis ->
@@ -1596,12 +1596,12 @@ class FaceEmbedder(context: Context) {
             val eyeDy = rightPt.y - leftPt.y
             val eyeDist = sqrt((eyeDx * eyeDx + eyeDy * eyeDy).toDouble()).toFloat()
             if (eyeDist >= 10f) {
-                val scaleX = inputW / 112.0f
-                val scaleY = inputH / 112.0f
+                val scaleX = inputW / 160.0f
+                val scaleY = inputH / 160.0f
                 val srcPts = floatArrayOf(leftPt.x, leftPt.y, rightPt.x, rightPt.y)
                 val dstPts = floatArrayOf(
-                    38.2946f * scaleX, 51.6963f * scaleY,
-                    73.5318f * scaleX, 51.5014f * scaleY
+                    55.2f * scaleX, 66.4f * scaleY,
+                    104.8f * scaleX, 66.4f * scaleY
                 )
                 val matrix = Matrix()
                 if (matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 2)) {
@@ -1638,8 +1638,11 @@ class FaceEmbedder(context: Context) {
     }
 
     private fun runSingleInference(interp: Interpreter, pixels: IntArray, flipHorizontal: Boolean): FloatArray {
-        val inputBuf = ByteBuffer.allocateDirect(4 * inputW * inputH * 3)
-            .order(ByteOrder.nativeOrder())
+        // Chuẩn hóa từng ảnh (Per-Image Standardization) đúng chuẩn FaceNet-512: x' = (x - mean) / max(std, 1/sqrt(N))
+        val totalVals = inputW * inputH * 3
+        val rgb = FloatArray(totalVals)
+        var sum = 0.0
+        var idx = 0
         for (y in 0 until inputH) {
             val rowOffset = y * inputW
             for (x in 0 until inputW) {
@@ -1648,10 +1651,25 @@ class FaceEmbedder(context: Context) {
                 val r = ((px shr 16) and 0xFF).toFloat()
                 val g = ((px shr 8) and 0xFF).toFloat()
                 val b = (px and 0xFF).toFloat()
-                inputBuf.putFloat((r - 127.5f) / 128.0f)
-                inputBuf.putFloat((g - 127.5f) / 128.0f)
-                inputBuf.putFloat((b - 127.5f) / 128.0f)
+                rgb[idx++] = r
+                rgb[idx++] = g
+                rgb[idx++] = b
+                sum += r + g + b
             }
+        }
+        val mean = (sum / totalVals.toDouble()).toFloat()
+        var sqSum = 0.0
+        for (v in rgb) {
+            val d = (v - mean).toDouble()
+            sqSum += d * d
+        }
+        val minStd = (1.0 / sqrt(totalVals.toDouble())).toFloat()
+        val std = max(sqrt(sqSum / totalVals.toDouble()).toFloat(), minStd)
+
+        val inputBuf = ByteBuffer.allocateDirect(4 * totalVals)
+            .order(ByteOrder.nativeOrder())
+        for (v in rgb) {
+            inputBuf.putFloat((v - mean) / std)
         }
         inputBuf.rewind()
         val output = Array(1) { FloatArray(outputDim) }
@@ -1895,11 +1913,11 @@ class FaceScanActivity : ComponentActivity() {
     private var classFilter: String = ""
     private var startMode: String = "camera"
 
-    // Ngưỡng 3 mức + kiểm tra khoảng cách với người thứ 2 (margin) để giảm tối đa nhận nhầm
-    private val certainThreshold = 0.64f
-    private val strongCertainThreshold = 0.74f
-    private val minCertainMargin = 0.055f
-    private val suspectThreshold = 0.50f
+    // Ngưỡng 3 mức hiệu chỉnh cho FaceNet-512 (VGGFace2 512 chiều) + khoảng cách margin với người thứ 2
+    private val certainThreshold = 0.56f
+    private val strongCertainThreshold = 0.68f
+    private val minCertainMargin = 0.08f
+    private val suspectThreshold = 0.42f
     private val liveTracks = mutableListOf<TrackedFace>()
 
     private val requestCameraLauncher = registerForActivityResult(

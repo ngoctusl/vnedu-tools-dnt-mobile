@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/background_permission_service.dart';
 import '../services/face_recognition_service.dart';
 import '../services/offline_cache_service.dart';
@@ -318,7 +319,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                           : const Icon(Icons.sync_rounded, size: 16),
                       label: Text(
                         bgState.isRunning
-                            ? 'Ngầm ${bgState.done}/${bgState.total}'
+                            ? 'Tải ${bgState.done}/${bgState.total}'
                             : '$count ảnh',
                       ),
                       style: OutlinedButton.styleFrom(
@@ -457,39 +458,122 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                             style: TextStyle(color: cs.onSurfaceVariant),
                           ),
                         )
-                      : ListView.builder(
-                          padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
-                          itemCount: offlineResults.length,
-                          itemBuilder: (ctx, idx) {
-                            final st = offlineResults[idx];
-                            return Card(
-                              margin: const EdgeInsets.only(bottom: 6),
-                              child: ListTile(
-                                onTap: () => _openStudentProfileSheet(
-                                  hoTen: st.hoTen,
-                                  lop: st.lop,
-                                ),
-                                leading: CircleAvatar(
-                                  backgroundColor:
-                                      cs.primary.withValues(alpha: 0.1),
-                                  foregroundColor: cs.primary,
-                                  child: Text(
-                                    st.lop,
-                                    style: const TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: FontWeight.w700,
+                      : ValueListenableBuilder<FaceBgSyncState>(
+                          valueListenable:
+                              FaceRecognitionService.instance.bgSyncNotifier,
+                          builder: (ctx, bgState, _) {
+                            final isDark =
+                                Theme.of(ctx).brightness == Brightness.dark;
+                            return ListView.builder(
+                              padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
+                              itemCount: offlineResults.length,
+                              itemBuilder: (ctx, idx) {
+                                final st = offlineResults[idx];
+                                final hasFace = Platform.isAndroid &&
+                                    bgState.indexedKeys.contains(
+                                      FaceRecognitionService.makeKey(
+                                          st.hoTen, st.lop),
+                                    );
+                                final badgeColor = isDark
+                                    ? const Color(0xFF34D399)
+                                    : const Color(0xFF047857);
+                                final badgeBg = isDark
+                                    ? const Color(0xFF064E3B)
+                                        .withValues(alpha: 0.7)
+                                    : const Color(0xFFD1FAE5);
+                                return Card(
+                                  margin: const EdgeInsets.only(bottom: 6),
+                                  child: ListTile(
+                                    onTap: () => _openStudentProfileSheet(
+                                      hoTen: st.hoTen,
+                                      lop: st.lop,
                                     ),
-                                  ),
-                                ),
-                                title: Text(
-                                  st.hoTen,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w700),
-                                ),
-                                subtitle: Text(
-                                  'Lớp ${st.lop}',
-                                  style: const TextStyle(fontSize: 12),
-                                ),
+                                    leading: Stack(
+                                      clipBehavior: Clip.none,
+                                      children: [
+                                        CircleAvatar(
+                                          backgroundColor:
+                                              cs.primary.withValues(alpha: 0.1),
+                                          foregroundColor: cs.primary,
+                                          child: Text(
+                                            st.lop,
+                                            style: const TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        if (hasFace)
+                                          Positioned(
+                                            right: -2,
+                                            bottom: -2,
+                                            child: Container(
+                                              padding: const EdgeInsets.all(1.5),
+                                              decoration: BoxDecoration(
+                                                color: isDark
+                                                    ? const Color(0xFF10B981)
+                                                    : const Color(0xFF059669),
+                                                shape: BoxShape.circle,
+                                                border: Border.all(
+                                                  color: isDark
+                                                      ? const Color(0xFF1E293B)
+                                                      : Colors.white,
+                                                  width: 1.5,
+                                                ),
+                                              ),
+                                              child: const Icon(
+                                                Icons.check_rounded,
+                                                size: 10,
+                                                color: Colors.white,
+                                              ),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                    title: Text(
+                                      st.hoTen,
+                                      style: const TextStyle(
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                    subtitle: Row(
+                                      children: [
+                                        Text(
+                                          'Lớp ${st.lop}',
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                        if (hasFace) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                                horizontal: 6, vertical: 1.5),
+                                            decoration: BoxDecoration(
+                                              color: badgeBg,
+                                              borderRadius:
+                                                  BorderRadius.circular(6),
+                                            ),
+                                            child: Row(
+                                              mainAxisSize: MainAxisSize.min,
+                                              children: [
+                                                Icon(
+                                                  Icons.face_retouching_natural_rounded,
+                                                  size: 11,
+                                                  color: badgeColor,
+                                                ),
+                                                const SizedBox(width: 3),
+                                                Text(
+                                                  'Đã có ảnh',
+                                                  style: TextStyle(
+                                                    fontSize: 10.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: badgeColor,
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
                                 trailing: IconButton(
                                   tooltip: 'Sao chép tên & lớp',
                                   icon:
@@ -508,6 +592,8 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                                   },
                                 ),
                               ),
+                            );
+                              },
                             );
                           },
                         )),
@@ -546,8 +632,10 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
   String? _error;
   Map<String, dynamic> _info = {};
   Uint8List? _photoBytes;
+  static const String _showExtraPrefKey = 'dnt_student_profile_show_extra_v1';
   String _photoUrl = '';
   bool _photoLoadFailed = false;
+  bool _showExtraInfo = false;
 
   bool _isValidRemotePhotoUrl(String url) {
     final u = url.trim().toLowerCase();
@@ -599,7 +687,27 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
       _info = Map<String, dynamic>.from(widget.initialItem!);
       _loading = false;
     }
+    _loadExtraPref();
     _loadDetail();
+  }
+
+  Future<void> _loadExtraPref() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final saved = prefs.getBool(_showExtraPrefKey) ?? false;
+      if (mounted && saved != _showExtraInfo) {
+        setState(() => _showExtraInfo = saved);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleExtraInfo() async {
+    final next = !_showExtraInfo;
+    setState(() => _showExtraInfo = next);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_showExtraPrefKey, next);
+    } catch (_) {}
   }
 
   Future<void> _loadDetail() async {
@@ -660,6 +768,11 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
         } catch (_) {}
       }
       final rawPhotoUrl = (detailRes['photoUrl'] ?? '').toString().trim();
+      FaceRecognitionService.instance.syncSingleFromDetailIfChanged(
+        hoTen: widget.hoTen,
+        lop: widget.lop,
+        detailRes: detailRes,
+      );
       setState(() {
         _loading = false;
         _loadingPhoto = false;
@@ -876,7 +989,20 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     return str;
   }
 
-  List<Widget> _buildAllInfoRows({
+  bool _isNoiseTechnicalKey(String lowerKey) {
+    if (_hiddenTechnicalKeys.contains(lowerKey)) return true;
+    if (lowerKey == 'id' ||
+        lowerKey.endsWith('_id') ||
+        lowerKey.startsWith('created_') ||
+        lowerKey.startsWith('updated_') ||
+        lowerKey == 'deleted' ||
+        lowerKey == 'is_deleted') {
+      return true;
+    }
+    return false;
+  }
+
+  ({List<Widget> primary, List<Widget> extra}) _buildSplitInfoRows({
     required String dob,
     required String gender,
     required String ethnic,
@@ -885,11 +1011,18 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     required String father,
     required String mother,
   }) {
-    final rows = <Widget>[];
+    final primaryRows = <Widget>[];
+    final extraRows = <Widget>[];
     final shownKeys = <String>{};
     final shownLabelVal = <String>{};
 
-    void addRow(String label, String value, {bool copyable = false, List<String> keys = const []}) {
+    void addRow(
+      List<Widget> target,
+      String label,
+      String value, {
+      bool copyable = false,
+      List<String> keys = const [],
+    }) {
       for (final k in keys) {
         shownKeys.add(k.toLowerCase());
       }
@@ -898,51 +1031,113 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
       final sig = '${label.toLowerCase()}::$v';
       if (shownLabelVal.contains(sig)) return;
       shownLabelVal.add(sig);
-      rows.add(_InfoRow(label: label, value: v, copyable: copyable));
+      target.add(_InfoRow(label: label, value: v, copyable: copyable));
     }
 
-    // Các trường chính ưu tiên hiển thị đầu tiên
+    // Nhóm thông tin quan trọng (luôn hiển thị)
     addRow(
+      primaryRows,
       'Mã học sinh',
       widget.pickField(_info, ['ma_hoc_sinh', 'ma_hs', 'student_code']),
       copyable: true,
       keys: ['ma_hoc_sinh', 'ma_hs', 'student_code'],
     );
     addRow(
+      primaryRows,
       'CCCD / Số định danh',
-      widget.pickField(_info, ['so_dinh_danh_ca_nhan', 'so_dinh_danh', 'cccd', 'so_cmnd', 'cmnd', 'ma_dinh_danh']),
+      widget.pickField(_info, [
+        'so_dinh_danh_ca_nhan',
+        'so_dinh_danh',
+        'cccd',
+        'so_cmnd',
+        'cmnd',
+        'ma_dinh_danh',
+      ]),
       copyable: true,
-      keys: ['so_dinh_danh_ca_nhan', 'so_dinh_danh', 'cccd', 'so_cmnd', 'cmnd', 'ma_dinh_danh'],
+      keys: [
+        'so_dinh_danh_ca_nhan',
+        'so_dinh_danh',
+        'cccd',
+        'so_cmnd',
+        'cmnd',
+        'ma_dinh_danh',
+      ],
     );
-    addRow('Ngày sinh', dob, keys: ['ngay_sinh', 'birthday', 'dob']);
-    addRow('Giới tính', gender, keys: ['gioi_tinh', 'ten_gioi_tinh', 'sex', 'gender']);
-    addRow('Dân tộc', ethnic, keys: ['dan_toc', 'ten_dan_toc']);
-    addRow('Điện thoại', phone, copyable: true, keys: [
-      'dien_thoai', 'sdt', 'mobile', 'so_dien_thoai', 'so_dien_thoai_lien_he',
+    addRow(primaryRows, 'Ngày sinh', dob,
+        keys: ['ngay_sinh', 'birthday', 'dob']);
+    addRow(primaryRows, 'Giới tính', gender,
+        keys: ['gioi_tinh', 'ten_gioi_tinh', 'sex', 'gender']);
+    addRow(primaryRows, 'Dân tộc', ethnic, keys: ['dan_toc', 'ten_dan_toc']);
+    addRow(primaryRows, 'Điện thoại', phone, copyable: true, keys: [
+      'dien_thoai',
+      'sdt',
+      'mobile',
+      'so_dien_thoai',
+      'so_dien_thoai_lien_he',
     ]);
-    addRow('Địa chỉ', address, keys: ['dia_chi', 'cho_o_hien_nay', 'cho_o_hien_tai']);
-    addRow('Họ tên bố', father, keys: ['ho_ten_bo', 'ho_ten_cha', 'ten_bo']);
-    addRow('SĐT bố', widget.pickField(_info, ['dien_thoai_bo', 'sdt_bo', 'phone_bo']),
-        copyable: true, keys: ['dien_thoai_bo', 'sdt_bo', 'phone_bo']);
-    addRow('Họ tên mẹ', mother, keys: ['ho_ten_me', 'ten_me']);
-    addRow('SĐT mẹ', widget.pickField(_info, ['dien_thoai_me', 'sdt_me', 'phone_me']),
-        copyable: true, keys: ['dien_thoai_me', 'sdt_me', 'phone_me']);
+    addRow(primaryRows, 'Địa chỉ', address,
+        keys: ['dia_chi', 'cho_o_hien_nay', 'cho_o_hien_tai']);
+    addRow(primaryRows, 'Họ tên bố', father,
+        keys: ['ho_ten_bo', 'ho_ten_cha', 'ten_bo']);
+    addRow(
+      primaryRows,
+      'SĐT bố',
+      widget.pickField(_info, ['dien_thoai_bo', 'sdt_bo', 'phone_bo']),
+      copyable: true,
+      keys: ['dien_thoai_bo', 'sdt_bo', 'phone_bo'],
+    );
+    addRow(primaryRows, 'Họ tên mẹ', mother, keys: ['ho_ten_me', 'ten_me']);
+    addRow(
+      primaryRows,
+      'SĐT mẹ',
+      widget.pickField(_info, ['dien_thoai_me', 'sdt_me', 'phone_me']),
+      copyable: true,
+      keys: ['dien_thoai_me', 'sdt_me', 'phone_me'],
+    );
+    addRow(
+      primaryRows,
+      'Người giám hộ',
+      widget.pickField(
+          _info, ['ho_ten_nguoi_giam_ho', 'nguoi_giam_ho', 'ten_nguoi_giam_ho']),
+      keys: ['ho_ten_nguoi_giam_ho', 'nguoi_giam_ho', 'ten_nguoi_giam_ho'],
+    );
+    addRow(
+      primaryRows,
+      'SĐT người giám hộ',
+      widget.pickField(_info, [
+        'dien_thoai_nguoi_giam_ho',
+        'sdt_nguoi_giam_ho',
+        'phone_nguoi_giam_ho',
+      ]),
+      copyable: true,
+      keys: [
+        'dien_thoai_nguoi_giam_ho',
+        'sdt_nguoi_giam_ho',
+        'phone_nguoi_giam_ho',
+      ],
+    );
 
-    // Toàn bộ các trường thông tin còn lại từ vnEdu
+    // Nhóm thông tin phụ (ẩn mặc định, chạm để xem thêm)
     for (final entry in _info.entries) {
       final rawKey = entry.key.toString();
       final lowerKey = rawKey.trim().toLowerCase();
       if (lowerKey.isEmpty ||
           shownKeys.contains(lowerKey) ||
-          _hiddenTechnicalKeys.contains(lowerKey)) {
+          _isNoiseTechnicalKey(lowerKey)) {
         continue;
       }
       final val = _formatDynamicValue(lowerKey, entry.value);
       if (val.isEmpty) continue;
       final label = _formatDynamicLabel(rawKey);
-      addRow(label, val, copyable: _isCopyableKey(lowerKey), keys: [lowerKey]);
+      addRow(
+        extraRows,
+        label,
+        val,
+        copyable: _isCopyableKey(lowerKey),
+        keys: [lowerKey],
+      );
     }
-    return rows;
+    return (primary: primaryRows, extra: extraRows);
   }
 
   @override
@@ -1162,8 +1357,8 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                   ),
                 ),
               )
-            else ...[
-              ..._buildAllInfoRows(
+            else ...(() {
+              final split = _buildSplitInfoRows(
                 dob: dob,
                 gender: gender,
                 ethnic: ethnic,
@@ -1171,53 +1366,124 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                 address: address,
                 father: father,
                 mother: mother,
-              ),
-              if (_htrl.isNotEmpty) ...[
-                const SizedBox(height: 12),
-                Text(
-                  'Quá trình học tập (${_htrl.length})',
-                  style: const TextStyle(fontWeight: FontWeight.w700),
-                ),
-                const SizedBox(height: 4),
-                ..._htrl.map((e) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text('• ${_summarizeRecord(e)}',
-                          style: const TextStyle(fontSize: 12.5)),
-                    )),
-              ],
-              if (_khenThuong.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  'Khen thưởng (${_khenThuong.length})',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: isDark ? Colors.green.shade300 : Colors.green.shade700,
+              );
+              final extraCount =
+                  split.extra.length + (_htrl.isNotEmpty ? 1 : 0);
+              final showExtraNow = _showExtraInfo ||
+                  (split.primary.isEmpty &&
+                      _khenThuong.isEmpty &&
+                      _kyLuat.isEmpty);
+              return <Widget>[
+                ...split.primary,
+                if (_khenThuong.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Khen thưởng (${_khenThuong.length})',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: isDark
+                          ? Colors.green.shade300
+                          : Colors.green.shade700,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                ..._khenThuong.map((e) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text('• ${_summarizeRecord(e)}',
-                          style: const TextStyle(fontSize: 12.5)),
-                    )),
-              ],
-              if (_kyLuat.isNotEmpty) ...[
-                const SizedBox(height: 10),
-                Text(
-                  'Kỷ luật (${_kyLuat.length})',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w700,
-                    color: isDark ? Colors.red.shade300 : Colors.red.shade700,
+                  const SizedBox(height: 4),
+                  ..._khenThuong.map((e) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text('• ${_summarizeRecord(e)}',
+                            style: const TextStyle(fontSize: 12.5)),
+                      )),
+                ],
+                if (_kyLuat.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Text(
+                    'Kỷ luật (${_kyLuat.length})',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      color: isDark ? Colors.red.shade300 : Colors.red.shade700,
+                    ),
                   ),
-                ),
-                const SizedBox(height: 4),
-                ..._kyLuat.map((e) => Padding(
-                      padding: const EdgeInsets.only(bottom: 4),
-                      child: Text('• ${_summarizeRecord(e)}',
-                          style: const TextStyle(fontSize: 12.5)),
-                    )),
-              ],
-            ],
+                  const SizedBox(height: 4),
+                  ..._kyLuat.map((e) => Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text('• ${_summarizeRecord(e)}',
+                            style: const TextStyle(fontSize: 12.5)),
+                      )),
+                ],
+                if (extraCount > 0) ...[
+                  const SizedBox(height: 12),
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      onTap: _toggleExtraInfo,
+                      borderRadius: BorderRadius.circular(12),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 10),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.05)
+                              : cs.surfaceContainerHighest
+                                  .withValues(alpha: 0.55),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: cs.outlineVariant.withValues(alpha: 0.65),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(
+                              showExtraNow
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
+                              size: 18,
+                              color: cs.primary,
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                showExtraNow
+                                    ? 'Ẩn bớt thông tin phụ ($extraCount mục)'
+                                    : 'Hiện thêm thông tin khác ($extraCount mục)',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: cs.primary,
+                                ),
+                              ),
+                            ),
+                            Icon(
+                              showExtraNow
+                                  ? Icons.expand_less_rounded
+                                  : Icons.expand_more_rounded,
+                              size: 20,
+                              color: cs.primary,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  if (showExtraNow) ...[
+                    const SizedBox(height: 8),
+                    ...split.extra,
+                    if (_htrl.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        'Quá trình học tập (${_htrl.length})',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 4),
+                      ..._htrl.map((e) => Padding(
+                            padding: const EdgeInsets.only(bottom: 4),
+                            child: Text('• ${_summarizeRecord(e)}',
+                                style: const TextStyle(fontSize: 12.5)),
+                          )),
+                    ],
+                  ],
+                ],
+              ];
+            })(),
           ],
         ),
       ),
@@ -1306,13 +1572,7 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
   String _targetClass = 'ALL';
   int _storedCount = 0;
   bool _autoSyncEnabled = true;
-  bool _indexing = false;
-  bool _cancelRequested = false;
-  int _done = 0;
-  int _total = 0;
-  int _newlyIndexed = 0;
-  String _currentName = '';
-  String _statusMessage = '';
+  String _localWarning = '';
 
   @override
   void initState() {
@@ -1332,7 +1592,7 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
     widget.onCountChanged(map.length);
   }
 
-  Future<void> _startIndexing() async {
+  void _startIndexing() {
     final targets = widget.allStudents.where((s) {
       if (_targetClass == 'ALL') return true;
       return s.lop == _targetClass;
@@ -1340,47 +1600,20 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
 
     if (targets.isEmpty) {
       setState(() {
-        _statusMessage =
+        _localWarning =
             'Chưa có danh sách học sinh offline. Hãy bấm nút Đồng bộ (↻) trước.';
       });
       return;
     }
 
-    setState(() {
-      _indexing = true;
-      _cancelRequested = false;
-      _done = 0;
-      _total = targets.length;
-      _newlyIndexed = 0;
-      _currentName = '';
-      _statusMessage = 'Đang tải ảnh từ vnEdu và tạo dữ liệu nhận diện offline...';
-    });
-
-    final summary = await FaceRecognitionService.instance.indexStudents(
+    setState(() => _localWarning = '');
+    // Chạy bền bỉ trong singleton — không bị hủy khi đóng bảng hay chuyển sang mục khác
+    FaceRecognitionService.instance.startBackgroundAutoSync(
       students: targets,
       onSearchOnline: widget.onSearchOnline,
       onGetDetailOnline: widget.onGetDetailOnline,
-      isCancelled: () => _cancelRequested || !mounted,
-      onProgress: (done, total, newly, name) {
-        if (!mounted) return;
-        setState(() {
-          _done = done;
-          _total = total;
-          _newlyIndexed = newly;
-          _currentName = name;
-        });
-      },
+      isManual: true,
     );
-
-    if (!mounted) return;
-    setState(() {
-      _indexing = false;
-      _storedCount = summary.totalStored;
-      _statusMessage = summary.cancelled
-          ? 'Đã dừng: thêm mới ${summary.newlyIndexed} ảnh (tổng đang lưu ${summary.totalStored} ảnh).'
-          : 'Hoàn tất: thêm mới ${summary.newlyIndexed} ảnh, bỏ qua ${summary.skippedExisting} đã có, ${summary.noPhotoOrFace} HS chưa có ảnh rõ mặt.';
-    });
-    widget.onCountChanged(summary.totalStored);
   }
 
   Future<void> _clearAllFaces() async {
@@ -1407,7 +1640,7 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
     await _loadCount();
     if (mounted) {
       setState(() {
-        _statusMessage = 'Đã xóa toàn bộ dữ liệu khuôn mặt đã lưu.';
+        _localWarning = 'Đã xóa toàn bộ dữ liệu khuôn mặt đã lưu.';
       });
     }
   }
@@ -1423,224 +1656,248 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
     final targetCount = _targetClass == 'ALL'
         ? widget.allStudents.length
         : widget.allStudents.where((s) => s.lop == _targetClass).length;
-    final pct = _total > 0 ? (_done / _total).clamp(0.0, 1.0) : 0.0;
 
-    return Padding(
-      padding: EdgeInsets.fromLTRB(
-        18,
-        14,
-        18,
-        MediaQuery.of(context).viewInsets.bottom + 20,
-      ),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Center(
-            child: Container(
-              width: 40,
-              height: 4,
-              decoration: BoxDecoration(
-                color: cs.outlineVariant,
-                borderRadius: BorderRadius.circular(2),
-              ),
-            ),
+    return ValueListenableBuilder<FaceBgSyncState>(
+      valueListenable: FaceRecognitionService.instance.bgSyncNotifier,
+      builder: (ctx, bgState, _) {
+        final indexing = bgState.isRunning;
+        final storedCount =
+            bgState.indexedCount > 0 ? bgState.indexedCount : _storedCount;
+        final pct =
+            bgState.total > 0 ? (bgState.done / bgState.total).clamp(0.0, 1.0) : 0.0;
+        final statusMsg = _localWarning.isNotEmpty
+            ? _localWarning
+            : bgState.statusMessage;
+
+        return Padding(
+          padding: EdgeInsets.fromLTRB(
+            18,
+            14,
+            18,
+            MediaQuery.of(context).viewInsets.bottom + 20,
           ),
-          const SizedBox(height: 12),
-          Row(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Icon(Icons.face_retouching_natural_rounded,
-                  color: cs.primary, size: 24),
-              const SizedBox(width: 8),
-              const Expanded(
-                child: Text(
-                  'Nhận diện khuôn mặt học sinh (Offline)',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                ),
-              ),
-              IconButton(
-                onPressed: _indexing ? null : () => Navigator.pop(context, false),
-                icon: const Icon(Icons.close_rounded),
-              ),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(
-            widget.autoScanHint && _storedCount == 0
-                ? 'Cần đồng bộ ảnh học sinh từ vnEdu một lần để quét camera offline. Chọn 1 lớp để đồng bộ nhanh (~20 giây).'
-                : 'Hướng camera vào học sinh để hiện tên & lớp ngay trên màn hình, chạm trực tiếp vào tên để mở hồ sơ cá nhân mà không cần chụp ảnh.',
-            style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
-          ),
-          const SizedBox(height: 12),
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(
-              color: cs.primaryContainer.withValues(alpha: 0.35),
-              borderRadius: BorderRadius.circular(14),
-            ),
-            child: Row(
-              children: [
-                Icon(Icons.verified_user_outlined, color: cs.primary, size: 20),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: Text(
-                    'Đã lưu offline: $_storedCount khuôn mặt học sinh',
-                    style: const TextStyle(
-                        fontWeight: FontWeight.w700, fontSize: 13.5),
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: cs.outlineVariant,
+                    borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-                if (_storedCount > 0 && !_indexing)
-                  TextButton(
-                    onPressed: _clearAllFaces,
-                    style: TextButton.styleFrom(
-                      foregroundColor: cs.error,
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    child: const Text('Xóa'),
-                  ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          SwitchListTile(
-            dense: true,
-            contentPadding: EdgeInsets.zero,
-            value: _autoSyncEnabled,
-            title: const Text(
-              'Tự động cập nhật dữ liệu ảnh ngầm',
-              style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
-            ),
-            subtitle: const Text(
-              'Tự động tải ảnh học sinh còn thiếu ở chế độ nền sau mỗi lần đồng bộ vnEdu',
-              style: TextStyle(fontSize: 12),
-            ),
-            onChanged: _indexing
-                ? null
-                : (v) async {
-                    setState(() => _autoSyncEnabled = v);
-                    await FaceRecognitionService.instance.setAutoSyncEnabled(v);
-                    if (v && widget.allStudents.isNotEmpty) {
-                      FaceRecognitionService.instance.startBackgroundAutoSync(
-                        students: widget.allStudents,
-                        onSearchOnline: widget.onSearchOnline,
-                        onGetDetailOnline: widget.onGetDetailOnline,
-                      );
-                    }
-                  },
-          ),
-          const SizedBox(height: 8),
-          if (widget.allStudents.isEmpty)
-            OutlinedButton.icon(
-              onPressed: _indexing
-                  ? null
-                  : () async {
-                      Navigator.pop(context, false);
-                      await widget.onSyncStudentsList();
-                    },
-              icon: const Icon(Icons.sync_rounded),
-              label: const Text('Đồng bộ danh sách học sinh trước'),
-            )
-          else ...[
-            const Text(
-              'Chọn lớp cần đồng bộ ảnh từ vnEdu:',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 6),
-            SizedBox(
-              height: 40,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
+              ),
+              const SizedBox(height: 12),
+              Row(
                 children: [
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ChoiceChip(
-                      selected: _targetClass == 'ALL',
-                      label: Text('Tất cả (${widget.allStudents.length})'),
-                      onSelected: _indexing
-                          ? null
-                          : (_) => setState(() => _targetClass = 'ALL'),
+                  Icon(Icons.face_retouching_natural_rounded,
+                      color: cs.primary, size: 24),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Nhận diện học sinh (Offline)',
+                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                     ),
                   ),
-                  ...classes.map(
-                    (c) => Padding(
-                      padding: const EdgeInsets.only(right: 6),
-                      child: ChoiceChip(
-                        selected: _targetClass == c,
-                        label: Text(c),
-                        onSelected: _indexing
-                            ? null
-                            : (_) => setState(() => _targetClass = c),
-                      ),
-                    ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(context, false),
+                    icon: const Icon(Icons.close_rounded),
                   ),
                 ],
               ),
-            ),
-          ],
-          if (_indexing) ...[
-            const SizedBox(height: 14),
-            LinearProgressIndicator(value: pct, minHeight: 8, borderRadius: BorderRadius.circular(4)),
-            const SizedBox(height: 8),
-            Text(
-              'Đang xử lý $_done/$_total (${(pct * 100).round()}%) • Nhận mới: $_newlyIndexed',
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-            ),
-            if (_currentName.isNotEmpty)
+              const SizedBox(height: 4),
               Text(
-                'Học sinh: $_currentName',
-                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                overflow: TextOverflow.ellipsis,
+                widget.autoScanHint && storedCount == 0
+                    ? 'Cần tải ảnh học sinh từ vnEdu một lần để nhận diện offline. Sau khi bấm tải, bạn có thể đóng bảng này để dùng các mục khác bình thường.'
+                    : 'Hướng camera vào học sinh hoặc chọn từ ảnh sẵn có để hiện tên & lớp ngay trên màn hình, chạm trực tiếp vào tên để mở hồ sơ cá nhân.',
+                style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),
               ),
-          ],
-          if (_statusMessage.isNotEmpty) ...[
-            const SizedBox(height: 10),
-            Text(
-              _statusMessage,
-              style: TextStyle(
-                fontSize: 12.5,
-                color: cs.primary,
-                fontWeight: FontWeight.w600,
+              const SizedBox(height: 12),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer.withValues(alpha: 0.35),
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.verified_user_outlined, color: cs.primary, size: 20),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Text(
+                        'Đã lưu offline: $storedCount khuôn mặt học sinh',
+                        style: const TextStyle(
+                            fontWeight: FontWeight.w700, fontSize: 13.5),
+                      ),
+                    ),
+                    if (storedCount > 0 && !indexing)
+                      TextButton(
+                        onPressed: _clearAllFaces,
+                        style: TextButton.styleFrom(
+                          foregroundColor: cs.error,
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text('Xóa'),
+                      ),
+                  ],
+                ),
               ),
-            ),
-          ],
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                child: _indexing
-                    ? OutlinedButton.icon(
-                        onPressed: () =>
-                            setState(() => _cancelRequested = true),
-                        icon: const Icon(Icons.stop_circle_outlined),
-                        label: const Text('Dừng đồng bộ'),
-                      )
-                    : OutlinedButton.icon(
-                        onPressed: widget.allStudents.isEmpty
-                            ? null
-                            : _startIndexing,
-                        icon: const Icon(Icons.download_for_offline_outlined),
-                        label: Text(
-                          _targetClass == 'ALL'
-                              ? 'Đồng bộ ảnh ($targetCount HS)'
-                              : 'Đồng bộ lớp $_targetClass ($targetCount)',
-                          overflow: TextOverflow.ellipsis,
+              const SizedBox(height: 6),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                value: _autoSyncEnabled,
+                title: const Text(
+                  'Tự động tải dữ liệu ảnh ở chế độ nền',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Tự động tải ảnh học sinh còn thiếu sau mỗi lần đồng bộ vnEdu',
+                  style: TextStyle(fontSize: 12),
+                ),
+                onChanged: indexing
+                    ? null
+                    : (v) async {
+                        setState(() => _autoSyncEnabled = v);
+                        await FaceRecognitionService.instance
+                            .setAutoSyncEnabled(v);
+                        if (v && widget.allStudents.isNotEmpty) {
+                          FaceRecognitionService.instance
+                              .startBackgroundAutoSync(
+                            students: widget.allStudents,
+                            onSearchOnline: widget.onSearchOnline,
+                            onGetDetailOnline: widget.onGetDetailOnline,
+                          );
+                        }
+                      },
+              ),
+              const SizedBox(height: 8),
+              if (widget.allStudents.isEmpty)
+                OutlinedButton.icon(
+                  onPressed: indexing
+                      ? null
+                      : () async {
+                          Navigator.pop(context, false);
+                          await widget.onSyncStudentsList();
+                        },
+                  icon: const Icon(Icons.sync_rounded),
+                  label: const Text('Đồng bộ danh sách học sinh trước'),
+                )
+              else ...[
+                const Text(
+                  'Chọn lớp cần tải ảnh từ vnEdu:',
+                  style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 40,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          selected: _targetClass == 'ALL',
+                          label: Text('Tất cả (${widget.allStudents.length})'),
+                          onSelected: indexing
+                              ? null
+                              : (_) => setState(() => _targetClass = 'ALL'),
                         ),
                       ),
-              ),
-              if (_storedCount > 0 && !_indexing) ...[
-                const SizedBox(width: 8),
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: () => Navigator.pop(context, true),
-                    icon: const Icon(Icons.videocam_rounded),
-                    label: const Text('Nhận diện học sinh'),
+                      ...classes.map(
+                        (c) => Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            selected: _targetClass == c,
+                            label: Text(c),
+                            onSelected: indexing
+                                ? null
+                                : (_) => setState(() => _targetClass = c),
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
+              if (indexing) ...[
+                const SizedBox(height: 14),
+                LinearProgressIndicator(
+                  value: pct,
+                  minHeight: 8,
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  'Đang tải ${bgState.done}/${bgState.total} (${(pct * 100).round()}%) • Nhận mới: ${bgState.newlyIndexed}',
+                  style: const TextStyle(
+                      fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                if (bgState.currentName.isNotEmpty)
+                  Text(
+                    'Học sinh: ${bgState.currentName}',
+                    style:
+                        TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+              ],
+              if (statusMsg.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Text(
+                  statusMsg,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    color: cs.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ],
+              const SizedBox(height: 14),
+              Row(
+                children: [
+                  Expanded(
+                    child: indexing
+                        ? OutlinedButton.icon(
+                            onPressed: () {
+                              FaceRecognitionService.instance
+                                  .stopBackgroundAutoSync();
+                            },
+                            icon: const Icon(Icons.stop_circle_outlined),
+                            label: const Text('Dừng tải'),
+                          )
+                        : OutlinedButton.icon(
+                            onPressed: widget.allStudents.isEmpty
+                                ? null
+                                : _startIndexing,
+                            icon:
+                                const Icon(Icons.download_for_offline_outlined),
+                            label: Text(
+                              _targetClass == 'ALL'
+                                  ? 'Đồng bộ ảnh ($targetCount HS)'
+                                  : 'Đồng bộ lớp $_targetClass ($targetCount)',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                  ),
+                  if (storedCount > 0) ...[
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () => Navigator.pop(context, true),
+                        icon: const Icon(Icons.videocam_rounded),
+                        label: const Text('Nhận diện học sinh'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
             ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }

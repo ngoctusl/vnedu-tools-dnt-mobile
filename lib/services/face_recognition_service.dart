@@ -14,12 +14,14 @@ class FaceEmbeddingEntry {
   final String hoTen;
   final String lop;
   final List<double> emb;
+  final String photoUrl; // URL/tên file ảnh trên vnEdu để phát hiện khi ảnh thay đổi
 
   const FaceEmbeddingEntry({
     required this.key,
     required this.hoTen,
     required this.lop,
     required this.emb,
+    this.photoUrl = '',
   });
 
   Map<String, dynamic> toJson() => {
@@ -27,6 +29,7 @@ class FaceEmbeddingEntry {
         'hoTen': hoTen,
         'lop': lop,
         'emb': emb,
+        if (photoUrl.isNotEmpty) 'photoUrl': photoUrl,
       };
 
   static FaceEmbeddingEntry? fromJson(Map<String, dynamic> m) {
@@ -40,7 +43,14 @@ class FaceEmbeddingEntry {
     final key = (m['key'] ?? FaceRecognitionService.makeKey(hoTen, lop))
         .toString()
         .trim();
-    return FaceEmbeddingEntry(key: key, hoTen: hoTen, lop: lop, emb: emb);
+    final photoUrl = (m['photoUrl'] ?? '').toString().trim();
+    return FaceEmbeddingEntry(
+      key: key,
+      hoTen: hoTen,
+      lop: lop,
+      emb: emb,
+      photoUrl: photoUrl,
+    );
   }
 }
 
@@ -66,34 +76,46 @@ class FaceBgSyncState {
   final bool isRunning;
   final int done;
   final int total;
+  final int newlyIndexed;
   final int indexedCount;
   final String currentName;
+  final String statusMessage;
   final bool autoEnabled;
+  final Set<String> indexedKeys;
 
   const FaceBgSyncState({
     this.isRunning = false,
     this.done = 0,
     this.total = 0,
+    this.newlyIndexed = 0,
     this.indexedCount = 0,
     this.currentName = '',
+    this.statusMessage = '',
     this.autoEnabled = true,
+    this.indexedKeys = const {},
   });
 
   FaceBgSyncState copyWith({
     bool? isRunning,
     int? done,
     int? total,
+    int? newlyIndexed,
     int? indexedCount,
     String? currentName,
+    String? statusMessage,
     bool? autoEnabled,
+    Set<String>? indexedKeys,
   }) {
     return FaceBgSyncState(
       isRunning: isRunning ?? this.isRunning,
       done: done ?? this.done,
       total: total ?? this.total,
+      newlyIndexed: newlyIndexed ?? this.newlyIndexed,
       indexedCount: indexedCount ?? this.indexedCount,
       currentName: currentName ?? this.currentName,
+      statusMessage: statusMessage ?? this.statusMessage,
       autoEnabled: autoEnabled ?? this.autoEnabled,
+      indexedKeys: indexedKeys ?? this.indexedKeys,
     );
   }
 }
@@ -102,9 +124,12 @@ class FaceRecognitionService {
   FaceRecognitionService._();
   static final FaceRecognitionService instance = FaceRecognitionService._();
 
-  // v2 sử dụng căn chỉnh mắt ArcFace 112x112 + Flip-TTA cho độ chính xác cao hơn hẳn
-  static const String _fileName = 'face_embeddings_v2.json';
-  static const String _legacyFileName = 'face_embeddings_v1.json';
+  // v3 sử dụng mô hình FaceNet-512 (InceptionResNetV1 512 chiều + căn chỉnh mắt 160x160 + chuẩn hóa từng ảnh + Flip-TTA)
+  static const String _fileName = 'face_embeddings_v3_fn512.json';
+  static const List<String> _legacyFileNames = [
+    'face_embeddings_v1.json',
+    'face_embeddings_v2.json',
+  ];
   static const String _autoSyncPrefKey = 'dnt_auto_face_sync_v1';
   static const int _noPhotoRetryDays = 7;
 
@@ -128,9 +153,11 @@ class FaceRecognitionService {
   Future<void> _cleanupLegacyStore() async {
     try {
       final dir = await getApplicationDocumentsDirectory();
-      final legacy = File('${dir.path}/$_legacyFileName');
-      if (await legacy.exists()) {
-        await legacy.delete();
+      for (final name in _legacyFileNames) {
+        final legacy = File('${dir.path}/$name');
+        if (await legacy.exists()) {
+          await legacy.delete();
+        }
       }
     } catch (_) {}
   }
@@ -185,7 +212,10 @@ class FaceRecognitionService {
       final decoded = await _readRawStore();
       final items = decoded['items'];
       if (items is! List) {
-        bgSyncNotifier.value = bgSyncNotifier.value.copyWith(indexedCount: 0);
+        bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
+          indexedCount: 0,
+          indexedKeys: const {},
+        );
         return {};
       }
       final map = <String, FaceEmbeddingEntry>{};
@@ -198,8 +228,10 @@ class FaceRecognitionService {
           }
         }
       }
-      bgSyncNotifier.value =
-          bgSyncNotifier.value.copyWith(indexedCount: map.length);
+      bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
+        indexedCount: map.length,
+        indexedKeys: Set<String>.unmodifiable(map.keys),
+      );
       return map;
     } catch (_) {
       return {};
@@ -228,14 +260,16 @@ class FaceRecognitionService {
     final f = await _getStoreFile();
     final existingNoPhoto = noPhotoCheckedAt ?? await _loadNoPhotoMap();
     final payload = {
-      'version': 2,
+      'version': 3,
       'updatedAt': DateTime.now().toIso8601String(),
       'items': map.values.map((e) => e.toJson()).toList(),
       'noPhotoCheckedAt': existingNoPhoto,
     };
     await f.writeAsString(jsonEncode(payload));
-    bgSyncNotifier.value =
-        bgSyncNotifier.value.copyWith(indexedCount: map.length);
+    bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
+      indexedCount: map.length,
+      indexedKeys: Set<String>.unmodifiable(map.keys),
+    );
   }
 
   Future<void> clearAll() async {
@@ -252,6 +286,7 @@ class FaceRecognitionService {
       done: 0,
       total: 0,
       indexedCount: 0,
+      indexedKeys: const {},
       currentName: '',
     );
   }
@@ -339,15 +374,60 @@ class FaceRecognitionService {
         .extractFaceEmbedding(photoBytes);
     if (emb == null || emb.length < 32) return null;
 
+    final rawUrl = (detailRes['photoUrl'] ?? '').toString().trim();
+    final photoSig = _isValidPhotoUrl(rawUrl)
+        ? rawUrl
+        : 'bytes:${photoBytes.length}';
+
     return FaceEmbeddingEntry(
       key: makeKey(st.hoTen, st.lop),
       hoTen: st.hoTen,
       lop: st.lop,
       emb: emb,
+      photoUrl: photoSig,
     );
   }
 
-  /// Tự động cập nhật ngầm dữ liệu khuôn mặt học sinh chưa có trong máy (Android).
+  /// Tự động cập nhật dữ liệu nhận diện cho 1 học sinh khi mở hồ sơ mà phát hiện ảnh trên vnEdu mới/khác ảnh đã lưu.
+  Future<void> syncSingleFromDetailIfChanged({
+    required String hoTen,
+    required String lop,
+    required Map<String, dynamic> detailRes,
+  }) async {
+    if (!Platform.isAndroid) return;
+    final cleanName = hoTen.trim();
+    final cleanLop = lop.trim();
+    if (cleanName.isEmpty) return;
+
+    final rawUrl = (detailRes['photoUrl'] ?? '').toString().trim();
+    final photoBytes = await _extractPhotoBytesFromDetail(detailRes);
+    if (photoBytes == null) return;
+
+    final photoSig = _isValidPhotoUrl(rawUrl)
+        ? rawUrl
+        : 'bytes:${photoBytes.length}';
+    final key = makeKey(cleanName, cleanLop);
+    final store = await loadAll();
+    final existing = store[key];
+    if (existing != null && existing.photoUrl.isNotEmpty && existing.photoUrl == photoSig) {
+      return; // Ảnh trên vnEdu giống hệt ảnh đã lưu -> không cần trích xuất lại
+    }
+
+    final emb = await BackgroundPermissionService.instance
+        .extractFaceEmbedding(photoBytes);
+    if (emb == null || emb.length < 32) return;
+
+    store[key] = FaceEmbeddingEntry(
+      key: key,
+      hoTen: cleanName,
+      lop: cleanLop,
+      emb: emb,
+      photoUrl: photoSig,
+    );
+    await saveAll(store);
+  }
+
+  /// Tải & cập nhật dữ liệu khuôn mặt học sinh chạy bền bỉ ở chế độ nền (không bị hủy khi đóng hộp thoại hay chuyển tab).
   Future<void> startBackgroundAutoSync({
     required List<StudentEntry> students,
     required Future<Map<String, dynamic>> Function(String pattern,
@@ -355,13 +435,14 @@ class FaceRecognitionService {
         onSearchOnline,
     required Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
         onGetDetailOnline,
+    bool isManual = false,
   }) async {
     if (!Platform.isAndroid) return;
     if (students.isEmpty) return;
     if (bgSyncNotifier.value.isRunning || _manualIndexingActive) return;
 
     final enabled = await isAutoSyncEnabled();
-    if (!enabled) return;
+    if (!isManual && !enabled) return;
 
     final store = await loadAll();
     final noPhotoMap = await _loadNoPhotoMap();
@@ -369,11 +450,17 @@ class FaceRecognitionService {
     final retryWindowMs = _noPhotoRetryDays * 24 * 3600 * 1000;
 
     final pending = <StudentEntry>[];
+    int skippedExisting = 0;
     for (final st in students) {
       final key = makeKey(st.hoTen, st.lop);
-      if (store.containsKey(key)) continue;
-      final lastNoPhoto = noPhotoMap[key] ?? 0;
-      if (lastNoPhoto > 0 && (nowMs - lastNoPhoto) < retryWindowMs) continue;
+      if (store.containsKey(key)) {
+        skippedExisting++;
+        continue;
+      }
+      if (!isManual) {
+        final lastNoPhoto = noPhotoMap[key] ?? 0;
+        if (lastNoPhoto > 0 && (nowMs - lastNoPhoto) < retryWindowMs) continue;
+      }
       pending.add(st);
     }
     if (pending.isEmpty) {
@@ -381,6 +468,9 @@ class FaceRecognitionService {
         isRunning: false,
         indexedCount: store.length,
         autoEnabled: enabled,
+        statusMessage: isManual
+            ? 'Tất cả $skippedExisting học sinh đã có dữ liệu khuôn mặt trong máy.'
+            : '',
       );
       return;
     }
@@ -390,12 +480,17 @@ class FaceRecognitionService {
       isRunning: true,
       done: 0,
       total: pending.length,
+      newlyIndexed: 0,
       indexedCount: store.length,
       currentName: pending.first.hoTen,
-      autoEnabled: true,
+      statusMessage:
+          'Đang tải ảnh từ vnEdu ở chế độ nền (bạn có thể đóng bảng này để dùng mục khác)...',
+      autoEnabled: enabled,
     );
 
     int done = 0;
+    int newlyIndexed = 0;
+    int noPhotoOrFace = 0;
     int unsaved = 0;
 
     try {
@@ -405,6 +500,7 @@ class FaceRecognitionService {
         bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
           done: done,
           total: pending.length,
+          newlyIndexed: newlyIndexed,
           indexedCount: store.length,
           currentName: st.hoTen,
         );
@@ -419,39 +515,50 @@ class FaceRecognitionService {
           if (entry != null) {
             store[key] = entry;
             noPhotoMap.remove(key);
+            newlyIndexed++;
             unsaved++;
           } else {
             noPhotoMap[key] = DateTime.now().millisecondsSinceEpoch;
+            noPhotoOrFace++;
             unsaved++;
           }
           if (unsaved >= 5) {
             await saveAll(store, noPhotoCheckedAt: noPhotoMap);
             unsaved = 0;
           }
-        } catch (_) {}
+        } catch (_) {
+          noPhotoOrFace++;
+        }
 
         done++;
         bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
           done: done,
           total: pending.length,
+          newlyIndexed: newlyIndexed,
           indexedCount: store.length,
+          indexedKeys: Set<String>.unmodifiable(store.keys),
           currentName: st.hoTen,
         );
 
-        // Nghỉ nhẹ 250ms giữa mỗi học sinh để giữ giao diện mượt mà & tiết kiệm pin
-        await Future.delayed(const Duration(milliseconds: 250));
+        // Nghỉ nhẹ 180ms giữa mỗi học sinh để giữ giao diện mượt mà & tiết kiệm pin
+        await Future.delayed(const Duration(milliseconds: 180));
       }
 
       if (unsaved > 0) {
         await saveAll(store, noPhotoCheckedAt: noPhotoMap);
       }
     } finally {
+      final stopped = _bgCancelRequested;
       bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
         isRunning: false,
         done: done,
         total: pending.length,
+        newlyIndexed: newlyIndexed,
         indexedCount: store.length,
         currentName: '',
+        statusMessage: stopped
+            ? 'Đã dừng: thêm mới $newlyIndexed ảnh (tổng đang lưu ${store.length} ảnh).'
+            : 'Hoàn tất: thêm mới $newlyIndexed ảnh, bỏ qua $skippedExisting đã có, $noPhotoOrFace HS chưa có ảnh rõ mặt.',
       );
     }
   }

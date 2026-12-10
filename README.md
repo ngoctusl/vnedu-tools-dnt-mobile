@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.47`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.51`** *(Dùng cho điện thoại Android và iPhone)*
 
 Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
@@ -8,10 +8,10 @@
 
 ## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.47`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.51`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.47-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.47-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.51-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.51-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
@@ -39,7 +39,7 @@
 3. **Thông báo (Hình chiếc chuông):** Gom toàn bộ **cảnh báo tiết chưa ký Sổ đầu bài** và **lỗi nhảy tiết phân phối chương trình (PPCT)** vào một chỗ. Nếu có dấu chấm cam hiện số ở góc chuông nghĩa là có tiết cần kiểm tra — bấm vào cảnh báo sẽ mở thẳng đúng ngày/tuần đó.
 4. **Tra cứu (Kính lúp):** Tìm nhanh học sinh theo tên (gõ không dấu cũng tìm được), lọc theo lớp, hoặc dùng **Nhận diện học sinh** (Android) để nhận diện học sinh offline qua camera hoặc chọn từ ảnh sẵn có (dữ liệu ảnh được tự động cập nhật ngầm, phân loại rõ **Chắc chắn** màu xanh và **Gợi ý nghi ngờ top 3** màu cam để chạm mở hồ sơ ngay).
    - Bấm nút **Tìm vnEdu** để tìm học sinh toàn trường trực tuyến.
-   - **Chạm vào tên học sinh** để xem hồ sơ chi tiết: ngày sinh, giới tính, dân tộc, số điện thoại (có nút sao chép nhanh để gọi/nhắn Zalo phụ huynh), địa chỉ, họ tên bố mẹ, quá trình học tập, khen thưởng và kỷ luật.
+   - **Chạm vào tên học sinh** để xem hồ sơ chi tiết: ngày sinh, giới tính, dân tộc, số điện thoại (có nút sao chép nhanh để gọi/nhắn Zalo phụ huynh), địa chỉ, họ tên & SĐT bố mẹ / người giám hộ, CCCD, mã học sinh, khen thưởng và kỷ luật. Các thông tin phụ ít dùng hơn (cùng quá trình học tập) được **thu gọn mặc định** và cho phép **chạm 1 lần để ẩn/hiện** (tự nhớ lựa chọn của Thầy/Cô).
 5. **Tiện ích (Biểu tượng khối màu cam):** Mở trực tiếp **màn hình Tiện ích** gom toàn bộ công cụ hỗ trợ giáo viên vào một nơi duy nhất (Ký SĐB, Xuất LBG, Lịch báo giảng/KHDH, Sơ kết GVCN, Quản lý Giáo án, Thống kê SĐB, Tìm GV dạy thay...). Toàn bộ giao diện bên trong tự đồng bộ Sáng / Tối theo máy.
 6. **Cài đặt (Hình bánh răng):** Nơi lưu tài khoản đăng nhập vnEdu (được khóa bảo mật an toàn trong máy), chọn **Chế độ Sáng / Tối** *(mặc định theo máy)*, cấp **Quyền chạy nền & Không tiết kiệm pin** (để điện thoại không tắt thông báo ngầm) và cài đặt **Báo thức tiết dạy & Thông báo** (chọn giờ Tiết 1 Sáng/Chiều, báo trước 5–15 phút, kiểu chuông, rung, **giọng nói tiếng Việt** *"Chuẩn bị vào tiết..., tại lớp..."*, và tùy chọn **Tự tắt sau 15–20 giây** hoặc **Giữ nguyên trên thanh thông báo** riêng cho từng loại thông báo).
 
@@ -69,21 +69,24 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.47`?
+## 4. Có gì mới trong bản cập nhật `v1.4.51`?
 
-- **Tăng độ tương phản màu chữ toàn ứng dụng (Chế độ Sáng & Chế độ Tối) (`v1.4.47`):** Khắc phục triệt để tình trạng chữ tên bài dạy, tiêu đề Buổi Sáng/Buổi Chiều, nhãn Đã ký/Chưa ký SĐB, thẻ tiến độ % và thống kê bị tối màu khó đọc trên Chế độ Tối; đồng thời làm đậm, sắc nét hơn toàn bộ chữ phụ trên cả giao diện Sáng và Tối.
+- **Cho phép ẩn/hiện các thông tin phụ trong hồ sơ học sinh (`v1.4.51`):** Khi mở chi tiết một học sinh ở mục **Tra cứu**, ứng dụng ưu tiên hiển thị gọn gàng các thông tin quan trọng nhất (Mã học sinh, CCCD/Số định danh, Ngày sinh, Giới tính, Dân tộc, Điện thoại, Địa chỉ, Họ tên & SĐT bố mẹ/người giám hộ, Khen thưởng, Kỷ luật). Toàn bộ các mục phụ ít dùng hơn và *Quá trình học tập* được gom vào nút **Hiện thêm thông tin khác / Ẩn bớt thông tin phụ** ngay bên dưới để Thầy/Cô chạm mở khi cần, đồng thời tự động ghi nhớ trạng thái ẩn/hiện cho các lần xem sau.
+- **Nâng cấp lớn độ chính xác nhận diện khuôn mặt học sinh (`v1.4.50`):** Thay thế mô hình nhận diện cũ bằng **FaceNet-512** (vector đặc trưng 512 chiều) kết hợp căn chỉnh chuẩn mắt và cân bằng sáng khuôn mặt, giảm rõ rệt tình trạng nhận nhầm giữa các em học sinh; dữ liệu khuôn mặt cũ được tự động làm mới khi đồng bộ lại.
+
+- **Tăng độ tương phản màu chữ toàn ứng dụng (Chế độ Sáng & Chế độ Tối) (`v1.4.50`):** Khắc phục triệt để tình trạng chữ tên bài dạy, tiêu đề Buổi Sáng/Buổi Chiều, nhãn Đã ký/Chưa ký SĐB, thẻ tiến độ % và thống kê bị tối màu khó đọc trên Chế độ Tối; đồng thời làm đậm, sắc nét hơn toàn bộ chữ phụ trên cả giao diện Sáng và Tối.
 - **Bổ sung nút Chụp / Dừng camera & Chọn từ ảnh thư viện khi nhận diện khuôn mặt (`v1.4.43`):** Ngoài quét camera trực tiếp, Thầy/Cô có thể bấm **Chụp / Dừng** ngay trên màn hình camera để giữ cố định khung hình (nhận diện tới 15 khuôn mặt cùng lúc) hoặc bấm **Chọn từ ảnh** để chọn ảnh chụp lớp/học sinh có sẵn trong máy, sau đó chạm vào từng thẻ **Họ tên • Lớp** để mở thẳng hồ sơ cá nhân.
 - **Nhận diện khuôn mặt học sinh trực tiếp qua Camera (Offline, không cần chụp ảnh) (`v1.4.42`):** Trong mục **Tra cứu**, chỉ cần đồng bộ ảnh học sinh theo lớp một lần (tự lưu offline trong máy), sau đó bấm **Quét mặt trực tiếp** và hướng camera vào học sinh — **Họ tên và Lớp** sẽ hiện nổi ngay trên khuôn mặt học sinh; chạm thẳng vào tên trên màn hình camera để mở ngay hồ sơ cá nhân đầy đủ mà không cần bấm nút chụp.
 - **Phóng to ảnh học sinh toàn màn hình (`v1.4.41`):** Khi chạm vào ảnh chân dung học sinh trong mục **Tra cứu**, ảnh sẽ mở rộng toàn màn hình và hỗ trợ chụm/mở 2 ngón phóng to tới `5x`.
-- **Thêm nút Làm mới ở tab vnEdu (`v1.4.47`):** Đặt nút **Làm mới** (chữ 2 dòng gọn gàng để tiết kiệm diện tích ngang) ngay cạnh nút **Đồng bộ** ở góc trên tab **vnEdu** để tải lại nhanh trang web vnEdu bất cứ lúc nào.
-- **Bỏ tự động điền khi mở bảng Sơ kết tuần GVCN (`v1.4.47`):** Gỡ công tắc và cơ chế tự động điền khi mở bảng Sơ kết hàng tuần; Thầy/Cô chủ động bấm nút điền khi cần.
-- **Hiển thị Thống kê SĐB trực tiếp ngay trong tab Ký Sổ đầu bài (`v1.4.47`):** Khi bấm **📊 Thống kê**, kết quả chi tiết (Của tôi / Toàn trường, lọc tới hôm nay) hiện ngay bên dưới trong cùng tab **Ký Sổ đầu bài**, không cần nhảy sang trang web vnEdu.
-- **Làm đẹp khu vực thanh tiến độ % trong Ký Sổ đầu bài (`v1.4.47`):** Mở rộng nội dung hiển thị đủ dòng không bị cắt chữ, làm rõ huy hiệu `%` và thanh chạy tiến trình đẹp, dễ nhìn trên cả giao diện Sáng và Tối.
-- **Sửa triệt để Xuất Excel & chuyển sang Chia sẻ trực tiếp (`v1.4.47`):** Khắc phục lỗi bấm **Xuất Excel (.xlsx)** (ở Thống kê thừa giờ, Tìm GV dạy thay...) không phản hồi trên điện thoại — nay bấm **Xuất Excel** sẽ mở thẳng bảng **Chia sẻ** của điện thoại để gửi file `.xlsx` qua Zalo, Gmail hoặc lưu vào máy.
-- **Chuyển toàn bộ nút sao chép ảnh & DS Lớp sang Chia sẻ hình ảnh (`v1.4.47`):** Đổi **Copy DS Lớp** (mục Thông tin) thành **Chia sẻ DS Lớp**, đồng thời đổi các nút copy ảnh bảng (Thống kê thừa giờ, Tìm GV dạy thay) thành **Chia sẻ** để gửi trực tiếp ảnh PNG sắc nét qua Zalo/tin nhắn.
+- **Thêm nút Làm mới ở tab vnEdu (`v1.4.50`):** Đặt nút **Làm mới** (chữ 2 dòng gọn gàng để tiết kiệm diện tích ngang) ngay cạnh nút **Đồng bộ** ở góc trên tab **vnEdu** để tải lại nhanh trang web vnEdu bất cứ lúc nào.
+- **Bỏ tự động điền khi mở bảng Sơ kết tuần GVCN (`v1.4.50`):** Gỡ công tắc và cơ chế tự động điền khi mở bảng Sơ kết hàng tuần; Thầy/Cô chủ động bấm nút điền khi cần.
+- **Hiển thị Thống kê SĐB trực tiếp ngay trong tab Ký Sổ đầu bài (`v1.4.50`):** Khi bấm **📊 Thống kê**, kết quả chi tiết (Của tôi / Toàn trường, lọc tới hôm nay) hiện ngay bên dưới trong cùng tab **Ký Sổ đầu bài**, không cần nhảy sang trang web vnEdu.
+- **Làm đẹp khu vực thanh tiến độ % trong Ký Sổ đầu bài (`v1.4.50`):** Mở rộng nội dung hiển thị đủ dòng không bị cắt chữ, làm rõ huy hiệu `%` và thanh chạy tiến trình đẹp, dễ nhìn trên cả giao diện Sáng và Tối.
+- **Sửa triệt để Xuất Excel & chuyển sang Chia sẻ trực tiếp (`v1.4.50`):** Khắc phục lỗi bấm **Xuất Excel (.xlsx)** (ở Thống kê thừa giờ, Tìm GV dạy thay...) không phản hồi trên điện thoại — nay bấm **Xuất Excel** sẽ mở thẳng bảng **Chia sẻ** của điện thoại để gửi file `.xlsx` qua Zalo, Gmail hoặc lưu vào máy.
+- **Chuyển toàn bộ nút sao chép ảnh & DS Lớp sang Chia sẻ hình ảnh (`v1.4.50`):** Đổi **Copy DS Lớp** (mục Thông tin) thành **Chia sẻ DS Lớp**, đồng thời đổi các nút copy ảnh bảng (Thống kê thừa giờ, Tìm GV dạy thay) thành **Chia sẻ** để gửi trực tiếp ảnh PNG sắc nét qua Zalo/tin nhắn.
 - **Tự động đóng khung phụ trên vnEdu khi quay lại tab vnEdu:** Các cửa sổ/iframe do ứng dụng mở đè trên trang web (như Thống kê thừa giờ, xem trước PDF, Ký số...) sẽ tự động tắt gọn khi Thầy/Cô chuyển tab quay lại **vnEdu**.
 - **Hiển thị đầy đủ toàn bộ trường thông tin học sinh khi tra cứu:** Mở rộng hồ sơ học sinh để hiển thị tất cả các trường dữ liệu trả về từ vnEdu (mã học sinh, CCCD/số định danh, nơi sinh, quê quán, hộ khẩu, SĐT bố/mẹ, diện chính sách, BHYT, toàn bộ quá trình học tập, khen thưởng và kỷ luật).
-- **Tài khoản vnEdu gọn gàng & bảo mật hơn (`v1.4.47`):** Bỏ ô nhập *Tên gợi nhớ* — ứng dụng tự động lấy **Họ tên giáo viên** từ hệ thống sau khi đăng nhập vnEdu thành công; khi bấm xem lại mật khẩu tài khoản đã lưu, điện thoại sẽ yêu cầu **xác minh mở khóa màn hình** (vân tay, khuôn mặt, mã PIN hoặc hình vẽ).
+- **Tài khoản vnEdu gọn gàng & bảo mật hơn (`v1.4.50`):** Bỏ ô nhập *Tên gợi nhớ* — ứng dụng tự động lấy **Họ tên giáo viên** từ hệ thống sau khi đăng nhập vnEdu thành công; khi bấm xem lại mật khẩu tài khoản đã lưu, điện thoại sẽ yêu cầu **xác minh mở khóa màn hình** (vân tay, khuôn mặt, mã PIN hoặc hình vẽ).
 - **Tự động gợi ý mẫu nhận xét nhanh khi ký Sổ đầu bài:** Khi Thầy/Cô dùng cùng một câu nhận xét quá 5 lần lúc ký SĐB, ứng dụng sẽ tự ghi nhớ và đưa lên đầu danh sách **Mẫu nhận xét nhanh** để chạm chọn tức thì.
 - **Các bản trước (`v1.4.31` – `v1.4.34`):** Sửa lỗi không mở được ứng dụng trên Android, sửa lỗi tự ký SĐB chạy ngầm và khôi phục báo thức sau khởi động lại máy; thêm thông tin đếm ngược thời gian vào lớp, thanh chỉnh âm lượng báo thức, đọc tên lớp thuần Việt (*7 a 1*), tùy chọn bật/tắt thông báo điện thoại; sửa toàn bộ nút sao chép bảng/văn bản vào bộ nhớ tạm và hiển thị ngay thông tin học sinh trước khi tải ảnh.
 - **Đổi tên tab Tài khoản thành Cài đặt**: Đổi nhãn và biểu tượng bánh răng cho tab **Cài đặt** ở thanh dưới cùng và tiêu đề màn hình cho đồng nhất, dễ tìm.
