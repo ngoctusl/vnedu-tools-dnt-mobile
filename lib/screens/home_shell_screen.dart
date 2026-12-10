@@ -1266,7 +1266,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           missingWeekNums: const [],
         );
         _lastNotifiedSoKetKey = '';
-        await _reloadDashboardFromCache();
+        await _reloadOfflineCache(rescheduleAlarms: false);
         if (mounted) {
           final filled = (r['filledWeeks'] is List)
               ? (r['filledWeeks'] as List).map((e) => 'Tuần $e').join(', ')
