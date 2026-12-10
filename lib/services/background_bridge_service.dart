@@ -314,7 +314,6 @@ class BackgroundBridgeService {
         'OPEN_KE_HOACH_THANG',
         'OPEN_KYSO_FOLDER_FILES',
         'RUN_API_SIGN',
-        'RUN_API_STATS',
         'FILL_LBG_NOW',
       };
       if (switchToVnEduActions.contains(action) &&
@@ -432,6 +431,19 @@ class BackgroundBridgeService {
     return {'ok': true, 'fromCache': false, ...fallback};
   }
 
+  String _inferMimeType(String filename) {
+    final lower = filename.toLowerCase();
+    if (lower.endsWith('.xlsx')) {
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    }
+    if (lower.endsWith('.xls')) return 'application/vnd.ms-excel';
+    if (lower.endsWith('.png')) return 'image/png';
+    if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+    if (lower.endsWith('.pdf')) return 'application/pdf';
+    if (lower.endsWith('.csv')) return 'text/csv';
+    return 'application/octet-stream';
+  }
+
   Future<bool> _saveAndShareDataUrl(
     String filename,
     String dataUrl,
@@ -446,14 +458,14 @@ class BackgroundBridgeService {
       final safeName = filename.replaceAll(RegExp(r'[^\w.\-\u00C0-\u1EF9 ]+'), '_');
       final file = File('${dir.path}/$safeName');
       await file.writeAsBytes(bytes, flush: true);
+      final mimeType = _inferMimeType(safeName);
       await Share.shareXFiles(
-        [XFile(file.path)],
-        text: 'Xuất từ VnEdu Tools - DNT: $safeName',
+        [XFile(file.path, mimeType: mimeType, name: safeName)],
+        text: safeName,
       );
-      onToast?.call('Đã xuất tệp $safeName');
       return true;
     } catch (e) {
-      onToast?.call('Lỗi xuất tệp: $e');
+      onToast?.call('Lỗi chia sẻ tệp: $e');
       return false;
     }
   }

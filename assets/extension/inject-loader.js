@@ -5284,7 +5284,7 @@
                 await appendLog(`🎉 Thống kê Tuần ${targetWeek} (đến ${todayStr}): Bạn đã ký đủ 100%, không còn tiết nào bỏ sót!${skippedFuture ? ` (đã bỏ qua ${skippedFuture} tiết chưa đến ngày)` : ''}`);
             }
 
-            if (options.manualOpen === true || (options.autoOpenModal === true && myItems.length > 0)) {
+            if (!window.__dntMobileChromeBridgeReady && (options.manualOpen === true || (options.autoOpenModal === true && myItems.length > 0))) {
                 showApiStatsModal(reportObj);
             }
 
@@ -5513,7 +5513,7 @@
         const excelHtml = payload.excelHtml || previewHtml;
         const filename = (payload.filename || 'Thong_ke_thua_gio.xlsx').replace(/\.xls$/i, '.xlsx');
         const copyControlHtml = isMobileModal
-            ? '<button type="button" id="vnedu-ot-copy-mobile" style="background:#ffffff;color:#1d4ed8;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;white-space:nowrap;">🖼️ Lưu ảnh bảng</button>'
+            ? '<button type="button" id="vnedu-ot-copy-mobile" style="background:#ffffff;color:#1d4ed8;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;white-space:nowrap;">📤 Chia sẻ</button>'
             : `<iframe id="vnedu-ot-copy-frame" src="${chrome.runtime.getURL('copy-btn.html')}" allow="clipboard-write; clipboard-read" style="width:168px;height:30px;border:none;border-radius:6px;overflow:hidden;vertical-align:middle;background:#f8fafc;"></iframe>`;
 
         card.innerHTML = `
@@ -5619,14 +5619,19 @@
                         }
                     }
                     if (dataUrl) {
-                        const a = doc.createElement('a');
-                        a.href = dataUrl;
-                        a.download = filename.replace(/\.xlsx$/i, '.png');
-                        doc.body.appendChild(a);
-                        a.click();
-                        a.remove();
-                        mobileCopyBtn.textContent = '✅ Đã lưu ảnh';
-                        setTimeout(() => { mobileCopyBtn.textContent = '🖼️ Lưu ảnh bảng'; }, 2000);
+                        const pngName = filename.replace(/\.xlsx$/i, '.png');
+                        if (typeof window.__dntShareFile === 'function') {
+                            await window.__dntShareFile(dataUrl, pngName, 'image/png');
+                        } else {
+                            const a = doc.createElement('a');
+                            a.href = dataUrl;
+                            a.download = pngName;
+                            doc.body.appendChild(a);
+                            a.click();
+                            a.remove();
+                        }
+                        mobileCopyBtn.textContent = '✅ Đã mở chia sẻ';
+                        setTimeout(() => { mobileCopyBtn.textContent = '📤 Chia sẻ'; }, 2000);
                     }
                 } catch (_) {}
             };
@@ -5641,7 +5646,12 @@
                 weekTotals: new Map(rd.weekTotalsEntries || [])
             };
             const bytes = await window.VnEduExcelReader.buildOvertimeXlsxBytes(rep);
-            const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+            if (typeof window.__dntShareFile === 'function') {
+                await window.__dntShareFile(bytes, filename, mime);
+                return;
+            }
+            const blob = new Blob([bytes], { type: mime });
             const url = URL.createObjectURL(blob);
             const a = doc.createElement('a');
             a.href = url;

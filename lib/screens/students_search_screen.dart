@@ -530,6 +530,228 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     return parts.isNotEmpty ? parts.join(' • ') : m.values.where((v) => v != null && v.toString().trim().isNotEmpty).take(3).join(' • ');
   }
 
+  static const Map<String, String> _vnFieldLabels = {
+    'ma_hoc_sinh': 'Mã học sinh',
+    'ma_hs': 'Mã học sinh',
+    'student_code': 'Mã học sinh',
+    'ma_dinh_danh': 'Mã định danh',
+    'so_dinh_danh': 'Số định danh',
+    'so_dinh_danh_ca_nhan': 'Số định danh cá nhân',
+    'so_cmnd': 'CCCD / CMND',
+    'cmnd': 'CCCD / CMND',
+    'cccd': 'CCCD / CMND',
+    'ngay_cap_cmnd': 'Ngày cấp CCCD',
+    'noi_cap_cmnd': 'Nơi cấp CCCD',
+    'so_so_dang_bo': 'Số sổ đăng bộ',
+    'so_dang_bo': 'Số sổ đăng bộ',
+    'ngay_sinh': 'Ngày sinh',
+    'gioi_tinh': 'Giới tính',
+    'ten_gioi_tinh': 'Giới tính',
+    'dan_toc': 'Dân tộc',
+    'ten_dan_toc': 'Dân tộc',
+    'ton_giao': 'Tôn giáo',
+    'ten_ton_giao': 'Tôn giáo',
+    'quoc_tich': 'Quốc tịch',
+    'ten_quoc_tich': 'Quốc tịch',
+    'noi_sinh': 'Nơi sinh',
+    'ten_noi_sinh': 'Nơi sinh',
+    'que_quan': 'Quê quán',
+    'nguyen_quan': 'Nguyên quán',
+    'dia_chi': 'Địa chỉ',
+    'cho_o_hien_nay': 'Chỗ ở hiện nay',
+    'cho_o_hien_tai': 'Chỗ ở hiện tại',
+    'ho_khau': 'Hộ khẩu thường trú',
+    'ho_khau_thuong_tru': 'Hộ khẩu thường trú',
+    'tinh_thuong_tru': 'Tỉnh/TP thường trú',
+    'huyen_thuong_tru': 'Quận/Huyện thường trú',
+    'xa_thuong_tru': 'Xã/Phường thường trú',
+    'thon_xom': 'Thôn / Bản / Xóm',
+    'dien_thoai': 'Điện thoại',
+    'so_dien_thoai': 'Số điện thoại',
+    'so_dien_thoai_lien_he': 'SĐT liên hệ',
+    'sdt': 'Số điện thoại',
+    'mobile': 'Di động',
+    'email': 'Email',
+    'ho_ten_bo': 'Họ tên bố',
+    'ho_ten_cha': 'Họ tên cha',
+    'nam_sinh_bo': 'Năm sinh bố',
+    'ngay_sinh_bo': 'Ngày sinh bố',
+    'nghe_nghiep_bo': 'Nghề nghiệp bố',
+    'dien_thoai_bo': 'SĐT bố',
+    'sdt_bo': 'SĐT bố',
+    'phone_bo': 'SĐT bố',
+    'ho_ten_me': 'Họ tên mẹ',
+    'nam_sinh_me': 'Năm sinh mẹ',
+    'ngay_sinh_me': 'Ngày sinh mẹ',
+    'nghe_nghiep_me': 'Nghề nghiệp mẹ',
+    'dien_thoai_me': 'SĐT mẹ',
+    'sdt_me': 'SĐT mẹ',
+    'phone_me': 'SĐT mẹ',
+    'nguoi_giam_ho': 'Người giám hộ',
+    'ho_ten_ngh': 'Người giám hộ',
+    'nghe_nghiep_ngh': 'Nghề nghiệp người giám hộ',
+    'dien_thoai_ngh': 'SĐT người giám hộ',
+    'sdt_ngh': 'SĐT người giám hộ',
+    'trang_thai': 'Trạng thái',
+    'ten_trang_thai': 'Trạng thái',
+    'doi_tuong_chinh_sach': 'Đối tượng chính sách',
+    'dien_chinh_sach': 'Diện chính sách',
+    'khu_vuc': 'Khu vực',
+    'ho_ngheo': 'Hộ nghèo',
+    'can_ngheo': 'Hộ cận nghèo',
+    'khuyet_tat': 'Khuyết tật',
+    'loai_khuyet_tat': 'Loại khuyết tật',
+    'ban_tru': 'Bán trú',
+    'noi_tru': 'Nội trú',
+    'doan_vien': 'Đoàn viên',
+    'doi_vien': 'Đội viên',
+    'ngay_vao_doan': 'Ngày vào Đoàn',
+    'ngay_vao_doi': 'Ngày vào Đội',
+    'nam_vao_truong': 'Năm vào trường',
+    'ngay_vao_truong': 'Ngày vào trường',
+    'truong_cu': 'Trường cũ',
+    'lop_cu': 'Lớp cũ',
+    'ghi_chu': 'Ghi chú',
+    'nhom_mau': 'Nhóm máu',
+    'chieu_cao': 'Chiều cao',
+    'can_nang': 'Cân nặng',
+    'so_bhyt': 'Số thẻ BHYT',
+    'ma_bhyt': 'Mã BHYT',
+  };
+
+  static const Set<String> _hiddenTechnicalKeys = {
+    'anh',
+    'anh_dai_dien',
+    'avatar',
+    'avatar_url',
+    'photo',
+    'photo_url',
+    'photo_data_url',
+    'image',
+    'image_url',
+    'img',
+    'hinh_anh',
+    'ho_ten',
+    'full_name',
+    'fullname',
+    'ten_lop',
+    'lop',
+    'token',
+    'my_token',
+    'stt',
+    'row_index',
+  };
+
+  String _formatDynamicLabel(String key) {
+    final lower = key.trim().toLowerCase();
+    if (_vnFieldLabels.containsKey(lower)) return _vnFieldLabels[lower]!;
+    final words = lower
+        .replaceAll(RegExp(r'^ten_'), '')
+        .split(RegExp(r'[_\s]+'))
+        .where((w) => w.isNotEmpty)
+        .map((w) => w[0].toUpperCase() + w.substring(1))
+        .toList();
+    return words.isEmpty ? key : words.join(' ');
+  }
+
+  bool _isCopyableKey(String key) {
+    final l = key.toLowerCase();
+    return l.contains('dien_thoai') ||
+        l.contains('sdt') ||
+        l.contains('phone') ||
+        l.contains('mobile') ||
+        l.contains('cmnd') ||
+        l.contains('cccd') ||
+        l.contains('dinh_danh') ||
+        l.contains('ma_hoc_sinh') ||
+        l.contains('ma_hs') ||
+        l.contains('bhyt') ||
+        l.contains('email');
+  }
+
+  String _formatDynamicValue(String key, dynamic raw) {
+    if (raw == null) return '';
+    if (raw is bool) return raw ? 'Có' : 'Không';
+    if (raw is Map || raw is List) return '';
+    final str = raw.toString().trim();
+    if (str.isEmpty || str == 'null' || str == 'undefined') return '';
+    if (str.startsWith('data:image/') || str.length > 350) return '';
+    final l = key.toLowerCase();
+    if (l == 'gioi_tinh' || l == 'sex' || l == 'gender') {
+      return _formatGender(str);
+    }
+    return str;
+  }
+
+  List<Widget> _buildAllInfoRows({
+    required String dob,
+    required String gender,
+    required String ethnic,
+    required String phone,
+    required String address,
+    required String father,
+    required String mother,
+  }) {
+    final rows = <Widget>[];
+    final shownKeys = <String>{};
+    final shownLabelVal = <String>{};
+
+    void addRow(String label, String value, {bool copyable = false, List<String> keys = const []}) {
+      for (final k in keys) {
+        shownKeys.add(k.toLowerCase());
+      }
+      final v = value.trim();
+      if (v.isEmpty) return;
+      final sig = '${label.toLowerCase()}::$v';
+      if (shownLabelVal.contains(sig)) return;
+      shownLabelVal.add(sig);
+      rows.add(_InfoRow(label: label, value: v, copyable: copyable));
+    }
+
+    // Các trường chính ưu tiên hiển thị đầu tiên
+    addRow(
+      'Mã học sinh',
+      widget.pickField(_info, ['ma_hoc_sinh', 'ma_hs', 'student_code']),
+      copyable: true,
+      keys: ['ma_hoc_sinh', 'ma_hs', 'student_code'],
+    );
+    addRow(
+      'CCCD / Số định danh',
+      widget.pickField(_info, ['so_dinh_danh_ca_nhan', 'so_dinh_danh', 'cccd', 'so_cmnd', 'cmnd', 'ma_dinh_danh']),
+      copyable: true,
+      keys: ['so_dinh_danh_ca_nhan', 'so_dinh_danh', 'cccd', 'so_cmnd', 'cmnd', 'ma_dinh_danh'],
+    );
+    addRow('Ngày sinh', dob, keys: ['ngay_sinh', 'birthday', 'dob']);
+    addRow('Giới tính', gender, keys: ['gioi_tinh', 'ten_gioi_tinh', 'sex', 'gender']);
+    addRow('Dân tộc', ethnic, keys: ['dan_toc', 'ten_dan_toc']);
+    addRow('Điện thoại', phone, copyable: true, keys: [
+      'dien_thoai', 'sdt', 'mobile', 'so_dien_thoai', 'so_dien_thoai_lien_he',
+    ]);
+    addRow('Địa chỉ', address, keys: ['dia_chi', 'cho_o_hien_nay', 'cho_o_hien_tai']);
+    addRow('Họ tên bố', father, keys: ['ho_ten_bo', 'ho_ten_cha', 'ten_bo']);
+    addRow('SĐT bố', widget.pickField(_info, ['dien_thoai_bo', 'sdt_bo', 'phone_bo']),
+        copyable: true, keys: ['dien_thoai_bo', 'sdt_bo', 'phone_bo']);
+    addRow('Họ tên mẹ', mother, keys: ['ho_ten_me', 'ten_me']);
+    addRow('SĐT mẹ', widget.pickField(_info, ['dien_thoai_me', 'sdt_me', 'phone_me']),
+        copyable: true, keys: ['dien_thoai_me', 'sdt_me', 'phone_me']);
+
+    // Toàn bộ các trường thông tin còn lại từ vnEdu
+    for (final entry in _info.entries) {
+      final rawKey = entry.key.toString();
+      final lowerKey = rawKey.trim().toLowerCase();
+      if (lowerKey.isEmpty ||
+          shownKeys.contains(lowerKey) ||
+          _hiddenTechnicalKeys.contains(lowerKey)) {
+        continue;
+      }
+      final val = _formatDynamicValue(lowerKey, entry.value);
+      if (val.isEmpty) continue;
+      final label = _formatDynamicLabel(rawKey);
+      addRow(label, val, copyable: _isCopyableKey(lowerKey), keys: [lowerKey]);
+    }
+    return rows;
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -727,13 +949,15 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                 ),
               )
             else ...[
-              _InfoRow(label: 'Ngày sinh', value: dob),
-              _InfoRow(label: 'Giới tính', value: gender),
-              _InfoRow(label: 'Dân tộc', value: ethnic),
-              _InfoRow(label: 'Điện thoại', value: phone, copyable: true),
-              _InfoRow(label: 'Địa chỉ', value: address),
-              _InfoRow(label: 'Họ tên bố', value: father),
-              _InfoRow(label: 'Họ tên mẹ', value: mother),
+              ..._buildAllInfoRows(
+                dob: dob,
+                gender: gender,
+                ethnic: ethnic,
+                phone: phone,
+                address: address,
+                father: father,
+                mother: mother,
+              ),
               if (_htrl.isNotEmpty) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -741,7 +965,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                   style: const TextStyle(fontWeight: FontWeight.w700),
                 ),
                 const SizedBox(height: 4),
-                ..._htrl.take(6).map((e) => Padding(
+                ..._htrl.map((e) => Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text('• ${_summarizeRecord(e)}',
                           style: const TextStyle(fontSize: 12.5)),
@@ -757,7 +981,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                ..._khenThuong.take(5).map((e) => Padding(
+                ..._khenThuong.map((e) => Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text('• ${_summarizeRecord(e)}',
                           style: const TextStyle(fontSize: 12.5)),
@@ -773,7 +997,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                   ),
                 ),
                 const SizedBox(height: 4),
-                ..._kyLuat.take(5).map((e) => Padding(
+                ..._kyLuat.map((e) => Padding(
                       padding: const EdgeInsets.only(bottom: 4),
                       child: Text('• ${_summarizeRecord(e)}',
                           style: const TextStyle(fontSize: 12.5)),

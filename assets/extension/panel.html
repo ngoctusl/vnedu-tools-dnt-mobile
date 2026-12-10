@@ -237,6 +237,25 @@
                 </div>
             </div>
 
+            <div class="card inline-stats-card" id="inlineApiStatsCard" style="display:none;">
+                <div class="inline-stats-header">
+                    <strong id="inlineStatsTitle">📊 Thống kê SĐB chưa ký</strong>
+                    <button type="button" class="small-btn inline-stats-close" id="inlineStatsCloseBtn" title="Đóng bảng thống kê">✕</button>
+                </div>
+                <div class="inline-stats-controls">
+                    <label class="inline-stats-chk">
+                        <input type="checkbox" id="inlineStatsOnlyToday" checked>
+                        Chỉ hiển thị tới hôm nay
+                    </label>
+                    <div class="inline-stats-tabs">
+                        <button type="button" class="inline-stats-tab active" id="inlineStatsTabMine">👤 Của tôi</button>
+                        <button type="button" class="inline-stats-tab" id="inlineStatsTabAll">🏫 Toàn trường</button>
+                    </div>
+                </div>
+                <div class="inline-stats-summary" id="inlineStatsSummary"></div>
+                <div class="inline-stats-table-wrap" id="inlineStatsTableWrap"></div>
+            </div>
+
             <details class="card sdb-collapsible" id="autoLogDetails" style="padding:5px 8px;">
                 <summary class="sdb-collapsible-summary" style="font-size:12px;">
                     <span id="status" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px;font-weight:600;color:#334155;">Trạng thái: Sẵn sàng</span>
@@ -251,16 +270,6 @@
 
         <!-- ==================== TAB 2: SƠ KẾT GVCN ==================== -->
         <section class="tab-panel" id="tab-soket" role="tabpanel">
-            <div class="toggle-banner teal-banner">
-                <div class="toggle-info">
-                    <span class="toggle-title">⚡ Tự động điền khi mở bảng Sơ kết hàng tuần</span>
-                    <span class="toggle-desc">💡 Vị trí điền: <b>Sổ chủ nhiệm → Kế hoạch tháng → Sơ kết hàng tuần</b></span>
-                </div>
-                <label class="switch teal" title="Bật/Tắt tự động điền Sơ kết hàng tuần">
-                    <input type="checkbox" id="soKetAutoEnabled" checked>
-                    <span class="slider"></span>
-                </label>
-            </div>
             <div class="card" style="padding: 6px 9px;">
                 <div class="soket-top-row">
                     <div class="inline-field">
@@ -916,7 +925,7 @@
             <div class="dt-toolbar-strip">
                 <div class="dt-status-bar" id="dtStatusBar">Chọn giáo viên nghỉ, tuần học, khoảng thứ và tổ chuyên môn rồi bấm <b>Tìm giáo viên dạy thay</b>.</div>
                 <div class="dt-export-bar">
-                    <button type="button" class="btn btn-teal dt-compact-btn" id="dtCopyBtn" disabled title="Copy bảng (dán Excel thành bảng, dán Zalo thành ảnh PNG sắc nét)">📋 Copy / Ảnh</button>
+                    <button type="button" class="btn btn-teal dt-compact-btn" id="dtCopyBtn" disabled title="Chia sẻ hình ảnh bảng lịch dạy thay">📤 Chia sẻ</button>
                     <button type="button" class="btn btn-emerald dt-compact-btn" id="dtExportExcelBtn" disabled title="Tải xuống file Excel (.xlsx) lịch dạy thay">📥 Xuất Excel</button>
                     <label class="dt-same-subj-chk" title="Chỉ hiển thị những giáo viên đang giảng dạy cùng môn với tiết cần dạy thay">
                         <input type="checkbox" id="dtOnlySameSubjChk"> ★ Chỉ cùng môn
@@ -1042,7 +1051,7 @@
             <div class="card info-classes-card">
                 <div class="card-title">
                     <span id="infoClassesTitle">🏫 Toàn bộ Lớp &amp; ID (0 lớp)</span>
-                    <button type="button" class="small-btn" id="copyClassesListBtn" title="Sao chép danh sách Tên lớp + ID + thống kê">📋 Copy DS Lớp</button>
+                    <button type="button" class="small-btn" id="copyClassesListBtn" title="Chia sẻ hình ảnh danh sách lớp + thống kê">📤 Chia sẻ DS Lớp</button>
                 </div>
                 <div class="info-classes-table-wrap">
                     <table>
@@ -1182,7 +1191,7 @@
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
                     <span id="sdbOtModalMeta" style="font-size:12px;color:#475569;font-weight:600;"></span>
                     <div style="display:flex;gap:6px;">
-                        <button type="button" class="small-btn" id="sdbOtCopyBtn">📋 Copy vào Excel</button>
+                        <button type="button" class="small-btn" id="sdbOtCopyBtn" title="Chia sẻ hình ảnh bảng Thống kê thừa giờ">📤 Chia sẻ</button>
                         <button type="button" class="small-btn" id="sdbOtExportExcelBtn" style="background:#047857;color:#fff;border-color:#047857;">📥 Xuất file Excel (.xlsx)</button>
                     </div>
                 </div>

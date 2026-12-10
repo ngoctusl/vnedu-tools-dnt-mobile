@@ -363,7 +363,64 @@
     } catch (_) {}
   } catch (_) {}
 
-  // ---- Intercept Blob & Data URL Downloads (Excel / PDF / PNG export) -> Native Share/Save ----
+  // ---- Native Share File Helper & Blob/Data URL Download Interceptor ----
+  const __dntBlobCache = new Map();
+  try {
+    if (typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
+      const origCreateObjUrl = URL.createObjectURL.bind(URL);
+      URL.createObjectURL = function (obj) {
+        const u = origCreateObjUrl(obj);
+        if (u && obj instanceof Blob) {
+          __dntBlobCache.set(u, obj);
+        }
+        return u;
+      };
+    }
+    if (typeof URL !== 'undefined' && typeof URL.revokeObjectURL === 'function') {
+      const origRevokeObjUrl = URL.revokeObjectURL.bind(URL);
+      URL.revokeObjectURL = function (u) {
+        setTimeout(() => {
+          __dntBlobCache.delete(u);
+          try { origRevokeObjUrl(u); } catch (_) {}
+        }, 5000);
+      };
+    }
+  } catch (_) {}
+
+  function blobToDataUrl(blob) {
+    return new Promise((resolve, reject) => {
+      try {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || ''));
+        reader.onerror = (err) => reject(err);
+        reader.readAsDataURL(blob);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+
+  window.__dntShareFile = async function (input, filename, mimeType) {
+    if (!hasFlutterBridge()) return false;
+    const safeFile = String(filename || 'vnedu_export.xlsx');
+    let dataUrl = '';
+    if (typeof input === 'string' && input.startsWith('data:')) {
+      dataUrl = input;
+    } else if (input instanceof Blob) {
+      dataUrl = await blobToDataUrl(input);
+    } else if (input instanceof Uint8Array || input instanceof ArrayBuffer) {
+      const blob = new Blob([input], { type: mimeType || 'application/octet-stream' });
+      dataUrl = await blobToDataUrl(blob);
+    } else {
+      return false;
+    }
+    if (!dataUrl || !dataUrl.includes(',')) return false;
+    return await callNative('native_save_file', {
+      filename: safeFile,
+      dataUrl: dataUrl
+    });
+  };
+
   document.addEventListener(
     'click',
     (e) => {
@@ -374,24 +431,17 @@
       e.stopPropagation();
       const filename = a.getAttribute('download') || 'vnedu_export.xlsx';
       if (a.href.startsWith('data:')) {
-        callNative('native_save_file', {
-          filename: filename,
-          dataUrl: a.href
-        }).catch(() => {});
+        window.__dntShareFile(a.href, filename).catch(() => {});
+        return;
+      }
+      const cachedBlob = __dntBlobCache.get(a.href);
+      if (cachedBlob) {
+        window.__dntShareFile(cachedBlob, filename).catch(() => {});
         return;
       }
       fetch(a.href)
         .then((r) => r.blob())
-        .then((blob) => {
-          const reader = new FileReader();
-          reader.onloadend = () => {
-            callNative('native_save_file', {
-              filename: filename,
-              dataUrl: String(reader.result || '')
-            }).catch(() => {});
-          };
-          reader.readAsDataURL(blob);
-        })
+        .then((blob) => window.__dntShareFile(blob, filename))
         .catch(() => {});
     },
     true

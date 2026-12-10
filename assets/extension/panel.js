@@ -545,6 +545,114 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
     if (runBtn) runBtn.addEventListener('click', () => startAutoSign('FULL'));
+    let inlineStatsReport = null;
+    let inlineStatsShowAll = false;
+    let inlineStatsOnlyTodayVal = true;
+
+    function renderInlineApiStats(report) {
+        const card = document.getElementById('inlineApiStatsCard');
+        const titleEl = document.getElementById('inlineStatsTitle');
+        const summaryEl = document.getElementById('inlineStatsSummary');
+        const wrapEl = document.getElementById('inlineStatsTableWrap');
+        const btnMine = document.getElementById('inlineStatsTabMine');
+        const btnAll = document.getElementById('inlineStatsTabAll');
+        const chkToday = document.getElementById('inlineStatsOnlyToday');
+        if (!card || !report) return;
+
+        inlineStatsReport = report;
+        card.style.display = 'block';
+        if (chkToday) chkToday.checked = inlineStatsOnlyTodayVal;
+
+        const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        const myAllWeek = Array.isArray(report.myItemsAllWeek) ? report.myItemsAllWeek : (Array.isArray(report.myItems) ? report.myItems : []);
+        const allAllWeek = Array.isArray(report.allItemsAllWeek) ? report.allItemsAllWeek : (Array.isArray(report.allItems) ? report.allItems : []);
+
+        const myFiltered = inlineStatsOnlyTodayVal ? myAllWeek.filter(x => !x.isFuture) : myAllWeek;
+        const allFiltered = inlineStatsOnlyTodayVal ? allAllWeek.filter(x => !x.isFuture) : allAllWeek;
+        const myTotal = myFiltered.reduce((s, x) => s + (Number(x.soTiet) || 0), 0);
+        const allTotal = allFiltered.reduce((s, x) => s + (Number(x.soTiet) || 0), 0);
+        const list = inlineStatsShowAll ? allFiltered : myFiltered;
+
+        if (titleEl) {
+            titleEl.textContent = `📊 Thống kê SĐB chưa ký — Tuần ${report.tuan || '?'} (${report.todayStr || ''})`;
+        }
+        if (summaryEl) {
+            summaryEl.innerHTML = `<b>GV:</b> ${escHtml(report.teacherName || '---')} • ` +
+                `<span class="${myTotal > 0 ? 'inline-stats-warn' : 'inline-stats-ok'}">Còn thiếu: ${myTotal} tiết (${myFiltered.length} mục)</span> • ` +
+                `Toàn trường: <b>${allTotal} tiết</b>` +
+                (inlineStatsOnlyTodayVal && report.skippedFuture > 0 ? ` • <span class="inline-stats-muted">Ẩn ${report.skippedFuture} tiết chưa tới</span>` : '');
+        }
+        if (btnMine) {
+            btnMine.textContent = `👤 Của tôi (${myTotal})`;
+            btnMine.classList.toggle('active', !inlineStatsShowAll);
+        }
+        if (btnAll) {
+            btnAll.textContent = `🏫 Toàn trường (${allTotal})`;
+            btnAll.classList.toggle('active', inlineStatsShowAll);
+        }
+        if (wrapEl) {
+            const colCount = inlineStatsShowAll ? 8 : 7;
+            const rowsHtml = list.length > 0
+                ? list.map((it, idx) => `
+                    <tr class="${it.isFuture ? 'is-future' : ''}">
+                        <td class="c-num">${idx + 1}</td>
+                        <td class="c-date">${escHtml(it.ngay || '—')}</td>
+                        <td class="c-thu">${escHtml(it.thuLabel || '—')} • ${escHtml(it.buoi || '—')}</td>
+                        <td class="c-tiet">${escHtml(it.tiet || '—')}</td>
+                        <td class="c-lop">${escHtml(it.lop || '—')}</td>
+                        <td class="c-mon">${escHtml(it.mon || '—')}</td>
+                        <td class="c-cnt">${escHtml(it.soTiet)}</td>
+                        ${inlineStatsShowAll ? `<td class="c-gv">${escHtml(it.giaoVien || '—')}</td>` : ''}
+                    </tr>`).join('')
+                : `<tr><td colspan="${colCount}" class="inline-stats-empty">🎉 Không còn tiết nào chưa ký ${inlineStatsOnlyTodayVal ? `đến hôm nay (${escHtml(report.todayStr || '')})` : 'trong tuần này'}!</td></tr>`;
+
+            wrapEl.innerHTML = `<table class="inline-stats-table">
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Ngày</th>
+                        <th>Thứ / Buổi</th>
+                        <th>Tiết</th>
+                        <th>Lớp</th>
+                        <th>Môn học</th>
+                        <th>Số tiết</th>
+                        ${inlineStatsShowAll ? '<th>Giáo viên</th>' : ''}
+                    </tr>
+                </thead>
+                <tbody>${rowsHtml}</tbody>
+            </table>`;
+        }
+    }
+
+    const inlineStatsCloseBtn = document.getElementById('inlineStatsCloseBtn');
+    const inlineStatsTabMine = document.getElementById('inlineStatsTabMine');
+    const inlineStatsTabAll = document.getElementById('inlineStatsTabAll');
+    const inlineStatsOnlyToday = document.getElementById('inlineStatsOnlyToday');
+    if (inlineStatsCloseBtn) {
+        inlineStatsCloseBtn.addEventListener('click', () => {
+            const card = document.getElementById('inlineApiStatsCard');
+            if (card) card.style.display = 'none';
+        });
+    }
+    if (inlineStatsTabMine) {
+        inlineStatsTabMine.addEventListener('click', () => {
+            inlineStatsShowAll = false;
+            if (inlineStatsReport) renderInlineApiStats(inlineStatsReport);
+        });
+    }
+    if (inlineStatsTabAll) {
+        inlineStatsTabAll.addEventListener('click', () => {
+            inlineStatsShowAll = true;
+            if (inlineStatsReport) renderInlineApiStats(inlineStatsReport);
+        });
+    }
+    if (inlineStatsOnlyToday) {
+        inlineStatsOnlyToday.addEventListener('change', (e) => {
+            inlineStatsOnlyTodayVal = e.target.checked === true;
+            if (inlineStatsReport) renderInlineApiStats(inlineStatsReport);
+        });
+    }
+
     statsBtn.addEventListener('click', () => {
         const weekFilter = autoSignKhdhWeekSelect ? autoSignKhdhWeekSelect.value : 'CURRENT';
         statsBtn.disabled = true;
@@ -557,7 +665,16 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (chrome.runtime.lastError || !resp?.success || !r?.ok) {
                     showToast('❌ ' + (chrome.runtime.lastError?.message || resp?.error || r?.error || 'Lỗi tải Thống kê'), true);
                 } else {
-                    showToast(`📊 Tuần ${r.tuan}: ${r.myCount} dòng của bạn / ${r.totalRows} toàn trường (${r.elapsed}s)`);
+                    if (r.reportObj) {
+                        inlineStatsShowAll = false;
+                        inlineStatsOnlyTodayVal = true;
+                        renderInlineApiStats(r.reportObj);
+                        const card = document.getElementById('inlineApiStatsCard');
+                        if (card && card.scrollIntoView) {
+                            card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+                        }
+                    }
+                    showToast(`📊 Tuần ${r.tuan}: Thiếu ${r.myCount} tiết của bạn / ${r.totalRows} toàn trường (${r.elapsed}s)`);
                 }
             });
         } else {
@@ -615,7 +732,7 @@ document.addEventListener('DOMContentLoaded', () => {
     ];
 
     const soKetDefaults = {
-        autoEnabled: true,
+        autoEnabled: false,
         tuTuan: '1', denTuan: '4', xepLoaiChung: 'Tốt',
         min_di_muon: '0', max_di_muon: '3', min_bo_tiet: '0', max_bo_tiet: '1',
         min_chuan_bi: '0', max_chuan_bi: '2', min_duoi_5: '0', max_duoi_5: '3',
@@ -638,7 +755,7 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     function collectSoKetConfig() {
-        const cfg = { autoEnabled: soKetAutoEnabled ? soKetAutoEnabled.checked : true };
+        const cfg = { autoEnabled: false };
         soKetFields.forEach(id => {
             const el = document.getElementById(id);
             if (el) cfg[id] = el.value;
@@ -1894,6 +2011,21 @@ document.addEventListener('DOMContentLoaded', () => {
                     });
                 }
                 return await new Promise(resolve => cv.toBlob(resolve, 'image/png'));
+            }
+
+            if (typeof window.__dntShareFile === 'function') {
+                try {
+                    const pngBlob = await buildTablePngBlob();
+                    if (pngBlob) {
+                        const ok = await window.__dntShareFile(pngBlob, 'Danh_sach_lop.png', 'image/png');
+                        if (ok) {
+                            showToast(`📤 Đã mở chia sẻ ảnh bảng ${classes.length} lớp!`);
+                            return;
+                        }
+                    }
+                } catch (e) {
+                    console.warn('⚠️ [VnEdu Tools - DNT] Chia sẻ ảnh DS Lớp lỗi:', e);
+                }
             }
 
             let copiedDual = false;
@@ -3702,6 +3834,21 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!rep) return;
             const htmlStr = `<style>table{border-collapse:collapse;}th,td{border:.5pt solid #000000;font-family:"Times New Roman",serif;font-size:12pt;vertical-align:middle;padding:4px 6px;}td.ot-spacer,th.ot-spacer{border-top:none !important;border-bottom:none !important;background:#ffffff !important;}td.ot-ghost{border:.5pt solid #d9d9d9 !important;background:#ffffff !important;}</style>` + buildOvertimeHtmlTables(rep, true);
             const tableEl = sdbOtPreviewWrap ? sdbOtPreviewWrap.querySelector('table') : null;
+            if (typeof window.__dntShareFile === 'function' && tableEl && window.VnEduExcelReader?.renderDomTableToPngBlob) {
+                try {
+                    const pngBlob = await window.VnEduExcelReader.renderDomTableToPngBlob(tableEl);
+                    if (pngBlob) {
+                        const safeTeacher = (rep.teacherName || 'GiaoVien').replace(/\s+/g, '_');
+                        const ok = await window.__dntShareFile(pngBlob, `Thong_ke_thua_gio_${safeTeacher}.png`, 'image/png');
+                        if (ok) {
+                            showToast('📤 Đã mở chia sẻ ảnh Thống kê thừa giờ!');
+                            return;
+                        }
+                    }
+                } catch (e) {
+                    console.warn('⚠️ [VnEdu Tools - DNT] Chia sẻ ảnh Thừa giờ lỗi:', e);
+                }
+            }
             const tsv = tableEl
                 ? Array.from(tableEl.rows).map(tr => Array.from(tr.cells).map(c => (c.innerText || '').replace(/\s+/g, ' ').trim()).join('\t')).join('\n')
                 : '';
@@ -3762,17 +3909,30 @@ document.addEventListener('DOMContentLoaded', () => {
             showToast('⚠️ Chưa có dữ liệu tiết đã ký SĐB. Hãy bấm Tải SĐB trước!', true);
             return;
         }
-        const bytes = await window.VnEduExcelReader.buildOvertimeXlsxBytes(rep);
-        const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-        const url = URL.createObjectURL(blob);
-        const a = document.createElement('a');
-        a.href = url;
-        a.download = `Thong_ke_thua_gio_${rep.teacherName.replace(/\s+/g, '_')}.xlsx`;
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1500);
-        showToast('📥 Đã tải xuống file Excel (.xlsx) chuẩn!');
+        try {
+            const bytes = await window.VnEduExcelReader.buildOvertimeXlsxBytes(rep);
+            const filename = `Thong_ke_thua_gio_${(rep.teacherName || 'GiaoVien').replace(/\s+/g, '_')}.xlsx`;
+            const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+            if (typeof window.__dntShareFile === 'function') {
+                const ok = await window.__dntShareFile(bytes, filename, mime);
+                if (ok) {
+                    showToast('📤 Đã mở chia sẻ file Excel (.xlsx)!');
+                    return;
+                }
+            }
+            const blob = new Blob([bytes], { type: mime });
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = filename;
+            document.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            showToast('📥 Đã tải xuống file Excel (.xlsx) chuẩn!');
+        } catch (e) {
+            showToast('❌ Lỗi xuất file Excel: ' + (e?.message || e), true);
+        }
     }
 
     if (sdbOtExportExcelBtn) sdbOtExportExcelBtn.addEventListener('click', downloadOvertimeExcelFile);
@@ -4521,6 +4681,24 @@ document.addEventListener('DOMContentLoaded', () => {
             document.body.appendChild(offscreen);
             const exportTbl = offscreen.querySelector('table');
 
+            if (typeof window.__dntShareFile === 'function' && exportTbl && window.VnEduExcelReader?.renderDomTableToPngBlob) {
+                try {
+                    const pngBlob = await window.VnEduExcelReader.renderDomTableToPngBlob(exportTbl);
+                    offscreen.remove();
+                    if (pngBlob) {
+                        const safeName = (dtLastResult.absentGv?.name || 'GiaoVien').replace(/\s+/g, '_').replace(/[^\wÀ-ỹ_-]/g, '');
+                        const ok = await window.__dntShareFile(pngBlob, `Lich_day_thay_${safeName}_Tuan_${dtLastResult.tuanHoc || ''}.png`, 'image/png');
+                        if (ok) {
+                            showToast('📤 Đã mở chia sẻ ảnh bảng dạy thay!');
+                            return;
+                        }
+                    }
+                } catch (e) {
+                    offscreen.remove();
+                    console.warn('⚠️ [VnEdu Tools - DNT] Chia sẻ ảnh Dạy thay lỗi:', e);
+                }
+            }
+
             let copiedDual = false;
             let copied = false;
             try {
@@ -4579,20 +4757,33 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast('⚠️ Thiếu bộ xuất Excel (.xlsx).', true);
                 return;
             }
-            const onlySameSubj = dtOnlySameSubjChk ? dtOnlySameSubjChk.checked : false;
-            const bytes = await window.VnEduExcelReader.buildDayThayXlsxBytes(dtLastResult, { onlySameSubj });
-            if (!bytes) return;
-            const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-            const url = URL.createObjectURL(blob);
-            const safeName = (dtLastResult.absentGv?.name || 'GiaoVien').replace(/\s+/g, '_').replace(/[^\wÀ-ỹ_-]/g, '');
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `Lich_day_thay_${safeName}_Tuan_${dtLastResult.tuanHoc || ''}.xlsx`;
-            document.body.appendChild(a);
-            a.click();
-            a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1500);
-            showToast('📥 Đã tải xuống file Excel (.xlsx) lịch dạy thay!');
+            try {
+                const onlySameSubj = dtOnlySameSubjChk ? dtOnlySameSubjChk.checked : false;
+                const bytes = await window.VnEduExcelReader.buildDayThayXlsxBytes(dtLastResult, { onlySameSubj });
+                if (!bytes) return;
+                const safeName = (dtLastResult.absentGv?.name || 'GiaoVien').replace(/\s+/g, '_').replace(/[^\wÀ-ỹ_-]/g, '');
+                const filename = `Lich_day_thay_${safeName}_Tuan_${dtLastResult.tuanHoc || ''}.xlsx`;
+                const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+                if (typeof window.__dntShareFile === 'function') {
+                    const ok = await window.__dntShareFile(bytes, filename, mime);
+                    if (ok) {
+                        showToast('📤 Đã mở chia sẻ file Excel (.xlsx) lịch dạy thay!');
+                        return;
+                    }
+                }
+                const blob = new Blob([bytes], { type: mime });
+                const url = URL.createObjectURL(blob);
+                const a = document.createElement('a');
+                a.href = url;
+                a.download = filename;
+                document.body.appendChild(a);
+                a.click();
+                a.remove();
+                setTimeout(() => URL.revokeObjectURL(url), 1500);
+                showToast('📥 Đã tải xuống file Excel (.xlsx) lịch dạy thay!');
+            } catch (e) {
+                showToast('❌ Lỗi xuất file Excel: ' + (e?.message || e), true);
+            }
         });
     }
 

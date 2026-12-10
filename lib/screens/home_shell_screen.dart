@@ -199,7 +199,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'assets/extension/mobile/mobile-page-bridge.js',
       'assets/extension/scripts/up-giao-an.js',
       'assets/extension/scripts/xuat-lbg.js',
-      'assets/extension/scripts/so-ket-watcher.js',
       'assets/extension/scripts/ds-ky-sdb.js',
     ];
 
@@ -875,8 +874,56 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       return true;
     }
 
-    setState(() => _currentTab = 0);
+    _switchBackToVnEduTab();
     return false;
+  }
+
+  Future<void> _dismissAppWebOverlays() async {
+    final ctrl = _bridge.pageController;
+    if (ctrl == null) return;
+    try {
+      await ctrl.evaluateJavascript(source: '''
+        (function() {
+          try {
+            var closeIds = [
+              'vnedu-ot-close',
+              'vnedu-dnt-smartca-close',
+              'vnedu-dnt-pv-close',
+              'vnedu-dnt-cf-x'
+            ];
+            closeIds.forEach(function(id) {
+              var btn = document.getElementById(id);
+              if (btn && typeof btn.click === 'function') {
+                try { btn.click(); } catch (_) {}
+              }
+            });
+            var modalIds = [
+              'vnedu-dnt-ot-modal',
+              'vnedu-dnt-smartca-modal',
+              'vnedu-dnt-smartca-confirm',
+              'vnedu-dnt-kyso-files-modal',
+              'vnedu-dnt-pdf-preview-modal',
+              'vnedu-dnt-apisign-modal',
+              'vnedu-dnt-stats-modal'
+            ];
+            modalIds.forEach(function(id) {
+              var el = document.getElementById(id);
+              if (el) { try { el.remove(); } catch (_) {} }
+            });
+            document.querySelectorAll('[id^="vnedu-dnt-"][id$="-modal"], [id^="vnedu-dnt-"][id$="-overlay"]').forEach(function(el) {
+              try { el.remove(); } catch (_) {}
+            });
+          } catch (_) {}
+        })();
+      ''');
+    } catch (_) {}
+  }
+
+  void _switchBackToVnEduTab() {
+    if (mounted) {
+      setState(() => _currentTab = 0);
+    }
+    _dismissAppWebOverlays();
   }
 
   Future<void> _handleDownloadRequest(DownloadStartRequest req) async {
@@ -1069,7 +1116,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   icon: Icons.public_outlined,
                   activeIcon: Icons.public_rounded,
                   selected: _currentTab == 0,
-                  onTap: () => setState(() => _currentTab = 0),
+                  onTap: _switchBackToVnEduTab,
                 ),
                 buildItem(
                   label: 'TKB',
@@ -1267,6 +1314,63 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             ],
           ),
           actions: [
+            if (_currentTab == 0)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Tooltip(
+                  message: 'Làm mới trang vnEdu',
+                  child: Material(
+                    color: isDark
+                        ? const Color(0xFFF37021).withValues(alpha: 0.22)
+                        : const Color(0xFFFFF7ED),
+                    borderRadius: BorderRadius.circular(11),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(11),
+                      onTap: () {
+                        setState(() => _statusBanner = 'Đang làm mới trang vnEdu...');
+                        _bridge.pageController?.reload();
+                      },
+                      child: Container(
+                        height: 38,
+                        padding: const EdgeInsets.symmetric(horizontal: 7),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(
+                            color: isDark
+                                ? const Color(0xFFF37021).withValues(alpha: 0.45)
+                                : const Color(0xFFFED7AA),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.refresh_rounded,
+                              size: 16,
+                              color: isDark
+                                  ? const Color(0xFFFDBA74)
+                                  : const Color(0xFFEA580C),
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              'Làm\nmới',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 10,
+                                height: 1.08,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? const Color(0xFFFDBA74)
+                                    : const Color(0xFFEA580C),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             // VnEdu Blue Compact Icon-Only Sync Button
             Padding(
               padding: const EdgeInsets.only(right: 10),
@@ -1388,7 +1492,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               onSyncOfflineData: () => _syncAllOfflineData(),
               onSignSingleLesson: _signSingleLesson,
               onOpenSdbClassPage: _openSdbClassPage,
-              onOpenVnEduWeb: () => setState(() => _currentTab = 0),
+              onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
 
             // 2: Thông báo & Cảnh báo
