@@ -115,6 +115,8 @@ class BackgroundPermissionService {
     required String body,
     required String voiceText,
     required String alertMode,
+    int volumePercent = 100,
+    bool showNotification = true,
   }) async {
     if (!Platform.isAndroid) return;
     try {
@@ -125,6 +127,8 @@ class BackgroundPermissionService {
         'body': body,
         'voiceText': voiceText,
         'alertMode': alertMode,
+        'volumePercent': volumePercent.clamp(10, 100),
+        'showNotification': showNotification,
       });
     } catch (_) {}
   }
@@ -143,10 +147,12 @@ class BackgroundPermissionService {
     } catch (_) {}
   }
 
-  Future<void> setMaxAlarmVolume() async {
+  Future<void> setMaxAlarmVolume({int percent = 100}) async {
     if (!Platform.isAndroid) return;
     try {
-      await _channel.invokeMethod('setMaxAlarmVolume');
+      await _channel.invokeMethod('setMaxAlarmVolume', {
+        'percent': percent.clamp(10, 100),
+      });
     } catch (_) {}
   }
 
@@ -157,6 +163,38 @@ class BackgroundPermissionService {
       if (res != null && res.trim().isNotEmpty) return res.trim();
     } catch (_) {}
     return 'content://settings/system/alarm_alert';
+  }
+
+  Future<bool> copyRichClipboard({
+    required String text,
+    String html = '',
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('copyRichClipboard', {
+        'text': text,
+        'html': html,
+      });
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> authenticateDevice({
+    String title = 'Xác minh mở khóa điện thoại',
+    String reason = 'Xác minh danh tính để xem lại mật khẩu vnEdu',
+  }) async {
+    if (!Platform.isAndroid) return true;
+    try {
+      final res = await _channel.invokeMethod<bool>('authenticateDevice', {
+        'title': title,
+        'reason': reason,
+      });
+      return res == true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<void> openAppBatterySettings() async {

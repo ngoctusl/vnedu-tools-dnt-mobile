@@ -277,10 +277,14 @@ def configure_android_main_activity():
     kt_code = f"""package {pkg_name}
 
 import android.Manifest
+import android.app.Activity
 import android.app.AlarmManager
+import android.app.KeyguardManager
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.pm.PackageManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -305,6 +309,8 @@ import org.json.JSONObject
 
 class MainActivity : FlutterActivity() {{
     private val channelName = "vnedu_tools_dnt/permissions"
+    private var pendingAuthResult: MethodChannel.Result? = null
+    private val reqDeviceAuth = 4099
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
@@ -465,12 +471,15 @@ class MainActivity : FlutterActivity() {{
                     }}
                     "setMaxAlarmVolume" -> {{
                         try {{
+                            val pct = (call.argument<Number>("percent")?.toInt() ?: 100).coerceIn(10, 100)
                             val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                             if (am != null) {{
                                 val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-                                am.setStreamVolume(AudioManager.STREAM_ALARM, maxAlarm, 0)
+                                val targetAlarm = ((maxAlarm * pct + 50) / 100).coerceIn(1, maxAlarm)
+                                am.setStreamVolume(AudioManager.STREAM_ALARM, targetAlarm, 0)
                                 val maxMusic = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                am.setStreamVolume(AudioManager.STREAM_MUSIC, maxMusic, 0)
+                                val targetMusic = ((maxMusic * pct + 50) / 100).coerceIn(1, maxMusic)
+                                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetMusic, 0)
                             }}
                             result.success(true)
                         }} catch (_: Exception) {{
@@ -546,6 +555,8 @@ class MainActivity : FlutterActivity() {{
                             val body = call.argument<String>("body") ?: ""
                             val voiceText = call.argument<String>("voiceText") ?: ""
                             val alertMode = call.argument<String>("alertMode") ?: "sound_vibrate"
+                            val volumePercent = (call.argument<Number>("volumePercent")?.toInt() ?: 100).coerceIn(10, 100)
+                            val showNotification = call.argument<Boolean>("showNotification") ?: true
                             if (triggerAtMs > System.currentTimeMillis()) {{
                                 val intent = Intent(applicationContext, VnEduAlarmReceiver::class.java).apply {{
                                     putExtra("id", id)
@@ -553,6 +564,8 @@ class MainActivity : FlutterActivity() {{
                                     putExtra("body", body)
                                     putExtra("voiceText", voiceText)
                                     putExtra("alertMode", alertMode)
+                                    putExtra("volumePercent", volumePercent)
+                                    putExtra("showNotification", showNotification)
                                 }}
                                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                                     (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
@@ -583,6 +596,8 @@ class MainActivity : FlutterActivity() {{
                                     put("body", body)
                                     put("voiceText", voiceText)
                                     put("alertMode", alertMode)
+                                    put("volumePercent", volumePercent)
+                                    put("showNotification", showNotification)
                                 }}.toString()
                                 prefs.edit().putStringSet("ids", ids).putString("alarm_$id", payload).apply()
                             }}
@@ -615,9 +630,64 @@ class MainActivity : FlutterActivity() {{
                             result.success(false)
                         }}
                     }}
+                    "copyRichClipboard" -> {{
+                        try {{
+                            val text = call.argument<String>("text") ?: ""
+                            val html = call.argument<String>("html") ?: ""
+                            val cm = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            if (cm != null) {{
+                                val clip = if (html.isNotBlank()) {{
+                                    ClipData.newHtmlText("VnEdu Tools - DNT", text, html)
+                                }} else {{
+                                    ClipData.newPlainText("VnEdu Tools - DNT", text)
+                                }}
+                                cm.setPrimaryClip(clip)
+                                result.success(true)
+                            }} else {{
+                                result.success(false)
+                            }}
+                        }} catch (_: Throwable) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "authenticateDevice" -> {{
+                        try {{
+                            val title = call.argument<String>("title") ?: "Xác minh danh tính"
+                            val reason = call.argument<String>("reason") ?: "Xác minh khóa màn hình để xem mật khẩu vnEdu"
+                            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                            if (km == null || !km.isDeviceSecure) {{
+                                result.success(true)
+                            }} else {{
+                                @Suppress("DEPRECATION")
+                                val intent = km.createConfirmDeviceCredentialIntent(title, reason)
+                                if (intent == null) {{
+                                    result.success(true)
+                                }} else {{
+                                    pendingAuthResult?.success(false)
+                                    pendingAuthResult = result
+                                    @Suppress("DEPRECATION")
+                                    startActivityForResult(intent, reqDeviceAuth)
+                                }}
+                            }}
+                        }} catch (_: Throwable) {{
+                            pendingAuthResult = null
+                            result.success(false)
+                        }}
+                    }}
                     else -> result.notImplemented()
                 }}
             }}
+    }}
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {{
+        if (requestCode == reqDeviceAuth) {{
+            val pending = pendingAuthResult
+            pendingAuthResult = null
+            pending?.success(resultCode == Activity.RESULT_OK)
+            return
+        }}
+        super.onActivityResult(requestCode, resultCode, data)
     }}
 }}
 """
@@ -684,6 +754,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         putExtra("body", obj.optString("body", ""))
                         putExtra("voiceText", obj.optString("voiceText", ""))
                         putExtra("alertMode", obj.optString("alertMode", "sound_vibrate"))
+                        putExtra("volumePercent", obj.optInt("volumePercent", 100).coerceIn(10, 100))
+                        putExtra("showNotification", obj.optBoolean("showNotification", true))
                     }}
                     val pi = PendingIntent.getBroadcast(appCtx, id, intent, flags)
                     try {{
@@ -726,6 +798,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         val body = intent.getStringExtra("body") ?: ""
         val voiceText = intent.getStringExtra("voiceText") ?: ""
         val alertMode = intent.getStringExtra("alertMode") ?: "sound_vibrate"
+        val volumePercent = intent.getIntExtra("volumePercent", 100).coerceIn(10, 100)
+        val showNotification = intent.getBooleanExtra("showNotification", true)
 
         val wantSound = alertMode == "sound_vibrate"
         val wantVoice = alertMode == "tts_vibrate" || alertMode == "tts_only"
@@ -738,13 +812,17 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             }}
         }} catch (_: Throwable) {{ null }}
 
-        // 1. Force MAX alarm & media volume when sound or voice is used
+        // 1. Apply user-selected alarm & media volume percentage when sound or voice is used
         if (wantSound || wantVoice) {{
             try {{
                 val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
                 if (am != null) {{
-                    am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0)
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, am.getStreamMaxVolume(AudioManager.STREAM_MUSIC), 0)
+                    val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                    val targetAlarm = ((maxAlarm * volumePercent + 50) / 100).coerceIn(1, maxAlarm)
+                    am.setStreamVolume(AudioManager.STREAM_ALARM, targetAlarm, 0)
+                    val maxMusic = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                    val targetMusic = ((maxMusic * volumePercent + 50) / 100).coerceIn(1, maxMusic)
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, targetMusic, 0)
                 }}
             }} catch (_: Throwable) {{}}
         }}
@@ -783,9 +861,29 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             }}
         }} catch (_: Throwable) {{}}
 
-        // 3. Show auto-dismissing notification (with system Alarm sound if wantSound)
+        // 3. Show auto-dismissing notification if enabled; if hidden in sound_vibrate mode, play Alarm ringtone directly
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        if (nm != null) {{
+        if (!showNotification && wantSound) {{
+            try {{
+                val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                val ring = RingtoneManager.getRingtone(appCtx, alarmUri)
+                if (ring != null) {{
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
+                        ring.audioAttributes = AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ALARM)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .build()
+                    }}
+                    ring.play()
+                    Handler(Looper.getMainLooper()).postDelayed({{
+                        try {{ if (ring.isPlaying) ring.stop() }} catch (_: Throwable) {{}}
+                    }}, 12_000L)
+                }}
+            }} catch (_: Throwable) {{}}
+        }}
+        if (showNotification && nm != null) {{
             val channelId = if (wantSound) "dnt_native_lesson_alarm_sound_v1" else "dnt_native_lesson_alarm_silent_v1"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
                 val ch = NotificationChannel(

@@ -244,81 +244,172 @@ class _AccountsScreenState extends State<AccountsScreen>
   }
 
   Future<void> _showAccountEditor({VnEduAccount? existing}) async {
-    final labelCtrl = TextEditingController(text: existing?.label ?? '');
     final userCtrl = TextEditingController(text: existing?.username ?? '');
     final passCtrl = TextEditingController(text: existing?.password ?? '');
     bool obscure = true;
+    bool passwordUnlocked = existing == null;
+    bool authenticating = false;
     bool isDefault = existing?.isDefault ?? widget.accounts.isEmpty;
 
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) => AlertDialog(
-          title: Text(existing == null ? 'Thêm tài khoản vnEdu' : 'Sửa tài khoản vnEdu'),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                TextField(
-                  controller: labelCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Tên gợi nhớ (VD: Thầy Tú - THCS)',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: userCtrl,
-                  decoration: const InputDecoration(
-                    labelText: 'Tên đăng nhập / SĐT / Email',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 12),
-                TextField(
-                  controller: passCtrl,
-                  obscureText: obscure,
-                  decoration: InputDecoration(
-                    labelText: 'Mật khẩu vnEdu',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      icon: Icon(obscure ? Icons.visibility : Icons.visibility_off),
-                      onPressed: () => setDialogState(() => obscure = !obscure),
+        builder: (ctx, setDialogState) {
+          final cs = Theme.of(ctx).colorScheme;
+          final syncedName = (existing?.label ?? '').trim();
+          final hasSyncedTeacherName =
+              syncedName.isNotEmpty && syncedName != (existing?.username ?? '').trim();
+
+          return AlertDialog(
+            title: Text(existing == null ? 'Thêm tài khoản vnEdu' : 'Sửa tài khoản vnEdu'),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: cs.primaryContainer.withValues(alpha: 0.4),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          hasSyncedTeacherName
+                              ? Icons.badge_rounded
+                              : Icons.auto_awesome_rounded,
+                          size: 16,
+                          color: cs.primary,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            hasSyncedTeacherName
+                                ? 'Giáo viên: $syncedName'
+                                : 'Tên giáo viên sẽ tự động cập nhật sau khi đăng nhập vnEdu thành công.',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: hasSyncedTeacherName
+                                  ? FontWeight.w600
+                                  : FontWeight.w400,
+                              color: cs.onSurface,
+                            ),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-                ),
-                const SizedBox(height: 8),
-                CheckboxListTile(
-                  value: isDefault,
-                  contentPadding: EdgeInsets.zero,
-                  title: const Text('Đặt làm tài khoản đăng nhập mặc định'),
-                  onChanged: (v) => setDialogState(() => isDefault = v ?? true),
-                ),
-              ],
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: userCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tên đăng nhập / SĐT / Email',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: passCtrl,
+                    obscureText: obscure,
+                    decoration: InputDecoration(
+                      labelText: 'Mật khẩu vnEdu',
+                      helperText: existing != null && !passwordUnlocked
+                          ? 'Bấm biểu tượng mắt để xác minh khóa màn hình và xem mật khẩu'
+                          : null,
+                      helperMaxLines: 2,
+                      border: const OutlineInputBorder(),
+                      suffixIcon: IconButton(
+                        tooltip: obscure
+                            ? (passwordUnlocked
+                                ? 'Hiện mật khẩu'
+                                : 'Xác minh mở khóa để xem mật khẩu')
+                            : 'Ẩn mật khẩu',
+                        icon: authenticating
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : Icon(obscure ? Icons.visibility : Icons.visibility_off),
+                        onPressed: authenticating
+                            ? null
+                            : () async {
+                                if (!obscure) {
+                                  setDialogState(() => obscure = true);
+                                  return;
+                                }
+                                if (!passwordUnlocked) {
+                                  setDialogState(() => authenticating = true);
+                                  final ok = await BackgroundPermissionService.instance
+                                      .authenticateDevice(
+                                    title: 'Xác minh mở khóa điện thoại',
+                                    reason:
+                                        'Xác minh để xem lại mật khẩu tài khoản vnEdu',
+                                  );
+                                  if (!ctx.mounted) return;
+                                  setDialogState(() {
+                                    authenticating = false;
+                                    if (ok) {
+                                      passwordUnlocked = true;
+                                      obscure = false;
+                                    }
+                                  });
+                                  if (!ok && mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Chưa xác minh mở khóa điện thoại nên không thể xem mật khẩu.',
+                                        ),
+                                      ),
+                                    );
+                                  }
+                                } else {
+                                  setDialogState(() => obscure = false);
+                                }
+                              },
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  CheckboxListTile(
+                    value: isDefault,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Đặt làm tài khoản đăng nhập mặc định'),
+                    onChanged: (v) => setDialogState(() => isDefault = v ?? true),
+                  ),
+                ],
+              ),
             ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: const Text('Hủy'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (userCtrl.text.trim().isEmpty || passCtrl.text.isEmpty) return;
-                Navigator.pop(ctx, true);
-              },
-              child: const Text('Lưu bảo mật'),
-            ),
-          ],
-        ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: const Text('Hủy'),
+              ),
+              FilledButton(
+                onPressed: () {
+                  if (userCtrl.text.trim().isEmpty || passCtrl.text.isEmpty) return;
+                  Navigator.pop(ctx, true);
+                },
+                child: const Text('Lưu bảo mật'),
+              ),
+            ],
+          );
+        },
       ),
     );
 
     if (saved == true) {
+      final cleanUser = userCtrl.text.trim();
+      final preservedLabel =
+          (existing != null && existing.username.trim() == cleanUser)
+              ? existing.label.trim()
+              : '';
       final acc = VnEduAccount(
         id: existing?.id ?? DateTime.now().millisecondsSinceEpoch.toString(),
-        label: labelCtrl.text.trim(),
-        username: userCtrl.text.trim(),
+        label: preservedLabel,
+        username: cleanUser,
         password: passCtrl.text,
         isDefault: isDefault,
       );
@@ -773,7 +864,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                   items: const [
                     DropdownMenuItem(
                       value: 'sound_vibrate',
-                      child: Text('Chuông báo thức + Rung (Âm lượng tối đa)'),
+                      child: Text('Chuông báo thức + Rung'),
                     ),
                     DropdownMenuItem(
                       value: 'tts_vibrate',
@@ -794,6 +885,60 @@ class _AccountsScreenState extends State<AccountsScreen>
                         ),
                       );
                     }
+                  },
+                ),
+                if (widget.bellSettings.alertMode != 'vibrate_only') ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Icon(Icons.volume_up_rounded, size: 18),
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'Mức âm lượng khi thông báo',
+                          style: TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      Text(
+                        '${widget.bellSettings.alarmVolumePercent}%',
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                    ],
+                  ),
+                  Slider(
+                    value: widget.bellSettings.alarmVolumePercent
+                        .clamp(10, 100)
+                        .toDouble(),
+                    min: 10,
+                    max: 100,
+                    divisions: 9,
+                    label: '${widget.bellSettings.alarmVolumePercent}%',
+                    onChanged: (val) {
+                      widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(
+                          alarmVolumePercent: val.round(),
+                        ),
+                      );
+                    },
+                  ),
+                ],
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Hiển thị thông báo trên điện thoại',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                  ),
+                  subtitle: const Text(
+                    'Hiện banner thông báo trên màn hình khi đến giờ (tắt nếu chỉ muốn rung / đọc giọng nói)',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  value: widget.bellSettings.showPhoneNotification,
+                  onChanged: (v) {
+                    widget.onBellSettingsChanged(
+                      widget.bellSettings.copyWith(showPhoneNotification: v),
+                    );
                   },
                 ),
                 const SizedBox(height: 8),

@@ -224,16 +224,41 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           ? 'Đã đồng bộ ${offlineData.lastSyncedAt}'
           : (accounts.isEmpty ? 'Chưa lưu tài khoản' : 'Sẵn sàng');
     });
+    if (offlineData.teacherName.trim().isNotEmpty) {
+      await _syncActiveAccountTeacherName(offlineData.teacherName);
+    }
     Future.delayed(
       const Duration(milliseconds: 900),
       _maybePromptBackgroundPermissions,
     );
   }
 
+  Future<void> _syncActiveAccountTeacherName(String rawTeacherName) async {
+    final cleanName = rawTeacherName.trim();
+    if (cleanName.isEmpty) return;
+    final active = _activeAccount;
+    if (active == null) return;
+    if (active.label.trim() == cleanName) return;
+    final updatedAccounts = _accounts
+        .map((a) => a.id == active.id ? a.copyWith(label: cleanName) : a)
+        .toList();
+    try {
+      await _vault.saveAccounts(updatedAccounts);
+      if (mounted) {
+        setState(() => _accounts = updatedAccounts);
+      }
+    } catch (e) {
+      debugPrint('Sync teacher name warning: $e');
+    }
+  }
+
   Future<void> _reloadOfflineCache({bool rescheduleAlarms = true}) async {
     final updated = await _offlineCache.loadDashboardData();
     if (mounted) {
       setState(() => _dashboardData = updated);
+    }
+    if (updated.teacherName.trim().isNotEmpty) {
+      await _syncActiveAccountTeacherName(updated.teacherName);
     }
     if (rescheduleAlarms &&
         (_bellSettings.enabled ||
@@ -609,6 +634,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     if (clearCookiesFirst) {
       _hasAutoSyncedThisSession = false;
       await CookieManager.instance().deleteAllCookies();
+      try {
+        await _bridge.storage.setItems({'loginInfo': <String, dynamic>{}});
+      } catch (_) {}
     }
     setState(() {
       _currentTab = 0;

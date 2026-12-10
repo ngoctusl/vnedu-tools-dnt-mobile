@@ -1,3 +1,4 @@
+import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 import '../services/extension_storage_service.dart';
 
@@ -395,6 +396,58 @@ class OfflineCacheService {
         : <String, dynamic>{};
     map[uniqueKey] = edit.toJson();
     await _storage.setItems({_localEditsKey: map});
+  }
+
+  static const String _remarkUsagePrefsKey = 'dnt_sdb_remark_usage_v1';
+
+  static String _normalizeRemarkKey(String text) =>
+      text.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+
+  /// Ghi nhận mỗi lần giáo viên ký SĐB thành công với một mẫu nhận xét.
+  static Future<void> recordRemarkUsage(String remark) async {
+    final clean = remark.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (clean.isEmpty) return;
+    final key = _normalizeRemarkKey(clean);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_remarkUsagePrefsKey);
+      final Map<String, dynamic> map = (raw != null && raw.isNotEmpty)
+          ? Map<String, dynamic>.from(jsonDecode(raw) as Map)
+          : <String, dynamic>{};
+      final existing = map[key] is Map
+          ? Map<String, dynamic>.from(map[key] as Map)
+          : <String, dynamic>{};
+      final nextCount = ((existing['count'] as num?)?.toInt() ?? 0) + 1;
+      map[key] = {'text': clean, 'count': nextCount};
+      await prefs.setString(_remarkUsagePrefsKey, jsonEncode(map));
+    } catch (_) {}
+  }
+
+  /// Trả về danh sách các mẫu nhận xét đã dùng quá [minExclusiveCount] lần (mặc định > 5), sắp xếp giảm dần theo tần suất.
+  static Future<List<String>> loadFrequentRemarks({
+    int minExclusiveCount = 5,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_remarkUsagePrefsKey);
+      if (raw == null || raw.isEmpty) return const [];
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return const [];
+      final entries = <Map<String, dynamic>>[];
+      decoded.forEach((_, value) {
+        if (value is Map) {
+          final text = (value['text'] ?? '').toString().trim();
+          final count = (value['count'] as num?)?.toInt() ?? 0;
+          if (text.isNotEmpty && count > minExclusiveCount) {
+            entries.add({'text': text, 'count': count});
+          }
+        }
+      });
+      entries.sort((a, b) => (b['count'] as int).compareTo(a['count'] as int));
+      return entries.map((e) => e['text'] as String).toList();
+    } catch (_) {
+      return const [];
+    }
   }
 
   Future<void> markSyncedNow() async {

@@ -393,6 +393,7 @@ class _StudentProfileSheet extends StatefulWidget {
 
 class _StudentProfileSheetState extends State<_StudentProfileSheet> {
   bool _loading = true;
+  bool _loadingPhoto = true;
   String? _error;
   Map<String, dynamic> _info = {};
   Uint8List? _photoBytes;
@@ -404,6 +405,10 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialItem != null) {
+      _info = Map<String, dynamic>.from(widget.initialItem!);
+      _loading = false;
+    }
     _loadDetail();
   }
 
@@ -438,10 +443,20 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
       if (mounted) {
         setState(() {
           _loading = false;
+          _loadingPhoto = false;
           _error = searchErr ?? 'Không tải được hồ sơ chi tiết từ vnEdu.';
         });
       }
       return;
+    }
+
+    // Hiện ngay toàn bộ thông tin cơ bản của học sinh trước, ảnh & HTRL tải nối tiếp phía sau
+    if (mounted) {
+      setState(() {
+        _info = Map<String, dynamic>.from(target!);
+        _loading = false;
+        _loadingPhoto = true;
+      });
     }
 
     final detailRes = await widget.onFetchDetail(target);
@@ -457,11 +472,15 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
       final rawPhotoUrl = (detailRes['photoUrl'] ?? '').toString().trim();
       setState(() {
         _loading = false;
+        _loadingPhoto = false;
         _photoBytes = decodedBytes;
         _photoUrl = rawPhotoUrl;
-        _info = detailRes['info'] is Map
-            ? Map<String, dynamic>.from(detailRes['info'] as Map)
-            : target!;
+        if (detailRes['info'] is Map) {
+          _info = {
+            ..._info,
+            ...Map<String, dynamic>.from(detailRes['info'] as Map),
+          };
+        }
         _htrl = detailRes['htrl'] is List ? detailRes['htrl'] as List : [];
         _khenThuong = detailRes['khenThuong'] is List
             ? detailRes['khenThuong'] as List
@@ -472,7 +491,10 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     } else {
       setState(() {
         _loading = false;
-        _error = (detailRes['error'] ?? 'Không tải được chi tiết').toString();
+        _loadingPhoto = false;
+        if (_info.isEmpty) {
+          _error = (detailRes['error'] ?? 'Không tải được chi tiết').toString();
+        }
       });
     }
   }
@@ -616,7 +638,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                       ),
                     ),
                     clipBehavior: Clip.antiAlias,
-                    child: _loading
+                    child: (_loading || _loadingPhoto)
                         ? const Center(
                             child: SizedBox(
                               width: 22,

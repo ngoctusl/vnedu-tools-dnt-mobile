@@ -6,6 +6,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
+import 'background_permission_service.dart';
 import 'extension_storage_service.dart';
 import 'lesson_alarm_service.dart';
 
@@ -125,7 +126,31 @@ class BackgroundBridgeService {
       callback: (args) async {
         final text = args.isNotEmpty ? args.first.toString() : '';
         await Clipboard.setData(ClipboardData(text: text));
-        onToast?.call('Đã sao chép vào bộ nhớ tạm');
+        return true;
+      },
+    );
+
+    controller.addJavaScriptHandler(
+      handlerName: 'native_copy_rich',
+      callback: (args) async {
+        if (args.isEmpty) return false;
+        String text = '';
+        String html = '';
+        if (args.first is Map) {
+          final map = Map<String, dynamic>.from(args.first as Map);
+          text = (map['text'] ?? '').toString();
+          html = (map['html'] ?? '').toString();
+        } else {
+          text = args.first.toString();
+        }
+        if (BackgroundPermissionService.instance.isAndroid) {
+          final ok = await BackgroundPermissionService.instance.copyRichClipboard(
+            text: text,
+            html: html,
+          );
+          if (ok) return true;
+        }
+        await Clipboard.setData(ClipboardData(text: text));
         return true;
       },
     );

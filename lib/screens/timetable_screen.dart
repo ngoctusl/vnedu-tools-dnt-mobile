@@ -169,9 +169,22 @@ class _TimetableScreenState extends State<TimetableScreen> {
   }
 
   Future<void> _openSignSheet(LessonEntry lesson) async {
+    final learnedRemarks =
+        await OfflineCacheService.loadFrequentRemarks(minExclusiveCount: 5);
+    if (!mounted) return;
+    final learnedKeys = learnedRemarks
+        .map((e) => e.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase())
+        .toSet();
+    final combinedPresets = <String>[
+      ...learnedRemarks,
+      ...widget.data.reviewPresets.where((p) {
+        final k = p.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+        return k.isNotEmpty && !learnedKeys.contains(k);
+      }),
+    ];
     final nhanXetCtrl = TextEditingController(
-      text: widget.data.reviewPresets.isNotEmpty
-          ? widget.data.reviewPresets.first
+      text: combinedPresets.isNotEmpty
+          ? combinedPresets.first
           : 'Học sinh tích cực, hiểu bài.',
     );
     final tenBaiCtrl = TextEditingController(text: lesson.tenBai);
@@ -284,20 +297,32 @@ class _TimetableScreenState extends State<TimetableScreen> {
                   Wrap(
                     spacing: 6,
                     runSpacing: 4,
-                    children: widget.data.reviewPresets
-                        .take(5)
+                    children: combinedPresets
+                        .take(8)
                         .map(
-                          (preset) => ActionChip(
-                            label: Text(
-                              preset,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12.5),
-                            ),
-                            onPressed: () {
-                              nhanXetCtrl.text = preset;
-                            },
-                          ),
+                          (preset) {
+                            final isAutoLearned = learnedKeys.contains(
+                              preset.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase(),
+                            );
+                            return ActionChip(
+                              avatar: isAutoLearned
+                                  ? Icon(
+                                      Icons.auto_awesome_rounded,
+                                      size: 15,
+                                      color: Theme.of(ctx).colorScheme.primary,
+                                    )
+                                  : null,
+                              label: Text(
+                                preset,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12.5),
+                              ),
+                              onPressed: () {
+                                nhanXetCtrl.text = preset;
+                              },
+                            );
+                          },
                         )
                         .toList(),
                   ),
@@ -414,6 +439,10 @@ class _TimetableScreenState extends State<TimetableScreen> {
                                   setSheetState(() => submitting = false);
                                   if (!ctx.mounted) return;
                                   if (res['ok'] == true) {
+                                    await OfflineCacheService.recordRemarkUsage(
+                                      nhanXetCtrl.text.trim(),
+                                    );
+                                    if (!ctx.mounted) return;
                                     Navigator.pop(ctx);
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(

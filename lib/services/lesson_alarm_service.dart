@@ -47,6 +47,8 @@ class LessonBellSettings {
   final String alertMode; // sound_vibrate_tts, sound_vibrate, vibrate_only, tts_only
   final String ringtoneStyle; // alarm, notification, silent
   final bool speakVietnamese; // đọc giọng tiếng Việt
+  final int alarmVolumePercent; // mức âm lượng 10..100%
+  final bool showPhoneNotification; // hiển thị banner thông báo trên điện thoại
   final bool endOfDayUnsignedReminderEnabled; // nhắc tiết chưa ký SĐB cuối ngày
   final bool autoSignSdbNotificationEnabled; // thông báo sau khi ký SĐB tự động
   final String endOfDayUnsignedReminderTime; // mặc định 20:00
@@ -67,6 +69,8 @@ class LessonBellSettings {
     this.alertMode = 'sound_vibrate',
     this.ringtoneStyle = 'alarm',
     this.speakVietnamese = false,
+    this.alarmVolumePercent = 100,
+    this.showPhoneNotification = true,
     this.endOfDayUnsignedReminderEnabled = true,
     this.autoSignSdbNotificationEnabled = true,
     this.endOfDayUnsignedReminderTime = '20:00',
@@ -88,6 +92,8 @@ class LessonBellSettings {
     String? alertMode,
     String? ringtoneStyle,
     bool? speakVietnamese,
+    int? alarmVolumePercent,
+    bool? showPhoneNotification,
     bool? endOfDayUnsignedReminderEnabled,
     bool? autoSignSdbNotificationEnabled,
     String? endOfDayUnsignedReminderTime,
@@ -108,6 +114,8 @@ class LessonBellSettings {
       alertMode: alertMode ?? this.alertMode,
       ringtoneStyle: ringtoneStyle ?? this.ringtoneStyle,
       speakVietnamese: speakVietnamese ?? this.speakVietnamese,
+      alarmVolumePercent: (alarmVolumePercent ?? this.alarmVolumePercent).clamp(10, 100),
+      showPhoneNotification: showPhoneNotification ?? this.showPhoneNotification,
       endOfDayUnsignedReminderEnabled: endOfDayUnsignedReminderEnabled ??
           this.endOfDayUnsignedReminderEnabled,
       autoSignSdbNotificationEnabled: autoSignSdbNotificationEnabled ??
@@ -136,6 +144,8 @@ class LessonBellSettings {
         'alertMode': alertMode,
         'ringtoneStyle': ringtoneStyle,
         'speakVietnamese': speakVietnamese,
+        'alarmVolumePercent': alarmVolumePercent,
+        'showPhoneNotification': showPhoneNotification,
         'endOfDayUnsignedReminderEnabled': endOfDayUnsignedReminderEnabled,
         'autoSignSdbNotificationEnabled': autoSignSdbNotificationEnabled,
         'endOfDayUnsignedReminderTime': endOfDayUnsignedReminderTime,
@@ -169,6 +179,9 @@ class LessonBellSettings {
         final rawMode = (json['alertMode'] ?? 'sound_vibrate').toString();
         return rawMode == 'tts_only' || rawMode == 'tts_vibrate';
       }(),
+      alarmVolumePercent:
+          parseInt(json['alarmVolumePercent'], 100).clamp(10, 100),
+      showPhoneNotification: json['showPhoneNotification'] != false,
       endOfDayUnsignedReminderEnabled:
           json['endOfDayUnsignedReminderEnabled'] != false,
       autoSignSdbNotificationEnabled:
@@ -220,17 +233,86 @@ class LessonBellSettings {
     );
   }
 
+  /// Chuyển tên lớp dạng 7A1, 8B2, 9C... sang cách đọc thuần Việt
+  /// để bộ đọc tiếng Việt không đọc chữ A thành "ây".
+  static String formatClassNameForVietnameseTts(String lop) {
+    final raw = lop.trim();
+    if (raw.isEmpty) return 'lớp học';
+    final m = RegExp(r'^(\d{1,2})\s*([A-Za-zĐđ])\s*(\d*)$').firstMatch(raw);
+    if (m == null) return raw;
+    final grade = m.group(1)!;
+    final letter = m.group(2)!.toUpperCase();
+    final suffix = m.group(3) ?? '';
+    const vnLetters = <String, String>{
+      'A': 'a',
+      'B': 'bê',
+      'C': 'xê',
+      'D': 'dê',
+      'Đ': 'đê',
+      'E': 'e',
+      'G': 'gờ',
+      'H': 'hát',
+      'I': 'i',
+      'K': 'ca',
+      'L': 'lờ',
+      'M': 'mờ',
+      'N': 'nờ',
+      'O': 'o',
+      'P': 'pê',
+      'Q': 'quy',
+      'R': 'rờ',
+      'S': 'ét',
+      'T': 'tê',
+      'U': 'u',
+      'V': 'vê',
+      'X': 'ích',
+      'Y': 'y',
+    };
+    final spokenLetter = vnLetters[letter] ?? letter.toLowerCase();
+    if (suffix.isNotEmpty) {
+      return '$grade $spokenLetter $suffix';
+    }
+    return '$grade $spokenLetter';
+  }
+
+  String buildNotificationTitle({
+    required int tietNum,
+    required String lop,
+  }) {
+    final lopClean = lop.trim().isNotEmpty ? lop.trim() : 'lớp học';
+    if (leadMinutes <= 0) {
+      return '🔔 Đã vào lớp! Tiết $tietNum • Lớp $lopClean';
+    }
+    return '🔔 Còn $leadMinutes phút vào Tiết $tietNum • Lớp $lopClean';
+  }
+
+  String buildNotificationBody({
+    required PeriodTimeRange range,
+    required String mon,
+    required String buoiLabel,
+  }) {
+    final monPart = mon.trim().isNotEmpty ? ' • ${mon.trim()}' : '';
+    final buoiPart = buoiLabel.trim().isNotEmpty ? ' (${buoiLabel.trim()})' : '';
+    if (leadMinutes <= 0) {
+      return 'Đã đến giờ vào lớp (${range.rangeLabel})$monPart$buoiPart';
+    }
+    return 'Vào lớp lúc ${range.startLabel} (${range.rangeLabel})$monPart$buoiPart';
+  }
+
   String buildVoiceMessage({
     required int tietNum,
     required String lop,
     String mon = '',
   }) {
-    final lopClean = lop.trim().isNotEmpty ? lop.trim() : 'lớp học';
+    final lopSpoken = formatClassNameForVietnameseTts(lop);
     final monClean = mon.trim();
+    final prefix = leadMinutes <= 0
+        ? 'Đã đến giờ vào lớp. Tiết $tietNum'
+        : 'Còn $leadMinutes phút nữa vào tiết $tietNum';
     if (monClean.isNotEmpty) {
-      return 'Chuẩn bị vào tiết $tietNum, môn $monClean, tại lớp $lopClean';
+      return '$prefix, môn $monClean, tại lớp $lopSpoken';
     }
-    return 'Chuẩn bị vào tiết $tietNum, tại lớp $lopClean';
+    return '$prefix, tại lớp $lopSpoken';
   }
 }
 
@@ -372,7 +454,9 @@ class LessonAlarmService {
     if (text.trim().isEmpty) return;
     await initialize();
     try {
-      await BackgroundPermissionService.instance.setMaxAlarmVolume();
+      await BackgroundPermissionService.instance.setMaxAlarmVolume(
+        percent: _currentSettings.alarmVolumePercent,
+      );
       await _tts.stop();
       await _tts.setLanguage('vi-VN');
       await _tts.setSpeechRate(0.48);
@@ -384,7 +468,8 @@ class LessonAlarmService {
   }
 
   Future<void> speakSample(LessonBellSettings settings) async {
-    final msg = settings.buildVoiceMessage(tietNum: 1, lop: '7A', mon: 'Tin học');
+    _currentSettings = settings;
+    final msg = settings.buildVoiceMessage(tietNum: 1, lop: '7A1', mon: 'Tin học');
     await speakVietnamese(msg);
   }
 
@@ -420,7 +505,7 @@ class LessonAlarmService {
     );
 
     final iosDetails = DarwinNotificationDetails(
-      presentAlert: true,
+      presentAlert: s.showPhoneNotification,
       presentBadge: true,
       presentSound: wantSound,
       interruptionLevel:
@@ -875,7 +960,9 @@ class LessonAlarmService {
     }
 
     if (settings.ringtoneStyle != 'silent' && settings.alertMode != 'vibrate_only') {
-      await BackgroundPermissionService.instance.setMaxAlarmVolume();
+      await BackgroundPermissionService.instance.setMaxAlarmVolume(
+        percent: settings.alarmVolumePercent,
+      );
     }
     int scheduledCount = 0;
     int notifId = 1000;
@@ -914,14 +1001,26 @@ class LessonAlarmService {
           voiceText: voiceText,
         ));
 
+        final notifTitle = settings.buildNotificationTitle(
+          tietNum: tietNum,
+          lop: l.lop,
+        );
+        final notifBody = settings.buildNotificationBody(
+          range: range,
+          mon: l.mon,
+          buoiLabel: l.buoiLabel,
+        );
+
         if (BackgroundPermissionService.instance.isAndroid) {
           await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
             id: notifId++,
             triggerAt: triggerAt,
-            title: '🔔 Chuẩn bị vào tiết $tietNum • Lớp ${l.lop}',
-            body: '${range.rangeLabel} • ${l.mon} (${l.buoiLabel})',
+            title: notifTitle,
+            body: notifBody,
             voiceText: voiceText,
             alertMode: settings.alertMode,
+            volumePercent: settings.alarmVolumePercent,
+            showNotification: settings.showPhoneNotification,
           );
           scheduledCount++;
           continue;
@@ -930,8 +1029,8 @@ class LessonAlarmService {
           final tzDate = tz.TZDateTime.from(triggerAt, tz.local);
           await _plugin.zonedSchedule(
             notifId++,
-            '🔔 Chuẩn bị vào tiết $tietNum • Lớp ${l.lop}',
-            '${range.rangeLabel} • ${l.mon} (${l.buoiLabel})',
+            notifTitle,
+            notifBody,
             tzDate,
             details,
             androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,
@@ -946,8 +1045,8 @@ class LessonAlarmService {
             final tzDate = tz.TZDateTime.from(triggerAt, tz.local);
             await _plugin.zonedSchedule(
               notifId++,
-              '🔔 Chuẩn bị vào tiết $tietNum • Lớp ${l.lop}',
-              '${range.rangeLabel} • ${l.mon} (${l.buoiLabel})',
+              notifTitle,
+              notifBody,
               tzDate,
               details,
               androidScheduleMode: AndroidScheduleMode.inexactAllowWhileIdle,
@@ -1013,12 +1112,21 @@ class LessonAlarmService {
     _currentSettings = settings;
     await requestPermissions();
     if (settings.ringtoneStyle != 'silent' && settings.alertMode != 'vibrate_only') {
-      await BackgroundPermissionService.instance.setMaxAlarmVolume();
+      await BackgroundPermissionService.instance.setMaxAlarmVolume(
+        percent: settings.alarmVolumePercent,
+      );
     }
     final triggerAt = DateTime.now().add(const Duration(seconds: 5));
+    final sampleRange = settings.computePeriodTime('1', 1);
+    final testTitle = settings.buildNotificationTitle(tietNum: 1, lop: '7A1');
+    final testBody = settings.buildNotificationBody(
+      range: sampleRange,
+      mon: 'Tin học',
+      buoiLabel: 'Sáng',
+    );
     final voiceText = settings.buildVoiceMessage(
       tietNum: 1,
-      lop: '7A',
+      lop: '7A1',
       mon: 'Tin học',
     );
 
@@ -1032,10 +1140,12 @@ class LessonAlarmService {
       await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
         id: 9999,
         triggerAt: triggerAt,
-        title: '🔔 Chuẩn bị vào tiết 1 • Lớp 7A',
-        body: 'Thử chuông báo thức • VnEdu Tools - DNT',
+        title: testTitle,
+        body: testBody,
         voiceText: voiceText,
         alertMode: settings.alertMode,
+        volumePercent: settings.alarmVolumePercent,
+        showNotification: settings.showPhoneNotification,
       );
       return;
     }
@@ -1043,8 +1153,8 @@ class LessonAlarmService {
       final tzDate = tz.TZDateTime.from(triggerAt, tz.local);
       await _plugin.zonedSchedule(
         9999,
-        '🔔 Chuẩn bị vào tiết 1 • Lớp 7A',
-        'Thử chuông báo thức • VnEdu Tools - DNT',
+        testTitle,
+        testBody,
         tzDate,
         _buildDetails(settings),
         androidScheduleMode: AndroidScheduleMode.exactAllowWhileIdle,

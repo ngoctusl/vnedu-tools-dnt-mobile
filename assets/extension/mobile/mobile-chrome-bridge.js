@@ -224,42 +224,162 @@
     }
   };
 
-  // ---- Native Clipboard Polyfill ----
+  // ---- Native Clipboard Polyfill (Text + Rich HTML Table + execCommand fallback) ----
   try {
     const origClipboard = navigator.clipboard;
-    const customWriteText = async (text) => {
+    const origWriteText = origClipboard && typeof origClipboard.writeText === 'function'
+      ? origClipboard.writeText.bind(origClipboard) : null;
+    const origWrite = origClipboard && typeof origClipboard.write === 'function'
+      ? origClipboard.write.bind(origClipboard) : null;
+
+    const htmlToPlainTable = (htmlStr) => {
       try {
-        if (hasFlutterBridge()) {
-          await callNative('native_copy_text', String(text ?? ''));
-          return;
+        const tmp = document.createElement('div');
+        tmp.innerHTML = String(htmlStr || '');
+        const rows = tmp.querySelectorAll('tr');
+        if (rows.length > 0) {
+          const lines = [];
+          rows.forEach((tr) => {
+            const cells = Array.from(tr.querySelectorAll('th, td')).map((td) =>
+              String(td.textContent || '').replace(/\s+/g, ' ').trim()
+            );
+            if (cells.some(Boolean)) lines.push(cells.join('\t'));
+          });
+          if (lines.length > 0) return lines.join('\n');
         }
-      } catch (_) {}
-      if (origClipboard && typeof origClipboard.writeText === 'function') {
-        return origClipboard.writeText(text);
+        return String(tmp.innerText || tmp.textContent || '').trim();
+      } catch (_) {
+        return String(htmlStr || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
       }
     };
-    if (!navigator.clipboard) {
+
+    const customWriteText = async (text) => {
+      const str = String(text ?? '');
+      if (hasFlutterBridge()) {
+        await callNative('native_copy_text', str);
+        return;
+      }
+      if (origWriteText) return origWriteText(str);
+    };
+
+    const customWrite = async (items) => {
+      if (hasFlutterBridge() && Array.isArray(items) && items.length > 0) {
+        let plainText = '';
+        let htmlText = '';
+        for (const item of items) {
+          if (!item || typeof item.getType !== 'function') continue;
+          const types = Array.isArray(item.types) ? item.types : [];
+          if (types.includes('text/plain')) {
+            try {
+              const b = await item.getType('text/plain');
+              if (b) plainText = await b.text();
+            } catch (_) {}
+          }
+          if (types.includes('text/html')) {
+            try {
+              const b = await item.getType('text/html');
+              if (b) htmlText = await b.text();
+            } catch (_) {}
+          }
+        }
+        if (!plainText && htmlText) {
+          plainText = htmlToPlainTable(htmlText);
+        }
+        if (plainText || htmlText) {
+          await callNative('native_copy_rich', { text: plainText, html: htmlText });
+          return;
+        }
+      }
+      if (origWrite) return origWrite(items);
+    };
+
+    const customClipboardObj = {
+      writeText: customWriteText,
+      write: customWrite,
+      readText: origClipboard && typeof origClipboard.readText === 'function'
+        ? origClipboard.readText.bind(origClipboard)
+        : async () => ''
+    };
+
+    try {
       Object.defineProperty(navigator, 'clipboard', {
-        value: { writeText: customWriteText },
+        get: () => customClipboardObj,
         configurable: true
       });
-    } else {
-      try {
-        navigator.clipboard.writeText = customWriteText;
-      } catch (_) {}
-    }
+    } catch (_) {}
+
+    try {
+      if (typeof Clipboard !== 'undefined' && Clipboard.prototype) {
+        Object.defineProperty(Clipboard.prototype, 'writeText', {
+          value: customWriteText,
+          configurable: true,
+          writable: true
+        });
+        Object.defineProperty(Clipboard.prototype, 'write', {
+          value: customWrite,
+          configurable: true,
+          writable: true
+        });
+      }
+    } catch (_) {}
+
+    // Intercept document.execCommand('copy') fallback for Android WebView
+    try {
+      const origExecCommand = document.execCommand ? document.execCommand.bind(document) : null;
+      document.execCommand = function (cmd, showUI, value) {
+        if (String(cmd || '').toLowerCase() === 'copy' && hasFlutterBridge()) {
+          try {
+            let txt = '';
+            let html = '';
+            const ae = document.activeElement;
+            if (ae && (ae.tagName === 'TEXTAREA' || ae.tagName === 'INPUT') && typeof ae.value === 'string') {
+              const s = ae.selectionStart;
+              const e = ae.selectionEnd;
+              txt = (typeof s === 'number' && typeof e === 'number' && e > s)
+                ? ae.value.substring(s, e)
+                : ae.value;
+            }
+            if (!txt) {
+              const sel = window.getSelection ? window.getSelection() : null;
+              if (sel && sel.rangeCount > 0) {
+                const container = document.createElement('div');
+                container.appendChild(sel.getRangeAt(0).cloneContents());
+                html = container.innerHTML || '';
+                txt = htmlToPlainTable(html) || sel.toString() || '';
+              }
+            }
+            if (txt || html) {
+              if (html) {
+                callNative('native_copy_rich', { text: txt, html: html }).catch(() => {});
+              } else {
+                callNative('native_copy_text', txt).catch(() => {});
+              }
+              return true;
+            }
+          } catch (_) {}
+        }
+        return origExecCommand ? origExecCommand(cmd, showUI, value) : false;
+      };
+    } catch (_) {}
   } catch (_) {}
 
-  // ---- Intercept Blob Downloads (Excel / PDF export) -> Native Share/Save ----
+  // ---- Intercept Blob & Data URL Downloads (Excel / PDF / PNG export) -> Native Share/Save ----
   document.addEventListener(
     'click',
     (e) => {
       const a = e.target && e.target.closest ? e.target.closest('a[download]') : null;
-      if (!a || !a.href || !a.href.startsWith('blob:')) return;
+      if (!a || !a.href || (!a.href.startsWith('blob:') && !a.href.startsWith('data:'))) return;
       if (!hasFlutterBridge()) return;
       e.preventDefault();
       e.stopPropagation();
       const filename = a.getAttribute('download') || 'vnedu_export.xlsx';
+      if (a.href.startsWith('data:')) {
+        callNative('native_save_file', {
+          filename: filename,
+          dataUrl: a.href
+        }).catch(() => {});
+        return;
+      }
       fetch(a.href)
         .then((r) => r.blob())
         .then((blob) => {
