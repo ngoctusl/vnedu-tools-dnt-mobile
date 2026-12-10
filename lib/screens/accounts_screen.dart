@@ -1461,18 +1461,18 @@ class _AccountsScreenState extends State<AccountsScreen>
                       children: [
                         Text(
                           'Ví dụ khung giờ Sáng: '
-                          'T1 ${widget.bellSettings.formatSlotRange(1, false)} • '
-                          'T2 ${widget.bellSettings.formatSlotRange(2, false)} • '
-                          'T3 ${widget.bellSettings.formatSlotRange(3, false)}',
+                          'T1 ${widget.bellSettings.computePeriodTime('Sáng', 1).rangeLabel} • '
+                          'T2 ${widget.bellSettings.computePeriodTime('Sáng', 2).rangeLabel} • '
+                          'T3 ${widget.bellSettings.computePeriodTime('Sáng', 3).rangeLabel}',
                           style: const TextStyle(
                               fontSize: 11.5, fontWeight: FontWeight.w600),
                         ),
                         const SizedBox(height: 2),
                         Text(
                           'Ví dụ khung giờ Chiều: '
-                          'T1 ${widget.bellSettings.formatSlotRange(1, true)} • '
-                          'T2 ${widget.bellSettings.formatSlotRange(2, true)} • '
-                          'T3 ${widget.bellSettings.formatSlotRange(3, true)}',
+                          'T1 ${widget.bellSettings.computePeriodTime('Chiều', 1).rangeLabel} • '
+                          'T2 ${widget.bellSettings.computePeriodTime('Chiều', 2).rangeLabel} • '
+                          'T3 ${widget.bellSettings.computePeriodTime('Chiều', 3).rangeLabel}',
                           style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
                         ),
                       ],
@@ -1480,7 +1480,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                   ),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    value: widget.bellSettings.onlyFirstAndGap,
+                    value: widget.bellSettings.onlyFirstAndGapped,
                     title: const Text(
                       'Chỉ báo tiết đầu buổi & tiết giãn cách',
                       style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
@@ -1490,7 +1490,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                       style: TextStyle(fontSize: 12),
                     ),
                     onChanged: (v) => widget.onBellSettingsChanged(
-                      widget.bellSettings.copyWith(onlyFirstAndGap: v),
+                      widget.bellSettings.copyWith(onlyFirstAndGapped: v),
                     ),
                   ),
                   const Text(
@@ -1528,7 +1528,10 @@ class _AccountsScreenState extends State<AccountsScreen>
                   ),
                   const SizedBox(height: 10),
                   DropdownButtonFormField<String>(
-                    value: widget.bellSettings.alarmMode,
+                    value: const ['sound_vibrate', 'tts_vibrate', 'vibrate_only']
+                            .contains(widget.bellSettings.alertMode)
+                        ? widget.bellSettings.alertMode
+                        : 'sound_vibrate',
                     isExpanded: true,
                     decoration: const InputDecoration(
                       labelText: 'Kiểu thông báo nhắc tiết',
@@ -1539,11 +1542,11 @@ class _AccountsScreenState extends State<AccountsScreen>
                         child: Text('Chuông báo thức + Rung'),
                       ),
                       DropdownMenuItem(
-                        value: 'voice_vibrate',
+                        value: 'tts_vibrate',
                         child: Text('Giọng nói tiếng Việt + Rung'),
                       ),
                       DropdownMenuItem(
-                        value: 'vibrate',
+                        value: 'vibrate_only',
                         child: Text('Chỉ Rung (Im lặng)'),
                       ),
                     ],
@@ -1551,14 +1554,14 @@ class _AccountsScreenState extends State<AccountsScreen>
                       if (v != null) {
                         widget.onBellSettingsChanged(
                           widget.bellSettings.copyWith(
-                            alarmMode: v,
-                            voiceEnabled: v == 'voice_vibrate',
+                            alertMode: v,
+                            speakVietnamese: v == 'tts_vibrate',
                           ),
                         );
                       }
                     },
                   ),
-                  if (widget.bellSettings.alarmMode == 'voice_vibrate') ...[
+                  if (widget.bellSettings.alertMode == 'tts_vibrate') ...[
                     const SizedBox(height: 8),
                     Container(
                       width: double.infinity,
@@ -1576,7 +1579,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                   const SizedBox(height: 8),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
-                    value: widget.bellSettings.voiceEnabled,
+                    value: widget.bellSettings.speakVietnamese,
                     title: const Text(
                       'Đọc lời nhắc tiếng Việt',
                       style: TextStyle(fontWeight: FontWeight.w600, fontSize: 13.5),
@@ -1587,24 +1590,24 @@ class _AccountsScreenState extends State<AccountsScreen>
                     ),
                     onChanged: (v) {
                       final nextMode = v
-                          ? 'voice_vibrate'
-                          : (widget.bellSettings.alarmMode == 'voice_vibrate'
+                          ? 'tts_vibrate'
+                          : (widget.bellSettings.alertMode == 'tts_vibrate'
                               ? 'sound_vibrate'
-                              : widget.bellSettings.alarmMode);
+                              : widget.bellSettings.alertMode);
                       widget.onBellSettingsChanged(
                         widget.bellSettings.copyWith(
-                          voiceEnabled: v,
-                          alarmMode: nextMode,
+                          speakVietnamese: v,
+                          alertMode: nextMode,
                         ),
                       );
                     },
                   ),
                   if (widget.bellSettings.enabled)
                     _buildAutoDismissTile(
-                      value: widget.bellSettings.autoDismissLessonBell,
+                      value: widget.bellSettings.autoDismissLessonAlarm,
                       onChanged: (v) {
                         widget.onBellSettingsChanged(
-                          widget.bellSettings.copyWith(autoDismissLessonBell: v),
+                          widget.bellSettings.copyWith(autoDismissLessonAlarm: v),
                         );
                       },
                     ),
@@ -1614,7 +1617,8 @@ class _AccountsScreenState extends State<AccountsScreen>
                       Expanded(
                         child: OutlinedButton.icon(
                           onPressed: () async {
-                            await LessonAlarmService.instance.speakSample();
+                            await LessonAlarmService.instance
+                                .speakSample(widget.bellSettings);
                           },
                           icon: const Icon(Icons.record_voice_over_outlined, size: 18),
                           label: const Text('Nghe thử giọng',
@@ -1626,7 +1630,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                         child: FilledButton.tonalIcon(
                           onPressed: () async {
                             await LessonAlarmService.instance
-                                .testAlarmNow(widget.bellSettings);
+                                .testAlarmIn5Seconds(widget.bellSettings);
                             if (context.mounted) {
                               ScaffoldMessenger.of(context).showSnackBar(
                                 const SnackBar(
