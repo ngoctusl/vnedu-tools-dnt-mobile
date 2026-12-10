@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.61`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.62`** *(Dùng cho điện thoại Android và iPhone)*
 
 Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
@@ -8,10 +8,10 @@
 
 ## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.61`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.62`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.61-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.61-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.62-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.62-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
@@ -69,7 +69,9 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.61`?
+## 4. Có gì mới trong bản cập nhật `v1.4.62`?
+
+- **Sắp xếp lại khu vực Cài đặt gọn gàng theo 5 nhóm đóng/mở thông minh (`v1.4.62`):** Gom toàn bộ cài đặt thành 5 thẻ rõ ràng (**Tài khoản vnEdu & Đăng nhập**, **Giao diện & Cỡ chữ**, **Nhận diện khuôn mặt AI**, **Báo thức & Nhắc nhở lịch dạy**, **Quyền hệ thống & Chạy nền**) kèm tóm tắt trạng thái ngay trên tiêu đề từng nhóm, đưa phần link đăng nhập SSO lên đúng nhóm Tài khoản và đưa mục AI lên vị trí dễ tìm hơn.
 
 - **Tích hợp mô hình AdaFace IR-50 chuyên trị ảnh mờ & nâng cấp căn chỉnh khuôn mặt 5 điểm mốc (`v1.4.61`):** Bổ sung tùy chọn tải **AdaFace IR-50 (~166 MB)** trong mục **Cài đặt → Mô hình nhận diện học sinh** — mô hình được thiết kế riêng cho ảnh thẻ vnEdu nén mờ, học sinh ngồi xa bàn cuối hoặc thiếu sáng; đồng thời nâng cấp bộ căn chỉnh khuôn mặt lên chuẩn **5 điểm mốc (2 mắt, mũi, 2 khóe miệng)** giúp cả AdaFace và ArcFace nhận diện chính xác hơn khi học sinh hơi cúi hoặc nghiêng đầu.
 

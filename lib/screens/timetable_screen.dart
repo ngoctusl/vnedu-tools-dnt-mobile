@@ -290,7 +290,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
     String xepLoai = '1';
     bool submitting = false;
     bool deleting = false;
-    final bool isSignedLesson = _statusLabel(lesson) == 'Đã ký SĐB';
+    final bool isSignedLesson = _signStatusText(lesson) == 'Đã ký SĐB';
     bool loadingDetail = isSignedLesson && widget.onGetSingleLessonDetail != null;
     bool detailFetchStarted = false;
     String loadedChitietId = '';
