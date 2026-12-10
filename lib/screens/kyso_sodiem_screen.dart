@@ -19,7 +19,7 @@ class KySoSoDiemScreen extends StatefulWidget {
   State<KySoSoDiemScreen> createState() => _KySoSoDiemScreenState();
 }
 
-class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
+class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBindingObserver {
   final TextEditingController _accountCtrl = TextEditingController();
   final TextEditingController _seriCtrl = TextEditingController();
 
@@ -32,6 +32,8 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
   bool _loading = false;
   bool _signing = false;
   bool _cancelRequested = false;
+  bool _forceCheckNow = false;
+  Completer<void>? _pollWakeup;
   bool _showSmartCaConfig = false;
   String? _error;
   String? _signError;
@@ -48,11 +50,27 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initAndLoad();
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && _signing) {
+      _triggerImmediateStatusCheck();
+    }
+  }
+
+  void _triggerImmediateStatusCheck() {
+    _forceCheckNow = true;
+    if (_pollWakeup != null && !_pollWakeup!.isCompleted) {
+      _pollWakeup!.complete();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _accountCtrl.dispose();
     _seriCtrl.dispose();
     super.dispose();
@@ -602,34 +620,92 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
           );
         } else {
           if (!smartCaOpened) {
+            smartCaOpened = true;
             await BackgroundPermissionService.instance.openSmartCaApp();
           }
-          final rawHint = (signRes['rawText'] ?? '').toString().trim();
+          final totalSubmitted = submittedByRole.values.fold<int>(0, (s, l) => s + l.length);
           setState(() {
-            _lastServerHint = rawHint;
+            _lastServerHint = '';
+            _signTotal = totalSubmitted;
+            _signDone = 0;
             _signProgressText =
-                'SmartCA đã tiếp nhận — đang kiểm tra & cập nhật trạng thái...';
+                'Đã gửi $totalSubmitted tệp sang SmartCA — duyệt xong quay lại đây để tự cập nhật...';
           });
-          for (final entry in submittedByRole.entries) {
-            final role = entry.key;
-            final roleSigned = <dynamic>[];
-            for (final fid in entry.value) {
-              if (_cancelRequested || !mounted) break;
-              await widget.onBridgeCall('MOBILE_SDTH_CHECK_FILE', {'id': fid});
-              final parsed = int.tryParse(fid) ?? fid;
-              roleSigned.add(parsed);
-              signedIds.add(parsed);
-              if (mounted) {
-                setState(() => _signDone = signedIds.length);
-              }
+
+          final pendingByRole = <int, List<String>>{
+            for (final e in submittedByRole.entries) e.key: List<String>.from(e.value),
+          };
+
+          for (int round = 0; round < 60; round++) {
+            if (_cancelRequested || !mounted) break;
+            final remainingCount = pendingByRole.values.fold<int>(0, (s, l) => s + l.length);
+            if (remainingCount == 0) break;
+
+            if (!_forceCheckNow) {
+              _pollWakeup = Completer<void>();
+              await Future.any([
+                Future.delayed(const Duration(seconds: 4)),
+                _pollWakeup!.future,
+              ]);
             }
-            if (roleSigned.isNotEmpty && mounted) {
+            _forceCheckNow = false;
+            if (_cancelRequested || !mounted) break;
+
+            for (final role in pendingByRole.keys.toList()) {
+              final rolePending = pendingByRole[role]!;
+              if (rolePending.isEmpty || _cancelRequested || !mounted) continue;
+
+              // Gọi checkFileKySo + UpdatedStatusFileKySoSmartCa giống luồng web vnEdu
+              await widget.onBridgeCall('MOBILE_SDTH_CHECK_FILE', {'id': rolePending.first});
+              if (_cancelRequested || !mounted) break;
+
+              final listIdsForUpdate =
+                  rolePending.map((e) => int.tryParse(e) ?? e).toList();
               await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
-                'listId': roleSigned,
+                'listId': listIdsForUpdate,
                 'check': '1',
                 'role': role,
                 'smartcaaccount': acc,
               });
+              if (_cancelRequested || !mounted) break;
+
+              // Kiểm tra lại danh sách chưa ký để xác nhận tệp đã rời trạng thái chờ duyệt
+              final listChk = await widget.onBridgeCall('MOBILE_SDTH_LIST', {
+                'role': role,
+                'trangThaiKy': 1,
+                'hocKy': _hocKy,
+                'giaoVienId': _giaoVienId,
+                'objectType': '33',
+                'capHoc': '2',
+                'limit': '50',
+              });
+              if (!mounted || _cancelRequested) break;
+              if (listChk['ok'] == true && listChk['items'] is List) {
+                final stillUnsignedIds = (listChk['items'] as List)
+                    .whereType<Map>()
+                    .map((e) => _itemId(Map<String, dynamic>.from(e)))
+                    .toSet();
+                final doneNow = rolePending
+                    .where((fid) => !stillUnsignedIds.contains(fid))
+                    .toList();
+                for (final fid in doneNow) {
+                  rolePending.remove(fid);
+                  signedIds.add(int.tryParse(fid) ?? fid);
+                }
+              }
+            }
+
+            if (mounted) {
+              final left = pendingByRole.values.fold<int>(0, (s, l) => s + l.length);
+              setState(() {
+                _signDone = signedIds.length;
+                _signProgressText = left == 0
+                    ? 'Đã ký số và cập nhật xong ${signedIds.length}/$totalSubmitted tệp!'
+                    : 'Đang chờ xác nhận SmartCA (${signedIds.length}/$totalSubmitted đã hoàn tất)...';
+              });
+              if (left == 0 && signedIds.isNotEmpty) {
+                unawaited(BackgroundPermissionService.instance.bringAppToForeground());
+              }
             }
           }
         }
@@ -662,6 +738,48 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
         );
       }
     }
+  }
+
+  Future<void> _syncWaitingConfirmFiles() async {
+    if (_signing) return;
+    final acc = _accountCtrl.text.trim();
+    final waitingByRole = <int, List<dynamic>>{};
+    for (final m in _items) {
+      if ((m['wait_confirm']?.toString() ?? '') == '1') {
+        final id = _itemId(m);
+        if (id.isNotEmpty) {
+          waitingByRole.putIfAbsent(_itemRole(m), () => <dynamic>[]).add(int.tryParse(id) ?? id);
+        }
+      }
+    }
+    if (waitingByRole.isEmpty) {
+      await _loadList();
+      return;
+    }
+    setState(() {
+      _signing = true;
+      _signProgressText = 'Đang đồng bộ trạng thái duyệt từ VNPT SmartCA...';
+    });
+    try {
+      for (final entry in waitingByRole.entries) {
+        if (!mounted) break;
+        await widget.onBridgeCall('MOBILE_SDTH_CHECK_FILE', {'id': entry.value.first.toString()});
+        await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
+          'listId': entry.value,
+          'check': '1',
+          'role': entry.key,
+          'smartcaaccount': acc,
+        });
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _signing = false;
+          _signProgressText = '';
+        });
+      }
+    }
+    await _loadList();
   }
 
   @override
@@ -922,13 +1040,19 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                       ),
                     ),
                     TextButton(
-                      onPressed: () =>
-                          BackgroundPermissionService.instance.openSmartCaApp(),
-                      child: const Text('Mở SmartCA'),
+                      onPressed: _triggerImmediateStatusCheck,
+                      child: const Text('Cập nhật'),
                     ),
                     TextButton(
                       onPressed: () =>
-                          setState(() => _cancelRequested = true),
+                          BackgroundPermissionService.instance.openSmartCaApp(),
+                      child: const Text('SmartCA'),
+                    ),
+                    TextButton(
+                      onPressed: () {
+                        setState(() => _cancelRequested = true);
+                        _triggerImmediateStatusCheck();
+                      },
                       child: const Text('Dừng'),
                     ),
                   ],
@@ -953,6 +1077,34 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ],
+              ],
+            ),
+          ),
+
+        if (!_loading && !_signing && _trangThaiKy == 1 && _items.any((m) => (m['wait_confirm']?.toString() ?? '') == '1'))
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.amber.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.amber.withValues(alpha: 0.45)),
+            ),
+            child: Row(
+              children: [
+                const Icon(Icons.sync_rounded, size: 17, color: Color(0xFFD97706)),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Đã duyệt ký trên SmartCA nhưng vẫn hiện chờ duyệt?',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                TextButton(
+                  onPressed: _syncWaitingConfirmFiles,
+                  child: const Text('Cập nhật ngay'),
+                ),
               ],
             ),
           ),

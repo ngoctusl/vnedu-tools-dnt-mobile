@@ -2101,7 +2101,8 @@ class _AccountsScreenState extends State<AccountsScreen>
         const SizedBox(height: 20),
         Center(
           child: Text(
-            'VnEdu Tools - DNT Mobile • Phiên bản v$kAppVersion',
+            'VnEdu Tools - DNT Mobile • Phiên bản v$kAppVersion\nZalo: 0345511996',
+            textAlign: TextAlign.center,
             style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
           ),
         ),

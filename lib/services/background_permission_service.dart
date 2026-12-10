@@ -302,6 +302,16 @@ class BackgroundPermissionService {
     }
   }
 
+  Future<bool> bringAppToForeground() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('bringAppToForeground');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Cấp nhanh toàn bộ quyền cần thiết ngay từ đầu:
   /// Thông báo -> Tệp/Bộ nhớ (Android <= 12) -> Không tiết kiệm pin -> Báo thức đúng giờ -> Báo thức khóa màn hình (Android 14+).
   Future<BackgroundPermissionStatus> requestAllPermissions() async {

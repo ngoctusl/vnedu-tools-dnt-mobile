@@ -2562,7 +2562,8 @@
                     </div>
                     <div style="padding:18px 18px 20px 18px;text-align:center;font-size:13.5px;color:#1e293b;line-height:1.55;">
                         <div>Vui lòng mở ứng dụng <b>VNPT SmartCA</b> trên điện thoại để xác nhận ký số.</div>
-                        <div id="vnedu-dnt-cf-status" style="margin-top:10px;font-size:12.5px;font-weight:600;color:#1d4ed8;">🔄 Đang chờ xác nhận trên SmartCA...</div>
+                        <div id="vnedu-dnt-cf-status" style="margin-top:10px;font-size:12.5px;font-weight:600;color:#1d4ed8;">🔄 Đang mở VNPT SmartCA &amp; chờ xác nhận...</div>
+                        <button type="button" id="vnedu-dnt-cf-open-smartca" style="margin-top:12px;background:#2563eb;color:#fff;border:none;padding:8px 16px;border-radius:8px;cursor:pointer;font-weight:700;font-size:13px;">📱 Mở VNPT SmartCA</button>
                     </div>
                 `;
                 cfOverlay.appendChild(cfBox);
@@ -2570,6 +2571,16 @@
 
                 const closeXBtn = cfBox.querySelector('#vnedu-dnt-cf-x');
                 const cfStatus = cfBox.querySelector('#vnedu-dnt-cf-status');
+                const openSmartCaBtn = cfBox.querySelector('#vnedu-dnt-cf-open-smartca');
+                const triggerOpenSmartCaApp = () => {
+                    try {
+                        if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+                            chrome.runtime.sendMessage({ action: 'MOBILE_OPEN_SMARTCA_APP' }, () => {});
+                        }
+                    } catch (_) {}
+                };
+                if (openSmartCaBtn) openSmartCaBtn.addEventListener('click', triggerOpenSmartCaApp);
+                setTimeout(triggerOpenSmartCaApp, 350);
 
                 let pollTimer = null;
                 let isClosed = false;
@@ -2652,6 +2663,11 @@
                         if (checkOk && waitConfirm !== '1' && curSignedCount > initialSignedCount) {
                             cfStatus.style.color = '#047857';
                             cfStatus.textContent = '✅ Đã xác nhận trên SmartCA & tải file ký số thành công!';
+                            try {
+                                if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+                                    chrome.runtime.sendMessage({ action: 'MOBILE_BRING_APP_TO_FOREGROUND' }, () => {});
+                                }
+                            } catch (_) {}
                             setTimeout(closeAndRefresh, 650);
                             return;
                         }

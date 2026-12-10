@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.71`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.73`** *(Dùng cho điện thoại Android và iPhone)*
 
 Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
@@ -8,10 +8,10 @@
 
 ## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.71`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.73`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.71-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.71-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.73-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.73-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
@@ -69,20 +69,24 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.71`?
+## 4. Có gì mới trong bản cập nhật `v1.4.73`?
 
-- **Nâng cấp toàn diện Ký số SĐB (GVBM + GVCN + Ban giám hiệu) & nhắc nhở tự động (`v1.4.71`):**
+- **Tự động mở VNPT SmartCA khi ký số Lịch báo giảng & tự quay lại ứng dụng khi ký xong (`v1.4.73`):** Khi Thầy/Cô gửi lệnh ký số ở mục **Xuất Lịch báo giảng**, ứng dụng tự động chuyển sang app **VNPT SmartCA** (kèm nút mở nhanh). Ngay khi SmartCA xác nhận ký hoàn tất (áp dụng cho cả **Ký số SĐB** và **Xuất Lịch báo giảng**), ứng dụng tự động quay trở lại **VnEdu Tools - DNT** để xem kết quả ngay.
+
+- **Tự động cập nhật trạng thái ngay sau khi duyệt xong trên VNPT SmartCA (`v1.4.72`):** Sửa lỗi tệp đã ký xong trên app SmartCA nhưng vẫn hiện *Đang chờ duyệt* — ứng dụng tự động bắt sự kiện khi Thầy/Cô quay lại từ SmartCA, liên tục đồng bộ `checkFileKySo` + `UpdatedStatusFileKySoSmartCa` cho tới khi vnEdu chuyển sang **Đã ký**, kèm nút **Cập nhật ngay** nếu cần đồng bộ tức thì.
+
+- **Nâng cấp toàn diện Ký số SĐB (GVBM + GVCN + Ban giám hiệu) & nhắc nhở tự động (`v1.4.72`):**
   - Hỗ trợ tích chọn cùng lúc cả 3 vai trò (**GV Bộ môn**, **GV Chủ nhiệm**, **Ban giám hiệu**) để tải và gửi ký gộp toàn bộ tệp sang **VNPT SmartCA** trong 1 lần duyệt (`smartca.sign`).
   - Bỏ bộ lọc HK1/HK2 (mặc định luôn là **Cả năm**); thay ID/phiên bản trên thẻ bằng **Tuần ký** và **số GV đã ký / tổng số**, đồng thời hiển thị danh sách **tên giáo viên chưa ký (đã lọc trùng)** bên GV Chủ nhiệm.
   - Bổ sung 2 tùy chọn trong **Cài đặt → Báo thức & Nhắc nhở lịch dạy**: **Tự động tải dữ liệu Ký số SĐB** và **Nhắc nhở khi có file SĐB cần ký số** ngay trong tab **Thông báo** kèm thông báo điện thoại.
 
-- **Sửa triệt để Ký số SĐB (VNPT SmartCA), tự lấy tài khoản ký số & kiểm tra đủ GV môn phụ (`v1.4.71`):**
+- **Sửa triệt để Ký số SĐB (VNPT SmartCA), tự lấy tài khoản ký số & kiểm tra đủ GV môn phụ (`v1.4.72`):**
   - Khắc phục lỗi không tự mở được ứng dụng **VNPT SmartCA** trên Android (cập nhật đúng mã gói `com.vnptit.vnpt_kyso_v2`).
   - Tự động lấy **Tài khoản SmartCA (CCCD)** và **Serial CTS** từ bộ nhớ trình duyệt vnEdu lẫn đủ 4 biến thể API `checkCredentials` (kèm nút **Tự lấy từ vnEdu** trong phần cài đặt khóa).
   - Bắt chính xác lỗi trả về từ máy chủ khi gửi yêu cầu ký (`hashFile` / `getFileKySoSmartCa`) để hiển thị khung báo lỗi đỏ rõ ràng thay vì treo tiến trình.
   - Sửa lỗi đọc trạng thái **GV môn phụ đã ký** bên tab **GV Chủ nhiệm** (lọc sạch thẻ HTML/trường ngày ký để đếm đúng số môn đã ký).
 
-- **Khắc phục lỗi bản AI nặng không phát hiện được & cho phép chạm để dạy lại mẫu mặt thật (`v1.4.71`):** Cân chỉnh lại ngưỡng nhận diện cho **AdaFace IR-50**, **ArcFace R50/R100**, tăng độ nhạy bắt khuôn mặt ngồi xa, tự động dự phòng **FaceNet-512** với các học sinh chưa đồng bộ xong dữ liệu mô hình nặng, và cho phép chạm vào bất kỳ khuôn mặt nào trên ảnh chụp để **Sửa tên & Lưu làm mẫu thật** (tối đa 5 góc mặt thật/học sinh) giúp nhận diện chuẩn xác ngay cả với mô hình nhẹ.
+- **Khắc phục lỗi bản AI nặng không phát hiện được & cho phép chạm để dạy lại mẫu mặt thật (`v1.4.72`):** Cân chỉnh lại ngưỡng nhận diện cho **AdaFace IR-50**, **ArcFace R50/R100**, tăng độ nhạy bắt khuôn mặt ngồi xa, tự động dự phòng **FaceNet-512** với các học sinh chưa đồng bộ xong dữ liệu mô hình nặng, và cho phép chạm vào bất kỳ khuôn mặt nào trên ảnh chụp để **Sửa tên & Lưu làm mẫu thật** (tối đa 5 góc mặt thật/học sinh) giúp nhận diện chuẩn xác ngay cả với mô hình nhẹ.
 
 - **Sắp xếp lại khu vực Cài đặt gọn gàng theo 5 nhóm đóng/mở thông minh (`v1.4.63`):** Gom toàn bộ cài đặt thành 5 thẻ rõ ràng (**Tài khoản vnEdu & Đăng nhập**, **Giao diện & Cỡ chữ**, **Nhận diện khuôn mặt AI**, **Báo thức & Nhắc nhở lịch dạy**, **Quyền hệ thống & Chạy nền**) kèm tóm tắt trạng thái ngay trên tiêu đề từng nhóm, đưa phần link đăng nhập SSO lên đúng nhóm Tài khoản và đưa mục AI lên vị trí dễ tìm hơn.
 

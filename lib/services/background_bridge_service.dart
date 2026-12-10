@@ -230,6 +230,17 @@ class BackgroundBridgeService {
     final map = message is Map ? Map<String, dynamic>.from(message) : null;
     final action = map?['action']?.toString() ?? '';
 
+    // 0. Native SmartCA app switching (Xuất Lịch báo giảng & Ký số)
+    if (action == 'MOBILE_OPEN_SMARTCA_APP') {
+      final ok = await BackgroundPermissionService.instance.openSmartCaApp();
+      return {'ok': ok};
+    }
+
+    if (action == 'MOBILE_BRING_APP_TO_FOREGROUND') {
+      final ok = await BackgroundPermissionService.instance.bringAppToForeground();
+      return {'ok': ok};
+    }
+
     // 1. Native CORS-free PDF fetch
     if (action == 'FETCH_PDF_BASE64') {
       final url = (map?['url'] ?? '').toString().trim();

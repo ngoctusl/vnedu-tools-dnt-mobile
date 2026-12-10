@@ -904,6 +904,21 @@ class MainActivity : FlutterActivity() {{
                             result.success(false)
                         }}
                     }}
+                    "bringAppToForeground" -> {{
+                        try {{
+                            val selfIntent = packageManager.getLaunchIntentForPackage(packageName)
+                                ?: Intent(this, MainActivity::class.java)
+                            selfIntent.addFlags(
+                                Intent.FLAG_ACTIVITY_NEW_TASK or
+                                Intent.FLAG_ACTIVITY_REORDER_TO_FRONT or
+                                Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            )
+                            startActivity(selfIntent)
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
                     "getNetworkType" -> {{
                         try {{
                             val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
