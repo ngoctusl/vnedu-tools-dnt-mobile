@@ -924,7 +924,17 @@
     if (!resp.ok || !json) {
       return { ok: false, error: `Không tải được danh sách Sổ điểm tổng hợp (HTTP ${resp.status}).` };
     }
-    const items = extractList(json);
+    let items = extractList(json);
+    if (String(payload.role ?? '1') === '2' && gvId) {
+      items = items.filter((it) => {
+        if (!it || typeof it !== 'object') return true;
+        const g = String(
+          it.gvcn_id ?? it.giao_vien_chu_nhiem_id ?? it.chu_nhiem_id ?? it.id_gvcn ?? it.gv_chu_nhiem_id ?? ''
+        ).trim();
+        if (g && g !== '0' && g !== gvId && g !== String(uid || '')) return false;
+        return true;
+      });
+    }
     const total = Number(json.total ?? json.totalCount ?? json.data?.total ?? items.length) || items.length;
     return { ok: true, items, total, giaoVienId: gvId, namHoc: year };
   }
@@ -963,7 +973,7 @@
     if (files.length === 0 && json.success === false) {
       return { ok: false, error: json.message || json.msg || 'Không lấy được file ký số.' };
     }
-    return { ok: true, files, raw: json };
+    return { ok: true, files, raw: json, rawText: txt.slice(0, 300) };
   }
 
   async function hashFileSmartCa(payload) {
@@ -997,19 +1007,28 @@
     const txt = await resp.text();
     let json = null;
     try { json = JSON.parse(txt); } catch (_) {}
+    const msgNorm = normVn(json?.message || json?.msg || json?.error || '');
+    const stNorm = String(json?.status ?? '').trim().toLowerCase();
+    const hasErrKeyword = /(loi|that bai|khong thanh cong|khong tim thay|chua cau hinh|het han|khong hop le|invalid|failed|error)/.test(msgNorm);
     const hasErr =
       !json ||
       json.success === false ||
+      json.success === 'false' ||
       json.success === 0 ||
       json.success === '0' ||
       json.status === false ||
+      json.status === 'false' ||
       json.status === 0 ||
       json.status === '0' ||
-      (typeof json.code === 'number' && json.code < 0) ||
-      Boolean(json.error);
+      stNorm === 'error' ||
+      stNorm === 'fail' ||
+      (typeof json.code === 'number' && json.code !== 0 && json.code !== 200) ||
+      Boolean(json.error) ||
+      (json.data && typeof json.data === 'object' && !Array.isArray(json.data) && (json.data.success === false || json.data.status === false || Boolean(json.data.error))) ||
+      hasErrKeyword;
     const ok = resp.ok && !hasErr;
-    const errMsg = json?.message || json?.msg || json?.error || (!ok ? txt.slice(0, 180) : '');
-    return { ok: Boolean(ok), data: json, error: errMsg };
+    const errMsg = json?.message || json?.msg || json?.error || (!ok ? txt.slice(0, 220) : '');
+    return { ok: Boolean(ok), data: json, error: errMsg, rawText: txt.slice(0, 300) };
   }
 
   async function checkFileKySoSmartCa(payload) {
@@ -1100,19 +1119,20 @@
     const stripHtml = (v) => String(v || '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
     for (const row of items) {
       if (!row || typeof row !== 'object') continue;
-      const ttk = row.trang_thai_ky ?? row.trang_thai ?? row.status ?? row.da_ky ?? row.tinh_trang ?? row.trang_thai_text;
+      const ttk =
+        row.trang_thai_ky ??
+        row.trang_thai ??
+        row.status ??
+        row.da_ky ??
+        row.tinh_trang ??
+        row.trang_thai_text ??
+        row.trang_thai_ky_so;
       const ttkStr = normVn(stripHtml(ttk));
-      const allValsNorm = normVn(
-        Object.values(row)
-          .filter((v) => v !== null && v !== undefined && typeof v !== 'object')
-          .map(stripHtml)
-          .join(' ')
-      );
       const ngayKy = stripHtml(row.ngay_ky || row.thoi_gian_ky || row.signed_at || row.ngay_ky_so || '');
+      const chuKy = stripHtml(row.chu_ky || row.nguoi_ky_so || row.file_ky || '');
       const monName = stripHtml(row.ten_mon || row.ten_mon_hoc || row.mon || row.subject || row.ten_gv || 'Môn');
       const explicitlyUnsigned =
         ttkStr.includes('chua ky') ||
-        allValsNorm.includes('chua ky') ||
         row.da_ky === 0 ||
         row.da_ky === '0' ||
         row.da_ky === false ||
@@ -1128,9 +1148,12 @@
           row.da_ky === true ||
           row.is_signed === true ||
           row.is_signed === 1 ||
+          row.ky_so === 1 ||
+          row.ky_so === '1' ||
+          row.ky_so === true ||
           ttkStr.includes('da ky') ||
-          allValsNorm.includes('da ky') ||
-          ngayKy.length > 0);
+          ngayKy.length > 0 ||
+          chuKy.length > 0);
       row.__dnt_signed = isSigned;
       if (isSigned) {
         signedCount++;

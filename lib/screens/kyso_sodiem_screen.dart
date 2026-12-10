@@ -35,6 +35,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
   bool _showSmartCaConfig = false;
   String? _error;
   String? _signError;
+  String _lastServerHint = '';
   String _signProgressText = '';
   int _signDone = 0;
   int _signTotal = 0;
@@ -281,6 +282,15 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                   },
                 ),
               ),
+            if (items.isNotEmpty && (st?['signedCount'] == 0 || st?['signedCount'] == null)) ...[
+              const SizedBox(height: 8),
+              Text(
+                'Dữ liệu mẫu dòng 1: ${items.first}',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 10.5, color: Colors.grey),
+              ),
+            ],
           ],
         ),
       ),
@@ -337,6 +347,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
       _signing = true;
       _cancelRequested = false;
       _signError = null;
+      _lastServerHint = '';
       _signDone = 0;
       _signTotal = listIds.length;
       _signProgressText = 'Đang lấy danh sách tệp ký số từ vnEdu...';
@@ -434,7 +445,9 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
           break;
         }
 
+        final rawHint = (hashRes['rawText'] ?? '').toString().trim();
         setState(() {
+          _lastServerHint = rawHint;
           _signProgressText =
               '(${idx + 1}/${files.length}) Đang mở VNPT SmartCA để xác nhận ký...';
         });
@@ -778,6 +791,18 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> {
                     ),
                   ],
                 ),
+                if (_lastServerHint.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Phản hồi vnEdu: $_lastServerHint',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 10.5,
+                      color: isDark ? Colors.white70 : const Color(0xFF334155),
+                    ),
+                  ),
+                ],
                 if (_signTotal > 0) ...[
                   const SizedBox(height: 6),
                   LinearProgressIndicator(
