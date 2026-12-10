@@ -1699,9 +1699,58 @@ class FaceEmbedder(context: Context) {
     }
 
     /**
-     * Căn chỉnh khuôn mặt bằng biến đổi đồng dạng 2 mắt (Similarity Transform).
+     * Tính ma trận biến đổi đồng dạng 2D (Umeyama Similarity Transform) tối ưu bình phương tối thiểu
+     * từ 5 điểm mốc (2 mắt, mũi, 2 khóe miệng) sang khung chuẩn 112x112 của AdaFace / ArcFace.
+     */
+    private fun estimateSimilarityMatrix5Pts(src: FloatArray, dst: FloatArray): Matrix? {
+        if (src.size < 10 || dst.size < 10) return null
+        val n = 5
+        var meanSx = 0.0
+        var meanSy = 0.0
+        var meanDx = 0.0
+        var meanDy = 0.0
+        for (i in 0 until n) {
+            meanSx += src[i * 2]
+            meanSy += src[i * 2 + 1]
+            meanDx += dst[i * 2]
+            meanDy += dst[i * 2 + 1]
+        }
+        meanSx /= n
+        meanSy /= n
+        meanDx /= n
+        meanDy /= n
+
+        var denom = 0.0
+        var numA = 0.0
+        var numB = 0.0
+        for (i in 0 until n) {
+            val sx = src[i * 2] - meanSx
+            val sy = src[i * 2 + 1] - meanSy
+            val dx = dst[i * 2] - meanDx
+            val dy = dst[i * 2 + 1] - meanDy
+            denom += sx * sx + sy * sy
+            numA += sx * dx + sy * dy
+            numB += sx * dy - sy * dx
+        }
+        if (denom < 1e-4) return null
+        val a = (numA / denom).toFloat()
+        val b = (numB / denom).toFloat()
+        val scale = sqrt((a * a + b * b).toDouble()).toFloat()
+        if (!scale.isFinite() || scale < 0.05f || scale > 20f) return null
+        val tx = (meanDx - (a * meanSx - b * meanSy)).toFloat()
+        val ty = (meanDy - (b * meanSx + a * meanSy)).toFloat()
+        if (!tx.isFinite() || !ty.isFinite()) return null
+
+        val m = Matrix()
+        m.setValues(floatArrayOf(a, -b, tx, b, a, ty, 0f, 0f, 1f))
+        return m
+    }
+
+    /**
+     * Căn chỉnh khuôn mặt bằng biến đổi đồng dạng 5 điểm mốc (Umeyama) cho AdaFace / ArcFace
+     * và tự lùi về 2 điểm mắt khi thiếu mốc mũi/miệng (đeo khẩu trang, che khuất).
      * - FaceNet-512 (160x160): chuẩn MTCNN (55.2, 66.4) & (104.8, 66.4)
-     * - ArcFace ONNX (112x112): chuẩn InsightFace (38.2946, 51.6963) & (73.5318, 51.5014)
+     * - AdaFace / ArcFace ONNX (112x112): chuẩn 5 điểm InsightFace
      */
     private fun createAlignedFaceBitmap(
         bitmap: Bitmap,
@@ -1724,6 +1773,45 @@ class FaceEmbedder(context: Context) {
             val eyeDy = rightPt.y - leftPt.y
             val eyeDist = sqrt((eyeDx * eyeDx + eyeDy * eyeDy).toDouble()).toFloat()
             if (eyeDist >= 10f) {
+                if (isArcFace) {
+                    val nose = face?.getLandmark(FaceLandmark.NOSE_BASE)?.position
+                    val mLeftRaw = face?.getLandmark(FaceLandmark.MOUTH_LEFT)?.position
+                    val mRightRaw = face?.getLandmark(FaceLandmark.MOUTH_RIGHT)?.position
+                    if (nose != null && mLeftRaw != null && mRightRaw != null) {
+                        val mLeft = if (mLeftRaw.x <= mRightRaw.x) mLeftRaw else mRightRaw
+                        val mRight = if (mLeftRaw.x <= mRightRaw.x) mRightRaw else mLeftRaw
+                        val mouthDx = mRight.x - mLeft.x
+                        val mouthDy = mRight.y - mLeft.y
+                        val mouthDist = sqrt((mouthDx * mouthDx + mouthDy * mouthDy).toDouble()).toFloat()
+                        if (mouthDist >= eyeDist * 0.35f) {
+                            val sx = targetW / 112.0f
+                            val sy = targetH / 112.0f
+                            val src5 = floatArrayOf(
+                                leftPt.x, leftPt.y,
+                                rightPt.x, rightPt.y,
+                                nose.x, nose.y,
+                                mLeft.x, mLeft.y,
+                                mRight.x, mRight.y
+                            )
+                            val dst5 = floatArrayOf(
+                                38.2946f * sx, 51.6963f * sy,
+                                73.5318f * sx, 51.5014f * sy,
+                                56.0252f * sx, 71.7366f * sy,
+                                41.5493f * sx, 92.3655f * sy,
+                                70.7299f * sx, 92.2041f * sy
+                            )
+                            val m5 = estimateSimilarityMatrix5Pts(src5, dst5)
+                            if (m5 != null) {
+                                val outBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                                val canvas = Canvas(outBmp)
+                                val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                                canvas.drawBitmap(bitmap, m5, paint)
+                                return outBmp
+                            }
+                        }
+                    }
+                }
+
                 val srcPts = floatArrayOf(leftPt.x, leftPt.y, rightPt.x, rightPt.y)
                 val dstPts = if (isArcFace) {
                     val sx = targetW / 112.0f
@@ -1857,7 +1945,8 @@ class FaceEmbedder(context: Context) {
         pixels: IntArray,
         w: Int,
         h: Int,
-        flipHorizontal: Boolean
+        flipHorizontal: Boolean,
+        isBgr: Boolean = false
     ): FloatArray? {
         val hw = w * h
         val data = FloatArray(3 * hw)
@@ -1870,9 +1959,15 @@ class FaceEmbedder(context: Context) {
                 val r = (((px shr 16) and 0xFF).toFloat() - 127.5f) / 127.5f
                 val g = (((px shr 8) and 0xFF).toFloat() - 127.5f) / 127.5f
                 val b = ((px and 0xFF).toFloat() - 127.5f) / 127.5f
-                data[outIdx] = r
-                data[hw + outIdx] = g
-                data[2 * hw + outIdx] = b
+                if (isBgr) {
+                    data[outIdx] = b
+                    data[hw + outIdx] = g
+                    data[2 * hw + outIdx] = r
+                } else {
+                    data[outIdx] = r
+                    data[hw + outIdx] = g
+                    data[2 * hw + outIdx] = b
+                }
             }
         }
         val inputName = session.inputNames.firstOrNull() ?: return null
@@ -1978,11 +2073,12 @@ class FaceEmbedder(context: Context) {
                     }
                 }
                 val px = arcAlignedPixels ?: continue
-                val v1 = runOnnxArcFaceInference(env, session, px, 112, 112, false) ?: continue
+                val isBgr = spec.id.startsWith("adaface_")
+                val v1 = runOnnxArcFaceInference(env, session, px, 112, 112, false, isBgr) ?: continue
                 if (!useFlipTta) {
                     out[spec.id] = v1
                 } else {
-                    val v2 = runOnnxArcFaceInference(env, session, px, 112, 112, true)
+                    val v2 = runOnnxArcFaceInference(env, session, px, 112, 112, true, isBgr)
                     if (v2 != null && v2.size == v1.size) {
                         val merged = FloatArray(v1.size)
                         for (i in v1.indices) merged[i] = v1[i] + v2[i]
@@ -2902,6 +2998,7 @@ class FaceScanActivity : ComponentActivity() {
         val (suspect, certain, strong) = when (modelId) {
             "facenet_512" -> Triple(0.54f, 0.65f, 0.76f)
             "arcface_mbf" -> Triple(0.42f, 0.54f, 0.68f)
+            "adaface_ir50" -> Triple(0.38f, 0.50f, 0.64f)
             else -> Triple(0.40f, 0.52f, 0.66f)
         }
         return when {
@@ -3234,7 +3331,9 @@ class FaceScanActivity : ComponentActivity() {
                 val obj = arr.optJSONObject(i) ?: continue
                 val hoTen = obj.optString("hoTen", "").trim()
                 val lop = obj.optString("lop", "").trim()
+                val photoUrl = obj.optString("photoUrl", "").trim().lowercase()
                 if (hoTen.isEmpty()) continue
+                if (photoUrl.contains("no-avatar") || photoUrl.contains("no_avatar") || photoUrl.contains("default_avatar") || photoUrl.contains("default-avatar") || photoUrl.contains("placeholder")) continue
                 if (filterLower.isNotEmpty() && filterLower != "all" && lop.lowercase() != filterLower) {
                     continue
                 }

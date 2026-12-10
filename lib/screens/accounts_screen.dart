@@ -725,26 +725,34 @@ class _AccountsScreenState extends State<AccountsScreen>
                       ? '~${m.sizeMb.toStringAsFixed(0)} MB (sẵn trong app)'
                       : '~${m.sizeMb.toStringAsFixed(0)} MB';
 
-                  final badgeBg = m.id == 'arcface_r50'
+                  final badgeBg = m.id == 'adaface_ir50'
                       ? (isDark
-                          ? const Color(0xFF064E3B)
-                          : const Color(0xFFD1FAE5))
-                      : m.id == 'arcface_r100'
+                          ? const Color(0xFF0C4A6E)
+                          : const Color(0xFFE0F2FE))
+                      : m.id == 'arcface_r50'
                           ? (isDark
-                              ? const Color(0xFF4C1D95)
-                              : const Color(0xFFEDE9FE))
-                          : (isDark
-                              ? Colors.white.withValues(alpha: 0.1)
-                              : cs.surfaceContainerHighest);
-                  final badgeFg = m.id == 'arcface_r50'
+                              ? const Color(0xFF064E3B)
+                              : const Color(0xFFD1FAE5))
+                          : m.id == 'arcface_r100'
+                              ? (isDark
+                                  ? const Color(0xFF4C1D95)
+                                  : const Color(0xFFEDE9FE))
+                              : (isDark
+                                  ? Colors.white.withValues(alpha: 0.1)
+                                  : cs.surfaceContainerHighest);
+                  final badgeFg = m.id == 'adaface_ir50'
                       ? (isDark
-                          ? const Color(0xFF6EE7B7)
-                          : const Color(0xFF047857))
-                      : m.id == 'arcface_r100'
+                          ? const Color(0xFF38BDF8)
+                          : const Color(0xFF0369A1))
+                      : m.id == 'arcface_r50'
                           ? (isDark
-                              ? const Color(0xFFC4B5FD)
-                              : const Color(0xFF6D28D9))
-                          : cs.onSurfaceVariant;
+                              ? const Color(0xFF6EE7B7)
+                              : const Color(0xFF047857))
+                          : m.id == 'arcface_r100'
+                              ? (isDark
+                                  ? const Color(0xFFC4B5FD)
+                                  : const Color(0xFF6D28D9))
+                              : cs.onSurfaceVariant;
 
                   return Container(
                     margin: const EdgeInsets.only(top: 8),

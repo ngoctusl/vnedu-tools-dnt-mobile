@@ -240,7 +240,7 @@
       mon_hoc_id: sub.mon_hoc_id,
       phan_mon_id: sub.phan_mon_id || '0',
       thu: String(thuNum),
-      id: '',
+      id: String(payload.chitietId || '').trim(),
       tiet: tiet || '1',
       ngay: ngay,
       tiet_ppct: ppct,
@@ -290,6 +290,174 @@
       parsed?.error ||
       'vnEdu chưa xác nhận lưu tự động (có thể tiết đã ký hoặc thiếu quyền).';
     return { ok: false, error: errMsg, sdbUrl };
+  }
+
+  function mapXepLoaiToId(raw) {
+    const s = normVn(raw);
+    if (!s) return '1';
+    if (s === '1' || s.includes('tot')) return '1';
+    if (s === '2' || s.includes('kha')) return '2';
+    if (s === '3' || s.includes('trung binh') || s === 'tb') return '3';
+    if (s === '4' || s.includes('yeu')) return '4';
+    return '1';
+  }
+
+  async function fetchSdbRowInfo(origin, token, year, capHoc, clsObj, tuan, thuNum, buoi, tiet) {
+    const khoiNum = String(clsObj.khoi || clsObj.khoiHoc || (String(clsObj.tenLop || '').match(/^\d+/)?.[0] || ''));
+    const sdbUrl = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${encodeURIComponent(capHoc)}&lopHoc=${encodeURIComponent(clsObj.id)}&khoiHoc=${encodeURIComponent(khoiNum)}&tuanHoc=${encodeURIComponent(tuan || '1')}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(sdbUrl, { credentials: 'include' });
+    if (!resp.ok) return { htmlText: '', row: null, deleteEndpoint: '' };
+    const htmlText = await resp.text();
+    const epMatch = htmlText.match(/app\.sodaubai\.serv\.so_dau_bai\.(delete|del|xoa|remove)\b/i);
+    const deleteEndpoint = epMatch ? `app.sodaubai.serv.so_dau_bai.${epMatch[1]}` : '';
+
+    if (typeof DOMParser === 'undefined') {
+      return { htmlText, row: null, deleteEndpoint };
+    }
+    const doc = new DOMParser().parseFromString(htmlText, 'text/html');
+    const tds = Array.from(doc.querySelectorAll('td[chitiet_id]'));
+    const tStr = String(tiet || '').replace(/\D/g, '');
+    const thuStr = String(thuNum || '');
+    const buoiStr = String(buoi || '');
+
+    const pick = tds.find((td) => {
+      const ct = (td.getAttribute('chitiet_id') || '').trim();
+      if (!ct) return false;
+      const tdThu = (td.getAttribute('thu') || '').trim();
+      const tdTiet = (td.getAttribute('tiet') || '').replace(/\D/g, '');
+      const tdBuoi = (td.getAttribute('buoi') || '').trim();
+      return tdThu === thuStr && tdTiet === tStr && (!buoiStr || !tdBuoi || tdBuoi === buoiStr);
+    }) || tds.find((td) => {
+      const ct = (td.getAttribute('chitiet_id') || '').trim();
+      if (!ct) return false;
+      return (td.getAttribute('thu') || '').trim() === thuStr &&
+             (td.getAttribute('tiet') || '').replace(/\D/g, '') === tStr;
+    });
+
+    if (!pick) return { htmlText, row: null, deleteEndpoint };
+
+    const tr = pick.closest('tr');
+    const cells = tr ? Array.from(tr.children) : [];
+    const aIdx = cells.indexOf(pick);
+    const cellTxt = (idx) => (idx >= 0 && idx < cells.length ? (cells[idx].textContent || '').replace(/\s+/g, ' ').trim() : '');
+
+    const xepLoaiIdAttr = (pick.getAttribute('xep_loai_id') || '').trim();
+    const xepLoaiAttr = (pick.getAttribute('xep_loai') || '').trim();
+    const xepLoaiCell = aIdx >= 0 && cells.length > aIdx + 5 ? cellTxt(cells.length - 2) : '';
+    const xepLoaiId = (xepLoaiIdAttr && xepLoaiIdAttr !== '0')
+      ? xepLoaiIdAttr
+      : mapXepLoaiToId(xepLoaiAttr || xepLoaiCell);
+
+    const row = {
+      chitietId: (pick.getAttribute('chitiet_id') || '').trim(),
+      tenBai: (pick.getAttribute('noi_dung') || '').replace(/\s+/g, ' ').trim(),
+      ppct: (pick.getAttribute('tiet_ppct') || (aIdx >= 0 ? cellTxt(aIdx + 3) : '')).trim(),
+      nhanXet: (pick.getAttribute('nhan_xet') || '').replace(/\s+/g, ' ').trim(),
+      xepLoaiId,
+      diem: (pick.getAttribute('diem') || '').trim(),
+      kiemTraMieng: (pick.getAttribute('kiem_tra_mieng') || '').replace(/\s+/g, ' ').trim(),
+      soLuongNghi: (pick.getAttribute('soluong_nghi') || pick.getAttribute('so_luong_nghi') || '0').trim(),
+    };
+    return { htmlText, row, deleteEndpoint };
+  }
+
+  async function getSingleSdbLessonDetail(payload) {
+    const origin = getOrigin();
+    const { token, year, classes } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    }
+    const lop = String(payload.lop || '').trim();
+    const tuan = String(payload.tuan || '').replace(/\D/g, '') || '1';
+    const thuNum = parseInt(payload.thuNum || '0', 10) || 2;
+    const tiet = String(payload.tiet || '').replace(/\D/g, '');
+    const buoi = String(payload.buoi || '1');
+    const clsObj = findClassObj(classes, lop);
+    if (!clsObj || !clsObj.id) {
+      return { ok: false, error: `Không tìm thấy lớp "${lop}".` };
+    }
+    const capHoc = String(clsObj.cap_hoc || clsObj.capHoc || '2');
+    const { row } = await fetchSdbRowInfo(origin, token, year, capHoc, clsObj, tuan, thuNum, buoi, tiet);
+    if (!row) {
+      return { ok: false, error: 'Không tìm thấy chi tiết tiết đã ký trên SĐB.' };
+    }
+    return { ok: true, detail: row };
+  }
+
+  async function deleteSingleSdbLesson(payload) {
+    const origin = getOrigin();
+    const { token, year, classes } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy đăng nhập ở tab "vnEdu" trước.' };
+    }
+    const lop = String(payload.lop || '').trim();
+    const tuan = String(payload.tuan || '').replace(/\D/g, '') || '1';
+    const thuNum = parseInt(payload.thuNum || '0', 10) || 2;
+    const tiet = String(payload.tiet || '').replace(/\D/g, '');
+    const buoi = String(payload.buoi || '1');
+    const clsObj = findClassObj(classes, lop);
+    if (!clsObj || !clsObj.id) {
+      return { ok: false, error: `Không tìm thấy ID của lớp "${lop}".` };
+    }
+    const capHoc = String(clsObj.cap_hoc || clsObj.capHoc || '2');
+
+    let chitietId = String(payload.chitietId || '').trim();
+    let detectedEndpoint = '';
+    const fetched = await fetchSdbRowInfo(origin, token, year, capHoc, clsObj, tuan, thuNum, buoi, tiet);
+    detectedEndpoint = fetched.deleteEndpoint || '';
+    if (!chitietId && fetched.row?.chitietId) {
+      chitietId = fetched.row.chitietId;
+    }
+    if (!chitietId) {
+      return { ok: false, error: 'Không tìm thấy mã tiết đã ký trên vnEdu để xóa.' };
+    }
+
+    const candidates = [
+      detectedEndpoint,
+      'app.sodaubai.serv.so_dau_bai.delete',
+      'app.sodaubai.serv.so_dau_bai.del',
+      'app.sodaubai.serv.so_dau_bai.xoa',
+    ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
+
+    let lastErr = '';
+    for (const ep of candidates) {
+      const delUrl = `${origin}/v5/?call=${encodeURIComponent(ep)}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+      const body = new URLSearchParams({
+        id: chitietId,
+        chitiet_id: chitietId,
+        cap_hoc: capHoc,
+        lop_hoc_id: String(clsObj.id),
+        tuan_hoc: tuan,
+        thu: String(thuNum),
+        buoi_hoc: buoi,
+        tiet: tiet || '1',
+      });
+      try {
+        const resp = await fetch(delUrl, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: body.toString(),
+        });
+        const txt = await resp.text();
+        let parsed = null;
+        try { parsed = JSON.parse(txt); } catch (_) {}
+        if (resp.ok && parsed && (parsed.success === true || parsed.status === 1 || parsed.code === 1 || parsed.ok === true)) {
+          return { ok: true, message: `Đã xóa tiết SĐB lớp ${lop} - Tiết ${tiet}` };
+        }
+        if (parsed?.message || parsed?.msg || parsed?.error) {
+          lastErr = parsed.message || parsed.msg || parsed.error;
+        }
+      } catch (_) {}
+    }
+
+    return {
+      ok: false,
+      error: lastErr || 'vnEdu chưa cho phép xóa tự động tiết này, hãy bấm Mở SĐB lớp để xóa trực tiếp.',
+    };
   }
 
   async function searchStudentsOnline(pattern, lopHint) {
@@ -589,6 +757,20 @@
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (!request || !request.action) return;
+
+      if (request.action === 'MOBILE_GET_SINGLE_SDB_DETAIL') {
+        getSingleSdbLessonDetail(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_DELETE_SINGLE_SDB') {
+        deleteSingleSdbLesson(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
 
       if (request.action === 'MOBILE_SIGN_SINGLE_SDB') {
         signSingleSdbLesson(request.payload || {})

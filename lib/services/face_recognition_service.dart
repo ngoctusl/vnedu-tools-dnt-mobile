@@ -273,6 +273,19 @@ class FaceRecognitionService {
           'https://huggingface.co/deepghs/insightface/resolve/4e1f33d3fe0e50a0945f3a53ab94ae8977ae7ddb/buffalo_s/w600k_mbf.onnx',
     ),
     FaceModelInfo(
+      id: 'adaface_ir50',
+      name: 'AdaFace IR-50 (Chuyên ảnh mờ)',
+      shortName: 'AdaFace IR-50',
+      badge: 'Ảnh mờ / Xa',
+      description:
+          'Thiết kế riêng cho ảnh thẻ vnEdu nén mờ, chụp xa bàn cuối hoặc thiếu sáng (CVPR 2022).',
+      sizeMb: 166.3,
+      builtIn: false,
+      weight: 0.62,
+      downloadUrl:
+          'https://huggingface.co/globalnebula/adaface-ir50-ms1mv2-onnx/resolve/main/adaface_ir50_ms1mv2.onnx',
+    ),
+    FaceModelInfo(
       id: 'arcface_r50',
       name: 'ArcFace R50 (w600k_r50)',
       shortName: 'ArcFace R50',
@@ -707,6 +720,12 @@ class FaceRecognitionService {
           }
         }
       }
+      final purgedCount = _purgePlaceholderAndDuplicateEntries(map);
+      if (purgedCount > 0) {
+        try {
+          await saveAll(map);
+        } catch (_) {}
+      }
       bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
         indexedCount: map.length,
         indexedKeys: Set<String>.unmodifiable(map.keys),
@@ -784,7 +803,29 @@ class FaceRecognitionService {
       'default_avatar',
       'avatar-default',
       'avatar_default',
+      'avatar_nam',
+      'avatar_nu',
+      'avatar-nam',
+      'avatar-nu',
       'user-default',
+      'user_default',
+      'placeholder',
+      'anonymous',
+      'khongcoanh',
+      'khong_co_anh',
+      'chua_co_anh',
+      '/avatar.png',
+      '/avatar.jpg',
+      '/default.png',
+      '/default.jpg',
+      '/user.png',
+      '/user.jpg',
+      '/student.png',
+      '/hocsinh.png',
+      '/nam.png',
+      '/nu.png',
+      '/male.png',
+      '/female.png',
       'blank.png',
       'empty.png',
     ];
@@ -794,22 +835,84 @@ class FaceRecognitionService {
     return true;
   }
 
+  double _cosineSim(List<double> a, List<double> b) {
+    final n = a.length < b.length ? a.length : b.length;
+    if (n < 32) return 0.0;
+    double dot = 0.0;
+    for (int i = 0; i < n; i++) {
+      dot += a[i] * b[i];
+    }
+    return dot;
+  }
+
+  /// Loại bỏ các bản ghi dùng ảnh đại diện mặc định hoặc bị trùng ảnh giữa nhiều học sinh.
+  int _purgePlaceholderAndDuplicateEntries(Map<String, FaceEmbeddingEntry> map) {
+    if (map.isEmpty) return 0;
+    final toRemove = <String>{};
+
+    // 1. Lọc URL ảnh mặc định / không hợp lệ
+    final urlCounts = <String, List<String>>{};
+    for (final e in map.entries) {
+      final u = e.value.photoUrl.trim();
+      if (u.isEmpty) continue;
+      if (!u.startsWith('bytes:') && !_isValidPhotoUrl(u)) {
+        toRemove.add(e.key);
+        continue;
+      }
+      urlCounts.putIfAbsent(u, () => []).add(e.key);
+    }
+
+    // 2. Nếu >= 2 học sinh khác nhau dùng chung 1 photoUrl -> chắc chắn là ảnh mặc định hoặc lỗi ghép nhầm
+    for (final group in urlCounts.values) {
+      if (group.length >= 2) {
+        toRemove.addAll(group);
+      }
+    }
+
+    // 3. Nếu >= 2 học sinh khác nhau có vector khuôn mặt giống hệt nhau (>= 0.995) -> ảnh mẫu trùng nhau
+    final remaining = map.entries
+        .where((e) => !toRemove.contains(e.key))
+        .toList();
+    for (int i = 0; i < remaining.length; i++) {
+      if (toRemove.contains(remaining[i].key)) continue;
+      final embA = remaining[i].value.emb;
+      if (embA.length < 32) continue;
+      for (int j = i + 1; j < remaining.length; j++) {
+        if (toRemove.contains(remaining[j].key)) continue;
+        final embB = remaining[j].value.emb;
+        if (embB.length == embA.length && _cosineSim(embA, embB) >= 0.995) {
+          toRemove.add(remaining[i].key);
+          toRemove.add(remaining[j].key);
+        }
+      }
+    }
+
+    for (final k in toRemove) {
+      map.remove(k);
+    }
+    return toRemove.length;
+  }
+
   Future<Uint8List?> _extractPhotoBytesFromDetail(
       Map<String, dynamic> detailRes) async {
+    final rawUrl = (detailRes['photoUrl'] ?? '').toString().trim();
+    // Nếu có URL nhưng là ảnh mặc định (no-avatar, default...) -> bỏ qua ngay, không đọc photoDataUri
+    if (rawUrl.isNotEmpty && !_isValidPhotoUrl(rawUrl)) {
+      return null;
+    }
     final rawDataUri = (detailRes['photoDataUri'] ?? '').toString().trim();
     if (rawDataUri.startsWith('data:image/') && rawDataUri.contains(',')) {
       try {
         final bytes = base64Decode(rawDataUri.split(',').last.trim());
-        if (bytes.length > 200) return bytes;
+        if (bytes.length > 500) return bytes;
       } catch (_) {}
     }
-    final rawUrl = (detailRes['photoUrl'] ?? '').toString().trim();
     if (_isValidPhotoUrl(rawUrl)) {
       try {
         final resp = await http
             .get(Uri.parse(rawUrl))
             .timeout(const Duration(seconds: 10));
-        if (resp.statusCode == 200 && resp.bodyBytes.length > 200) {
+        if (resp.statusCode == 200 && resp.bodyBytes.length > 500) {
           return resp.bodyBytes;
         }
       } catch (_) {}
@@ -830,15 +933,22 @@ class FaceRecognitionService {
     if (sRes['ok'] == true && sRes['items'] is List) {
       final list = (sRes['items'] as List).whereType<Map>().toList();
       if (list.isNotEmpty) {
-        final lopClean = st.lop.trim().toLowerCase();
-        final exact = list.where((e) =>
-            (e['ten_lop'] ?? e['lop'] ?? '')
-                .toString()
-                .trim()
-                .toLowerCase() ==
-            lopClean);
-        target = Map<String, dynamic>.from(
-            exact.isNotEmpty ? exact.first : list.first);
+        final nameNorm = OfflineCacheService.normalizeVn(st.hoTen).trim();
+        final lopNorm = OfflineCacheService.normalizeVn(st.lop).trim();
+        final exact = list.where((e) {
+          final eName = OfflineCacheService.normalizeVn(
+            (e['ho_ten'] ?? e['ten'] ?? e['hoTen'] ?? e['name'] ?? '').toString(),
+          ).trim();
+          final eLop = OfflineCacheService.normalizeVn(
+            (e['ten_lop'] ?? e['lop'] ?? '').toString(),
+          ).trim();
+          final nameMatch = eName == nameNorm;
+          final lopMatch = lopNorm.isEmpty || eLop == lopNorm;
+          return nameMatch && lopMatch;
+        }).toList();
+        if (exact.isNotEmpty) {
+          target = Map<String, dynamic>.from(exact.first);
+        }
       }
     }
     if (target == null) return null;
@@ -881,14 +991,21 @@ class FaceRecognitionService {
     final cleanLop = lop.trim();
     if (cleanName.isEmpty) return;
 
+    final key = makeKey(cleanName, cleanLop);
     final rawUrl = (detailRes['photoUrl'] ?? '').toString().trim();
     final photoBytes = await _extractPhotoBytesFromDetail(detailRes);
-    if (photoBytes == null) return;
+    if (photoBytes == null) {
+      // Học sinh thực tế không có ảnh -> xóa ngay nếu trước đây bị lưu nhầm
+      final store = await loadAll();
+      if (store.remove(key) != null) {
+        await saveAll(store);
+      }
+      return;
+    }
 
     final photoSig = _isValidPhotoUrl(rawUrl)
         ? rawUrl
         : 'bytes:${photoBytes.length}';
-    final key = makeKey(cleanName, cleanLop);
     final store = await loadAll();
     final specs = await _getNativeExtractSpecs();
     final activeIds = specs.map((e) => e['id'] ?? '').where((e) => e.isNotEmpty).toList();
@@ -919,10 +1036,11 @@ class FaceRecognitionService {
       embs: merged,
       photoUrl: photoSig,
     );
+    _purgePlaceholderAndDuplicateEntries(store);
     await saveAll(store);
   }
 
-  /// Tải & cập nhật dữ liệu khuôn mặt học sinh chạy bền bỉ ở chế độ nền (không bị hủy khi đóng hộp thoại hay chuyển tab).
+    /// Tải & cập nhật dữ liệu khuôn mặt học sinh chạy bền bỉ ở chế độ nền (không bị hủy khi đóng hộp thoại hay chuyển tab).
   Future<void> startBackgroundAutoSync({
     required List<StudentEntry> students,
     required Future<Map<String, dynamic>> Function(String pattern,

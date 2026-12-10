@@ -508,6 +508,48 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     };
   }
 
+  Future<Map<String, dynamic>> _getSingleLessonDetail(
+    Map<String, dynamic> payload,
+  ) async {
+    if (_bridge.pageController == null) {
+      return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
+    }
+    final resp = await _bridge.handleRuntimeMessage(
+      source: 'panel',
+      message: {'action': 'MOBILE_GET_SINGLE_SDB_DETAIL', 'payload': payload},
+    );
+    if (resp is Map && resp['result'] is Map) {
+      return Map<String, dynamic>.from(resp['result'] as Map);
+    }
+    return {'ok': false, 'error': 'Không tải được chi tiết tiết đã ký.'};
+  }
+
+  Future<Map<String, dynamic>> _deleteSingleLesson(
+    Map<String, dynamic> payload,
+  ) async {
+    if (_bridge.pageController == null) {
+      return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
+    }
+    final resp = await _bridge.handleRuntimeMessage(
+      source: 'panel',
+      message: {'action': 'MOBILE_DELETE_SINGLE_SDB', 'payload': payload},
+      onToast: _showToast,
+    );
+    if (resp is Map && resp['result'] is Map) {
+      final result = Map<String, dynamic>.from(resp['result'] as Map);
+      if (result['ok'] == true) {
+        _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {'action': 'REFRESH_UNSIGNED_ALERTS'},
+            )
+            .then((_) => _reloadOfflineCache());
+      }
+      return result;
+    }
+    return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+  }
+
   Future<Map<String, dynamic>> _searchStudentsOnline(
     String pattern, {
     String? lop,
@@ -1501,6 +1543,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               resetToCurrentTick: _tkbResetTick,
               onSyncOfflineData: () => _syncAllOfflineData(),
               onSignSingleLesson: _signSingleLesson,
+              onGetSingleLessonDetail: _getSingleLessonDetail,
+              onDeleteSingleLesson: _deleteSingleLesson,
               onOpenSdbClassPage: _openSdbClassPage,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),

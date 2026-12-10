@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.58`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.61`** *(Dùng cho điện thoại Android và iPhone)*
 
 Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
@@ -8,10 +8,10 @@
 
 ## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.58`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.61`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.58-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.58-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.61-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.61-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
@@ -69,15 +69,19 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.58`?
+## 4. Có gì mới trong bản cập nhật `v1.4.61`?
 
-- **Siết chặt ngưỡng chống nhận nhầm người lạ & chuẩn hóa chỉnh sáng (`v1.4.58`):** Nâng ngưỡng khớp thực tế cho cả FaceNet-512 lẫn các mô hình ArcFace, bổ sung kiểm tra độ tách biệt và đồng thuận giữa các mô hình để không gán nhầm người không có trong danh sách học sinh; đồng thời chỉ kéo sáng nhẹ với khuôn mặt bị ngược sáng thay vì làm nét gây lệch đặc trưng.
-- **Hiển thị trọn vẹn góc cam lớn nhất & bám sát khuôn mặt chuyển động (`v1.4.58`):** Không còn cắt xén ảnh theo màn hình; tăng tốc đọc khung hình trực tiếp (~85ms) để vòng nhận diện bám sát khuôn mặt khi học sinh di chuyển.
-- **Chụp ảnh nét cao + Zoom 1x/2x/3x + Chạm lấy nét & tự chỉnh sáng ngược sáng (`v1.4.58`):** Nút **Chụp / Dừng** chụp trực tiếp ảnh độ phân giải cao từ camera, hỗ trợ chụm 2 ngón hoặc nút **1x/2x/3x**, chạm màn hình để lấy nét đo sáng, và tự động cân bằng sáng ngược sáng + làm nét nhẹ vùng mặt trước khi nhận diện.
-- **Chạy tách rời mô hình mượt mà (`v1.4.58`):** Quét trực tiếp luôn dùng 1 mô hình nhanh nhất để mượt; khi bấm **Chụp / Dừng** hoặc **Chọn từ ảnh**, kết quả hiện ngay lập tức rồi các mô hình nặng hơn mới chạy tinh chỉnh dần ở nền mà không làm đơ máy.
-- **Chế độ Đánh số gọn (`1, 2, 3...`) + dải tên vuốt ngang ở dưới khi quét đông học sinh (`v1.4.58`):** Khi nhận diện từ 4 học sinh trở lên, ứng dụng tự chuyển sang gắn số thứ tự nhỏ gọn ngay trên từng khuôn mặt (xanh lá: chắc chắn, cam: nghi ngờ) kèm dải danh sách tên vuốt ngang phía dưới để không che khuất khuôn mặt và hết hoàn toàn cảnh nhãn chồng đè; có sẵn nút **Hiện tên / # Gọn số** ở góc trên để chuyển đổi nhanh bất cứ lúc nào.
-- **Hỗ trợ xoay ngang điện thoại & đồng bộ khớp khung hình khi bấm Chụp / Dừng (`v1.4.58`):** Màn hình nhận diện học sinh tự xoay linh hoạt theo chiều cầm máy (dọc hoặc ngang, không bị mất ảnh đã chụp khi xoay); ảnh khi bấm **Chụp / Dừng** giữ nguyên đúng góc nhìn và tỉ lệ như camera trực tiếp, đồng thời xóa ngay khung nhận diện cũ trước khi phân tích lại để khung tên bám đúng khuôn mặt.
-- **Nhãn nhận diện khuôn mặt nền trong suốt & tự tránh đè nhau khi quét cả lớp (`v1.4.58`):** Giảm độ đục nền nhãn tên kèm đổ bóng chữ sắc nét, tự thu gọn kích thước khi có từ 3 khuôn mặt trở lên và tự đẩy giãn nhãn kèm đường nối mảnh để nhìn rõ nhiều học sinh cùng lúc.
+- **Tích hợp mô hình AdaFace IR-50 chuyên trị ảnh mờ & nâng cấp căn chỉnh khuôn mặt 5 điểm mốc (`v1.4.61`):** Bổ sung tùy chọn tải **AdaFace IR-50 (~166 MB)** trong mục **Cài đặt → Mô hình nhận diện học sinh** — mô hình được thiết kế riêng cho ảnh thẻ vnEdu nén mờ, học sinh ngồi xa bàn cuối hoặc thiếu sáng; đồng thời nâng cấp bộ căn chỉnh khuôn mặt lên chuẩn **5 điểm mốc (2 mắt, mũi, 2 khóe miệng)** giúp cả AdaFace và ArcFace nhận diện chính xác hơn khi học sinh hơi cúi hoặc nghiêng đầu.
+
+- **Chặn tuyệt đối học sinh không có ảnh xuất hiện khi nhận diện khuôn mặt (`v1.4.60`):** Sửa lỗi đồng bộ nhầm ảnh của học sinh trùng/gần giống tên hoặc ảnh đại diện mặc định của vnEdu cho các em chưa có ảnh chân dung; tự động lọc sạch toàn bộ bản ghi ảnh trùng/ảnh mặc định đã lưu cũ ngay khi mở ứng dụng.
+- **Xem lại, cập nhật hoặc xóa tiết Đã ký SĐB ngay trên Thời khóa biểu (`v1.4.60`):** Khi chạm vào một tiết đã ký trên TKB, ứng dụng tự tải lại đúng nội dung đã lưu (tên bài dạy, PPCT, nhận xét, xếp loại, vắng, điểm, kiểm tra miệng), cho phép bấm **Cập nhật SĐB** để sửa hoặc bấm **Xóa tiết đã ký** ngay tại chỗ.
+- **Siết chặt ngưỡng chống nhận nhầm người lạ & chuẩn hóa chỉnh sáng (`v1.4.60`):** Nâng ngưỡng khớp thực tế cho cả FaceNet-512 lẫn các mô hình ArcFace, bổ sung kiểm tra độ tách biệt và đồng thuận giữa các mô hình để không gán nhầm người không có trong danh sách học sinh; đồng thời chỉ kéo sáng nhẹ với khuôn mặt bị ngược sáng thay vì làm nét gây lệch đặc trưng.
+- **Hiển thị trọn vẹn góc cam lớn nhất & bám sát khuôn mặt chuyển động (`v1.4.60`):** Không còn cắt xén ảnh theo màn hình; tăng tốc đọc khung hình trực tiếp (~85ms) để vòng nhận diện bám sát khuôn mặt khi học sinh di chuyển.
+- **Chụp ảnh nét cao + Zoom 1x/2x/3x + Chạm lấy nét & tự chỉnh sáng ngược sáng (`v1.4.60`):** Nút **Chụp / Dừng** chụp trực tiếp ảnh độ phân giải cao từ camera, hỗ trợ chụm 2 ngón hoặc nút **1x/2x/3x**, chạm màn hình để lấy nét đo sáng, và tự động cân bằng sáng ngược sáng + làm nét nhẹ vùng mặt trước khi nhận diện.
+- **Chạy tách rời mô hình mượt mà (`v1.4.60`):** Quét trực tiếp luôn dùng 1 mô hình nhanh nhất để mượt; khi bấm **Chụp / Dừng** hoặc **Chọn từ ảnh**, kết quả hiện ngay lập tức rồi các mô hình nặng hơn mới chạy tinh chỉnh dần ở nền mà không làm đơ máy.
+- **Chế độ Đánh số gọn (`1, 2, 3...`) + dải tên vuốt ngang ở dưới khi quét đông học sinh (`v1.4.60`):** Khi nhận diện từ 4 học sinh trở lên, ứng dụng tự chuyển sang gắn số thứ tự nhỏ gọn ngay trên từng khuôn mặt (xanh lá: chắc chắn, cam: nghi ngờ) kèm dải danh sách tên vuốt ngang phía dưới để không che khuất khuôn mặt và hết hoàn toàn cảnh nhãn chồng đè; có sẵn nút **Hiện tên / # Gọn số** ở góc trên để chuyển đổi nhanh bất cứ lúc nào.
+- **Hỗ trợ xoay ngang điện thoại & đồng bộ khớp khung hình khi bấm Chụp / Dừng (`v1.4.60`):** Màn hình nhận diện học sinh tự xoay linh hoạt theo chiều cầm máy (dọc hoặc ngang, không bị mất ảnh đã chụp khi xoay); ảnh khi bấm **Chụp / Dừng** giữ nguyên đúng góc nhìn và tỉ lệ như camera trực tiếp, đồng thời xóa ngay khung nhận diện cũ trước khi phân tích lại để khung tên bám đúng khuôn mặt.
+- **Nhãn nhận diện khuôn mặt nền trong suốt & tự tránh đè nhau khi quét cả lớp (`v1.4.60`):** Giảm độ đục nền nhãn tên kèm đổ bóng chữ sắc nét, tự thu gọn kích thước khi có từ 3 khuôn mặt trở lên và tự đẩy giãn nhãn kèm đường nối mảnh để nhìn rõ nhiều học sinh cùng lúc.
 
 - **Phân biệt rõ tiết Đang dạy, Sắp tới và Đã dạy trên Thời khóa biểu (`v1.4.53`):** Tiết đang dạy hiện viền xanh nổi bật kèm đếm ngược (*Đang dạy • còn Xp*); tiết kế tiếp gắn nhãn **Sắp tới** kèm thời gian chờ; các tiết đã dạy xong tự làm dịu màu để dễ nhìn hơn (riêng tiết **Chưa ký SĐB** vẫn giữ viền cam nổi bật để không bỏ sót), tự động cập nhật theo thời gian thực.
 - **Tùy chọn Chỉ tải qua Wi-Fi hoặc Wi-Fi & Di động trong Cài đặt (`v1.4.53`):** Cho phép chọn **Chỉ Wi-Fi** (tiết kiệm 4G/5G) hoặc **Wi-Fi & Di động** áp dụng cho cả việc tải ảnh học sinh ngầm và tải mô hình AI nhận diện.

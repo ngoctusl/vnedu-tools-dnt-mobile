@@ -13,6 +13,10 @@ class TimetableScreen extends StatefulWidget {
   final Future<void> Function() onSyncOfflineData;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> payload)
       onSignSingleLesson;
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic> payload)?
+      onGetSingleLessonDetail;
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic> payload)?
+      onDeleteSingleLesson;
   final Future<void> Function(String lop, String tuan) onOpenSdbClassPage;
   final VoidCallback onOpenVnEduWeb;
 
@@ -26,6 +30,8 @@ class TimetableScreen extends StatefulWidget {
     this.resetToCurrentTick = 0,
     required this.onSyncOfflineData,
     required this.onSignSingleLesson,
+    this.onGetSingleLessonDetail,
+    this.onDeleteSingleLesson,
     required this.onOpenSdbClassPage,
     required this.onOpenVnEduWeb,
   });
@@ -283,6 +289,11 @@ class _TimetableScreenState extends State<TimetableScreen> {
     final nghiCtrl = TextEditingController(text: '0');
     String xepLoai = '1';
     bool submitting = false;
+    bool deleting = false;
+    final bool isSignedLesson = _statusLabel(lesson) == 'Đã ký SĐB';
+    bool loadingDetail = isSignedLesson && widget.onGetSingleLessonDetail != null;
+    bool detailFetchStarted = false;
+    String loadedChitietId = '';
 
     await showModalBottomSheet(
       context: context,
@@ -293,6 +304,39 @@ class _TimetableScreenState extends State<TimetableScreen> {
       ),
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setSheetState) {
+          if (loadingDetail && !detailFetchStarted) {
+            detailFetchStarted = true;
+            widget.onGetSingleLessonDetail!({
+              'lop': lesson.lop,
+              'tuan': lesson.weekKey,
+              'thuNum': lesson.thuNum,
+              'tiet': lesson.tietTkb,
+              'buoi': lesson.buoi,
+            }).then((res) {
+              if (!ctx.mounted) return;
+              setSheetState(() {
+                loadingDetail = false;
+                if (res['ok'] == true && res['detail'] is Map) {
+                  final d = Map<String, dynamic>.from(res['detail'] as Map);
+                  loadedChitietId = (d['chitietId'] ?? '').toString();
+                  final tb = (d['tenBai'] ?? '').toString().trim();
+                  final pp = (d['ppct'] ?? '').toString().trim();
+                  final nx = (d['nhanXet'] ?? '').toString().trim();
+                  final xl = (d['xepLoaiId'] ?? '').toString().trim();
+                  final dm = (d['diem'] ?? '').toString().trim();
+                  final ktm = (d['kiemTraMieng'] ?? '').toString().trim();
+                  final ng = (d['soLuongNghi'] ?? '').toString().trim();
+                  if (tb.isNotEmpty) tenBaiCtrl.text = tb;
+                  if (pp.isNotEmpty) ppctCtrl.text = pp;
+                  if (nx.isNotEmpty) nhanXetCtrl.text = nx;
+                  if (['1', '2', '3', '4'].contains(xl)) xepLoai = xl;
+                  if (dm.isNotEmpty) diemCtrl.text = dm;
+                  if (ktm.isNotEmpty) ktmCtrl.text = ktm;
+                  if (ng.isNotEmpty) nghiCtrl.text = ng;
+                }
+              });
+            });
+          }
           final bottomInset = MediaQuery.of(ctx).viewInsets.bottom;
           return Padding(
             padding: EdgeInsets.fromLTRB(16, 12, 16, 16 + bottomInset),
@@ -331,7 +375,9 @@ class _TimetableScreenState extends State<TimetableScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Ký Sổ đầu bài • ${lesson.mon}',
+                              isSignedLesson
+                                  ? 'Tiết đã ký SĐB • ${lesson.mon}'
+                                  : 'Ký Sổ đầu bài • ${lesson.mon}',
                               style: const TextStyle(
                                 fontSize: 16,
                                 fontWeight: FontWeight.w700,
@@ -349,6 +395,18 @@ class _TimetableScreenState extends State<TimetableScreen> {
                       ),
                     ],
                   ),
+                  if (loadingDetail) ...[
+                    const SizedBox(height: 10),
+                    const LinearProgressIndicator(minHeight: 2.5),
+                    const SizedBox(height: 4),
+                    Text(
+                      'Đang tải thông tin tiết đã ký từ vnEdu...',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: Theme.of(ctx).colorScheme.primary,
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 14),
                   Row(
                     children: [
@@ -524,6 +582,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                                     'diem': diemCtrl.text.trim(),
                                     'kiemTraMieng': ktmCtrl.text.trim(),
                                     'soLuongNghi': nghiCtrl.text.trim(),
+                                    'chitietId': loadedChitietId,
                                   });
                                   setSheetState(() => submitting = false);
                                   if (!ctx.mounted) return;
@@ -565,11 +624,95 @@ class _TimetableScreenState extends State<TimetableScreen> {
                                 )
                               : const Icon(Icons.edit_note_rounded),
                           label: Text(
-                              submitting ? 'Đang ký...' : 'Ký SĐB tiết này'),
+                            submitting
+                                ? (isSignedLesson ? 'Đang lưu...' : 'Đang ký...')
+                                : (isSignedLesson ? 'Cập nhật SĐB' : 'Ký SĐB tiết này'),
+                          ),
                         ),
                       ),
                     ],
                   ),
+                  if (isSignedLesson && widget.onDeleteSingleLesson != null) ...[
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Theme.of(ctx).colorScheme.error,
+                          side: BorderSide(
+                            color: Theme.of(ctx).colorScheme.error.withValues(alpha: 0.6),
+                          ),
+                        ),
+                        onPressed: (submitting || deleting)
+                            ? null
+                            : () async {
+                                final confirm = await showDialog<bool>(
+                                  context: ctx,
+                                  builder: (dCtx) => AlertDialog(
+                                    title: const Text('Xóa tiết đã ký SĐB?'),
+                                    content: Text(
+                                      'Xác nhận xóa tiết ${lesson.tietTkb} (${lesson.mon}, lớp ${lesson.lop}) khỏi Sổ đầu bài?',
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () => Navigator.pop(dCtx, false),
+                                        child: const Text('Hủy'),
+                                      ),
+                                      FilledButton(
+                                        style: FilledButton.styleFrom(
+                                          backgroundColor: Theme.of(dCtx).colorScheme.error,
+                                        ),
+                                        onPressed: () => Navigator.pop(dCtx, true),
+                                        child: const Text('Xóa tiết này'),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirm != true || !ctx.mounted) return;
+                                setSheetState(() => deleting = true);
+                                final res = await widget.onDeleteSingleLesson!({
+                                  'lop': lesson.lop,
+                                  'tuan': lesson.weekKey,
+                                  'thuNum': lesson.thuNum,
+                                  'tiet': lesson.tietTkb,
+                                  'buoi': lesson.buoi,
+                                  'chitietId': loadedChitietId,
+                                });
+                                if (!ctx.mounted) return;
+                                setSheetState(() => deleting = false);
+                                if (res['ok'] == true) {
+                                  Navigator.pop(ctx);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        (res['message'] ?? 'Đã xóa tiết SĐB!').toString(),
+                                      ),
+                                    ),
+                                  );
+                                } else {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        (res['error'] ?? 'Không thể xóa tiết này').toString(),
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                        icon: deleting
+                            ? SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Theme.of(ctx).colorScheme.error,
+                                ),
+                              )
+                            : const Icon(Icons.delete_outline_rounded),
+                        label: Text(deleting ? 'Đang xóa...' : 'Xóa tiết đã ký'),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             ),
