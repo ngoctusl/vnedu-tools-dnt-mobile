@@ -882,7 +882,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     final ctrl = _bridge.pageController;
     if (ctrl == null) return;
     try {
-      await ctrl.evaluateJavascript(source: '''
+      await ctrl.evaluateJavascript(source: r'''
         (function() {
           try {
             var closeIds = [
