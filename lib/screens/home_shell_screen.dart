@@ -19,6 +19,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/offline_cache_service.dart';
 import 'accounts_screen.dart';
 import 'khdh_lbg_screen.dart';
+import 'kyso_sodiem_screen.dart';
 import 'students_search_screen.dart';
 import 'notifications_screen.dart';
 import 'timetable_screen.dart';
@@ -81,6 +82,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'color': Color(0xFFF37021),
       'title': 'Xuất Lịch báo giảng',
       'sub': 'Ký số & duyệt LBG',
+    },
+    {
+      'id': '__native_kyso_sdth',
+      'icon': Icons.verified_rounded,
+      'color': Color(0xFF059669),
+      'title': 'Ký số SĐB',
+      'sub': 'SmartCA GVBM & GVCN',
     },
     {
       'id': 'soket',
@@ -721,13 +729,26 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   Future<void> _openAppFeature(String tabId, String title) async {
     if (tabId == '__native_khdh') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6) _previousNavTab = _currentTab;
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8) {
+          _previousNavTab = _currentTab;
+        }
         _currentTab = 6;
       });
       return;
     }
+    if (tabId == '__native_kyso_sdth') {
+      setState(() {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8) {
+          _previousNavTab = _currentTab;
+        }
+        _currentTab = 8;
+      });
+      return;
+    }
     setState(() {
-      if (_currentTab != 5 && _currentTab != 6) _previousNavTab = _currentTab;
+      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8) {
+        _previousNavTab = _currentTab;
+      }
       _activeFeatureTitle = title;
       _currentTab = 5;
     });
@@ -988,7 +1009,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
   Future<bool> _handleBackGesture() async {
-    if (_currentTab == 5 || _currentTab == 6) {
+    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8) {
       setState(() => _currentTab = _previousNavTab);
       return false;
     }
@@ -1146,6 +1167,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         return 'Lịch báo giảng';
       case 7:
         return 'Tiện ích';
+      case 8:
+        return 'Ký số SĐB';
       default:
         return 'VnEdu Tools - DNT';
     }
@@ -1233,7 +1256,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       );
     }
 
-    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7;
+    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8;
 
     return Container(
       decoration: BoxDecoration(
@@ -1365,7 +1388,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: (_currentTab == 5 || _currentTab == 6)
+          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: () =>
@@ -1374,7 +1397,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               : null,
           title: Row(
             children: [
-              if (_currentTab != 5 && _currentTab != 6) ...[
+              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8) ...[
                 Container(
                   width: 34,
                   height: 34,
@@ -1741,6 +1764,28 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
             // 7: Tiện ích (gom toàn bộ chức năng mở rộng)
             _buildUtilitiesScreen(isDark),
+
+            // 8: Ký số Sổ điểm tổng hợp (SmartCA)
+            KySoSoDiemScreen(
+              onBridgeCall: (action, payload) async {
+                if (_bridge.pageController == null) {
+                  return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
+                }
+                final resp = await _bridge.handleRuntimeMessage(
+                  source: 'panel',
+                  message: {'action': action, 'payload': payload},
+                  onToast: _showToast,
+                );
+                if (resp is Map && resp['result'] is Map) {
+                  return Map<String, dynamic>.from(resp['result'] as Map);
+                }
+                if (resp is Map) {
+                  return Map<String, dynamic>.from(resp);
+                }
+                return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+              },
+              onOpenVnEduWeb: _switchBackToVnEduTab,
+            ),
           ],
         ),
         bottomNavigationBar: _buildScrollableBottomBar(

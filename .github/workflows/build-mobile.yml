@@ -1,4 +1,4 @@
-name: Build Android APK & iOS IPA
+name: Build Android APK
 
 on:
   push:
@@ -89,6 +89,7 @@ jobs:
           path: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk
 
   build-ios:
+    if: false # Tam thoi tat build iOS IPA theo yeu cau; bat lai khi can
     name: Build iOS (.ipa unsigned)
     needs: [ get-version ]
     runs-on: macos-latest
@@ -132,9 +133,9 @@ jobs:
           path: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa
 
   release:
-    name: Publish Direct APK & IPA Release
-    needs: [ get-version, build-android, build-ios ]
-    if: always() && needs.build-android.result == 'success'
+    name: Publish Direct APK Release
+    needs: [ get-version, build-android ]
+    if: needs.build-android.result == 'success'
     runs-on: ubuntu-latest
     steps:
       - name: Download Android APK
@@ -176,7 +177,7 @@ jobs:
           body: |
             ### Tải trực tiếp file cài đặt (không nén ZIP):
             - **Android:** `VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk`
-            - **iOS:** `VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa` *(nếu máy chủ macOS GitHub sẵn sàng)*
+            - **iOS:** *(Tạm ngừng xuất IPA)*
           files: ${{ steps.files.outputs.list }}
 
       - name: Print Direct Download Links to Actions Summary

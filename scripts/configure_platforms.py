@@ -137,6 +137,11 @@ def configure_android():
         if "android.intent.action.TTS_SERVICE" not in text:
             tts_query = (
                 '    <queries>\n'
+                '        <package android:name="vn.vnpt.smartca" />\n'
+                '        <package android:name="com.vnpt.smartca" />\n'
+                '        <package android:name="com.vnptit.smartca" />\n'
+                '        <package android:name="vn.com.vnpt.smartca" />\n'
+                '        <package android:name="com.vnpt.vnptsmartca" />\n'
                 '        <intent>\n'
                 '            <action android:name="android.intent.action.TTS_SERVICE" />\n'
                 '        </intent>\n'
@@ -854,6 +859,45 @@ class MainActivity : FlutterActivity() {{
                         }} catch (_: Throwable) {{
                             pendingFaceScanResult = null
                             result.success(null)
+                        }}
+                    }}
+                    "openSmartCaApp" -> {{
+                        try {{
+                            val pkgCandidates = listOf(
+                                "vn.vnpt.smartca",
+                                "com.vnpt.smartca",
+                                "com.vnptit.smartca",
+                                "vn.com.vnpt.smartca",
+                                "com.vnpt.vnptsmartca"
+                            )
+                            var launchIntent: Intent? = null
+                            for (pkg in pkgCandidates) {{
+                                launchIntent = packageManager.getLaunchIntentForPackage(pkg)
+                                if (launchIntent != null) break
+                            }}
+                            if (launchIntent == null) {{
+                                val mainIntent = Intent(Intent.ACTION_MAIN, null).apply {{
+                                    addCategory(Intent.CATEGORY_LAUNCHER)
+                                }}
+                                val apps = packageManager.queryIntentActivities(mainIntent, 0)
+                                for (ri in apps) {{
+                                    val pn = ri.activityInfo?.packageName ?: ""
+                                    val lbl = ri.loadLabel(packageManager)?.toString() ?: ""
+                                    if (pn.contains("smartca", ignoreCase = true) || lbl.contains("smartca", ignoreCase = true)) {{
+                                        launchIntent = packageManager.getLaunchIntentForPackage(pn)
+                                        if (launchIntent != null) break
+                                    }}
+                                }}
+                            }}
+                            if (launchIntent != null) {{
+                                launchIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(launchIntent)
+                                result.success(true)
+                            }} else {{
+                                result.success(false)
+                            }}
+                        }} catch (_: Exception) {{
+                            result.success(false)
                         }}
                     }}
                     "getNetworkType" -> {{

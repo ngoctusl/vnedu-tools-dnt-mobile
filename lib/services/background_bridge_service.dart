@@ -300,6 +300,13 @@ class BackgroundBridgeService {
         'MOBILE_GET_URLS',
         'MOBILE_SEARCH_STUDENT_ONLINE',
         'MOBILE_GET_STUDENT_DETAIL',
+        'MOBILE_SDTH_GET_SMARTCA_INFO',
+        'MOBILE_SDTH_LIST',
+        'MOBILE_SDTH_CHECK_MON_PHU',
+        'MOBILE_SDTH_GET_FILES',
+        'MOBILE_SDTH_HASH_FILE',
+        'MOBILE_SDTH_CHECK_FILE',
+        'MOBILE_SDTH_UPDATE_STATUS',
       };
 
       if (action == 'OPEN_OVERTIME_MODAL') {

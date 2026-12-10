@@ -754,6 +754,310 @@
     };
   }
 
+
+  async function getSmartCaInfoMobile() {
+    const origin = getOrigin();
+    const { info, token, uid, year } = await getAuthContext();
+    const st = await storageGet(['dntSmartCaConfig', 'loginInfo']);
+    const saved = st.dntSmartCaConfig && typeof st.dntSmartCaConfig === 'object' ? st.dntSmartCaConfig : {};
+    let smartcaaccount = String(saved.smartcaaccount || '').trim();
+    let smartcaseri = String(saved.smartcaseri || '').trim();
+    const giaoVienId = String(
+      (st.loginInfo && st.loginInfo.giaoVienId) ||
+        info.giaoVienId ||
+        window.phpviet_gv_id ||
+        window.__autoGiaoVienId ||
+        uid ||
+        ''
+    ).trim();
+
+    if ((!smartcaaccount || !smartcaseri) && token) {
+      const pickDeep = (obj, found = { userid: '', seri: '' }) => {
+        if (!obj || typeof obj !== 'object') return found;
+        if (Array.isArray(obj)) {
+          for (const it of obj) pickDeep(it, found);
+          return found;
+        }
+        for (const [k, v] of Object.entries(obj)) {
+          if (v && typeof v === 'object') {
+            pickDeep(v, found);
+          } else if (v !== null && v !== undefined) {
+            const s = String(v).trim();
+            if (!s || s === String(uid)) continue;
+            const kl = k.toLowerCase();
+            if (/^0\d{11}$/.test(s) && !/id_truong|school|lop|folder|file/.test(kl)) {
+              found.userid = s;
+            } else if (!found.userid && /^(?:userid|user_id_smartca|smartca_user|smartca_id|smartcaaccount|cccd|cmnd|so_cccd)$/.test(kl)) {
+              found.userid = s;
+            }
+            if (!found.seri && (/^(?:seri|serial|serial_number|serialnumber|cert_serial|serial_cts|smartcaseri)$/.test(kl) || (/^[0-9a-f]{24,64}$/i.test(s) && !/token|hash|sign|session/.test(kl)))) {
+              found.seri = s;
+            }
+          }
+        }
+        return found;
+      };
+      try {
+        const q = `call=app.kyso.serv.base.checkCredentials&type=smartca&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+        const body = new URLSearchParams({ my_token: token, my_user_id: String(uid), app_nam_hoc: year });
+        const resp = await fetch(`${origin}/v5/?${q}`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+          body: body.toString(),
+        });
+        if (resp.ok) {
+          const j = await resp.json().catch(() => null);
+          if (j) {
+            const got = pickDeep(j);
+            if (!smartcaaccount && got.userid) smartcaaccount = got.userid;
+            if (!smartcaseri && got.seri) smartcaseri = got.seri;
+          }
+        }
+      } catch (_) {}
+    }
+
+    return {
+      ok: true,
+      smartcaaccount,
+      smartcaseri,
+      giaoVienId,
+      myUserId: String(uid || ''),
+      namHoc: year,
+    };
+  }
+
+  async function listSoDiemTongHop(payload) {
+    const origin = getOrigin();
+    const { info, token, uid, year } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy đăng nhập ở tab "vnEdu" trước.' };
+    }
+    const gvId = String(payload.giaoVienId || info.giaoVienId || window.phpviet_gv_id || uid || '').trim();
+    const qs = new URLSearchParams({
+      call: 'app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachSoDiemTongHop',
+      _dc: String(Date.now()),
+      my_user_id: String(uid || ''),
+      app_nam_hoc: year,
+      my_token: token,
+      object_type: String(payload.objectType || '33'),
+      khoi_hoc_id: String(payload.khoiHocId || '0'),
+      lop_id: String(payload.lopId || '0'),
+      cap_hoc: String(payload.capHoc || '2'),
+      diem_truong_id: String(payload.diemTruongId || '0'),
+      hoc_ky: String(payload.hocKy ?? '0'),
+      giao_vien_id: gvId,
+      trang_thai_ky: String(payload.trangThaiKy ?? '1'),
+      role: String(payload.role ?? '1'),
+      page: String(payload.page || '1'),
+      start: String(payload.start || '0'),
+      limit: String(payload.limit || '50'),
+    });
+    const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    const txt = await resp.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    if (!resp.ok || !json) {
+      return { ok: false, error: `Không tải được danh sách Sổ điểm tổng hợp (HTTP ${resp.status}).` };
+    }
+    const items = extractList(json);
+    const total = Number(json.total ?? json.totalCount ?? json.data?.total ?? items.length) || items.length;
+    return { ok: true, items, total, giaoVienId: gvId, namHoc: year };
+  }
+
+  async function getFilesKySoSmartCa(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    const listId = Array.isArray(payload.listId) ? payload.listId : [];
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: year,
+      list_id: JSON.stringify(listId),
+      role: String(payload.role ?? '1'),
+      object_type: String(payload.objectType || '33'),
+    });
+    const url = `${origin}/v5/?call=app.kyso.hocba.serv.smartca.getFileKySoSmartCa&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      body: body.toString(),
+    });
+    const txt = await resp.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    if (!resp.ok || !json) {
+      return { ok: false, error: `Lỗi lấy danh sách file ký số (HTTP ${resp.status}).` };
+    }
+    const files = extractList(json);
+    if (files.length === 0 && json.success === false) {
+      return { ok: false, error: json.message || json.msg || 'Không lấy được file ký số.' };
+    }
+    return { ok: true, files, raw: json };
+  }
+
+  async function hashFileSmartCa(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    const smartcaaccount = String(payload.smartcaaccount || '').trim();
+    const smartcaseri = String(payload.smartcaseri || '').trim();
+    if (smartcaaccount || smartcaseri) {
+      try {
+        chrome.storage.local.set({ dntSmartCaConfig: { smartcaaccount, smartcaseri } });
+      } catch (_) {}
+    }
+    const dataKy = Array.isArray(payload.dataKy) ? payload.dataKy : [];
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: year,
+      'data[dataKy]': JSON.stringify(dataKy),
+      'data[role]': String(payload.role ?? '1'),
+      smartcaaccount,
+      smartcaseri,
+    });
+    const url = `${origin}/v5/?call=app.kyso.hocba.serv.smartca.hashFile&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      body: body.toString(),
+    });
+    const txt = await resp.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    const ok = resp.ok && json && json.success !== false && json.status !== 0;
+    return { ok: Boolean(ok), data: json, error: json?.message || json?.msg || json?.error || '' };
+  }
+
+  async function checkFileKySoSmartCa(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: year,
+      id: String(payload.id || ''),
+    });
+    const url = `${origin}/v5/?call=app.kyso.hocba.serv.smartca.checkFileKySo&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      body: body.toString(),
+    });
+    const txt = await resp.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    return { ok: resp.ok, data: json, raw: txt };
+  }
+
+  async function updateStatusFileKySoSmartCa(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    const listId = Array.isArray(payload.listId) ? payload.listId : [];
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: year,
+      list_id: JSON.stringify(listId),
+      check: String(payload.check ?? '1'),
+      role: String(payload.role ?? '1'),
+      smartcaaccount: String(payload.smartcaaccount || '').trim(),
+    });
+    const url = `${origin}/v5/?call=app.kyso.hocba.serv.smartca.UpdatedStatusFileKySoSmartCa&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      body: body.toString(),
+    });
+    const txt = await resp.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    const ok = resp.ok && json && json.success !== false;
+    return { ok: Boolean(ok), data: json, error: json?.message || json?.msg || '' };
+  }
+
+
+  async function checkDanhSachKyMonPhu(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    const id = String(payload.id || '').trim();
+    const lopHocId = String(payload.lopHocId || payload.lop_hoc_id || '0').trim();
+    if (!id) return { ok: false, error: 'Thiếu ID hồ sơ.' };
+
+    const qs = new URLSearchParams({
+      call: 'app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu',
+      _dc: String(Date.now()),
+      my_user_id: String(uid || ''),
+      app_nam_hoc: year,
+      my_token: token,
+      id,
+      lop_hoc_id: lopHocId,
+      page: '1',
+      start: '0',
+      limit: '50',
+    });
+    const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    const txt = await resp.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    if (!resp.ok || !json) {
+      return { ok: false, error: `Không kiểm tra được GV môn phụ (HTTP ${resp.status}).` };
+    }
+    const items = extractList(json);
+    let signedCount = 0;
+    const unsignedSubjects = [];
+    for (const row of items) {
+      if (!row || typeof row !== 'object') continue;
+      const ttk = row.trang_thai_ky ?? row.trang_thai ?? row.status ?? row.da_ky;
+      const ttkStr = normVn(ttk);
+      const ngayKy = String(row.ngay_ky || row.thoi_gian_ky || row.signed_at || '').trim();
+      const monName = String(row.ten_mon || row.ten_mon_hoc || row.mon || row.subject || row.ten_gv || 'Môn').trim();
+      const isSigned =
+        ttk === 2 ||
+        ttk === '2' ||
+        ttk === true ||
+        row.da_ky === 1 ||
+        row.da_ky === '1' ||
+        row.da_ky === true ||
+        row.is_signed === true ||
+        row.is_signed === 1 ||
+        ttkStr.includes('da ky') ||
+        (ngayKy.length > 0 && ttk !== 1 && ttk !== '1' && !ttkStr.includes('chua ky'));
+      if (isSigned) {
+        signedCount++;
+      } else {
+        unsignedSubjects.push(monName);
+      }
+    }
+    const total = items.length;
+    const unsignedCount = unsignedSubjects.length;
+    return {
+      ok: true,
+      id,
+      items,
+      total,
+      signedCount,
+      unsignedCount,
+      unsignedSubjects,
+      readyForGvcn: total > 0 && unsignedCount === 0,
+    };
+  }
+
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (!request || !request.action) return;
@@ -792,6 +1096,55 @@
 
       if (request.action === 'MOBILE_GET_STUDENT_DETAIL') {
         getStudentDetailOnline(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SDTH_GET_SMARTCA_INFO') {
+        getSmartCaInfoMobile()
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SDTH_LIST') {
+        listSoDiemTongHop(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SDTH_CHECK_MON_PHU') {
+        checkDanhSachKyMonPhu(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SDTH_GET_FILES') {
+        getFilesKySoSmartCa(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SDTH_HASH_FILE') {
+        hashFileSmartCa(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SDTH_CHECK_FILE') {
+        checkFileKySoSmartCa(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SDTH_UPDATE_STATUS') {
+        updateStatusFileKySoSmartCa(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;
