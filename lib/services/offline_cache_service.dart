@@ -398,6 +398,16 @@ class OfflineCacheService {
     await _storage.setItems({_localEditsKey: map});
   }
 
+  Future<void> removeLocalLbgEdit(String uniqueKey) async {
+    final res = await _storage.getItems([_localEditsKey]);
+    final map = res[_localEditsKey] is Map
+        ? Map<String, dynamic>.from(res[_localEditsKey] as Map)
+        : <String, dynamic>{};
+    if (map.remove(uniqueKey) != null) {
+      await _storage.setItems({_localEditsKey: map});
+    }
+  }
+
   static const String _remarkUsagePrefsKey = 'dnt_sdb_remark_usage_v1';
 
   static String _normalizeRemarkKey(String text) =>

@@ -806,7 +806,101 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             ],
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: 10),
+        Builder(
+          builder: (_) {
+            final unsignedCnt = LessonAlarmService.filterFinishedUnsignedAlerts(
+              _dashboardData.unsignedAlerts,
+              _bellSettings,
+            ).length;
+            final ppctCnt = _dashboardData.ppctIssueCount;
+            final syncText = _dashboardData.lastSyncedAt.isNotEmpty
+                ? 'Đã đồng bộ ${_dashboardData.lastSyncedAt}'
+                : 'Chưa đồng bộ dữ liệu';
+            return Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+              decoration: BoxDecoration(
+                color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Icon(
+                    _dashboardData.lastSyncedAt.isNotEmpty
+                        ? Icons.cloud_done_rounded
+                        : Icons.cloud_off_rounded,
+                    size: 16,
+                    color: _dashboardData.lastSyncedAt.isNotEmpty
+                        ? const Color(0xFF10B981)
+                        : cs.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      syncText,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  if (unsignedCnt > 0) ...[
+                    InkWell(
+                      onTap: () => setState(() => _currentTab = 2),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFF37021).withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '$unsignedCnt chưa ký',
+                          style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFEA580C),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  if (ppctCnt > 0)
+                    InkWell(
+                      onTap: () => setState(() {
+                        _previousNavTab = 7;
+                        _currentTab = 6;
+                      }),
+                      borderRadius: BorderRadius.circular(10),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: Colors.red.withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '$ppctCnt lỗi PPCT',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: isDark ? const Color(0xFFFCA5A5) : Colors.red.shade700,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            );
+          },
+        ),
+        const SizedBox(height: 12),
         GridView.count(
           crossAxisCount: 2,
           shrinkWrap: true,
@@ -1575,6 +1669,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             // 3: Tra cứu học sinh (tách riêng khỏi KHDH/LBG)
             StudentsSearchScreen(
               data: _dashboardData,
+              bellSettings: _bellSettings,
               onSyncStudents: () => _syncAllOfflineData(),
               onSearchOnline: _searchStudentsOnline,
               onGetDetailOnline: _getStudentDetailOnline,
@@ -1633,6 +1728,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 await _offlineCache.saveLocalLbgEdit(key, edit);
                 await _reloadOfflineCache();
                 _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
+              },
+              onDeleteLocalEdit: (key) async {
+                await _offlineCache.removeLocalLbgEdit(key);
+                await _reloadOfflineCache();
+                _showToast('Đã xóa ghi chú trên máy!');
               },
               onSyncLbgFromWeb: () => _syncAllOfflineData(),
               onOpenKhdhAnalyzer: () =>

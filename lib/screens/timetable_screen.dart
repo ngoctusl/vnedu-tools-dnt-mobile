@@ -845,7 +845,36 @@ class _TimetableScreenState extends State<TimetableScreen> {
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
-              children: [2, 3, 4, 5, 6, 7].map((thu) {
+              children: [
+                if (DateTime.now().weekday <= 6 &&
+                    _selectedThu != DateTime.now().weekday + 1)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ActionChip(
+                      avatar: Icon(
+                        Icons.today_rounded,
+                        size: 15,
+                        color: isDark
+                            ? const Color(0xFF38BDF8)
+                            : const Color(0xFF0068B7),
+                      ),
+                      label: const Text(
+                        'Hôm nay',
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      onPressed: () {
+                        final wd = DateTime.now().weekday;
+                        setState(() {
+                          _selectedThu = (wd >= 1 && wd <= 6) ? wd + 1 : 2;
+                          _syncDefaultWeek();
+                        });
+                      },
+                    ),
+                  ),
+                ...[2, 3, 4, 5, 6, 7].map((thu) {
                 final isSelected = _selectedThu == thu;
                 final isToday = DateTime.now().weekday + 1 == thu;
                 return Padding(
@@ -882,7 +911,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     onSelected: (_) => setState(() => _selectedThu = thu),
                   ),
                 );
-              }).toList(),
+              }),
+              ],
             ),
           ),
           const SizedBox(height: 10),
@@ -1395,12 +1425,37 @@ class _LessonCard extends StatelessWidget {
                       ),
                     ),
                     const SizedBox(height: 4),
-                    Text(
-                      'PPCT: ${lesson.ppctRaw.isNotEmpty ? lesson.ppctRaw : "—"}  •  ${lesson.ngayFull}',
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        color: cs.onSurfaceVariant,
-                      ),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'PPCT: ${lesson.ppctRaw.isNotEmpty ? lesson.ppctRaw : "—"}  •  ${lesson.ngayFull}',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                        if (lesson.hasPpctIssue)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 6, vertical: 1.5),
+                            decoration: BoxDecoration(
+                              color: Colors.red.withValues(alpha: 0.12),
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            child: Text(
+                              '⚠️ Lỗi PPCT',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w700,
+                                color: isDark
+                                    ? const Color(0xFFFCA5A5)
+                                    : Colors.red.shade700,
+                              ),
+                            ),
+                          ),
+                      ],
                     ),
                   ],
                 ),

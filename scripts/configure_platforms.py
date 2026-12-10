@@ -2263,7 +2263,8 @@ class FaceScanActivity : ComponentActivity() {
     private data class StudentEntry(
         val hoTen: String,
         val lop: String,
-        val embs: Map<String, FloatArray>
+        val embs: MutableMap<String, FloatArray>,
+        val extraEmbs: MutableMap<String, MutableList<FloatArray>> = HashMap()
     )
 
     private data class CandidateMatch(
@@ -2290,13 +2291,15 @@ class FaceScanActivity : ComponentActivity() {
         val score: Float,
         val isCertain: Boolean = false,
         val candidates: List<CandidateMatch> = emptyList(),
-        val qualityHint: String? = null
+        val qualityHint: String? = null,
+        val faceIndex: Int = -1
     )
 
     private data class HitTarget(
         val rect: RectF,
         val isCertain: Boolean,
-        val candidates: List<CandidateMatch>
+        val candidates: List<CandidateMatch>,
+        val faceIndex: Int = -1
     )
 
     private lateinit var previewView: PreviewView
@@ -2333,12 +2336,20 @@ class FaceScanActivity : ComponentActivity() {
     private var analysisUseCase: ImageAnalysis? = null
     private var cameraStarted: Boolean = false
     private var frozenBitmap: Bitmap? = null
+    private var embeddingsFilePath: String = ""
+    private var lastFrozenRawFaces: List<Face> = emptyList()
+    private var lastFrozenFaceVecs: List<MutableMap<String, FloatArray>> = emptyList()
+    private var lastFrozenImgW: Int = 1
+    private var lastFrozenImgH: Int = 1
 
     private var embedder: FaceEmbedder? = null
     private var fastDetector: FaceDetector? = null
     private var accurateDetector: FaceDetector? = null
+    private var allStudents: List<StudentEntry> = emptyList()
     private var students: List<StudentEntry> = emptyList()
+    private var defaultClassFilter: String = ""
     private var classFilter: String = ""
+    private lateinit var classToggleBtn: TextView
     private var startMode: String = "camera"
     private var activeModels: List<ActiveModelConfig> = listOf(
         ActiveModelConfig("facenet_512", "FaceNet-512", "", 0.25f)
@@ -2375,25 +2386,31 @@ class FaceScanActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val studentsFilePath = intent.getStringExtra("studentsFilePath") ?: ""
-        classFilter = (intent.getStringExtra("classFilter") ?: "").trim()
+        embeddingsFilePath = studentsFilePath
+        val rawFilter = (intent.getStringExtra("classFilter") ?: "").trim()
         startMode = (intent.getStringExtra("startMode") ?: "camera").trim()
         ensembleMode = intent.getBooleanExtra("ensembleMode", true)
         activeModels = parseActiveModels(intent.getStringExtra("modelsJson") ?: "")
-        students = loadStudentEmbeddings(studentsFilePath, classFilter)
+        allStudents = loadStudentEmbeddings(studentsFilePath, "")
+        val hasInClass = rawFilter.isNotEmpty() && rawFilter != "ALL" &&
+            allStudents.any { it.lop.equals(rawFilter, ignoreCase = true) }
+        defaultClassFilter = if (hasInClass) rawFilter else ""
+        classFilter = defaultClassFilter
+        students = filterStudentsByClass(allStudents, classFilter)
 
         embedder = FaceEmbedder(applicationContext)
         fastDetector = FaceDetection.getClient(
             FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
                 .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setMinFaceSize(0.10f)
+                .setMinFaceSize(0.05f)
                 .build()
         )
         accurateDetector = FaceDetection.getClient(
             FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
                 .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
-                .setMinFaceSize(0.05f)
+                .setMinFaceSize(0.03f)
                 .build()
         )
 
@@ -2438,14 +2455,8 @@ class FaceScanActivity : ComponentActivity() {
         }
         root.addView(frozenImageView)
 
-        overlayView = FaceOverlayView(this) { isCertain, candidates ->
-            if (candidates.isEmpty()) return@FaceOverlayView
-            if (isCertain || candidates.size == 1) {
-                val chosen = candidates[0]
-                returnSelectedStudent(chosen)
-            } else {
-                showSuspectCandidatesDialog(candidates)
-            }
+        overlayView = FaceOverlayView(this) { isCertain, candidates, faceIdx ->
+            handleOverlayFaceTap(isCertain, candidates, faceIdx)
         }.apply {
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
@@ -2454,15 +2465,23 @@ class FaceScanActivity : ComponentActivity() {
         }
         root.addView(overlayView)
 
-        // Top control bar
-        val topBar = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12f), dp(36f), dp(12f), dp(12f))
+        // Top control container (topBar + optional class filter toggle pill)
+        val topContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(12f), dp(36f), dp(12f), dp(8f))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP
+            )
+        }
+        val topBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
@@ -2542,7 +2561,23 @@ class FaceScanActivity : ComponentActivity() {
         topBar.addView(compactModeBtn)
         topBar.addView(zoomBtn)
         topBar.addView(flipBtn)
-        root.addView(topBar)
+        topContainer.addView(topBar)
+
+        classToggleBtn = createPillButton("") {
+            toggleClassFilterScope()
+        }.apply {
+            visibility = if (defaultClassFilter.isNotEmpty()) View.VISIBLE else View.GONE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6f)
+            }
+        }
+        updateClassFilterLabels()
+        topContainer.addView(classToggleBtn)
+        root.addView(topContainer)
 
         // Bottom container: hint + action buttons (Gallery & Capture/Resume)
         val bottomBox = LinearLayout(this).apply {
@@ -2726,11 +2761,7 @@ class FaceScanActivity : ComponentActivity() {
                         marginEnd = dp(6f)
                     }
                     setOnClickListener {
-                        if (f.isCertain || f.candidates.size == 1) {
-                            returnSelectedStudent(f.candidates[0])
-                        } else {
-                            showSuspectCandidatesDialog(f.candidates)
-                        }
+                        handleOverlayFaceTap(f.isCertain, f.candidates, f.faceIndex)
                     }
                 }
                 studentChipRow.addView(chip)
@@ -2941,13 +2972,51 @@ class FaceScanActivity : ComponentActivity() {
         finish()
     }
 
-    private fun showSuspectCandidatesDialog(candidates: List<CandidateMatch>) {
+    private fun handleOverlayFaceTap(isCertain: Boolean, candidates: List<CandidateMatch>, faceIdx: Int) {
+        val canTeach = isFrozen.get() && faceIdx in lastFrozenRawFaces.indices
+        if (candidates.isEmpty()) {
+            if (canTeach) {
+                showCorrectAndSaveSampleDialog(faceIdx)
+            }
+            return
+        }
+        if (isCertain || candidates.size == 1) {
+            val chosen = candidates[0]
+            if (!canTeach) {
+                returnSelectedStudent(chosen)
+                return
+            }
+            val pct = (chosen.score * 100f).toInt().coerceIn(40, 99)
+            val lopStr = if (chosen.lop.isNotBlank()) "Lớp ${chosen.lop}" else "Học sinh"
+            AlertDialog.Builder(this)
+                .setTitle("${chosen.hoTen} • $lopStr ($pct%)")
+                .setItems(
+                    arrayOf(
+                        "Mở hồ sơ học sinh này",
+                        "Lưu thêm ảnh này làm mẫu thật (để nhận chuẩn hơn)",
+                        "Nhận nhầm! Chọn đúng tên & lưu mẫu"
+                    )
+                ) { _, which ->
+                    when (which) {
+                        0 -> returnSelectedStudent(chosen)
+                        1 -> saveRealSampleForStudent(faceIdx, chosen.hoTen, chosen.lop)
+                        2 -> showCorrectAndSaveSampleDialog(faceIdx)
+                    }
+                }
+                .setNegativeButton("Đóng", null)
+                .show()
+        } else {
+            showSuspectCandidatesDialog(candidates, faceIdx)
+        }
+    }
+
+    private fun showSuspectCandidatesDialog(candidates: List<CandidateMatch>, faceIdx: Int = -1) {
         val labels = candidates.mapIndexed { idx, c ->
             val pct = (c.score * 100f).toInt().coerceIn(40, 99)
             val lopStr = if (c.lop.isNotBlank()) "Lớp ${c.lop}" else "Học sinh"
             "${idx + 1}. ${c.hoTen} — $lopStr ($pct%)"
         }.toTypedArray()
-        AlertDialog.Builder(this)
+        val builder = AlertDialog.Builder(this)
             .setTitle("Chọn học sinh nghi ngờ gần giống nhất")
             .setItems(labels) { _, which ->
                 if (which in candidates.indices) {
@@ -2955,7 +3024,155 @@ class FaceScanActivity : ComponentActivity() {
                 }
             }
             .setNegativeButton("Đóng", null)
-            .show()
+        if (isFrozen.get() && faceIdx in lastFrozenRawFaces.indices) {
+            builder.setNeutralButton("Sửa tên & Lưu mẫu") { _, _ ->
+                showCorrectAndSaveSampleDialog(faceIdx)
+            }
+        }
+        builder.show()
+    }
+
+    private fun showCorrectAndSaveSampleDialog(faceIdx: Int) {
+        if (students.isEmpty()) {
+            Toast.makeText(this, "Chưa có dữ liệu học sinh để gán tên", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val sorted = (if (allStudents.isNotEmpty()) allStudents else students).sortedWith(compareBy<StudentEntry> { it.lop }.thenBy { it.hoTen })
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16f), dp(12f), dp(16f), dp(4f))
+        }
+        val searchBox = android.widget.EditText(this).apply {
+            hint = "Nhập tên hoặc lớp để tìm nhanh..."
+            setSingleLine(true)
+        }
+        container.addView(searchBox)
+        val listView = android.widget.ListView(this)
+        val filtered = ArrayList<StudentEntry>(sorted)
+        val adapter = android.widget.ArrayAdapter(
+            this,
+            android.R.layout.simple_list_item_1,
+            filtered.map { "${it.hoTen} — Lớp ${it.lop}" }.toMutableList()
+        )
+        listView.adapter = adapter
+        container.addView(
+            listView,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                dp(320f)
+            )
+        )
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Chọn đúng học sinh để lưu mẫu thật")
+            .setView(container)
+            .setNegativeButton("Hủy", null)
+            .create()
+
+        searchBox.addTextChangedListener(object : android.text.TextWatcher {
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+            override fun afterTextChanged(s: android.text.Editable?) {
+                val q = (s?.toString() ?: "").trim().lowercase()
+                filtered.clear()
+                if (q.isEmpty()) {
+                    filtered.addAll(sorted)
+                } else {
+                    filtered.addAll(sorted.filter {
+                        it.hoTen.lowercase().contains(q) || it.lop.lowercase().contains(q)
+                    })
+                }
+                adapter.clear()
+                adapter.addAll(filtered.map { "${it.hoTen} — Lớp ${it.lop}" })
+                adapter.notifyDataSetChanged()
+            }
+        })
+
+        listView.setOnItemClickListener { _, _, pos, _ ->
+            if (pos in filtered.indices) {
+                val picked = filtered[pos]
+                dialog.dismiss()
+                saveRealSampleForStudent(faceIdx, picked.hoTen, picked.lop)
+            }
+        }
+        dialog.show()
+    }
+
+    private fun saveRealSampleForStudent(faceIdx: Int, hoTen: String, lop: String) {
+        val bmp = frozenBitmap ?: return
+        val emb = embedder ?: return
+        if (faceIdx !in lastFrozenRawFaces.indices || faceIdx !in lastFrozenFaceVecs.indices) return
+        val rawFace = lastFrozenRawFaces[faceIdx]
+        val vecsMap = lastFrozenFaceVecs[faceIdx]
+        val specs = activeModelSpecs()
+        hintText.text = "Đang lưu mẫu khuôn mặt thật cho $hoTen..."
+
+        cameraExecutor.execute {
+            for (spec in specs) {
+                if (!vecsMap.containsKey(spec.id)) {
+                    val v = emb.extractSingleModelEmbedding(bmp, rawFace, spec, useFlipTta = true)
+                    if (v != null) vecsMap[spec.id] = v
+                }
+            }
+            if (vecsMap.isEmpty()) {
+                runOnUiThread {
+                    Toast.makeText(this, "Không trích xuất được đặc trưng khuôn mặt này", Toast.LENGTH_SHORT).show()
+                }
+                return@execute
+            }
+
+            val targetStudent = students.firstOrNull {
+                it.hoTen.equals(hoTen, ignoreCase = true) && it.lop.equals(lop, ignoreCase = true)
+            }
+            if (targetStudent != null) {
+                for ((mid, vec) in vecsMap) {
+                    val list = targetStudent.extraEmbs.getOrPut(mid) { mutableListOf() }
+                    list.add(vec)
+                    while (list.size > 5) list.removeAt(0)
+                }
+            }
+
+            if (embeddingsFilePath.isNotBlank()) {
+                try {
+                    val f = File(embeddingsFilePath)
+                    if (f.exists()) {
+                        val rootJson = JSONObject(f.readText(Charsets.UTF_8))
+                        val arr = rootJson.optJSONArray("items")
+                        if (arr != null) {
+                            for (i in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(i) ?: continue
+                                val n = obj.optString("hoTen", "").trim()
+                                val l = obj.optString("lop", "").trim()
+                                if (n.equals(hoTen, ignoreCase = true) && l.equals(lop, ignoreCase = true)) {
+                                    val extraObj = obj.optJSONObject("extraEmbs") ?: JSONObject().also {
+                                        obj.put("extraEmbs", it)
+                                    }
+                                    for ((mid, vec) in vecsMap) {
+                                        val samplesArr = extraObj.optJSONArray(mid) ?: JSONArray().also {
+                                            extraObj.put(mid, it)
+                                        }
+                                        val vecArr = JSONArray()
+                                        for (fv in vec) vecArr.put(fv.toDouble())
+                                        samplesArr.put(vecArr)
+                                        while (samplesArr.length() > 5) {
+                                            samplesArr.remove(0)
+                                        }
+                                    }
+                                    break
+                                }
+                            }
+                            f.writeText(rootJson.toString(), Charsets.UTF_8)
+                        }
+                    }
+                } catch (_: Throwable) {}
+            }
+
+            val (rebuilt, _, _) = buildOverlayFacesForVecs(lastFrozenRawFaces, lastFrozenFaceVecs)
+            runOnUiThread {
+                applyOverlayAndChips(rebuilt, lastFrozenImgW, lastFrozenImgH, true)
+                Toast.makeText(this, "Đã lưu mẫu mặt thật cho $hoTen ($lop)", Toast.LENGTH_SHORT).show()
+                hintText.text = "Đã lưu mẫu thật cho $hoTen — các lần quét sau sẽ nhận chuẩn hơn"
+            }
+        }
     }
 
     private fun parseActiveModels(modelsJson: String): List<ActiveModelConfig> {
@@ -2994,12 +3211,27 @@ class FaceScanActivity : ComponentActivity() {
      * Quy đổi điểm cosine thô của từng mô hình về thang tin cậy chung [0.0 .. 0.99]:
      * suspect -> 0.52 | certain -> 0.78 | strong -> 0.94
      */
+    private fun bestRawSimForStudent(st: StudentEntry, modelId: String, qVec: FloatArray): Float? {
+        var best = -2f
+        val primary = st.embs[modelId]
+        if (primary != null) {
+            best = max(best, FaceEmbedder.cosineSimilarity(qVec, primary))
+        }
+        val extras = st.extraEmbs[modelId]
+        if (extras != null) {
+            for (ev in extras) {
+                best = max(best, FaceEmbedder.cosineSimilarity(qVec, ev))
+            }
+        }
+        return if (best > -1.5f) best else null
+    }
+
     private fun calibrateScore(modelId: String, rawSim: Float): Float {
         val (suspect, certain, strong) = when (modelId) {
-            "facenet_512" -> Triple(0.54f, 0.65f, 0.76f)
-            "arcface_mbf" -> Triple(0.42f, 0.54f, 0.68f)
-            "adaface_ir50" -> Triple(0.38f, 0.50f, 0.64f)
-            else -> Triple(0.40f, 0.52f, 0.66f)
+            "facenet_512" -> Triple(0.56f, 0.67f, 0.78f)
+            "arcface_mbf" -> Triple(0.36f, 0.48f, 0.62f)
+            "adaface_ir50" -> Triple(0.26f, 0.38f, 0.52f)
+            else -> Triple(0.28f, 0.40f, 0.54f)
         }
         return when {
             rawSim <= 0f -> 0f
@@ -3020,8 +3252,8 @@ class FaceScanActivity : ComponentActivity() {
             var bestSt: StudentEntry? = null
             var bestCal = -1f
             for (st in students) {
-                val sVec = st.embs[m.id] ?: continue
-                val cal = calibrateScore(m.id, FaceEmbedder.cosineSimilarity(qVec, sVec))
+                val rawSim = bestRawSimForStudent(st, m.id, qVec) ?: continue
+                val cal = calibrateScore(m.id, rawSim)
                 if (cal > bestCal) {
                     bestCal = cal
                     bestSt = st
@@ -3040,15 +3272,25 @@ class FaceScanActivity : ComponentActivity() {
         var top3: StudentEntry? = null
         var s3 = -1f
 
+        val fnQuery = vecsByModel["facenet_512"]
         for (st in students) {
             var wSum = 0f
             var scoreSum = 0f
             for (m in activeModels) {
                 val qVec = vecsByModel[m.id] ?: continue
-                val sVec = st.embs[m.id] ?: continue
-                val cal = calibrateScore(m.id, FaceEmbedder.cosineSimilarity(qVec, sVec))
-                scoreSum += cal * m.weight
-                wSum += m.weight
+                val rawSim = bestRawSimForStudent(st, m.id, qVec)
+                if (rawSim != null) {
+                    val cal = calibrateScore(m.id, rawSim)
+                    scoreSum += cal * m.weight
+                    wSum += m.weight
+                } else if (m.id != "facenet_512" && fnQuery != null) {
+                    val fnSim = bestRawSimForStudent(st, "facenet_512", fnQuery)
+                    if (fnSim != null) {
+                        val cal = calibrateScore("facenet_512", fnSim) * 0.86f
+                        scoreSum += cal * m.weight
+                        wSum += m.weight
+                    }
+                }
             }
             if (wSum <= 0f) continue
             val combined = scoreSum / wSum
@@ -3194,7 +3436,8 @@ class FaceScanActivity : ComponentActivity() {
                     lop = best?.lop,
                     score = bestScore,
                     isCertain = isCertain,
-                    candidates = cands
+                    candidates = cands,
+                    faceIndex = i
                 )
             )
         }
@@ -3248,6 +3491,10 @@ class FaceScanActivity : ComponentActivity() {
                 if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@addOnSuccessListener
                 val limited = rawFaces.sortedByDescending { it.boundingBox.width() * it.boundingBox.height() }.take(15)
                 val faceVecsList = List(limited.size) { LinkedHashMap<String, FloatArray>() }
+                lastFrozenRawFaces = limited
+                lastFrozenFaceVecs = faceVecsList
+                lastFrozenImgW = imgW
+                lastFrozenImgH = imgH
 
                 // Pha 1: chạy 1 mô hình nhanh nhất để hiện kết quả ngay lập tức
                 if (students.isNotEmpty()) {
@@ -3318,6 +3565,43 @@ class FaceScanActivity : ComponentActivity() {
             }
     }
 
+    private fun filterStudentsByClass(source: List<StudentEntry>, filterLop: String): List<StudentEntry> {
+        val fl = filterLop.trim().lowercase()
+        if (fl.isEmpty() || fl == "all") return source
+        return source.filter { it.lop.trim().lowercase() == fl }
+    }
+
+    private fun updateClassFilterLabels() {
+        val modelTag = if (activeModels.size > 1 && ensembleMode) {
+            " • ${activeModels.size} mô hình"
+        } else {
+            " • ${activeModels.first().name}"
+        }
+        val filterTag = if (classFilter.isNotEmpty() && classFilter != "ALL") " • Lớp $classFilter" else ""
+        if (::statusLabel.isInitialized) {
+            statusLabel.text = "Nhận diện (${students.size}$filterTag)$modelTag"
+        }
+        if (::classToggleBtn.isInitialized && defaultClassFilter.isNotEmpty()) {
+            classToggleBtn.text = if (classFilter.isNotEmpty()) {
+                "Lớp $classFilter (${students.size}) • Chạm xem toàn trường"
+            } else {
+                "Toàn trường (${allStudents.size}) • Chạm lọc Lớp $defaultClassFilter"
+            }
+        }
+    }
+
+    private fun toggleClassFilterScope() {
+        if (defaultClassFilter.isEmpty()) return
+        classFilter = if (classFilter.isNotEmpty()) "" else defaultClassFilter
+        students = filterStudentsByClass(allStudents, classFilter)
+        synchronized(liveTracks) { liveTracks.clear() }
+        updateClassFilterLabels()
+        val bmp = frozenBitmap
+        if (isFrozen.get() && bmp != null) {
+            freezeAndAnalyzeBitmap(bmp, isFromGallery = false)
+        }
+    }
+
     private fun loadStudentEmbeddings(filePath: String, filterLop: String): List<StudentEntry> {
         if (filePath.isBlank()) return emptyList()
         val f = File(filePath)
@@ -3362,8 +3646,28 @@ class FaceScanActivity : ComponentActivity() {
                         embsMap["facenet_512"] = FaceEmbedder.l2Normalize(vec)
                     }
                 }
+                val extraMap = HashMap<String, MutableList<FloatArray>>()
+                val extraObj = obj.optJSONObject("extraEmbs")
+                if (extraObj != null) {
+                    val eKeys = extraObj.keys()
+                    while (eKeys.hasNext()) {
+                        val k = eKeys.next()
+                        val samplesArr = extraObj.optJSONArray(k) ?: continue
+                        val list = mutableListOf<FloatArray>()
+                        for (sIdx in 0 until samplesArr.length()) {
+                            val va = samplesArr.optJSONArray(sIdx) ?: continue
+                            if (va.length() < 32) continue
+                            val vec = FloatArray(va.length())
+                            for (j in 0 until va.length()) {
+                                vec[j] = va.optDouble(j, 0.0).toFloat()
+                            }
+                            list.add(FaceEmbedder.l2Normalize(vec))
+                        }
+                        if (list.isNotEmpty()) extraMap[k] = list
+                    }
+                }
                 if (embsMap.isNotEmpty()) {
-                    out.add(StudentEntry(hoTen, lop, embsMap))
+                    out.add(StudentEntry(hoTen, lop, embsMap, extraMap))
                 }
             }
         } catch (_: Throwable) {}
@@ -3461,7 +3765,9 @@ class FaceScanActivity : ComponentActivity() {
         }
         val wantCapture = captureRequested.compareAndSet(true, false)
         val now = System.currentTimeMillis()
-        val frameGap = 85L
+        val fastId = fastPrimaryModel().id
+        val isHeavyLive = fastId == "adaface_ir50" || fastId == "arcface_r50" || fastId == "arcface_r100"
+        val frameGap = if (isHeavyLive) 420L else 85L
         if (!wantCapture && (now - lastFrameMs < frameGap || !isProcessing.compareAndSet(false, true))) {
             imageProxy.close()
             return
@@ -3510,7 +3816,7 @@ class FaceScanActivity : ComponentActivity() {
                 val frameNow = System.currentTimeMillis()
                 for (face in limited) {
                     val box = face.boundingBox
-                    val tooSmall = min(box.width(), box.height()) < 42
+                    val tooSmall = min(box.width(), box.height()) < 28
                     val tooTurned = abs(face.headEulerAngleY) > 36f || abs(face.headEulerAngleZ) > 35f
                     if (tooTurned) {
                         continue
@@ -3660,7 +3966,7 @@ class FaceScanActivity : ComponentActivity() {
 
     private inner class FaceOverlayView(
         context: Context,
-        private val onStudentTapped: (Boolean, List<CandidateMatch>) -> Unit
+        private val onStudentTapped: (Boolean, List<CandidateMatch>, Int) -> Unit
     ) : View(context) {
 
         private var faces: List<OverlayFace> = emptyList()
@@ -3928,7 +4234,8 @@ class FaceScanActivity : ComponentActivity() {
                                 pinRect.bottom + touchMargin
                             ),
                             f.isCertain,
-                            f.candidates
+                            f.candidates,
+                            f.faceIndex
                         )
                     )
                     hitTargets.add(
@@ -3940,7 +4247,8 @@ class FaceScanActivity : ComponentActivity() {
                                 boxRect.bottom + touchMargin
                             ),
                             f.isCertain,
-                            f.candidates
+                            f.candidates,
+                            f.faceIndex
                         )
                     )
                 }
@@ -4036,7 +4344,8 @@ class FaceScanActivity : ComponentActivity() {
                                 badgeRect.bottom + touchMargin
                             ),
                             f.isCertain,
-                            f.candidates
+                            f.candidates,
+                            f.faceIndex
                         )
                     )
                     hitTargets.add(
@@ -4048,7 +4357,8 @@ class FaceScanActivity : ComponentActivity() {
                                 boxRect.bottom + touchMargin
                             ),
                             f.isCertain,
-                            f.candidates
+                            f.candidates,
+                            f.faceIndex
                         )
                     )
                 } else if (!hasRecognized && (!multiCrowd || f.qualityHint != null)) {
@@ -4062,6 +4372,34 @@ class FaceScanActivity : ComponentActivity() {
                     )
                     canvas.drawRoundRect(lRect, dp(8f).toFloat(), dp(8f).toFloat(), unknownBgPaint)
                     canvas.drawText(label, lRect.left + dp(6f), lRect.top + dp(3f) - unknownTextPaint.ascent(), unknownTextPaint)
+                    hitTargets.add(
+                        HitTarget(
+                            RectF(
+                                lRect.left - touchMargin,
+                                lRect.top - touchMargin,
+                                lRect.right + touchMargin,
+                                lRect.bottom + touchMargin
+                            ),
+                            false,
+                            emptyList(),
+                            f.faceIndex
+                        )
+                    )
+                }
+                if (f.candidates.isEmpty() && f.faceIndex >= 0) {
+                    hitTargets.add(
+                        HitTarget(
+                            RectF(
+                                boxRect.left - touchMargin,
+                                boxRect.top - touchMargin,
+                                boxRect.right + touchMargin,
+                                boxRect.bottom + touchMargin
+                            ),
+                            false,
+                            emptyList(),
+                            f.faceIndex
+                        )
+                    )
                 }
             }
         }
@@ -4074,7 +4412,7 @@ class FaceScanActivity : ComponentActivity() {
                 for (t in hitTargets) {
                     if (t.rect.contains(x, y)) {
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        onStudentTapped(t.isCertain, t.candidates)
+                        onStudentTapped(t.isCertain, t.candidates, t.faceIndex)
                         return true
                     }
                 }

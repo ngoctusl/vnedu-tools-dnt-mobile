@@ -5,6 +5,7 @@ class KhdhLbgScreen extends StatefulWidget {
   final OfflineDashboardData data;
   final Future<void> Function(String uniqueKey, LocalLbgEdit edit)
       onSaveLocalEdit;
+  final Future<void> Function(String uniqueKey)? onDeleteLocalEdit;
   final Future<void> Function() onSyncLbgFromWeb;
   final VoidCallback? onOpenKhdhAnalyzer;
 
@@ -12,6 +13,7 @@ class KhdhLbgScreen extends StatefulWidget {
     super.key,
     required this.data,
     required this.onSaveLocalEdit,
+    this.onDeleteLocalEdit,
     required this.onSyncLbgFromWeb,
     this.onOpenKhdhAnalyzer,
   });
@@ -165,27 +167,42 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                 ),
               ),
               const SizedBox(height: 14),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: () async {
-                    final now = DateTime.now();
-                    final stamp =
-                        '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
-                    await widget.onSaveLocalEdit(
-                      lesson.uniqueKey,
-                      LocalLbgEdit(
-                        ppctRaw: ppctCtrl.text.trim(),
-                        tenBai: tenBaiCtrl.text.trim(),
-                        ghiChu: ghiChuCtrl.text.trim(),
-                        updatedAt: stamp,
-                      ),
-                    );
-                    if (ctx.mounted) Navigator.pop(ctx);
-                  },
-                  icon: const Icon(Icons.save_rounded),
-                  label: const Text('Lưu ghi chú vào máy'),
-                ),
+              Row(
+                children: [
+                  if (widget.data.localEdits.containsKey(lesson.uniqueKey) &&
+                      widget.onDeleteLocalEdit != null) ...[
+                    OutlinedButton.icon(
+                      onPressed: () async {
+                        await widget.onDeleteLocalEdit!(lesson.uniqueKey);
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                      label: const Text('Xóa ghi chú'),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        final now = DateTime.now();
+                        final stamp =
+                            '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}';
+                        await widget.onSaveLocalEdit(
+                          lesson.uniqueKey,
+                          LocalLbgEdit(
+                            ppctRaw: ppctCtrl.text.trim(),
+                            tenBai: tenBaiCtrl.text.trim(),
+                            ghiChu: ghiChuCtrl.text.trim(),
+                            updatedAt: stamp,
+                          ),
+                        );
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.save_rounded),
+                      label: const Text('Lưu ghi chú vào máy'),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),

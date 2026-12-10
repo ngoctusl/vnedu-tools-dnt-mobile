@@ -6,10 +6,12 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/background_permission_service.dart';
 import '../services/face_recognition_service.dart';
+import '../services/lesson_alarm_service.dart';
 import '../services/offline_cache_service.dart';
 
 class StudentsSearchScreen extends StatefulWidget {
   final OfflineDashboardData data;
+  final LessonBellSettings bellSettings;
   final Future<void> Function() onSyncStudents;
   final Future<Map<String, dynamic>> Function(String pattern, {String? lop})
       onSearchOnline;
@@ -19,6 +21,7 @@ class StudentsSearchScreen extends StatefulWidget {
   const StudentsSearchScreen({
     super.key,
     required this.data,
+    this.bellSettings = const LessonBellSettings(),
     required this.onSyncStudents,
     required this.onSearchOnline,
     required this.onGetDetailOnline,
@@ -50,6 +53,27 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
     }
   }
 
+  String _detectCurrentTeachingClass() {
+    if (widget.data.lessons.isEmpty) return '';
+    final now = DateTime.now();
+    final nowMin = now.hour * 60 + now.minute;
+    final todayWd = now.weekday + 1; // 2..7
+    final todayStr =
+        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
+    for (final l in widget.data.lessons) {
+      if (l.lop.trim().isEmpty) continue;
+      final isToday = l.ngayFull.trim() == todayStr ||
+          (l.ngayFull.trim().isEmpty && l.thuNum == todayWd);
+      if (!isToday) continue;
+      final tNum = int.tryParse(l.tietTkb.replaceAll(RegExp(r'\D'), '')) ?? 1;
+      final tr = widget.bellSettings.computePeriodTime(l.buoi, tNum);
+      if (nowMin >= tr.startMinutes - 15 && nowMin <= tr.endMinutes + 15) {
+        return l.lop.trim();
+      }
+    }
+    return '';
+  }
+
   Future<void> _launchLiveFaceScan({String startMode = 'camera'}) async {
     if (!Platform.isAndroid) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -68,7 +92,9 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
       return;
     }
     final storePath = await FaceRecognitionService.instance.getStoreFilePath();
-    final filterClass = _selectedClass == 'ALL' ? '' : _selectedClass;
+    final filterClass = _selectedClass != 'ALL'
+        ? _selectedClass
+        : _detectCurrentTeachingClass();
     // Kiểm tra xem lớp đang lọc có ảnh nào không; nếu chưa có thì quét toàn bộ ảnh đã lưu
     final hasInFilter = filterClass.isEmpty ||
         stored.values.any(
@@ -391,6 +417,56 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
             ),
           ),
 
+        if (!_showingOnline && _selectedClass != 'ALL')
+          Builder(
+            builder: (_) {
+              final st = widget.data.classStats[_selectedClass];
+              final total = (st?['total'] as num?)?.toInt() ??
+                  widget.data.students
+                      .where((s) => s.lop == _selectedClass)
+                      .length;
+              final female = (st?['female'] as num?)?.toInt() ?? 0;
+              final boarding = (st?['boarding'] as num?)?.toInt() ?? 0;
+              final isDark = Theme.of(context).brightness == Brightness.dark;
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(12, 2, 12, 6),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF1E293B)
+                        : const Color(0xFFE0F2FE).withValues(alpha: 0.6),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.groups_rounded,
+                          size: 16,
+                          color: isDark
+                              ? const Color(0xFF38BDF8)
+                              : const Color(0xFF0068B7)),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Lớp $_selectedClass • Sĩ số: $total'
+                          '${female > 0 ? " • Nữ: $female" : ""}'
+                          '${boarding > 0 ? " • Bán trú: $boarding" : ""}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: isDark
+                                ? const Color(0xFFE2E8F0)
+                                : const Color(0xFF0F172A),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         Expanded(
           child: _showingOnline
               ? (_searchingOnline

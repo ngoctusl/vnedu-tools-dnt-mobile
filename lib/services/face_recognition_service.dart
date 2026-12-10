@@ -86,6 +86,7 @@ class FaceEmbeddingEntry {
   final String lop;
   final List<double> emb;
   final Map<String, List<double>> embs;
+  final Map<String, List<List<double>>> extraEmbs;
   final String photoUrl; // URL/tên file ảnh trên vnEdu để phát hiện khi ảnh thay đổi
 
   const FaceEmbeddingEntry({
@@ -94,6 +95,7 @@ class FaceEmbeddingEntry {
     required this.lop,
     required this.emb,
     this.embs = const {},
+    this.extraEmbs = const {},
     this.photoUrl = '',
   });
 
@@ -118,6 +120,7 @@ class FaceEmbeddingEntry {
         'lop': lop,
         'emb': emb,
         if (embs.isNotEmpty) 'embs': embs,
+        if (extraEmbs.isNotEmpty) 'extraEmbs': extraEmbs,
         if (photoUrl.isNotEmpty) 'photoUrl': photoUrl,
       };
 
@@ -151,6 +154,27 @@ class FaceEmbeddingEntry {
     }
     if (primaryEmb.length < 32 && embsMap.isEmpty) return null;
 
+    final extraMap = <String, List<List<double>>>{};
+    final rawExtra = m['extraEmbs'];
+    if (rawExtra is Map) {
+      for (final e in rawExtra.entries) {
+        if (e.value is List) {
+          final samples = <List<double>>[];
+          for (final item in (e.value as List)) {
+            if (item is List && item.length >= 32) {
+              samples.add(item
+                  .map((v) =>
+                      (v is num) ? v.toDouble() : double.tryParse('$v') ?? 0.0)
+                  .toList());
+            }
+          }
+          if (samples.isNotEmpty) {
+            extraMap[e.key.toString()] = samples;
+          }
+        }
+      }
+    }
+
     final key = (m['key'] ?? FaceRecognitionService.makeKey(hoTen, lop))
         .toString()
         .trim();
@@ -161,6 +185,7 @@ class FaceEmbeddingEntry {
       lop: lop,
       emb: primaryEmb,
       embs: embsMap,
+      extraEmbs: extraMap,
       photoUrl: photoUrl,
     );
   }
@@ -1034,6 +1059,7 @@ class FaceRecognitionService {
       lop: cleanLop,
       emb: primaryEmb,
       embs: merged,
+      extraEmbs: existing?.extraEmbs ?? const {},
       photoUrl: photoSig,
     );
     _purgePlaceholderAndDuplicateEntries(store);
@@ -1157,10 +1183,19 @@ class FaceRecognitionService {
                 lop: entry.lop,
                 emb: mergedEmbs['facenet_512'] ?? entry.emb,
                 embs: mergedEmbs,
+                extraEmbs: prev.extraEmbs,
                 photoUrl: entry.photoUrl,
               );
             } else {
-              store[key] = entry;
+              store[key] = FaceEmbeddingEntry(
+                key: entry.key,
+                hoTen: entry.hoTen,
+                lop: entry.lop,
+                emb: entry.emb,
+                embs: entry.embs,
+                extraEmbs: prev?.extraEmbs ?? const {},
+                photoUrl: entry.photoUrl,
+              );
             }
             noPhotoMap.remove(key);
             newlyIndexed++;
@@ -1277,10 +1312,19 @@ class FaceRecognitionService {
                 lop: entry.lop,
                 emb: mergedEmbs['facenet_512'] ?? entry.emb,
                 embs: mergedEmbs,
+                extraEmbs: prev.extraEmbs,
                 photoUrl: entry.photoUrl,
               );
             } else {
-              store[key] = entry;
+              store[key] = FaceEmbeddingEntry(
+                key: entry.key,
+                hoTen: entry.hoTen,
+                lop: entry.lop,
+                emb: entry.emb,
+                embs: entry.embs,
+                extraEmbs: prev?.extraEmbs ?? const {},
+                photoUrl: entry.photoUrl,
+              );
             }
             noPhotoMap.remove(key);
             newlyIndexed++;
