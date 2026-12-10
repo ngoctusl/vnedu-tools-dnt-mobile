@@ -5494,30 +5494,39 @@
         const doc = document;
         doc.getElementById('vnedu-dnt-ot-modal')?.remove();
 
+        const isMobileModal = Boolean(window.flutter_inappwebview) || window.innerWidth < 800 || /Android|iPhone|iPad|Mobile/i.test(navigator.userAgent || '');
+
         const overlay = doc.createElement('div');
         overlay.id = 'vnedu-dnt-ot-modal';
-        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;font-family:"Segoe UI",Arial,sans-serif;';
+        overlay.style.cssText = isMobileModal
+            ? 'position:fixed;inset:0;background:rgba(15,23,42,0.72);z-index:2147483647;display:flex;align-items:stretch;justify-content:stretch;padding:6px;box-sizing:border-box;font-family:"Segoe UI",Arial,sans-serif;'
+            : 'position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;font-family:"Segoe UI",Arial,sans-serif;';
 
         const card = doc.createElement('div');
-        card.style.cssText = 'background:#ffffff;border-radius:10px;width:96vw;max-width:1440px;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.38);overflow:hidden;border:2px solid #1d4ed8;';
+        card.style.cssText = isMobileModal
+            ? 'background:#ffffff;border-radius:10px;width:100%;height:100%;max-width:100%;max-height:100%;display:flex;flex-direction:column;box-shadow:0 12px 32px rgba(0,0,0,0.4);overflow:hidden;border:1.5px solid #1d4ed8;'
+            : 'background:#ffffff;border-radius:10px;width:96vw;max-width:1440px;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.38);overflow:hidden;border:2px solid #1d4ed8;';
 
         const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
         const metaText = payload.metaText || '';
         const previewHtml = payload.previewHtml || '';
         const excelHtml = payload.excelHtml || previewHtml;
         const filename = (payload.filename || 'Thong_ke_thua_gio.xlsx').replace(/\.xls$/i, '.xlsx');
+        const copyControlHtml = isMobileModal
+            ? '<button type="button" id="vnedu-ot-copy-mobile" style="background:#ffffff;color:#1d4ed8;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;white-space:nowrap;">🖼️ Lưu ảnh bảng</button>'
+            : `<iframe id="vnedu-ot-copy-frame" src="${chrome.runtime.getURL('copy-btn.html')}" allow="clipboard-write; clipboard-read" style="width:168px;height:30px;border:none;border-radius:6px;overflow:hidden;vertical-align:middle;background:#f8fafc;"></iframe>`;
 
         card.innerHTML = `
-            <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;background:linear-gradient(135deg,#1d4ed8,#2563eb);color:#fff;gap:10px;">
-                <strong style="font-size:15px;">📊 Thống kê thừa giờ (Theo tuần &amp; tháng)</strong>
-                <div style="display:flex;align-items:center;gap:8px;">
-                    <iframe id="vnedu-ot-copy-frame" src="${chrome.runtime.getURL('copy-btn.html')}" allow="clipboard-write; clipboard-read" style="width:168px;height:30px;border:none;border-radius:6px;overflow:hidden;vertical-align:middle;background:#f8fafc;"></iframe>
-                    <button type="button" id="vnedu-ot-export" style="background:#059669;color:#fff;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">📥 Xuất file Excel (.xlsx)</button>
-                    <button type="button" id="vnedu-ot-close" style="background:#dc2626;color:#fff;border:none;padding:6px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">✕ Đóng</button>
+            <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:${isMobileModal ? '10px 12px' : '11px 16px'};background:linear-gradient(135deg,#1d4ed8,#2563eb);color:#fff;gap:8px;box-sizing:border-box;">
+                <strong style="font-size:${isMobileModal ? '14px' : '15px'};line-height:1.3;">📊 Thống kê thừa giờ (Theo tuần &amp; tháng)</strong>
+                <div style="display:flex;flex-wrap:wrap;align-items:center;gap:6px;${isMobileModal ? 'width:100%;justify-content:flex-end;' : ''}">
+                    ${copyControlHtml}
+                    <button type="button" id="vnedu-ot-export" style="background:#059669;color:#fff;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;white-space:nowrap;">📥 Xuất Excel (.xlsx)</button>
+                    <button type="button" id="vnedu-ot-close" style="background:#dc2626;color:#fff;border:none;padding:6px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;white-space:nowrap;">✕ Đóng</button>
                 </div>
             </div>
-            <div style="padding:8px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12.5px;font-weight:600;color:#334155;">${esc(metaText)}</div>
-            <div style="flex:1;overflow:auto;padding:16px 20px 26px 16px;background:#fff;">
+            <div style="padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12px;font-weight:600;color:#334155;line-height:1.4;">${esc(metaText)}</div>
+            <div style="flex:1;overflow:auto;-webkit-overflow-scrolling:touch;padding:${isMobileModal ? '10px 10px 24px 10px' : '16px 20px 26px 16px'};background:#fff;">
                 <style>
                     #vnedu-dnt-ot-modal .ot-preview-flex { display:flex; align-items:flex-start; gap:18px; min-width:max-content; }
                     #vnedu-dnt-ot-modal .ot-table { border-collapse:collapse; font-size:12.5px; font-family:"Times New Roman",Arial,sans-serif; color:#111827; }
@@ -5588,6 +5597,40 @@
                 }
             }, 50);
         });
+
+        const mobileCopyBtn = doc.getElementById('vnedu-ot-copy-mobile');
+        if (mobileCopyBtn) {
+            mobileCopyBtn.onclick = async () => {
+                try {
+                    let dataUrl = cachedOtPngDataUrl;
+                    if (!dataUrl) {
+                        const tableEl = card.querySelector('table.ot-table') || card.querySelector('table');
+                        if (tableEl && window.VnEduExcelReader?.renderDomTableToPngBlob) {
+                            const pngBlob = await window.VnEduExcelReader.renderDomTableToPngBlob(tableEl);
+                            if (pngBlob) {
+                                dataUrl = await new Promise((resolve) => {
+                                    const fr = new FileReader();
+                                    fr.onload = () => resolve(String(fr.result || ''));
+                                    fr.onerror = () => resolve('');
+                                    fr.readAsDataURL(pngBlob);
+                                });
+                                cachedOtPngDataUrl = dataUrl;
+                            }
+                        }
+                    }
+                    if (dataUrl) {
+                        const a = doc.createElement('a');
+                        a.href = dataUrl;
+                        a.download = filename.replace(/\.xlsx$/i, '.png');
+                        doc.body.appendChild(a);
+                        a.click();
+                        a.remove();
+                        mobileCopyBtn.textContent = '✅ Đã lưu ảnh';
+                        setTimeout(() => { mobileCopyBtn.textContent = '🖼️ Lưu ảnh bảng'; }, 2000);
+                    }
+                } catch (_) {}
+            };
+        }
 
         doc.getElementById('vnedu-ot-export').onclick = async () => {
             const rd = payload.reportData;

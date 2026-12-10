@@ -1173,3 +1173,105 @@ td:nth-child(3),
 td:nth-child(4) {
   white-space: nowrap;
 }
+
+
+/* ===== v1.4.32: Fix PPCT analysis card Dark Mode & consecutive-weeks input wrapping ===== */
+#sdbMinConsecutiveWeeks,
+#khdhMinConsecutiveWeeks {
+  width: 56px !important;
+  min-width: 56px !important;
+  max-width: 64px !important;
+  height: 32px !important;
+  min-height: 32px !important;
+  padding: 2px 6px !important;
+  flex: 0 0 auto !important;
+  text-align: center !important;
+  font-size: 13.5px !important;
+  font-weight: 700 !important;
+}
+
+.khdh-analysis-card > summary,
+.sdb-summary-toggle {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 6px 10px !important;
+}
+
+.khdh-analysis-card > summary > label,
+.sdb-summary-toggle > label {
+  display: inline-flex !important;
+  flex-direction: row !important;
+  flex-wrap: nowrap !important;
+  align-items: center !important;
+  gap: 6px !important;
+  width: auto !important;
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+.khdh-analysis-card > summary > label > span,
+.sdb-summary-toggle > label > span {
+  white-space: nowrap !important;
+  flex-shrink: 0 !important;
+}
+
+.khdh-analysis-list {
+  max-height: 240px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 8px !important;
+}
+
+.khdh-grp-item {
+  border-radius: 10px !important;
+  padding: 8px 10px !important;
+}
+
+body.dnt-dark-mode .khdh-grp-item {
+  background: #0f172a !important;
+  border: 1px solid #334155 !important;
+  color: #f8fafc !important;
+  box-shadow: none !important;
+}
+
+body.dnt-dark-mode .khdh-grp-item.has-err {
+  background: rgba(239, 68, 68, 0.14) !important;
+  border-color: rgba(248, 113, 113, 0.45) !important;
+}
+
+body.dnt-dark-mode .khdh-grp-head {
+  background: transparent !important;
+  border-color: transparent !important;
+  padding: 0 !important;
+}
+
+body.dnt-dark-mode .khdh-err-lines,
+body.dnt-dark-mode .khdh-err-lines li {
+  color: #fca5a5 !important;
+}
+
+body.dnt-dark-mode .sdb-err-banner {
+  background: rgba(16, 185, 129, 0.16) !important;
+  border: 1px solid rgba(52, 211, 153, 0.4) !important;
+  color: #6ee7b7 !important;
+}
+
+body.dnt-dark-mode .sdb-err-banner.warn {
+  background: rgba(245, 158, 11, 0.18) !important;
+  border: 1px solid rgba(251, 191, 36, 0.45) !important;
+  color: #fcd34d !important;
+}
+
+body.dnt-dark-mode .khdh-badge-ok {
+  background: rgba(16, 185, 129, 0.22) !important;
+  color: #6ee7b7 !important;
+  border: 1px solid rgba(52, 211, 153, 0.4) !important;
+}
+
+body.dnt-dark-mode .khdh-badge-err {
+  background: rgba(239, 68, 68, 0.22) !important;
+  color: #fca5a5 !important;
+  border: 1px solid rgba(248, 113, 113, 0.45) !important;
+}
