@@ -333,10 +333,12 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
               children: [
                 Text(
                   'Kết quả từ vnEdu (${_onlineResults.length})',
-                  style: const TextStyle(
+                  style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w700,
-                      color: Color(0xFF0068B7)),
+                      color: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF7DD3FC)
+                          : const Color(0xFF0068B7)),
                 ),
                 const Spacer(),
                 TextButton(

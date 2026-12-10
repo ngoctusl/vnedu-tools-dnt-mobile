@@ -70,6 +70,9 @@ class VnEduToolsApp extends StatelessWidget {
       secondary: vnEduOrange,
       brightness: Brightness.light,
       surface: Colors.white,
+      onSurface: const Color(0xFF0F172A),
+      onSurfaceVariant: const Color(0xFF334155),
+      outline: const Color(0xFF94A3B8),
     );
 
     return ThemeData(
@@ -145,6 +148,8 @@ class VnEduToolsApp extends StatelessWidget {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
+        hintStyle: const TextStyle(color: Color(0xFF475569)),
+        labelStyle: const TextStyle(color: Color(0xFF334155)),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
@@ -188,7 +193,7 @@ class VnEduToolsApp extends StatelessWidget {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? vnEduBlue : const Color(0xFF64748B),
+            color: selected ? vnEduBlue : const Color(0xFF475569),
             size: 23,
           );
         }),
@@ -196,8 +201,8 @@ class VnEduToolsApp extends StatelessWidget {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
             fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? vnEduBlue : const Color(0xFF64748B),
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+            color: selected ? vnEduBlue : const Color(0xFF475569),
           );
         }),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
@@ -208,10 +213,13 @@ class VnEduToolsApp extends StatelessWidget {
   ThemeData _buildDarkTheme() {
     final colorScheme = ColorScheme.fromSeed(
       seedColor: vnEduBlueLight,
-      primary: vnEduBlueLight,
-      secondary: vnEduOrange,
+      primary: const Color(0xFF38BDF8),
+      secondary: const Color(0xFFFB923C),
       brightness: Brightness.dark,
       surface: const Color(0xFF1E293B),
+      onSurface: const Color(0xFFF8FAFC),
+      onSurfaceVariant: const Color(0xFFCBD5E1),
+      outline: const Color(0xFF64748B),
     );
 
     return ThemeData(
@@ -253,8 +261,8 @@ class VnEduToolsApp extends StatelessWidget {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-          side: const BorderSide(color: Color(0xFF475569)),
-          foregroundColor: const Color(0xFFE2E8F0),
+          side: const BorderSide(color: Color(0xFF64748B)),
+          foregroundColor: const Color(0xFFF8FAFC),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
@@ -287,6 +295,8 @@ class VnEduToolsApp extends StatelessWidget {
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: const Color(0xFF0F172A),
+        hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
+        labelStyle: const TextStyle(color: Color(0xFFCBD5E1)),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
           borderSide: const BorderSide(color: Color(0xFF334155)),
@@ -330,7 +340,7 @@ class VnEduToolsApp extends StatelessWidget {
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8),
+            color: selected ? const Color(0xFF38BDF8) : const Color(0xFFCBD5E1),
             size: 23,
           );
         }),
@@ -338,8 +348,8 @@ class VnEduToolsApp extends StatelessWidget {
           final selected = states.contains(WidgetState.selected);
           return TextStyle(
             fontSize: 11.5,
-            fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
-            color: selected ? const Color(0xFF38BDF8) : const Color(0xFF94A3B8),
+            fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
+            color: selected ? const Color(0xFF38BDF8) : const Color(0xFFCBD5E1),
           );
         }),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,

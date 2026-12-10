@@ -110,7 +110,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
-                    color: Colors.grey.shade300,
+                    color: Theme.of(ctx).brightness == Brightness.dark ? const Color(0xFF64748B) : Colors.grey.shade300,
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ),
@@ -416,7 +416,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                   '✏️ Đã lưu ghi chú trên máy',
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: Colors.blue.shade700,
+                                    color: isDark ? const Color(0xFF7DD3FC) : Colors.blue.shade700,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
@@ -425,7 +425,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                   '⚠️ ${l.ppctIssueMessage ?? "Nhảy tiết PPCT"}',
                                   style: TextStyle(
                                     fontSize: 12,
-                                    color: Colors.red.shade700,
+                                    color: isDark ? const Color(0xFFFCA5A5) : Colors.red.shade700,
                                   ),
                                 ),
                             ],

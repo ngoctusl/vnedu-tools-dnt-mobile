@@ -89,7 +89,10 @@ class _AccountsScreenState extends State<AccountsScreen>
     required String missingLabel,
     required VoidCallback onTapFix,
   }) {
-    final color = granted ? const Color(0xFF16A34A) : const Color(0xFFEA580C);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final color = granted
+        ? (isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D))
+        : (isDark ? const Color(0xFFFDBA74) : const Color(0xFFC2410C));
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
@@ -1233,7 +1236,7 @@ class _AccountsScreenState extends State<AccountsScreen>
           Card(
             child: ListTile(
               leading: const Icon(Icons.notifications_active_rounded,
-                  color: Color(0xFF0068B7)),
+                  color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF7DD3FC) : const Color(0xFF0068B7)),
               title: const Text(
                 'Cấp quyền thông báo nhanh',
                 style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),

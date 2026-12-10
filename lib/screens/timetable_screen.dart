@@ -217,7 +217,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                       width: 40,
                       height: 4,
                       decoration: BoxDecoration(
-                        color: Colors.grey.shade300,
+                        color: Theme.of(ctx).brightness == Brightness.dark ? const Color(0xFF64748B) : Colors.grey.shade300,
                         borderRadius: BorderRadius.circular(4),
                       ),
                     ),
@@ -252,7 +252,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                               'Lớp ${lesson.lop} • ${lesson.buoiLabel} Tiết ${lesson.tietTkb} • Thứ ${lesson.thuNum} (${lesson.ngayFull})',
                               style: TextStyle(
                                 fontSize: 12.5,
-                                color: Colors.grey.shade700,
+                                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
                               ),
                             ),
                           ],
@@ -600,7 +600,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                         height: 16,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: Color(0xFF0068B7),
+                          color: isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0068B7),
                         ),
                       )
                     : const Icon(Icons.sync_rounded),
@@ -712,7 +712,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                 child: Column(
                   children: [
                     Icon(Icons.calendar_month_outlined,
-                        size: 42, color: Colors.grey.shade400),
+                        size: 42, color: cs.onSurfaceVariant),
                     const SizedBox(height: 10),
                     const Text(
                       'Chưa có dữ liệu Thời khóa biểu offline.',
@@ -723,7 +723,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                       'TKB được cập nhật theo Lịch báo giảng (LBG). Đăng nhập ở tab vnEdu rồi bấm Đồng bộ để xem offline.',
                       textAlign: TextAlign.center,
                       style:
-                          TextStyle(fontSize: 12.5, color: Colors.grey.shade600),
+                          TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
                     ),
                     const SizedBox(height: 12),
                     FilledButton.icon(
@@ -742,7 +742,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                 child: Column(
                   children: [
                     Icon(Icons.event_available_rounded,
-                        size: 38, color: Colors.grey.shade400),
+                        size: 38, color: cs.onSurfaceVariant),
                     const SizedBox(height: 8),
                     Text(
                       'Không có tiết dạy nào vào Thứ $_selectedThu.',
@@ -815,18 +815,21 @@ class _SessionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final headerColor =
+        isDark ? const Color(0xFF93C5FD) : const Color(0xFF1E3A8A);
     return Padding(
       padding: const EdgeInsets.only(bottom: 6, top: 2),
       child: Row(
         children: [
-          Icon(icon, size: 16, color: Colors.blueGrey),
+          Icon(icon, size: 16, color: headerColor),
           const SizedBox(width: 6),
           Text(
             title,
-            style: const TextStyle(
-              fontSize: 13,
-              fontWeight: FontWeight.w700,
-              color: Colors.blueGrey,
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w800,
+              color: headerColor,
             ),
           ),
         ],
@@ -857,8 +860,10 @@ class _LessonCard extends StatelessWidget {
     final bool isUnsigned = statusLabel == 'Chưa ký SĐB';
     final bool isSigned = statusLabel == 'Đã ký SĐB';
     final Color badgeColor = isUnsigned
-        ? Colors.orange.shade800
-        : (isSigned ? Colors.green.shade700 : Colors.blueGrey);
+        ? (isDark ? const Color(0xFFFBBF24) : const Color(0xFFC2410C))
+        : (isSigned
+            ? (isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D))
+            : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569)));
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -936,15 +941,20 @@ class _LessonCard extends StatelessWidget {
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                const Icon(Icons.alarm_rounded,
-                                    size: 11.5, color: Color(0xFFF37021)),
+                                Icon(Icons.alarm_rounded,
+                                    size: 11.5,
+                                    color: isDark
+                                        ? const Color(0xFFFDBA74)
+                                        : const Color(0xFFC2410C)),
                                 const SizedBox(width: 3),
                                 Text(
                                   'Báo $alarmTimeLabel',
-                                  style: const TextStyle(
+                                  style: TextStyle(
                                     fontSize: 12,
                                     fontWeight: FontWeight.w700,
-                                    color: Color(0xFFF37021),
+                                    color: isDark
+                                        ? const Color(0xFFFDBA74)
+                                        : const Color(0xFFC2410C),
                                   ),
                                 ),
                               ],
@@ -1011,8 +1021,10 @@ class _LessonCard extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 12.5,
-                        color: Colors.grey.shade800,
+                        fontSize: 13,
+                        color: isDark
+                            ? const Color(0xFFE2E8F0)
+                            : const Color(0xFF1E293B),
                       ),
                     ),
                     const SizedBox(height: 4),

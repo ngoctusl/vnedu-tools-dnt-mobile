@@ -78,7 +78,7 @@ class NotificationsScreen extends StatelessWidget {
             Card(
               color: isDark ? const Color(0xFF172554) : const Color(0xFFE0F2FE),
               child: ListTile(
-                leading: const Icon(Icons.key_rounded, color: Color(0xFF1D4ED8)),
+                leading: Icon(Icons.key_rounded, color: isDark ? const Color(0xFF60A5FA) : const Color(0xFF1D4ED8)),
                 title: const Text(
                   'Chưa lưu tài khoản đăng nhập',
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
@@ -130,7 +130,7 @@ class NotificationsScreen extends StatelessWidget {
               color: isDark ? const Color(0xFF450A0A) : const Color(0xFFFEF2F2),
               child: ListTile(
                 leading:
-                    Icon(Icons.rule_folder_rounded, color: Colors.red.shade700),
+                    Icon(Icons.rule_folder_rounded, color: isDark ? const Color(0xFFFCA5A5) : Colors.red.shade700),
                 title: Text(
                   'Cảnh báo nhảy tiết PPCT (${data.ppctIssueCount} dòng)',
                   style: TextStyle(
@@ -192,7 +192,7 @@ class NotificationsScreen extends StatelessWidget {
                           ? Icons.check_circle_outline_rounded
                           : Icons.notifications_none_rounded,
                       size: 42,
-                      color: Colors.teal,
+                      color: isDark ? const Color(0xFF2DD4BF) : Colors.teal.shade700,
                     ),
                     const SizedBox(height: 8),
                     Text(

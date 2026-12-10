@@ -119,7 +119,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     {
       'id': 'info',
       'icon': Icons.info_rounded,
-      'color': Color(0xFF475569),
+      'color': Color(0xFF0EA5E9),
       'title': 'Thông tin hệ thống',
       'sub': 'Phiên & danh sách lớp',
     },
@@ -1015,7 +1015,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     final activeBlue =
         isDark ? const Color(0xFF38BDF8) : const Color(0xFF0068B7);
     final inactiveColor =
-        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
     final pillBlue = isDark
         ? const Color(0xFF0068B7).withValues(alpha: 0.35)
         : const Color(0xFFE0F2FE);
@@ -1304,8 +1304,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                       style: TextStyle(
                         fontSize: 12,
                         color: isDark
-                            ? const Color(0xFF94A3B8)
-                            : const Color(0xFF64748B),
+                            ? const Color(0xFFCBD5E1)
+                            : const Color(0xFF475569),
                       ),
                     ),
                   ],

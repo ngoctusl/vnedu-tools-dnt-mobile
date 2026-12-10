@@ -1695,6 +1695,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
@@ -1767,9 +1768,32 @@ class FaceScanActivity : ComponentActivity() {
     private var classFilter: String = ""
     private var startMode: String = "camera"
 
-    private val reqCameraPerm = 4201
-    private val reqPickImage = 4202
     private val matchThreshold = 0.52f
+
+    private val requestCameraLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            startCamera()
+        } else {
+            Toast.makeText(
+                this,
+                "Cần cấp quyền Camera để quét trực tiếp (vẫn có thể Chọn từ ảnh)",
+                Toast.LENGTH_LONG
+            ).show()
+        }
+    }
+
+    private val pickImageLauncher = registerForActivityResult(
+        ActivityResultContracts.GetContent()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            loadAndAnalyzeGalleryUri(uri)
+        } else if (!cameraStarted && !isFrozen.get()) {
+            setResult(Activity.RESULT_CANCELED)
+            finish()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -2017,18 +2041,13 @@ class FaceScanActivity : ComponentActivity() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         } else {
-            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), reqCameraPerm)
+            requestCameraLauncher.launch(Manifest.permission.CAMERA)
         }
     }
 
     private fun openGalleryPicker() {
         try {
-            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
-                type = "image/*"
-                addCategory(Intent.CATEGORY_OPENABLE)
-            }
-            @Suppress("DEPRECATION")
-            startActivityForResult(Intent.createChooser(intent, "Chọn ảnh học sinh để nhận diện"), reqPickImage)
+            pickImageLauncher.launch("image/*")
         } catch (_: Throwable) {
             Toast.makeText(this, "Không thể mở thư viện ảnh trên thiết bị này", Toast.LENGTH_SHORT).show()
         }
@@ -2060,20 +2079,7 @@ class FaceScanActivity : ComponentActivity() {
         }
     }
 
-    @Suppress("DEPRECATION")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == reqPickImage) {
-            val uri = if (resultCode == Activity.RESULT_OK) data?.data else null
-            if (uri != null) {
-                loadAndAnalyzeGalleryUri(uri)
-            } else if (!cameraStarted && !isFrozen.get()) {
-                // User launched directly in gallery mode and cancelled without picking
-                setResult(Activity.RESULT_CANCELED)
-                finish()
-            }
-        }
-    }
+
 
     private fun loadAndAnalyzeGalleryUri(uri: Uri) {
         isFrozen.set(true)
@@ -2250,21 +2256,7 @@ class FaceScanActivity : ComponentActivity() {
         return out
     }
 
-    @Suppress("DEPRECATION")
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<out String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        if (requestCode == reqCameraPerm) {
-            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
-                startCamera()
-            } else {
-                Toast.makeText(this, "Cần cấp quyền Camera để quét trực tiếp (vẫn có thể Chọn từ ảnh)", Toast.LENGTH_LONG).show()
-            }
-        }
-    }
+
 
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)

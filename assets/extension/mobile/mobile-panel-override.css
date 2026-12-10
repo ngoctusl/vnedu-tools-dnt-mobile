@@ -24,8 +24,8 @@
   --card: #ffffff;
   --surface-alt: #f8fafc;
   --text: #0f172a;
-  --text-sub: #475569;
-  --text-muted: #64748b;
+  --text-sub: #334155;
+  --text-muted: #475569;
   --border: #e2e8f0;
   --border-light: #e2e8f0;
   --radius: 16px;
@@ -465,7 +465,7 @@ body.dark-mode {
   --surface-alt: #0f172a;
   --text: #f8fafc;
   --text-sub: #cbd5e1;
-  --text-muted: #94a3b8;
+  --text-muted: #cbd5e1;
   --border: #334155;
   --border-light: #334155;
   color-scheme: dark;
@@ -612,7 +612,7 @@ body.dnt-dark-mode textarea {
 
 body.dnt-dark-mode input::placeholder,
 body.dnt-dark-mode textarea::placeholder {
-  color: #64748b !important;
+  color: #94a3b8 !important;
 }
 
 body.dnt-dark-mode .btn-secondary,
@@ -1335,22 +1335,22 @@ body.dnt-dark-mode .khdh-badge-err {
   transition: width 0.3s ease !important;
 }
 
-body.dnt-dark #autoSignProgressCard.progress-card,
-body.dnt-dark .progress-card {
+body.dnt-dark-mode #autoSignProgressCard.progress-card,
+body.dnt-dark-mode .progress-card {
   background: #1e293b !important;
   border-color: #334155 !important;
 }
 
-body.dnt-dark #progressLabel {
+body.dnt-dark-mode #progressLabel {
   color: #f1f5f9 !important;
 }
 
-body.dnt-dark #progressPercent {
+body.dnt-dark-mode #progressPercent {
   background: rgba(56, 189, 248, 0.2) !important;
   color: #7dd3fc !important;
 }
 
-body.dnt-dark .progress-track {
+body.dnt-dark-mode .progress-track {
   background: #334155 !important;
 }
 
@@ -1505,60 +1505,60 @@ body.dnt-dark .progress-track {
   white-space: normal !important;
 }
 
-body.dnt-dark .inline-stats-card {
+body.dnt-dark-mode .inline-stats-card {
   background: #1e293b !important;
   border-color: #14b8a6 !important;
 }
 
-body.dnt-dark .inline-stats-header {
+body.dnt-dark-mode .inline-stats-header {
   border-bottom-color: #334155;
 }
 
-body.dnt-dark .inline-stats-header strong {
+body.dnt-dark-mode .inline-stats-header strong {
   color: #5eead4;
 }
 
-body.dnt-dark .inline-stats-tab {
+body.dnt-dark-mode .inline-stats-tab {
   background: #0f172a;
   border-color: #334155;
   color: #cbd5e1;
 }
 
-body.dnt-dark .inline-stats-tab.active {
+body.dnt-dark-mode .inline-stats-tab.active {
   background: #0d9488;
   border-color: #14b8a6;
   color: #ffffff;
 }
 
-body.dnt-dark .inline-stats-summary {
+body.dnt-dark-mode .inline-stats-summary {
   background: #0f172a;
   border-color: #334155;
   color: #e2e8f0;
 }
 
-body.dnt-dark .inline-stats-warn { color: #f87171; }
-body.dnt-dark .inline-stats-ok { color: #34d399; }
-body.dnt-dark .inline-stats-muted { color: #94a3b8; }
+body.dnt-dark-mode .inline-stats-warn { color: #f87171; }
+body.dnt-dark-mode .inline-stats-ok { color: #34d399; }
+body.dnt-dark-mode .inline-stats-muted { color: #94a3b8; }
 
-body.dnt-dark .inline-stats-table-wrap {
+body.dnt-dark-mode .inline-stats-table-wrap {
   border-color: #334155;
 }
 
-body.dnt-dark .inline-stats-table th {
+body.dnt-dark-mode .inline-stats-table th {
   background: #0f172a;
   color: #e2e8f0;
   border-bottom-color: #334155;
 }
 
-body.dnt-dark .inline-stats-table td {
+body.dnt-dark-mode .inline-stats-table td {
   border-bottom-color: #334155;
   color: #e2e8f0;
 }
 
-body.dnt-dark .inline-stats-table td.c-lop {
+body.dnt-dark-mode .inline-stats-table td.c-lop {
   color: #60a5fa;
 }
 
-body.dnt-dark .inline-stats-table td.c-cnt {
+body.dnt-dark-mode .inline-stats-table td.c-cnt {
   color: #f87171;
 }
