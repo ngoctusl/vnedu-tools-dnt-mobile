@@ -2379,6 +2379,21 @@
         return result;
     }
 
+    function safeCreateObjectURL(blob) {
+        const u = (window.URL && typeof window.URL.createObjectURL === 'function')
+            ? window.URL
+            : ((window.webkitURL && typeof window.webkitURL.createObjectURL === 'function') ? window.webkitURL : null);
+        if (u) return u.createObjectURL(blob);
+        return '';
+    }
+    function safeRevokeObjectURL(url) {
+        if (!url) return;
+        const u = (window.URL && typeof window.URL.revokeObjectURL === 'function')
+            ? window.URL
+            : ((window.webkitURL && typeof window.webkitURL.revokeObjectURL === 'function') ? window.webkitURL : null);
+        if (u) { try { u.revokeObjectURL(url); } catch (_) {} }
+    }
+
     async function openKySoFolderFilesFromVnEdu(options = {}) {
         const st = await new Promise(r => safeStorageGet(['loginInfo', 'savedConfig', 'kySoSmartCaConfig'], r));
         const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
@@ -3091,22 +3106,36 @@
             pvCard.style.cssText = 'background:#ffffff;border-radius:10px;width:96vw;height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,0.48);overflow:hidden;border:2px solid #0284c7;';
             pvCard.innerHTML = `
                 <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 12px;background:linear-gradient(135deg,#0369a1,#0284c7);color:#fff;gap:8px;flex-shrink:0;">
-                    <div style="min-width:0;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📄 ${esc(fname)}</div>
+                    <div style="min-width:0;flex:1;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📄 ${esc(fname)}</div>
+                    <button type="button" id="vnedu-dnt-pv-share" style="display:none;background:#10b981;color:#fff;border:none;padding:5px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;flex-shrink:0;">📤 Tải / Chia sẻ</button>
                     <button type="button" id="vnedu-dnt-pv-close" style="background:#dc2626;color:#fff;border:none;padding:5px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;flex-shrink:0;">✕ Đóng</button>
                 </div>
                 <div id="vnedu-dnt-pv-loading" style="padding:18px;text-align:center;font-size:13px;color:#475569;font-weight:600;">⏳ Đang tải file PDF...</div>
+                <div id="vnedu-dnt-pv-pages" style="display:none;flex:1;overflow:auto;-webkit-overflow-scrolling:touch;background:#334155;padding:10px;text-align:center;"></div>
                 <iframe id="vnedu-dnt-pv-iframe" style="display:none;flex:1;width:100%;height:100%;border:none;background:#525659;"></iframe>
             `;
             pvOverlay.appendChild(pvCard);
             doc.body.appendChild(pvOverlay);
             let blobUrlToRevoke = '';
+            let loadedPdfBytes = null;
             const closePv = () => {
-                if (blobUrlToRevoke) { try { URL.revokeObjectURL(blobUrlToRevoke); } catch (_) {} }
+                safeRevokeObjectURL(blobUrlToRevoke);
                 pvOverlay.remove();
             };
             pvOverlay.addEventListener('click', (ev) => { if (ev.target === pvOverlay) closePv(); });
             pvCard.querySelector('#vnedu-dnt-pv-close').addEventListener('click', closePv);
+            const shareBtn = pvCard.querySelector('#vnedu-dnt-pv-share');
+            if (shareBtn) {
+                shareBtn.addEventListener('click', async () => {
+                    if (!loadedPdfBytes) return;
+                    const safeName = (fname && fname.toLowerCase().endsWith('.pdf')) ? fname : ((fname || 'HoSo_LBG') + '.pdf');
+                    if (typeof window.__dntShareFile === 'function') {
+                        await window.__dntShareFile(loadedPdfBytes, safeName, 'application/pdf');
+                    }
+                });
+            }
             const loadEl = pvCard.querySelector('#vnedu-dnt-pv-loading');
+            const pagesEl = pvCard.querySelector('#vnedu-dnt-pv-pages');
             const ifrEl = pvCard.querySelector('#vnedu-dnt-pv-iframe');
             (async () => {
                 try {
@@ -3115,10 +3144,11 @@
                     const fm = fileList[0] || {};
                     const objUrl = String(fm.url_obj || '').trim();
                     const fileUrl = String(fm.url_file || furl || '').trim();
+                    const fetchTargetUrl = objUrl || fileUrl;
                     let shown = false;
-                    if (objUrl && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                    if (fetchTargetUrl && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
                         const b64Res = await new Promise((resolve) => {
-                            chrome.runtime.sendMessage({ action: 'FETCH_PDF_BASE64', url: objUrl }, (r) => {
+                            chrome.runtime.sendMessage({ action: 'FETCH_PDF_BASE64', url: fetchTargetUrl }, (r) => {
                                 resolve(!chrome.runtime.lastError && r?.ok && r.base64 ? r.base64 : '');
                             });
                         });
@@ -3126,11 +3156,32 @@
                             const bin = atob(b64Res);
                             const u8 = new Uint8Array(bin.length);
                             for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
-                            blobUrlToRevoke = URL.createObjectURL(new Blob([u8], { type: 'application/pdf' }));
-                            ifrEl.src = blobUrlToRevoke;
-                            ifrEl.style.display = 'block';
-                            loadEl.style.display = 'none';
-                            shown = true;
+                            loadedPdfBytes = u8;
+                            if (shareBtn && typeof window.__dntShareFile === 'function') {
+                                shareBtn.style.display = 'inline-block';
+                            }
+                            // Ưu tiên render trang PDF trực tiếp bằng Android PdfRenderer (hiển thị sắc nét ngay trên điện thoại)
+                            const renderRes = await new Promise((resolve) => {
+                                chrome.runtime.sendMessage({ action: 'RENDER_PDF_PAGES', base64: b64Res, maxPages: 15 }, (r) => {
+                                    resolve(!chrome.runtime.lastError && r?.ok && Array.isArray(r.pages) && r.pages.length > 0 ? r : null);
+                                });
+                            });
+                            if (renderRes && pagesEl) {
+                                pagesEl.innerHTML = renderRes.pages.map((src, idx) =>
+                                    `<div style="margin-bottom:10px;"><div style="font-size:11px;color:#cbd5e1;margin-bottom:4px;">Trang ${idx + 1}/${renderRes.pageCount || renderRes.pages.length}</div><img src="${src}" style="width:100%;max-width:100%;height:auto;border-radius:6px;box-shadow:0 3px 12px rgba(0,0,0,0.3);background:#fff;display:block;margin:0 auto;"></div>`
+                                ).join('');
+                                pagesEl.style.display = 'block';
+                                loadEl.style.display = 'none';
+                                shown = true;
+                            } else {
+                                blobUrlToRevoke = safeCreateObjectURL(new Blob([u8], { type: 'application/pdf' }));
+                                if (blobUrlToRevoke) {
+                                    ifrEl.src = blobUrlToRevoke;
+                                    ifrEl.style.display = 'block';
+                                    loadEl.style.display = 'none';
+                                    shown = true;
+                                }
+                            }
                         }
                     }
                     if (!shown && fileUrl) {
@@ -3374,7 +3425,7 @@
 
                 let blobUrlToRevoke = '';
                 const closePv = () => {
-                    if (blobUrlToRevoke) { try { URL.revokeObjectURL(blobUrlToRevoke); } catch (_) {} }
+                    if (blobUrlToRevoke) { try { safeRevokeObjectURL(blobUrlToRevoke); } catch (_) {} }
                     pvOverlay.remove();
                 };
                 pvOverlay.addEventListener('click', (ev) => { if (ev.target === pvOverlay) closePv(); });
@@ -3416,7 +3467,7 @@
                             const u8 = new Uint8Array(bin.length);
                             for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
                             const blob = new Blob([u8], { type: 'application/pdf' });
-                            blobUrlToRevoke = URL.createObjectURL(blob);
+                            blobUrlToRevoke = safeCreateObjectURL(blob);
                             ifrEl.src = blobUrlToRevoke;
                             ifrEl.style.display = 'block';
                             loadEl.style.display = 'none';
@@ -6201,14 +6252,14 @@
                 return;
             }
             const blob = new Blob([bytes], { type: mime });
-            const url = URL.createObjectURL(blob);
+            const url = safeCreateObjectURL(blob);
             const a = doc.createElement('a');
             a.href = url;
             a.download = filename;
             doc.body.appendChild(a);
             a.click();
             a.remove();
-            setTimeout(() => URL.revokeObjectURL(url), 1500);
+            setTimeout(() => safeRevokeObjectURL(url), 1500);
         };
     }
 

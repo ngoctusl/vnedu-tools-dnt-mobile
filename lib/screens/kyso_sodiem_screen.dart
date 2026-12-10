@@ -816,6 +816,75 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                 children: [
                   Expanded(
                     flex: 6,
+                    child: Builder(
+                      builder: (_) {
+                        final hasCreds = _accountCtrl.text.trim().isNotEmpty &&
+                            _seriCtrl.text.trim().isNotEmpty;
+                        final bgColor = hasCreds
+                            ? (isDark
+                                ? const Color(0xFF10B981).withValues(alpha: 0.18)
+                                : const Color(0xFFECFDF5))
+                            : (isDark
+                                ? const Color(0xFF1E293B)
+                                : const Color(0xFFF1F5F9));
+                        final fgColor = hasCreds
+                            ? (isDark
+                                ? const Color(0xFF6EE7B7)
+                                : const Color(0xFF047857))
+                            : (isDark
+                                ? const Color(0xFFCBD5E1)
+                                : const Color(0xFF475569));
+                        final borderColor = hasCreds
+                            ? (isDark
+                                ? const Color(0xFF34D399).withValues(alpha: 0.45)
+                                : const Color(0xFF6EE7B7))
+                            : (isDark
+                                ? const Color(0xFF334155)
+                                : const Color(0xFFCBD5E1));
+                        return OutlinedButton(
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: bgColor,
+                            foregroundColor: fgColor,
+                            side: BorderSide(color: borderColor),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                            minimumSize: const Size(double.infinity, 38),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          onPressed: () => setState(
+                              () => _showSmartCaConfig = !_showSmartCaConfig),
+                          child: const Text(
+                            '🔑 SmartCA',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 4,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                        minimumSize: const Size(double.infinity, 38),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: (_loading || _signing) ? null : _loadList,
+                      icon: const Icon(Icons.refresh_rounded, size: 17),
+                      label: const Text('Làm mới', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 6,
                     child: Container(
                       height: 40,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
@@ -900,69 +969,6 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                         ),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Builder(
-                    builder: (_) {
-                      final hasCreds = _accountCtrl.text.trim().isNotEmpty &&
-                          _seriCtrl.text.trim().isNotEmpty;
-                      final bgColor = hasCreds
-                          ? (isDark
-                              ? const Color(0xFF10B981).withValues(alpha: 0.18)
-                              : const Color(0xFFECFDF5))
-                          : (isDark
-                              ? const Color(0xFF1E293B)
-                              : const Color(0xFFF1F5F9));
-                      final fgColor = hasCreds
-                          ? (isDark
-                              ? const Color(0xFF6EE7B7)
-                              : const Color(0xFF047857))
-                          : (isDark
-                              ? const Color(0xFFCBD5E1)
-                              : const Color(0xFF475569));
-                      final borderColor = hasCreds
-                          ? (isDark
-                              ? const Color(0xFF34D399).withValues(alpha: 0.45)
-                              : const Color(0xFF6EE7B7))
-                          : (isDark
-                              ? const Color(0xFF334155)
-                              : const Color(0xFFCBD5E1));
-                      return OutlinedButton(
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: bgColor,
-                          foregroundColor: fgColor,
-                          side: BorderSide(color: borderColor),
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          minimumSize: const Size(0, 34),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        onPressed: () => setState(
-                            () => _showSmartCaConfig = !_showSmartCaConfig),
-                        child: const Text(
-                          '🔑 SmartCA',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                        ),
-                      );
-                    },
-                  ),
-                  const Spacer(),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                      minimumSize: const Size(0, 34),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    onPressed: (_loading || _signing) ? null : _loadList,
-                    icon: const Icon(Icons.refresh_rounded, size: 16),
-                    label: const Text('Làm mới', style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
                   ),
                 ],
               ),

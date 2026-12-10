@@ -185,6 +185,27 @@ class BackgroundPermissionService {
     return 'content://settings/system/alarm_alert';
   }
 
+  Future<Map<String, dynamic>> renderPdfBase64Pages(
+    String base64Pdf, {
+    int maxPages = 15,
+  }) async {
+    if (!Platform.isAndroid || base64Pdf.trim().isEmpty) {
+      return {'ok': false, 'error': 'Không hỗ trợ hiển thị PDF nội bộ.'};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'renderPdfBase64Pages',
+        {'base64': base64Pdf, 'maxPages': maxPages},
+      );
+      if (res != null) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return {'ok': false, 'error': 'Không đọc được tệp PDF.'};
+  }
+
   Future<bool> copyRichClipboard({
     required String text,
     String html = '',

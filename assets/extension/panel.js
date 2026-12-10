@@ -3341,6 +3341,96 @@ document.addEventListener('DOMContentLoaded', () => {
     const sdbFilterTuan = document.getElementById('sdbFilterTuan');
     const sdbSearchInput = document.getElementById('sdbSearchInput');
     const sdbLessonsTbody = document.getElementById('sdbLessonsTbody');
+    const sdbAssumeFullCurrentWeek = document.getElementById('sdbAssumeFullCurrentWeek');
+
+    function compareVietnameseTeacherName(nameA, nameB) {
+        const a = String(nameA || '').trim().replace(/\s+/g, ' ');
+        const b = String(nameB || '').trim().replace(/\s+/g, ' ');
+        const pa = a ? a.split(' ') : [''];
+        const pb = b ? b.split(' ') : [''];
+        const ga = pa[pa.length - 1] || '';
+        const gb = pb[pb.length - 1] || '';
+        const cmpGiven = ga.localeCompare(gb, 'vi', { sensitivity: 'base' });
+        if (cmpGiven !== 0) return cmpGiven;
+        const fa = pa.slice(0, -1).join(' ');
+        const fb = pb.slice(0, -1).join(' ');
+        const cmpFam = fa.localeCompare(fb, 'vi', { sensitivity: 'base' });
+        if (cmpFam !== 0) return cmpFam;
+        return a.localeCompare(b, 'vi', { sensitivity: 'base' });
+    }
+
+    function detectCurrentSchoolWeek(schoolWeeks, fallbackWeekNums = []) {
+        const now = Date.now();
+        const weeks = Array.isArray(schoolWeeks) ? schoolWeeks : [];
+        for (const w of weeks) {
+            const wn = parseInt(w?.tuan || w?.week || w?.id, 10) || 0;
+            const st = Number(w?.startMs || 0);
+            const en = Number(w?.endMs || (st > 0 ? st + 7 * 86400000 : 0));
+            if (wn >= 1 && st > 0 && now >= st && now <= en) return wn;
+        }
+        let latestStarted = 0;
+        for (const w of weeks) {
+            const wn = parseInt(w?.tuan || w?.week || w?.id, 10) || 0;
+            const st = Number(w?.startMs || 0);
+            if (wn >= 1 && st > 0 && st <= now && wn > latestStarted) latestStarted = wn;
+        }
+        if (latestStarted > 0) return latestStarted;
+        if (Array.isArray(fallbackWeekNums) && fallbackWeekNums.length > 0) {
+            return Math.max(...fallbackWeekNums.map(n => Number(n) || 0));
+        }
+        return 0;
+    }
+
+    function projectFullCurrentWeekLessons(lessons, currentWeek, rangeTu = 0, rangeDen = 0) {
+        const list = Array.isArray(lessons) ? lessons : [];
+        if (!currentWeek || currentWeek < 2) return { lessons: list, addedCount: 0, currentWeek: currentWeek || 0, refWeek: 0 };
+        if (rangeTu > 0 && rangeDen > 0 && (currentWeek < rangeTu || currentWeek > rangeDen)) {
+            return { lessons: list, addedCount: 0, currentWeek, refWeek: 0 };
+        }
+        let refWeek = 0;
+        list.forEach(l => {
+            const wn = parseInt(String(l.weekKey || l.weekLabel || '').replace(/\D/g, ''), 10) || 0;
+            if (wn >= 1 && wn < currentWeek && wn > refWeek) refWeek = wn;
+        });
+        if (!refWeek) return { lessons: list, addedCount: 0, currentWeek, refWeek: 0 };
+
+        const refMap = new Map(); // pairKey -> { sample, count }
+        const curMap = new Map(); // pairKey -> count
+        list.forEach(l => {
+            const wn = parseInt(String(l.weekKey || l.weekLabel || '').replace(/\D/g, ''), 10) || 0;
+            const key = `${l.mon || ''}||${l.phanMon || ''}||${String(l.lop || '').toUpperCase()}`;
+            if (wn === refWeek) {
+                if (!refMap.has(key)) refMap.set(key, { sample: l, count: 0 });
+                refMap.get(key).count++;
+            } else if (wn === currentWeek) {
+                curMap.set(key, (curMap.get(key) || 0) + 1);
+            }
+        });
+
+        const added = [];
+        refMap.forEach((info, key) => {
+            const have = curMap.get(key) || 0;
+            const missing = info.count - have;
+            for (let i = 0; i < missing; i++) {
+                added.push({
+                    ...info.sample,
+                    weekKey: `Tuần ${currentWeek}`,
+                    weekLabel: `Tuần ${currentWeek}`,
+                    ngay: '',
+                    tenBai: '(Dự kiến đủ tuần hiện tại)',
+                    _projected: true
+                });
+            }
+        });
+        return {
+            lessons: added.length > 0 ? list.concat(added) : list,
+            addedCount: added.length,
+            currentWeek,
+            refWeek
+        };
+    }
+
+    let activeOvertimeModalState = { type: 'personal', schoolRep: null, singleRep: null, filename: '' };
 
     const GV_SALARY_SCALES = {
         III: [2.34, 2.67, 3.00, 3.33, 3.66, 3.99, 4.32, 4.65, 4.98],
@@ -3383,14 +3473,33 @@ document.addEventListener('DOMContentLoaded', () => {
     function getActiveSdbScope() {
         const allLessons = Array.isArray(cachedSdbData?.lessons) ? cachedSdbData.lessons : [];
         const rng = getSdbSelectedRange();
+        const assumeFull = sdbAssumeFullCurrentWeek?.checked === true;
+        const applyProjection = (baseLessons, tu, den) => {
+            if (!assumeFull || !baseLessons.length) {
+                return { effectiveLessons: baseLessons, projectedAddedCount: 0, projectedWeek: 0 };
+            }
+            const fallbackWeeks = [];
+            baseLessons.forEach(l => {
+                const wn = parseInt(String(l.weekKey || l.weekLabel || '').replace(/\D/g, ''), 10) || 0;
+                if (wn >= 1) fallbackWeeks.push(wn);
+            });
+            if (den > 0) fallbackWeeks.push(den);
+            const curW = detectCurrentSchoolWeek(cachedSchoolWeeksForOt, fallbackWeeks);
+            const proj = projectFullCurrentWeekLessons(baseLessons, curW, tu, den);
+            return { effectiveLessons: proj.lessons, projectedAddedCount: proj.addedCount, projectedWeek: proj.currentWeek };
+        };
         if (!rng.isRange) {
             const tu = parseInt(cachedSdbData?.tuTuan, 10) || 1;
             const den = parseInt(cachedSdbData?.denTuan, 10) || tu;
+            const pRes = applyProjection(allLessons, tu, den);
             return {
                 isRange: false,
                 tuTuan: tu,
                 denTuan: den,
                 lessons: allLessons,
+                effectiveLessons: pRes.effectiveLessons,
+                projectedAddedCount: pRes.projectedAddedCount,
+                projectedWeek: pRes.projectedWeek,
                 analysis: cachedSdbData?.analysis || { analyzed: [], skipped: [], totalIssues: 0, totalLessons: allLessons.length, lessonIssuesMap: {} }
             };
         }
@@ -3403,11 +3512,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const analysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
             ? window.VnEduExcelReader.analyzeLbgLessons(scopedLessons, hk, minW)
             : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: scopedLessons.length, lessonIssuesMap: {} };
+        const pRes = applyProjection(scopedLessons, rng.tu, rng.den);
         return {
             isRange: true,
             tuTuan: rng.tu,
             denTuan: rng.den,
             lessons: scopedLessons,
+            effectiveLessons: pRes.effectiveLessons,
+            projectedAddedCount: pRes.projectedAddedCount,
+            projectedWeek: pRes.projectedWeek,
             analysis
         };
     }
@@ -3415,7 +3528,8 @@ document.addEventListener('DOMContentLoaded', () => {
     function recalculateSdbOvertime() {
         if (!sdbResSigned) return;
         const scope = getActiveSdbScope();
-        const signedCount = scope.lessons.length;
+        const effLessons = scope.effectiveLessons || scope.lessons;
+        const signedCount = effLessons.length;
         const dinhMuc = Math.max(1, parseFloat(sdbDinhMuc?.value) || 19);
         const kiemNhiem = Math.max(0, parseFloat(sdbKiemNhiem?.value) || 0);
         const soTuan = Math.max(1, parseFloat(sdbSoTuanTinh?.value) || 1);
@@ -3442,7 +3556,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const soTietThanhToan = Math.min(soTietThua, 200);
         const tongTien = soTietThanhToan * tien1TietThem;
 
-        sdbResSigned.textContent = String(signedCount);
+        sdbResSigned.textContent = scope.projectedAddedCount > 0 ? `${signedCount} (+${scope.projectedAddedCount} T${scope.projectedWeek})` : String(signedCount);
         sdbResQuota.textContent = Number.isInteger(dinhMucThuc) ? String(dinhMucThuc) : dinhMucThuc.toFixed(1);
         if (chenhLech > 0) {
             sdbResOvertime.textContent = `+${Number.isInteger(chenhLech) ? chenhLech : chenhLech.toFixed(1)}`;
@@ -3560,6 +3674,7 @@ document.addEventListener('DOMContentLoaded', () => {
             denTuan: sdbDenTuan?.value || '18',
             concurrency: 'auto',
             autoLoadBg: sdbAutoLoadBg?.checked === true,
+            assumeFullCurrentWeek: sdbAssumeFullCurrentWeek?.checked === true,
             scanAllSchool: sdbScanAllSchool?.checked === true,
             dinhMuc: sdbDinhMuc?.value || '19',
             kiemNhiem: sdbKiemNhiem?.value || '4',
@@ -3587,6 +3702,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sdbDenTuan && c.denTuan) sdbDenTuan.value = c.denTuan;
         // Concurrency tự cân đối theo tốc độ mạng
         if (sdbAutoLoadBg) sdbAutoLoadBg.checked = c.autoLoadBg === true;
+        if (sdbAssumeFullCurrentWeek) sdbAssumeFullCurrentWeek.checked = c.assumeFullCurrentWeek === true;
         if (sdbScanAllSchool) sdbScanAllSchool.checked = c.scanAllSchool === true;
         if (sdbDinhMuc && c.dinhMuc !== undefined) sdbDinhMuc.value = c.dinhMuc;
         if (sdbKiemNhiem && c.kiemNhiem !== undefined) sdbKiemNhiem.value = c.kiemNhiem;
@@ -3884,7 +4000,7 @@ document.addEventListener('DOMContentLoaded', () => {
             saveSdbSalaryConfig();
         });
     }
-    [sdbConcurrency, sdbAutoLoadBg, sdbScanAllSchool, sdbDinhMuc, sdbKiemNhiem, sdbSoTuanTinh, sdbBacLuong, sdbLuongCoSo, sdbPcThamNien, sdbPcChucVu, sdbPcKhac, sdbTyLeThuaGio].forEach(el => {
+    [sdbConcurrency, sdbAutoLoadBg, sdbAssumeFullCurrentWeek, sdbScanAllSchool, sdbDinhMuc, sdbKiemNhiem, sdbSoTuanTinh, sdbBacLuong, sdbLuongCoSo, sdbPcThamNien, sdbPcChucVu, sdbPcKhac, sdbTyLeThuaGio].forEach(el => {
         if (el) {
             el.addEventListener('input', saveSdbSalaryConfig);
             el.addEventListener('change', saveSdbSalaryConfig);
@@ -3935,7 +4051,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function buildOvertimeMatrixReport() {
         const scope = getActiveSdbScope();
-        const lessons = scope.lessons;
+        const lessons = scope.effectiveLessons || scope.lessons;
         if (!lessons.length && !scope.isRange) return null;
         if (!cachedSdbData?.lessons?.length) return null;
 
@@ -4179,11 +4295,14 @@ document.addEventListener('DOMContentLoaded', () => {
             showToast('⚠️ Chưa có dữ liệu tiết đã ký SĐB. Hãy bấm Tải SĐB trước!', true);
             return;
         }
+        const filename = `Thong_ke_thua_gio_${rep.teacherName.replace(/\s+/g, '_')}.xlsx`;
+        activeOvertimeModalState = { type: 'personal', schoolRep: null, singleRep: rep, filename };
+        const titleEl = document.getElementById('sdbOtModalTitle');
+        if (titleEl) titleEl.textContent = '📊 Thống kê thừa giờ (Theo tuần & tháng)';
         const metaText = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${rep.totalTeachingAndExtra} • Định mức: ${rep.totalQuota} • Thừa giờ: ${rep.totalOvertime}`;
         const previewHtml = buildOvertimeHtmlTables(rep, false);
         const excelCopyCss = `<style>table{border-collapse:collapse;}th,td{border:.5pt solid #000000;font-family:"Times New Roman",serif;font-size:12pt;vertical-align:middle;padding:4px 6px;}td.ot-spacer,th.ot-spacer{border-top:none !important;border-bottom:none !important;background:#ffffff !important;}td.ot-ghost{border:.5pt solid #d9d9d9 !important;background:#ffffff !important;}</style>`;
         const excelHtml = excelCopyCss + buildOvertimeHtmlTables(rep, true);
-        const filename = `Thong_ke_thua_gio_${rep.teacherName.replace(/\s+/g, '_')}.xlsx`;
 
         if (hasChromeRuntime) {
             chrome.runtime.sendMessage({
@@ -4209,16 +4328,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (sdbOtCopyBtn) {
         sdbOtCopyBtn.addEventListener('click', async () => {
-            const rep = buildOvertimeMatrixReport();
-            if (!rep) return;
-            const htmlStr = `<style>table{border-collapse:collapse;}th,td{border:.5pt solid #000000;font-family:"Times New Roman",serif;font-size:12pt;vertical-align:middle;padding:4px 6px;}td.ot-spacer,th.ot-spacer{border-top:none !important;border-bottom:none !important;background:#ffffff !important;}td.ot-ghost{border:.5pt solid #d9d9d9 !important;background:#ffffff !important;}</style>` + buildOvertimeHtmlTables(rep, true);
-            const tableEl = sdbOtPreviewWrap ? sdbOtPreviewWrap.querySelector('table') : null;
-            if (typeof window.__dntShareFile === 'function' && tableEl && window.VnEduExcelReader?.renderDomTableToPngBlob) {
+            const mode = activeOvertimeModalState?.type || 'personal';
+            const rep = mode === 'school_single'
+                ? activeOvertimeModalState.singleRep
+                : (mode === 'personal' ? buildOvertimeMatrixReport() : null);
+            const targetEl = sdbOtPreviewWrap
+                ? (sdbOtPreviewWrap.querySelector('.school-ot-export-root') || sdbOtPreviewWrap.querySelector('table'))
+                : null;
+            if (!targetEl) return;
+            const pngName = (activeOvertimeModalState?.filename || (rep ? `Thong_ke_thua_gio_${(rep.teacherName || 'GiaoVien').replace(/\s+/g, '_')}.xlsx` : 'Thong_ke_thua_gio.xlsx')).replace(/\.xlsx?$/i, '.png');
+            if (typeof window.__dntShareFile === 'function' && window.VnEduExcelReader?.renderDomTableToPngBlob) {
                 try {
-                    const pngBlob = await window.VnEduExcelReader.renderDomTableToPngBlob(tableEl);
+                    const pngBlob = await window.VnEduExcelReader.renderDomTableToPngBlob(targetEl);
                     if (pngBlob) {
-                        const safeTeacher = (rep.teacherName || 'GiaoVien').replace(/\s+/g, '_');
-                        const ok = await window.__dntShareFile(pngBlob, `Thong_ke_thua_gio_${safeTeacher}.png`, 'image/png');
+                        const ok = await window.__dntShareFile(pngBlob, pngName, 'image/png');
                         if (ok) {
                             showToast('📤 Đã mở chia sẻ ảnh Thống kê thừa giờ!');
                             return;
@@ -4228,6 +4351,8 @@ document.addEventListener('DOMContentLoaded', () => {
                     console.warn('⚠️ [VnEdu Tools - DNT] Chia sẻ ảnh Thừa giờ lỗi:', e);
                 }
             }
+            const tableEl = sdbOtPreviewWrap ? sdbOtPreviewWrap.querySelector('table') : null;
+            const htmlStr = `<style>table{border-collapse:collapse;}th,td{border:.5pt solid #000000;font-family:"Times New Roman",serif;font-size:12pt;vertical-align:middle;padding:4px 6px;}td.ot-spacer,th.ot-spacer{border-top:none !important;border-bottom:none !important;background:#ffffff !important;}td.ot-ghost{border:.5pt solid #d9d9d9 !important;background:#ffffff !important;}</style>` + (rep ? buildOvertimeHtmlTables(rep, true) : (sdbOtPreviewWrap?.innerHTML || ''));
             const tsv = tableEl
                 ? Array.from(tableEl.rows).map(tr => Array.from(tr.cells).map(c => (c.innerText || '').replace(/\s+/g, ' ').trim()).join('\t')).join('\n')
                 : '';
@@ -4283,14 +4408,26 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     async function downloadOvertimeExcelFile() {
-        const rep = buildOvertimeMatrixReport();
-        if (!rep) {
-            showToast('⚠️ Chưa có dữ liệu tiết đã ký SĐB. Hãy bấm Tải SĐB trước!', true);
-            return;
-        }
+        const mode = activeOvertimeModalState?.type || 'personal';
+        let bytes = null;
+        let filename = activeOvertimeModalState?.filename || 'Thong_ke_thua_gio.xlsx';
         try {
-            const bytes = await window.VnEduExcelReader.buildOvertimeXlsxBytes(rep);
-            const filename = `Thong_ke_thua_gio_${(rep.teacherName || 'GiaoVien').replace(/\s+/g, '_')}.xlsx`;
+            if (mode === 'school_full' && activeOvertimeModalState?.schoolRep) {
+                bytes = await window.VnEduExcelReader.buildSchoolOvertimeXlsxBytes(activeOvertimeModalState.schoolRep);
+                filename = activeOvertimeModalState.filename || 'Thong_ke_thua_gio_toan_truong.xlsx';
+            } else {
+                const rep = mode === 'school_single' ? activeOvertimeModalState?.singleRep : buildOvertimeMatrixReport();
+                if (!rep) {
+                    showToast('⚠️ Chưa có dữ liệu tiết đã ký SĐB. Hãy bấm Tải SĐB trước!', true);
+                    return;
+                }
+                bytes = await window.VnEduExcelReader.buildOvertimeXlsxBytes(rep);
+                filename = `Thong_ke_thua_gio_${(rep.teacherName || 'GiaoVien').replace(/\s+/g, '_')}.xlsx`;
+            }
+            if (!bytes) {
+                showToast('⚠️ Không tạo được file Excel!', true);
+                return;
+            }
             const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
             if (typeof window.__dntShareFile === 'function') {
                 const ok = await window.__dntShareFile(bytes, filename, mime);
@@ -5199,12 +5336,13 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
 
-    // ==================== TAB: THỪA GIỜ TOÀN TRƯỜNG (KHÔNG TÍNH TIỀN) ====================
+    // ==================== TAB: THỪA GIỜ TOÀN TRƯỜNG (TT 21/2025 & TT 20/2023) ====================
     (function initSchoolOvertimeTab() {
         const summaryPill = document.getElementById('schoolOtSummaryPill');
         const reloadBtn = document.getElementById('schoolOtReloadBtn');
         const forceReloadBtn = document.getElementById('schoolOtForceReloadBtn');
         const stopBtn = document.getElementById('schoolOtStopBtn');
+        const fullStatBtn = document.getElementById('schoolOtFullStatBtn');
         const exportBtn = document.getElementById('schoolOtExportExcelBtn');
         const progressWrap = document.getElementById('schoolOtProgressWrap');
         const progressFill = document.getElementById('schoolOtProgressFill');
@@ -5213,9 +5351,24 @@ document.addEventListener('DOMContentLoaded', () => {
         const weekRangeBox = document.getElementById('schoolOtWeekRangeBox');
         const tuTuanInput = document.getElementById('schoolOtTuTuan');
         const denTuanInput = document.getElementById('schoolOtDenTuan');
-        const concurrencySel = document.getElementById('schoolOtConcurrency');
+        const assumeFullWeekChk = document.getElementById('schoolOtAssumeFullCurrentWeek');
         const defaultQuotaInput = document.getElementById('schoolOtDefaultQuota');
         const weeksCountInput = document.getElementById('schoolOtWeeksCount');
+        const baseSalaryInput = document.getElementById('schoolOtBaseSalary');
+        const refreshBaseSalaryBtn = document.getElementById('schoolOtRefreshBaseSalaryBtn');
+        const ratePctInput = document.getElementById('schoolOtRatePct');
+        const cap200Chk = document.getElementById('schoolOtCap200');
+
+        // Staffing (Biên chế TT 20/2023)
+        const schoolTypeSel = document.getElementById('schoolOtSchoolType');
+        const regionSel = document.getElementById('schoolOtRegion');
+        const classCountInput = document.getElementById('schoolOtClassCount');
+        const studentCountInput = document.getElementById('schoolOtStudentCount');
+        const actualTeachersInput = document.getElementById('schoolOtActualTeachers');
+        const actualManagersInput = document.getElementById('schoolOtActualManagers');
+        const staffingBadge = document.getElementById('schoolOtStaffingBadge');
+        const staffingResultEl = document.getElementById('schoolOtStaffingResult');
+
         const autoGvcnBtn = document.getElementById('schoolOtAutoGvcnBtn');
         const teacherCountBadge = document.getElementById('schoolOtTeacherCountBadge');
         const configSearchInput = document.getElementById('schoolOtConfigSearch');
@@ -5228,24 +5381,42 @@ document.addEventListener('DOMContentLoaded', () => {
         const kpiTaught = document.getElementById('schoolOtKpiTaught');
         const kpiOvertime = document.getElementById('schoolOtKpiOvertime');
         const kpiShortage = document.getElementById('schoolOtKpiShortage');
+        const kpiMoney = document.getElementById('schoolOtKpiMoney');
 
         if (!summaryPill || !resultTbody) return;
 
         let latestSchoolData = null;
         let latestClassesInfo = null;
         let latestSchoolWeeks = [];
+        let latestPersonalSalaryCfg = null;
         let schoolConfig = {
             defaultQuota: 19,
             rangeMode: 'all',
             tuTuan: 1,
             denTuan: 18,
-            concurrency: 8,
+            assumeFullCurrentWeek: false,
+            concurrency: 'auto',
             weeksCountManual: 0,
-            teachers: {} // normName -> { name, quota, cn, kn, note, manualCn }
+            baseSalary: 2530000,
+            ratePct: 150,
+            cap200: true,
+            staffing: {
+                schoolType: 'thcs',
+                region: '1',
+                classCount: 0,
+                studentCount: 0,
+                actualTeachers: 0,
+                actualManagers: 2,
+                manualClasses: false,
+                manualTeachers: false
+            },
+            teachers: {} // normName -> { name, quota, manualQuota, cn, kn, hsl, pcTn, pcVk, pcCv, pcKhac, note, manualCn }
         };
         let isSchoolBusy = false;
         let latestComputedStats = [];
         let latestWeekNums = [];
+        let latestProjectedInfo = { addedCount: 0, currentWeek: 0 };
+        let latestStaffingSummaryLine = '';
 
         function normKey(s) {
             return String(s || '')
@@ -5257,6 +5428,10 @@ document.addEventListener('DOMContentLoaded', () => {
         function fmtNum(v) {
             const n = Number(v) || 0;
             return Number.isInteger(n) ? String(n) : String(Math.round(n * 10) / 10);
+        }
+
+        function fmtMoneyShort(v) {
+            return Math.round(Number(v) || 0).toLocaleString('vi-VN') + ' đ';
         }
 
         function saveSchoolConfig() {
@@ -5290,7 +5465,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function buildHomeroomMap() {
-            const map = new Map(); // normName -> { lop, rawName }
+            const map = new Map();
             const classes = latestClassesInfo?.classes || [];
             classes.forEach(c => {
                 const gvcn = String(c.gvcn || c.tenGvcn || c.chuNhiem || '').trim();
@@ -5307,9 +5482,25 @@ document.addEventListener('DOMContentLoaded', () => {
             return map;
         }
 
+        function getPersonalSalaryDefaultsFor(normTeacherKey) {
+            const selfName = cachedSdbData?.teacherName || tenGiaoVienInput?.value?.trim() || '';
+            if (!selfName || normKey(selfName) !== normTeacherKey || !latestPersonalSalaryCfg) return null;
+            const c = latestPersonalSalaryCfg;
+            const hang = c.hangGv || 'III';
+            const arr = GV_SALARY_SCALES[hang] || GV_SALARY_SCALES.III;
+            const bac = parseInt(c.bacLuong || '1', 10) || 1;
+            const hsl = arr[Math.min(Math.max(0, bac - 1), arr.length - 1)] || 2.34;
+            return {
+                hsl,
+                pcTn: parseFloat(c.pcThamNien) || 0,
+                pcCv: parseFloat(c.pcChucVu) || 0,
+                pcKhac: parseFloat(c.pcKhac) || 0
+            };
+        }
+
         function syncTeachersRegistry(autoApplyGvcn = false) {
             const homeroomMap = buildHomeroomMap();
-            const discovered = new Map(); // normKey -> displayName
+            const discovered = new Map();
             (latestSchoolData?.lessons || []).forEach(ls => {
                 const raw = String(ls.giaoVien || '').trim();
                 const k = normKey(raw);
@@ -5327,18 +5518,30 @@ document.addEventListener('DOMContentLoaded', () => {
             discovered.forEach((dispName, k) => {
                 const hr = homeroomMap.get(k);
                 const cur = schoolConfig.teachers[k];
+                const selfDef = getPersonalSalaryDefaultsFor(k);
                 if (!cur) {
                     schoolConfig.teachers[k] = {
                         name: dispName,
                         quota: defQuota,
+                        manualQuota: false,
                         cn: hr ? 4 : 0,
                         kn: 0,
+                        hsl: selfDef ? selfDef.hsl : 2.34,
+                        pcTn: selfDef ? selfDef.pcTn : 0,
+                        pcVk: 0,
+                        pcCv: selfDef ? selfDef.pcCv : 0,
+                        pcKhac: selfDef ? selfDef.pcKhac : 0,
                         note: hr ? `GVCN ${hr.lops.join(', ')}` : '',
                         manualCn: false
                     };
                     changed = true;
                 } else {
                     if (!cur.name && dispName) { cur.name = dispName; changed = true; }
+                    if (cur.hsl === undefined) { cur.hsl = selfDef ? selfDef.hsl : 2.34; changed = true; }
+                    if (cur.pcTn === undefined) { cur.pcTn = selfDef ? selfDef.pcTn : 0; changed = true; }
+                    if (cur.pcVk === undefined) { cur.pcVk = 0; changed = true; }
+                    if (cur.pcCv === undefined) { cur.pcCv = selfDef ? selfDef.pcCv : 0; changed = true; }
+                    if (cur.pcKhac === undefined) { cur.pcKhac = selfDef ? selfDef.pcKhac : 0; changed = true; }
                     if (autoApplyGvcn && hr) {
                         cur.cn = 4;
                         cur.manualCn = false;
@@ -5356,43 +5559,95 @@ document.addEventListener('DOMContentLoaded', () => {
         }
 
         function computeSchoolOvertimeStats() {
-            const lessons = Array.isArray(latestSchoolData?.lessons) ? latestSchoolData.lessons : [];
+            const rawLessons = Array.isArray(latestSchoolData?.lessons) ? latestSchoolData.lessons : [];
             const { discovered, homeroomMap } = syncTeachersRegistry(false);
 
+            const isRange = rangeModeSel?.value === 'range';
+            let rTu = parseInt(tuTuanInput?.value, 10) || 1;
+            let rDen = parseInt(denTuanInput?.value, 10) || rTu;
+            if (rDen < rTu) { const tmp = rTu; rTu = rDen; rDen = tmp; }
+
+            const scopedLessons = isRange
+                ? rawLessons.filter(ls => {
+                    const wn = parseInt(String(ls.weekKey || ls.weekLabel || '').replace(/\D/g, ''), 10) || 0;
+                    return wn >= rTu && wn <= rDen;
+                })
+                : rawLessons;
+
             const weekSet = new Set();
-            const byTeacher = new Map(); // normKey -> lessons[]
-            lessons.forEach(ls => {
-                const wn = parseInt(String(ls.weekKey || '').replace(/\D/g, ''), 10);
+            const byTeacher = new Map();
+            scopedLessons.forEach(ls => {
+                const wn = parseInt(String(ls.weekKey || ls.weekLabel || '').replace(/\D/g, ''), 10);
                 if (wn >= 1 && wn <= 45) weekSet.add(wn);
                 const k = normKey(ls.giaoVien || '');
                 if (!k) return;
                 if (!byTeacher.has(k)) byTeacher.set(k, []);
                 byTeacher.get(k).push(ls);
             });
+            if (isRange) {
+                for (let w = rTu; w <= rDen; w++) weekSet.add(w);
+            }
 
             const weekNums = Array.from(weekSet).sort((a, b) => a - b);
             latestWeekNums = weekNums;
             const autoWeeks = weekNums.length > 0 ? weekNums.length : 1;
-            const soTuan = Math.max(1, parseInt(weeksCountInput?.value, 10) || autoWeeks);
             if (weeksCountInput && (!schoolConfig.weeksCountManual || schoolConfig.weeksCountManual <= 0) && weekNums.length > 0) {
                 weeksCountInput.value = String(weekNums.length);
             }
+            const soTuan = Math.max(1, parseInt(weeksCountInput?.value, 10) || autoWeeks);
+
+            const assumeFull = assumeFullWeekChk?.checked === true;
+            const curWeek = detectCurrentSchoolWeek(latestSchoolWeeks, weekNums);
+            let totalProjectedAdded = 0;
 
             const defQuota = Math.max(1, parseFloat(defaultQuotaInput?.value) || schoolConfig.defaultQuota || 19);
+            const baseSalary = Math.max(0, parseFloat(baseSalaryInput?.value) || schoolConfig.baseSalary || 2530000);
+            const ratePct = Math.max(1, parseFloat(ratePctInput?.value) || schoolConfig.ratePct || 150);
+            const cap200 = cap200Chk ? cap200Chk.checked : (schoolConfig.cap200 !== false);
+
             const stats = [];
 
             discovered.forEach((dispName, k) => {
-                const cfg = schoolConfig.teachers[k] || { name: dispName, quota: defQuota, cn: 0, kn: 0, note: '' };
-                const tLessons = byTeacher.get(k) || [];
+                const cfg = schoolConfig.teachers[k] || { name: dispName, quota: defQuota, cn: 0, kn: 0, hsl: 2.34, pcTn: 0, pcVk: 0, pcCv: 0, pcKhac: 0, note: '' };
+                const baseLessons = byTeacher.get(k) || [];
+                let tLessons = baseLessons;
+                let projectedAdded = 0;
+                if (assumeFull && baseLessons.length > 0 && curWeek >= 2) {
+                    const pRes = projectFullCurrentWeekLessons(baseLessons, curWeek, isRange ? rTu : 0, isRange ? rDen : 0);
+                    tLessons = pRes.lessons;
+                    projectedAdded = pRes.addedCount;
+                    totalProjectedAdded += projectedAdded;
+                }
+
                 const hr = homeroomMap.get(k);
                 const quotaPerWeek = Math.max(0, Number(cfg.quota ?? defQuota));
                 const cnPerWeek = Math.max(0, Number(cfg.cn) || 0);
                 const knPerWeek = Math.max(0, Number(cfg.kn) || 0);
+                const hsl = Math.max(0, Number(cfg.hsl ?? 2.34));
+                const pcTn = Math.max(0, Number(cfg.pcTn) || 0);
+                const pcVk = Math.max(0, Number(cfg.pcVk) || 0);
+                const pcCv = Math.max(0, Number(cfg.pcCv) || 0);
+                const pcKhac = Math.max(0, Number(cfg.pcKhac) || 0);
+
                 const taught = tLessons.length;
-                const extraTotal = (cnPerWeek + knPerWeek) * soTuan;
+                const cnTotal = cnPerWeek * soTuan;
+                const knTotal = knPerWeek * soTuan;
+                const extraTotal = cnTotal + knTotal;
                 const totalWithExtra = taught + extraTotal;
                 const totalQuota = quotaPerWeek * soTuan;
                 const overtime = totalWithExtra - totalQuota;
+                const rawPositiveOt = Math.max(0, overtime);
+                const payableOt = cap200 ? Math.min(rawPositiveOt, 200) : rawPositiveOt;
+
+                // Điều 5 TT 21/2025/TT-BGDĐT:
+                // Tổng HS tháng = (HSL + PC CV + HSL * VK%) * (1 + TN%) + PC khác
+                // CBQL/TPT Đội (quotaPerWeek < defQuota) dùng định mức GV cùng cấp học làm mẫu số (Điều 5.1.c)
+                const baseQuotaForUnit = (quotaPerWeek > 0 && quotaPerWeek < defQuota) ? defQuota : (quotaPerWeek || defQuota);
+                const tongHeSoThang = (hsl + pcCv + hsl * (pcVk / 100)) * (1 + pcTn / 100) + pcKhac;
+                const tongLuong12Thang = tongHeSoThang * baseSalary * 12;
+                const tien1TietChuan = baseQuotaForUnit > 0 ? (tongLuong12Thang / (baseQuotaForUnit * 52)) : 0;
+                const tien1TietThem = tien1TietChuan * (ratePct / 100);
+                const totalMoney = payableOt * tien1TietThem;
 
                 stats.push({
                     key: k,
@@ -5402,18 +5657,149 @@ document.addEventListener('DOMContentLoaded', () => {
                     quotaPerWeek,
                     cnPerWeek,
                     knPerWeek,
+                    cnTotal,
+                    knTotal,
                     soTuan,
                     taught,
+                    projectedAdded,
                     extraTotal,
                     totalWithExtra,
                     totalQuota,
                     overtime,
+                    payableOt,
+                    hsl,
+                    pcTn,
+                    pcVk,
+                    pcCv,
+                    pcKhac,
+                    tongHeSoThang,
+                    tien1TietChuan,
+                    tien1TietThem,
+                    totalMoney,
                     lessons: tLessons
                 });
             });
 
+            latestProjectedInfo = { addedCount: totalProjectedAdded, currentWeek: curWeek };
             latestComputedStats = stats;
+            renderStaffingCalculation();
             return { stats, weekNums };
+        }
+
+        function renderStaffingCalculation() {
+            if (!staffingResultEl) return;
+            const stf = schoolConfig.staffing || {};
+            const schoolType = schoolTypeSel?.value || stf.schoolType || 'thcs';
+            const region = String(regionSel?.value || stf.region || '1');
+            const autoClasses = latestClassesInfo?.classes?.length || 0;
+            if (classCountInput && !stf.manualClasses && autoClasses > 0) {
+                classCountInput.value = String(autoClasses);
+                stf.classCount = autoClasses;
+            }
+            const autoTeachers = latestComputedStats.length || 0;
+            if (actualTeachersInput && !stf.manualTeachers && autoTeachers > 0) {
+                actualTeachersInput.value = String(autoTeachers);
+                stf.actualTeachers = autoTeachers;
+            }
+
+            const numClasses = Math.max(1, parseInt(classCountInput?.value, 10) || autoClasses || 1);
+            const numStudents = Math.max(0, parseInt(studentCountInput?.value, 10) || 0);
+            const actualTeachers = Math.max(0, parseInt(actualTeachersInput?.value, 10) || 0);
+            const actualManagers = Math.max(0, parseInt(actualManagersInput?.value, 10) || 0);
+
+            // Định mức theo Thông tư 20/2023/TT-BGDĐT
+            const TYPE_META = {
+                thcs:      { label: 'Trường THCS', ratio: 1.90, tpt: 1, level: 'thcs' },
+                thcs_dtbt: { label: 'PTDTBT / PTDTNT THCS', ratio: 2.20, tpt: 1, level: 'thcs' },
+                th_2b:     { label: 'Tiểu học (2 buổi/ngày)', ratio: 1.50, tpt: 1, level: 'th' },
+                th_1b:     { label: 'Tiểu học (1 buổi/ngày)', ratio: 1.20, tpt: 1, level: 'th' },
+                thpt:      { label: 'Trường THPT', ratio: 2.25, tpt: 0, level: 'thpt' },
+                thpt_dtnt: { label: 'PTDTNT THPT', ratio: 2.40, tpt: 0, level: 'thpt' }
+            };
+            const meta = TYPE_META[schoolType] || TYPE_META.thcs;
+
+            // Bình quân HS/lớp & số HS dư để cộng thêm 1 GV (Điều 3, 7, 12, 17 TT 20/2023)
+            const stdPerClass = meta.level === 'th'
+                ? (region === '1' ? 25 : (region === '2' ? 30 : 35))
+                : (region === '1' ? 35 : (region === '2' ? 40 : 45));
+            const surplusStep = meta.level === 'th'
+                ? (region === '1' ? 12 : (region === '2' ? 15 : 17))
+                : (region === '1' ? 17 : (region === '2' ? 20 : 22));
+
+            let extraGvFromStudents = 0;
+            let surplusStudents = 0;
+            if (numStudents > numClasses * stdPerClass) {
+                surplusStudents = numStudents - numClasses * stdPerClass;
+                extraGvFromStudents = Math.floor(surplusStudents / surplusStep);
+            }
+
+            const rawGvQuota = numClasses * meta.ratio + extraGvFromStudents;
+            const gvQuotaRounded = Math.round(rawGvQuota * 100) / 100;
+            const totalGvQuotaMax = Math.floor(rawGvQuota + 0.0001) + meta.tpt; // GV giảng dạy tối đa + TPT Đội
+
+            // CBQL theo Điều 11 TT 20/2023 & NĐ 120/2020/NĐ-CP: 1 HT + PHT (tối đa 2 PHT khi trường đạt quy mô lớn >= 19 lớp Vùng 1-2 / >= 28 lớp Vùng 3)
+            const largeThreshold = (region === '3') ? 28 : 19;
+            const isLargeSchool = numClasses >= largeThreshold;
+            const maxPht = (isLargeSchool || schoolType === 'thcs_dtbt' || schoolType === 'thpt_dtnt') ? 2 : 1;
+            const maxManagers = 1 + maxPht;
+
+            // Nhân viên chuyên môn & dùng chung (Điều 12 & 13 TT 20/2023)
+            const libAdminStaff = isLargeSchool ? 2 : 1;
+            const officeStaff = (schoolType === 'thpt_dtnt') ? 3 : 2;
+            const specialistStaff = meta.level === 'th' ? 2 : 3; // Thiết bị (THCS/THPT) + Giáo vụ + Tư vấn HS
+            const totalStaffQuota = libAdminStaff + officeStaff + specialistStaff;
+            const totalSchoolQuota = maxManagers + totalGvQuotaMax + totalStaffQuota;
+
+            const gvDiff = actualTeachers - totalGvQuotaMax;
+            const gvStatusHtml = gvDiff < 0
+                ? `<b style="color:#dc2626;">Thiếu ${Math.abs(gvDiff)} GV</b>`
+                : (gvDiff > 0 ? `<b style="color:#d97706;">Dư ${gvDiff} GV</b>` : `<b style="color:#059669;">Đủ định mức</b>`);
+
+            // Kiểm tra trần tổng tiết dạy thêm toàn trường theo Điều 3.4 & Điều 4.1 TT 21/2025/TT-BGDĐT
+            let sumPosOt = 0, sumNetAll = 0, sumNetQuota = 0;
+            latestComputedStats.forEach(s => {
+                if (s.overtime > 0) sumPosOt += s.overtime;
+                sumNetAll += s.totalWithExtra;
+                sumNetQuota += s.totalQuota;
+            });
+            const schoolMaxOtCeiling = Math.max(0, sumNetAll - sumNetQuota);
+            const otCeilingNote = (latestComputedStats.length > 0 && sumPosOt > schoolMaxOtCeiling)
+                ? `<div style="margin-top:6px;padding:6px 8px;border-radius:8px;background:rgba(245,158,11,0.14);color:#b45309;font-size:11.5px;">⚠️ <b>Lưu ý Điều 3.4 TT 21/2025:</b> Tổng tiết thừa cộng dồn các GV (${fmtNum(sumPosOt)} tiết) đang cao hơn chênh lệch thực dạy toàn trường (${fmtNum(schoolMaxOtCeiling)} tiết) do có GV chưa dạy đủ định mức. Nếu thiếu GV cục bộ theo môn, Hiệu trưởng cần báo cáo cơ quan quản lý.</div>`
+                : '';
+
+            if (staffingBadge) {
+                staffingBadge.textContent = `${numClasses} lớp • ĐM ${totalGvQuotaMax} GV (${gvDiff < 0 ? 'Thiếu ' + Math.abs(gvDiff) : (gvDiff > 0 ? 'Dư ' + gvDiff : 'Đủ')})`;
+            }
+
+            latestStaffingSummaryLine = `Biên chế theo TT 20/2023/TT-BGDĐT (${meta.label}, Vùng ${region}, ${numClasses} lớp): Định mức GV tối đa = ${gvQuotaRounded} GV${meta.tpt ? ' + 1 TPT Đội' : ''} = ${totalGvQuotaMax} GV (Hiện có: ${actualTeachers} GV → ${gvDiff < 0 ? 'Thiếu ' + Math.abs(gvDiff) + ' GV' : (gvDiff > 0 ? 'Dư ' + gvDiff + ' GV' : 'Đủ')}) | CBQL: tối đa ${maxManagers} (1 HT + ${maxPht} PHT, hiện có ${actualManagers}) | Nhân viên: ~${totalStaffQuota} | Tổng biên chế tối đa: ${totalSchoolQuota} người.`;
+
+            staffingResultEl.innerHTML = `
+                <div class="school-ot-staffing-row">
+                    <span>Định mức GV giảng dạy (${numClasses} lớp × ${meta.ratio}${extraGvFromStudents > 0 ? ` + ${extraGvFromStudents} GV HS dư` : ''})</span>
+                    <b>${gvQuotaRounded} GV${meta.tpt ? ' + 1 TPT Đội' : ''} = ${totalGvQuotaMax} GV</b>
+                </div>
+                <div class="school-ot-staffing-row">
+                    <span>So sánh biên chế GV hiện có (${actualTeachers} GV)</span>
+                    <span>${gvStatusHtml}</span>
+                </div>
+                <div class="school-ot-staffing-row">
+                    <span>Ban Giám hiệu (TT 20/2023 &amp; NĐ 120/2020)</span>
+                    <b>Tối đa ${maxManagers} (1 HT + ${maxPht} PHT) • Hiện có: ${actualManagers}</b>
+                </div>
+                <div class="school-ot-staffing-row">
+                    <span>Nhân viên chuyên môn &amp; dùng chung (ước tối đa)</span>
+                    <b>${totalStaffQuota} người</b>
+                </div>
+                <div class="school-ot-staffing-row">
+                    <span>Tổng biên chế toàn trường tối đa</span>
+                    <b style="color:#0369a1;">${totalSchoolQuota} người</b>
+                </div>
+                <div class="school-ot-staffing-row">
+                    <span>Trần tổng tiết thừa toàn trường (Điều 4.1 TT 21/2025)</span>
+                    <b>${fmtNum(schoolMaxOtCeiling)} tiết</b>
+                </div>
+                ${otCeilingNote}
+            `;
         }
 
         function renderConfigTable() {
@@ -5421,13 +5807,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const q = normKey(configSearchInput?.value || '');
             const list = latestComputedStats
                 .slice()
-                .sort((a, b) => a.name.localeCompare(b.name, 'vi'))
+                .sort((a, b) => compareVietnameseTeacherName(a.name, b.name))
                 .filter(item => !q || normKey(item.name).includes(q) || normKey(item.note).includes(q));
 
             if (teacherCountBadge) teacherCountBadge.textContent = String(latestComputedStats.length);
 
             if (list.length === 0) {
-                configTbody.innerHTML = '<tr><td colspan="6" class="dnt-empty-state">Chưa có danh sách giáo viên — bấm <b>🔄 Tải toàn trường</b>.</td></tr>';
+                configTbody.innerHTML = '<tr><td colspan="11" class="dnt-empty-state">Chưa có danh sách giáo viên — bấm <b>🔄 Tải toàn trường</b>.</td></tr>';
                 return;
             }
 
@@ -5436,10 +5822,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `
                     <tr data-gv-key="${escKhdh(item.key)}">
                         <td style="text-align:center;">${idx + 1}</td>
-                        <td><b>${escKhdh(item.name)}</b>${hrTag}</td>
+                        <td class="school-ot-gv-cell" style="text-align:left;"><b>${escKhdh(item.name)}</b>${hrTag}</td>
                         <td><input type="number" class="school-ot-inp" data-field="quota" step="0.5" min="0" max="40" value="${item.quotaPerWeek}"></td>
                         <td><input type="number" class="school-ot-inp" data-field="cn" step="0.5" min="0" max="20" value="${item.cnPerWeek}"></td>
                         <td><input type="number" class="school-ot-inp" data-field="kn" step="0.5" min="0" max="20" value="${item.knPerWeek}"></td>
+                        <td><input type="number" class="school-ot-inp" data-field="hsl" step="0.01" min="0" max="12" value="${item.hsl}"></td>
+                        <td><input type="number" class="school-ot-inp" data-field="pcTn" step="1" min="0" max="100" value="${item.pcTn}"></td>
+                        <td><input type="number" class="school-ot-inp" data-field="pcVk" step="1" min="0" max="100" value="${item.pcVk}"></td>
+                        <td><input type="number" class="school-ot-inp" data-field="pcCv" step="0.05" min="0" max="3" value="${item.pcCv}"></td>
+                        <td><input type="number" class="school-ot-inp" data-field="pcKhac" step="0.05" min="0" max="5" value="${item.pcKhac}"></td>
                         <td><input type="text" class="school-ot-note-inp" data-field="note" placeholder="Chức vụ..." value="${escKhdh(item.note || '')}"></td>
                     </tr>
                 `;
@@ -5450,21 +5841,24 @@ document.addEventListener('DOMContentLoaded', () => {
             if (!resultTbody) return;
             const q = normKey(resultSearchInput?.value || '');
             const filterMode = resultFilterSel?.value || 'all';
-            const sortMode = resultSortSel?.value || 'over_desc';
+            const sortMode = resultSortSel?.value || 'name_asc';
 
             let totalTaught = 0;
             let totalOver = 0;
             let totalShort = 0;
+            let totalMoneyAll = 0;
             latestComputedStats.forEach(s => {
                 totalTaught += s.totalWithExtra;
                 if (s.overtime > 0) totalOver += s.overtime;
                 else if (s.overtime < 0) totalShort += Math.abs(s.overtime);
+                totalMoneyAll += Math.round(s.totalMoney || 0);
             });
 
             if (kpiTeachers) kpiTeachers.textContent = String(latestComputedStats.length);
             if (kpiTaught) kpiTaught.textContent = fmtNum(totalTaught);
             if (kpiOvertime) kpiOvertime.textContent = `+${fmtNum(totalOver)}`;
             if (kpiShortage) kpiShortage.textContent = totalShort > 0 ? `-${fmtNum(totalShort)}` : '0';
+            if (kpiMoney) kpiMoney.textContent = fmtMoneyShort(totalMoneyAll);
 
             let filtered = latestComputedStats.filter(s => {
                 if (q && !normKey(s.name).includes(q) && !normKey(s.note).includes(q)) return false;
@@ -5474,37 +5868,44 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             filtered.sort((a, b) => {
-                if (sortMode === 'name_asc') return a.name.localeCompare(b.name, 'vi');
-                if (sortMode === 'taught_desc') return b.totalWithExtra - a.totalWithExtra || a.name.localeCompare(b.name, 'vi');
-                return b.overtime - a.overtime || a.name.localeCompare(b.name, 'vi');
+                if (sortMode === 'name_asc') return compareVietnameseTeacherName(a.name, b.name);
+                if (sortMode === 'money_desc') return (b.totalMoney - a.totalMoney) || compareVietnameseTeacherName(a.name, b.name);
+                if (sortMode === 'taught_desc') return (b.totalWithExtra - a.totalWithExtra) || compareVietnameseTeacherName(a.name, b.name);
+                return (b.overtime - a.overtime) || compareVietnameseTeacherName(a.name, b.name);
             });
 
             if (filtered.length === 0) {
-                resultTbody.innerHTML = '<tr><td colspan="8" class="dnt-empty-state">Không có giáo viên phù hợp.</td></tr>';
+                resultTbody.innerHTML = '<tr><td colspan="9" class="dnt-empty-state">Không có giáo viên phù hợp.</td></tr>';
                 return;
             }
 
-            let sumSdb = 0, sumExtra = 0, sumAll = 0, sumQuota = 0, sumOt = 0;
+            let sumSdb = 0, sumExtra = 0, sumAll = 0, sumQuota = 0, sumOt = 0, sumMoney = 0;
             const rowsHtml = filtered.map((s, idx) => {
                 sumSdb += s.taught;
                 sumExtra += s.extraTotal;
                 sumAll += s.totalWithExtra;
                 sumQuota += s.totalQuota;
                 sumOt += s.overtime;
+                sumMoney += Math.round(s.totalMoney || 0);
                 const otCls = s.overtime > 0 ? 'is-over' : (s.overtime < 0 ? 'is-short' : 'is-zero');
                 const otLabel = s.overtime > 0 ? `+${fmtNum(s.overtime)}` : fmtNum(s.overtime);
-                const subNote = s.note ? `<div class="school-ot-subnote">${escKhdh(s.note)}</div>` : '';
+                const subParts = [];
+                if (s.note) subParts.push(s.note);
+                subParts.push(`HSL ${s.hsl.toFixed(2)}${s.pcTn > 0 ? ' • TN ' + s.pcTn + '%' : ''}`);
+                if (s.projectedAdded > 0) subParts.push(`+${s.projectedAdded} dự kiến T${latestProjectedInfo.currentWeek}`);
+                const subNote = `<div class="school-ot-subnote">${escKhdh(subParts.join(' • '))}</div>`;
                 return `
                     <tr>
                         <td style="text-align:center;">${idx + 1}</td>
-                        <td><b>${escKhdh(s.name)}</b>${subNote}</td>
+                        <td class="school-ot-gv-cell" style="text-align:left;"><b>${escKhdh(s.name)}</b>${subNote}</td>
                         <td style="text-align:center;">${fmtNum(s.taught)}</td>
                         <td style="text-align:center;">${fmtNum(s.extraTotal)}</td>
                         <td style="text-align:center;font-weight:700;">${fmtNum(s.totalWithExtra)}</td>
                         <td style="text-align:center;">${fmtNum(s.totalQuota)}</td>
                         <td style="text-align:center;"><span class="school-ot-diff ${otCls}">${otLabel}</span></td>
+                        <td style="text-align:right;font-weight:700;color:${s.totalMoney > 0 ? '#047857' : '#64748b'};">${fmtMoneyShort(s.totalMoney)}</td>
                         <td style="text-align:center;">
-                            <button type="button" class="small-btn school-ot-view-btn" data-gv-key="${escKhdh(s.key)}" title="Xem chi tiết theo tuần & tháng">👁️</button>
+                            <button type="button" class="small-btn school-ot-view-btn" data-gv-key="${escKhdh(s.key)}" title="Xem chi tiết theo tuần &amp; tháng">👁️</button>
                         </td>
                     </tr>
                 `;
@@ -5514,12 +5915,13 @@ document.addEventListener('DOMContentLoaded', () => {
             const sumOtLbl = sumOt > 0 ? `+${fmtNum(sumOt)}` : fmtNum(sumOt);
             const totalRowHtml = `
                 <tr class="school-ot-total-row">
-                    <td colspan="2" style="text-align:center;font-weight:700;">TỔNG (${filtered.length} GV)</td>
+                    <td colspan="2" style="text-align:left;padding-left:8px;font-weight:700;">TỔNG (${filtered.length} GV)</td>
                     <td style="text-align:center;font-weight:700;">${fmtNum(sumSdb)}</td>
                     <td style="text-align:center;font-weight:700;">${fmtNum(sumExtra)}</td>
                     <td style="text-align:center;font-weight:700;">${fmtNum(sumAll)}</td>
                     <td style="text-align:center;font-weight:700;">${fmtNum(sumQuota)}</td>
                     <td style="text-align:center;"><span class="school-ot-diff ${sumOtCls}">${sumOtLbl}</span></td>
+                    <td style="text-align:right;font-weight:800;color:#dc2626;">${fmtMoneyShort(sumMoney)}</td>
                     <td></td>
                 </tr>
             `;
@@ -5528,15 +5930,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
         function renderAllSchoolOt(data) {
             latestSchoolData = data || null;
+            computeSchoolOvertimeStats();
             if (!latestSchoolData || !Array.isArray(latestSchoolData.lessons) || latestSchoolData.lessons.length === 0) {
                 summaryPill.className = 'khdh-summary-pill';
                 summaryPill.textContent = '⏳ Chưa tải SĐB toàn trường';
             } else {
                 const srcLbl = latestSchoolData.source === 'personal_sync' ? ' • đồng bộ từ SĐB cá nhân' : '';
+                const projLbl = latestProjectedInfo.addedCount > 0 ? ` • +${latestProjectedInfo.addedCount} tiết dự kiến T${latestProjectedInfo.currentWeek}` : '';
                 summaryPill.className = 'khdh-summary-pill ok';
-                summaryPill.textContent = `✅ ${latestSchoolData.teachersCount || 0} GV • ${latestSchoolData.lessons.length} tiết • ${latestSchoolData.distinctWeeksCount || 0} tuần (${latestSchoolData.updatedAt || ''}${srcLbl})`;
+                summaryPill.textContent = `✅ ${latestComputedStats.length} GV • ${latestSchoolData.lessons.length} tiết • ${latestWeekNums.length || latestSchoolData.distinctWeeksCount || 0} tuần${projLbl} (${latestSchoolData.updatedAt || ''}${srcLbl})`;
             }
-            computeSchoolOvertimeStats();
             renderConfigTable();
             renderResultsTable();
         }
@@ -5628,80 +6031,260 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         }
 
-        async function exportSchoolOvertimeExcel() {
-            if (!latestComputedStats || latestComputedStats.length === 0) {
-                showToast('⚠️ Chưa có dữ liệu SĐB toàn trường để xuất!', true);
-                return;
-            }
-            const sorted = latestComputedStats.slice().sort((a, b) => b.overtime - a.overtime || a.name.localeCompare(b.name, 'vi'));
-            const weekRangeStr = latestWeekNums.length > 0
-                ? `Tuần ${latestWeekNums[0]} → Tuần ${latestWeekNums[latestWeekNums.length - 1]} (${latestWeekNums.length} tuần)`
-                : `${sorted[0]?.soTuan || 1} tuần`;
+        function buildFullSchoolOvertimeReport() {
+            if (!latestComputedStats || latestComputedStats.length === 0) return null;
+            const sortedStats = latestComputedStats.slice().sort((a, b) => compareVietnameseTeacherName(a.name, b.name));
+            const teachers = sortedStats.map(st => buildTeacherMatrixForPreview(st));
+            const first = teachers[0];
+            const weekNums = first.weekNums;
+            const monthGroups = first.monthGroups;
+            const monthlyHeader = first.monthlySummary.map(m => ({ month: m.month, weekCount: m.weekCount }));
+            const baseSalary = Math.max(0, parseFloat(baseSalaryInput?.value) || schoolConfig.baseSalary || 2530000);
+            const ratePct = Math.max(1, parseFloat(ratePctInput?.value) || schoolConfig.ratePct || 150);
+            const cap200 = cap200Chk ? cap200Chk.checked : (schoolConfig.cap200 !== false);
+            const weekRangeStr = weekNums.length > 0 ? `Tuần ${weekNums[0]} → Tuần ${weekNums[weekNums.length - 1]} (${weekNums.length} tuần)` : '1 tuần';
+            const projNote = latestProjectedInfo.addedCount > 0 ? ` • Đã tính đủ SĐB Tuần ${latestProjectedInfo.currentWeek} (+${latestProjectedInfo.addedCount} tiết)` : '';
+            const subtitle = `Phạm vi: ${weekRangeStr} • Tổng số GV: ${sortedStats.length} (Sắp xếp ABC theo tên)${projNote}`;
+            const salaryMeta = `Lương cơ sở: ${baseSalary.toLocaleString('vi-VN')} đ • Tỷ lệ TG: ${ratePct}% • ${cap200 ? 'Áp trần 200 tiết/năm (TT 21/2025)' : 'Không áp trần 200 tiết'}`;
+            return {
+                weekNums,
+                monthGroups,
+                monthlyHeader,
+                teachers,
+                summaryRows: sortedStats,
+                subtitle,
+                salaryMeta,
+                staffingLine: latestStaffingSummaryLine
+            };
+        }
 
-            const thS = 'border:.5pt solid #000;padding:5px 7px;background:#cfe2f3;font-weight:bold;text-align:center;font-family:"Times New Roman",serif;font-size:11pt;';
-            const tdS = 'border:.5pt solid #000;padding:4px 7px;font-family:"Times New Roman",serif;font-size:11pt;vertical-align:middle;';
-            let sumSdb = 0, sumExtra = 0, sumAll = 0, sumQuota = 0, sumOt = 0;
+        function buildFullSchoolOvertimeHtml(schoolRep) {
+            if (!schoolRep || !schoolRep.teachers.length) return '';
+            const bdr = 'border:1px solid #334155;';
+            const tdStyle = `${bdr}padding:3px 6px;vertical-align:middle;font-size:11.5px;`;
+            const spacerStyle = 'border-top:none !important;border-bottom:none !important;width:16px;background:transparent;';
+            const emptyRightStyle = 'border:1px solid #e2e8f0;background:#ffffff;';
+            const rightColCount = schoolRep.monthlyHeader.length + 3;
+            const totalLeftCols = 3 + schoolRep.weekNums.length + 3;
+            const totalCols = totalLeftCols + 1 + rightColCount;
 
-            const bodyRows = sorted.map((s, idx) => {
-                sumSdb += s.taught;
-                sumExtra += s.extraTotal;
-                sumAll += s.totalWithExtra;
-                sumQuota += s.totalQuota;
-                sumOt += s.overtime;
-                const otColor = s.overtime > 0 ? 'color:#047857;font-weight:bold;' : (s.overtime < 0 ? 'color:#dc2626;font-weight:bold;' : '');
+            const monthHdrCells = schoolRep.monthGroups.map((mg, idx) => {
+                const label = (idx === 0 && mg.weeks.length === 1) ? `T${mg.month}` : `Tháng ${mg.month}`;
+                return `<th colspan="${mg.weeks.length}" class="ot-hdr-beige">${label}</th>`;
+            }).join('');
+            const weekHdrCells = schoolRep.weekNums.map(wn => `<th class="ot-hdr-beige">${wn}</th>`).join('');
+            const mCols = schoolRep.monthlyHeader.map(m => `<th class="ot-hdr-blue">T${m.month}</th>`).join('');
+            const mWCells = schoolRep.monthlyHeader.map(m => `<th class="ot-hdr-blue">${m.weekCount}t</th>`).join('');
+
+            const headerHtml =
+                `<tr>` +
+                `<th rowspan="3" class="ot-hdr-beige">HỌ VÀ TÊN GIÁO VIÊN</th>` +
+                `<th rowspan="3" class="ot-hdr-beige">MÔN DẠY</th>` +
+                `<th rowspan="3" class="ot-hdr-beige">LỚP</th>` +
+                `<th colspan="${schoolRep.weekNums.length}" class="ot-hdr-beige">SỐ TIẾT THỰC DẠY THEO TUẦN</th>` +
+                `<th rowspan="3" class="ot-hdr-beige">TỔNG SỐ<br>TIẾT THỰC<br>DẠY</th>` +
+                `<th rowspan="3" class="ot-hdr-beige">TỔNG SỐ<br>TIẾT ĐỊNH<br>MỨC</th>` +
+                `<th rowspan="3" class="ot-hdr-beige ot-red">SỐ TIẾT<br>ĐỀ NGHỊ<br>THANH TOÁN</th>` +
+                `<th rowspan="3" class="ot-spacer" style="${spacerStyle}"></th>` +
+                `<th colspan="${rightColCount}" class="ot-hdr-blue">TỔNG HỢP THEO THÁNG</th>` +
+                `</tr>` +
+                `<tr>${monthHdrCells}<th class="ot-hdr-blue">Tháng</th>${mCols}<th class="ot-hdr-blue">Tổng</th><th rowspan="2" class="ot-hdr-blue">Họ và<br>tên</th></tr>` +
+                `<tr>${weekHdrCells}<th class="ot-hdr-blue">Số tuần</th>${mWCells}<th class="ot-hdr-blue">${schoolRep.weekNums.length}t</th></tr>`;
+
+            const blankRightCells = Array.from({ length: rightColCount }, () => `<td class="ot-ghost" style="${emptyRightStyle}"></td>`).join('');
+
+            const teacherBlocksHtml = schoolRep.teachers.map((rep, tIdx) => {
+                const gapRow = tIdx > 0 ? `<tr><td colspan="${totalCols}" style="height:12px;border:none;background:#f8fafc;">&nbsp;</td></tr>` : '';
+                const tRows = (rep.rows && rep.rows.length > 0) ? rep.rows : [{ mon: '—', lop: '—', weekCounts: new Map() }];
+                const totalTeacherRowspan = tRows.length + 2;
+
+                const monSpans = [];
+                for (let i = 0; i < tRows.length; i++) {
+                    if (i > 0 && tRows[i].mon === tRows[i - 1].mon) monSpans.push(0);
+                    else {
+                        let sp = 1;
+                        while (i + sp < tRows.length && tRows[i + sp].mon === tRows[i].mon) sp++;
+                        monSpans.push(sp);
+                    }
+                }
+
+                const bodyRowsHtml = tRows.map((r, idx) => {
+                    const gvCell = idx === 0
+                        ? `<td rowspan="${totalTeacherRowspan}" style="text-align:left;font-weight:700;background:#ffffff;${tdStyle}">${escKhdh(rep.teacherName)}</td>`
+                        : '';
+                    const monCell = monSpans[idx] > 0
+                        ? `<td rowspan="${monSpans[idx]}" style="text-align:left;background:#ffffff;${tdStyle}">${escKhdh(r.mon)}</td>`
+                        : '';
+                    const weekCells = schoolRep.weekNums.map(wn => {
+                        const cnt = (r.weekCounts instanceof Map) ? (r.weekCounts.get(wn) || 0) : 0;
+                        return `<td style="text-align:center;background:#ffffff;${tdStyle}">${cnt > 0 ? cnt : ''}</td>`;
+                    }).join('');
+                    const otColStyle = rep.totalOvertime > 0
+                        ? `color:#047857;background:#ecfdf5;`
+                        : (rep.totalOvertime < 0 ? `color:#dc2626;background:#fef2f2;` : `color:#334155;background:#f8fafc;`);
+                    const summaryTailCells = idx === 0
+                        ? `<td rowspan="${totalTeacherRowspan}" style="text-align:center;font-weight:700;background:#f8fafc;${tdStyle}">${fmtNum(rep.totalTeachingAndExtra)}</td>` +
+                          `<td rowspan="${totalTeacherRowspan}" style="text-align:center;font-weight:700;background:#f8fafc;${tdStyle}">${fmtNum(rep.totalQuota)}</td>` +
+                          `<td rowspan="${totalTeacherRowspan}" style="text-align:center;font-weight:700;${otColStyle}${tdStyle}">${rep.totalOvertime > 0 ? '+' : ''}${fmtNum(rep.totalOvertime)}</td>`
+                        : '';
+                    return `<tr>${gvCell}${monCell}<td style="text-align:center;background:#ffffff;${tdStyle}">${escKhdh(r.lop)}</td>${weekCells}${summaryTailCells}<td class="ot-spacer" style="${spacerStyle}"></td>${blankRightCells}</tr>`;
+                }).join('');
+
+                const cnWeekCells = schoolRep.weekNums.map(() => `<td style="text-align:center;color:#b91c1c;background:#e8e4d8;font-weight:600;${tdStyle}">${fmtNum(rep.cnPerWeek)}</td>`).join('');
+                const knWeekCells = schoolRep.weekNums.map(() => `<td style="text-align:center;color:#b91c1c;background:#ffffff;font-weight:600;${tdStyle}">${fmtNum(rep.knPerWeek)}</td>`).join('');
+                const cnRow = `<tr class="ot-cn-row"><td style="text-align:left;color:#b91c1c;background:#e8e4d8;font-weight:600;${tdStyle}">Chủ nhiệm</td><td style="text-align:center;color:#b91c1c;background:#e8e4d8;font-weight:600;${tdStyle}">${escKhdh(rep.homeroomLop || '—')}</td>${cnWeekCells}<td class="ot-spacer" style="${spacerStyle}"></td>${blankRightCells}</tr>`;
+                const knRow = `<tr class="ot-kn-row"><td colspan="2" style="text-align:left;color:#b91c1c;background:#ffffff;font-weight:600;${tdStyle}">Kiêm nhiệm</td>${knWeekCells}<td class="ot-spacer" style="${spacerStyle}"></td>${blankRightCells}</tr>`;
+
+                const totalWeekCells = schoolRep.weekNums.map(wn =>
+                    `<td rowspan="2" style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">${fmtNum(rep.weekTotals.get(wn) || 0)}</td>`
+                ).join('');
+                const mActualCells = rep.monthlySummary.map(m => `<td style="text-align:center;font-weight:700;background:#e2e8f0;${tdStyle}">${fmtNum(m.actual)}</td>`).join('');
+                const mOtCells = rep.monthlySummary.map(m => `<td style="text-align:center;color:#dc2626;background:#ffffff;font-weight:700;${tdStyle}">${fmtNum(m.overtime)}</td>`).join('');
+
+                const bottomRow1 =
+                    `<tr class="ot-total-row">` +
+                    `<td colspan="3" rowspan="2" style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">TỔNG</td>` +
+                    `${totalWeekCells}` +
+                    `<td rowspan="2" style="background:#e8e4d8;${tdStyle}">&nbsp;</td>` +
+                    `<td rowspan="2" style="background:#e8e4d8;${tdStyle}">&nbsp;</td>` +
+                    `<td rowspan="2" style="background:#e8e4d8;${tdStyle}">&nbsp;</td>` +
+                    `<td rowspan="2" class="ot-spacer" style="${spacerStyle}"></td>` +
+                    `<td style="font-weight:700;background:#e2e8f0;${tdStyle}">Thực dạy (ĐM ${fmtNum(rep.dinhMucTuan)}/t)</td>${mActualCells}` +
+                    `<td style="text-align:center;font-weight:700;background:#e2e8f0;${tdStyle}">${fmtNum(rep.totalTeachingAndExtra)}</td>` +
+                    `<td rowspan="2" style="text-align:left;font-weight:700;background:#ffffff;${tdStyle}">${escKhdh(rep.teacherName)}</td>` +
+                    `</tr>`;
+                const bottomRow2 =
+                    `<tr>` +
+                    `<td style="font-weight:700;color:#dc2626;background:#ffffff;${tdStyle}">Số tiết thừa/thiếu</td>${mOtCells}` +
+                    `<td style="text-align:center;font-weight:700;color:#dc2626;background:#ffffff;${tdStyle}">${fmtNum(rep.totalOvertime)}</td>` +
+                    `</tr>`;
+
+                return gapRow + bodyRowsHtml + cnRow + knRow + bottomRow1 + bottomRow2;
+            }).join('');
+
+            // Bottom summary table
+            let tCn = 0, tKn = 0, tExtra = 0, tSdb = 0, tAll = 0, tQuota = 0, tOt = 0, tPay = 0, tMoney = 0;
+            const summaryBodyHtml = schoolRep.summaryRows.map((s, idx) => {
+                tCn += s.cnTotal; tKn += s.knTotal; tExtra += s.extraTotal;
+                tSdb += s.taught; tAll += s.totalWithExtra; tQuota += s.totalQuota;
+                tOt += s.overtime; tPay += s.payableOt; tMoney += Math.round(s.totalMoney || 0);
+                const otColor = s.overtime > 0 ? 'color:#047857;background:#ecfdf5;font-weight:700;' : (s.overtime < 0 ? 'color:#dc2626;background:#fef2f2;font-weight:700;' : '');
                 return `<tr>
-                    <td style="${tdS}text-align:center;">${idx + 1}</td>
-                    <td style="${tdS}font-weight:bold;">${escKhdh(s.name)}</td>
-                    <td style="${tdS}">${escKhdh(s.note || '')}</td>
-                    <td style="${tdS}text-align:center;">${fmtNum(s.quotaPerWeek)}</td>
-                    <td style="${tdS}text-align:center;">${fmtNum(s.cnPerWeek)}</td>
-                    <td style="${tdS}text-align:center;">${fmtNum(s.knPerWeek)}</td>
-                    <td style="${tdS}text-align:center;">${s.soTuan}</td>
-                    <td style="${tdS}text-align:center;">${fmtNum(s.taught)}</td>
-                    <td style="${tdS}text-align:center;">${fmtNum(s.extraTotal)}</td>
-                    <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(s.totalWithExtra)}</td>
-                    <td style="${tdS}text-align:center;">${fmtNum(s.totalQuota)}</td>
-                    <td style="${tdS}text-align:center;${otColor}">${s.overtime > 0 ? '+' : ''}${fmtNum(s.overtime)}</td>
+                    <td style="text-align:center;${tdStyle}">${idx + 1}</td>
+                    <td style="text-align:left;font-weight:700;${tdStyle}">${escKhdh(s.name)}</td>
+                    <td style="text-align:left;${tdStyle}">${escKhdh(s.note || '')}</td>
+                    <td style="text-align:center;${tdStyle}">${fmtNum(s.quotaPerWeek)}</td>
+                    <td style="text-align:center;${tdStyle}">${fmtNum(s.cnTotal)}</td>
+                    <td style="text-align:center;${tdStyle}">${fmtNum(s.knTotal)}</td>
+                    <td style="text-align:center;font-weight:700;${tdStyle}">${fmtNum(s.extraTotal)}</td>
+                    <td style="text-align:center;${tdStyle}">${fmtNum(s.taught)}</td>
+                    <td style="text-align:center;font-weight:700;${tdStyle}">${fmtNum(s.totalWithExtra)}</td>
+                    <td style="text-align:center;${tdStyle}">${fmtNum(s.totalQuota)}</td>
+                    <td style="text-align:center;${otColor}${tdStyle}">${s.overtime > 0 ? '+' : ''}${fmtNum(s.overtime)}</td>
+                    <td style="text-align:center;font-weight:700;${tdStyle}">${fmtNum(s.payableOt)}</td>
+                    <td style="text-align:center;${tdStyle}">${s.hsl.toFixed(2)}</td>
+                    <td style="text-align:center;${tdStyle}">${s.pcTn}%</td>
+                    <td style="text-align:center;${tdStyle}">${s.pcVk}%</td>
+                    <td style="text-align:center;${tdStyle}">${s.pcCv.toFixed(2)}</td>
+                    <td style="text-align:center;${tdStyle}">${s.pcKhac.toFixed(2)}</td>
+                    <td style="text-align:center;font-weight:700;${tdStyle}">${s.tongHeSoThang.toFixed(3)}</td>
+                    <td style="text-align:right;${tdStyle}">${Math.round(s.tien1TietThem).toLocaleString('vi-VN')}</td>
+                    <td style="text-align:right;font-weight:700;color:${s.totalMoney > 0 ? '#047857' : '#334155'};background:${s.totalMoney > 0 ? '#ecfdf5' : '#ffffff'};${tdStyle}">${Math.round(s.totalMoney).toLocaleString('vi-VN')}</td>
                 </tr>`;
             }).join('');
 
-            const htmlDoc = `<!DOCTYPE html><html><head><meta charset="utf-8"><style>table{border-collapse:collapse;}</style></head><body>
-                <table>
-                    <tr><th colspan="12" style="font-family:'Times New Roman',serif;font-size:14pt;font-weight:bold;padding:8px;text-align:center;">BẢNG THỐNG KÊ TIẾT THỪA GIỜ TOÀN TRƯỜNG</th></tr>
-                    <tr><th colspan="12" style="font-family:'Times New Roman',serif;font-size:11pt;font-style:italic;padding:4px;text-align:center;">Phạm vi: ${escKhdh(weekRangeStr)} • Tổng số GV: ${sorted.length} (Chỉ thống kê tiết, không tính tiền)</th></tr>
-                    <tr>
-                        <th style="${thS}">STT</th>
-                        <th style="${thS}">Họ và tên giáo viên</th>
-                        <th style="${thS}">Chức vụ / Ghi chú</th>
-                        <th style="${thS}">ĐM/tuần</th>
-                        <th style="${thS}">CN/tuần</th>
-                        <th style="${thS}">KN/tuần</th>
-                        <th style="${thS}">Số tuần</th>
-                        <th style="${thS}">Tiết thực dạy (SĐB)</th>
-                        <th style="${thS}">Tổng CN + KN</th>
-                        <th style="${thS}">Tổng tiết quy đổi</th>
-                        <th style="${thS}">Tổng định mức</th>
-                        <th style="${thS}">Thừa / Thiếu (tiết)</th>
-                    </tr>
-                    ${bodyRows}
-                    <tr style="background:#e8e4d8;font-weight:bold;">
-                        <td colspan="7" style="${tdS}text-align:center;font-weight:bold;">TỔNG CỘNG TOÀN TRƯỜNG</td>
-                        <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(sumSdb)}</td>
-                        <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(sumExtra)}</td>
-                        <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(sumAll)}</td>
-                        <td style="${tdS}text-align:center;font-weight:bold;">${fmtNum(sumQuota)}</td>
-                        <td style="${tdS}text-align:center;font-weight:bold;color:#dc2626;">${sumOt > 0 ? '+' : ''}${fmtNum(sumOt)}</td>
-                    </tr>
-                </table>
-            </body></html>`;
+            const summaryTotalRow = `<tr style="background:#e8e4d8;font-weight:700;">
+                <td colspan="4" style="text-align:left;font-weight:700;background:#e8e4d8;${tdStyle}">TỔNG CỘNG TOÀN TRƯỜNG (${schoolRep.summaryRows.length} GV)</td>
+                <td style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">${fmtNum(tCn)}</td>
+                <td style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">${fmtNum(tKn)}</td>
+                <td style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">${fmtNum(tExtra)}</td>
+                <td style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">${fmtNum(tSdb)}</td>
+                <td style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">${fmtNum(tAll)}</td>
+                <td style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">${fmtNum(tQuota)}</td>
+                <td style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">${tOt > 0 ? '+' : ''}${fmtNum(tOt)}</td>
+                <td style="text-align:center;font-weight:700;color:#dc2626;background:#e8e4d8;${tdStyle}">${fmtNum(tPay)}</td>
+                <td colspan="7" style="text-align:right;font-weight:700;background:#e8e4d8;${tdStyle}">TỔNG TIỀN THỪA GIỜ TOÀN TRƯỜNG:</td>
+                <td style="text-align:right;font-weight:800;color:#dc2626;background:#e8e4d8;${tdStyle}">${Math.round(tMoney).toLocaleString('vi-VN')} đ</td>
+            </tr>`;
 
-            const bytes = new TextEncoder().encode('\uFEFF' + htmlDoc);
-            const filename = `Thong_ke_thua_gio_toan_truong.xls`;
-            const mime = 'application/vnd.ms-excel';
+            return `<div class="school-ot-export-root" style="display:inline-block;background:#ffffff;padding:6px;">
+                <div class="school-ot-section-title">1. CHI TIẾT TIẾT THỰC DẠY THEO TUẦN &amp; THÁNG TOÀN TRƯỜNG (${schoolRep.teachers.length} GV — Sắp xếp ABC)</div>
+                <table class="ot-table">
+                    <thead>${headerHtml}</thead>
+                    <tbody>${teacherBlocksHtml}</tbody>
+                </table>
+                <div class="school-ot-section-title" style="margin-top:18px;">2. BẢNG TỔNG HỢP TIẾT KIÊM NHIỆM, THỰC DẠY, THỪA GIỜ &amp; TIỀN THỪA GIỜ TOÀN TRƯỜNG (TT 21/2025/TT-BGDĐT)</div>
+                <div style="font-size:11.5px;color:#475569;margin-bottom:6px;">${escKhdh(schoolRep.salaryMeta || '')}</div>
+                <table class="school-ot-summary-table">
+                    <thead>
+                        <tr>
+                            <th class="ot-hdr-blue">STT</th>
+                            <th class="ot-hdr-blue" style="text-align:left;">Họ và tên giáo viên</th>
+                            <th class="ot-hdr-blue" style="text-align:left;">Chức vụ / Ghi chú</th>
+                            <th class="ot-hdr-blue">ĐM/tuần</th>
+                            <th class="ot-hdr-blue">Tiết CN</th>
+                            <th class="ot-hdr-blue">Tiết KN</th>
+                            <th class="ot-hdr-blue">Tổng CN+KN</th>
+                            <th class="ot-hdr-blue">Thực dạy SĐB</th>
+                            <th class="ot-hdr-blue">Tổng thực dạy</th>
+                            <th class="ot-hdr-blue">Tổng ĐM</th>
+                            <th class="ot-hdr-blue">Thừa/Thiếu</th>
+                            <th class="ot-hdr-beige ot-red">Tiết TT</th>
+                            <th class="ot-hdr-blue">HSL</th>
+                            <th class="ot-hdr-blue">TN (%)</th>
+                            <th class="ot-hdr-blue">VK (%)</th>
+                            <th class="ot-hdr-blue">PC CV</th>
+                            <th class="ot-hdr-blue">PC khác</th>
+                            <th class="ot-hdr-blue">Tổng HS</th>
+                            <th class="ot-hdr-blue">1 tiết TG (đ)</th>
+                            <th class="ot-hdr-beige ot-red">Tổng tiền TG (đ)</th>
+                        </tr>
+                    </thead>
+                    <tbody>${summaryBodyHtml}${summaryTotalRow}</tbody>
+                </table>
+                ${schoolRep.staffingLine ? `<div style="margin-top:8px;font-size:11.5px;color:#1e293b;font-weight:600;">🏛️ ${escKhdh(schoolRep.staffingLine)}</div>` : ''}
+            </div>`;
+        }
+
+        function openSchoolFullOvertimeModal() {
+            const schoolRep = buildFullSchoolOvertimeReport();
+            if (!schoolRep) {
+                showToast('⚠️ Chưa có dữ liệu SĐB toàn trường. Hãy bấm Tải toàn trường trước!', true);
+                return;
+            }
+            const filename = 'Thong_ke_thua_gio_toan_truong.xlsx';
+            activeOvertimeModalState = { type: 'school_full', schoolRep, singleRep: null, filename };
+            const titleEl = document.getElementById('sdbOtModalTitle');
+            const metaEl = document.getElementById('sdbOtModalMeta');
+            const wrapEl = document.getElementById('sdbOtPreviewWrap');
+            const modalEl = document.getElementById('sdbOvertimeModal');
+            const totalMoney = schoolRep.summaryRows.reduce((s, r) => s + Math.round(r.totalMoney || 0), 0);
+            if (titleEl) titleEl.textContent = '📊 Thống kê thừa giờ toàn trường';
+            if (metaEl) metaEl.textContent = `${schoolRep.subtitle} • Tổng tiền TG: ${fmtMoneyShort(totalMoney)}`;
+            if (wrapEl) wrapEl.innerHTML = buildFullSchoolOvertimeHtml(schoolRep);
+            if (modalEl) {
+                modalEl.classList.remove('hidden');
+                modalEl.style.display = 'flex';
+            }
+        }
+
+        async function exportSchoolOvertimeExcel() {
+            const schoolRep = buildFullSchoolOvertimeReport();
+            if (!schoolRep) {
+                showToast('⚠️ Chưa có dữ liệu SĐB toàn trường để xuất!', true);
+                return;
+            }
             try {
+                const bytes = await window.VnEduExcelReader.buildSchoolOvertimeXlsxBytes(schoolRep);
+                if (!bytes) {
+                    showToast('⚠️ Không tạo được file Excel toàn trường!', true);
+                    return;
+                }
+                const filename = 'Thong_ke_thua_gio_toan_truong.xlsx';
+                const mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
                 if (typeof window.__dntShareFile === 'function') {
                     const ok = await window.__dntShareFile(bytes, filename, mime);
-                    if (ok) { showToast('📤 Đã mở chia sẻ file Excel toàn trường!'); return; }
+                    if (ok) { showToast('📤 Đã mở chia sẻ file Excel (.xlsx) toàn trường!'); return; }
                 }
                 const blob = new Blob([bytes], { type: mime });
                 const url = URL.createObjectURL(blob);
@@ -5712,7 +6295,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 a.click();
                 a.remove();
                 setTimeout(() => URL.revokeObjectURL(url), 1500);
-                showToast('📥 Đã xuất bảng thống kê thừa giờ toàn trường!');
+                showToast('📥 Đã xuất file Excel (.xlsx) thừa giờ toàn trường!');
             } catch (e) {
                 showToast('❌ Lỗi xuất Excel: ' + (e?.message || e), true);
             }
@@ -5744,22 +6327,111 @@ document.addEventListener('DOMContentLoaded', () => {
             rangeModeSel.addEventListener('change', () => {
                 if (weekRangeBox) weekRangeBox.style.display = rangeModeSel.value === 'range' ? 'inline-flex' : 'none';
                 schoolConfig.rangeMode = rangeModeSel.value;
+                schoolConfig.weeksCountManual = 0;
                 saveSchoolConfig();
+                renderAllSchoolOt(latestSchoolData);
             });
         }
-        [tuTuanInput, denTuanInput, concurrencySel, defaultQuotaInput].forEach(el => {
+        [tuTuanInput, denTuanInput].forEach(el => {
             if (!el) return;
             el.addEventListener('change', () => {
                 schoolConfig.tuTuan = parseInt(tuTuanInput?.value, 10) || 1;
                 schoolConfig.denTuan = parseInt(denTuanInput?.value, 10) || 18;
-                schoolConfig.concurrency = 'auto';
-                schoolConfig.defaultQuota = Math.max(1, parseFloat(defaultQuotaInput?.value) || 19);
+                schoolConfig.weeksCountManual = 0;
                 saveSchoolConfig();
-                computeSchoolOvertimeStats();
-                renderConfigTable();
-                renderResultsTable();
+                renderAllSchoolOt(latestSchoolData);
             });
         });
+
+        // Sửa lỗi: khi sửa Định mức mặc định, tự động cập nhật cho toàn bộ GV chưa sửa tay!
+        const onDefaultQuotaChanged = (showNotice) => {
+            const prevDefault = Number(schoolConfig.defaultQuota) || 19;
+            const newQuota = Math.max(1, parseFloat(defaultQuotaInput?.value) || 19);
+            schoolConfig.defaultQuota = newQuota;
+            let updatedCnt = 0;
+            Object.values(schoolConfig.teachers || {}).forEach(t => {
+                if (!t) return;
+                if (!t.manualQuota || Number(t.quota) === prevDefault) {
+                    t.quota = newQuota;
+                    t.manualQuota = false;
+                    updatedCnt++;
+                }
+            });
+            saveSchoolConfig();
+            computeSchoolOvertimeStats();
+            renderConfigTable();
+            renderResultsTable();
+            if (showNotice && updatedCnt > 0) {
+                showToast(`✅ Đã cập nhật định mức ${newQuota} tiết/tuần cho ${updatedCnt} giáo viên!`);
+            }
+        };
+        if (defaultQuotaInput) {
+            defaultQuotaInput.addEventListener('input', () => onDefaultQuotaChanged(false));
+            defaultQuotaInput.addEventListener('change', () => onDefaultQuotaChanged(true));
+        }
+
+        if (assumeFullWeekChk) {
+            assumeFullWeekChk.addEventListener('change', () => {
+                schoolConfig.assumeFullCurrentWeek = assumeFullWeekChk.checked === true;
+                saveSchoolConfig();
+                renderAllSchoolOt(latestSchoolData);
+            });
+        }
+
+        [baseSalaryInput, ratePctInput, cap200Chk].forEach(el => {
+            if (!el) return;
+            const handler = () => {
+                schoolConfig.baseSalary = Math.max(0, parseFloat(baseSalaryInput?.value) || 2530000);
+                schoolConfig.ratePct = Math.max(1, parseFloat(ratePctInput?.value) || 150);
+                schoolConfig.cap200 = cap200Chk ? cap200Chk.checked : true;
+                saveSchoolConfig();
+                computeSchoolOvertimeStats();
+                renderResultsTable();
+            };
+            el.addEventListener('input', handler);
+            el.addEventListener('change', handler);
+        });
+
+        if (refreshBaseSalaryBtn) {
+            refreshBaseSalaryBtn.addEventListener('click', () => {
+                if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                    refreshBaseSalaryBtn.disabled = true;
+                    refreshBaseSalaryBtn.textContent = '⏳';
+                    chrome.runtime.sendMessage({ action: 'FETCH_BASE_SALARY_ONLINE', force: true }, (res) => {
+                        refreshBaseSalaryBtn.disabled = false;
+                        refreshBaseSalaryBtn.textContent = '🔄';
+                        if (res && res.ok && res.value && baseSalaryInput) {
+                            baseSalaryInput.value = String(parseInt(res.value, 10) || 2530000);
+                            schoolConfig.baseSalary = parseInt(res.value, 10) || 2530000;
+                            saveSchoolConfig();
+                            computeSchoolOvertimeStats();
+                            renderResultsTable();
+                            showToast(`✅ Đã cập nhật lương cơ sở: ${schoolConfig.baseSalary.toLocaleString('vi-VN')} đ`);
+                        }
+                    });
+                }
+            });
+        }
+
+        [schoolTypeSel, regionSel, classCountInput, studentCountInput, actualTeachersInput, actualManagersInput].forEach(el => {
+            if (!el) return;
+            const handler = () => {
+                if (!schoolConfig.staffing) schoolConfig.staffing = {};
+                schoolConfig.staffing.schoolType = schoolTypeSel?.value || 'thcs';
+                schoolConfig.staffing.region = regionSel?.value || '1';
+                schoolConfig.staffing.classCount = Math.max(1, parseInt(classCountInput?.value, 10) || 1);
+                schoolConfig.staffing.studentCount = Math.max(0, parseInt(studentCountInput?.value, 10) || 0);
+                schoolConfig.staffing.actualTeachers = Math.max(0, parseInt(actualTeachersInput?.value, 10) || 0);
+                schoolConfig.staffing.actualManagers = Math.max(0, parseInt(actualManagersInput?.value, 10) || 0);
+                if (el === classCountInput) schoolConfig.staffing.manualClasses = true;
+                if (el === actualTeachersInput) schoolConfig.staffing.manualTeachers = true;
+                saveSchoolConfig();
+                renderStaffingCalculation();
+            };
+            el.addEventListener('input', handler);
+            el.addEventListener('change', handler);
+        });
+
         if (weeksCountInput) {
             weeksCountInput.addEventListener('change', () => {
                 schoolConfig.weeksCountManual = Math.max(1, parseInt(weeksCountInput.value, 10) || 1);
@@ -5798,6 +6470,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const val = Math.max(0, parseFloat(inp.value) || 0);
                     schoolConfig.teachers[key][field] = val;
                     if (field === 'cn') schoolConfig.teachers[key].manualCn = true;
+                    if (field === 'quota') schoolConfig.teachers[key].manualQuota = true;
                 }
                 saveSchoolConfig();
                 computeSchoolOvertimeStats();
@@ -5813,12 +6486,19 @@ document.addEventListener('DOMContentLoaded', () => {
                 const stat = latestComputedStats.find(s => s.key === key);
                 if (!stat) return;
                 const rep = buildTeacherMatrixForPreview(stat);
+                const filename = `Thong_ke_thua_gio_${(rep.teacherName || 'GiaoVien').replace(/\s+/g, '_')}.xlsx`;
+                activeOvertimeModalState = { type: 'school_single', schoolRep: null, singleRep: rep, filename };
+                const titleEl = document.getElementById('sdbOtModalTitle');
                 const metaEl = document.getElementById('sdbOtModalMeta');
                 const wrapEl = document.getElementById('sdbOtPreviewWrap');
                 const modalEl = document.getElementById('sdbOvertimeModal');
-                if (metaEl) metaEl.textContent = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${fmtNum(rep.totalTeachingAndExtra)} • Định mức: ${fmtNum(rep.totalQuota)} • Thừa/Thiếu: ${rep.totalOvertime > 0 ? '+' : ''}${fmtNum(rep.totalOvertime)} tiết`;
+                if (titleEl) titleEl.textContent = `📊 Thống kê thừa giờ — ${rep.teacherName}`;
+                if (metaEl) metaEl.textContent = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${fmtNum(rep.totalTeachingAndExtra)} • Định mức: ${fmtNum(rep.totalQuota)} • Thừa/Thiếu: ${rep.totalOvertime > 0 ? '+' : ''}${fmtNum(rep.totalOvertime)} tiết • Tiền TG: ${fmtMoneyShort(stat.totalMoney)}`;
                 if (wrapEl) wrapEl.innerHTML = buildOvertimeHtmlTables(rep, false);
-                if (modalEl) modalEl.classList.remove('hidden');
+                if (modalEl) {
+                    modalEl.classList.remove('hidden');
+                    modalEl.style.display = 'flex';
+                }
             });
         }
 
@@ -5839,20 +6519,39 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast('⏹️ Đã dừng tải SĐB.');
             });
         }
+        if (fullStatBtn) fullStatBtn.addEventListener('click', openSchoolFullOvertimeModal);
         if (exportBtn) exportBtn.addEventListener('click', exportSchoolOvertimeExcel);
 
         if (hasChromeStorage) {
-            chrome.storage.local.get(['sdbSchoolData', 'schoolOvertimeConfig', 'schoolClassesInfo', 'schoolWeeks', 'sdbSignedProgress'], (st) => {
+            chrome.storage.local.get(['sdbSchoolData', 'schoolOvertimeConfig', 'sdbSalaryConfig', 'schoolClassesInfo', 'schoolWeeks', 'sdbSignedProgress'], (st) => {
+                latestPersonalSalaryCfg = st.sdbSalaryConfig || null;
                 if (st.schoolOvertimeConfig && typeof st.schoolOvertimeConfig === 'object') {
-                    schoolConfig = { ...schoolConfig, ...st.schoolOvertimeConfig, teachers: { ...(st.schoolOvertimeConfig.teachers || {}) } };
+                    schoolConfig = {
+                        ...schoolConfig,
+                        ...st.schoolOvertimeConfig,
+                        staffing: { ...schoolConfig.staffing, ...(st.schoolOvertimeConfig.staffing || {}) },
+                        teachers: { ...(st.schoolOvertimeConfig.teachers || {}) }
+                    };
                 }
                 if (rangeModeSel) rangeModeSel.value = schoolConfig.rangeMode || 'all';
                 if (weekRangeBox) weekRangeBox.style.display = (schoolConfig.rangeMode === 'range') ? 'inline-flex' : 'none';
                 if (tuTuanInput) tuTuanInput.value = String(schoolConfig.tuTuan || 1);
                 if (denTuanInput) denTuanInput.value = String(schoolConfig.denTuan || 18);
-                // Concurrency tự cân đối theo tốc độ mạng
+                if (assumeFullWeekChk) assumeFullWeekChk.checked = schoolConfig.assumeFullCurrentWeek === true;
                 if (defaultQuotaInput) defaultQuotaInput.value = String(schoolConfig.defaultQuota || 19);
                 if (weeksCountInput && schoolConfig.weeksCountManual > 0) weeksCountInput.value = String(schoolConfig.weeksCountManual);
+                const syncedBase = schoolConfig.baseSalary || parseInt(st.sdbSalaryConfig?.luongCoSo, 10) || 2530000;
+                if (baseSalaryInput) baseSalaryInput.value = String(syncedBase);
+                if (ratePctInput) ratePctInput.value = String(schoolConfig.ratePct || 150);
+                if (cap200Chk) cap200Chk.checked = schoolConfig.cap200 !== false;
+
+                if (schoolTypeSel) schoolTypeSel.value = schoolConfig.staffing?.schoolType || 'thcs';
+                if (regionSel) regionSel.value = schoolConfig.staffing?.region || '1';
+                if (classCountInput && schoolConfig.staffing?.classCount > 0) classCountInput.value = String(schoolConfig.staffing.classCount);
+                if (studentCountInput) studentCountInput.value = String(schoolConfig.staffing?.studentCount || 0);
+                if (actualTeachersInput && schoolConfig.staffing?.actualTeachers > 0) actualTeachersInput.value = String(schoolConfig.staffing.actualTeachers);
+                if (actualManagersInput) actualManagersInput.value = String(schoolConfig.staffing?.actualManagers ?? 2);
+
                 latestClassesInfo = st.schoolClassesInfo || null;
                 latestSchoolWeeks = st.schoolWeeks?.weeks || [];
                 renderAllSchoolOt(st.sdbSchoolData || null);
@@ -5861,12 +6560,16 @@ document.addEventListener('DOMContentLoaded', () => {
 
             chrome.storage.onChanged.addListener((changes, area) => {
                 if (area !== 'local') return;
+                if (changes.sdbSalaryConfig) {
+                    latestPersonalSalaryCfg = changes.sdbSalaryConfig.newValue || null;
+                }
                 if (changes.schoolClassesInfo) {
                     latestClassesInfo = changes.schoolClassesInfo.newValue || null;
                     renderAllSchoolOt(latestSchoolData);
                 }
                 if (changes.schoolWeeks) {
                     latestSchoolWeeks = changes.schoolWeeks.newValue?.weeks || [];
+                    if (schoolConfig.assumeFullCurrentWeek) renderAllSchoolOt(latestSchoolData);
                 }
                 if (changes.sdbSchoolData) {
                     renderAllSchoolOt(changes.sdbSchoolData.newValue || null);

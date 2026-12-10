@@ -778,6 +778,60 @@ class MainActivity : FlutterActivity() {{
                             result.success(false)
                         }}
                     }}
+                    "renderPdfBase64Pages" -> {{
+                        val b64 = call.argument<String>("base64") ?: ""
+                        val maxPages = (call.argument<Number>("maxPages")?.toInt() ?: 15).coerceIn(1, 30)
+                        if (b64.isBlank()) {{
+                            result.success(mapOf("ok" to false, "error" to "Dữ liệu PDF trống"))
+                            return@setMethodCallHandler
+                        }}
+                        Thread {{
+                            var tmpFile: java.io.File? = null
+                            var pfd: android.os.ParcelFileDescriptor? = null
+                            var renderer: android.graphics.pdf.PdfRenderer? = null
+                            try {{
+                                val bytes = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                tmpFile = java.io.File(cacheDir, "dnt_pdf_pv_${{System.currentTimeMillis()}}.pdf")
+                                tmpFile.writeBytes(bytes)
+                                pfd = android.os.ParcelFileDescriptor.open(tmpFile, android.os.ParcelFileDescriptor.MODE_READ_ONLY)
+                                renderer = android.graphics.pdf.PdfRenderer(pfd)
+                                val totalPages = renderer.pageCount
+                                val renderCount = minOf(totalPages, maxPages)
+                                val pages = ArrayList<String>(renderCount)
+                                for (i in 0 until renderCount) {{
+                                    val page = renderer.openPage(i)
+                                    try {{
+                                        val targetW = 1150
+                                        val scale = if (page.width > 0) targetW.toFloat() / page.width.toFloat() else 1.5f
+                                        val w = maxOf(1, (page.width * scale).toInt())
+                                        val h = maxOf(1, (page.height * scale).toInt())
+                                        val bmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                                        val canvas = android.graphics.Canvas(bmp)
+                                        canvas.drawColor(android.graphics.Color.WHITE)
+                                        page.render(bmp, null, null, android.graphics.pdf.PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+                                        val baos = java.io.ByteArrayOutputStream()
+                                        bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 86, baos)
+                                        bmp.recycle()
+                                        val jpgB64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                                        pages.add("data:image/jpeg;base64,$jpgB64")
+                                    }} finally {{
+                                        page.close()
+                                    }}
+                                }}
+                                runOnUiThread {{
+                                    result.success(mapOf("ok" to true, "pages" to pages, "pageCount" to totalPages))
+                                }}
+                            }} catch (e: Throwable) {{
+                                runOnUiThread {{
+                                    result.success(mapOf("ok" to false, "error" to (e.message ?: "Không đọc được tệp PDF")))
+                                }}
+                            }} finally {{
+                                try {{ renderer?.close() }} catch (_: Throwable) {{}}
+                                try {{ pfd?.close() }} catch (_: Throwable) {{}}
+                                try {{ tmpFile?.delete() }} catch (_: Throwable) {{}}
+                            }}
+                        }}.start()
+                    }}
                     "copyRichClipboard" -> {{
                         try {{
                             val text = call.argument<String>("text") ?: ""

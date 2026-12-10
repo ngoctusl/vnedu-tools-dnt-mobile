@@ -2384,23 +2384,423 @@
         });
     }
 
+    async function buildSchoolOvertimeXlsxBytes(schoolRep) {
+        if (!schoolRep || !Array.isArray(schoolRep.teachers) || schoolRep.teachers.length === 0) return null;
+
+        // Style IDs (cellXfs):
+        // 0: default
+        // 1: hdrBeige (bold, black, fill E8E4D8, center/middle, wrap, thin border)
+        // 2: hdrBeigeRed (bold, red DC2626, fill E8E4D8, center/middle, wrap, thin border)
+        // 3: hdrBlue (bold, black, fill CFE2F3, center/middle, wrap, thin border)
+        // 4: dataCenter (normal, black, fill white, center/middle, wrap, thin border)
+        // 5: dataBoldSlate (bold, black, fill F8FAFC, center/middle, thin border)
+        // 6: dataBoldRedPink (bold, red DC2626, fill FEF2F2, center/middle, thin border)
+        // 7: cnCell (bold, dark red B91C1C, fill E8E4D8, center/middle, thin border)
+        // 8: knCell (bold, dark red B91C1C, fill white, center/middle, thin border)
+        // 9: totalBeige (bold, black, fill E8E4D8, center/middle, thin border)
+        // 10: monthlyActualGray (bold, black, fill E2E8F0, center/middle, thin border)
+        // 11: monthlyActualLabel (bold, black, fill E2E8F0, left/middle, thin border)
+        // 12: monthlyOtLabel (bold, red DC2626, fill white, left/middle, thin border)
+        // 13: monthlyOtVal (bold, red DC2626, fill white, center/middle, thin border)
+        // 14: dataLeft (normal, black, fill white, left/middle, wrap, thin border)
+        // 15: dataLeftBold (bold, black, fill white, left/middle, wrap, thin border)
+        // 16: moneyRight (normal, black, fill white, right/middle, thin border, #,##0)
+        // 17: moneyRightBold (bold, dark green 047857, fill ECFDF5, right/middle, thin border, #,##0)
+        // 18: titleBanner (bold 14pt, black, no border, left/middle)
+        // 19: subBanner (italic 11pt, dark slate, no border, left/middle)
+        // 20: totalMoneyBeige (bold, red DC2626, fill E8E4D8, right/middle, thin border, #,##0)
+        // 21: numDec2 (normal, black, fill white, center/middle, thin border, 0.00)
+        // 22: dataBoldGreen (bold, green 047857, fill ECFDF5, center/middle, thin border)
+
+        const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="2">
+    <numFmt numFmtId="164" formatCode="#,##0"/>
+    <numFmt numFmtId="165" formatCode="0.00"/>
+  </numFmts>
+  <fonts count="7">
+    <font><sz val="11"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="11"/><color rgb="FF000000"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="11"/><color rgb="FFDC2626"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="11"/><color rgb="FFB91C1C"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="11"/><color rgb="FF047857"/><name val="Times New Roman"/></font>
+    <font><b/><sz val="14"/><color rgb="FF0F172A"/><name val="Times New Roman"/></font>
+    <font><i/><sz val="11"/><color rgb="FF334155"/><name val="Times New Roman"/></font>
+  </fonts>
+  <fills count="8">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE8E4D8"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFCFE2F3"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF8FAFC"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF2F2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE2E8F0"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFECFDF5"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FF000000"/></left>
+      <right style="thin"><color rgb="FF000000"/></right>
+      <top style="thin"><color rgb="FF000000"/></top>
+      <bottom style="thin"><color rgb="FF000000"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="23">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="4" fillId="7" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="0" borderId="0" xfId="0" applyFont="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="2" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+</styleSheet>`;
+
+        const weekNums = schoolRep.weekNums || [1];
+        const monthGroups = schoolRep.monthGroups || [];
+        const monthlyHeader = schoolRep.monthlyHeader || [];
+        const W = weekNums.length;
+        const cWeekStart = 3;
+        const cTotActual = 3 + W;
+        const cTotQuota = 4 + W;
+        const cTotPay = 5 + W;
+        const cGap = 6 + W;
+        const cRLabel = 7 + W;
+        const cRMStart = 8 + W;
+        const M = monthlyHeader.length;
+        const cRTot = cRMStart + M;
+        const cRName = cRTot + 1;
+        const maxCol = Math.max(cRName, 19); // Bottom summary table has 20 cols (0..19)
+
+        const grid = new Map();
+        const merges = [];
+        const setCell = (r, c, v, s, num = false) => {
+            grid.set(`${r},${c}`, { v, s, num });
+        };
+        const fillMerge = (r1, c1, r2, c2, v, s, num = false) => {
+            for (let r = r1; r <= r2; r++) {
+                for (let c = c1; c <= c2; c++) {
+                    setCell(r, c, (r === r1 && c === c1) ? v : '', s, (r === r1 && c === c1) && num);
+                }
+            }
+            if (r1 !== r2 || c1 !== c2) {
+                merges.push(`${colIndexToLetters(c1)}${r1 + 1}:${colIndexToLetters(c2)}${r2 + 1}`);
+            }
+        };
+
+        // Title rows
+        setCell(0, 0, 'BẢNG THỐNG KÊ TIẾT THỪA GIỜ TOÀN TRƯỜNG THEO TUẦN & THÁNG', 18);
+        setCell(1, 0, schoolRep.subtitle || '', 19);
+
+        // Header rows (rows 2..4)
+        const rHdr = 2;
+        fillMerge(rHdr, 0, rHdr + 2, 0, 'HỌ VÀ TÊN GIÁO VIÊN', 1);
+        fillMerge(rHdr, 1, rHdr + 2, 1, 'MÔN DẠY', 1);
+        fillMerge(rHdr, 2, rHdr + 2, 2, 'LỚP', 1);
+        fillMerge(rHdr, cWeekStart, rHdr, cWeekStart + W - 1, 'SỐ TIẾT THỰC DẠY THEO TUẦN', 1);
+        fillMerge(rHdr, cTotActual, rHdr + 2, cTotActual, 'TỔNG SỐ\nTIẾT THỰC\nDẠY', 1);
+        fillMerge(rHdr, cTotQuota, rHdr + 2, cTotQuota, 'TỔNG SỐ\nTIẾT ĐỊNH\nMỨC', 1);
+        fillMerge(rHdr, cTotPay, rHdr + 2, cTotPay, 'SỐ TIẾT\nĐỀ NGHỊ\nTHANH TOÁN', 2);
+
+        let wc = cWeekStart;
+        monthGroups.forEach((mg, idx) => {
+            const label = (idx === 0 && mg.weeks.length === 1) ? `T${mg.month}` : `Tháng ${mg.month}`;
+            fillMerge(rHdr + 1, wc, rHdr + 1, wc + mg.weeks.length - 1, label, 1);
+            wc += mg.weeks.length;
+        });
+        weekNums.forEach((wn, i) => setCell(rHdr + 2, cWeekStart + i, wn, 1, true));
+
+        // Right header
+        fillMerge(rHdr, cRLabel, rHdr, cRName, 'TỔNG HỢP THEO THÁNG', 3);
+        setCell(rHdr + 1, cRLabel, 'Tháng', 3);
+        monthlyHeader.forEach((m, i) => setCell(rHdr + 1, cRMStart + i, `T${m.month}`, 3));
+        setCell(rHdr + 1, cRTot, 'Tổng', 3);
+        fillMerge(rHdr + 1, cRName, rHdr + 2, cRName, 'Họ và\ntên', 3);
+        setCell(rHdr + 2, cRLabel, 'Định mức chuẩn (theo tuần)', 3);
+        monthlyHeader.forEach((m, i) => setCell(rHdr + 2, cRMStart + i, `${m.weekCount}t`, 3));
+        setCell(rHdr + 2, cRTot, `${W}t`, 3);
+
+        let curRow = rHdr + 3;
+
+        // Per-teacher blocks separated by 1 blank row
+        schoolRep.teachers.forEach((rep, tIdx) => {
+            if (tIdx > 0) {
+                curRow += 1; // 1 blank row between each teacher
+            }
+            const tRows = (rep.rows && rep.rows.length > 0) ? rep.rows : [{ mon: '—', lop: '—', weekCounts: new Map() }];
+            const totalTeacherRows = tRows.length + 2; // subjects + CN + KN
+
+            fillMerge(curRow, 0, curRow + totalTeacherRows - 1, 0, rep.teacherName, 15);
+            fillMerge(curRow, cTotActual, curRow + totalTeacherRows - 1, cTotActual, rep.totalTeachingAndExtra, 5, true);
+            fillMerge(curRow, cTotQuota, curRow + totalTeacherRows - 1, cTotQuota, rep.totalQuota, 5, true);
+            fillMerge(curRow, cTotPay, curRow + totalTeacherRows - 1, cTotPay, rep.totalOvertime, rep.totalOvertime > 0 ? 22 : (rep.totalOvertime < 0 ? 6 : 5), true);
+
+            let i = 0;
+            while (i < tRows.length) {
+                let sp = 1;
+                while (i + sp < tRows.length && tRows[i + sp].mon === tRows[i].mon) sp++;
+                fillMerge(curRow + i, 1, curRow + i + sp - 1, 1, tRows[i].mon, 14);
+                i += sp;
+            }
+
+            tRows.forEach((rowObj, idx) => {
+                const rr = curRow + idx;
+                setCell(rr, 2, rowObj.lop, 4);
+                weekNums.forEach((wn, wi) => {
+                    const cnt = (rowObj.weekCounts instanceof Map) ? (rowObj.weekCounts.get(wn) || 0) : 0;
+                    if (cnt > 0) setCell(rr, cWeekStart + wi, cnt, 4, true);
+                    else setCell(rr, cWeekStart + wi, '', 4);
+                });
+            });
+
+            const rCn = curRow + tRows.length;
+            const rKn = rCn + 1;
+            setCell(rCn, 1, 'Chủ nhiệm', 7);
+            setCell(rCn, 2, rep.homeroomLop || '—', 7);
+            weekNums.forEach((_, wi) => setCell(rCn, cWeekStart + wi, rep.cnPerWeek, 7, true));
+
+            fillMerge(rKn, 1, rKn, 2, 'Kiêm nhiệm', 8);
+            weekNums.forEach((_, wi) => setCell(rKn, cWeekStart + wi, rep.knPerWeek, 8, true));
+
+            const rBot1 = rKn + 1;
+            const rBot2 = rBot1 + 1;
+            fillMerge(rBot1, 0, rBot2, 2, 'TỔNG', 9);
+            weekNums.forEach((wn, wi) => {
+                const wVal = (rep.weekTotals instanceof Map) ? (rep.weekTotals.get(wn) || 0) : 0;
+                fillMerge(rBot1, cWeekStart + wi, rBot2, cWeekStart + wi, wVal, 9, true);
+            });
+            fillMerge(rBot1, cTotActual, rBot2, cTotActual, '', 9);
+            fillMerge(rBot1, cTotQuota, rBot2, cTotQuota, '', 9);
+            fillMerge(rBot1, cTotPay, rBot2, cTotPay, '', 9);
+
+            setCell(rBot1, cRLabel, `Thực dạy (ĐM ${rep.dinhMucTuan}/t)`, 11);
+            (rep.monthlySummary || []).forEach((m, mi) => setCell(rBot1, cRMStart + mi, m.actual, 10, true));
+            setCell(rBot1, cRTot, rep.totalTeachingAndExtra, 10, true);
+            fillMerge(rBot1, cRName, rBot2, cRName, rep.teacherName, 15);
+
+            setCell(rBot2, cRLabel, 'Số tiết thừa/thiếu', 12);
+            (rep.monthlySummary || []).forEach((m, mi) => setCell(rBot2, cRMStart + mi, m.overtime, 13, true));
+            setCell(rBot2, cRTot, rep.totalOvertime, 13, true);
+
+            curRow = rBot2 + 1;
+        });
+
+        // Bottom Summary Table (2 blank rows after detail matrix)
+        curRow += 2;
+        setCell(curRow, 0, 'BẢNG TỔNG HỢP TIẾT KIÊM NHIỆM, THỰC DẠY, THỪA GIỜ & TIỀN THỪA GIỜ TOÀN TRƯỜNG (TT 21/2025/TT-BGDĐT)', 18);
+        curRow += 1;
+        setCell(curRow, 0, schoolRep.salaryMeta || '', 19);
+        curRow += 1;
+
+        const sumHeaders = [
+            'STT', 'Họ và tên giáo viên', 'Chức vụ / Ghi chú', 'ĐM/tuần',
+            'Tiết CN', 'Tiết KN', 'Tổng CN+KN', 'Thực dạy SĐB',
+            'Tổng thực dạy', 'Tổng định mức', 'Thừa/Thiếu', 'Tiết thanh toán',
+            'HSL', 'PC TN (%)', 'PC VK (%)', 'PC CV', 'PC khác',
+            'Tổng HS tháng', '1 tiết TG (đ)', 'Tổng tiền thừa giờ (đ)'
+        ];
+        sumHeaders.forEach((h, ci) => setCell(curRow, ci, h, ci === 19 || ci === 11 ? 2 : 3));
+        curRow += 1;
+
+        const summaryRows = schoolRep.summaryRows || [];
+        let tCn = 0, tKn = 0, tExtra = 0, tSdb = 0, tAll = 0, tQuota = 0, tOt = 0, tPay = 0, tMoney = 0;
+
+        summaryRows.forEach((s, idx) => {
+            tCn += s.cnTotal || 0;
+            tKn += s.knTotal || 0;
+            tExtra += s.extraTotal || 0;
+            tSdb += s.taught || 0;
+            tAll += s.totalWithExtra || 0;
+            tQuota += s.totalQuota || 0;
+            tOt += s.overtime || 0;
+            tPay += s.payableOt || 0;
+            tMoney += Math.round(s.totalMoney || 0);
+
+            setCell(curRow, 0, idx + 1, 4, true);
+            setCell(curRow, 1, s.name, 15);
+            setCell(curRow, 2, s.note || '', 14);
+            setCell(curRow, 3, s.quotaPerWeek, 4, true);
+            setCell(curRow, 4, s.cnTotal, 4, true);
+            setCell(curRow, 5, s.knTotal, 4, true);
+            setCell(curRow, 6, s.extraTotal, 5, true);
+            setCell(curRow, 7, s.taught, 4, true);
+            setCell(curRow, 8, s.totalWithExtra, 5, true);
+            setCell(curRow, 9, s.totalQuota, 4, true);
+            setCell(curRow, 10, s.overtime, s.overtime > 0 ? 22 : (s.overtime < 0 ? 6 : 4), true);
+            setCell(curRow, 11, s.payableOt, s.payableOt > 0 ? 22 : 4, true);
+            setCell(curRow, 12, s.hsl, 21, true);
+            setCell(curRow, 13, s.pcTn, 4, true);
+            setCell(curRow, 14, s.pcVk, 4, true);
+            setCell(curRow, 15, s.pcCv, 21, true);
+            setCell(curRow, 16, s.pcKhac, 21, true);
+            setCell(curRow, 17, Math.round((s.tongHeSoThang || 0) * 1000) / 1000, 21, true);
+            setCell(curRow, 18, Math.round(s.tien1TietThem || 0), 16, true);
+            setCell(curRow, 19, Math.round(s.totalMoney || 0), s.totalMoney > 0 ? 17 : 16, true);
+            curRow += 1;
+        });
+
+        // School Total row
+        fillMerge(curRow, 0, curRow, 3, `TỔNG CỘNG TOÀN TRƯỜNG (${summaryRows.length} GV)`, 9);
+        setCell(curRow, 4, tCn, 9, true);
+        setCell(curRow, 5, tKn, 9, true);
+        setCell(curRow, 6, tExtra, 9, true);
+        setCell(curRow, 7, tSdb, 9, true);
+        setCell(curRow, 8, tAll, 9, true);
+        setCell(curRow, 9, tQuota, 9, true);
+        setCell(curRow, 10, tOt, 9, true);
+        setCell(curRow, 11, tPay, 2, true);
+        fillMerge(curRow, 12, curRow, 18, 'TỔNG KINH PHÍ THỪA GIỜ TOÀN TRƯỜNG:', 9);
+        setCell(curRow, 19, Math.round(tMoney), 20, true);
+        curRow += 1;
+
+        if (schoolRep.staffingLine) {
+            curRow += 1;
+            setCell(curRow, 0, schoolRep.staffingLine, 19);
+            curRow += 1;
+        }
+
+        // Column widths
+        const colsXmlParts = [
+            `<col min="1" max="1" width="24" customWidth="1"/>`,
+            `<col min="2" max="2" width="24" customWidth="1"/>`,
+            `<col min="3" max="3" width="18" customWidth="1"/>`
+        ];
+        for (let c = 3; c <= maxCol; c++) {
+            let w = 10;
+            if (c >= cWeekStart && c < cWeekStart + W) w = 6.5;
+            else if (c === cTotActual || c === cTotQuota || c === cTotPay) w = 13;
+            else if (c === cGap) w = 3.5;
+            else if (c === cRLabel) w = 22;
+            else if (c === cRName) w = 22;
+            if (c === 18) w = Math.max(w, 15);
+            if (c === 19) w = Math.max(w, 18);
+            colsXmlParts.push(`<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`);
+        }
+
+        const totalRows = curRow;
+        const rowsXml = [];
+        for (let r = 0; r < totalRows; r++) {
+            const cellsXml = [];
+            for (let c = 0; c <= maxCol; c++) {
+                const cell = grid.get(`${r},${c}`);
+                if (!cell) continue;
+                const ref = `${colIndexToLetters(c)}${r + 1}`;
+                if (cell.num && cell.v !== '' && !isNaN(Number(cell.v))) {
+                    cellsXml.push(`<c r="${ref}" s="${cell.s}"><v>${Number(cell.v)}</v></c>`);
+                } else if (cell.v !== '') {
+                    cellsXml.push(`<c r="${ref}" t="inlineStr" s="${cell.s}"><is><t xml:space="preserve">${escXmlText(cell.v)}</t></is></c>`);
+                } else {
+                    cellsXml.push(`<c r="${ref}" s="${cell.s}"/>`);
+                }
+            }
+            if (cellsXml.length > 0) rowsXml.push(`<row r="${r + 1}">${cellsXml.join('')}</row>`);
+            else rowsXml.push(`<row r="${r + 1}"/>`);
+        }
+
+        const mergeXml = merges.length
+            ? `<mergeCells count="${merges.length}">${merges.map(m => `<mergeCell ref="${m}"/>`).join('')}</mergeCells>`
+            : '';
+
+        const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <sheetViews><sheetView workbookViewId="0" showGridLines="1"/></sheetViews>
+  <cols>${colsXmlParts.join('')}</cols>
+  <sheetData>${rowsXml.join('')}</sheetData>
+  ${mergeXml}
+  <pageSetup orientation="landscape" paperSize="9"/>
+</worksheet>`;
+
+        const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+</Types>`;
+
+        const relsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+        const wbXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets><sheet name="ThuaGioToanTruong" sheetId="1" r:id="rId1"/></sheets>
+</workbook>`;
+
+        const wbRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+        return createZipBytes({
+            '[Content_Types].xml': contentTypesXml,
+            '_rels/.rels': relsXml,
+            'xl/workbook.xml': wbXml,
+            'xl/_rels/workbook.xml.rels': wbRelsXml,
+            'xl/styles.xml': stylesXml,
+            'xl/worksheets/sheet1.xml': sheetXml
+        });
+    }
+
         async function renderDomTableToPngBlob(tableEl) {
         if (!tableEl || typeof document === 'undefined') return null;
         const tRect = tableEl.getBoundingClientRect();
         if (!tRect || tRect.width < 10 || tRect.height < 10) return null;
-        const pad = 8;
+        const pad = 10;
         const wTotal = Math.ceil(tRect.width + pad * 2);
         const hTotal = Math.ceil(tRect.height + pad * 2);
-        const dpr = 2;
+        const maxDim = Math.max(wTotal, hTotal);
+        let dpr = 2;
+        if (maxDim * dpr > 11000) dpr = Math.max(0.5, 11000 / maxDim);
+        if (wTotal * hTotal * dpr * dpr > 32000000) {
+            dpr = Math.min(dpr, Math.max(0.45, Math.sqrt(32000000 / (wTotal * hTotal))));
+        }
         const doc = tableEl.ownerDocument || document;
         const win = doc.defaultView || window;
         const cv = doc.createElement('canvas');
-        cv.width = wTotal * dpr;
-        cv.height = hTotal * dpr;
+        cv.width = Math.max(1, Math.round(wTotal * dpr));
+        cv.height = Math.max(1, Math.round(hTotal * dpr));
         const ctx = cv.getContext('2d');
         ctx.scale(dpr, dpr);
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, wTotal, hTotal);
+
+        const titles = tableEl.querySelectorAll('.school-ot-section-title');
+        titles.forEach(el => {
+            const r = el.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return;
+            const x = r.left - tRect.left + pad;
+            const y = r.top - tRect.top + pad;
+            const text = (el.innerText || '').trim();
+            if (!text) return;
+            ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+            ctx.fillStyle = '#0f172a';
+            ctx.textAlign = 'left';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(text, x, y + r.height / 2, Math.max(20, wTotal - pad * 2));
+        });
 
         const cells = tableEl.querySelectorAll('th, td');
         cells.forEach(cell => {
@@ -2589,6 +2989,6 @@
         });
     }
 
-    global.VnEduExcelReader = { parseStudentArrayBuffer, parseStudentDetailsFromArrayBuffer, parseLbgArrayBuffer, analyzeLbgLessons, normalizeSchoolWeeks, parseSdbArrayBuffer, parseSdbFastHtml, buildOvertimeXlsxBytes, buildDayThayXlsxBytes, renderDomTableToPngBlob };
+    global.VnEduExcelReader = { parseStudentArrayBuffer, parseStudentDetailsFromArrayBuffer, parseLbgArrayBuffer, analyzeLbgLessons, normalizeSchoolWeeks, parseSdbArrayBuffer, parseSdbFastHtml, buildOvertimeXlsxBytes, buildSchoolOvertimeXlsxBytes, buildDayThayXlsxBytes, renderDomTableToPngBlob };
 
 })(typeof window !== 'undefined' ? window : globalThis);

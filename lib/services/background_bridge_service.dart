@@ -247,6 +247,13 @@ class BackgroundBridgeService {
       return await _fetchPdfBase64(url);
     }
 
+    if (action == 'RENDER_PDF_PAGES') {
+      final b64 = (map?['base64'] ?? '').toString().trim();
+      final maxPages = (map?['maxPages'] as num?)?.toInt() ?? 15;
+      return await BackgroundPermissionService.instance
+          .renderPdfBase64Pages(b64, maxPages: maxPages);
+    }
+
     // 2. Native CORS-free base salary lookup
     if (action == 'FETCH_BASE_SALARY_ONLINE') {
       return await _fetchBaseSalaryOnline(force: map?['force'] == true);

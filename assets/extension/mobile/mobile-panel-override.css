@@ -2487,3 +2487,80 @@ body.dark-mode .school-ot-total-row td {
   flex-wrap: wrap !important;
   gap: 5px !important;
 }
+
+
+/* ===== v1.4.88: School Overtime left-align Giáo viên, Salary inputs & Staffing box ===== */
+#tab-school-ot table th:nth-child(2),
+#tab-school-ot table td:nth-child(2),
+#tab-school-ot .school-ot-gv-cell {
+  text-align: left !important;
+  white-space: nowrap !important;
+  padding-left: 8px !important;
+}
+#tab-school-ot #schoolOtConfigTable {
+  min-width: 780px !important;
+}
+#tab-school-ot #schoolOtResultTable {
+  min-width: 580px !important;
+}
+.school-ot-kpi-box.is-money {
+  background: linear-gradient(135deg, #ecfdf5 0%, #eff6ff 100%) !important;
+  border-color: #6ee7b7 !important;
+}
+.school-ot-kpi-box.is-money .school-ot-kpi-val {
+  color: #047857 !important;
+  font-size: 19px !important;
+}
+body.dnt-dark-mode .school-ot-kpi-box.is-money,
+body.dark-mode .school-ot-kpi-box.is-money {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16) 0%, rgba(56, 189, 248, 0.14) 100%) !important;
+  border-color: rgba(52, 211, 153, 0.45) !important;
+}
+body.dnt-dark-mode .school-ot-kpi-box.is-money .school-ot-kpi-val,
+body.dark-mode .school-ot-kpi-box.is-money .school-ot-kpi-val {
+  color: #34d399 !important;
+}
+.school-ot-staffing-box {
+  margin-top: 10px !important;
+  padding: 10px 12px !important;
+  border-radius: 12px !important;
+  background: #f8fafc !important;
+  border: 1px solid #cbd5e1 !important;
+  font-size: 12.5px !important;
+  line-height: 1.55 !important;
+  color: #1e293b !important;
+}
+body.dnt-dark-mode .school-ot-staffing-box,
+body.dark-mode .school-ot-staffing-box {
+  background: #0f172a !important;
+  border-color: #334155 !important;
+  color: #e2e8f0 !important;
+}
+.school-ot-staffing-row {
+  display: flex !important;
+  justify-content: space-between !important;
+  gap: 8px !important;
+  padding: 3px 0 !important;
+  border-bottom: 1px dashed rgba(148, 163, 184, 0.28) !important;
+}
+.school-ot-staffing-row:last-child {
+  border-bottom: none !important;
+}
+.school-ot-section-title {
+  font-size: 13.5px !important;
+  font-weight: 800 !important;
+  color: #0f172a !important;
+  margin: 14px 0 6px 0 !important;
+}
+.school-ot-summary-table {
+  border-collapse: collapse !important;
+  width: 100% !important;
+  font-size: 11.5px !important;
+}
+.school-ot-summary-table th,
+.school-ot-summary-table td {
+  border: 1px solid #334155 !important;
+  padding: 4px 6px !important;
+  vertical-align: middle !important;
+  white-space: nowrap !important;
+}

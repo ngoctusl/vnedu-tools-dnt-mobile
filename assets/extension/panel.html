@@ -761,6 +761,9 @@
                     <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;color:#475569;cursor:pointer;margin:0;" title="Tự động tải ngầm SĐB ngay khi mở hoặc làm mới trang vnEdu">
                         <input type="checkbox" id="sdbAutoLoadBg" style="width:auto;margin:0;"> Tự tải nền
                     </label>
+                    <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;color:#0f766e;cursor:pointer;margin:0;" title="Tự động tính đủ số tiết cho Tuần hiện tại (dựa theo lịch dạy tuần gần nhất trước đó) để dự tính thừa giờ chính xác">
+                        <input type="checkbox" id="sdbAssumeFullCurrentWeek" style="width:auto;margin:0;"> Tính đủ SĐB tuần hiện tại
+                    </label>
 
                 </div>
                 <details id="sdbFetchDetailBox" style="display:none;margin-top:5px;">
@@ -906,7 +909,8 @@
                         <button type="button" class="small-btn dnt-btn-tint-blue" id="schoolOtReloadBtn" title="Tải SĐB toàn trường (tận dụng bộ nhớ đệm dùng chung với SĐB cá nhân)">🔄 Tải toàn trường</button>
                         <button type="button" class="small-btn" id="schoolOtForceReloadBtn" title="Xoá bộ nhớ đệm SĐB dùng chung để tải mới lại từ đầu">🗑️ Xoá đệm</button>
                         <button type="button" class="small-btn" id="schoolOtStopBtn" style="display:none;background:#dc2626;color:#fff;border-color:#dc2626;">⏹️ Dừng</button>
-                        <button type="button" class="small-btn" id="schoolOtExportExcelBtn" title="Xuất bảng thống kê thừa giờ toàn trường ra file Excel (không tính tiền)">📥 Xuất Excel</button>
+                        <button type="button" class="small-btn" id="schoolOtFullStatBtn" style="background:#0f766e;color:#fff;border-color:#0f766e;" title="Xem bảng Thống kê thừa giờ toàn trường theo tuần &amp; tháng, chia sẻ ảnh &amp; xuất Excel">📊 Thống kê thừa giờ</button>
+                        <button type="button" class="small-btn" id="schoolOtExportExcelBtn" title="Xuất file Excel (.xlsx) Thống kê thừa giờ &amp; tiền thừa giờ toàn trường">📥 Xuất Excel</button>
                     </div>
                 </div>
                 <div class="sdb-progress-wrap" id="schoolOtProgressWrap" style="display:none;">
@@ -916,7 +920,7 @@
                     <span class="sdb-progress-meta" id="schoolOtProgressMeta">0%</span>
                 </div>
                 <div class="dnt-info-callout" id="schoolOtSharedHint">
-                    ☁️ Dùng chung dữ liệu Sổ đầu bài với mục <b>Thống kê SĐB cá nhân</b> — tự động cập nhật theo bản mới nhất. Không tính tiền, chỉ thống kê số tiết.
+                    ☁️ Dùng chung dữ liệu Sổ đầu bài với <b>Thống kê SĐB cá nhân</b> — hỗ trợ tính tiền thừa giờ toàn trường theo <b>TT 21/2025/TT-BGDĐT</b> &amp; định mức biên chế theo <b>TT 20/2023/TT-BGDĐT</b>.
                 </div>
                 <div class="sdb-fetch-opts" style="flex-wrap:wrap;gap:8px;margin-top:6px;">
                     <select id="schoolOtRangeMode" style="width:auto;min-width:160px;font-size:12.5px;font-weight:600;">
@@ -929,7 +933,9 @@
                         <span>đến</span>
                         <input type="number" id="schoolOtDenTuan" min="1" max="40" value="18" style="width:52px;text-align:center;">
                     </div>
-
+                    <label style="display:inline-flex;align-items:center;gap:4px;font-size:12.5px;font-weight:600;color:#0f766e;cursor:pointer;margin:0;" title="Tự động tính đủ số tiết cho Tuần hiện tại của mỗi giáo viên dựa theo lịch dạy tuần trước liền kề">
+                        <input type="checkbox" id="schoolOtAssumeFullCurrentWeek" style="width:auto;margin:0;"> Tính đủ SĐB tuần hiện tại
+                    </label>
                 </div>
                 <div class="grid-2" style="margin-top:10px;">
                     <div class="form-group" style="margin:0;">
@@ -940,31 +946,99 @@
                         <label for="schoolOtWeeksCount">Số tuần tính (tự nhận từ SĐB)</label>
                         <input type="number" id="schoolOtWeeksCount" step="1" min="1" max="40" value="1">
                     </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="schoolOtBaseSalary" style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                            <span>Lương cơ sở (đ)</span>
+                            <button type="button" id="schoolOtRefreshBaseSalaryBtn" title="Cập nhật mức lương cơ sở mới nhất" style="border:none;background:transparent;cursor:pointer;font-size:12px;padding:0 2px;line-height:1;">🔄</button>
+                        </label>
+                        <input type="number" id="schoolOtBaseSalary" step="10000" min="0" value="2530000">
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="schoolOtRatePct">Tỷ lệ TG (%) — TT 21/2025</label>
+                        <input type="number" id="schoolOtRatePct" step="10" min="50" max="300" value="150">
+                    </div>
+                </div>
+                <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+                    <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#475569;cursor:pointer;margin:0;">
+                        <input type="checkbox" id="schoolOtCap200" checked style="width:auto;margin:0;"> Áp trần 200 tiết/năm học mỗi GV (Điều 3 TT 21/2025)
+                    </label>
                 </div>
             </div>
 
+            <details class="card sdb-collapsible" id="schoolOtStaffingDetails">
+                <summary class="card-title sdb-summary-toggle">
+                    <span><span class="sdb-caret">▾</span> 🏛️ Tính định mức biên chế nhà trường (TT 20/2023)</span>
+                    <span class="hint-text" id="schoolOtStaffingBadge" style="font-weight:700;color:#0369a1;">—</span>
+                </summary>
+                <div class="grid-2" style="margin-top:8px;">
+                    <div class="form-group" style="margin:0;">
+                        <label for="schoolOtSchoolType">Loại hình trường (TT 20/2023)</label>
+                        <select id="schoolOtSchoolType">
+                            <option value="thcs">THCS (1,90 GV/lớp)</option>
+                            <option value="thcs_dtbt">PTDTBT / PTDTNT THCS (2,20 GV/lớp)</option>
+                            <option value="th_2b">Tiểu học 2 buổi/ngày (1,50 GV/lớp)</option>
+                            <option value="th_1b">Tiểu học 1 buổi/ngày (1,20 GV/lớp)</option>
+                            <option value="thpt">THPT (2,25 GV/lớp)</option>
+                            <option value="thpt_dtnt">PTDTNT THPT (2,40 GV/lớp)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="schoolOtRegion">Vùng (Điều 3 TT 20/2023)</label>
+                        <select id="schoolOtRegion">
+                            <option value="1">Vùng 1 (Miền núi, vùng cao, đặc biệt khó khăn)</option>
+                            <option value="2">Vùng 2 (Nông thôn, trung du)</option>
+                            <option value="3">Vùng 3 (Đô thị, đồng bằng)</option>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="schoolOtClassCount">Số lớp hiện có</label>
+                        <input type="number" id="schoolOtClassCount" min="1" max="100" value="12">
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="schoolOtStudentCount">Tổng HS (tuỳ chọn tính HS dư)</label>
+                        <input type="number" id="schoolOtStudentCount" min="0" max="5000" value="0" placeholder="0 = tính theo số lớp">
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="schoolOtActualTeachers">Biên chế GV hiện có</label>
+                        <input type="number" id="schoolOtActualTeachers" min="0" max="300" value="0">
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="schoolOtActualManagers">CBQL (HT + PHT) hiện có</label>
+                        <input type="number" id="schoolOtActualManagers" min="0" max="10" value="2">
+                    </div>
+                </div>
+                <div class="school-ot-staffing-box" id="schoolOtStaffingResult">
+                    Đang tính định mức biên chế theo Thông tư 20/2023/TT-BGDĐT...
+                </div>
+            </details>
+
             <details class="card sdb-collapsible" id="schoolOtConfigDetails">
                 <summary class="card-title sdb-summary-toggle">
-                    <span><span class="sdb-caret">▾</span> ⚙️ Nhập tiết Chủ nhiệm &amp; Kiêm nhiệm toàn trường (<span id="schoolOtTeacherCountBadge">0</span> GV)</span>
+                    <span><span class="sdb-caret">▾</span> ⚙️ Nhập tiết CN/KN &amp; Hệ số lương toàn trường (<span id="schoolOtTeacherCountBadge">0</span> GV)</span>
                     <button type="button" class="small-btn" id="schoolOtAutoGvcnBtn" title="Tự động điền 4 tiết/tuần cho các GVCN được phát hiện từ danh sách lớp">✨ Tự điền GVCN</button>
                 </summary>
                 <div class="form-group" style="margin:8px 0;">
-                    <input type="text" id="schoolOtConfigSearch" placeholder="🔍 Tìm tên giáo viên để nhập kiêm nhiệm...">
+                    <input type="text" id="schoolOtConfigSearch" placeholder="🔍 Tìm tên giáo viên để nhập kiêm nhiệm, hệ số lương...">
                 </div>
                 <div class="khdh-table-wrap school-ot-config-wrap">
-                    <table>
+                    <table id="schoolOtConfigTable">
                         <thead>
                             <tr>
                                 <th style="width:30px;text-align:center;">#</th>
-                                <th>Giáo viên</th>
-                                <th style="width:68px;text-align:center;">ĐM/tuần</th>
-                                <th style="width:68px;text-align:center;">CN/tuần</th>
-                                <th style="width:74px;text-align:center;">KN/tuần</th>
-                                <th style="width:110px;">Chức vụ / Ghi chú</th>
+                                <th style="text-align:left;">Giáo viên</th>
+                                <th style="width:62px;text-align:center;">ĐM/tuần</th>
+                                <th style="width:62px;text-align:center;">CN/tuần</th>
+                                <th style="width:62px;text-align:center;">KN/tuần</th>
+                                <th style="width:66px;text-align:center;" title="Hệ số lương theo ngạch/hạng">HSL</th>
+                                <th style="width:60px;text-align:center;" title="Phụ cấp thâm niên nhà giáo (%)">TN (%)</th>
+                                <th style="width:60px;text-align:center;" title="Phụ cấp thâm niên vượt khung (%)">VK (%)</th>
+                                <th style="width:62px;text-align:center;" title="Phụ cấp chức vụ lãnh đạo (hệ số)">PC CV</th>
+                                <th style="width:64px;text-align:center;" title="PC khu vực / chênh lệch bảo lưu (hệ số)">PC khác</th>
+                                <th style="width:110px;text-align:left;">Chức vụ / Ghi chú</th>
                             </tr>
                         </thead>
                         <tbody id="schoolOtConfigTbody">
-                            <tr><td colspan="6" class="dnt-empty-state">Bấm <b>🔄 Tải toàn trường</b> để nạp danh sách giáo viên.</td></tr>
+                            <tr><td colspan="11" class="dnt-empty-state">Bấm <b>🔄 Tải toàn trường</b> để nạp danh sách giáo viên.</td></tr>
                         </tbody>
                     </table>
                 </div>
@@ -972,7 +1046,7 @@
 
             <div class="card khdh-table-card">
                 <div class="card-title" style="margin-bottom:8px;">
-                    <span>📊 Thống kê thừa giờ toàn trường</span>
+                    <span>📊 Thống kê thừa giờ &amp; tiền thừa giờ toàn trường</span>
                 </div>
                 <div class="school-ot-kpi-grid">
                     <div class="school-ot-kpi-box">
@@ -991,6 +1065,10 @@
                         <span class="school-ot-kpi-lbl">Tổng tiết thiếu</span>
                         <b class="school-ot-kpi-val" id="schoolOtKpiShortage">0</b>
                     </div>
+                    <div class="school-ot-kpi-box is-money" style="grid-column: 1 / -1;">
+                        <span class="school-ot-kpi-lbl">💵 Tổng tiền thừa giờ toàn trường dự kiến (TT 21/2025)</span>
+                        <b class="school-ot-kpi-val" id="schoolOtKpiMoney">0 đ</b>
+                    </div>
                 </div>
                 <div class="khdh-filters" style="margin-top:10px;">
                     <input type="text" id="schoolOtResultSearch" placeholder="🔍 Tìm giáo viên...">
@@ -1000,27 +1078,29 @@
                         <option value="short">Chỉ GV thiếu giờ (&lt; 0)</option>
                     </select>
                     <select id="schoolOtResultSort">
+                        <option value="name_asc">Tên A → Z (ABC)</option>
                         <option value="over_desc">Thừa giờ giảm dần</option>
-                        <option value="name_asc">Tên A → Z</option>
+                        <option value="money_desc">Tiền TG giảm dần</option>
                         <option value="taught_desc">Thực dạy giảm dần</option>
                     </select>
                 </div>
                 <div class="khdh-table-wrap">
-                    <table>
+                    <table id="schoolOtResultTable">
                         <thead>
                             <tr>
                                 <th style="width:28px;text-align:center;">#</th>
-                                <th>Giáo viên</th>
-                                <th style="width:56px;text-align:center;">SĐB</th>
-                                <th style="width:62px;text-align:center;">CN+KN</th>
-                                <th style="width:62px;text-align:center;">Tổng</th>
-                                <th style="width:62px;text-align:center;">ĐM</th>
-                                <th style="width:72px;text-align:center;">Thừa/Thiếu</th>
-                                <th style="width:44px;text-align:center;">Xem</th>
+                                <th style="text-align:left;">Giáo viên</th>
+                                <th style="width:52px;text-align:center;">SĐB</th>
+                                <th style="width:56px;text-align:center;">CN+KN</th>
+                                <th style="width:56px;text-align:center;">Tổng</th>
+                                <th style="width:54px;text-align:center;">ĐM</th>
+                                <th style="width:68px;text-align:center;">Thừa/Thiếu</th>
+                                <th style="width:94px;text-align:right;">Tiền TG</th>
+                                <th style="width:42px;text-align:center;">Xem</th>
                             </tr>
                         </thead>
                         <tbody id="schoolOtResultTbody">
-                            <tr><td colspan="8" class="dnt-empty-state">Chưa có dữ liệu SĐB toàn trường.</td></tr>
+                            <tr><td colspan="9" class="dnt-empty-state">Chưa có dữ liệu SĐB toàn trường.</td></tr>
                         </tbody>
                     </table>
                 </div>

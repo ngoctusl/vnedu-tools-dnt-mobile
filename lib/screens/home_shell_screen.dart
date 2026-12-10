@@ -417,93 +417,30 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       debugPrint('Auto-login inject warning: $e');
     }
 
-    // Adaptive mobile layout & anti-clipping safeguard for vnEdu (SSO + ExtJS workspace)
+    // App-like Material 3 mobile layout, image & button optimizer for vnEdu (SSO + ExtJS workspace)
     try {
-      final isSsoLogin = lower.contains('user.vnedu.vn');
-      await controller.evaluateJavascript(source: '''
-        (function() {
-          var isSso = ${isSsoLogin ? 'true' : 'false'};
-          var meta = document.querySelector('meta[name="viewport"]');
-          if (!meta) {
-            meta = document.createElement('meta');
-            meta.name = 'viewport';
-            document.head && document.head.appendChild(meta);
-          }
-          if (meta) {
-            if (isSso) {
-              meta.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=0.8, maximum-scale=3.0, user-scalable=yes');
-            } else {
-              var sw = Math.min(window.screen.width || 390, window.screen.height || 844);
-              var targetW = 1080;
-              var initScale = Math.max(0.28, Math.min(1.0, sw / targetW)).toFixed(3);
-              meta.setAttribute('content', 'width=' + targetW + ', initial-scale=' + initScale + ', minimum-scale=0.2, maximum-scale=3.5, user-scalable=yes');
-            }
-          }
-
-          if (!document.getElementById('dnt-vnedu-mobile-fit')) {
-            var st = document.createElement('style');
-            st.id = 'dnt-vnedu-mobile-fit';
-            st.textContent = isSso
-              ? 'html,body{max-width:100vw!important;overflow-x:hidden!important;} form,input,button,.btn{max-width:100%!important;box-sizing:border-box!important;}'
-              : [
-                  'html, body { -webkit-text-size-adjust: 100% !important; touch-action: manipulation; }',
-                  '.x-toolbar, .x-toolbar-ct, .x-panel-tbar, .x-panel-bbar, .x-tab-strip-wrap { overflow-x: auto !important; overflow-y: visible !important; -webkit-overflow-scrolling: touch !important; }',
-                  '.x-toolbar .x-btn, .x-toolbar button, .x-panel-footer .x-btn { flex-shrink: 0 !important; }',
-                  '.x-grid3-scroller, .x-panel-body, .x-window-body { -webkit-overflow-scrolling: touch !important; }',
-                  '.x-window, .x-message-box { max-width: calc(100vw - 12px) !important; max-height: calc(100vh - 12px) !important; }',
-                  '.x-window-body { overflow: auto !important; max-height: calc(100vh - 110px) !important; }',
-                  '.x-window-footer, .x-panel-fbar { overflow-x: auto !important; -webkit-overflow-scrolling: touch !important; }',
-                  '.x-btn button, .x-btn-text { min-height: 24px !important; line-height: 20px !important; }',
-                  '.x-menu { max-height: calc(100vh - 24px) !important; overflow-y: auto !important; -webkit-overflow-scrolling: touch !important; }'
-                ].join('\n');
-            (document.head || document.documentElement).appendChild(st);
-          }
-
-          if (!isSso && !window.__dntVneduClampObserver) {
-            var clampTimer = null;
-            var clampFloating = function() {
-              try {
-                var vw = window.innerWidth || document.documentElement.clientWidth || 1080;
-                var vh = window.innerHeight || document.documentElement.clientHeight || 1920;
-                var els = document.querySelectorAll('.x-window, .x-message-box, .x-menu');
-                for (var i = 0; i < els.length; i++) {
-                  var el = els[i];
-                  if (!el || el.style.display === 'none' || el.style.visibility === 'hidden') continue;
-                  var r = el.getBoundingClientRect();
-                  if (r.width <= 0 || r.height <= 0) continue;
-                  var curLeft = parseFloat(el.style.left);
-                  var curTop = parseFloat(el.style.top);
-                  if (!isNaN(curLeft)) {
-                    var maxLeft = Math.max(4, vw - Math.min(r.width, vw - 8) - 4);
-                    if (curLeft < 4) el.style.left = '4px';
-                    else if (curLeft > maxLeft) el.style.left = maxLeft + 'px';
-                  }
-                  if (!isNaN(curTop)) {
-                    var maxTop = Math.max(4, vh - Math.min(r.height, vh - 8) - 4);
-                    if (curTop < 4) el.style.top = '4px';
-                    else if (curTop > maxTop) el.style.top = maxTop + 'px';
-                  }
-                }
-              } catch (_) {}
-            };
-            var scheduleClamp = function() {
-              if (clampTimer) return;
-              clampTimer = setTimeout(function() {
-                clampTimer = null;
-                clampFloating();
-              }, 120);
-            };
-            var obs = new MutationObserver(scheduleClamp);
-            if (document.body) {
-              obs.observe(document.body, { childList: true, subtree: false, attributes: true, attributeFilter: ['style', 'class'] });
-            }
-            window.addEventListener('resize', scheduleClamp);
-            window.__dntVneduClampObserver = obs;
-            scheduleClamp();
-          }
-        })();
-      ''');
-    } catch (_) {}
+      final isDarkNow = mounted && Theme.of(context).brightness == Brightness.dark;
+      final appCss = await rootBundle
+          .loadString('assets/extension/mobile/vnedu-mobile-app.css');
+      final appJs = await rootBundle
+          .loadString('assets/extension/mobile/vnedu-mobile-app.js');
+      await controller.evaluateJavascript(
+        source:
+            'document.documentElement.classList.toggle("dnt-vnedu-dark", $isDarkNow);'
+            '(function(cssText){'
+            '  var st = document.getElementById("dnt-vnedu-mobile-fit");'
+            '  if (!st) {'
+            '    st = document.createElement("style");'
+            '    st.id = "dnt-vnedu-mobile-fit";'
+            '    (document.head || document.documentElement).appendChild(st);'
+            '  }'
+            '  st.textContent = cssText;'
+            '})(${jsonEncode(appCss)});',
+      );
+      await controller.evaluateJavascript(source: appJs);
+    } catch (e) {
+      debugPrint('vnEdu mobile app UI inject warning: $e');
+    }
 
     // Auto-sync once when teacher enters vnEdu workspace (e.g. /v5/ or /giao-vien)
     if (isWorkspacePage &&
@@ -1072,6 +1009,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             '  document.body.classList.toggle("dark-mode", $isDark);'
             '  document.body.style.zoom = "${scale.toStringAsFixed(2)}";'
             '}',
+      );
+    } catch (_) {}
+    try {
+      await _bridge.pageController?.evaluateJavascript(
+        source:
+            'document.documentElement.classList.toggle("dnt-vnedu-dark", $isDark);',
       );
     } catch (_) {}
   }
