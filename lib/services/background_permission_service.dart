@@ -273,6 +273,18 @@ class BackgroundPermissionService {
     }
   }
 
+  Future<String> getNetworkType() async {
+    if (!Platform.isAndroid) return 'wifi';
+    try {
+      final res = await _channel.invokeMethod<String>('getNetworkType');
+      final t = (res ?? '').trim().toLowerCase();
+      if (t == 'wifi' || t == 'mobile' || t == 'none') return t;
+      return 'wifi';
+    } catch (_) {
+      return 'wifi';
+    }
+  }
+
   Future<void> openAppBatterySettings() async {
     if (!Platform.isAndroid) return;
     try {

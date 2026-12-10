@@ -155,7 +155,8 @@ def configure_android():
                 '        <activity\n'
                 '            android:name=".FaceScanActivity"\n'
                 '            android:exported="false"\n'
-                '            android:screenOrientation="portrait"\n'
+                '            android:screenOrientation="fullSensor"\n'
+                '            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"\n'
                 '            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />\n'
                 '    </application>'
             )
@@ -371,6 +372,8 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.RingtoneManager
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -851,6 +854,38 @@ class MainActivity : FlutterActivity() {{
                         }} catch (_: Throwable) {{
                             pendingFaceScanResult = null
                             result.success(null)
+                        }}
+                    }}
+                    "getNetworkType" -> {{
+                        try {{
+                            val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+                            var netType = "none"
+                            if (cm != null) {{
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                                    val net = cm.activeNetwork
+                                    val caps = if (net != null) cm.getNetworkCapabilities(net) else null
+                                    if (caps != null) {{
+                                        netType = when {{
+                                            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+                                            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "wifi"
+                                            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "mobile"
+                                            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ->
+                                                if (cm.isActiveNetworkMetered) "mobile" else "wifi"
+                                            else -> "none"
+                                        }}
+                                    }}
+                                }} else {{
+                                    @Suppress("DEPRECATION")
+                                    val info = cm.activeNetworkInfo
+                                    @Suppress("DEPRECATION")
+                                    if (info != null && info.isConnected) {{
+                                        netType = if (info.type == ConnectivityManager.TYPE_WIFI || info.type == ConnectivityManager.TYPE_ETHERNET) "wifi" else "mobile"
+                                    }}
+                                }}
+                            }}
+                            result.success(netType)
+                        }} catch (_: Throwable) {{
+                            result.success("wifi")
                         }}
                     }}
                     else -> result.notImplemented()
@@ -2028,11 +2063,15 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.content.res.Configuration
+import android.view.Surface
 import androidx.activity.ComponentActivity
+import androidx.camera.core.AspectRatio
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
@@ -2113,6 +2152,14 @@ class FaceScanActivity : ComponentActivity() {
     private lateinit var captureToggleBtn: TextView
     private lateinit var galleryBtn: TextView
     private lateinit var flipBtn: TextView
+    private lateinit var compactModeBtn: TextView
+    private lateinit var studentChipScroll: HorizontalScrollView
+    private lateinit var studentChipRow: LinearLayout
+    private var userCompactOverride: Boolean? = null
+    private var lastOverlayFaces: List<OverlayFace> = emptyList()
+    private var lastOverlayImgW: Int = 1
+    private var lastOverlayImgH: Int = 1
+    private var lastOverlayFitCenter: Boolean = false
 
     private val cameraExecutor = Executors.newSingleThreadExecutor()
     private val isProcessing = AtomicBoolean(false)
@@ -2122,6 +2169,8 @@ class FaceScanActivity : ComponentActivity() {
     private var lastFrameMs: Long = 0L
     private var lensFacing: Int = CameraSelector.LENS_FACING_BACK
     private var cameraProvider: ProcessCameraProvider? = null
+    private var previewUseCase: Preview? = null
+    private var analysisUseCase: ImageAnalysis? = null
     private var cameraStarted: Boolean = false
     private var frozenBitmap: Bitmap? = null
 
@@ -2298,8 +2347,23 @@ class FaceScanActivity : ComponentActivity() {
             bindCameraUseCases()
         }
 
+        compactModeBtn = createPillButton("# Gọn số") {
+            val curPin = resolvePinMode(lastOverlayFaces)
+            userCompactOverride = !curPin
+            applyOverlayAndChips(lastOverlayFaces, lastOverlayImgW, lastOverlayImgH, lastOverlayFitCenter)
+        }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                marginEnd = dp(6f)
+            }
+        }
+
         topBar.addView(closeBtn)
         topBar.addView(statusLabel)
+        topBar.addView(compactModeBtn)
         topBar.addView(flipBtn)
         root.addView(topBar)
 
@@ -2332,6 +2396,22 @@ class FaceScanActivity : ComponentActivity() {
                 bottomMargin = dp(12f)
             }
         }
+        studentChipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        studentChipScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            visibility = View.GONE
+            addView(studentChipRow)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                bottomMargin = dp(8f)
+            }
+        }
+        bottomBox.addView(studentChipScroll)
         bottomBox.addView(hintText)
 
         val btnRow = LinearLayout(this).apply {
@@ -2413,6 +2493,77 @@ class FaceScanActivity : ComponentActivity() {
         }
     }
 
+    private fun resolvePinMode(faces: List<OverlayFace>): Boolean {
+        val recognizedCount = faces.count { it.hoTen != null && it.candidates.isNotEmpty() }
+        if (recognizedCount == 0) return false
+        return userCompactOverride ?: (recognizedCount >= 4)
+    }
+
+    private fun applyOverlayAndChips(faces: List<OverlayFace>, imgW: Int, imgH: Int, fitCenter: Boolean) {
+        lastOverlayFaces = faces
+        lastOverlayImgW = imgW
+        lastOverlayImgH = imgH
+        lastOverlayFitCenter = fitCenter
+
+        val recognized = faces
+            .filter { it.hoTen != null && it.candidates.isNotEmpty() }
+            .sortedBy { it.left }
+        val pinMode = resolvePinMode(faces)
+
+        if (recognized.size >= 2) {
+            compactModeBtn.visibility = View.VISIBLE
+            compactModeBtn.text = if (pinMode) "Hiện tên" else "# Gọn số"
+        } else {
+            compactModeBtn.visibility = View.GONE
+        }
+
+        overlayView.updateFaces(faces, imgW, imgH, fitCenter, pinMode)
+
+        studentChipRow.removeAllViews()
+        if (pinMode && recognized.isNotEmpty()) {
+            for ((idx, f) in recognized.withIndex()) {
+                val pct = (f.score * 100f).toInt().coerceIn(45, 99)
+                val nameText = if (f.isCertain) f.hoTen!! else "${f.hoTen}?"
+                val chip = TextView(this).apply {
+                    text = "${idx + 1}. $nameText • $pct%"
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
+                    background = GradientDrawable().apply {
+                        setColor(
+                            if (f.isCertain) Color.argb(190, 6, 95, 70)
+                            else Color.argb(190, 146, 64, 14)
+                        )
+                        cornerRadius = dp(18f).toFloat()
+                        setStroke(
+                            dp(1.2f),
+                            if (f.isCertain) Color.argb(230, 52, 211, 153)
+                            else Color.argb(230, 251, 191, 36)
+                        )
+                    }
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginEnd = dp(6f)
+                    }
+                    setOnClickListener {
+                        if (f.isCertain || f.candidates.size == 1) {
+                            returnSelectedStudent(f.candidates[0])
+                        } else {
+                            showSuspectCandidatesDialog(f.candidates)
+                        }
+                    }
+                }
+                studentChipRow.addView(chip)
+            }
+            studentChipScroll.visibility = View.VISIBLE
+        } else {
+            studentChipScroll.visibility = View.GONE
+        }
+    }
+
     private fun ensureCameraAndStart() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
@@ -2447,7 +2598,8 @@ class FaceScanActivity : ComponentActivity() {
         flipBtn.visibility = View.VISIBLE
         try { frozenBitmap?.recycle() } catch (_: Throwable) {}
         frozenBitmap = null
-        overlayView.updateFaces(emptyList(), 1, 1, false)
+        userCompactOverride = null
+        applyOverlayAndChips(emptyList(), 1, 1, false)
         updateActionButtonStyle(captureToggleBtn, "Chụp / Dừng", Color.parseColor("#0284C7"), Color.parseColor("#7DD3FC"))
         hintText.text = "Hướng camera vào học sinh — Chạm tên để xem hồ sơ hoặc ấn Chụp để dừng"
         if (!cameraStarted) {
@@ -2464,7 +2616,8 @@ class FaceScanActivity : ComponentActivity() {
             previewView.visibility = View.INVISIBLE
             frozenImageView.visibility = View.VISIBLE
             flipBtn.visibility = View.GONE
-            overlayView.updateFaces(emptyList(), 1, 1, true)
+            userCompactOverride = null
+            applyOverlayAndChips(emptyList(), 1, 1, true)
             updateActionButtonStyle(captureToggleBtn, "Quay lại camera", Color.parseColor("#059669"), Color.parseColor("#6EE7B7"))
             hintText.text = "Đang nhận diện khuôn mặt trong ảnh đã chọn..."
         }
@@ -2747,9 +2900,16 @@ class FaceScanActivity : ComponentActivity() {
 
         runOnUiThread {
             previewView.visibility = View.INVISIBLE
+            frozenImageView.scaleType = if (isFromGallery) {
+                ImageView.ScaleType.FIT_CENTER
+            } else {
+                ImageView.ScaleType.CENTER_CROP
+            }
             frozenImageView.setImageBitmap(bmp)
             frozenImageView.visibility = View.VISIBLE
             flipBtn.visibility = View.GONE
+            userCompactOverride = null
+            applyOverlayAndChips(emptyList(), imgW, imgH, isFromGallery)
             if (oldFrozen != null && oldFrozen != bmp) {
                 try { oldFrozen.recycle() } catch (_: Throwable) {}
             }
@@ -2811,7 +2971,7 @@ class FaceScanActivity : ComponentActivity() {
                 }
                 runOnUiThread {
                     if (!isFrozen.get()) return@runOnUiThread
-                    overlayView.updateFaces(results, imgW, imgH, true)
+                    applyOverlayAndChips(results, imgW, imgH, isFromGallery)
                     hintText.text = when {
                         certainCount > 0 && suspectCount > 0 -> "Nhận diện chắc chắn $certainCount, nghi ngờ $suspectCount — Chạm vào tên để xem"
                         certainCount > 0 -> "Đã nhận diện $certainCount/${results.size} học sinh — Chạm vào tên để mở hồ sơ"
@@ -2896,20 +3056,54 @@ class FaceScanActivity : ComponentActivity() {
     }
 
     @Suppress("DEPRECATION")
+    private fun currentDisplayRotation(): Int {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display?.rotation ?: Surface.ROTATION_0
+            } else {
+                windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_0
+            }
+        } catch (_: Throwable) {
+            Surface.ROTATION_0
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val rot = currentDisplayRotation()
+        try { previewUseCase?.targetRotation = rot } catch (_: Throwable) {}
+        try { analysisUseCase?.targetRotation = rot } catch (_: Throwable) {}
+        liveTracks.clear()
+        if (!isFrozen.get()) {
+            applyOverlayAndChips(emptyList(), 1, 1, false)
+        } else {
+            overlayView.post { overlayView.invalidate() }
+        }
+    }
+
+    @Suppress("DEPRECATION")
     private fun bindCameraUseCases() {
         val provider = cameraProvider ?: return
+        val displayRot = currentDisplayRotation()
         val selector = CameraSelector.Builder()
             .requireLensFacing(lensFacing)
             .build()
 
-        val preview = Preview.Builder().build().also {
-            it.setSurfaceProvider(previewView.surfaceProvider)
-        }
+        val preview = Preview.Builder()
+            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setTargetRotation(displayRot)
+            .build().also {
+                it.setSurfaceProvider(previewView.surfaceProvider)
+            }
 
         val analysis = ImageAnalysis.Builder()
-            .setTargetResolution(Size(640, 480))
+            .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+            .setTargetRotation(displayRot)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
+
+        previewUseCase = preview
+        analysisUseCase = analysis
 
         analysis.setAnalyzer(cameraExecutor) { imageProxy ->
             processImageProxy(imageProxy)
@@ -2979,7 +3173,10 @@ class FaceScanActivity : ComponentActivity() {
                     val box = face.boundingBox
                     val tooSmall = min(box.width(), box.height()) < 42
                     val tooTurned = abs(face.headEulerAngleY) > 36f || abs(face.headEulerAngleZ) > 35f
-                    if (tooSmall || tooTurned) {
+                    if (tooTurned) {
+                        continue
+                    }
+                    if (tooSmall) {
                         results.add(
                             OverlayFace(
                                 left = box.left.toFloat(),
@@ -2989,7 +3186,7 @@ class FaceScanActivity : ComponentActivity() {
                                 hoTen = null,
                                 lop = null,
                                 score = -1f,
-                                qualityHint = if (tooTurned) "Quay thẳng mặt hơn" else "Đưa lại gần hơn"
+                                qualityHint = "Đưa lại gần hơn"
                             )
                         )
                         continue
@@ -3032,7 +3229,7 @@ class FaceScanActivity : ComponentActivity() {
                 try { uprightBmp.recycle() } catch (_: Throwable) {}
                 runOnUiThread {
                     if (!isFrozen.get()) {
-                        overlayView.updateFaces(results, imgW, imgH, false)
+                        applyOverlayAndChips(results, imgW, imgH, false)
                     }
                 }
                 isProcessing.set(false)
@@ -3125,72 +3322,149 @@ class FaceScanActivity : ComponentActivity() {
         private var srcW: Int = 1
         private var srcH: Int = 1
         private var isFitCenter: Boolean = false
+        private var isPinMode: Boolean = false
         private val hitTargets = mutableListOf<HitTarget>()
 
         private val matchedBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#10B981")
+            color = Color.argb(220, 16, 185, 129)
             style = Paint.Style.STROKE
-            strokeWidth = dp(3f).toFloat()
+            strokeWidth = dp(2.4f).toFloat()
         }
         private val unknownBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(190, 251, 191, 36)
+            color = Color.argb(165, 251, 191, 36)
             style = Paint.Style.STROKE
-            strokeWidth = dp(2f).toFloat()
+            strokeWidth = dp(1.8f).toFloat()
         }
         private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(232, 6, 78, 59)
+            color = Color.argb(105, 6, 78, 59)
             style = Paint.Style.FILL
         }
         private val badgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#34D399")
+            color = Color.argb(215, 52, 211, 153)
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.5f).toFloat()
+            strokeWidth = dp(1.2f).toFloat()
         }
         private val suspectBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#F59E0B")
+            color = Color.argb(215, 245, 158, 11)
             style = Paint.Style.STROKE
-            strokeWidth = dp(2.8f).toFloat()
+            strokeWidth = dp(2.2f).toFloat()
         }
         private val suspectBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(232, 120, 53, 15)
+            color = Color.argb(105, 120, 53, 15)
             style = Paint.Style.FILL
         }
         private val suspectBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#FBBF24")
+            color = Color.argb(215, 251, 191, 36)
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.5f).toFloat()
+            strokeWidth = dp(1.2f).toFloat()
+        }
+        private val unknownBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(95, 15, 23, 42)
+            style = Paint.Style.FILL
+        }
+        private val leaderLinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(175, 255, 255, 255)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.2f).toFloat()
+        }
+        private val nameTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 14.5f, resources.displayMetrics)
+            typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(3.5f, 0f, 1.5f, Color.argb(220, 0, 0, 0))
+        }
+        private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#A7F3D0")
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11.5f, resources.displayMetrics)
+            typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(3.0f, 0f, 1.2f, Color.argb(220, 0, 0, 0))
         }
         private val suspectSubTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FDE68A")
             textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11.5f, resources.displayMetrics)
             typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(3.0f, 0f, 1.2f, Color.argb(220, 0, 0, 0))
         }
-        private val unknownBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(180, 15, 23, 42)
+        private val pinCertainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 5, 150, 105)
             style = Paint.Style.FILL
         }
-        private val nameTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 15f, resources.displayMetrics)
-            typeface = Typeface.DEFAULT_BOLD
+        private val pinSuspectPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 217, 119, 6)
+            style = Paint.Style.FILL
         }
-        private val subTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.parseColor("#A7F3D0")
+        private val pinBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.4f).toFloat()
+        }
+        private val pinNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
             textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12f, resources.displayMetrics)
             typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
         }
         private val unknownTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.parseColor("#FDE68A")
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11.5f, resources.displayMetrics)
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
             typeface = Typeface.DEFAULT_BOLD
+            setShadowLayer(3.0f, 0f, 1.2f, Color.argb(220, 0, 0, 0))
         }
 
-        fun updateFaces(newFaces: List<OverlayFace>, imgW: Int, imgH: Int, fitCenter: Boolean) {
+        fun updateFaces(newFaces: List<OverlayFace>, imgW: Int, imgH: Int, fitCenter: Boolean, pinMode: Boolean = false) {
             faces = newFaces
             srcW = max(1, imgW)
             srcH = max(1, imgH)
             isFitCenter = fitCenter
+            isPinMode = pinMode
             invalidate()
+        }
+
+        private fun placeNonOverlappingRect(
+            preferredLeft: Float,
+            preferredTop: Float,
+            altBottomTop: Float,
+            w: Float,
+            h: Float,
+            minTop: Float,
+            maxBottom: Float,
+            placed: MutableList<RectF>
+        ): RectF {
+            val pad = dp(3f).toFloat()
+            fun overlaps(r: RectF): Boolean {
+                for (p in placed) {
+                    if (r.left < p.right + pad &&
+                        r.right + pad > p.left &&
+                        r.top < p.bottom + pad &&
+                        r.bottom + pad > p.top
+                    ) {
+                        return true
+                    }
+                }
+                return false
+            }
+
+            val candidatesY = mutableListOf<Float>()
+            candidatesY.add(preferredTop.coerceIn(minTop, max(minTop, maxBottom - h)))
+            candidatesY.add(altBottomTop.coerceIn(minTop, max(minTop, maxBottom - h)))
+            val step = h + dp(4f).toFloat()
+            for (k in 1..6) {
+                val up = preferredTop - k * step
+                if (up >= minTop) candidatesY.add(up)
+                val down = altBottomTop + k * step
+                if (down + h <= maxBottom) candidatesY.add(down)
+            }
+            for (y in candidatesY) {
+                val cand = RectF(preferredLeft, y, preferredLeft + w, y + h)
+                if (!overlaps(cand)) {
+                    placed.add(cand)
+                    return cand
+                }
+            }
+            val fallbackY = preferredTop.coerceIn(minTop, max(minTop, maxBottom - h))
+            val fallback = RectF(preferredLeft, fallbackY, preferredLeft + w, fallbackY + h)
+            placed.add(fallback)
+            return fallback
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -3208,36 +3482,132 @@ class FaceScanActivity : ComponentActivity() {
             val dx = (vw - srcW * scale) / 2f
             val dy = (vh - srcH * scale) / 2f
 
-            val cornerR = dp(12f).toFloat()
-            val padH = dp(12f).toFloat()
-            val padV = dp(7f).toFloat()
-            val gap = dp(7f).toFloat()
-            val touchMargin = dp(14f).toFloat()
+            val multiCrowd = faces.size >= 3
+            nameTextPaint.textSize = TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_SP,
+                if (multiCrowd) 11.5f else 14.5f,
+                resources.displayMetrics
+            )
+            val subSp = if (multiCrowd) 9.5f else 11.5f
+            subTextPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, subSp, resources.displayMetrics)
+            suspectSubTextPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, subSp, resources.displayMetrics)
 
+            val cornerR = dp(if (multiCrowd) 8f else 12f).toFloat()
+            val padH = dp(if (multiCrowd) 7f else 11f).toFloat()
+            val padV = dp(if (multiCrowd) 3.5f else 6.5f).toFloat()
+            val gap = dp(if (multiCrowd) 4f else 7f).toFloat()
+            val touchMargin = dp(if (multiCrowd) 6f else 12f).toFloat()
+            val isLandscape = vw > vh
+            val minTop = dp(if (isLandscape) 60f else 82f).toFloat()
+            val maxBottom = vh - dp(if (isLandscape) 96f else 128f).toFloat()
+            val placedBadges = mutableListOf<RectF>()
+
+            // Vẽ tất cả khung mặt trước để nhãn nổi rõ ở lớp trên
+            for (f in faces) {
+                val boxRect = RectF(
+                    f.left * scale + dx,
+                    f.top * scale + dy,
+                    f.right * scale + dx,
+                    f.bottom * scale + dy
+                )
+                val boxPaint = if (f.hoTen != null && f.candidates.isNotEmpty()) {
+                    if (f.isCertain) matchedBoxPaint else suspectBoxPaint
+                } else {
+                    unknownBoxPaint
+                }
+                canvas.drawRoundRect(boxRect, cornerR, cornerR, boxPaint)
+            }
+
+            // Chế độ Đánh số gọn (1, 2, 3...) khi có nhiều học sinh -> 0% chồng chéo, nhìn rõ cả lớp
+            if (isPinMode) {
+                val recognized = faces
+                    .filter { it.hoTen != null && it.candidates.isNotEmpty() }
+                    .sortedBy { it.left }
+                val pinD = dp(22f).toFloat()
+                val pinR = pinD / 2f
+                val pinBottomLimit = vh - dp(if (isLandscape) 136f else 176f).toFloat()
+                for ((idx, f) in recognized.withIndex()) {
+                    val left = f.left * scale + dx
+                    val top = f.top * scale + dy
+                    val right = f.right * scale + dx
+                    val bottom = f.bottom * scale + dy
+                    val boxRect = RectF(left, top, right, bottom)
+                    val centerX = (left + right) / 2f
+
+                    val prefLeft = (centerX - pinR).coerceIn(dp(6f).toFloat(), max(dp(6f).toFloat(), vw - pinD - dp(6f)))
+                    val pinRect = placeNonOverlappingRect(
+                        prefLeft, top - pinD - dp(3f), bottom + dp(3f), pinD, pinD,
+                        minTop, pinBottomLimit, placedBadges
+                    )
+                    val pcx = pinRect.centerX()
+                    val pcy = pinRect.centerY()
+                    val fillPaint = if (f.isCertain) pinCertainPaint else pinSuspectPaint
+                    canvas.drawCircle(pcx, pcy, pinR, fillPaint)
+                    canvas.drawCircle(pcx, pcy, pinR, pinBorderPaint)
+                    val numY = pcy - (pinNumPaint.ascent() + pinNumPaint.descent()) / 2f
+                    canvas.drawText("${idx + 1}", pcx, numY, pinNumPaint)
+
+                    hitTargets.add(
+                        HitTarget(
+                            RectF(
+                                pinRect.left - touchMargin,
+                                pinRect.top - touchMargin,
+                                pinRect.right + touchMargin,
+                                pinRect.bottom + touchMargin
+                            ),
+                            f.isCertain,
+                            f.candidates
+                        )
+                    )
+                    hitTargets.add(
+                        HitTarget(
+                            RectF(
+                                boxRect.left - touchMargin,
+                                boxRect.top - touchMargin,
+                                boxRect.right + touchMargin,
+                                boxRect.bottom + touchMargin
+                            ),
+                            f.isCertain,
+                            f.candidates
+                        )
+                    )
+                }
+                return
+            }
+
+            val hasRecognized = faces.any { it.hoTen != null && it.candidates.isNotEmpty() }
+
+            // Vẽ nhãn bán trong suốt + tránh đè lên nhau (khi hiện tên trực tiếp)
             for (f in faces) {
                 val left = f.left * scale + dx
                 val top = f.top * scale + dy
                 val right = f.right * scale + dx
                 val bottom = f.bottom * scale + dy
                 val boxRect = RectF(left, top, right, bottom)
+                val centerX = (left + right) / 2f
 
                 if (f.hoTen != null && f.candidates.isNotEmpty()) {
-                    val boxPaint = if (f.isCertain) matchedBoxPaint else suspectBoxPaint
                     val bgPaint = if (f.isCertain) badgeBgPaint else suspectBgPaint
                     val borderPaint = if (f.isCertain) badgeBorderPaint else suspectBorderPaint
                     val sPaint = if (f.isCertain) subTextPaint else suspectSubTextPaint
 
-                    canvas.drawRoundRect(boxRect, cornerR, cornerR, boxPaint)
-
                     val pct = (f.score * 100f).toInt().coerceIn(45, 99)
-                    val title = if (f.isCertain) f.hoTen else "Có thể: ${f.hoTen}?"
-                    val lopText = if (!f.lop.isNullOrBlank()) "Lớp ${f.lop}" else "Học sinh"
-                    val sub = if (f.isCertain) {
-                        "$lopText • $pct% • Chạm xem ›"
-                    } else if (f.candidates.size > 1) {
-                        "$lopText • $pct% • ${f.candidates.size} gợi ý ›"
+                    val title = if (f.isCertain) {
+                        f.hoTen
+                    } else if (multiCrowd) {
+                        "${f.hoTen}?"
                     } else {
-                        "$lopText • $pct% • Nghi ngờ ›"
+                        "Có thể: ${f.hoTen}?"
+                    }
+                    val lopShort = if (!f.lop.isNullOrBlank()) f.lop else "HS"
+                    val sub = if (multiCrowd) {
+                        if (f.isCertain) "$lopShort • $pct%" else "$lopShort • $pct% ›"
+                    } else if (f.isCertain) {
+                        "Lớp $lopShort • $pct% • Chạm xem ›"
+                    } else if (f.candidates.size > 1) {
+                        "Lớp $lopShort • $pct% • ${f.candidates.size} gợi ý ›"
+                    } else {
+                        "Lớp $lopShort • $pct% • Nghi ngờ ›"
                     }
 
                     val titleW = nameTextPaint.measureText(title)
@@ -3247,18 +3617,37 @@ class FaceScanActivity : ComponentActivity() {
                     val line2H = sPaint.fontSpacing
                     val badgeH = line1H + line2H + padV * 2f
 
-                    val centerX = (left + right) / 2f
-                    val badgeLeft = (centerX - badgeW / 2f).coerceIn(dp(8f).toFloat(), max(dp(8f).toFloat(), vw - badgeW - dp(8f)))
+                    val badgeLeft = (centerX - badgeW / 2f).coerceIn(
+                        dp(6f).toFloat(),
+                        max(dp(6f).toFloat(), vw - badgeW - dp(6f))
+                    )
                     val preferTop = top - gap - badgeH
-                    val badgeTop = if (preferTop >= dp(88f)) {
-                        preferTop
-                    } else {
-                        min(vh - badgeH - dp(132f), bottom + gap)
-                    }
-                    val badgeRect = RectF(badgeLeft, badgeTop, badgeLeft + badgeW, badgeTop + badgeH)
+                    val altBottom = bottom + gap
+                    val badgeRect = placeNonOverlappingRect(
+                        badgeLeft, preferTop, altBottom, badgeW, badgeH,
+                        minTop, maxBottom, placedBadges
+                    )
 
-                    canvas.drawRoundRect(badgeRect, dp(12f).toFloat(), dp(12f).toFloat(), bgPaint)
-                    canvas.drawRoundRect(badgeRect, dp(12f).toFloat(), dp(12f).toFloat(), borderPaint)
+                    val distFromFace = if (badgeRect.bottom < top) {
+                        top - badgeRect.bottom
+                    } else if (badgeRect.top > bottom) {
+                        badgeRect.top - bottom
+                    } else {
+                        0f
+                    }
+                    if (distFromFace > gap + dp(4f)) {
+                        leaderLinePaint.color = if (f.isCertain) {
+                            Color.argb(180, 52, 211, 153)
+                        } else {
+                            Color.argb(180, 251, 191, 36)
+                        }
+                        val startY = if (badgeRect.bottom < top) badgeRect.bottom else badgeRect.top
+                        val endY = if (badgeRect.bottom < top) top else bottom
+                        canvas.drawLine(badgeRect.centerX(), startY, centerX, endY, leaderLinePaint)
+                    }
+
+                    canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), bgPaint)
+                    canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), borderPaint)
 
                     val textX = badgeRect.left + padH
                     val titleY = badgeRect.top + padV - nameTextPaint.ascent()
@@ -3266,24 +3655,41 @@ class FaceScanActivity : ComponentActivity() {
                     canvas.drawText(title, textX, titleY, nameTextPaint)
                     canvas.drawText(sub, textX, subY, sPaint)
 
-                    val unionHit = RectF(
-                        min(boxRect.left, badgeRect.left) - touchMargin,
-                        min(boxRect.top, badgeRect.top) - touchMargin,
-                        max(boxRect.right, badgeRect.right) + touchMargin,
-                        max(boxRect.bottom, badgeRect.bottom) + touchMargin
+                    hitTargets.add(
+                        HitTarget(
+                            RectF(
+                                badgeRect.left - touchMargin,
+                                badgeRect.top - touchMargin,
+                                badgeRect.right + touchMargin,
+                                badgeRect.bottom + touchMargin
+                            ),
+                            f.isCertain,
+                            f.candidates
+                        )
                     )
-                    hitTargets.add(HitTarget(unionHit, f.isCertain, f.candidates))
-                } else {
-                    canvas.drawRoundRect(boxRect, cornerR, cornerR, unknownBoxPaint)
+                    hitTargets.add(
+                        HitTarget(
+                            RectF(
+                                boxRect.left - touchMargin,
+                                boxRect.top - touchMargin,
+                                boxRect.right + touchMargin,
+                                boxRect.bottom + touchMargin
+                            ),
+                            f.isCertain,
+                            f.candidates
+                        )
+                    )
+                } else if (!hasRecognized && (!multiCrowd || f.qualityHint != null)) {
                     val label = f.qualityHint ?: if (students.isEmpty()) "Chưa đồng bộ ảnh HS" else "Chưa nhận diện"
-                    val lw = unknownTextPaint.measureText(label) + dp(14f)
-                    val lh = unknownTextPaint.fontSpacing + dp(8f)
-                    val cx = (left + right) / 2f
-                    val lx = (cx - lw / 2f).coerceIn(dp(8f).toFloat(), max(dp(8f).toFloat(), vw - lw - dp(8f)))
-                    val ly = if (top - gap - lh >= dp(88f)) top - gap - lh else min(vh - lh - dp(132f), bottom + gap)
-                    val lRect = RectF(lx, ly, lx + lw, ly + lh)
-                    canvas.drawRoundRect(lRect, dp(10f).toFloat(), dp(10f).toFloat(), unknownBgPaint)
-                    canvas.drawText(label, lRect.left + dp(7f), lRect.top + dp(4f) - unknownTextPaint.ascent(), unknownTextPaint)
+                    val lw = unknownTextPaint.measureText(label) + dp(12f)
+                    val lh = unknownTextPaint.fontSpacing + dp(6f)
+                    val lx = (centerX - lw / 2f).coerceIn(dp(6f).toFloat(), max(dp(6f).toFloat(), vw - lw - dp(6f)))
+                    val lRect = placeNonOverlappingRect(
+                        lx, top - gap - lh, bottom + gap, lw, lh,
+                        minTop, maxBottom, placedBadges
+                    )
+                    canvas.drawRoundRect(lRect, dp(8f).toFloat(), dp(8f).toFloat(), unknownBgPaint)
+                    canvas.drawText(label, lRect.left + dp(6f), lRect.top + dp(3f) - unknownTextPaint.ascent(), unknownTextPaint)
                 }
             }
         }

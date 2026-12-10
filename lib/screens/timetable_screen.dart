@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/lesson_alarm_service.dart';
 import '../services/offline_cache_service.dart';
@@ -33,9 +34,12 @@ class TimetableScreen extends StatefulWidget {
   State<TimetableScreen> createState() => _TimetableScreenState();
 }
 
+enum _LessonTimeState { past, current, next, upcoming }
+
 class _TimetableScreenState extends State<TimetableScreen> {
   String _selectedWeek = '';
   late int _selectedThu; // 2..7
+  Timer? _clockTimer;
 
   @override
   void initState() {
@@ -43,6 +47,91 @@ class _TimetableScreenState extends State<TimetableScreen> {
     final wd = DateTime.now().weekday; // 1=Mon..7=Sun
     _selectedThu = widget.initialThuNum ?? ((wd >= 1 && wd <= 6) ? wd + 1 : 2);
     _syncDefaultWeek();
+    _clockTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _clockTimer?.cancel();
+    super.dispose();
+  }
+
+  String _formatMinutesDelta(int mins) {
+    if (mins <= 1) return '1p';
+    if (mins < 60) return '${mins}p';
+    final h = mins ~/ 60;
+    final m = mins % 60;
+    return m == 0 ? '${h}g' : '${h}g ${m}p';
+  }
+
+  Map<String, ({_LessonTimeState state, String label})> _computeTimeStates(
+      List<LessonEntry> lessons) {
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final nowMin = now.hour * 60 + now.minute;
+
+    // Sắp xếp theo thời gian bắt đầu để xác định đúng tiết kế tiếp gần nhất
+    final entries = lessons.map((l) {
+      final tNum = int.tryParse(l.tietTkb.replaceAll(RegExp(r'\D'), '')) ?? 1;
+      final tr = widget.bellSettings.computePeriodTime(l.buoi, tNum);
+      final d = _parseLessonDate(l.ngayFull);
+      return (lesson: l, tr: tr, date: d);
+    }).toList()
+      ..sort((a, b) => a.tr.startMinutes.compareTo(b.tr.startMinutes));
+
+    final out = <String, ({_LessonTimeState state, String label})>{};
+    bool foundNext = false;
+
+    for (final item in entries) {
+      final l = item.lesson;
+      final tr = item.tr;
+      final d = item.date;
+
+      if (d != null) {
+        final ld = DateTime(d.year, d.month, d.day);
+        if (ld.isBefore(today)) {
+          out[l.uniqueKey] = (state: _LessonTimeState.past, label: 'Đã dạy');
+          continue;
+        }
+        if (ld.isAfter(today)) {
+          out[l.uniqueKey] =
+              (state: _LessonTimeState.upcoming, label: 'Sắp tới');
+          continue;
+        }
+      } else {
+        // Fallback nếu thiếu ngày: chỉ coi là hôm nay khi đang xem đúng thứ hôm nay
+        if (now.weekday + 1 != _selectedThu) {
+          final isBeforeToday = _selectedThu < (now.weekday + 1);
+          out[l.uniqueKey] = isBeforeToday
+              ? (state: _LessonTimeState.past, label: 'Đã dạy')
+              : (state: _LessonTimeState.upcoming, label: 'Sắp tới');
+          continue;
+        }
+      }
+
+      // Đúng ngày hôm nay
+      if (nowMin >= tr.endMinutes) {
+        out[l.uniqueKey] = (state: _LessonTimeState.past, label: 'Đã dạy');
+      } else if (nowMin >= tr.startMinutes && nowMin < tr.endMinutes) {
+        final rem = tr.endMinutes - nowMin;
+        out[l.uniqueKey] = (
+          state: _LessonTimeState.current,
+          label: 'Đang dạy • còn ${_formatMinutesDelta(rem)}',
+        );
+      } else if (!foundNext) {
+        foundNext = true;
+        final wait = tr.startMinutes - nowMin;
+        final label = wait <= 180
+            ? 'Sắp tới • ${_formatMinutesDelta(wait)} nữa'
+            : 'Sắp tới';
+        out[l.uniqueKey] = (state: _LessonTimeState.next, label: label);
+      } else {
+        out[l.uniqueKey] = (state: _LessonTimeState.upcoming, label: 'Sắp tới');
+      }
+    }
+    return out;
   }
 
   @override
@@ -657,12 +746,45 @@ class _TimetableScreenState extends State<TimetableScreen> {
           if (dayLessons.isNotEmpty) ...[
             Builder(
               builder: (_) {
+                final timeStates = _computeTimeStates(dayLessons);
                 final signedCnt = dayLessons
                     .where((l) => _signStatusText(l) == 'Đã ký SĐB')
                     .length;
                 final unsignedCnt = dayLessons
                     .where((l) => _signStatusText(l) == 'Chưa ký SĐB')
                     .length;
+                final pastCnt = dayLessons
+                    .where((l) =>
+                        timeStates[l.uniqueKey]?.state == _LessonTimeState.past)
+                    .length;
+                final upcomingCnt = dayLessons
+                    .where((l) {
+                      final st = timeStates[l.uniqueKey]?.state;
+                      return st == _LessonTimeState.next ||
+                          st == _LessonTimeState.upcoming;
+                    })
+                    .length;
+                LessonEntry? currentLesson;
+                for (final l in dayLessons) {
+                  if (timeStates[l.uniqueKey]?.state ==
+                      _LessonTimeState.current) {
+                    currentLesson = l;
+                    break;
+                  }
+                }
+                final extraParts = <String>[];
+                if (currentLesson != null) {
+                  extraParts.add(
+                      'Đang dạy: Tiết ${currentLesson.tietTkb} (${currentLesson.lop})');
+                } else {
+                  if (pastCnt > 0) extraParts.add('Đã dạy: $pastCnt');
+                  if (upcomingCnt > 0) extraParts.add('Sắp tới: $upcomingCnt');
+                }
+                final summaryText =
+                    'Thứ $_selectedThu: ${dayLessons.length} tiết'
+                    '${extraParts.isNotEmpty ? " • ${extraParts.join(" • ")}" : ""}'
+                    ' • Đã ký: $signedCnt'
+                    '${unsignedCnt > 0 ? " • Chưa ký: $unsignedCnt" : ""}';
                 return Container(
                   padding: const EdgeInsets.symmetric(
                       horizontal: 12, vertical: 8),
@@ -687,7 +809,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          'Thứ $_selectedThu: ${dayLessons.length} tiết • Đã ký: $signedCnt${unsignedCnt > 0 ? " • Chưa ký: $unsignedCnt" : ""}',
+                          summaryText,
                           style: TextStyle(
                             fontSize: 12.5,
                             fontWeight: FontWeight.w700,
@@ -752,55 +874,45 @@ class _TimetableScreenState extends State<TimetableScreen> {
                 ),
               ),
             )
-          else ...[
-            if (morning.isNotEmpty) ...[
-              const _SessionHeader(
-                  title: 'Buổi Sáng', icon: Icons.wb_sunny_outlined),
-              ...morning.map((l) {
-                    final tNum =
-                        int.tryParse(l.tietTkb.replaceAll(RegExp(r'\D'), '')) ??
-                            1;
-                    final timeRange =
-                        widget.bellSettings.computePeriodTime(l.buoi, tNum);
-                    final hasAlarm = alarmKeys.contains(l.uniqueKey);
-                    final alarmLabel = hasAlarm
-                        ? PeriodTimeRange.formatMinutes(timeRange.startMinutes -
-                            widget.bellSettings.leadMinutes)
-                        : '';
-                    return _LessonCard(
-                      lesson: l,
-                      statusLabel: _signStatusText(l),
-                      timeRangeLabel: timeRange.rangeLabel,
-                      alarmTimeLabel: alarmLabel,
-                      onTap: () => _openSignSheet(l),
-                    );
-                  }),
-            ],
-            if (afternoon.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              const _SessionHeader(
-                  title: 'Buổi Chiều', icon: Icons.wb_twilight_rounded),
-              ...afternoon.map((l) {
-                    final tNum =
-                        int.tryParse(l.tietTkb.replaceAll(RegExp(r'\D'), '')) ??
-                            1;
-                    final timeRange =
-                        widget.bellSettings.computePeriodTime(l.buoi, tNum);
-                    final hasAlarm = alarmKeys.contains(l.uniqueKey);
-                    final alarmLabel = hasAlarm
-                        ? PeriodTimeRange.formatMinutes(timeRange.startMinutes -
-                            widget.bellSettings.leadMinutes)
-                        : '';
-                    return _LessonCard(
-                      lesson: l,
-                      statusLabel: _signStatusText(l),
-                      timeRangeLabel: timeRange.rangeLabel,
-                      alarmTimeLabel: alarmLabel,
-                      onTap: () => _openSignSheet(l),
-                    );
-                  }),
-            ],
-          ],
+          else ...(() {
+            final timeStates = _computeTimeStates(dayLessons);
+            Widget buildCard(LessonEntry l) {
+              final tNum =
+                  int.tryParse(l.tietTkb.replaceAll(RegExp(r'\D'), '')) ?? 1;
+              final timeRange =
+                  widget.bellSettings.computePeriodTime(l.buoi, tNum);
+              final hasAlarm = alarmKeys.contains(l.uniqueKey);
+              final alarmLabel = hasAlarm
+                  ? PeriodTimeRange.formatMinutes(
+                      timeRange.startMinutes - widget.bellSettings.leadMinutes)
+                  : '';
+              final tsInfo = timeStates[l.uniqueKey] ??
+                  (state: _LessonTimeState.upcoming, label: 'Sắp tới');
+              return _LessonCard(
+                lesson: l,
+                statusLabel: _signStatusText(l),
+                timeRangeLabel: timeRange.rangeLabel,
+                alarmTimeLabel: alarmLabel,
+                timeState: tsInfo.state,
+                timeStateLabel: tsInfo.label,
+                onTap: () => _openSignSheet(l),
+              );
+            }
+
+            return <Widget>[
+              if (morning.isNotEmpty) ...[
+                const _SessionHeader(
+                    title: 'Buổi Sáng', icon: Icons.wb_sunny_outlined),
+                ...morning.map(buildCard),
+              ],
+              if (afternoon.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                const _SessionHeader(
+                    title: 'Buổi Chiều', icon: Icons.wb_twilight_rounded),
+                ...afternoon.map(buildCard),
+              ],
+            ];
+          })(),
         ],
       ),
     );
@@ -843,6 +955,8 @@ class _LessonCard extends StatelessWidget {
   final String statusLabel;
   final String timeRangeLabel;
   final String alarmTimeLabel;
+  final _LessonTimeState timeState;
+  final String timeStateLabel;
   final VoidCallback onTap;
 
   const _LessonCard({
@@ -850,6 +964,8 @@ class _LessonCard extends StatelessWidget {
     required this.statusLabel,
     required this.timeRangeLabel,
     required this.alarmTimeLabel,
+    required this.timeState,
+    required this.timeStateLabel,
     required this.onTap,
   });
 
@@ -859,110 +975,218 @@ class _LessonCard extends StatelessWidget {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final bool isUnsigned = statusLabel == 'Chưa ký SĐB';
     final bool isSigned = statusLabel == 'Đã ký SĐB';
+    final bool isCurrent = timeState == _LessonTimeState.current;
+    final bool isNext = timeState == _LessonTimeState.next;
+    final bool isPast = timeState == _LessonTimeState.past;
+
     final Color badgeColor = isUnsigned
         ? (isDark ? const Color(0xFFFBBF24) : const Color(0xFFC2410C))
         : (isSigned
             ? (isDark ? const Color(0xFF4ADE80) : const Color(0xFF15803D))
             : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569)));
 
+    final Color currentAccent =
+        isDark ? const Color(0xFF10B981) : const Color(0xFF059669);
+    final Color nextAccent =
+        isDark ? const Color(0xFF38BDF8) : const Color(0xFF0284C7);
+    final Color pastMuted =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+    final Color statePillBg = isCurrent
+        ? currentAccent.withValues(alpha: isDark ? 0.28 : 0.16)
+        : isNext
+            ? nextAccent.withValues(alpha: isDark ? 0.24 : 0.14)
+            : isPast
+                ? pastMuted.withValues(alpha: isDark ? 0.18 : 0.12)
+                : nextAccent.withValues(alpha: isDark ? 0.12 : 0.08);
+    final Color statePillFg = isCurrent
+        ? (isDark ? const Color(0xFF6EE7B7) : const Color(0xFF047857))
+        : isNext
+            ? (isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1))
+            : isPast
+                ? pastMuted
+                : (isDark ? const Color(0xFF93C5FD) : const Color(0xFF0284C7));
+
+    final Color borderColor = isCurrent
+        ? currentAccent
+        : isUnsigned
+            ? Colors.orange.withValues(alpha: 0.65)
+            : isNext
+                ? nextAccent.withValues(alpha: 0.75)
+                : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
+    final double borderWidth = isCurrent ? 2.0 : (isNext ? 1.4 : 1.0);
+
+    final Color? cardBg = isCurrent
+        ? currentAccent.withValues(alpha: isDark ? 0.14 : 0.06)
+        : isNext
+            ? nextAccent.withValues(alpha: isDark ? 0.08 : 0.03)
+            : null;
+
+    final Color slotBoxBg = isCurrent
+        ? currentAccent
+        : isNext
+            ? nextAccent.withValues(alpha: isDark ? 0.22 : 0.14)
+            : isPast
+                ? pastMuted.withValues(alpha: 0.12)
+                : cs.primary.withValues(alpha: 0.08);
+    final Color slotTietColor = isCurrent
+        ? Colors.white
+        : isNext
+            ? nextAccent
+            : isPast
+                ? pastMuted
+                : cs.primary;
+    final Color slotLopColor = isCurrent
+        ? Colors.white
+        : isPast
+            ? (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569))
+            : cs.onSurface;
+
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
+      color: cardBg,
       shape: RoundedRectangleBorder(
         borderRadius: BorderRadius.circular(16),
         side: BorderSide(
-          color: isUnsigned
-              ? Colors.orange.withValues(alpha: 0.45)
-              : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+          color: borderColor,
+          width: borderWidth,
         ),
       ),
       child: InkWell(
         onTap: onTap,
         borderRadius: BorderRadius.circular(16),
-        child: Padding(
-          padding: const EdgeInsets.all(12),
-          child: Row(
-            children: [
-              Container(
-                width: 52,
-                padding: const EdgeInsets.symmetric(vertical: 8),
-                decoration: BoxDecoration(
-                  color: cs.primary.withValues(alpha: 0.08),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: Column(
-                  children: [
-                    Text(
-                      'Tiết ${lesson.tietTkb}',
-                      style: TextStyle(
-                        fontWeight: FontWeight.w700,
-                        fontSize: 12.5,
-                        color: cs.primary,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      lesson.lop,
-                      style: const TextStyle(
-                        fontWeight: FontWeight.w800,
-                        fontSize: 13,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.access_time_rounded,
-                            size: 13, color: cs.primary),
-                        const SizedBox(width: 4),
-                        Text(
-                          timeRangeLabel,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: cs.primary,
-                          ),
+        child: Opacity(
+          opacity: (isPast && !isUnsigned) ? 0.70 : 1.0,
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Row(
+              children: [
+                Container(
+                  width: 54,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  decoration: BoxDecoration(
+                    color: slotBoxBg,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    children: [
+                      Text(
+                        'Tiết ${lesson.tietTkb}',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w700,
+                          fontSize: 12.5,
+                          color: slotTietColor,
                         ),
-                        if (alarmTimeLabel.isNotEmpty) ...[
-                          const SizedBox(width: 8),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        lesson.lop,
+                        style: TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                          color: slotLopColor,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.access_time_rounded,
+                                  size: 13,
+                                  color: isCurrent
+                                      ? currentAccent
+                                      : (isPast ? pastMuted : cs.primary)),
+                              const SizedBox(width: 4),
+                              Text(
+                                timeRangeLabel,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w700,
+                                  color: isCurrent
+                                      ? currentAccent
+                                      : (isPast ? pastMuted : cs.primary),
+                                ),
+                              ),
+                            ],
+                          ),
                           Container(
                             padding: const EdgeInsets.symmetric(
-                                horizontal: 6, vertical: 1.5),
+                                horizontal: 7, vertical: 2),
                             decoration: BoxDecoration(
-                              color: const Color(0xFFF37021)
-                                  .withValues(alpha: isDark ? 0.25 : 0.14),
+                              color: statePillBg,
                               borderRadius: BorderRadius.circular(10),
                             ),
                             child: Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                Icon(Icons.alarm_rounded,
-                                    size: 11.5,
-                                    color: isDark
-                                        ? const Color(0xFFFDBA74)
-                                        : const Color(0xFFC2410C)),
+                                Icon(
+                                  isCurrent
+                                      ? Icons.play_circle_filled_rounded
+                                      : isNext
+                                          ? Icons.upcoming_rounded
+                                          : isPast
+                                              ? Icons.history_rounded
+                                              : Icons.schedule_rounded,
+                                  size: 11.5,
+                                  color: statePillFg,
+                                ),
                                 const SizedBox(width: 3),
                                 Text(
-                                  'Báo $alarmTimeLabel',
+                                  timeStateLabel,
                                   style: TextStyle(
-                                    fontSize: 12,
+                                    fontSize: 11.5,
                                     fontWeight: FontWeight.w700,
-                                    color: isDark
-                                        ? const Color(0xFFFDBA74)
-                                        : const Color(0xFFC2410C),
+                                    color: statePillFg,
                                   ),
                                 ),
                               ],
                             ),
                           ),
+                          if (alarmTimeLabel.isNotEmpty && !isPast)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 6, vertical: 1.5),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF37021)
+                                    .withValues(alpha: isDark ? 0.25 : 0.14),
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(Icons.alarm_rounded,
+                                      size: 11.5,
+                                      color: isDark
+                                          ? const Color(0xFFFDBA74)
+                                          : const Color(0xFFC2410C)),
+                                  const SizedBox(width: 3),
+                                  Text(
+                                    'Báo $alarmTimeLabel',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark
+                                          ? const Color(0xFFFDBA74)
+                                          : const Color(0xFFC2410C),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                         ],
-                      ],
-                    ),
+                      ),
                     const SizedBox(height: 4),
                     Row(
                       children: [
@@ -1038,7 +1262,8 @@ class _LessonCard extends StatelessWidget {
                   ],
                 ),
               ),
-            ],
+              ],
+            ),
           ),
         ),
       ),

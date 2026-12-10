@@ -49,6 +49,7 @@ class _AccountsScreenState extends State<AccountsScreen>
     _refreshBgPermissions();
     if (Platform.isAndroid) {
       FaceRecognitionService.instance.refreshModelsState();
+      FaceRecognitionService.instance.isWifiOnlyDownload();
     }
   }
 
@@ -431,43 +432,58 @@ class _AccountsScreenState extends State<AccountsScreen>
     required ValueChanged<bool> onChanged,
     String durationLabel = '20 giây',
   }) {
+    final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    return Container(
-      margin: const EdgeInsets.only(top: 4, bottom: 6),
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
-      decoration: BoxDecoration(
-        color: isDark
-            ? Colors.white.withValues(alpha: 0.05)
-            : Colors.blueGrey.withValues(alpha: 0.06),
-        borderRadius: BorderRadius.circular(10),
-        border: Border.all(
+    return InkWell(
+      onTap: () => onChanged(!value),
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        margin: const EdgeInsets.only(top: 2, bottom: 6),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+        decoration: BoxDecoration(
           color: isDark
-              ? Colors.white.withValues(alpha: 0.12)
-              : Colors.blueGrey.withValues(alpha: 0.18),
+              ? Colors.white.withValues(alpha: 0.04)
+              : Colors.blueGrey.withValues(alpha: 0.05),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.10)
+                : Colors.blueGrey.withValues(alpha: 0.16),
+          ),
         ),
-      ),
-      child: SwitchListTile(
-        dense: true,
-        contentPadding: EdgeInsets.zero,
-        secondary: Icon(
-          value ? Icons.timer_off_outlined : Icons.push_pin_outlined,
-          size: 19,
-          color: value
-              ? (isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8))
-              : (isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309)),
+        child: Row(
+          children: [
+            Icon(
+              value ? Icons.timer_off_outlined : Icons.push_pin_outlined,
+              size: 15,
+              color: value
+                  ? (isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8))
+                  : (isDark ? const Color(0xFFFCD34D) : const Color(0xFFB45309)),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Text(
+                'Tự tắt thông báo sau $durationLabel',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w500,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ),
+            Transform.scale(
+              scale: 0.78,
+              alignment: Alignment.centerRight,
+              child: Switch(
+                value: value,
+                onChanged: onChanged,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+            ),
+          ],
         ),
-        title: Text(
-          'Tự tắt thông báo sau $durationLabel',
-          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-        ),
-        subtitle: Text(
-          value
-              ? 'Đang chọn: Tự ẩn sau $durationLabel'
-              : 'Đang chọn: Giữ nguyên trên thanh thông báo đến khi tự xóa',
-          style: const TextStyle(fontSize: 11.5),
-        ),
-        value: value,
-        onChanged: onChanged,
       ),
     );
   }
@@ -560,6 +576,105 @@ class _AccountsScreenState extends State<AccountsScreen>
                     color: cs.onSurfaceVariant,
                     height: 1.35,
                   ),
+                ),
+                const SizedBox(height: 8),
+                ValueListenableBuilder<bool>(
+                  valueListenable:
+                      FaceRecognitionService.instance.wifiOnlyNotifier,
+                  builder: (context, wifiOnly, _) {
+                    return Container(
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withValues(alpha: 0.04)
+                            : cs.surfaceContainerLowest,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: cs.outlineVariant.withValues(alpha: 0.6),
+                        ),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Icon(
+                                wifiOnly
+                                    ? Icons.wifi_rounded
+                                    : Icons.signal_cellular_alt_rounded,
+                                size: 17,
+                                color: cs.primary,
+                              ),
+                              const SizedBox(width: 6),
+                              const Expanded(
+                                child: Text(
+                                  'Mạng tải dữ liệu ảnh & mô hình AI',
+                                  style: TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: ChoiceChip(
+                                  selected: wifiOnly,
+                                  showCheckmark: true,
+                                  label: const SizedBox(
+                                    width: double.infinity,
+                                    child: Text(
+                                      'Chỉ Wi-Fi',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  onSelected: (_) => FaceRecognitionService
+                                      .instance
+                                      .setWifiOnlyDownload(true),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: ChoiceChip(
+                                  selected: !wifiOnly,
+                                  showCheckmark: true,
+                                  label: const SizedBox(
+                                    width: double.infinity,
+                                    child: Text(
+                                      'Wi-Fi & Di động',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w600),
+                                    ),
+                                  ),
+                                  onSelected: (_) => FaceRecognitionService
+                                      .instance
+                                      .setWifiOnlyDownload(false),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            wifiOnly
+                                ? 'Tiết kiệm dung lượng 4G/5G: chỉ tải ảnh học sinh và mô hình AI khi có Wi-Fi.'
+                                : 'Cho phép tải dữ liệu ảnh và mô hình AI bằng cả Wi-Fi lẫn mạng di động (4G/5G).',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    );
+                  },
                 ),
                 const SizedBox(height: 8),
                 SwitchListTile(
@@ -1482,7 +1597,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                         onPressed: _pickEndOfDayReminderTime,
                         icon: const Icon(Icons.schedule_rounded, size: 18),
                         label: Text(
-                          'Giờ hiển thị: ${widget.bellSettings.endOfDayUnsignedReminderTime}',
+                          'Giờ nhắc: ${widget.bellSettings.endOfDayUnsignedReminderTime}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                         ),

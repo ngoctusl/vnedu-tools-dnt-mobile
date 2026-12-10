@@ -1,6 +1,6 @@
 # VnEdu Tools - DNT Mobile
 
-**Phiên bản mới nhất: `v1.4.52`** *(Dùng cho điện thoại Android và iPhone)*
+**Phiên bản mới nhất: `v1.4.56`** *(Dùng cho điện thoại Android và iPhone)*
 
 Ứng dụng dành riêng cho **Thầy/Cô giáo**, giúp mở **vnEdu** nhanh trên điện thoại, **tự động đăng nhập không cần gõ lại mật khẩu**, xem **Thời khóa biểu** ngay cả khi mất mạng, **ký Sổ đầu bài nhanh**, **nhắc nhở tiết chưa ký**, **báo thức tiết dạy bằng giọng nói tiếng Việt**, và **tra cứu thông tin học sinh** chỉ bằng vài thao tác chạm.
 
@@ -8,10 +8,10 @@
 
 ## 1. Cách tải và cài đặt
 
-1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.52`**.
+1. Ở trang này, Thầy/Cô tìm mục **Releases** (thường nằm ở cột bên phải màn hình máy tính, hoặc kéo xuống dưới trên điện thoại) rồi bấm vào phiên bản mới nhất **`v1.4.56`**.
 2. Bấm vào đúng file cho điện thoại của mình để tải thẳng về máy:
-   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.52-Android.apk`**.
-   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.52-iOS-Unsigned.ipa`**.
+   - **Điện thoại Android** *(Samsung, Xiaomi/Redmi, Oppo, Vivo...)*: tải file **`VnEduToolsDNT-v1.4.56-Android.apk`**.
+   - **Điện thoại iPhone**: tải file **`VnEduToolsDNT-v1.4.56-iOS-Unsigned.ipa`**.
 3. Mở file vừa tải để cài đặt.
    - *Lưu ý khi cập nhật bản mới*: Từ bản **v1.3.3** trở lên, khi có bản mới Thầy/Cô chỉ cần tải về và **bấm Cài đặt đè lên bản cũ**, không cần gỡ ứng dụng cũ và **không bị mất tài khoản hay dữ liệu đã lưu**.
 
@@ -69,7 +69,15 @@ Thầy/Cô chỉ cần bấm vào đúng ô chức năng cần dùng (muốn qua
 
 ---
 
-## 4. Có gì mới trong bản cập nhật `v1.4.52`?
+## 4. Có gì mới trong bản cập nhật `v1.4.56`?
+
+- **Chế độ Đánh số gọn (`1, 2, 3...`) + dải tên vuốt ngang ở dưới khi quét đông học sinh (`v1.4.56`):** Khi nhận diện từ 4 học sinh trở lên, ứng dụng tự chuyển sang gắn số thứ tự nhỏ gọn ngay trên từng khuôn mặt (xanh lá: chắc chắn, cam: nghi ngờ) kèm dải danh sách tên vuốt ngang phía dưới để không che khuất khuôn mặt và hết hoàn toàn cảnh nhãn chồng đè; có sẵn nút **Hiện tên / # Gọn số** ở góc trên để chuyển đổi nhanh bất cứ lúc nào.
+- **Hỗ trợ xoay ngang điện thoại & đồng bộ khớp khung hình khi bấm Chụp / Dừng (`v1.4.56`):** Màn hình nhận diện học sinh tự xoay linh hoạt theo chiều cầm máy (dọc hoặc ngang, không bị mất ảnh đã chụp khi xoay); ảnh khi bấm **Chụp / Dừng** giữ nguyên đúng góc nhìn và tỉ lệ như camera trực tiếp, đồng thời xóa ngay khung nhận diện cũ trước khi phân tích lại để khung tên bám đúng khuôn mặt.
+- **Nhãn nhận diện khuôn mặt nền trong suốt & tự tránh đè nhau khi quét cả lớp (`v1.4.56`):** Giảm độ đục nền nhãn tên kèm đổ bóng chữ sắc nét, tự thu gọn kích thước khi có từ 3 khuôn mặt trở lên và tự đẩy giãn nhãn kèm đường nối mảnh để nhìn rõ nhiều học sinh cùng lúc.
+
+- **Phân biệt rõ tiết Đang dạy, Sắp tới và Đã dạy trên Thời khóa biểu (`v1.4.53`):** Tiết đang dạy hiện viền xanh nổi bật kèm đếm ngược (*Đang dạy • còn Xp*); tiết kế tiếp gắn nhãn **Sắp tới** kèm thời gian chờ; các tiết đã dạy xong tự làm dịu màu để dễ nhìn hơn (riêng tiết **Chưa ký SĐB** vẫn giữ viền cam nổi bật để không bỏ sót), tự động cập nhật theo thời gian thực.
+- **Tùy chọn Chỉ tải qua Wi-Fi hoặc Wi-Fi & Di động trong Cài đặt (`v1.4.53`):** Cho phép chọn **Chỉ Wi-Fi** (tiết kiệm 4G/5G) hoặc **Wi-Fi & Di động** áp dụng cho cả việc tải ảnh học sinh ngầm và tải mô hình AI nhận diện.
+- **Thu gọn nút Tự tắt thông báo sau 20 giây thành 1 dòng nhỏ gọn (`v1.4.53`):** Loại bỏ phần mô tả lặp lại dài dòng trong Cài đặt để giao diện thoáng và dễ cuộn hơn.
 
 - **Quản lý & kết hợp nhiều mô hình nhận diện học sinh trong Cài đặt (`v1.4.52`):** Mặc định dùng sẵn **FaceNet-512** (nhẹ, không cần tải thêm). Trong tab **Cài đặt → Mô hình nhận diện học sinh** (Android), Thầy/Cô có thể tùy chọn tải thêm các mô hình chính xác cao (**ArcFace Nhẹ ~13 MB**, **ArcFace R50 ~166 MB — Khuyên dùng**, **ArcFace R100 ~249 MB — Tối đa**), xóa giải phóng bộ nhớ bất cứ lúc nào, và bật chế độ **Kết hợp các mô hình đã bật (Đồng thuận)** để chỉ báo chắc chắn (màu xanh) khi các mô hình cùng chốt 1 học sinh.
 - **Cho phép ẩn/hiện các thông tin phụ trong hồ sơ học sinh (`v1.4.51`):** Khi mở chi tiết một học sinh ở mục **Tra cứu**, ứng dụng ưu tiên hiển thị gọn gàng các thông tin quan trọng nhất (Mã học sinh, CCCD/Số định danh, Ngày sinh, Giới tính, Dân tộc, Điện thoại, Địa chỉ, Họ tên & SĐT bố mẹ/người giám hộ, Khen thưởng, Kỷ luật). Toàn bộ các mục phụ ít dùng hơn và *Quá trình học tập* được gom vào nút **Hiện thêm thông tin khác / Ẩn bớt thông tin phụ** ngay bên dưới để Thầy/Cô chạm mở khi cần, đồng thời tự động ghi nhớ trạng thái ẩn/hiện cho các lần xem sau.

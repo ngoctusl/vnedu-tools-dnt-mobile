@@ -245,6 +245,7 @@ class FaceRecognitionService {
   static const String _autoSyncPrefKey = 'dnt_auto_face_sync_v1';
   static const String _enabledModelsPrefKey = 'dnt_face_enabled_models_v1';
   static const String _ensemblePrefKey = 'dnt_face_ensemble_mode_v1';
+  static const String _wifiOnlyPrefKey = 'dnt_wifi_only_download_v1';
   static const int _noPhotoRetryDays = 7;
 
   static const List<FaceModelInfo> modelCatalog = [
@@ -304,6 +305,43 @@ class FaceRecognitionService {
 
   final ValueNotifier<FaceModelsState> modelsNotifier =
       ValueNotifier<FaceModelsState>(const FaceModelsState());
+
+  final ValueNotifier<bool> wifiOnlyNotifier = ValueNotifier<bool>(false);
+
+  Future<bool> isWifiOnlyDownload() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final v = prefs.getBool(_wifiOnlyPrefKey) ?? false;
+      wifiOnlyNotifier.value = v;
+      return v;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<void> setWifiOnlyDownload(bool wifiOnly) async {
+    wifiOnlyNotifier.value = wifiOnly;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_wifiOnlyPrefKey, wifiOnly);
+    } catch (_) {}
+  }
+
+  Future<({bool allowed, String reason})> checkNetworkForDownload() async {
+    final wifiOnly = await isWifiOnlyDownload();
+    final net = await BackgroundPermissionService.instance.getNetworkType();
+    if (net == 'none') {
+      return (allowed: false, reason: 'Không có kết nối mạng.');
+    }
+    if (wifiOnly && net != 'wifi') {
+      return (
+        allowed: false,
+        reason:
+            'Đang bật chế độ Chỉ tải bằng Wi-Fi. Hãy kết nối Wi-Fi hoặc đổi tùy chọn trong Cài đặt.'
+      );
+    }
+    return (allowed: true, reason: '');
+  }
 
   bool _bgCancelRequested = false;
   bool _manualIndexingActive = false;
@@ -409,6 +447,15 @@ class FaceRecognitionService {
     final info = getModelInfo(modelId);
     if (info == null || info.builtIn || info.downloadUrl.isEmpty) return false;
     if (modelsNotifier.value.downloadingId != null) return false;
+
+    final netCheck = await checkNetworkForDownload();
+    if (!netCheck.allowed) {
+      modelsNotifier.value = modelsNotifier.value.copyWith(
+        clearDownloading: true,
+        errorMessage: netCheck.reason,
+      );
+      return false;
+    }
 
     _downloadCancelRequested = false;
     modelsNotifier.value = modelsNotifier.value.copyWith(
@@ -891,6 +938,17 @@ class FaceRecognitionService {
 
     final enabled = await isAutoSyncEnabled();
     if (!isManual && !enabled) return;
+
+    final netCheck = await checkNetworkForDownload();
+    if (!netCheck.allowed) {
+      if (isManual) {
+        bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
+          isRunning: false,
+          statusMessage: netCheck.reason,
+        );
+      }
+      return;
+    }
 
     final store = await loadAll();
     final noPhotoMap = await _loadNoPhotoMap();
