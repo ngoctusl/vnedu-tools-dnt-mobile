@@ -1195,14 +1195,8 @@ class MainActivity : FlutterActivity() {{
                                 putExtra(
                                     Intent.EXTRA_MIME_TYPES,
                                     arrayOf(
-                                        "application/pdf",
                                         "application/msword",
-                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                                        "application/vnd.ms-powerpoint",
-                                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-                                        "application/vnd.ms-excel",
-                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                                        "application/octet-stream"
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                                     )
                                 )
                             }}
@@ -1240,7 +1234,7 @@ class MainActivity : FlutterActivity() {{
                                 try {{
                                     val treeUri = android.net.Uri.parse(treeUriStr)
                                     val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
-                                    val allowedExt = setOf("doc", "docx", "pdf", "ppt", "pptx", "xls", "xlsx")
+                                    val allowedExt = setOf("doc", "docx")
                                     val found = mutableListOf<Map<String, Any>>()
 
                                     fun walkDir(parentDocId: String, relPrefix: String, depth: Int) {{
@@ -1263,7 +1257,7 @@ class MainActivity : FlutterActivity() {{
                                                     walkDir(docId, relPath, depth + 1)
                                                 }} else {{
                                                     val ext = name.substringAfterLast('.', "").lowercase()
-                                                    if (ext in allowedExt && size <= 20L * 1024L * 1024L) {{
+                                                    if (!name.startsWith("~$") && ext in allowedExt && size <= 20L * 1024L * 1024L) {{
                                                         val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
                                                         found.add(mapOf(
                                                             "uri" to docUri.toString(),
@@ -1407,7 +1401,7 @@ class MainActivity : FlutterActivity() {{
                     val errors = mutableListOf<String>()
                     for (uri in uris) {{
                         try {{
-                            var displayName = "giao_an.pdf"
+                            var displayName = "giao_an.docx"
                             contentResolver.query(uri, null, null, null, null)?.use {{ cursor ->
                                 val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
                                 if (nameIdx >= 0 && cursor.moveToFirst()) {{
@@ -1415,7 +1409,12 @@ class MainActivity : FlutterActivity() {{
                                     if (!n.isNullOrBlank()) displayName = n
                                 }}
                             }}
-                            val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                            val ext = displayName.substringAfterLast('.', "").lowercase()
+                            if (displayName.startsWith("~$") || (ext != "doc" && ext != "docx")) {{
+                                errors.add("$displayName: chỉ hỗ trợ tệp Word (.docx/.doc)")
+                                continue
+                            }}
+                            val mime = contentResolver.getType(uri) ?: "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
                             val bytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }}
                             if (bytes == null || bytes.isEmpty()) {{
                                 errors.add("$displayName: tệp trống")

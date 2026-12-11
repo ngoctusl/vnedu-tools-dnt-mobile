@@ -9,6 +9,59 @@ import '../services/auto_activity_log_service.dart';
 import '../services/background_permission_service.dart';
 import '../services/offline_cache_service.dart';
 
+class GiaoAnFolderRule {
+  final String id;
+  final String monId;
+  final String monName;
+  final String khoiId;
+  final List<String> lopIds; // rỗng = tất cả lớp thuộc khối
+  final List<String> lopNames;
+  final String folderUri;
+  final String folderLabel;
+
+  const GiaoAnFolderRule({
+    required this.id,
+    required this.monId,
+    required this.monName,
+    required this.khoiId,
+    this.lopIds = const [],
+    this.lopNames = const [],
+    required this.folderUri,
+    required this.folderLabel,
+  });
+
+  String get lopDisplay =>
+      lopNames.isEmpty ? 'Tất cả lớp khối $khoiId' : 'Lớp ${lopNames.join(', ')}';
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'monId': monId,
+        'monName': monName,
+        'khoiId': khoiId,
+        'lopIds': lopIds,
+        'lopNames': lopNames,
+        'folderUri': folderUri,
+        'folderLabel': folderLabel,
+      };
+
+  factory GiaoAnFolderRule.fromJson(Map<String, dynamic> json) {
+    return GiaoAnFolderRule(
+      id: (json['id'] ?? '').toString(),
+      monId: (json['monId'] ?? '').toString(),
+      monName: (json['monName'] ?? '').toString(),
+      khoiId: (json['khoiId'] ?? '').toString(),
+      lopIds: (json['lopIds'] is List)
+          ? (json['lopIds'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : const [],
+      lopNames: (json['lopNames'] is List)
+          ? (json['lopNames'] as List).map((e) => e.toString()).where((s) => s.isNotEmpty).toList()
+          : const [],
+      folderUri: (json['folderUri'] ?? '').toString(),
+      folderLabel: (json['folderLabel'] ?? '').toString(),
+    );
+  }
+}
+
 class GiaoAnSettings {
   static const String storageKey = 'dnt_giao_an_settings_v1';
   static const int minUploadAlarmId = 94000;
@@ -36,6 +89,11 @@ class GiaoAnSettings {
   final bool autoUploadEnabled;
   final String autoUploadTarget; // current, next, both
   final bool autoUploadAutoSubmit;
+  final List<GiaoAnFolderRule> folderRules;
+
+  bool get hasAnyAutoUploadFolder =>
+      autoUploadFolderUri.isNotEmpty ||
+      folderRules.any((r) => r.folderUri.isNotEmpty);
 
   const GiaoAnSettings({
     this.autoNotifyPending = true,
@@ -56,6 +114,7 @@ class GiaoAnSettings {
     this.autoUploadEnabled = false,
     this.autoUploadTarget = 'both',
     this.autoUploadAutoSubmit = false,
+    this.folderRules = const [],
   });
 
   GiaoAnSettings copyWith({
@@ -77,6 +136,7 @@ class GiaoAnSettings {
     bool? autoUploadEnabled,
     String? autoUploadTarget,
     bool? autoUploadAutoSubmit,
+    List<GiaoAnFolderRule>? folderRules,
   }) {
     return GiaoAnSettings(
       autoNotifyPending: autoNotifyPending ?? this.autoNotifyPending,
@@ -103,6 +163,7 @@ class GiaoAnSettings {
       autoUploadEnabled: autoUploadEnabled ?? this.autoUploadEnabled,
       autoUploadTarget: autoUploadTarget ?? this.autoUploadTarget,
       autoUploadAutoSubmit: autoUploadAutoSubmit ?? this.autoUploadAutoSubmit,
+      folderRules: folderRules ?? this.folderRules,
     );
   }
 
@@ -125,6 +186,7 @@ class GiaoAnSettings {
         'autoUploadEnabled': autoUploadEnabled,
         'autoUploadTarget': autoUploadTarget,
         'autoUploadAutoSubmit': autoUploadAutoSubmit,
+        'folderRules': folderRules.map((r) => r.toJson()).toList(),
       };
 
   factory GiaoAnSettings.fromJson(Map<String, dynamic> json) {
@@ -166,6 +228,13 @@ class GiaoAnSettings {
           ? json['autoUploadTarget'].toString()
           : 'both',
       autoUploadAutoSubmit: json['autoUploadAutoSubmit'] == true,
+      folderRules: (json['folderRules'] is List)
+          ? (json['folderRules'] as List)
+              .whereType<Map>()
+              .map((m) => GiaoAnFolderRule.fromJson(Map<String, dynamic>.from(m)))
+              .where((r) => r.folderUri.isNotEmpty && r.monId.isNotEmpty && r.khoiId.isNotEmpty)
+              .toList()
+          : const [],
     );
   }
 
@@ -545,7 +614,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         });
         _syncUploadReminderSchedule(logAction: false);
         if (_settings.autoUploadEnabled &&
-            _settings.autoUploadFolderUri.isNotEmpty &&
+            _settings.hasAnyAutoUploadFolder &&
             !_silentAutoUploadRanSession &&
             !_silentAutoUploadRunning) {
           _silentAutoUploadRanSession = true;
@@ -1923,10 +1992,10 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
 
   Future<void> _runSilentFolderAutoUpload({bool manual = false}) async {
     if (_silentAutoUploadRunning) return;
-    if (_settings.autoUploadFolderUri.isEmpty) {
+    if (!_settings.hasAnyAutoUploadFolder) {
       if (manual && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Vui lòng chọn thư mục chứa giáo án trước!')),
+          const SnackBar(content: Text('Vui lòng chọn thư mục giáo án (theo môn/lớp hoặc thư mục chung) trước!')),
         );
       }
       return;
@@ -1996,30 +2065,29 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         return;
       }
 
-      final scanRes = await BackgroundPermissionService.instance
-          .scanGiaoAnFolder(_settings.autoUploadFolderUri);
-      if (scanRes['ok'] != true) {
-        if (manual && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text((scanRes['error'] ?? 'Không quét được thư mục giáo án.').toString())),
-          );
+      // Cache danh sách tệp Word đã quét theo từng treeUri để không quét lặp
+      final folderCache = <String, List<Map<String, dynamic>>>{};
+      Future<List<Map<String, dynamic>>> getWordFilesInFolder(String treeUri) async {
+        if (treeUri.isEmpty) return const [];
+        if (folderCache.containsKey(treeUri)) return folderCache[treeUri]!;
+        final scanRes = await BackgroundPermissionService.instance.scanGiaoAnFolder(treeUri);
+        if (scanRes['ok'] != true) {
+          folderCache[treeUri] = const [];
+          return const [];
         }
-        return;
-      }
-      final files = (scanRes['files'] is List)
-          ? (scanRes['files'] as List)
-              .whereType<Map>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList()
-          : <Map<String, dynamic>>[];
-
-      if (files.isEmpty) {
-        if (manual && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Không tìm thấy tệp giáo án (.docx/.pdf) nào trong thư mục.')),
-          );
-        }
-        return;
+        final raw = (scanRes['files'] is List)
+            ? (scanRes['files'] as List)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .where((f) {
+                  final fn = (f['name'] ?? '').toString();
+                  final ext = fn.contains('.') ? fn.split('.').last.toLowerCase() : '';
+                  return !fn.startsWith('~\$') && (ext == 'docx' || ext == 'doc');
+                })
+                .toList()
+            : <Map<String, dynamic>>[];
+        folderCache[treeUri] = raw;
+        return raw;
       }
 
       final lastExisting = _myItems.isNotEmpty ? _myItems.first : null;
@@ -2036,33 +2104,42 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       final createdIds = <String>[];
       final usedUris = <String>{};
 
-      for (final slot in missingSlots) {
-        final wk = slot['week'] as int;
-        final monId = slot['monId'] as String;
-        final monName = slot['monName'] as String;
-        final khoiId = slot['khoiId'] as String;
-        final period = slot['period'] as int;
-
-        // Tuyệt đối không nhận nhầm: lọc nghiêm ngặt Môn duy nhất + Khối duy nhất + Tiết/Tuần chính xác
+      Future<void> matchAndUploadForTarget({
+        required int wk,
+        required String monId,
+        required String monName,
+        required String khoiId,
+        required int period,
+        required List<Map<String, dynamic>> files,
+        required bool isDedicatedFolder,
+        List<String> fixedLopIds = const [],
+        String ruleTag = '',
+      }) async {
         final candidates = <Map<String, dynamic>>[];
         for (final f in files) {
           final uri = (f['uri'] ?? '').toString();
           if (uri.isEmpty || usedUris.contains(uri)) continue;
-          final rawRel = (f['relativePath'] ?? f['name'] ?? '').toString();
+          final fName = (f['name'] ?? '').toString();
+          final rawRel = (f['relativePath'] ?? fName).toString();
 
-          // 1. Môn phải xác định DUY NHẤT và trùng đúng slot.monId
           final (resolvedMon, monAmbig) = _resolveSubjectStrict(rawRel);
-          if (monAmbig || resolvedMon == null) continue;
-          if (resolvedMon['id'].toString() != monId) continue;
-
-          // 2. Khối phải xác định DUY NHẤT (đã lọc số tiết/tuần/bài) và trùng đúng slot.khoiId
           final (resolvedGrade, explicitLops, gradeAmbig) =
               _extractGradeAndClassesStrict(rawRel);
-          if (gradeAmbig || resolvedGrade == null || resolvedGrade != khoiId) continue;
 
-          // 3. Tiết / Tuần phải khớp chính xác:
-          // - Nếu tên tệp có ghi Tiết -> BẮT BUỘC khoảng tiết phải chứa `period` (sai tiết là loại ngay)
-          // - Nếu tên tệp không ghi Tiết -> chỉ chấp nhận khi có ghi rõ Tuần khớp `wk`
+          if (isDedicatedFolder) {
+            // Thư mục đã gán cố định Môn + Khối + Lớp -> chỉ cần khớp số Tiết (hoặc Tuần)
+            // Nhưng vẫn chặn nếu trong thư mục có tệp ghi rõ Môn KHÁC hoặc Khối KHÁC để tránh để nhầm thư mục!
+            if (monAmbig) continue;
+            if (resolvedMon != null && resolvedMon['id'].toString() != monId) continue;
+            if (gradeAmbig) continue;
+            if (resolvedGrade != null && resolvedGrade != khoiId) continue;
+          } else {
+            // Thư mục chung -> bắt buộc xác định DUY NHẤT cả Môn và Khối
+            if (monAmbig || resolvedMon == null) continue;
+            if (resolvedMon['id'].toString() != monId) continue;
+            if (gradeAmbig || resolvedGrade == null || resolvedGrade != khoiId) continue;
+          }
+
           final (pRange, pAmbig) = _extractPeriodRangeStrict(rawRel);
           final (wRange, wAmbig) = _extractWeekRangeStrict(rawRel);
           if (pAmbig) continue;
@@ -2074,9 +2151,9 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
             if (period < pRange.$1 || period > pRange.$2) continue;
             matchedFrom = pRange.$1;
             matchedTo = pRange.$2;
-            priority = 2; // Khớp theo số Tiết chính xác
+            priority = 2;
           } else if (!wAmbig && wRange != null && wk >= wRange.$1 && wk <= wRange.$2) {
-            priority = 1; // Khớp theo số Tuần
+            priority = 1;
           } else {
             continue;
           }
@@ -2090,15 +2167,11 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
           });
         }
 
-        if (candidates.isEmpty) continue;
+        if (candidates.isEmpty) return;
 
-        // Ưu tiên nhóm khớp theo Tiết hơn khớp theo Tuần
         final maxPrio = candidates.map((c) => c['priority'] as int).reduce((a, b) => a > b ? a : b);
         var topCandidates = candidates.where((c) => c['priority'] == maxPrio).toList();
 
-        // Nếu có >= 2 tệp trùng cùng 1 tiết:
-        // Chỉ cho phép gộp nếu cùng tên gốc (1 bản .pdf và 1 bản .docx -> chọn .pdf).
-        // Nếu là 2 tệp khác tên -> BỎ QUA để tuyệt đối không nộp nhầm bản cũ/bản nháp!
         if (topCandidates.length > 1) {
           final distinctBases = topCandidates
               .map((c) => ((c['file'] as Map)['name'] ?? '')
@@ -2108,14 +2181,13 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                   .toLowerCase())
               .toSet();
           if (distinctBases.length > 1) {
-            skippedWarnings.add('$monName $khoiId Tiết $period (trùng ${topCandidates.length} tệp)');
-            continue;
+            skippedWarnings.add('$monName $khoiId${ruleTag.isNotEmpty ? ' ($ruleTag)' : ''} Tiết $period (trùng ${topCandidates.length} tệp)');
+            return;
           }
-          // Cùng tên gốc (.pdf & .docx) -> ưu tiên .pdf
           topCandidates.sort((a, b) {
             final extA = ((a['file'] as Map)['name'] ?? '').toString().split('.').last.toLowerCase();
             final extB = ((b['file'] as Map)['name'] ?? '').toString().split('.').last.toLowerCase();
-            return (extB == 'pdf' ? 1 : 0).compareTo(extA == 'pdf' ? 1 : 0);
+            return (extB == 'docx' ? 1 : 0).compareTo(extA == 'docx' ? 1 : 0);
           });
         }
 
@@ -2126,23 +2198,25 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         final explicitLops = chosen['explicitLops'] as Set<String>;
 
         final fileUri = (bestFile['uri'] ?? '').toString();
-        final fileName = (bestFile['name'] ?? 'giao_an.pdf').toString();
-        final fileMime = (bestFile['mimeType'] ?? 'application/octet-stream').toString();
+        final fileName = (bestFile['name'] ?? 'giao_an.docx').toString();
+        final fileMime = (bestFile['mimeType'] ?? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document').toString();
         final hasKtTag = RegExp(r'\(\s*kt\s*\)|\bkiem\s*tra\b').hasMatch(_stripAccentsLower(fileName));
 
         final readRes = await BackgroundPermissionService.instance
             .readDocumentUriBase64(fileUri);
-        if (readRes['ok'] != true) continue;
+        if (readRes['ok'] != true) return;
         final b64 = (readRes['base64'] ?? '').toString();
-        if (b64.isEmpty) continue;
+        if (b64.isEmpty) return;
 
-        final lopIds = explicitLops.isNotEmpty
-            ? explicitLops.toList()
-            : _lopHocs
-                .where((l) => (l['lop_hoc'] ?? '').toString().startsWith(khoiId))
-                .map((l) => (l['id'] ?? '').toString())
-                .where((id) => id.isNotEmpty)
-                .toList();
+        final lopIds = fixedLopIds.isNotEmpty
+            ? fixedLopIds
+            : (explicitLops.isNotEmpty
+                ? explicitLops.toList()
+                : _lopHocs
+                    .where((l) => (l['lop_hoc'] ?? '').toString().startsWith(khoiId))
+                    .map((l) => (l['id'] ?? '').toString())
+                    .where((id) => id.isNotEmpty)
+                    .toList());
 
         String lectureContent = '';
         if (_settings.autoFillPpct) {
@@ -2187,9 +2261,53 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
           final tietLbl = matchedFromTime == matchedToTime
               ? 'Tiết $matchedFromTime'
               : 'Tiết $matchedFromTime-$matchedToTime';
-          uploadedSummary.add('$monName $khoiId (T$wk - $tietLbl)');
+          uploadedSummary.add('$monName $khoiId${ruleTag.isNotEmpty ? ' ($ruleTag)' : ''} • T$wk - $tietLbl');
           final cid = (upRes['id'] ?? '').toString();
           if (cid.isNotEmpty) createdIds.add(cid);
+        }
+      }
+
+      for (final slot in missingSlots) {
+        final wk = slot['week'] as int;
+        final monId = slot['monId'] as String;
+        final monName = slot['monName'] as String;
+        final khoiId = slot['khoiId'] as String;
+        final period = slot['period'] as int;
+
+        // Ưu tiên 1: Thư mục riêng theo Môn - Khối - Lớp
+        final matchingRules = _settings.folderRules
+            .where((r) => r.monId == monId && r.khoiId == khoiId && r.folderUri.isNotEmpty)
+            .toList();
+        if (matchingRules.isNotEmpty) {
+          for (final rule in matchingRules) {
+            final ruleFiles = await getWordFilesInFolder(rule.folderUri);
+            if (ruleFiles.isEmpty) continue;
+            await matchAndUploadForTarget(
+              wk: wk,
+              monId: monId,
+              monName: monName,
+              khoiId: khoiId,
+              period: period,
+              files: ruleFiles,
+              isDedicatedFolder: true,
+              fixedLopIds: rule.lopIds,
+              ruleTag: rule.lopNames.isNotEmpty ? rule.lopNames.join(',') : '',
+            );
+          }
+        } else if (_settings.autoUploadFolderUri.isNotEmpty) {
+          // Ưu tiên 2: Thư mục chung (dự phòng)
+          final rootFiles = await getWordFilesInFolder(_settings.autoUploadFolderUri);
+          if (rootFiles.isNotEmpty) {
+            await matchAndUploadForTarget(
+              wk: wk,
+              monId: monId,
+              monName: monName,
+              khoiId: khoiId,
+              period: period,
+              files: rootFiles,
+              isDedicatedFolder: false,
+            );
+          }
         }
       }
 
@@ -2225,7 +2343,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              'Không khớp chắc chắn được tệp nào cho ${missingSlots.length} giáo án đang thiếu. Bấm "Hướng dẫn" để xem quy tắc đặt tên chuẩn.',
+              'Không khớp chắc chắn được tệp Word nào cho ${missingSlots.length} giáo án đang thiếu. Bấm "Hướng dẫn" để xem cách đặt tên.',
             ),
           ),
         );
@@ -2233,6 +2351,191 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
     } finally {
       _silentAutoUploadRunning = false;
     }
+  }
+
+  Future<GiaoAnFolderRule?> _showFolderRuleDialog({GiaoAnFolderRule? existing}) async {
+    if (_monHocs.isEmpty || _khoiHocs.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Đang tải danh sách Môn/Khối từ vnEdu, vui lòng thử lại sau vài giây.')),
+        );
+      }
+      return null;
+    }
+
+    String selectedMonId = existing?.monId ??
+        (_myItems.isNotEmpty ? (_myItems.first['mon_hoc_id'] ?? '').toString() : '');
+    if (!_monHocs.any((m) => m['id'].toString() == selectedMonId)) {
+      selectedMonId = _monHocs.first['id'].toString();
+    }
+
+    String selectedKhoiId = existing?.khoiId ??
+        (_myItems.isNotEmpty ? (_myItems.first['khoi_id'] ?? '').toString() : '');
+    if (!_khoiHocs.any((k) => k['id'].toString() == selectedKhoiId)) {
+      selectedKhoiId = _khoiHocs.first['id'].toString();
+    }
+
+    Set<String> selectedLopIds = Set<String>.from(existing?.lopIds ?? const <String>[]);
+    String folderUri = existing?.folderUri ?? '';
+    String folderLabel = existing?.folderLabel ?? '';
+
+    return showDialog<GiaoAnFolderRule>(
+      context: context,
+      builder: (dCtx) {
+        return StatefulBuilder(
+          builder: (dCtx, setDState) {
+            final lopsInKhoi = _lopHocs
+                .where((l) => (l['lop_hoc'] ?? '').toString().startsWith(selectedKhoiId))
+                .toList();
+            return AlertDialog(
+              title: Text(
+                existing == null ? 'Thêm thư mục theo Môn / Lớp' : 'Sửa thư mục Môn / Lớp',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    DropdownButtonFormField<String>(
+                      value: selectedMonId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Môn học',
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      items: _monHocs
+                          .map((m) => DropdownMenuItem<String>(
+                                value: m['id'].toString(),
+                                child: Text((m['mon_hoc'] ?? '').toString(), overflow: TextOverflow.ellipsis),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) setDState(() => selectedMonId = v);
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      value: selectedKhoiId,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Khối',
+                        border: OutlineInputBorder(),
+                        contentPadding: EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      items: _khoiHocs
+                          .map((k) => DropdownMenuItem<String>(
+                                value: k['id'].toString(),
+                                child: Text('Khối ${k['id']}'),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null) {
+                          setDState(() {
+                            selectedKhoiId = v;
+                            selectedLopIds.clear();
+                          });
+                        }
+                      },
+                    ),
+                    if (lopsInKhoi.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      const Text(
+                        'Lớp áp dụng (bỏ trống = tất cả lớp thuộc khối):',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: lopsInKhoi.map((l) {
+                          final lid = (l['id'] ?? '').toString();
+                          final lname = (l['lop_hoc'] ?? '').toString();
+                          final isSel = selectedLopIds.contains(lid);
+                          return FilterChip(
+                            label: Text(lname, style: const TextStyle(fontSize: 12)),
+                            selected: isSel,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (v) {
+                              setDState(() {
+                                if (v) {
+                                  selectedLopIds.add(lid);
+                                } else {
+                                  selectedLopIds.remove(lid);
+                                }
+                              });
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final picked = await BackgroundPermissionService.instance
+                              .pickGiaoAnFolder();
+                          if (picked != null && picked['ok'] == true) {
+                            setDState(() {
+                              folderUri = (picked['treeUri'] ?? '').toString();
+                              folderLabel = (picked['label'] ?? 'Thư mục giáo án').toString();
+                            });
+                          }
+                        },
+                        icon: const Icon(Icons.folder_open_rounded, size: 18),
+                        label: Text(
+                          folderLabel.isNotEmpty ? folderLabel : 'Chọn thư mục chứa tệp Word',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(dCtx),
+                  child: const Text('Hủy'),
+                ),
+                FilledButton(
+                  onPressed: folderUri.isEmpty
+                      ? null
+                      : () {
+                          final monMatches = _monHocs
+                              .where((m) => m['id'].toString() == selectedMonId)
+                              .toList();
+                          final monName = monMatches.isNotEmpty
+                              ? (monMatches.first['mon_hoc'] ?? '').toString()
+                              : 'Môn $selectedMonId';
+                          final lopNames = lopsInKhoi
+                              .where((l) => selectedLopIds.contains((l['id'] ?? '').toString()))
+                              .map((l) => (l['lop_hoc'] ?? '').toString())
+                              .toList();
+                          Navigator.pop(
+                            dCtx,
+                            GiaoAnFolderRule(
+                              id: existing?.id ?? '${DateTime.now().millisecondsSinceEpoch}',
+                              monId: selectedMonId,
+                              monName: monName,
+                              khoiId: selectedKhoiId,
+                              lopIds: selectedLopIds.toList(),
+                              lopNames: lopNames,
+                              folderUri: folderUri,
+                              folderLabel: folderLabel,
+                            ),
+                          );
+                        },
+                  child: const Text('Lưu thư mục'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
   }
 
   void _showAutoUploadGuideDialog() {
@@ -2279,7 +2582,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                     borderRadius: BorderRadius.circular(10),
                   ),
                   child: const Text(
-                    'Công thức chuẩn (đủ 3 phần):\n[Tên Môn] + [Khối / Lớp] + [Tiết]\n(Có thể đặt trong tên tệp hoặc tên thư mục cha)',
+                    '⭐ Cách 1 (Khuyên dùng — Chuẩn 100%):\nGán THƯ MỤC RIÊNG cho từng Môn – Khối – Lớp. Bên trong thư mục đó, tệp Word chỉ cần ghi số Tiết (VD: Tiết 3+4.docx, Tiết 8 (KT).docx) là tự khớp chính xác!\n\n📁 Cách 2 (Dùng 1 thư mục chung):\nĐặt tên đủ 3 phần: [Môn] + [Khối/Lớp] + [Tiết]',
                     style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.4),
                   ),
                 ),
@@ -2287,7 +2590,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                 bullet('• Tin học 9 Tiết 3+4.docx  (nộp tiết 3 đến 4, tất cả lớp khối 9)'),
                 bullet('• TIN HỌC 9 Tiết 8 (KT).docx  (tự giữ nhãn (KT) khi nộp)'),
                 bullet('• HĐTN,HN 7 TIẾT 25-27 (KT).docx  (hỗ trợ môn viết tắt)'),
-                bullet('• Toan 8A T12-13.pdf  (ghi rõ 8A → chỉ chọn riêng lớp 8A)'),
+                bullet('• Toan 8A T12-13.docx  (ghi rõ 8A → chỉ chọn riêng lớp 8A)'),
+                bullet('• Chỉ nhặt tệp Word (.docx, .doc), tự bỏ qua PDF/Excel/tệp tạm ~\$ và tự đổi sang PDF khi nộp lên vnEdu.'),
                 bullet('• Hoặc chia thư mục: GiaoAn / Tin 9 / Tiet 3+4.docx'),
                 sectionTitle('✨', 'Các cách viết & sai sót nhỏ vẫn hiểu được'),
                 bullet('• Viết không dấu, HOA/thường, thừa khoảng trắng đều được.'),
@@ -2895,14 +3199,100 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Chọn 1 lần thư mục chứa giáo án trên máy (VD: GiaoAn/Tin 7/Tiet 15.docx). Đến tuần/tiết còn thiếu, app sẽ tự tìm đúng bài và up ngầm mà không cần nhắc.',
+                      'Khuyên dùng: gán thư mục riêng cho từng Môn / Lớp — khi đó app chỉ cần đối chiếu đúng số Tiết trong tệp Word (.docx/.doc) nên chính xác 100%.',
                       style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
                     ),
                     const SizedBox(height: 8),
+                    if (temp.folderRules.isNotEmpty) ...[
+                      for (int rIdx = 0; rIdx < temp.folderRules.length; rIdx++)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0F766E).withValues(alpha: 0.07),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFF0F766E).withValues(alpha: 0.25)),
+                          ),
+                          child: Row(
+                            children: [
+                              const Icon(Icons.folder_special_rounded, color: Color(0xFF0F766E), size: 20),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '${temp.folderRules[rIdx].monName} • Khối ${temp.folderRules[rIdx].khoiId} (${temp.folderRules[rIdx].lopDisplay})',
+                                      style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                                    ),
+                                    Text(
+                                      '📁 ${temp.folderRules[rIdx].folderLabel}',
+                                      style: TextStyle(fontSize: 11.5, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              IconButton(
+                                tooltip: 'Sửa thư mục',
+                                icon: const Icon(Icons.edit_outlined, size: 18),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () async {
+                                  final edited = await _showFolderRuleDialog(existing: temp.folderRules[rIdx]);
+                                  if (edited != null) {
+                                    final nextRules = List<GiaoAnFolderRule>.from(temp.folderRules);
+                                    nextRules[rIdx] = edited;
+                                    await update(temp.copyWith(folderRules: nextRules, autoUploadEnabled: true));
+                                  }
+                                },
+                              ),
+                              IconButton(
+                                tooltip: 'Xóa',
+                                icon: const Icon(Icons.delete_outline_rounded, size: 18, color: Colors.redAccent),
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () async {
+                                  final nextRules = List<GiaoAnFolderRule>.from(temp.folderRules)..removeAt(rIdx);
+                                  await update(temp.copyWith(folderRules: nextRules));
+                                },
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
                     Row(
                       children: [
                         Expanded(
                           child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final added = await _showFolderRuleDialog();
+                              if (added != null) {
+                                final nextRules = List<GiaoAnFolderRule>.from(temp.folderRules)..add(added);
+                                await update(temp.copyWith(folderRules: nextRules, autoUploadEnabled: true));
+                              }
+                            },
+                            icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+                            label: const Text('Thêm thư mục Môn / Lớp', maxLines: 1, overflow: TextOverflow.ellipsis),
+                          ),
+                        ),
+                        if (temp.hasAnyAutoUploadFolder) ...[
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _runSilentFolderAutoUpload(manual: true);
+                            },
+                            icon: const Icon(Icons.bolt_rounded, size: 18),
+                            label: const Text('Up ngay'),
+                          ),
+                        ],
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextButton.icon(
                             onPressed: () async {
                               final picked = await BackgroundPermissionService.instance
                                   .pickGiaoAnFolder();
@@ -2916,27 +3306,30 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                                 ));
                               }
                             },
-                            icon: const Icon(Icons.folder_open_rounded, size: 18),
-                            label: Text(
-                              temp.autoUploadFolderLabel.isNotEmpty
-                                  ? temp.autoUploadFolderLabel
-                                  : 'Chọn thư mục giáo án',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
+                            icon: const Icon(Icons.folder_open_rounded, size: 16),
+                            label: Align(
+                              alignment: Alignment.centerLeft,
+                              child: Text(
+                                temp.autoUploadFolderLabel.isNotEmpty
+                                    ? 'Thư mục chung (dự phòng): ${temp.autoUploadFolderLabel}'
+                                    : 'Hoặc chọn 1 thư mục chung (dự phòng)',
+                                style: const TextStyle(fontSize: 12),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
                             ),
                           ),
                         ),
-                        if (temp.autoUploadFolderUri.isNotEmpty) ...[
-                          const SizedBox(width: 8),
-                          FilledButton.icon(
-                            onPressed: () {
-                              Navigator.pop(ctx);
-                              _runSilentFolderAutoUpload(manual: true);
-                            },
-                            icon: const Icon(Icons.bolt_rounded, size: 18),
-                            label: const Text('Up ngay'),
+                        if (temp.autoUploadFolderUri.isNotEmpty)
+                          IconButton(
+                            tooltip: 'Bỏ thư mục chung',
+                            icon: const Icon(Icons.close, size: 16),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => update(temp.copyWith(
+                              autoUploadFolderUri: '',
+                              autoUploadFolderLabel: '',
+                            )),
                           ),
-                        ],
                       ],
                     ),
                     SwitchListTile(
