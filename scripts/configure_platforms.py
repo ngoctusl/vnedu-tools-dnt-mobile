@@ -438,9 +438,11 @@ class MainActivity : FlutterActivity() {{
     private var pendingAuthResult: MethodChannel.Result? = null
     private var pendingFaceScanResult: MethodChannel.Result? = null
     private var pendingPersonCountResult: MethodChannel.Result? = null
+    private var pendingPickJsonResult: MethodChannel.Result? = null
     private val reqDeviceAuth = 4099
     private val reqFaceScan = 4100
     private val reqPersonCount = 4101
+    private val reqPickJson = 4102
     private val faceExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
@@ -686,7 +688,7 @@ class MainActivity : FlutterActivity() {{
                                 val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
                                 val vib = vm?.defaultVibrator
                                 if (vib != null && vib.hasVibrator()) {{
-                                    val effect = VibrationEffect.createWaveform(pattern, vibRepeatIdx)
+                                    val effect = VibrationEffect.createWaveform(pattern, -1)
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
                                         val attrs = VibrationAttributes.Builder()
                                             .setUsage(VibrationAttributes.USAGE_ALARM)
@@ -705,7 +707,7 @@ class MainActivity : FlutterActivity() {{
                                 val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
                                 if (vib != null && vib.hasVibrator()) {{
                                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
-                                        val effect = VibrationEffect.createWaveform(pattern, vibRepeatIdx)
+                                        val effect = VibrationEffect.createWaveform(pattern, -1)
                                         val attrs = AudioAttributes.Builder()
                                             .setUsage(AudioAttributes.USAGE_ALARM)
                                             .build()
@@ -713,7 +715,7 @@ class MainActivity : FlutterActivity() {{
                                         vib.vibrate(effect, attrs)
                                     }} else {{
                                         @Suppress("DEPRECATION")
-                                        vib.vibrate(pattern, vibRepeatIdx)
+                                        vib.vibrate(pattern, -1)
                                     }}
                                 }}
                             }}
@@ -1157,6 +1159,25 @@ class MainActivity : FlutterActivity() {{
                             result.success("wifi")
                         }}
                     }}
+                    "pickJsonFile" -> {{
+                        try {{
+                            pendingPickJsonResult?.success(null)
+                            pendingPickJsonResult = result
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {{
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                                putExtra(
+                                    Intent.EXTRA_MIME_TYPES,
+                                    arrayOf("application/json", "text/plain", "application/octet-stream")
+                                )
+                            }}
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqPickJson)
+                        }} catch (e: Exception) {{
+                            pendingPickJsonResult = null
+                            result.success(mapOf("ok" to false, "error" to (e.message ?: "Không mở được trình chọn tệp")))
+                        }}
+                    }}
                     else -> result.notImplemented()
                 }}
             }}
@@ -1201,6 +1222,29 @@ class MainActivity : FlutterActivity() {{
                     "absentCount" to data.getIntExtra("absentCount", 0),
                     "timestampMs" to data.getLongExtra("timestampMs", System.currentTimeMillis())
                 ))
+            }} else {{
+                pending?.success(null)
+            }}
+            return
+        }}
+        if (requestCode == reqPickJson) {{
+            val pending = pendingPickJsonResult
+            pendingPickJsonResult = null
+            if (resultCode == Activity.RESULT_OK && data?.data != null) {{
+                val uri = data.data!!
+                try {{
+                    val bytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }}
+                    if (bytes == null || bytes.isEmpty()) {{
+                        pending?.success(mapOf("ok" to false, "error" to "Tệp sao lưu trống"))
+                    }} else if (bytes.size > 5 * 1024 * 1024) {{
+                        pending?.success(mapOf("ok" to false, "error" to "Tệp quá lớn (> 5MB)"))
+                    }} else {{
+                        val content = String(bytes, Charsets.UTF_8)
+                        pending?.success(mapOf("ok" to true, "content" to content))
+                    }}
+                }} catch (e: Exception) {{
+                    pending?.success(mapOf("ok" to false, "error" to (e.message ?: "Không đọc được tệp")))
+                }}
             }} else {{
                 pending?.success(null)
             }}
@@ -1368,7 +1412,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
 
         fun adjustRemainingMinutesText(raw: String, elapsedMin: Int): String {{
             if (raw.isBlank() || elapsedMin <= 0) return raw
-            val rx = Regex("(Còn\\s+)(\\d+)(\\s*phút\\s*nữa)", RegexOption.IGNORE_CASE)
+            val rx = Regex("(Còn\\\\s+)(\\\\d+)(\\\\s*phút\\\\s*nữa)", RegexOption.IGNORE_CASE)
             return rx.replace(raw) {{ m ->
                 val orig = m.groupValues[2].toIntOrNull() ?: return@replace m.value
                 val rem = orig - elapsedMin

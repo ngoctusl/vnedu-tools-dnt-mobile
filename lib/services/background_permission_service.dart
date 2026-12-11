@@ -232,6 +232,19 @@ class BackgroundPermissionService {
     return {'ok': false, 'error': 'Không đọc được tệp PDF.'};
   }
 
+  Future<Map<String, dynamic>?> pickBackupJsonFile() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>('pickJsonFile');
+      if (res != null) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
   Future<bool> copyRichClipboard({
     required String text,
     String html = '',

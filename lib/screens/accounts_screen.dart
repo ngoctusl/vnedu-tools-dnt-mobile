@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../main.dart';
@@ -6,6 +7,7 @@ import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 import '../services/lesson_alarm_service.dart';
 import '../services/background_permission_service.dart';
+import '../services/config_backup_service.dart';
 import '../services/offline_cache_service.dart';
 import '../services/face_recognition_service.dart';
 
@@ -953,6 +955,209 @@ class _AccountsScreenState extends State<AccountsScreen>
         ),
       ],
     );
+  }
+
+  bool _backupBusy = false;
+
+  Future<void> _exportConfigBackupFile() async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final res = await ConfigBackupService.instance.shareBackupFile();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            'Đã tạo file sao lưu (${res['keyCount']} mục cài đặt). Hãy lưu vào Zalo Cloud hoặc Google Drive.',
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi xuất sao lưu: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _copyConfigBackupText() async {
+    if (_backupBusy) return;
+    setState(() => _backupBusy = true);
+    try {
+      final jsonStr = await ConfigBackupService.instance.exportJsonString(pretty: false);
+      await Clipboard.setData(ClipboardData(text: jsonStr));
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Đã copy mã sao lưu vào bộ nhớ tạm! Bạn có thể dán gửi vào Zalo Cloud.'),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi copy sao lưu: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _confirmAndApplyBackup(String rawJson) async {
+    final info = ConfigBackupService.instance.inspectBackupJson(rawJson);
+    if (!info.ok) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(info.error ?? 'Tệp sao lưu không hợp lệ.')),
+      );
+      return;
+    }
+    if (!mounted) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xác nhận khôi phục cấu hình'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('Phiên bản sao lưu: v${info.appVersion.isEmpty ? '?' : info.appVersion}'),
+            if (info.exportedAt.isNotEmpty) Text('Thời gian sao lưu: ${info.exportedAt}'),
+            Text('Số mục cài đặt: ${info.keyCount} mục'),
+            if (info.sections.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Bao gồm: ${info.sections.join(', ')}',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ],
+            const SizedBox(height: 8),
+            const Text(
+              'Các cài đặt hiện tại sẽ được thay bằng bản sao lưu này (tài khoản và mật khẩu đăng nhập giữ nguyên).',
+              style: TextStyle(fontSize: 12.5),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('Khôi phục ngay'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    setState(() => _backupBusy = true);
+    try {
+      final res = await ConfigBackupService.instance.restoreFromJsonString(rawJson);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          duration: const Duration(seconds: 5),
+        ),
+      );
+      if (res.ok) {
+        try {
+          final nextAuth = await widget.vault.loadSettings();
+          final nextBell = await LessonAlarmService.instance.loadSettings();
+          widget.onDataChanged(widget.accounts, nextAuth);
+          await widget.onBellSettingsChanged(nextBell);
+        } catch (_) {}
+      }
+    } finally {
+      if (mounted) setState(() => _backupBusy = false);
+    }
+  }
+
+  Future<void> _openRestoreOptionsSheet() async {
+    if (_backupBusy) return;
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Khôi phục cấu hình',
+                style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                leading: const Icon(Icons.folder_open_rounded),
+                title: const Text('Chọn file sao lưu (.json) từ máy'),
+                subtitle: const Text('Chọn file VnEdu_Tools_DNT_Backup_*.json đã tải về'),
+                onTap: () => Navigator.pop(ctx, 'file'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.content_paste_go_rounded),
+                title: const Text('Dán mã sao lưu (từ Zalo / bộ nhớ tạm)'),
+                subtitle: const Text('Dán đoạn mã JSON đã copy trước đó'),
+                onTap: () => Navigator.pop(ctx, 'paste'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (choice == 'file') {
+      final picked = await BackgroundPermissionService.instance.pickBackupJsonFile();
+      if (!mounted || picked == null) return;
+      if (picked['ok'] != true) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text((picked['error'] ?? 'Không đọc được tệp đã chọn.').toString())),
+        );
+        return;
+      }
+      final content = (picked['content'] ?? '').toString();
+      await _confirmAndApplyBackup(content);
+    } else if (choice == 'paste') {
+      final ctrl = TextEditingController();
+      final clip = await Clipboard.getData(Clipboard.kTextPlain);
+      if (clip?.text != null && clip!.text!.trim().startsWith('{')) {
+        ctrl.text = clip.text!.trim();
+      }
+      if (!mounted) return;
+      final pasted = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Dán mã sao lưu'),
+          content: TextField(
+            controller: ctrl,
+            maxLines: 6,
+            decoration: const InputDecoration(
+              hintText: 'Dán nội dung JSON sao lưu vào đây...',
+              border: OutlineInputBorder(),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, ctrl.text),
+              child: const Text('Kiểm tra'),
+            ),
+          ],
+        ),
+      );
+      ctrl.dispose();
+      if (pasted != null && pasted.trim().isNotEmpty) {
+        await _confirmAndApplyBackup(pasted);
+      }
+    }
   }
 
   @override
@@ -2270,6 +2475,76 @@ class _AccountsScreenState extends State<AccountsScreen>
                   ],
                 ),
             ],
+          ),
+        ),
+
+        const SizedBox(height: 14),
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.backup_rounded, size: 20, color: cs.primary),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Sao lưu & Khôi phục cấu hình',
+                        style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Lưu toàn bộ bảng thừa giờ, phụ cấp chung, môn dạy chính, báo thức, nhắc việc và cài đặt giáo án ra 1 file JSON để chuyển máy nhanh (không xuất mật khẩu tài khoản).',
+                  style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _backupBusy ? null : _exportConfigBackupFile,
+                        icon: const Icon(Icons.upload_file_rounded, size: 18),
+                        label: const Text(
+                          'Xuất file sao lưu',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _backupBusy ? null : _openRestoreOptionsSheet,
+                        icon: const Icon(Icons.restore_rounded, size: 18),
+                        label: const Text(
+                          'Khôi phục',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: _backupBusy ? null : _copyConfigBackupText,
+                    icon: const Icon(Icons.copy_all_rounded, size: 16),
+                    label: const Text('Copy mã sao lưu (dán nhanh vào Zalo Cloud)'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
 

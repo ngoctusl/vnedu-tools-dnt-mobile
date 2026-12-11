@@ -551,8 +551,7 @@ class BackgroundBridgeService {
         final data = jsonDecode(resp.body);
         final pages = (data['query']?['pages'] as Map?) ?? {};
         final text =
-            pages.values.map((p) => (p?['extract'] ?? '').toString()).join('
-');
+            pages.values.map((p) => (p?['extract'] ?? '').toString()).join('\n');
         final reFull = RegExp(
           r'(\d[.,]\d{3}[.,]\d{3})\s*(?:đồng|vnđ|vnd)',
           caseSensitive: false,
