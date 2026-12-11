@@ -376,8 +376,9 @@ class DailyReminderService {
           final title = '🏫 Chuẩn bị đi trường ($buoiText • Tiết $tiet)';
           final body =
               'Còn ${settings.teachLeadMinutes} phút nữa đến Tiết $tiet (${range.startLabel}) lớp ${les.lop} - ${les.mon}.';
+          final lopSpoken = LessonAlarmSettings.formatClassNameForVietnameseTts(les.lop);
           final voice =
-              'Nhắc chuẩn bị đi trường. Còn ${settings.teachLeadMinutes} phút nữa đến tiết $tiet, lúc ${range.startLabel}, lớp ${les.lop}, môn ${les.mon}.';
+              'Nhắc thông báo chuẩn bị đi trường. Còn ${settings.teachLeadMinutes} phút nữa đến tiết $tiet, lúc ${range.startLabel}, lớp $lopSpoken, môn ${les.mon}.';
 
           list.add(UpcomingDailyReminder(
             id: nextId++,
@@ -394,6 +395,9 @@ class DailyReminderService {
     // 2. Nhắc lên chủ nhiệm trông lớp / truy bài
     if (settings.remindHomeroom) {
       final clsLabel = hrClass.isNotEmpty ? ' lớp $hrClass' : '';
+      final clsSpokenLabel = hrClass.isNotEmpty
+          ? ' lớp ${LessonAlarmSettings.formatClassNameForVietnameseTts(hrClass)}'
+          : '';
       for (int offset = 0; offset < horizonDays; offset++) {
         final d = DateTime(refNow.year, refNow.month, refNow.day + offset);
         if (!settings.homeroomWeekdays.contains(d.weekday)) continue;
@@ -412,7 +416,7 @@ class DailyReminderService {
               body:
                   'Đã đến giờ chuẩn bị lên lớp$clsLabel kiểm tra sĩ số, truy bài đầu giờ sáng.',
               voiceText:
-                  'Nhắc giáo viên chủ nhiệm. Đã đến giờ lên lớp$clsLabel trông lớp và truy bài đầu giờ sáng.',
+                  'Nhắc thông báo giáo viên chủ nhiệm. Đã đến giờ lên$clsSpokenLabel trông lớp và truy bài đầu giờ sáng.',
             ));
           }
         }
@@ -431,7 +435,7 @@ class DailyReminderService {
               body:
                   'Đã đến giờ chuẩn bị lên lớp$clsLabel ổn định nền nếp đầu giờ chiều.',
               voiceText:
-                  'Nhắc giáo viên chủ nhiệm. Đã đến giờ lên lớp$clsLabel trông lớp đầu giờ chiều.',
+                  'Nhắc thông báo giáo viên chủ nhiệm. Đã đến giờ lên$clsSpokenLabel trông lớp đầu giờ chiều.',
             ));
           }
         }
@@ -496,9 +500,10 @@ class DailyReminderService {
         alertMode: settings.alertMode,
         volumePercent: settings.volumePercent,
         showNotification: true,
-        autoDismiss: !settings.repeatUntilAck,
+        autoDismiss: false,
         repeatIntervalMinutes: repeatInterval,
         repeatMaxCount: repeatMax,
+        requireAck: true,
       );
       count++;
     }
@@ -507,24 +512,28 @@ class DailyReminderService {
 
   Future<void> testReminderNow(DailyReminderSettings settings) async {
     final triggerAt = DateTime.now().add(const Duration(seconds: 5));
-    final repeatInterval =
-        settings.repeatUntilAck ? settings.repeatIntervalMinutes : 0;
-    final repeatMax = settings.repeatUntilAck ? settings.repeatMaxCount : 0;
+    final repeatInterval = settings.repeatIntervalMinutes.clamp(1, 30);
+    final repeatMax = settings.repeatMaxCount.clamp(2, 25);
+    final sampleClass = settings.homeroomClass.trim().isNotEmpty
+        ? settings.homeroomClass.trim()
+        : '7A1';
+    final spokenClass =
+        LessonAlarmSettings.formatClassNameForVietnameseTts(sampleClass);
     await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
       id: maxAlarmId,
       triggerAt: triggerAt,
-      title: '🏫 Thử nhắc nhở hàng ngày',
-      body: settings.repeatUntilAck
-          ? 'Thông báo sẽ tự nhắc lại mỗi ${settings.repeatIntervalMinutes} phút cho đến khi bạn bấm Đã nhận.'
-          : 'Đây là thông báo thử nghiệm chuẩn bị đi trường / lên lớp.',
+      title: '🔔 Thử nhắc thông báo — Lớp $sampleClass',
+      body:
+          'Thông báo sẽ tự nhắc lại mỗi $repeatInterval phút cho đến khi bạn bấm "Đã nhận — Tắt nhắc thông báo".',
       voiceText:
-          'Đây là thông báo thử nghiệm nhắc nhở hàng ngày. Vui lòng bấm Đã nhận trên màn hình để tắt nhắc.',
+          'Đây là nhắc thông báo thử nghiệm cho lớp $spokenClass. Vui lòng bấm Đã nhận trên màn hình để tắt nhắc thông báo.',
       alertMode: settings.alertMode,
       volumePercent: settings.volumePercent,
       showNotification: true,
-      autoDismiss: !settings.repeatUntilAck,
+      autoDismiss: false,
       repeatIntervalMinutes: repeatInterval,
       repeatMaxCount: repeatMax,
+      requireAck: true,
     );
   }
 }

@@ -5156,32 +5156,32 @@ document.addEventListener('DOMContentLoaded', () => {
             const thuCell = les.ngay ? `${les.thuLabel} (${les.ngay})` : les.thuLabel;
             const ppctRaw = String(les.ppct || '').trim();
             const ppctLabel = ppctRaw ? (/^ti[eế]t/i.test(ppctRaw) ? ppctRaw : `Tiết ${ppctRaw}`) : '';
-            return `<tr>
+            const rowCls = idx % 2 === 1 ? ' class="dnt-exp-alt"' : '';
+            return `<tr${rowCls}>
                 <td style="text-align:center;">${idx + 1}</td>
-                <td style="text-align:center;white-space:nowrap;">${dtEscapeHtml(thuCell)}</td>
+                <td style="text-align:center;">${dtEscapeHtml(thuCell)}</td>
                 <td style="text-align:center;">${dtEscapeHtml(les.buoi)}</td>
                 <td style="text-align:center;font-weight:700;">${les.tiet}</td>
                 <td style="text-align:center;font-weight:700;">${dtEscapeHtml(les.lop)}</td>
-                <td style="text-align:center;">${dtEscapeHtml(les.mon)}</td>
-                <td style="text-align:center;white-space:nowrap;">${dtEscapeHtml(ppctLabel)}</td>
-                <td style="font-weight:700;">${dtEscapeHtml(les.tenBai || '')}</td>
-                <td style="background:#f8fafc;">${dtEscapeHtml(subNames)}</td>
+                <td style="text-align:left;">${dtEscapeHtml(les.mon)}</td>
+                <td style="text-align:center;">${dtEscapeHtml(ppctLabel)}</td>
+                <td style="text-align:left;font-weight:600;">${dtEscapeHtml(les.tenBai || '')}</td>
+                <td class="dnt-exp-sub-col" style="text-align:left;">${dtEscapeHtml(subNames)}</td>
             </tr>`;
         }).join('');
 
-        return `<style>table{border-collapse:collapse;background:#ffffff;}th,td{border:.5pt solid #000000;font-family:"Times New Roman",serif;font-size:12pt;vertical-align:middle;padding:4px 6px;color:#000000;}th{text-align:center;}</style>
-        <table style="width:1020px;border-collapse:collapse;background:#ffffff;">
-            <tr><th colspan="9" style="background:#e8e4d8;font-size:13pt;text-align:center;padding:6px;">${dtEscapeHtml(title)}<div style="font-size:11pt;font-weight:400;margin-top:2px;">${dtEscapeHtml(subTitle)}</div></th></tr>
-            <tr style="background:#cfe2f3;">
-                <th style="width:36px;">STT</th>
-                <th style="width:120px;">Thứ / Ngày</th>
-                <th style="width:54px;">Buổi</th>
-                <th style="width:42px;">Tiết</th>
-                <th style="width:54px;">Lớp</th>
-                <th style="width:100px;">Môn</th>
-                <th style="width:68px;">PPCT</th>
-                <th style="width:210px;">Tên bài dạy</th>
-                <th>Giáo viên có thể dạy thay</th>
+        return `<table style="width:1180px;border-collapse:collapse;background:#ffffff;table-layout:fixed;">
+            <tr class="dnt-exp-title-row"><th colspan="9" style="background:#eff6ff;color:#1e3a8a;font-size:15px;text-align:center;padding:10px 12px;">${dtEscapeHtml(title)}<br>${dtEscapeHtml(subTitle)}</th></tr>
+            <tr class="dnt-exp-head-row" style="background:#1d4ed8;color:#ffffff;">
+                <th style="width:42px;">STT</th>
+                <th style="width:128px;">Thứ / Ngày</th>
+                <th style="width:58px;">Buổi</th>
+                <th style="width:46px;">Tiết</th>
+                <th style="width:56px;">Lớp</th>
+                <th style="width:118px;">Môn</th>
+                <th style="width:70px;">PPCT</th>
+                <th style="width:232px;">Tên bài dạy</th>
+                <th style="width:430px;">Giáo viên có thể dạy thay</th>
             </tr>
             ${htmlRows}
         </table>`;
@@ -5193,9 +5193,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const onlySameSubj = dtOnlySameSubjChk ? dtOnlySameSubjChk.checked : false;
             const htmlStr = buildDayThayExportHtml(dtLastResult, onlySameSubj);
 
-            // Tạo bảng ẩn trong DOM để render ảnh PNG sắc nét (giống bảng Thống kê thừa giờ)
+            // Tạo bảng ẩn nền trắng chuẩn tách biệt Dark Mode để render ảnh PNG sắc nét
             const offscreen = document.createElement('div');
-            offscreen.style.cssText = 'position:fixed;left:-99999px;top:0;background:#ffffff;padding:8px;z-index:-1;';
+            offscreen.className = 'dnt-export-light-sheet';
+            offscreen.style.cssText = 'position:fixed;left:-99999px;top:0;width:1200px;background:#ffffff;padding:10px;z-index:-1;';
             offscreen.innerHTML = htmlStr;
             document.body.appendChild(offscreen);
             const exportTbl = offscreen.querySelector('table');
@@ -5382,6 +5383,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const kpiOvertime = document.getElementById('schoolOtKpiOvertime');
         const kpiShortage = document.getElementById('schoolOtKpiShortage');
         const kpiMoney = document.getElementById('schoolOtKpiMoney');
+        const resultScopeEl = document.getElementById('schoolOtResultScope');
+        const kpiTeachersSub = document.getElementById('schoolOtKpiTeachersSub');
+        const kpiTaughtSub = document.getElementById('schoolOtKpiTaughtSub');
+        const kpiOvertimeSub = document.getElementById('schoolOtKpiOvertimeSub');
+        const kpiShortageSub = document.getElementById('schoolOtKpiShortageSub');
+        const kpiMoneySub = document.getElementById('schoolOtKpiMoneySub');
 
         if (!summaryPill || !resultTbody) return;
 
@@ -5389,6 +5396,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let latestClassesInfo = null;
         let latestSchoolWeeks = [];
         let latestPersonalSalaryCfg = null;
+        let latestLeadershipRoles = null;
         let schoolConfig = {
             defaultQuota: 19,
             rangeMode: 'all',
@@ -5482,6 +5490,55 @@ document.addEventListener('DOMContentLoaded', () => {
             return map;
         }
 
+        function buildLeadershipMap() {
+            const map = new Map();
+            const roles = Array.isArray(latestLeadershipRoles?.roles) ? latestLeadershipRoles.roles : [];
+            roles.forEach(r => {
+                const nm = String(r?.name || '').trim();
+                const code = String(r?.role || '').trim().toUpperCase();
+                const k = normKey(nm || r?.normName || '');
+                if (!k || !code) return;
+                map.set(k, {
+                    name: nm,
+                    role: code, // 'HT' | 'PHT' | 'TT' | 'TP'
+                    roleLabel: String(r?.roleLabel || code).trim(),
+                    groupName: String(r?.groupName || '').trim()
+                });
+            });
+            return map;
+        }
+
+        function buildRoleBadgeHtml(roleCode) {
+            if (!roleCode) return '';
+            const c = String(roleCode).toUpperCase();
+            if (c === 'HT') return ' <span class="school-ot-role-tag is-ht" title="Hiệu trưởng (ĐM 2 tiết/tuần)">HT</span>';
+            if (c === 'PHT') return ' <span class="school-ot-role-tag is-pht" title="Phó Hiệu trưởng (ĐM 4 tiết/tuần)">PHT</span>';
+            if (c === 'TT') return ' <span class="school-ot-role-tag is-tt" title="Tổ trưởng chuyên môn (giảm 3 tiết/tuần)">TT</span>';
+            if (c === 'TP') return ' <span class="school-ot-role-tag is-tp" title="Tổ phó chuyên môn (giảm 1 tiết/tuần)">TP</span>';
+            return '';
+        }
+
+        function fetchSchoolLeadershipRolesFromApi(silent = false) {
+            return new Promise((resolve) => {
+                if (!hasChromeRuntime) {
+                    resolve({ ok: false, error: 'Không kết nối được phiên vnEdu.' });
+                    return;
+                }
+                chrome.runtime.sendMessage({ action: 'FETCH_SCHOOL_LEADERSHIP_ROLES', options: {} }, (resp) => {
+                    const data = (resp && resp.result && typeof resp.result === 'object') ? resp.result : resp;
+                    if (chrome.runtime.lastError || !data || !data.ok) {
+                        if (!silent) {
+                            showToast('⚠️ ' + (data?.error || chrome.runtime.lastError?.message || 'Chưa lấy được chức vụ từ API vnEdu.'), true);
+                        }
+                        resolve({ ok: false, error: data?.error || 'error' });
+                        return;
+                    }
+                    latestLeadershipRoles = data;
+                    resolve(data);
+                });
+            });
+        }
+
         function getPersonalSalaryDefaultsFor(normTeacherKey) {
             const selfName = cachedSdbData?.teacherName || tenGiaoVienInput?.value?.trim() || '';
             if (!selfName || normKey(selfName) !== normTeacherKey || !latestPersonalSalaryCfg) return null;
@@ -5498,8 +5555,23 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         }
 
-        function syncTeachersRegistry(autoApplyGvcn = false) {
+        function buildAutoRoleNote(roleInfo, hrInfo) {
+            const parts = [];
+            if (roleInfo) {
+                if (roleInfo.role === 'HT') parts.push('Hiệu trưởng');
+                else if (roleInfo.role === 'PHT') parts.push('Phó Hiệu trưởng');
+                else if (roleInfo.role === 'TT') parts.push(roleInfo.groupName ? `Tổ trưởng ${roleInfo.groupName}` : 'Tổ trưởng CM');
+                else if (roleInfo.role === 'TP') parts.push(roleInfo.groupName ? `Tổ phó ${roleInfo.groupName}` : 'Tổ phó CM');
+            }
+            if (hrInfo && (!roleInfo || (roleInfo.role !== 'HT' && roleInfo.role !== 'PHT'))) {
+                parts.push(`GVCN ${hrInfo.lops.join(', ')}`);
+            }
+            return parts.join(' • ');
+        }
+
+        function syncTeachersRegistry(autoApplyAll = false) {
             const homeroomMap = buildHomeroomMap();
+            const leadershipMap = buildLeadershipMap();
             const discovered = new Map();
             (latestSchoolData?.lessons || []).forEach(ls => {
                 const raw = String(ls.giaoVien || '').trim();
@@ -5509,30 +5581,48 @@ document.addEventListener('DOMContentLoaded', () => {
             homeroomMap.forEach((v, k) => {
                 if (!discovered.has(k)) discovered.set(k, v.rawName);
             });
+            leadershipMap.forEach((v, k) => {
+                if (!discovered.has(k) && v.name) discovered.set(k, v.name);
+            });
             Object.entries(schoolConfig.teachers || {}).forEach(([k, v]) => {
                 if (k && !discovered.has(k)) discovered.set(k, v?.name || k);
             });
 
             const defQuota = Math.max(1, parseFloat(schoolConfig.defaultQuota) || 19);
             let changed = false;
+            let cbqlDetected = 0;
+
             discovered.forEach((dispName, k) => {
                 const hr = homeroomMap.get(k);
+                const roleInfo = leadershipMap.get(k);
+                if (roleInfo && (roleInfo.role === 'HT' || roleInfo.role === 'PHT')) cbqlDetected++;
                 const cur = schoolConfig.teachers[k];
                 const selfDef = getPersonalSalaryDefaultsFor(k);
+                const autoNote = buildAutoRoleNote(roleInfo, hr);
+
+                // Theo Thông tư 05/2025/TT-BGDĐT:
+                // HT: ĐM 2 tiết/tuần (không quy đổi kiêm nhiệm); PHT: ĐM 4 tiết/tuần (không quy đổi kiêm nhiệm)
+                // Tổ trưởng CM: giảm 3 tiết/tuần; Tổ phó CM: giảm 1 tiết/tuần; GVCN: giảm 4 tiết/tuần
+                const isBgh = roleInfo && (roleInfo.role === 'HT' || roleInfo.role === 'PHT');
+                const roleQuota = roleInfo?.role === 'HT' ? 2 : (roleInfo?.role === 'PHT' ? 4 : null);
+                const roleKn = roleInfo?.role === 'TT' ? 3 : (roleInfo?.role === 'TP' ? 1 : 0);
+
                 if (!cur) {
                     schoolConfig.teachers[k] = {
                         name: dispName,
-                        quota: defQuota,
-                        manualQuota: false,
-                        cn: hr ? 4 : 0,
-                        kn: 0,
+                        quota: roleQuota !== null ? roleQuota : defQuota,
+                        manualQuota: roleQuota !== null,
+                        cn: (!isBgh && hr) ? 4 : 0,
+                        kn: isBgh ? 0 : roleKn,
                         hsl: selfDef ? selfDef.hsl : 2.34,
                         pcTn: selfDef ? selfDef.pcTn : 0,
                         pcVk: 0,
                         pcCv: selfDef ? selfDef.pcCv : 0,
                         pcKhac: selfDef ? selfDef.pcKhac : 0,
-                        note: hr ? `GVCN ${hr.lops.join(', ')}` : '',
-                        manualCn: false
+                        roleCode: roleInfo ? roleInfo.role : '',
+                        note: autoNote,
+                        manualCn: false,
+                        manualKn: false
                     };
                     changed = true;
                 } else {
@@ -5542,25 +5632,63 @@ document.addEventListener('DOMContentLoaded', () => {
                     if (cur.pcVk === undefined) { cur.pcVk = 0; changed = true; }
                     if (cur.pcCv === undefined) { cur.pcCv = selfDef ? selfDef.pcCv : 0; changed = true; }
                     if (cur.pcKhac === undefined) { cur.pcKhac = selfDef ? selfDef.pcKhac : 0; changed = true; }
-                    if (autoApplyGvcn && hr) {
-                        cur.cn = 4;
-                        cur.manualCn = false;
-                        if (!cur.note) cur.note = `GVCN ${hr.lops.join(', ')}`;
+                    if (roleInfo && cur.roleCode !== roleInfo.role) {
+                        cur.roleCode = roleInfo.role;
                         changed = true;
-                    } else if (hr && !cur.manualCn && (cur.cn === 0 || cur.cn === undefined)) {
-                        cur.cn = 4;
-                        if (!cur.note) cur.note = `GVCN ${hr.lops.join(', ')}`;
-                        changed = true;
+                    }
+
+                    if (isBgh) {
+                        if (autoApplyAll || !cur.manualQuota || cur.quota === defQuota) {
+                            cur.quota = roleQuota;
+                            cur.manualQuota = true;
+                            cur.cn = 0;
+                            cur.kn = 0;
+                            changed = true;
+                        }
+                        if (autoApplyAll || !cur.note) {
+                            cur.note = autoNote;
+                            changed = true;
+                        }
+                    } else {
+                        if (roleKn > 0) {
+                            if (autoApplyAll || (!cur.manualKn && (cur.kn === 0 || cur.kn === undefined))) {
+                                cur.kn = roleKn;
+                                cur.manualKn = false;
+                                changed = true;
+                            }
+                        }
+                        if (hr) {
+                            if (autoApplyAll) {
+                                cur.cn = 4;
+                                cur.manualCn = false;
+                                changed = true;
+                            } else if (!cur.manualCn && (cur.cn === 0 || cur.cn === undefined)) {
+                                cur.cn = 4;
+                                changed = true;
+                            }
+                        }
+                        if (autoNote && (autoApplyAll || !cur.note || (roleInfo && !cur.note.toLowerCase().includes('tổ')))) {
+                            cur.note = autoNote;
+                            changed = true;
+                        }
                     }
                 }
             });
+
+            if (cbqlDetected > 0 && (autoApplyAll || !schoolConfig.staffing?.manualManagers)) {
+                schoolConfig.staffing = schoolConfig.staffing || {};
+                schoolConfig.staffing.actualManagers = cbqlDetected;
+                if (actualManagersInput) actualManagersInput.value = String(cbqlDetected);
+                changed = true;
+            }
+
             if (changed) saveSchoolConfig();
-            return { discovered, homeroomMap };
+            return { discovered, homeroomMap, leadershipMap };
         }
 
         function computeSchoolOvertimeStats() {
             const rawLessons = Array.isArray(latestSchoolData?.lessons) ? latestSchoolData.lessons : [];
-            const { discovered, homeroomMap } = syncTeachersRegistry(false);
+            const { discovered, homeroomMap, leadershipMap } = syncTeachersRegistry(false);
 
             const isRange = rangeModeSel?.value === 'range';
             let rTu = parseInt(tuTuanInput?.value, 10) || 1;
@@ -5649,9 +5777,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 const tien1TietThem = tien1TietChuan * (ratePct / 100);
                 const totalMoney = payableOt * tien1TietThem;
 
+                const roleInfo = leadershipMap?.get(k);
                 stats.push({
                     key: k,
                     name: cfg.name || dispName,
+                    roleCode: roleInfo ? roleInfo.role : (cfg.roleCode || ''),
                     homeroomLop: hr ? hr.lops.join(', ') : '',
                     note: cfg.note || (hr ? `GVCN ${hr.lops.join(', ')}` : ''),
                     quotaPerWeek,
@@ -5818,11 +5948,12 @@ document.addEventListener('DOMContentLoaded', () => {
             }
 
             configTbody.innerHTML = list.map((item, idx) => {
+                const roleTag = buildRoleBadgeHtml(item.roleCode);
                 const hrTag = item.homeroomLop ? ` <span class="school-ot-hr-tag">CN ${escKhdh(item.homeroomLop)}</span>` : '';
                 return `
                     <tr data-gv-key="${escKhdh(item.key)}">
                         <td style="text-align:center;">${idx + 1}</td>
-                        <td class="school-ot-gv-cell" style="text-align:left;"><b>${escKhdh(item.name)}</b>${hrTag}</td>
+                        <td class="school-ot-gv-cell" style="text-align:left;"><b>${escKhdh(item.name)}</b>${roleTag}${hrTag}</td>
                         <td><input type="number" class="school-ot-inp" data-field="quota" step="0.5" min="0" max="40" value="${item.quotaPerWeek}"></td>
                         <td><input type="number" class="school-ot-inp" data-field="cn" step="0.5" min="0" max="20" value="${item.cnPerWeek}"></td>
                         <td><input type="number" class="school-ot-inp" data-field="kn" step="0.5" min="0" max="20" value="${item.knPerWeek}"></td>
@@ -5843,22 +5974,50 @@ document.addEventListener('DOMContentLoaded', () => {
             const filterMode = resultFilterSel?.value || 'all';
             const sortMode = resultSortSel?.value || 'name_asc';
 
+            let totalSdbOnly = 0;
+            let totalExtraOnly = 0;
             let totalTaught = 0;
             let totalOver = 0;
+            let totalPayableOver = 0;
             let totalShort = 0;
+            let overCount = 0;
+            let shortCount = 0;
             let totalMoneyAll = 0;
             latestComputedStats.forEach(s => {
+                totalSdbOnly += s.taught;
+                totalExtraOnly += s.extraTotal;
                 totalTaught += s.totalWithExtra;
-                if (s.overtime > 0) totalOver += s.overtime;
-                else if (s.overtime < 0) totalShort += Math.abs(s.overtime);
+                if (s.overtime > 0) {
+                    totalOver += s.overtime;
+                    totalPayableOver += (s.payableOt ?? s.overtime);
+                    overCount++;
+                } else if (s.overtime < 0) {
+                    totalShort += Math.abs(s.overtime);
+                    shortCount++;
+                }
                 totalMoneyAll += Math.round(s.totalMoney || 0);
             });
 
-            if (kpiTeachers) kpiTeachers.textContent = String(latestComputedStats.length);
-            if (kpiTaught) kpiTaught.textContent = fmtNum(totalTaught);
-            if (kpiOvertime) kpiOvertime.textContent = `+${fmtNum(totalOver)}`;
-            if (kpiShortage) kpiShortage.textContent = totalShort > 0 ? `-${fmtNum(totalShort)}` : '0';
+            const soTuanNow = latestComputedStats[0]?.soTuan || (parseInt(weeksCountInput?.value, 10) || 1);
+            if (resultScopeEl) {
+                resultScopeEl.textContent = `${soTuanNow} tuần • ĐM chuẩn ${fmtNum(parseFloat(schoolConfig.defaultQuota) || 19)} tiết/tuần`;
+            }
+            if (kpiTeachers) kpiTeachers.textContent = `${latestComputedStats.length} GV`;
+            if (kpiTeachersSub) kpiTeachersSub.textContent = `${overCount} GV thừa • ${shortCount} GV thiếu`;
+            if (kpiTaught) kpiTaught.textContent = `${fmtNum(totalTaught)} tiết`;
+            if (kpiTaughtSub) kpiTaughtSub.textContent = `SĐB: ${fmtNum(totalSdbOnly)} + CN/KN: ${fmtNum(totalExtraOnly)}`;
+            if (kpiOvertime) kpiOvertime.textContent = `+${fmtNum(totalOver)} tiết`;
+            if (kpiOvertimeSub) {
+                kpiOvertimeSub.textContent = (cap200Chk?.checked !== false && totalPayableOver < totalOver)
+                    ? `Tính trả (trần 200t): ${fmtNum(totalPayableOver)} tiết`
+                    : `${overCount} GV vượt định mức`;
+            }
+            if (kpiShortage) kpiShortage.textContent = totalShort > 0 ? `-${fmtNum(totalShort)} tiết` : '0 tiết';
+            if (kpiShortageSub) kpiShortageSub.textContent = `${shortCount} GV chưa đủ định mức`;
             if (kpiMoney) kpiMoney.textContent = fmtMoneyShort(totalMoneyAll);
+            if (kpiMoneySub) {
+                kpiMoneySub.textContent = `Tỷ lệ ${ratePctInput?.value || 150}% • Lương CS ${fmtMoneyShort(parseInt(baseSalaryInput?.value, 10) || 2530000)} • Bấm 👁️ để xem từng tuần`;
+            }
 
             let filtered = latestComputedStats.filter(s => {
                 if (q && !normKey(s.name).includes(q) && !normKey(s.note).includes(q)) return false;
@@ -5897,7 +6056,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 return `
                     <tr>
                         <td style="text-align:center;">${idx + 1}</td>
-                        <td class="school-ot-gv-cell" style="text-align:left;"><b>${escKhdh(s.name)}</b>${subNote}</td>
+                        <td class="school-ot-gv-cell" style="text-align:left;"><b>${escKhdh(s.name)}</b>${buildRoleBadgeHtml(s.roleCode)}${subNote}</td>
                         <td style="text-align:center;">${fmtNum(s.taught)}</td>
                         <td style="text-align:center;">${fmtNum(s.extraTotal)}</td>
                         <td style="text-align:center;font-weight:700;">${fmtNum(s.totalWithExtra)}</td>
@@ -6441,14 +6600,38 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
         if (autoGvcnBtn) {
-            autoGvcnBtn.addEventListener('click', (e) => {
+            autoGvcnBtn.addEventListener('click', async (e) => {
                 e.preventDefault();
                 e.stopPropagation();
-                syncTeachersRegistry(true);
-                computeSchoolOvertimeStats();
-                renderConfigTable();
-                renderResultsTable();
-                showToast('✨ Đã tự động điền 4 tiết/tuần cho các GVCN!');
+                const origTxt = autoGvcnBtn.textContent;
+                autoGvcnBtn.disabled = true;
+                autoGvcnBtn.textContent = '⏳ Đang lấy chức vụ...';
+                try {
+                    const roleRes = await fetchSchoolLeadershipRolesFromApi(true);
+                    const { homeroomMap, leadershipMap } = syncTeachersRegistry(true);
+                    computeSchoolOvertimeStats();
+                    renderConfigTable();
+                    renderResultsTable();
+                    renderStaffingAnalysis();
+                    const c = roleRes?.counts || {
+                        ht: Array.from(leadershipMap.values()).filter(r => r.role === 'HT').length,
+                        pht: Array.from(leadershipMap.values()).filter(r => r.role === 'PHT').length,
+                        tt: Array.from(leadershipMap.values()).filter(r => r.role === 'TT').length,
+                        tp: Array.from(leadershipMap.values()).filter(r => r.role === 'TP').length
+                    };
+                    const parts = [];
+                    if (c.ht) parts.push(`${c.ht} HT (ĐM 2)`);
+                    if (c.pht) parts.push(`${c.pht} PHT (ĐM 4)`);
+                    if (c.tt) parts.push(`${c.tt} Tổ trưởng (KN 3)`);
+                    if (c.tp) parts.push(`${c.tp} Tổ phó (KN 1)`);
+                    if (homeroomMap.size) parts.push(`${homeroomMap.size} GVCN (CN 4)`);
+                    showToast(parts.length > 0
+                        ? `✨ Đã tự điền: ${parts.join(', ')}!`
+                        : '✨ Đã đồng bộ GVCN (không thấy chức vụ BGH/Tổ trên API vnEdu).');
+                } finally {
+                    autoGvcnBtn.disabled = false;
+                    autoGvcnBtn.textContent = origTxt;
+                }
             });
         }
         if (configSearchInput) configSearchInput.addEventListener('input', renderConfigTable);
@@ -6470,6 +6653,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const val = Math.max(0, parseFloat(inp.value) || 0);
                     schoolConfig.teachers[key][field] = val;
                     if (field === 'cn') schoolConfig.teachers[key].manualCn = true;
+                    if (field === 'kn') schoolConfig.teachers[key].manualKn = true;
                     if (field === 'quota') schoolConfig.teachers[key].manualQuota = true;
                 }
                 saveSchoolConfig();
@@ -6523,7 +6707,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (exportBtn) exportBtn.addEventListener('click', exportSchoolOvertimeExcel);
 
         if (hasChromeStorage) {
-            chrome.storage.local.get(['sdbSchoolData', 'schoolOvertimeConfig', 'sdbSalaryConfig', 'schoolClassesInfo', 'schoolWeeks', 'sdbSignedProgress'], (st) => {
+            chrome.storage.local.get(['sdbSchoolData', 'schoolOvertimeConfig', 'sdbSalaryConfig', 'schoolClassesInfo', 'schoolWeeks', 'sdbSignedProgress', 'schoolLeadershipRoles'], (st) => {
                 latestPersonalSalaryCfg = st.sdbSalaryConfig || null;
                 if (st.schoolOvertimeConfig && typeof st.schoolOvertimeConfig === 'object') {
                     schoolConfig = {
@@ -6554,12 +6738,24 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 latestClassesInfo = st.schoolClassesInfo || null;
                 latestSchoolWeeks = st.schoolWeeks?.weeks || [];
+                latestLeadershipRoles = st.schoolLeadershipRoles || null;
                 renderAllSchoolOt(st.sdbSchoolData || null);
+                if (!latestLeadershipRoles || !Array.isArray(latestLeadershipRoles.roles) || latestLeadershipRoles.roles.length === 0) {
+                    fetchSchoolLeadershipRolesFromApi(true).then((r) => {
+                        if (r && r.ok && Array.isArray(r.roles) && r.roles.length > 0) {
+                            renderAllSchoolOt(latestSchoolData);
+                        }
+                    });
+                }
                 if (st.sdbSignedProgress) renderSchoolProgress(st.sdbSignedProgress);
             });
 
             chrome.storage.onChanged.addListener((changes, area) => {
                 if (area !== 'local') return;
+                if (changes.schoolLeadershipRoles) {
+                    latestLeadershipRoles = changes.schoolLeadershipRoles.newValue || null;
+                    renderAllSchoolOt(latestSchoolData);
+                }
                 if (changes.sdbSalaryConfig) {
                     latestPersonalSalaryCfg = changes.sdbSalaryConfig.newValue || null;
                 }

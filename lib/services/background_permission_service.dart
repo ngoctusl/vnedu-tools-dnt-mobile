@@ -8,6 +8,7 @@ class BackgroundPermissionStatus {
   final bool ignoringBatteryOptimizations;
   final bool canScheduleExactAlarms;
   final bool canUseFullScreenIntent;
+  final bool canDrawOverlays;
   final bool storageGranted;
   final String manufacturer;
 
@@ -16,6 +17,7 @@ class BackgroundPermissionStatus {
     this.ignoringBatteryOptimizations = true,
     this.canScheduleExactAlarms = true,
     this.canUseFullScreenIntent = true,
+    this.canDrawOverlays = true,
     this.storageGranted = true,
     this.manufacturer = '',
   });
@@ -59,6 +61,7 @@ class BackgroundPermissionService {
             res['ignoringBatteryOptimizations'] == true,
         canScheduleExactAlarms: res['canScheduleExactAlarms'] == true,
         canUseFullScreenIntent: res['canUseFullScreenIntent'] != false,
+        canDrawOverlays: res['canDrawOverlays'] != false,
         storageGranted: res['storageGranted'] != false,
         manufacturer: (res['manufacturer'] ?? '').toString(),
       );
@@ -85,6 +88,27 @@ class BackgroundPermissionService {
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod('requestFullScreenIntentPermission');
+    } catch (_) {}
+  }
+
+  Future<void> requestOverlayPermission() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('requestOverlayPermission');
+    } catch (_) {}
+  }
+
+  Future<void> openAppDetailsSettings() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('openAppDetailsSettings');
+    } catch (_) {}
+  }
+
+  Future<void> ackAllActiveReminders() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('ackAllActiveReminders');
     } catch (_) {}
   }
 
@@ -121,6 +145,7 @@ class BackgroundPermissionService {
     bool autoDismiss = true,
     int repeatIntervalMinutes = 0,
     int repeatMaxCount = 0,
+    bool requireAck = false,
   }) async {
     if (!Platform.isAndroid) return;
     try {
@@ -136,6 +161,7 @@ class BackgroundPermissionService {
         'autoDismiss': autoDismiss,
         'repeatIntervalMinutes': repeatIntervalMinutes.clamp(0, 60),
         'repeatMaxCount': repeatMaxCount.clamp(0, 30),
+        'requireAck': requireAck,
       });
     } catch (_) {}
   }

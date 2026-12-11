@@ -6263,6 +6263,299 @@
         };
     }
 
+
+    async function fetchSchoolLeadershipRolesFromVnEdu(options = {}) {
+        const st = await new Promise(resolve => safeStorageGet(['loginInfo', 'schoolClassesInfo', 'schoolLeadershipRoles'], resolve));
+        const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+        const token = info?.myToken || '';
+        const uid = info?.myUserId || '';
+        const year = String(info?.namHoc || new Date().getFullYear()).trim();
+        if (!token || !uid) {
+            return { ok: false, error: 'Chưa có thông tin đăng nhập vnEdu. Hãy mở trang vnEdu và tải lại.' };
+        }
+
+        const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+            ? window.location.origin
+            : 'https://vnedu.vn';
+
+        const allCls = st.schoolClassesInfo?.classes || [];
+        const firstKhoi = parseInt(String(allCls[0]?.khoi || '6'), 10) || 6;
+        let capHoc = firstKhoi >= 10 ? '3' : (firstKhoi <= 5 ? '1' : '2');
+
+        const safeFetchArr = async (qsObj) => {
+            try {
+                const qs = new URLSearchParams({
+                    _dc: String(Date.now()),
+                    my_user_id: String(uid),
+                    app_nam_hoc: year,
+                    my_token: token,
+                    ...qsObj
+                }).toString();
+                const resp = await fetch(`${origin}/v5/?${qs}`, { credentials: 'include' });
+                if (!resp.ok) return [];
+                const txt = (await resp.text()).trim();
+                if (!txt || (txt[0] !== '{' && txt[0] !== '[')) return [];
+                const data = JSON.parse(txt);
+                const arr = Array.isArray(data)
+                    ? data
+                    : (data?.data || data?.rows || data?.items || data?.list || findFirstObjectArray(data) || []);
+                return Array.isArray(arr) ? arr : [];
+            } catch (_) {
+                return [];
+            }
+        };
+
+        const cleanName = (raw) => {
+            let s = String(raw || '').replace(/\s+/g, ' ').trim();
+            s = s.replace(/\s*\([^)]*(hiệu\s*trưởng|hiệu\s*phó|tổ\s*trưởng|tổ\s*phó|cbql|bgh)[^)]*\)\s*/gi, ' ');
+            s = s.replace(/\s*[-–]\s*(hiệu\s*trưởng|phó\s*hiệu\s*trưởng|hiệu\s*phó|tổ\s*trưởng|tổ\s*phó).*$/i, '');
+            s = s.replace(/\s*[-–]\s*[a-z0-9._%+-]{3,}$/i, '');
+            return s.replace(/\s+/g, ' ').trim();
+        };
+
+        const classifyRoleText = (txt) => {
+            const n = normVnStr(txt || '');
+            if (!n) return '';
+            if (/pho\s*hieu\s*truong|\bpht\b|pho\s*ht|hieu\s*pho/.test(n)) return 'PHT';
+            if (/\bhieu\s*truong\b|\bht\b/.test(n) && !n.includes('pho')) return 'HT';
+            if (/to\s*truong|truong\s*to|\bttcm\b/.test(n) && !n.includes('pho')) return 'TT';
+            if (/to\s*pho|pho\s*to|\btpcm\b/.test(n)) return 'TP';
+            return '';
+        };
+
+        const ROLE_PRIORITY = { HT: 4, PHT: 3, TT: 2, TP: 1 };
+        const ROLE_LABEL = {
+            HT: 'Hiệu trưởng',
+            PHT: 'Phó Hiệu trưởng',
+            TT: 'Tổ trưởng chuyên môn',
+            TP: 'Tổ phó chuyên môn'
+        };
+
+        const roleMap = new Map(); // normName -> { name, normName, role, roleLabel, groupName }
+        const registerRole = (rawName, role, groupName = '') => {
+            if (!role || !ROLE_PRIORITY[role]) return;
+            const name = cleanName(rawName);
+            if (!name || name.length < 2 || /^\d+$/.test(name)) return;
+            const nKey = normVnStr(name);
+            if (!nKey || /^truong\s+(th|thcs|thpt|mn|ptdt)/i.test(nKey)) return;
+            const prev = roleMap.get(nKey);
+            if (!prev || ROLE_PRIORITY[role] > ROLE_PRIORITY[prev.role]) {
+                roleMap.set(nKey, {
+                    name,
+                    normName: nKey,
+                    role,
+                    roleLabel: ROLE_LABEL[role],
+                    groupName: String(groupName || '').replace(/\s+/g, ' ').trim()
+                });
+            } else if (prev && !prev.groupName && groupName) {
+                prev.groupName = String(groupName || '').replace(/\s+/g, ' ').trim();
+            }
+        };
+
+        const idToName = new Map();
+        const rememberTeacherId = (ids, name) => {
+            const cName = cleanName(name);
+            if (!cName || cName.length < 2 || /^\d+$/.test(cName)) return;
+            ids.forEach(id => {
+                const s = String(id || '').trim();
+                if (s && s !== '0' && s !== '-1' && !idToName.has(s)) {
+                    idToName.set(s, cName);
+                }
+            });
+        };
+
+        const resolveTeacherToken = (val) => {
+            if (val === null || val === undefined) return [];
+            if (Array.isArray(val)) return val.flatMap(resolveTeacherToken);
+            if (typeof val === 'object') {
+                const nm = val.ho_ten ?? val.hoten ?? val.full_name ?? val.ten_giao_vien ?? val.ten_gv ?? val.name ?? val.text ?? '';
+                if (nm) return [String(nm)];
+                const id = val.giao_vien_id ?? val.gv_id ?? val.id ?? val.can_bo_id ?? '';
+                return id && idToName.has(String(id).trim()) ? [idToName.get(String(id).trim())] : [];
+            }
+            const str = String(val).trim();
+            if (!str || str === '0' || str === '-1') return [];
+            const parts = str.split(/[,;|]+/).map(x => x.trim()).filter(Boolean);
+            const out = [];
+            for (const p of parts) {
+                if (/^\d+$/.test(p)) {
+                    if (idToName.has(p)) out.push(idToName.get(p));
+                } else {
+                    out.push(p);
+                }
+            }
+            return out;
+        };
+
+        // BƯỚC 1: Tải danh sách giáo viên để ánh xạ ID -> Tên + kiểm tra trực tiếp trường chức vụ
+        const gvEndpoints = [
+            { call: 'edu.giao_vien.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' },
+            { call: 'edu.giao_vien.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+            { call: 'edu.lich_bao_giang.getGiaoVien', namHoc: year, capHoc, toChuyenMon: '0', diemTruongKHDH: '0', page: '1', start: '0', limit: '1000' },
+            { call: 'edu.gadt.listGiaoVien', nam_hoc: year, to_chuyen_mon_id: '0', page: '1', start: '0', limit: '1000' }
+        ];
+        const gvResults = await Promise.all(gvEndpoints.map(ep => safeFetchArr(ep)));
+        for (const arr of gvResults) {
+            for (const item of arr) {
+                if (!item || typeof item !== 'object') continue;
+                let rawName = '';
+                let ids = [];
+                let roleText = '';
+                let groupName = '';
+                if (Array.isArray(item)) {
+                    ids = [item[0]];
+                    rawName = item.find((v, idx) => idx > 0 && typeof v === 'string' && v.trim().length >= 2) || '';
+                    roleText = item.filter(v => typeof v === 'string').join(' ');
+                } else {
+                    ids = [item.giao_vien_id, item.gv_id, item.id, item.can_bo_id, item.user_id, item.value];
+                    rawName = item.ho_ten ?? item.hoten ?? item.full_name ?? item.ten_giao_vien ?? item.ten_gv ?? item.ten_can_bo ?? item.name ?? item.text ?? '';
+                    groupName = item.ten_to_chuyen_mon ?? item.ten_to ?? item.ten_to_bo_mon ?? item.to_chuyen_mon_ten ?? '';
+                    roleText = [
+                        item.chuc_vu, item.ten_chuc_vu, item.chuc_danh, item.ten_chuc_danh,
+                        item.vai_tro, item.ten_vai_tro, item.nhiem_vu, item.kiem_nhiem,
+                        item.chuc_vu_to, item.vai_tro_to, item.chuc_vu_chuyen_mon, item.loai_can_bo,
+                        rawName
+                    ].filter(Boolean).join(' ');
+
+                    // Cờ boolean / số nếu có
+                    const isTrue = (v) => v === true || v === 1 || v === '1' || String(v || '').toLowerCase() === 'true';
+                    if (isTrue(item.is_hieu_truong) || isTrue(item.la_hieu_truong)) registerRole(rawName, 'HT');
+                    if (isTrue(item.is_pho_hieu_truong) || isTrue(item.la_pho_hieu_truong) || isTrue(item.is_hieu_pho)) registerRole(rawName, 'PHT');
+                    if (isTrue(item.is_to_truong) || isTrue(item.la_to_truong)) registerRole(rawName, 'TT', groupName);
+                    if (isTrue(item.is_to_pho) || isTrue(item.la_to_pho)) registerRole(rawName, 'TP', groupName);
+                }
+                rememberTeacherId(ids, rawName);
+                const rCode = classifyRoleText(roleText);
+                if (rCode) registerRole(rawName, rCode, groupName);
+            }
+        }
+
+        // BƯỚC 2: Ban Giám Hiệu (edu.giao_vien.getBanGiamHieu)
+        let bghArr = await safeFetchArr({ call: 'edu.giao_vien.getBanGiamHieu', nam_hoc: year, page: '1', start: '0', limit: '100' });
+        if (bghArr.length === 0) {
+            bghArr = await safeFetchArr({ call: 'edu.giao_vien.getBanGiamHieu', namHoc: year, page: '1', start: '0', limit: '100' });
+        }
+        for (const item of bghArr) {
+            if (!item || typeof item !== 'object') continue;
+            let rawName = '';
+            let roleStr = '';
+            let pIds = [];
+            if (Array.isArray(item)) {
+                pIds = [item[0]];
+                roleStr = item.filter(v => typeof v === 'string').join(' ');
+                rawName = item.find((v, idx) => idx > 0 && typeof v === 'string' && v.trim().length >= 2) || '';
+            } else {
+                pIds = [item.giao_vien_id, item.gv_id, item.id, item.can_bo_id, item.user_id];
+                rawName = item.ho_ten ?? item.hoten ?? item.full_name ?? item.ten_giao_vien ?? item.ten_gv ?? item.name ?? item.text ?? '';
+                roleStr = [
+                    item.chuc_vu, item.ten_chuc_vu, item.chuc_danh, item.ten_chuc_danh,
+                    item.loai_chuc_vu, item.vai_tro, item.mo_ta, rawName
+                ].filter(Boolean).join(' ');
+            }
+            if (!rawName || /^\d+$/.test(String(rawName).trim())) {
+                for (const pid of pIds) {
+                    const s = String(pid || '').trim();
+                    if (s && idToName.has(s)) { rawName = idToName.get(s); break; }
+                }
+            }
+            const rCode = classifyRoleText(roleStr);
+            if (rCode === 'HT' || rCode === 'PHT') {
+                registerRole(rawName, rCode);
+            }
+        }
+
+        // BƯỚC 3: Danh sách Tổ chuyên môn / Tổ bộ môn (lấy Tổ trưởng, Tổ phó)
+        const groupEndpoints = [
+            { call: 'edu.giao_vien.listToBoMonByTruong', nam_hoc: year, page: '1', start: '0', limit: '1000' },
+            { call: 'edu.gadt.listToChuyenMon', nam_hoc: year, page: '1', start: '0', limit: '1000' },
+            { call: 'edu.to_bo_mon.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' }
+        ];
+        const groupResults = await Promise.all(groupEndpoints.map(ep => safeFetchArr(ep)));
+        const discoveredGroupIds = new Map(); // id -> name
+
+        for (const arr of groupResults) {
+            for (const item of arr) {
+                if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+                const gId = String(item.id ?? item.to_bo_mon_id ?? item.to_chuyen_mon_id ?? item.ma_to ?? '').trim();
+                const gName = String(item.ten_to ?? item.ten ?? item.ten_to_bo_mon ?? item.ten_to_chuyen_mon ?? item.name ?? item.text ?? '').replace(/\s+/g, ' ').trim();
+                if (gId && gId !== '0' && gId !== '-1' && !discoveredGroupIds.has(gId)) {
+                    discoveredGroupIds.set(gId, gName);
+                }
+
+                // Kiểm tra tất cả các key có thể chứa Tổ trưởng / Tổ phó
+                const ttCandidates = [
+                    item.ten_to_truong, item.ho_ten_to_truong, item.to_truong_name, item.to_truong_ten,
+                    item.giao_vien_to_truong, item.truong_to_ten, item.to_truong, item.truong_to,
+                    item.to_truong_id, item.id_to_truong, item.truong_to_id, item.gv_to_truong_id,
+                    item.giao_vien_id_to_truong, item.ds_to_truong, item.list_to_truong
+                ];
+                const tpCandidates = [
+                    item.ten_to_pho, item.ho_ten_to_pho, item.to_pho_name, item.to_pho_ten,
+                    item.giao_vien_to_pho, item.pho_to_ten, item.to_pho, item.pho_to,
+                    item.to_pho_id, item.id_to_pho, item.pho_to_id, item.gv_to_pho_id,
+                    item.giao_vien_id_to_pho, item.ds_to_pho, item.list_to_pho
+                ];
+
+                // Dò động thêm các key lạ chứa to_truong / truong_to / to_pho / pho_to
+                for (const [k, v] of Object.entries(item)) {
+                    if (v === null || v === undefined || v === '') continue;
+                    const kl = k.toLowerCase();
+                    if ((kl.includes('to_truong') || kl.includes('truong_to')) && !ttCandidates.includes(v)) {
+                        ttCandidates.push(v);
+                    } else if ((kl.includes('to_pho') || kl.includes('pho_to')) && !tpCandidates.includes(v)) {
+                        tpCandidates.push(v);
+                    }
+                }
+
+                for (const cand of ttCandidates) {
+                    for (const nm of resolveTeacherToken(cand)) {
+                        registerRole(nm, 'TT', gName);
+                    }
+                }
+                for (const cand of tpCandidates) {
+                    for (const nm of resolveTeacherToken(cand)) {
+                        registerRole(nm, 'TP', gName);
+                    }
+                }
+            }
+        }
+
+        // BƯỚC 4: Nếu đã có danh sách tổ mà chưa tìm thấy TT/TP -> thử gọi danh sách GV từng tổ
+        const hasTtOrTp = Array.from(roleMap.values()).some(r => r.role === 'TT' || r.role === 'TP');
+        if (!hasTtOrTp && discoveredGroupIds.size > 0) {
+            const gEntries = Array.from(discoveredGroupIds.entries()).slice(0, 20);
+            await Promise.all(gEntries.map(async ([gId, gName]) => {
+                let members = await safeFetchArr({ call: 'edu.giao_vien.getGiaoVienByToBoMon', to_bo_mon_id: gId, nam_hoc: year, page: '1', start: '0', limit: '200' });
+                if (members.length === 0) {
+                    members = await safeFetchArr({ call: 'edu.giao_vien.listGiaoVienToBoMon', to_bo_mon_id: gId, nam_hoc: year, page: '1', start: '0', limit: '200' });
+                }
+                for (const m of members) {
+                    if (!m || typeof m !== 'object' || Array.isArray(m)) continue;
+                    const rawName = m.ho_ten ?? m.hoten ?? m.full_name ?? m.ten_giao_vien ?? m.ten_gv ?? m.name ?? '';
+                    const isTrue = (v) => v === true || v === 1 || v === '1' || String(v || '').toLowerCase() === 'true';
+                    if (isTrue(m.is_to_truong) || isTrue(m.la_to_truong) || isTrue(m.to_truong)) registerRole(rawName, 'TT', gName);
+                    if (isTrue(m.is_to_pho) || isTrue(m.la_to_pho) || isTrue(m.to_pho)) registerRole(rawName, 'TP', gName);
+                    const rText = [m.chuc_vu, m.ten_chuc_vu, m.vai_tro, m.chuc_vu_to, m.nhiem_vu, rawName].filter(Boolean).join(' ');
+                    const rCode = classifyRoleText(rText);
+                    if (rCode === 'TT' || rCode === 'TP') registerRole(rawName, rCode, gName);
+                }
+            }));
+        }
+
+        const roles = Array.from(roleMap.values());
+        const counts = {
+            ht: roles.filter(r => r.role === 'HT').length,
+            pht: roles.filter(r => r.role === 'PHT').length,
+            tt: roles.filter(r => r.role === 'TT').length,
+            tp: roles.filter(r => r.role === 'TP').length
+        };
+        const payload = { ok: true, year, fetchedAt: Date.now(), roles, counts };
+        try {
+            chrome.storage.local.set({ schoolLeadershipRoles: payload }, () => { void chrome.runtime.lastError; });
+        } catch (_) {}
+        return payload;
+    }
+
     if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
         chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             if (request && request.action === 'REFRESH_LOGIN_INFO') {
@@ -6278,6 +6571,10 @@
             }
             if (request && request.action === 'FETCH_DAY_THAY_INIT') {
                 fetchDayThayInitFromVnEdu(request.options || {}).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'FETCH_SCHOOL_LEADERSHIP_ROLES') {
+                fetchSchoolLeadershipRolesFromVnEdu(request.options || {}).then(sendResponse);
                 return true;
             }
             if (request && request.action === 'FIND_SUBSTITUTE_TEACHERS') {

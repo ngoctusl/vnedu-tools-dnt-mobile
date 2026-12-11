@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/background_permission_service.dart';
 import '../services/daily_reminder_service.dart';
 import '../services/lesson_alarm_service.dart';
 import '../services/offline_cache_service.dart';
@@ -19,8 +20,10 @@ class DailyReminderScreen extends StatefulWidget {
   State<DailyReminderScreen> createState() => _DailyReminderScreenState();
 }
 
-class _DailyReminderScreenState extends State<DailyReminderScreen> {
+class _DailyReminderScreenState extends State<DailyReminderScreen>
+    with WidgetsBindingObserver {
   DailyReminderSettings _settings = const DailyReminderSettings();
+  BackgroundPermissionStatus _permStatus = const BackgroundPermissionStatus();
   bool _loading = true;
   bool _saving = false;
   int _scheduledCount = 0;
@@ -28,11 +31,32 @@ class _DailyReminderScreenState extends State<DailyReminderScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      _refreshPermissions();
+    }
+  }
+
+  Future<void> _refreshPermissions() async {
+    final st = await BackgroundPermissionService.instance.checkStatus();
+    if (!mounted) return;
+    setState(() => _permStatus = st);
   }
 
   Future<void> _load() async {
     final s = await DailyReminderService.instance.loadSettings();
+    final perm = await BackgroundPermissionService.instance.checkStatus();
     if (!mounted) return;
     final upcoming = DailyReminderService.instance.computeUpcomingReminders(
       settings: s,
@@ -41,6 +65,7 @@ class _DailyReminderScreenState extends State<DailyReminderScreen> {
     );
     setState(() {
       _settings = s;
+      _permStatus = perm;
       _scheduledCount = s.enabled ? upcoming.length : 0;
       _loading = false;
     });
@@ -383,7 +408,7 @@ class _DailyReminderScreenState extends State<DailyReminderScreen> {
                               _settings.copyWith(enabled: v),
                               toast: v
                                   ? 'Đã bật nhắc nhở hàng ngày!'
-                                  : 'Đã tắt nhắc nhở hàng ngày.',
+                                  : 'Đã tắt nhắc thông báo hàng ngày.',
                             ),
                   ),
                 ],
@@ -400,21 +425,143 @@ class _DailyReminderScreenState extends State<DailyReminderScreen> {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
                             content: Text(
-                              'Đã đặt thông báo thử sau 5 giây — hãy bấm "Đã nhận" trên thông báo để tắt nhắc!',
+                              'Đã đặt nhắc thông báo thử sau 5 giây — màn hình nhắc sẽ bật lên, bấm "Đã nhận" để tắt nhắc thông báo!',
                             ),
                           ),
                         );
                       },
                       icon: const Icon(Icons.notifications_active_rounded,
                           size: 17),
-                      label: const Text('Thử nhắc sau 5 giây'),
+                      label: const Text('Thử nhắc (5s)'),
                     ),
+                  ),
+                  const SizedBox(width: 8),
+                  OutlinedButton.icon(
+                    onPressed: () async {
+                      await BackgroundPermissionService.instance
+                          .ackAllActiveReminders();
+                      if (!context.mounted) return;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text('🔕 Đã tắt nhắc thông báo đang kêu.'),
+                        ),
+                      );
+                    },
+                    icon: const Icon(Icons.notifications_off_rounded, size: 17),
+                    label: const Text('Tắt nhắc TB'),
                   ),
                 ],
               ),
             ],
           ),
         ),
+
+        if (BackgroundPermissionService.instance.isAndroid &&
+            (!_permStatus.notificationsGranted ||
+                !_permStatus.canScheduleExactAlarms ||
+                !_permStatus.canUseFullScreenIntent ||
+                !_permStatus.canDrawOverlays ||
+                !_permStatus.ignoringBatteryOptimizations))
+          Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: isDark ? const Color(0xFF2B1C10) : const Color(0xFFFFFBEB),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: const Color(0xFFF59E0B).withValues(alpha: 0.5),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.shield_outlined, color: Color(0xFFD97706), size: 19),
+                    SizedBox(width: 6),
+                    Expanded(
+                      child: Text(
+                        'Cấp quyền để bật màn hình nhắc thông báo',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Để màn hình "Đã nhận — Tắt nhắc thông báo" tự bật lên ngay cả khi khóa máy hoặc đang dùng ứng dụng khác, vui lòng bật các quyền còn thiếu bên dưới:',
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: isDark ? const Color(0xFFFDE68A) : const Color(0xFF78350F),
+                    height: 1.35,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    if (!_permStatus.canDrawOverlays)
+                      FilledButton.tonal(
+                        onPressed: () => BackgroundPermissionService.instance
+                            .requestOverlayPermission(),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text('Bật Hiển thị trên ứng dụng khác'),
+                      ),
+                    if (!_permStatus.canUseFullScreenIntent)
+                      FilledButton.tonal(
+                        onPressed: () => BackgroundPermissionService.instance
+                            .requestFullScreenIntentPermission(),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text('Bật Toàn màn hình khóa'),
+                      ),
+                    if (!_permStatus.canScheduleExactAlarms)
+                      FilledButton.tonal(
+                        onPressed: () => BackgroundPermissionService.instance
+                            .requestExactAlarmPermission(),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text('Bật Báo thức đúng giờ'),
+                      ),
+                    if (!_permStatus.notificationsGranted)
+                      FilledButton.tonal(
+                        onPressed: () => BackgroundPermissionService.instance
+                            .openAppNotificationSettings(),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text('Bật Thông báo'),
+                      ),
+                    if (!_permStatus.ignoringBatteryOptimizations)
+                      FilledButton.tonal(
+                        onPressed: () => BackgroundPermissionService.instance
+                            .requestIgnoreBatteryOptimizations(),
+                        style: FilledButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text('Tắt Tiết kiệm pin'),
+                      ),
+                    if (_permStatus.manufacturer.toLowerCase().contains('xiaomi') ||
+                        _permStatus.manufacturer.toLowerCase().contains('redmi') ||
+                        _permStatus.manufacturer.toLowerCase().contains('poco'))
+                      OutlinedButton(
+                        onPressed: () => BackgroundPermissionService.instance
+                            .openAppDetailsSettings(),
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        child: const Text('Xiaomi: Quyền khác (Pop-up nền)'),
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
 
         // 1. Nhắc chuẩn bị đi trường theo TKB
         _buildCard(
@@ -607,7 +754,7 @@ class _DailyReminderScreenState extends State<DailyReminderScreen> {
           accent: const Color(0xFFF37021),
           title: 'Nhắc đi nhắc lại tới khi xác nhận',
           subtitle:
-              'Ghim thông báo & tự báo lại liên tục cho tới khi bấm "Đã nhận"',
+              'Bật màn hình nhắc thông báo & lặp lại cho tới khi bấm "Đã nhận"',
           trailing: Switch(
             value: _settings.repeatUntilAck,
             onChanged: (v) => _update(_settings.copyWith(repeatUntilAck: v)),

@@ -2834,10 +2834,10 @@
 
             const text = (cell.innerText || '').trim();
             if (!text) return;
-            const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-            if (!lines.length) return;
+            const rawParas = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+            if (!rawParas.length) return;
 
-            const fontSize = Math.max(10, Math.min(14, parseFloat(cs.fontSize) || 12));
+            const fontSize = Math.max(10, Math.min(16, parseFloat(cs.fontSize) || 12));
             const isBold = cs.fontWeight === 'bold' || parseInt(cs.fontWeight, 10) >= 600;
             ctx.font = `${isBold ? 'bold ' : ''}${fontSize}px "Segoe UI", Arial, sans-serif`;
             ctx.fillStyle = cs.color || '#0f172a';
@@ -2845,14 +2845,49 @@
             const align = cs.textAlign === 'left' || cs.textAlign === 'start' ? 'left'
                 : (cs.textAlign === 'right' || cs.textAlign === 'end' ? 'right' : 'center');
             ctx.textAlign = align;
-            const tx = align === 'left' ? x + 5 : (align === 'right' ? x + w - 5 : x + w / 2);
-            const lineH = fontSize * 1.25;
-            const blockH = lines.length * lineH;
-            let startY = y + (h - blockH) / 2 + lineH / 2;
-            lines.forEach(line => {
-                ctx.fillText(line, tx, startY, Math.max(8, w - 8));
+            const padX = 6;
+            const maxW = Math.max(12, w - padX * 2);
+            const tx = align === 'left' ? x + padX : (align === 'right' ? x + w - padX : x + w / 2);
+
+            // Word-wrap từng đoạn theo bề rộng thật của ô để không bao giờ bị ép chữ thành 1 dòng
+            const wrappedLines = [];
+            const noWrap = cs.whiteSpace === 'nowrap';
+            rawParas.forEach(para => {
+                if (noWrap || ctx.measureText(para).width <= maxW) {
+                    wrappedLines.push(para);
+                    return;
+                }
+                const words = para.split(/\s+/);
+                let curLine = '';
+                for (let wi = 0; wi < words.length; wi++) {
+                    const word = words[wi];
+                    const testLine = curLine ? `${curLine} ${word}` : word;
+                    if (ctx.measureText(testLine).width <= maxW) {
+                        curLine = testLine;
+                    } else {
+                        if (curLine) wrappedLines.push(curLine);
+                        curLine = word;
+                    }
+                }
+                if (curLine) wrappedLines.push(curLine);
+            });
+
+            const lineH = fontSize * 1.32;
+            const blockH = wrappedLines.length * lineH;
+            let startY = y + Math.max(lineH / 2 + 2, (h - blockH) / 2 + lineH / 2);
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(x + 1, y + 1, Math.max(1, w - 2), Math.max(1, h - 2));
+            ctx.clip();
+            wrappedLines.forEach(line => {
+                if (ctx.measureText(line).width > maxW) {
+                    ctx.fillText(line, tx, startY, maxW);
+                } else {
+                    ctx.fillText(line, tx, startY);
+                }
                 startY += lineH;
             });
+            ctx.restore();
         });
 
         return await new Promise(resolve => cv.toBlob(resolve, 'image/png'));

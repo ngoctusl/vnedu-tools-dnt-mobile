@@ -1015,7 +1015,7 @@
             <details class="card sdb-collapsible" id="schoolOtConfigDetails">
                 <summary class="card-title sdb-summary-toggle">
                     <span><span class="sdb-caret">▾</span> ⚙️ Nhập tiết CN/KN &amp; Hệ số lương toàn trường (<span id="schoolOtTeacherCountBadge">0</span> GV)</span>
-                    <button type="button" class="small-btn" id="schoolOtAutoGvcnBtn" title="Tự động điền 4 tiết/tuần cho các GVCN được phát hiện từ danh sách lớp">✨ Tự điền GVCN</button>
+                    <button type="button" class="small-btn" id="schoolOtAutoGvcnBtn" title="Tự động lấy từ API vnEdu: Hiệu trưởng (ĐM 2), Phó HT (ĐM 4), Tổ trưởng (KN 3), Tổ phó (KN 1) và GVCN (CN 4) theo TT 05/2025/TT-BGDĐT">✨ Tự điền GVCN &amp; Chức vụ</button>
                 </summary>
                 <div class="form-group" style="margin:8px 0;">
                     <input type="text" id="schoolOtConfigSearch" placeholder="🔍 Tìm tên giáo viên để nhập kiêm nhiệm, hệ số lương...">
@@ -1044,30 +1044,36 @@
                 </div>
             </details>
 
-            <div class="card khdh-table-card">
-                <div class="card-title" style="margin-bottom:8px;">
-                    <span>📊 Thống kê thừa giờ &amp; tiền thừa giờ toàn trường</span>
+            <div class="card khdh-table-card school-ot-result-card">
+                <div class="card-title" style="margin-bottom:4px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px;">
+                    <span>📊 Tổng hợp thừa giờ &amp; tiền thừa giờ toàn trường</span>
+                    <span class="hint-text" id="schoolOtResultScope" style="font-size:11.5px;font-weight:600;">—</span>
                 </div>
                 <div class="school-ot-kpi-grid">
                     <div class="school-ot-kpi-box">
-                        <span class="school-ot-kpi-lbl">Giáo viên</span>
-                        <b class="school-ot-kpi-val" id="schoolOtKpiTeachers">0</b>
+                        <span class="school-ot-kpi-lbl">Tổng số GV</span>
+                        <b class="school-ot-kpi-val" id="schoolOtKpiTeachers">0 GV</b>
+                        <span class="school-ot-kpi-sub" id="schoolOtKpiTeachersSub">—</span>
                     </div>
                     <div class="school-ot-kpi-box">
-                        <span class="school-ot-kpi-lbl">Thực dạy + CN/KN</span>
-                        <b class="school-ot-kpi-val" id="schoolOtKpiTaught">0</b>
+                        <span class="school-ot-kpi-lbl">Tổng tiết quy đổi</span>
+                        <b class="school-ot-kpi-val" id="schoolOtKpiTaught">0 tiết</b>
+                        <span class="school-ot-kpi-sub" id="schoolOtKpiTaughtSub">SĐB + CN/KN</span>
                     </div>
                     <div class="school-ot-kpi-box is-ok">
                         <span class="school-ot-kpi-lbl">Tổng tiết thừa</span>
-                        <b class="school-ot-kpi-val" id="schoolOtKpiOvertime">0</b>
+                        <b class="school-ot-kpi-val" id="schoolOtKpiOvertime">0 tiết</b>
+                        <span class="school-ot-kpi-sub" id="schoolOtKpiOvertimeSub">Vượt định mức</span>
                     </div>
                     <div class="school-ot-kpi-box is-err">
                         <span class="school-ot-kpi-lbl">Tổng tiết thiếu</span>
-                        <b class="school-ot-kpi-val" id="schoolOtKpiShortage">0</b>
+                        <b class="school-ot-kpi-val" id="schoolOtKpiShortage">0 tiết</b>
+                        <span class="school-ot-kpi-sub" id="schoolOtKpiShortageSub">Chưa đủ định mức</span>
                     </div>
                     <div class="school-ot-kpi-box is-money" style="grid-column: 1 / -1;">
                         <span class="school-ot-kpi-lbl">💵 Tổng tiền thừa giờ toàn trường dự kiến (TT 21/2025)</span>
                         <b class="school-ot-kpi-val" id="schoolOtKpiMoney">0 đ</b>
+                        <span class="school-ot-kpi-sub" id="schoolOtKpiMoneySub">Bấm 👁️ từng GV để xem chi tiết tuần/tháng</span>
                     </div>
                 </div>
                 <div class="khdh-filters" style="margin-top:10px;">

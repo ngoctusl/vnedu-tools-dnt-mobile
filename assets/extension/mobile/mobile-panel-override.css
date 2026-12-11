@@ -2564,3 +2564,138 @@ body.dark-mode .school-ot-staffing-box {
   vertical-align: middle !important;
   white-space: nowrap !important;
 }
+
+/* Fix clipping of bottom summary & result table card in #tab-school-ot */
+#tab-school-ot .school-ot-result-card,
+#tab-school-ot .khdh-table-card {
+  flex: 0 0 auto !important;
+  height: auto !important;
+  min-height: 0 !important;
+  overflow: visible !important;
+}
+#tab-school-ot .school-ot-result-card .khdh-table-wrap,
+#tab-school-ot .khdh-table-card .khdh-table-wrap {
+  flex: none !important;
+  max-height: 540px !important;
+  overflow: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+.school-ot-kpi-sub {
+  display: block;
+  margin-top: 3px;
+  font-size: 10.5px;
+  line-height: 1.3;
+  color: #64748b;
+  font-weight: 500;
+}
+body.dnt-dark-mode .school-ot-kpi-sub,
+body.dark-mode .school-ot-kpi-sub {
+  color: #94a3b8 !important;
+}
+.school-ot-role-tag {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  vertical-align: middle;
+}
+.school-ot-role-tag.is-ht {
+  background: #fee2e2;
+  color: #b91c1c;
+}
+.school-ot-role-tag.is-pht {
+  background: #ffedd5;
+  color: #c2410c;
+}
+.school-ot-role-tag.is-tt {
+  background: #ede9fe;
+  color: #6d28d9;
+}
+.school-ot-role-tag.is-tp {
+  background: #ccfbf1;
+  color: #0f766e;
+}
+body.dnt-dark-mode .school-ot-role-tag.is-ht,
+body.dark-mode .school-ot-role-tag.is-ht {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+body.dnt-dark-mode .school-ot-role-tag.is-pht,
+body.dark-mode .school-ot-role-tag.is-pht {
+  background: rgba(249, 115, 22, 0.22);
+  color: #fdba74;
+}
+body.dnt-dark-mode .school-ot-role-tag.is-tt,
+body.dark-mode .school-ot-role-tag.is-tt {
+  background: rgba(139, 92, 246, 0.24);
+  color: #c4b5fd;
+}
+body.dnt-dark-mode .school-ot-role-tag.is-tp,
+body.dark-mode .school-ot-role-tag.is-tp {
+  background: rgba(20, 184, 166, 0.22);
+  color: #5eead4;
+}
+
+/* Crisp white-paper export container isolated from Dark Mode for Zalo PNG sharing */
+.dnt-export-light-sheet,
+body.dnt-dark-mode .dnt-export-light-sheet,
+body.dark-mode .dnt-export-light-sheet {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  font-family: "Segoe UI", Arial, sans-serif !important;
+}
+.dnt-export-light-sheet table,
+body.dnt-dark-mode .dnt-export-light-sheet table,
+body.dark-mode .dnt-export-light-sheet table {
+  border-collapse: collapse !important;
+  background: #ffffff !important;
+  color: #0f172a !important;
+  width: 1180px !important;
+  table-layout: fixed !important;
+}
+.dnt-export-light-sheet th,
+.dnt-export-light-sheet td,
+body.dnt-dark-mode .dnt-export-light-sheet th,
+body.dnt-dark-mode .dnt-export-light-sheet td,
+body.dark-mode .dnt-export-light-sheet th,
+body.dark-mode .dnt-export-light-sheet td {
+  border: 1px solid #94a3b8 !important;
+  padding: 6px 8px !important;
+  font-size: 13px !important;
+  line-height: 1.35 !important;
+  color: #0f172a !important;
+  background: #ffffff !important;
+  vertical-align: middle !important;
+  word-wrap: break-word !important;
+  white-space: normal !important;
+  height: auto !important;
+}
+.dnt-export-light-sheet tr.dnt-exp-title-row th,
+body.dnt-dark-mode .dnt-export-light-sheet tr.dnt-exp-title-row th {
+  background: #eff6ff !important;
+  color: #1e3a8a !important;
+  font-size: 15px !important;
+  font-weight: 700 !important;
+  padding: 10px 12px !important;
+  text-align: center !important;
+}
+.dnt-export-light-sheet tr.dnt-exp-head-row th,
+body.dnt-dark-mode .dnt-export-light-sheet tr.dnt-exp-head-row th {
+  background: #1d4ed8 !important;
+  color: #ffffff !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  padding: 8px 6px !important;
+  text-align: center !important;
+}
+.dnt-export-light-sheet tr.dnt-exp-alt td,
+body.dnt-dark-mode .dnt-export-light-sheet tr.dnt-exp-alt td {
+  background: #f8fafc !important;
+}
+.dnt-export-light-sheet td.dnt-exp-sub-col,
+body.dnt-dark-mode .dnt-export-light-sheet td.dnt-exp-sub-col {
+  text-align: left !important;
+  color: #0f172a !important;
+}
