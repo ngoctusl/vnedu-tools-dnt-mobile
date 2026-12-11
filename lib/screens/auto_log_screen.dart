@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../app_version.dart';
 import '../services/auto_activity_log_service.dart';
 
 class AutoLogScreen extends StatefulWidget {
@@ -128,6 +129,72 @@ class _AutoLogScreenState extends State<AutoLogScreen> {
     );
   }
 
+  /// Tự động gom các mục trùng việc trong cùng ngày (kể cả dữ liệu cũ đã lưu trước đó)
+  List<AutoActivityLogEntry> _coalesceLogs(List<AutoActivityLogEntry> raw) {
+    final map = <String, AutoActivityLogEntry>{};
+    final orderedKeys = <String>[];
+    for (final e in raw) {
+      final dayKey = '${e.timestamp.year}-${e.timestamp.month}-${e.timestamp.day}';
+      final tNorm = e.title.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      final key = (e.category == 'sync' && e.status == 'success')
+          ? '$dayKey||sync||success'
+          : '$dayKey||${e.category}||${e.status}||$tNorm';
+      if (!map.containsKey(key)) {
+        map[key] = e;
+        orderedKeys.add(key);
+      } else {
+        final prev = map[key]!;
+        final latestTs = prev.timestamp.isAfter(e.timestamp) ? prev.timestamp : e.timestamp;
+        final prevEarliest = prev.firstTimestamp ?? prev.timestamp;
+        final curEarliest = e.firstTimestamp ?? e.timestamp;
+        final earliestTs = prevEarliest.isBefore(curEarliest) ? prevEarliest : curEarliest;
+        String mergedDetail = prev.detail;
+        if (e.detail.isNotEmpty && !mergedDetail.contains(e.detail)) {
+          final lines = <String>[
+            ...mergedDetail.split('\n').where((l) => l.trim().isNotEmpty),
+            ...e.detail.split('\n').where((l) => l.trim().isNotEmpty),
+          ];
+          mergedDetail = lines.take(4).join('\n');
+        }
+        map[key] = AutoActivityLogEntry(
+          id: prev.id,
+          timestamp: latestTs,
+          firstTimestamp: earliestTs,
+          category: prev.category,
+          title: prev.title,
+          detail: mergedDetail,
+          status: prev.status,
+          count: prev.count + e.count,
+        );
+      }
+    }
+    return orderedKeys.map((k) => map[k]!).toList();
+  }
+
+  void _copyErrorReport(List<AutoActivityLogEntry> errors) {
+    final buf = StringBuffer(
+      'BÁO LỖI HỆ THỐNG - VNEDU TOOLS DNT (v$kAppVersion)\n'
+      'Tổng số lỗi: ${errors.fold<int>(0, (s, e) => s + e.count)} lần (${errors.length} nhóm)\n'
+      '----------------------------------------\n',
+    );
+    for (final e in errors) {
+      final d = _formatDate(e.timestamp);
+      final t = _formatTime(e.timestamp);
+      final cnt = e.count > 1 ? ' (×${e.count} lần)' : '';
+      buf.writeln('$d $t [${AutoActivityLogService.categoryLabel(e.category)}] ${e.title}$cnt');
+      if (e.detail.isNotEmpty) {
+        buf.writeln('  → ${e.detail.replaceAll('\n', '\n    ')}');
+      }
+    }
+    Clipboard.setData(ClipboardData(text: buf.toString()));
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Đã sao chép nhật ký báo lỗi — bạn có thể dán gửi ngay!'),
+        duration: Duration(seconds: 2),
+      ),
+    );
+  }
+
   String _formatTime(DateTime dt) =>
       '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';
 
@@ -142,6 +209,8 @@ class _AutoLogScreenState extends State<AutoLogScreen> {
 
   IconData _categoryIcon(String cat) {
     switch (cat) {
+      case 'error':
+        return Icons.bug_report_rounded;
       case 'sdb':
         return Icons.draw_rounded;
       case 'kyso':
@@ -163,6 +232,8 @@ class _AutoLogScreenState extends State<AutoLogScreen> {
 
   Color _categoryColor(String cat, bool isDark) {
     switch (cat) {
+      case 'error':
+        return isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626);
       case 'sdb':
         return isDark ? const Color(0xFF34D399) : const Color(0xFF059669);
       case 'kyso':
@@ -248,6 +319,24 @@ class _AutoLogScreenState extends State<AutoLogScreen> {
                         ),
                       ),
                     ),
+                    if (e.count > 1) ...[
+                      const SizedBox(width: 6),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                        decoration: BoxDecoration(
+                          color: catColor.withValues(alpha: isDark ? 0.25 : 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '×${e.count}',
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w800,
+                            color: catColor,
+                          ),
+                        ),
+                      ),
+                    ],
                     if (showCategoryChip) ...[
                       const SizedBox(width: 6),
                       Icon(statusIcon, size: 15, color: statusColor),
@@ -287,7 +376,9 @@ class _AutoLogScreenState extends State<AutoLogScreen> {
                       ),
                     const Spacer(),
                     Text(
-                      '${_formatDate(e.timestamp)} • ${_formatTime(e.timestamp)}',
+                      e.count > 1 && e.firstTimestamp != null
+                          ? '${_formatDate(e.timestamp)} • ${_formatTime(e.firstTimestamp!)} → ${_formatTime(e.timestamp)}'
+                          : '${_formatDate(e.timestamp)} • ${_formatTime(e.timestamp)}',
                       style: TextStyle(
                         fontSize: 11,
                         color: cs.onSurfaceVariant,
@@ -309,17 +400,29 @@ class _AutoLogScreenState extends State<AutoLogScreen> {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
 
+    final coalescedLogs = _coalesceLogs(_logs);
     final countsByCat = <String, int>{};
-    for (final e in _logs) {
+    int errorCount = 0;
+    for (final e in coalescedLogs) {
       countsByCat[e.category] = (countsByCat[e.category] ?? 0) + 1;
+      if (e.category == 'error' || e.status == 'error') {
+        errorCount++;
+      }
     }
 
     final filtered = _selectedCategory == 'all'
-        ? _logs
-        : _logs.where((e) => e.category == _selectedCategory).toList();
+        ? coalescedLogs
+        : (_selectedCategory == 'error'
+            ? coalescedLogs
+                .where((e) => e.category == 'error' || e.status == 'error')
+                .toList()
+            : coalescedLogs
+                .where((e) => e.category == _selectedCategory)
+                .toList());
 
     final filters = [
-      ('all', 'Tất cả (${_logs.length})'),
+      ('all', 'Tất cả (${coalescedLogs.length})'),
+      ('error', 'Báo lỗi ($errorCount)'),
       ('sdb', 'Ký SĐB (${countsByCat['sdb'] ?? 0})'),
       ('kyso', 'Ký số SĐB (${countsByCat['kyso'] ?? 0})'),
       ('lbg', 'LBG (${countsByCat['lbg'] ?? 0})'),
@@ -440,6 +543,38 @@ class _AutoLogScreenState extends State<AutoLogScreen> {
             ],
           ),
         ),
+        if (_selectedCategory == 'error' && filtered.isNotEmpty)
+          Container(
+            margin: const EdgeInsets.fromLTRB(12, 6, 12, 2),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.red.withValues(alpha: isDark ? 0.16 : 0.08),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.red.withValues(alpha: 0.35)),
+            ),
+            child: Row(
+              children: [
+                Icon(Icons.bug_report_rounded,
+                    size: 18, color: Colors.red.shade600),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Nhật ký báo lỗi hệ thống (tự ghi khi app hoặc tác vụ gặp lỗi)',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                  ),
+                ),
+                FilledButton.tonalIcon(
+                  onPressed: () => _copyErrorReport(filtered),
+                  icon: const Icon(Icons.copy_all_rounded, size: 15),
+                  label: const Text('Chép lỗi', style: TextStyle(fontSize: 11.5)),
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                  ),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())

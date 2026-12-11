@@ -276,7 +276,7 @@ class ConfigBackupService {
       try {
         final drSettings = await DailyReminderService.instance.loadSettings();
         final bellSettings = await LessonAlarmService.instance.loadSettings();
-        final offlineData = await OfflineCacheService.instance.loadDashboardData();
+        final offlineData = await OfflineCacheService().loadDashboardData();
         await DailyReminderService.instance.rescheduleAll(
           settings: drSettings,
           bellSettings: bellSettings,

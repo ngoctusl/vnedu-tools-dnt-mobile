@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'screens/home_shell_screen.dart';
 import 'services/account_vault_service.dart';
+import 'services/auto_activity_log_service.dart';
 
 final InAppLocalhostServer localExtensionServer = InAppLocalhostServer(
   port: 8765,
@@ -30,6 +31,20 @@ ThemeMode parseAppThemeMode(String mode) {
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
+  // Tự động ghi lại lỗi giao diện & lỗi hệ thống vào Nhật ký báo lỗi
+  FlutterError.onError = (FlutterErrorDetails details) {
+    FlutterError.presentError(details);
+    AutoActivityLogService.logError(
+      'Giao diện Flutter',
+      details.exception,
+      details.stack,
+    );
+  };
+  PlatformDispatcher.instance.onError = (Object error, StackTrace stack) {
+    AutoActivityLogService.logError('Hệ thống', error, stack);
+    return false;
+  };
+
   try {
     final settings = await AccountVaultService().loadSettings();
     appThemeModeNotifier.value = parseAppThemeMode(settings.themeMode);
@@ -48,8 +63,9 @@ Future<void> main() async {
 
   try {
     await localExtensionServer.start();
-  } catch (e) {
+  } catch (e, st) {
     debugPrint('Local extension server start error: $e');
+    AutoActivityLogService.logError('Máy chủ nội bộ', e, st);
   }
 
   runApp(const VnEduToolsApp());

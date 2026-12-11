@@ -703,30 +703,63 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
 
                                   // Thử đẩy trực tiếp lên vnEdu nếu đang có kết nối
                                   if (widget.onBridgeCall != null) {
-                                    final saveRes = await widget.onBridgeCall!(
-                                      'MOBILE_LBG_SAVE_WEEK',
-                                      {
-                                        'tuan': _weekNum(updatedLesson.weekKey),
-                                        'lessons': [updatedLesson.toCustomJson()],
-                                      },
-                                    );
-                                    if (saveRes['ok'] == true) {
-                                      await AutoActivityLogService.log(
-                                        category: 'lbg',
-                                        title:
-                                            'Lưu sửa LBG Tuần ${_weekNum(updatedLesson.weekKey)} lên vnEdu',
-                                        detail:
-                                            '${updatedLesson.lop} • ${updatedLesson.mon} (PPCT ${updatedLesson.ppctRaw})',
+                                    try {
+                                      final saveRes = await widget.onBridgeCall!(
+                                        'MOBILE_LBG_SAVE_WEEK',
+                                        {
+                                          'tuan': _weekNum(updatedLesson.weekKey),
+                                          'lessons': [updatedLesson.toCustomJson()],
+                                        },
                                       );
-                                      _snack(
-                                        (saveRes['msg'] ??
-                                                'Đã lưu trực tiếp lên vnEdu!')
-                                            .toString(),
+                                      if (saveRes['ok'] == true) {
+                                        await AutoActivityLogService.log(
+                                          category: 'lbg',
+                                          title:
+                                              'Lưu sửa LBG Tuần ${_weekNum(updatedLesson.weekKey)} lên vnEdu',
+                                          detail:
+                                              '${updatedLesson.lop} • ${updatedLesson.mon} (PPCT ${updatedLesson.ppctRaw})',
+                                        );
+                                        _snack(
+                                          (saveRes['msg'] ??
+                                                  'Đã lưu trực tiếp lên vnEdu!')
+                                              .toString(),
+                                        );
+                                      } else if (saveRes['needWebSave'] == true) {
+                                        final warnMsg = (saveRes['msg'] ??
+                                                saveRes['error'] ??
+                                                'Đã lưu trên máy. Bạn cần mở web vnEdu để xác nhận lưu (hoặc tuần đã được duyệt).')
+                                            .toString();
+                                        await AutoActivityLogService.log(
+                                          category: 'lbg',
+                                          title:
+                                              'Cần xác nhận lưu LBG Tuần ${_weekNum(updatedLesson.weekKey)} trên web',
+                                          detail:
+                                              '${updatedLesson.lop} • ${updatedLesson.mon}: $warnMsg',
+                                          status: 'warning',
+                                        );
+                                        _snack(warnMsg);
+                                      } else {
+                                        final errMsg = (saveRes['error'] ??
+                                                saveRes['msg'] ??
+                                                'Không đẩy được lên vnEdu (tuần đã duyệt hoặc lỗi phiên đăng nhập)')
+                                            .toString();
+                                        await AutoActivityLogService.log(
+                                          category: 'error',
+                                          title:
+                                              'Lỗi lưu sửa LBG Tuần ${_weekNum(updatedLesson.weekKey)}',
+                                          detail:
+                                              '${updatedLesson.lop} • ${updatedLesson.mon} (PPCT ${updatedLesson.ppctRaw}): $errMsg',
+                                          status: 'error',
+                                        );
+                                        _snack('⚠️ Đã lưu tạm trên máy nhưng vnEdu từ chối: $errMsg');
+                                      }
+                                    } catch (e, st) {
+                                      await AutoActivityLogService.logError(
+                                        'Lưu sửa LBG Tuần ${_weekNum(updatedLesson.weekKey)}',
+                                        e,
+                                        st,
                                       );
-                                    } else if (saveRes['needWebSave'] == true) {
-                                      _snack(
-                                        'Đã lưu trên máy. Bạn có thể đồng bộ hoặc mở web vnEdu để xác nhận lưu.',
-                                      );
+                                      _snack('⚠️ Lỗi khi đẩy LBG lên vnEdu: $e');
                                     }
                                   }
 

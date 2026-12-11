@@ -1555,7 +1555,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       _settings,
       missingNextWeek: missingNext,
       nextWeekNum: nextWeek,
-      hasCheckedStatus: _myItems.isNotEmpty || widget.lessons.isNotEmpty,
+      hasCheckedStatus: _myItems.isNotEmpty || widget.dashboardData.lessons.isNotEmpty,
       logAction: logAction,
     );
   }

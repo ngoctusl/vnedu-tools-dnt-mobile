@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../services/offline_cache_service.dart';
+import '../services/auto_activity_log_service.dart';
 import '../services/lesson_alarm_service.dart';
 
 class NotificationsScreen extends StatelessWidget {
@@ -51,11 +52,14 @@ class NotificationsScreen extends StatelessWidget {
         bellSettings.kySoSdbReminderEnabled && kySoTotalPending > 0;
     final showSoKetAlert = bellSettings.soKetGvcnReminderEnabled &&
         data.soKetMissingWeekLabels.isNotEmpty;
-    final filteredPpctIssueCount = LessonAlarmService.countFilteredPpctIssues(
+    final rawFilteredPpct = LessonAlarmService.countFilteredPpctIssues(
       data.lessons,
       data.ppctIssueCount,
       bellSettings,
     );
+    // Không ẩn lỗi PPCT trong Thông báo ngay cả khi người dùng lọc môn chính
+    final filteredPpctIssueCount =
+        rawFilteredPpct > 0 ? rawFilteredPpct : data.ppctIssueCount;
     final totalTaskCount = (!hasAccount ? 1 : 0) +
         (showKySoAlert ? 1 : 0) +
         (showSoKetAlert ? 1 : 0) +
@@ -392,6 +396,83 @@ class NotificationsScreen extends StatelessWidget {
               ),
             ),
           ],
+          FutureBuilder<List<AutoActivityLogEntry>>(
+            future: AutoActivityLogService.loadLogs(),
+            builder: (context, snap) {
+              final all = snap.data ?? const <AutoActivityLogEntry>[];
+              final cutoff = DateTime.now().subtract(const Duration(hours: 24));
+              final recentErrors = all
+                  .where((e) =>
+                      (e.category == 'error' || e.status == 'error') &&
+                      e.timestamp.isAfter(cutoff))
+                  .take(5)
+                  .toList();
+              if (recentErrors.isEmpty) return const SizedBox.shrink();
+              return Card(
+                margin: const EdgeInsets.only(top: 6, bottom: 10),
+                color: isDark
+                    ? const Color(0xFF450A0A).withValues(alpha: 0.65)
+                    : const Color(0xFFFEF2F2),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(18),
+                  side: BorderSide(
+                    color: Colors.red.withValues(alpha: isDark ? 0.5 : 0.35),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(Icons.bug_report_rounded,
+                              size: 19,
+                              color: isDark
+                                  ? const Color(0xFFFCA5A5)
+                                  : Colors.red.shade700),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Cảnh báo lỗi hệ thống 24h qua (${recentErrors.length})',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w700,
+                                fontSize: 13.5,
+                                color: isDark
+                                    ? const Color(0xFFFECACA)
+                                    : Colors.red.shade900,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      for (final err in recentErrors)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Text(
+                            '• ${err.title}${err.count > 1 ? ' (×${err.count})' : ''}${err.detail.isNotEmpty ? ': ${err.detail.split('\n').first}' : ''}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurface,
+                            ),
+                          ),
+                        ),
+                      Text(
+                        'Mở Tiện ích → Nhật ký tự động → tab Báo lỗi để xem chi tiết hoặc sao chép gửi sửa lỗi.',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
         ],
       ),
     );

@@ -4476,7 +4476,7 @@
                 <td style="${tdL}font-weight:600;">${esc(r.mon || '')}</td>
                 <td style="${tdC}font-weight:700;">${esc(r.ppct || '')}</td>
                 <td style="${tdL}max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.tenBai || '')}">${esc(r.tenBai || '')}</td>
-                <td style="${tdL}white-space:nowrap;font-weight:600;color:#64748b;" class="col-status">⏳ Chờ kiểm tra</td>
+                <td style="${tdL}white-space:normal;word-break:break-word;min-width:110px;max-width:180px;font-weight:600;color:#64748b;" class="col-status">⏳ Chờ kiểm tra</td>
             </tr>
         `).join('');
 
@@ -4500,6 +4500,7 @@
                 <div style="height:9px;background:#e2e8f0;border-radius:999px;overflow:hidden;">
                     <div id="vnedu-apisign-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#059669,#10b981);transition:width 0.18s ease;"></div>
                 </div>
+                <div id="vnedu-apisign-missing-box" style="display:none;margin-top:8px;padding:8px 10px;background:#fff7ed;border:1px solid #fb923c;border-radius:8px;font-size:12px;color:#9a3412;"></div>
             </div>
             <div style="flex:1;overflow:auto;padding:10px 14px;">
                 <table style="width:100%;border-collapse:collapse;font-size:12px;color:#0f172a;">
@@ -4556,6 +4557,31 @@
             setTitle(text) {
                 const tEl = card.querySelector('#vnedu-apisign-title');
                 if (tEl) tEl.textContent = text;
+            },
+            showMissingBanner(items, onOpenStats) {
+                const box = card.querySelector('#vnedu-apisign-missing-box');
+                if (!box) return;
+                if (!Array.isArray(items) || items.length === 0) {
+                    box.style.display = 'none';
+                    box.innerHTML = '';
+                    return;
+                }
+                const listHtml = items.map(it => {
+                    const reason = it._missReason ? ` <span style="color:#b45309;">(${esc(it._missReason)})</span>` : '';
+                    return `<div style="margin-top:3px;">• <b>${esc(it.lop || '')}</b> — ${esc(it.mon || '')} (${esc(it.thuLabel || '')} ${esc(it.ngay || '')}, ${esc(it.buoi || '')}${it.tiet && it.tiet !== '—' ? `, Tiết ${esc(it.tiet)}` : ''}: thiếu <b>${it.soTiet || 1}</b> tiết)${reason}</div>`;
+                }).join('');
+                box.innerHTML = `
+                    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                        <strong>⚠️ Chi tiết các tiết còn sót:</strong>
+                        ${typeof onOpenStats === 'function' ? '<button type="button" id="vnedu-apisign-open-stats" style="background:#ea580c;color:#fff;border:none;padding:4px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:11.5px;">📊 Xem bảng Thống kê</button>' : ''}
+                    </div>
+                    ${listHtml}
+                `;
+                box.style.display = 'block';
+                const btn = box.querySelector('#vnedu-apisign-open-stats');
+                if (btn && typeof onOpenStats === 'function') {
+                    btn.onclick = () => onOpenStats();
+                }
             },
             updateRow(idx, statusText, color, bg, buoiLabel, isFutureFlag) {
                 const tr = card.querySelector(`#vnedu-apisign-row-${idx}`);
@@ -4741,7 +4767,7 @@
                 await appendLog('♻️ Chế độ Ghi đè SĐB đang BẬT: sẽ ký đè các tiết đã ký của bạn theo cấu hình mới.');
             }
             const liveModal = isSilentAuto
-                ? { setProgress() {}, setTitle() {}, updateRow() {}, appendExtraRow() {}, hideStopBtn() {}, show() {}, close() {} }
+                ? { setProgress() {}, setTitle() {}, updateRow() {}, appendExtraRow() {}, hideStopBtn() {}, showMissingBanner() {}, show() {}, close() {} }
                 : createApiSignLiveModal(
                     `Ký SĐB trực tiếp qua API — ${targetWeek === 'ALL' ? 'Tất cả tuần' : `Tuần ${targetWeek}`} (${candidates.length} tiết theo LBG)`,
                     rowsMeta
@@ -4831,6 +4857,7 @@
             };
 
             let signed = 0, overwritten = 0, skipped = 0, skippedFuture = 0, errors = 0, processed = 0;
+            const ppctAnomalies = [];
             const totalLessons = candidates.length;
             const saveUrl = `${origin}/v5/?call=app.sodaubai.serv.so_dau_bai.save&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
             const tRunStart = performance.now();
@@ -4980,6 +5007,31 @@
                 const defaultBuoi = countChieu > countSang ? '2' : '1';
                 let clsSkipped = 0;
 
+                // Rà soát nhanh nhảy/trùng PPCT trong tuần của từng môn-lớp để cảnh báo (tuyệt đối không chặn ký)
+                const ppctByMonInGrp = new Map();
+                grp.lessons.forEach(lsItem => {
+                    const mKey = normVnStr(lsItem.phanMon ? `${lsItem.mon}|${lsItem.phanMon}` : lsItem.mon);
+                    const pNum = Array.isArray(lsItem.ppctNums) && lsItem.ppctNums.length > 0
+                        ? Number(lsItem.ppctNums[0])
+                        : parseInt(lsItem.ppctRaw, 10);
+                    if (!mKey || !pNum || pNum <= 0) return;
+                    if (!ppctByMonInGrp.has(mKey)) ppctByMonInGrp.set(mKey, { mon: lsItem.mon, nums: [] });
+                    ppctByMonInGrp.get(mKey).nums.push(pNum);
+                });
+                ppctByMonInGrp.forEach(entry => {
+                    const arr = entry.nums;
+                    for (let k = 1; k < arr.length; k++) {
+                        const prev = arr[k - 1], cur = arr[k];
+                        if (cur === prev) {
+                            const w = `${grp.lop} • ${entry.mon}: Trùng tiết PPCT ${cur}`;
+                            if (!ppctAnomalies.includes(w)) ppctAnomalies.push(w);
+                        } else if (cur - prev > 1) {
+                            const w = `${grp.lop} • ${entry.mon}: Nhảy tiết PPCT (${prev} → ${cur})`;
+                            if (!ppctAnomalies.includes(w)) ppctAnomalies.push(w);
+                        }
+                    }
+                });
+
                 for (const ls of grp.lessons) {
                     if (await isStopped()) break;
                     processed++;
@@ -5022,35 +5074,51 @@
                         return false;
                     };
 
-                    const ppctKey = `${sub.mon_hoc_id}|${sub.phan_mon_id}|${ppct}`;
-                    if (signedMonPpct.has(ppctKey)) {
-                        const ex = signedMonPpctMap.get(ppctKey);
-                        if (!allowOverwriteSdb || !ex || !ex.ctId) {
-                            skipped++;
-                            clsSkipped++;
-                            liveModal.updateRow(ls.__rowIdx, '✅ Đã ký từ trước', '#15803d', '#f0fdf4', ls.buoi === '2' ? 'Chiều' : (ls.buoi === '1' ? 'Sáng' : undefined));
-                            updateProgThrottled();
-                            continue;
-                        }
-                        if (!isOwnExisting(ex)) {
-                            skipped++;
-                            clsSkipped++;
-                            liveModal.updateRow(ls.__rowIdx, '⚠️ Tiết của GV khác', '#b45309', '#fef3c7', ex.buoi === '2' ? 'Chiều' : 'Sáng');
-                            updateProgThrottled();
-                            continue;
-                        }
-                        recordId = ex.ctId;
-                        isOverwriteAction = true;
-                        if (ex.thu) thuToSave = ex.thu;
-                        if (ex.buoi) buoi = ex.buoi;
-                        if (ex.tiet) tietToSave = ex.tiet;
-                    }
-
                     if (!buoi) {
                         const altBuoi = defaultBuoi === '1' ? '2' : '1';
                         if (!occupiedSlots.has(`${thuToSave}|${defaultBuoi}|${tietToSave}`)) buoi = defaultBuoi;
                         else if (!occupiedSlots.has(`${thuToSave}|${altBuoi}|${tietToSave}`)) buoi = altBuoi;
                         else buoi = defaultBuoi;
+                    }
+
+                    let ppctWarnLabel = '';
+                    if (ls.ppctIssueMessage) {
+                        ppctWarnLabel = String(ls.ppctIssueMessage).trim();
+                        const warnLine = `${grp.lop} • ${ls.mon} (PPCT ${ppct}): ${ppctWarnLabel}`;
+                        if (!ppctAnomalies.includes(warnLine)) ppctAnomalies.push(warnLine);
+                    }
+
+                    const ppctKey = `${sub.mon_hoc_id}|${sub.phan_mon_id}|${ppct}`;
+                    if (signedMonPpct.has(ppctKey)) {
+                        const ex = signedMonPpctMap.get(ppctKey);
+                        const isSameSlot = ex &&
+                            String(ex.thu || '') === String(thuToSave) &&
+                            (!buoi || String(ex.buoi || '') === String(buoi)) &&
+                            String(ex.tiet || '') === String(tietToSave);
+                        if (isSameSlot) {
+                            if (!allowOverwriteSdb || !ex || !ex.ctId) {
+                                skipped++;
+                                clsSkipped++;
+                                liveModal.updateRow(ls.__rowIdx, '✅ Đã ký từ trước', '#15803d', '#f0fdf4', buoi === '2' ? 'Chiều' : 'Sáng');
+                                updateProgThrottled();
+                                continue;
+                            }
+                            if (!isOwnExisting(ex)) {
+                                skipped++;
+                                clsSkipped++;
+                                liveModal.updateRow(ls.__rowIdx, '⚠️ Tiết của GV khác', '#b45309', '#fef3c7', ex.buoi === '2' ? 'Chiều' : 'Sáng');
+                                updateProgThrottled();
+                                continue;
+                            }
+                            recordId = ex.ctId;
+                            isOverwriteAction = true;
+                        } else {
+                            // Trùng số PPCT ở 2 tiết khác nhau -> CHỈ CẢNH BÁO, VẪN TIẾN HÀNH KÝ TIẾT NÀY!
+                            ppctWarnLabel = `Trùng PPCT ${ppct} với Thứ ${ex?.thu || '?'} T${ex?.tiet || '?'}`;
+                            const dupLine = `${grp.lop} • ${ls.mon} (Thứ ${thuToSave} T${tietToSave}): ${ppctWarnLabel}`;
+                            if (!ppctAnomalies.includes(dupLine)) ppctAnomalies.push(dupLine);
+                            pushLogFast(`⚠️ [Cảnh báo PPCT] ${dupLine} → vẫn tiến hành ký.`);
+                        }
                     }
 
                     if (!isOverwriteAction && occupiedSlots.has(`${thuToSave}|${buoi}|${tietToSave}`)) {
@@ -5285,13 +5353,33 @@
                     await appendLog(`🔄 [Ký lại lần ${retryRound}/3] Phát hiện còn sót ${missTotal} tiết đến hôm nay, đang chủ động ký lại...`);
 
                     let retrySignedThisRound = 0;
+                    const retrySdbDocCache = new Map();
+                    const fetchRetrySdbDoc = async (lopUp, clsObj, tuanVal) => {
+                        const cKey = `${lopUp}||${tuanVal}`;
+                        if (retrySdbDocCache.has(cKey)) return retrySdbDocCache.get(cKey);
+                        const khoiNum = String(clsObj.khoi || (lopUp.match(/^\d+/)?.[0] || '6')).trim();
+                        const capHoc = parseInt(khoiNum, 10) >= 10 ? '3' : (parseInt(khoiNum, 10) <= 5 ? '1' : '2');
+                        const sdbUrl = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${capHoc}&lopHoc=${clsObj.id}&khoiHoc=${khoiNum}&tuanHoc=${tuanVal}&my_token=${encodeURIComponent(token)}&app_nam_hoc=${year}`;
+                        try {
+                            const rH = await fetch(sdbUrl, { credentials: 'include' });
+                            if (!rH.ok) { retrySdbDocCache.set(cKey, null); return null; }
+                            const docH = new DOMParser().parseFromString(await rH.text(), 'text/html');
+                            retrySdbDocCache.set(cKey, docH);
+                            return docH;
+                        } catch (_) {
+                            retrySdbDocCache.set(cKey, null);
+                            return null;
+                        }
+                    };
+
                     for (const miss of missingList) {
                         if (await isStopped()) break;
                         const missLops = String(miss.lop || '').split(/[,;]/).map(s => s.trim().toUpperCase()).filter(Boolean);
                         const missMonNorm = normVnStr(miss.mon || '');
                         const missBuoiCode = miss.buoi === 'Chiều' ? '2' : '1';
+                        const tuanVal = String(finalStatsRes.tuan || targetWeek);
 
-                        const matchedCandidates = candidates.filter(ls => {
+                        let matchedCandidates = candidates.filter(ls => {
                             const lLop = String(ls.lop || '').toUpperCase();
                             if (missLops.length > 0 && !missLops.includes(lLop)) return false;
                             const lm = normVnStr(ls.mon || '');
@@ -5299,6 +5387,123 @@
                             const lThu = ls.thuNum || parseInt(String(ls.thu || '').match(/\d/)?.[0] || '0', 10);
                             return lThu === miss.thuNum;
                         });
+                        // Ưu tiên đúng buổi (Sáng/Chiều) nếu cùng ngày có cả 2 buổi để tránh ký lặp nhầm buổi khác
+                        const sameBuoiCandidates = matchedCandidates.filter(ls => {
+                            const b = String(ls.buoi || ls.buoiCode || '').toLowerCase();
+                            if (!b) return false;
+                            return missBuoiCode === '2' ? (b === '2' || b.includes('chi')) : (b === '1' || b.includes('san'));
+                        });
+                        if (sameBuoiCandidates.length > 0) matchedCandidates = sameBuoiCandidates;
+
+                        // Nếu LBG thiếu dòng này (VD: tiết chiều chưa có trong LBG Excel) hoặc vòng 2+ vẫn còn sót:
+                        // Đọc trực tiếp hàng chữ đỏ chưa ký (chitiet_id rỗng) từ HTML SĐB của lớp để ký bù chính xác 100%!
+                        if (matchedCandidates.length === 0 || retryRound >= 2) {
+                            let signedFromSdbHtml = 0;
+                            for (const lopUp of missLops) {
+                                if (await isStopped()) break;
+                                const clsObj = classByName.get(lopUp);
+                                if (!clsObj || !clsObj.id) continue;
+                                const docH = await fetchRetrySdbDoc(lopUp, clsObj, tuanVal);
+                                if (!docH) continue;
+                                const khoiNum = String(clsObj.khoi || (lopUp.match(/^\d+/)?.[0] || '6')).trim();
+                                const capHoc = parseInt(khoiNum, 10) >= 10 ? '3' : (parseInt(khoiNum, 10) <= 5 ? '1' : '2');
+
+                                const unsignedRows = [];
+                                docH.querySelectorAll('td[chitiet_id]').forEach(td => {
+                                    const ctId = (td.getAttribute('chitiet_id') || '').trim();
+                                    if (ctId && ctId !== '0') return; // đã ký rồi
+                                    const tdThu = (td.getAttribute('thu') || '').trim();
+                                    const tdBuoi = (td.getAttribute('buoi') || '').trim();
+                                    if (tdThu !== String(miss.thuNum) || tdBuoi !== missBuoiCode) return;
+
+                                    const tr = td.closest('tr');
+                                    const cells = tr ? Array.from(tr.children) : [];
+                                    const aIdx = cells.indexOf(td);
+                                    const tietTxt = (td.getAttribute('tiet') || (aIdx >= 0 ? cells[aIdx + 1]?.innerText : '') || '').replace(/\D+/g, '').trim();
+                                    const monTxt = (aIdx >= 0 ? (cells[aIdx + 2]?.innerText || '') : '').replace(/\s+/g, ' ').trim();
+                                    const ppctTxt = (td.getAttribute('tiet_ppct') || (aIdx >= 0 ? cells[aIdx + 3]?.innerText : '') || '').replace(/\D+/g, '').trim();
+                                    const baiTxt = (aIdx >= 0 ? (cells[aIdx + 5]?.innerText || '') : '').replace(/\s+/g, ' ').trim();
+                                    const monCellNorm = normVnStr(monTxt);
+                                    if (!monCellNorm) return;
+                                    if (!(monCellNorm === missMonNorm || monCellNorm.includes(missMonNorm) || missMonNorm.includes(monCellNorm))) return;
+
+                                    const attrMonId = (td.getAttribute('mon_hoc_id') || '').trim();
+                                    const attrPmId = (td.getAttribute('phan_mon_id') || '').trim();
+                                    const pmM = monTxt.match(/^(.+?)\s*\(([^)]+)\)$/);
+                                    const sub = resolveSubjectIds(pmM ? pmM[1] : monTxt, pmM ? pmM[2] : '');
+                                    const monHocId = attrMonId || sub?.mon_hoc_id || '';
+                                    const phanMonId = attrPmId || sub?.phan_mon_id || '0';
+                                    if (!monHocId || !tietTxt) return;
+
+                                    unsignedRows.push({
+                                        tiet: tietTxt,
+                                        ppct: ppctTxt,
+                                        tenBai: baiTxt,
+                                        monTxt,
+                                        monHocId,
+                                        phanMonId
+                                    });
+                                });
+
+                                for (const uRow of unsignedRows) {
+                                    if (await isStopped()) break;
+                                    const ngay = miss.ngay || '';
+                                    if (!ngay) continue;
+                                    const ktVal = genKtMieng(lopUp);
+                                    const nxVal = pickComment(cfg.nhanXet, 'Lớp chú ý');
+                                    const body = new URLSearchParams({
+                                        my_token: token,
+                                        my_user_id: String(uid),
+                                        app_nam_hoc: year,
+                                        mon_hoc_id: uRow.monHocId,
+                                        phan_mon_id: uRow.phanMonId,
+                                        thu: String(miss.thuNum),
+                                        id: '0',
+                                        tiet: uRow.tiet,
+                                        ngay,
+                                        tiet_ppct: uRow.ppct,
+                                        soluong_nghi: '0',
+                                        noi_dung: uRow.tenBai,
+                                        dia_diem: '',
+                                        kiem_tra_mieng: ktVal,
+                                        nhan_xet: nxVal,
+                                        diem: String(cfg.diem || '9').trim(),
+                                        xep_loai: mapXepLoaiId(cfg.xepLoai || 'Tốt'),
+                                        dong_bo_diem_danh: '1',
+                                        cap_hoc: capHoc,
+                                        lop_hoc_id: String(clsObj.id),
+                                        tuan_hoc: tuanVal,
+                                        buoi_hoc: missBuoiCode
+                                    });
+                                    try {
+                                        const rRetry = await fetch(saveUrl, {
+                                            method: 'POST',
+                                            credentials: 'include',
+                                            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+                                            body: body.toString()
+                                        });
+                                        const rTxt = await rRetry.text();
+                                        if (rRetry.ok && !/error|false|lỗi/i.test(rTxt.slice(0, 120))) {
+                                            signed++;
+                                            retrySignedThisRound++;
+                                            signedFromSdbHtml++;
+                                            liveModal.appendExtraRow(ngay, miss.thuLabel, lopUp, uRow.monTxt, uRow.tenBai || `PPCT ${uRow.ppct}`, `✅ Đã ký bù từ SĐB (lần ${retryRound})`, '#047857', '#dcfce7');
+                                            await appendLog(`✅ [Ký bù SĐB ${retryRound}/3] ${lopUp} • ${uRow.monTxt} (${ngay}, ${miss.buoi} T${uRow.tiet}, PPCT ${uRow.ppct})`);
+                                        } else {
+                                            await appendLog(`⚠️ [Ký bù SĐB ${retryRound}/3] ${lopUp} • ${uRow.monTxt}: ${rTxt.slice(0, 90)}`);
+                                        }
+                                    } catch (eR) {
+                                        await appendLog(`⚠️ [Ký bù SĐB ${retryRound}/3] Lỗi mạng: ${eR.message}`);
+                                    }
+                                }
+                            }
+                            if (signedFromSdbHtml > 0) continue;
+                            if (matchedCandidates.length === 0) {
+                                miss._missReason = 'Không thấy dòng chưa ký khớp trên SĐB / LBG';
+                                await appendLog(`⚠️ [Ký lại ${retryRound}/3] Không tìm thấy dòng chưa ký: ${miss.lop} • ${miss.mon} (${miss.thuLabel} ${miss.buoi})`);
+                                continue;
+                            }
+                        }
 
                         for (const ls of matchedCandidates) {
                             if (await isStopped()) break;
@@ -5372,15 +5577,47 @@
 
                 liveModal.hideStopBtn();
                 const remCount = finalStatsRes?.myCount || 0;
+                if (ppctAnomalies.length > 0) {
+                    const warnSummary = `⚠️ Phát hiện ${ppctAnomalies.length} cảnh báo nhảy/trùng PPCT (đã vẫn tiến hành ký): ${ppctAnomalies.slice(0, 4).join('; ')}${ppctAnomalies.length > 4 ? '...' : ''}`;
+                    await appendLog(warnSummary);
+                }
                 if (remCount === 0) {
-                    const doneMsg = `🎉 Hoàn thành 100%! Đã ký đủ toàn bộ tiết đến ngày hôm nay (${finalStatsRes?.reportObj?.todayStr || ''}).`;
-                    liveModal.setTitle('🎉 Hoàn thành Ký SĐB qua API (100%)');
+                    const doneMsg = ppctAnomalies.length > 0
+                        ? `✅ Đã ký đủ 100% tới hôm nay (${finalStatsRes?.reportObj?.todayStr || ''}) — Có ${ppctAnomalies.length} cảnh báo nhảy/trùng PPCT bên dưới.`
+                        : `🎉 Hoàn thành 100%! Đã ký đủ toàn bộ tiết đến ngày hôm nay (${finalStatsRes?.reportObj?.todayStr || ''}).`;
+                    liveModal.setTitle(ppctAnomalies.length > 0 ? `✅ Ký xong 100% (⚠️ ${ppctAnomalies.length} cảnh báo PPCT)` : '🎉 Hoàn thành Ký SĐB qua API (100%)');
                     liveModal.setProgress(100, doneMsg);
+                    if (ppctAnomalies.length > 0) {
+                        liveModal.showMissingBanner(
+                            ppctAnomalies.map(msg => ({ lop: 'Cảnh báo PPCT', mon: msg, thuLabel: '', ngay: '', buoi: 'Vẫn đã ký', tiet: '—', soTiet: 1 })),
+                            null
+                        );
+                    }
                     await appendLog(doneMsg);
                 } else {
-                    const warnMsg = `⚠️ Đã thử ký lại 3 lần nhưng vẫn còn ${remCount} tiết bỏ sót — xem chi tiết ở bảng Thống kê.`;
+                    const remItems = Array.isArray(finalStatsRes?.myItems) ? finalStatsRes.myItems : [];
+                    remItems.forEach(it => {
+                        if (!it._missReason) {
+                            const missLops = String(it.lop || '').split(/[,;]/).map(s => s.trim().toUpperCase()).filter(Boolean);
+                            const missMonNorm = normVnStr(it.mon || '');
+                            const hasInLbg = candidates.some(ls => {
+                                const lLop = String(ls.lop || '').toUpperCase();
+                                if (missLops.length > 0 && !missLops.includes(lLop)) return false;
+                                const lm = normVnStr(ls.mon || '');
+                                if (!(lm === missMonNorm || lm.includes(missMonNorm) || missMonNorm.includes(lm))) return false;
+                                const lThu = ls.thuNum || parseInt(String(ls.thu || '').match(/\d/)?.[0] || '0', 10);
+                                return lThu === it.thuNum;
+                            });
+                            it._missReason = hasInLbg ? 'Có thể lệch tiết/buổi trên TKB vnEdu' : 'Chưa có trong Lịch báo giảng hoặc lệch thứ';
+                        }
+                    });
+                    const warnMsg = `⚠️ Đã thử ký lại 3 lần nhưng vẫn còn ${remCount} tiết bỏ sót — xem chi tiết ngay bên dưới.`;
                     liveModal.setTitle(`⚠️ Ký SĐB xong — Còn sót ${remCount} tiết`);
                     liveModal.setProgress(100, warnMsg);
+                    liveModal.showMissingBanner(
+                        remItems,
+                        finalStatsRes?.reportObj ? () => showApiStatsModal({ ...finalStatsRes.reportObj, manualOpen: true }) : null
+                    );
                     await appendLog(warnMsg);
                 }
                 // Tự động cập nhật lại bảng "Các tiết chưa ký" (tuần trước & tuần hiện tại) sau khi ký xong
