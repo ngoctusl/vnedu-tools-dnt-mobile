@@ -338,6 +338,14 @@ class BackgroundBridgeService {
         'MOBILE_SDTH_UPDATE_STATUS',
         'MOBILE_SOKET_GET_STATUS',
         'MOBILE_SOKET_AUTO_FILL',
+        'MOBILE_LBG_GET_WEEKS',
+        'MOBILE_LBG_GEN_WEEK',
+        'MOBILE_LBG_DELETE_WEEK',
+        'MOBILE_LBG_GET_LOG',
+        'MOBILE_LBG_RESTORE_LOG',
+        'MOBILE_LBG_LOOKUP_PPCT',
+        'MOBILE_LBG_LOOKUP_PPCT_BATCH',
+        'MOBILE_LBG_SAVE_WEEK',
       };
 
       if (action == 'OPEN_OVERTIME_MODAL') {

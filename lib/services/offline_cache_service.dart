@@ -18,6 +18,8 @@ class LessonEntry {
   final String ppctRaw;
   final String tenBai;
   final String ghiChu;
+  final int trangThai;
+  final bool isCustomDraft;
   final bool hasPpctIssue;
   final String? ppctIssueMessage;
 
@@ -37,6 +39,8 @@ class LessonEntry {
     required this.ppctRaw,
     required this.tenBai,
     required this.ghiChu,
+    this.trangThai = 0,
+    this.isCustomDraft = false,
     this.hasPpctIssue = false,
     this.ppctIssueMessage,
   });
@@ -50,6 +54,8 @@ class LessonEntry {
     String? ppctRaw,
     String? tenBai,
     String? ghiChu,
+    int? trangThai,
+    bool? isCustomDraft,
   }) {
     return LessonEntry(
       weekKey: weekKey,
@@ -67,10 +73,31 @@ class LessonEntry {
       ppctRaw: ppctRaw ?? this.ppctRaw,
       tenBai: tenBai ?? this.tenBai,
       ghiChu: ghiChu ?? this.ghiChu,
+      trangThai: trangThai ?? this.trangThai,
+      isCustomDraft: isCustomDraft ?? this.isCustomDraft,
       hasPpctIssue: hasPpctIssue,
       ppctIssueMessage: ppctIssueMessage,
     );
   }
+
+  Map<String, dynamic> toCustomJson() => {
+        'weekKey': weekKey,
+        'weekLabel': weekLabel,
+        'thu': thu,
+        'thuNum': thuNum,
+        'ngay': ngay,
+        'ngayFull': ngayFull,
+        'buoi': buoi,
+        'tietTkb': tietTkb,
+        'lop': lop,
+        'mon': mon,
+        'phanMon': phanMon,
+        'khoi': khoi,
+        'ppctRaw': ppctRaw,
+        'tenBai': tenBai,
+        'ghiChu': ghiChu,
+        'trangThai': trangThai,
+      };
 }
 
 class UnsignedAlertEntry {
@@ -131,12 +158,14 @@ class LocalLbgEdit {
   final String ppctRaw;
   final String tenBai;
   final String ghiChu;
+  final int trangThai;
   final String updatedAt;
 
   const LocalLbgEdit({
     required this.ppctRaw,
     required this.tenBai,
     required this.ghiChu,
+    this.trangThai = 0,
     required this.updatedAt,
   });
 
@@ -144,6 +173,7 @@ class LocalLbgEdit {
         'ppctRaw': ppctRaw,
         'tenBai': tenBai,
         'ghiChu': ghiChu,
+        'trangThai': trangThai,
         'updatedAt': updatedAt,
       };
 
@@ -151,6 +181,7 @@ class LocalLbgEdit {
         ppctRaw: (json['ppctRaw'] ?? '').toString(),
         tenBai: (json['tenBai'] ?? '').toString(),
         ghiChu: (json['ghiChu'] ?? '').toString(),
+        trangThai: (json['trangThai'] as num?)?.toInt() ?? 0,
         updatedAt: (json['updatedAt'] ?? '').toString(),
       );
 }
@@ -244,6 +275,7 @@ class OfflineDashboardData {
 
 class OfflineCacheService {
   static const String _localEditsKey = 'mobileLbgLocalEdits';
+  static const String _customLessonsKey = 'mobileLbgCustomLessons';
   static const String _lastSyncedKey = 'mobileLastSyncedAt';
   static const String _kySoSdbSummaryKey = 'mobileKySoSdbSummary';
   static const String _soKetGvcnSummaryKey = 'mobileSoKetGvcnSummary';
@@ -263,6 +295,7 @@ class OfflineCacheService {
       'studentsMeta',
       'savedConfig',
       _localEditsKey,
+      _customLessonsKey,
       _lastSyncedKey,
       _kySoSdbSummaryKey,
       _soKetGvcnSummaryKey,
@@ -390,9 +423,54 @@ class OfflineCacheService {
             ppctRaw: edit.ppctRaw,
             tenBai: edit.tenBai,
             ghiChu: edit.ghiChu,
+            trangThai: edit.trangThai,
           );
         }
         lessons.add(entry);
+      }
+    }
+
+    // Gộp các tiết nháp / tuần mới tạo trên máy (không trùng với tiết đã đồng bộ)
+    final existingKeys = lessons.map((e) => e.uniqueKey).toSet();
+    final rawCustom = data[_customLessonsKey];
+    if (rawCustom is List) {
+      for (final item in rawCustom) {
+        if (item is! Map) continue;
+        final m = Map<String, dynamic>.from(item);
+        final wk = (m['weekKey'] ?? '').toString();
+        final thuNum = (m['thuNum'] as num?)?.toInt() ?? 2;
+        var entry = LessonEntry(
+          weekKey: wk,
+          weekLabel: (m['weekLabel'] ?? 'Tuần $wk').toString(),
+          thu: (m['thu'] ?? 'Thứ $thuNum').toString(),
+          thuNum: thuNum,
+          ngay: (m['ngay'] ?? '').toString(),
+          ngayFull: (m['ngayFull'] ?? m['ngay'] ?? '').toString(),
+          buoi: (m['buoi'] ?? '1').toString(),
+          tietTkb: (m['tietTkb'] ?? '1').toString(),
+          lop: (m['lop'] ?? '').toString(),
+          mon: (m['mon'] ?? '').toString(),
+          phanMon: (m['phanMon'] ?? '').toString(),
+          khoi: (m['khoi'] ?? '').toString(),
+          ppctRaw: (m['ppctRaw'] ?? '').toString(),
+          tenBai: (m['tenBai'] ?? '').toString(),
+          ghiChu: (m['ghiChu'] ?? '').toString(),
+          trangThai: (m['trangThai'] as num?)?.toInt() ?? 0,
+          isCustomDraft: true,
+        );
+        if (!existingKeys.contains(entry.uniqueKey)) {
+          final edit = localEdits[entry.uniqueKey];
+          if (edit != null) {
+            entry = entry.copyWith(
+              ppctRaw: edit.ppctRaw,
+              tenBai: edit.tenBai,
+              ghiChu: edit.ghiChu,
+              trangThai: edit.trangThai,
+            );
+          }
+          lessons.add(entry);
+          existingKeys.add(entry.uniqueKey);
+        }
       }
     }
 
@@ -580,6 +658,93 @@ class OfflineCacheService {
     if (map.remove(uniqueKey) != null) {
       await _storage.setItems({_localEditsKey: map});
     }
+  }
+
+  Future<void> saveCustomLbgLessons(List<LessonEntry> newLessons, {String? replaceWeekKey}) async {
+    final res = await _storage.getItems([_customLessonsKey]);
+    final existing = <Map<String, dynamic>>[];
+    if (res[_customLessonsKey] is List) {
+      for (final it in (res[_customLessonsKey] as List)) {
+        if (it is Map) {
+          final m = Map<String, dynamic>.from(it);
+          if (replaceWeekKey != null && (m['weekKey'] ?? '').toString() == replaceWeekKey) {
+            continue;
+          }
+          existing.add(m);
+        }
+      }
+    }
+    final newKeys = newLessons.map((e) => e.uniqueKey).toSet();
+    existing.removeWhere((m) {
+      final k = '${m['weekKey']}_${m['thuNum']}_${m['buoi']}_${m['tietTkb']}_${m['lop']}_${m['mon']}'
+          .replaceAll(' ', '');
+      return newKeys.contains(k);
+    });
+    for (final l in newLessons) {
+      existing.add(l.toCustomJson());
+    }
+    await _storage.setItems({_customLessonsKey: existing});
+  }
+
+  Future<void> removeCustomLbgLesson(String uniqueKey) async {
+    final res = await _storage.getItems([_customLessonsKey]);
+    if (res[_customLessonsKey] is! List) return;
+    final list = <Map<String, dynamic>>[];
+    for (final it in (res[_customLessonsKey] as List)) {
+      if (it is! Map) continue;
+      final m = Map<String, dynamic>.from(it);
+      final k = '${m['weekKey']}_${m['thuNum']}_${m['buoi']}_${m['tietTkb']}_${m['lop']}_${m['mon']}'
+          .replaceAll(' ', '');
+      if (k != uniqueKey) list.add(m);
+    }
+    await _storage.setItems({_customLessonsKey: list});
+  }
+
+  Future<void> removeCustomLbgWeek(String weekKey) async {
+    final res = await _storage.getItems([_customLessonsKey]);
+    if (res[_customLessonsKey] is! List) return;
+    final list = <Map<String, dynamic>>[];
+    for (final it in (res[_customLessonsKey] as List)) {
+      if (it is! Map) continue;
+      final m = Map<String, dynamic>.from(it);
+      if ((m['weekKey'] ?? '').toString() != weekKey) list.add(m);
+    }
+    await _storage.setItems({_customLessonsKey: list});
+  }
+
+  static const String _autoCreateLbgPrefsKey = 'dnt_lbg_auto_create_weekend_v1';
+  static const String _autoCreateLbgLastWeekKey = 'dnt_lbg_auto_create_last_week_v1';
+
+  static Future<bool> isAutoCreateWeekendLbgEnabled() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getBool(_autoCreateLbgPrefsKey) ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> setAutoCreateWeekendLbgEnabled(bool enabled) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(_autoCreateLbgPrefsKey, enabled);
+    } catch (_) {}
+  }
+
+  static Future<String> getLastAutoCreatedLbgWeek() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(_autoCreateLbgLastWeekKey) ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
+  static Future<void> setLastAutoCreatedLbgWeek(String weekStamp) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_autoCreateLbgLastWeekKey, weekStamp);
+    } catch (_) {}
   }
 
   static const String _remarkUsagePrefsKey = 'dnt_sdb_remark_usage_v1';

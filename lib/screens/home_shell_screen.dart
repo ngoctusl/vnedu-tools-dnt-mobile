@@ -18,6 +18,8 @@ import '../services/face_recognition_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/offline_cache_service.dart';
 import 'accounts_screen.dart';
+import '../services/auto_activity_log_service.dart';
+import 'auto_log_screen.dart';
 import 'khdh_lbg_screen.dart';
 import '../services/daily_reminder_service.dart';
 import 'daily_reminder_screen.dart';
@@ -68,6 +70,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   AppAuthSettings _settings = const AppAuthSettings();
   OfflineDashboardData _dashboardData = const OfflineDashboardData();
   LessonBellSettings _bellSettings = const LessonBellSettings();
+  int _autoLogRefreshTrigger = 0;
+  bool _autoCreateWeekendLbgRunning = false;
 
   String _bridgeJs = '';
   String _autoLoginJs = '';
@@ -118,7 +122,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'icon': Icons.edit_calendar_rounded,
       'color': Color(0xFF0068B7),
       'title': 'Lịch báo giảng',
-      'sub': 'Xem tuần & phân tích KHDH',
+      'sub': 'Tạo tuần mới & sửa LBG',
     },
     {
       'id': 'sdb',
@@ -154,6 +158,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'color': Color(0xFF059669),
       'title': 'Đếm học sinh',
       'sub': 'Phát hiện người theo lớp',
+    },
+    {
+      'id': '__native_auto_log',
+      'icon': Icons.history_rounded,
+      'color': Color(0xFF4F46E5),
+      'title': 'Nhật ký tự động',
+      'sub': 'Xem các việc app đã tự làm',
     },
     {
       'id': 'info',
@@ -674,6 +685,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       await safeStep({'action': 'REFRESH_STUDENTS'}, 20);
       await _offlineCache.markSyncedNow();
       await _reloadOfflineCache(rescheduleAlarms: true);
+      await AutoActivityLogService.log(
+        category: 'sync',
+        title: silent ? 'Tự động đồng bộ dữ liệu vnEdu' : 'Đồng bộ dữ liệu vnEdu',
+        detail:
+            'Đã cập nhật ${_dashboardData.lessons.length} tiết LBG và ${_dashboardData.unsignedAlerts.length} tiết chưa ký SĐB.',
+      );
+      unawaited(_maybeAutoCreateWeekendLbg());
       if (!silent) {
         _showToast('Đã đồng bộ dữ liệu cá nhân về máy!');
       }
@@ -1027,10 +1045,173 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     } catch (_) {}
   }
 
+  Future<Map<String, dynamic>> _callBridgeAction(
+    String action,
+    Map<String, dynamic> payload,
+  ) async {
+    if (_bridge.pageController == null) {
+      return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
+    }
+    final resp = await _bridge.handleRuntimeMessage(
+      source: 'panel',
+      message: {'action': action, 'payload': payload},
+      onToast: _showToast,
+    );
+    if (resp is Map && resp['result'] is Map) {
+      return Map<String, dynamic>.from(resp['result'] as Map);
+    }
+    if (resp is Map) {
+      return Map<String, dynamic>.from(resp);
+    }
+    return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+  }
+
+  Future<void> _maybeAutoCreateWeekendLbg() async {
+    if (_autoCreateWeekendLbgRunning) return;
+    final enabled = await OfflineCacheService.isAutoCreateWeekendLbgEnabled();
+    if (!enabled) return;
+
+    final now = DateTime.now();
+    // Chỉ chạy vào cuối tuần (Chủ Nhật) nếu quên chưa tạo LBG tuần mới
+    if (now.weekday != DateTime.sunday) return;
+    if (_dashboardData.lessons.isEmpty) return;
+
+    _autoCreateWeekendLbgRunning = true;
+    try {
+      // Tìm tuần hiện tại hoặc tuần lớn nhất đã có dữ liệu
+      final weekNums = _dashboardData.lessons
+          .map((l) => int.tryParse(l.weekKey.replaceAll(RegExp(r'\D'), '')) ?? 0)
+          .where((w) => w > 0)
+          .toSet()
+          .toList()
+        ..sort();
+      if (weekNums.isEmpty) return;
+
+      // Xác định tuần của tuần đang kết thúc (dựa theo ngày trong tuần gần nhất <= hôm nay)
+      int sourceWeekNum = weekNums.last;
+      final todayDate = DateTime(now.year, now.month, now.day);
+      int matchedCurrentWeek = 0;
+      for (final l in _dashboardData.lessons) {
+        final m = RegExp(r'(\d{1,2})/(\d{1,2})/(\d{4})').firstMatch(l.ngayFull);
+        if (m == null) continue;
+        final d = DateTime(
+          int.parse(m.group(3)!),
+          int.parse(m.group(2)!),
+          int.parse(m.group(1)!),
+        );
+        final diff = todayDate.difference(d).inDays;
+        if (diff >= 0 && diff <= 6) {
+          final wn = int.tryParse(l.weekKey.replaceAll(RegExp(r'\D'), '')) ?? 0;
+          if (wn > matchedCurrentWeek) matchedCurrentWeek = wn;
+        }
+      }
+      if (matchedCurrentWeek > 0) {
+        sourceWeekNum = matchedCurrentWeek;
+      }
+
+      final nextWeekNum = sourceWeekNum + 1;
+      // Nếu tuần kế tiếp đã có dữ liệu rồi thì không tự tạo nữa
+      if (weekNums.contains(nextWeekNum)) return;
+
+      final stamp = '${_dashboardData.schoolYear}_$nextWeekNum';
+      final lastStamp = await OfflineCacheService.getLastAutoCreatedLbgWeek();
+      if (lastStamp == stamp) return;
+
+      final sourceLessons = _dashboardData.lessons
+          .where((l) =>
+              (int.tryParse(l.weekKey.replaceAll(RegExp(r'\D'), '')) ?? 0) ==
+              sourceWeekNum)
+          .toList();
+      if (sourceLessons.isEmpty) return;
+
+      var newLessons = buildNextWeekLessonsFromOld(
+        allLessons: _dashboardData.lessons,
+        sourceWeekLessons: sourceLessons,
+        targetWeekNum: nextWeekNum,
+        autoIncrementPpct: true,
+        skipNghi: true,
+      );
+      if (newLessons.isEmpty) return;
+
+      // Tự kéo tên bài chuẩn từ vnEdu nếu đang có phiên
+      if (_bridge.pageController != null) {
+        final items = <Map<String, dynamic>>[];
+        for (int i = 0; i < newLessons.length; i++) {
+          final l = newLessons[i];
+          if (l.ppctRaw.trim().isEmpty || l.ppctRaw.trim() == '0') continue;
+          items.add({
+            'key': '$i',
+            'lop': l.lop,
+            'mon': l.mon,
+            'phanMon': l.phanMon,
+            'khoi': l.khoi,
+            'tiet': l.ppctRaw,
+          });
+        }
+        final ppctRes = await _callBridgeAction(
+          'MOBILE_LBG_LOOKUP_PPCT_BATCH',
+          {'tuan': sourceWeekNum, 'items': items},
+        );
+        if (ppctRes['ok'] == true && ppctRes['results'] is Map) {
+          final map = Map<String, dynamic>.from(ppctRes['results'] as Map);
+          for (int i = 0; i < newLessons.length; i++) {
+            final tb = (map['$i'] ?? '').toString().trim();
+            if (tb.isNotEmpty) {
+              newLessons[i] = newLessons[i].copyWith(tenBai: tb);
+            }
+          }
+        }
+      }
+
+      await _offlineCache.saveCustomLbgLessons(
+        newLessons,
+        replaceWeekKey: '$nextWeekNum',
+      );
+
+      String detailMsg =
+          'Tạo ${newLessons.length} tiết Tuần $nextWeekNum dựa theo Tuần $sourceWeekNum.';
+      String logStatus = 'success';
+      if (_bridge.pageController != null) {
+        await _callBridgeAction('MOBILE_LBG_GEN_WEEK', {'tuan': nextWeekNum});
+        final saveRes = await _callBridgeAction('MOBILE_LBG_SAVE_WEEK', {
+          'tuan': nextWeekNum,
+          'lessons': newLessons.map((e) => e.toCustomJson()).toList(),
+        });
+        if (saveRes['ok'] == true) {
+          detailMsg += ' Đã đẩy trực tiếp lên vnEdu.';
+        } else {
+          logStatus = 'warning';
+          detailMsg += ' Đã lưu sẵn trên app để bạn kiểm tra.';
+        }
+      }
+
+      await OfflineCacheService.setLastAutoCreatedLbgWeek(stamp);
+      await _reloadOfflineCache();
+      await AutoActivityLogService.log(
+        category: 'lbg',
+        title: 'Tự động tạo LBG Tuần $nextWeekNum (cuối tuần)',
+        detail: detailMsg,
+        status: logStatus,
+      );
+      if (mounted) {
+        _showToast('Đã tự động tạo LBG Tuần $nextWeekNum từ Tuần $sourceWeekNum!');
+      }
+    } catch (e) {
+      await AutoActivityLogService.log(
+        category: 'lbg',
+        title: 'Lỗi tự động tạo LBG cuối tuần',
+        detail: '$e',
+        status: 'error',
+      );
+    } finally {
+      _autoCreateWeekendLbgRunning = false;
+    }
+  }
+
   Future<void> _openAppFeature(String tabId, String title) async {
     if (tabId == '__native_khdh') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 6;
@@ -1039,7 +1220,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_kyso_sdth') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 8;
@@ -1049,7 +1230,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_daily_reminder') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 9;
@@ -1058,15 +1239,25 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_student_count') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 10;
       });
       return;
     }
+    if (tabId == '__native_auto_log') {
+      setState(() {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11) {
+          _previousNavTab = _currentTab;
+        }
+        _currentTab = 11;
+        _autoLogRefreshTrigger++;
+      });
+      return;
+    }
     setState(() {
-      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) {
+      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11) {
         _previousNavTab = _currentTab;
       }
       _activeFeatureTitle = title;
@@ -1239,7 +1430,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
   Future<bool> _handleBackGesture() async {
-    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10) {
+    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11) {
       setState(() => _currentTab = _previousNavTab);
       return false;
     }
@@ -1470,6 +1661,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         return 'Nhắc nhở hàng ngày';
       case 10:
         return 'Đếm học sinh';
+      case 11:
+        return 'Nhật ký tự động';
       default:
         return 'VnEdu Tools - DNT';
     }
@@ -1557,7 +1750,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       );
     }
 
-    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10;
+    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11;
 
     return Container(
       decoration: BoxDecoration(
@@ -1702,7 +1895,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10)
+          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: () =>
@@ -1711,7 +1904,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               : null,
           title: Row(
             children: [
-              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10) ...[
+              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11) ...[
                 Container(
                   width: 34,
                   height: 34,
@@ -2086,22 +2279,37 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               },
             ),
 
-            // 6: Lịch báo giảng (tích hợp Phân tích KHDH)
+            // 6: Lịch báo giảng (quản lý, tạo tuần mới, chỉnh sửa & kiểm tra PPCT)
             KhdhLbgScreen(
               data: _dashboardData,
               onSaveLocalEdit: (key, edit) async {
                 await _offlineCache.saveLocalLbgEdit(key, edit);
                 await _reloadOfflineCache();
-                _showToast('Đã lưu chỉnh sửa ghi chú vào máy!');
               },
               onDeleteLocalEdit: (key) async {
                 await _offlineCache.removeLocalLbgEdit(key);
                 await _reloadOfflineCache();
-                _showToast('Đã xóa ghi chú trên máy!');
+                _showToast('Đã hoàn tác bản sửa trên máy!');
+              },
+              onSaveCustomLessons: (lessons, {replaceWeekKey}) async {
+                await _offlineCache.saveCustomLbgLessons(
+                  lessons,
+                  replaceWeekKey: replaceWeekKey,
+                );
+                await _reloadOfflineCache();
+              },
+              onDeleteCustomLesson: (key) async {
+                await _offlineCache.removeCustomLbgLesson(key);
+                await _reloadOfflineCache();
+                _showToast('Đã xóa tiết nháp!');
+              },
+              onDeleteCustomWeek: (wk) async {
+                await _offlineCache.removeCustomLbgWeek(wk);
+                await _reloadOfflineCache();
               },
               onSyncLbgFromWeb: () => _syncAllOfflineData(),
-              onOpenKhdhAnalyzer: () =>
-                  _openAppFeature('khdh', 'Phân tích KHDH'),
+              onBridgeCall: _callBridgeAction,
+              onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
 
             // 7: Tiện ích (gom toàn bộ chức năng mở rộng)
@@ -2139,6 +2347,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             // 10: Đếm học sinh theo lớp (AI phát hiện người offline)
             StudentCountScreen(
               data: _dashboardData,
+            ),
+
+            // 11: Nhật ký các tác vụ tự động
+            AutoLogScreen(
+              refreshTrigger: _autoLogRefreshTrigger,
             ),
           ],
         ),

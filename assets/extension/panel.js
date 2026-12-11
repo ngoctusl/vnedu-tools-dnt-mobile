@@ -5398,7 +5398,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let latestPersonalSalaryCfg = null;
         let latestLeadershipRoles = null;
         let schoolConfig = {
-            defaultQuota: 19,
+            defaultQuota: 20,
             rangeMode: 'all',
             tuTuan: 1,
             denTuan: 18,
@@ -5508,13 +5508,72 @@ document.addEventListener('DOMContentLoaded', () => {
             return map;
         }
 
+        // Quy chuẩn pháp lý hiện hành:
+        // - TT 99/2026/TT-BGDĐT (hiệu lực 30/11/2026, thay TT 05/2025): Tiểu học 24, THCS 20, THPT 18; HT 2, PHT 3-4, TPT Đội 6-8; GVCN -4, TT -3, TP -1, CNTT/Thiết bị/Thư viện -3, Tập sự -2; tối đa 2 nhiệm vụ kiêm nhiệm (cộng cả 2).
+        // - NĐ 161/2026/NĐ-CP (từ 01/7/2026): Lương cơ sở 2.530.000 đ/tháng.
+        // - TT 33/2005/TT-BGD&ĐT: PC chức vụ HT (0.50-0.70), PHT (0.35-0.55), TT (0.20/0.25), TP (0.15).
+        function getLegalDefaultQuotaBySchoolType(schoolType) {
+            const st = String(schoolType || 'thcs');
+            if (st === 'th_2b' || st === 'th_1b') return 24;
+            if (st === 'thpt' || st === 'thpt_dtnt') return 18;
+            return 20;
+        }
+
+        function getLegalPcCv(roleCode, schoolType, isLargeSchool) {
+            const c = String(roleCode || '').toUpperCase();
+            const isThpt = schoolType === 'thpt' || schoolType === 'thpt_dtnt';
+            if (c === 'HT') return isThpt ? (isLargeSchool ? 0.70 : 0.60) : (isLargeSchool ? 0.60 : 0.50);
+            if (c === 'PHT') return isThpt ? (isLargeSchool ? 0.55 : 0.45) : (isLargeSchool ? 0.45 : 0.35);
+            if (c === 'TT') return isThpt ? 0.25 : 0.20;
+            if (c === 'TP') return 0.15;
+            return 0;
+        }
+
+        const DUTY_LABELS = {
+            BT_CB: 'Bí thư Chi bộ',
+            CT_CD: 'Chủ tịch CĐ',
+            BT_DOAN: 'Bí thư Đoàn',
+            CNTT: 'Phụ trách CNTT',
+            THIET_BI: 'Phụ trách Thiết bị',
+            THU_VIEN: 'Kiêm Thư viện',
+            TU_VAN: 'Tư vấn HS',
+            TAP_SU: 'Tập sự'
+        };
+
+        function getLegalDutyKn(dutyCode, isLargeSchool) {
+            switch (dutyCode) {
+                case 'TT': return 3;
+                case 'TP': return 1;
+                case 'BT_CB': return isLargeSchool ? 4 : 3;
+                case 'CT_CD': return 3;
+                case 'BT_DOAN': return 3;
+                case 'CNTT': return 3;
+                case 'THIET_BI': return 3;
+                case 'THU_VIEN': return 3;
+                case 'TU_VAN': return 2;
+                case 'TAP_SU': return 2;
+                default: return 0;
+            }
+        }
+
+        function buildProfileMap() {
+            const map = new Map();
+            const profiles = Array.isArray(latestLeadershipRoles?.profiles) ? latestLeadershipRoles.profiles : [];
+            profiles.forEach(p => {
+                const k = normKey(p?.name || p?.normName || '');
+                if (k) map.set(k, p);
+            });
+            return map;
+        }
+
         function buildRoleBadgeHtml(roleCode) {
             if (!roleCode) return '';
             const c = String(roleCode).toUpperCase();
-            if (c === 'HT') return ' <span class="school-ot-role-tag is-ht" title="Hiệu trưởng (ĐM 2 tiết/tuần)">HT</span>';
-            if (c === 'PHT') return ' <span class="school-ot-role-tag is-pht" title="Phó Hiệu trưởng (ĐM 4 tiết/tuần)">PHT</span>';
-            if (c === 'TT') return ' <span class="school-ot-role-tag is-tt" title="Tổ trưởng chuyên môn (giảm 3 tiết/tuần)">TT</span>';
-            if (c === 'TP') return ' <span class="school-ot-role-tag is-tp" title="Tổ phó chuyên môn (giảm 1 tiết/tuần)">TP</span>';
+            if (c === 'HT') return ' <span class="school-ot-role-tag is-ht" title="Hiệu trưởng (ĐM 2 tiết/tuần • TT 99/2026)">HT</span>';
+            if (c === 'PHT') return ' <span class="school-ot-role-tag is-pht" title="Phó Hiệu trưởng (ĐM 3–4 tiết/tuần • TT 99/2026)">PHT</span>';
+            if (c === 'TPT') return ' <span class="school-ot-role-tag is-pht" title="Tổng phụ trách Đội (ĐM 6–8 tiết/tuần • TT 99/2026)">TPT</span>';
+            if (c === 'TT') return ' <span class="school-ot-role-tag is-tt" title="Tổ trưởng chuyên môn (giảm 3t • PC 0,20–0,25)">TT</span>';
+            if (c === 'TP') return ' <span class="school-ot-role-tag is-tp" title="Phó tổ trưởng chuyên môn (giảm 1t • PC 0,15)">TP</span>';
             return '';
         }
 
@@ -5555,15 +5614,23 @@ document.addEventListener('DOMContentLoaded', () => {
             };
         }
 
-        function buildAutoRoleNote(roleInfo, hrInfo) {
+        function buildAutoRoleNote(roleInfo, hrInfo, duties = []) {
             const parts = [];
             if (roleInfo) {
                 if (roleInfo.role === 'HT') parts.push('Hiệu trưởng');
                 else if (roleInfo.role === 'PHT') parts.push('Phó Hiệu trưởng');
+                else if (roleInfo.role === 'TPT') parts.push('Tổng phụ trách Đội');
                 else if (roleInfo.role === 'TT') parts.push(roleInfo.groupName ? `Tổ trưởng ${roleInfo.groupName}` : 'Tổ trưởng CM');
                 else if (roleInfo.role === 'TP') parts.push(roleInfo.groupName ? `Tổ phó ${roleInfo.groupName}` : 'Tổ phó CM');
             }
-            if (hrInfo && (!roleInfo || (roleInfo.role !== 'HT' && roleInfo.role !== 'PHT'))) {
+            const isBghOrTpt = roleInfo && (roleInfo.role === 'HT' || roleInfo.role === 'PHT' || roleInfo.role === 'TPT');
+            if (!isBghOrTpt && Array.isArray(duties)) {
+                duties.forEach(d => {
+                    const lbl = DUTY_LABELS[d];
+                    if (lbl && !parts.includes(lbl)) parts.push(lbl);
+                });
+            }
+            if (hrInfo && !isBghOrTpt) {
                 parts.push(`GVCN ${hrInfo.lops.join(', ')}`);
             }
             return parts.join(' • ');
@@ -5572,6 +5639,7 @@ document.addEventListener('DOMContentLoaded', () => {
         function syncTeachersRegistry(autoApplyAll = false) {
             const homeroomMap = buildHomeroomMap();
             const leadershipMap = buildLeadershipMap();
+            const profileMap = buildProfileMap();
             const discovered = new Map();
             (latestSchoolData?.lessons || []).forEach(ls => {
                 const raw = String(ls.giaoVien || '').trim();
@@ -5588,37 +5656,123 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (k && !discovered.has(k)) discovered.set(k, v?.name || k);
             });
 
-            const defQuota = Math.max(1, parseFloat(schoolConfig.defaultQuota) || 19);
             let changed = false;
+            const schMeta = latestLeadershipRoles?.schoolMeta || null;
+            schoolConfig.staffing = schoolConfig.staffing || {};
+
+            if (schMeta?.detectedSchoolType && (autoApplyAll || !schoolConfig.staffing.manualSchoolType)) {
+                if (schoolConfig.staffing.schoolType !== schMeta.detectedSchoolType) {
+                    schoolConfig.staffing.schoolType = schMeta.detectedSchoolType;
+                    if (schoolTypeSel) schoolTypeSel.value = schMeta.detectedSchoolType;
+                    changed = true;
+                }
+            }
+            const classesArr = latestClassesInfo?.classes || [];
+            let autoStudents = schMeta?.totalStudents || 0;
+            if (!autoStudents && classesArr.length > 0) {
+                classesArr.forEach(c => {
+                    const ss = parseInt(String(c.siSo ?? c.soHocSinh ?? c.si_so ?? '').replace(/\D/g, ''), 10);
+                    if (ss > 0 && ss < 200) autoStudents += ss;
+                });
+            }
+            if (autoStudents > 0 && (autoApplyAll || !schoolConfig.staffing.studentCount)) {
+                schoolConfig.staffing.studentCount = autoStudents;
+                if (studentCountInput) studentCountInput.value = String(autoStudents);
+                changed = true;
+            }
+            const autoClasses = classesArr.length || schMeta?.classCount || 0;
+            if (autoClasses > 0 && (autoApplyAll || !schoolConfig.staffing.manualClasses)) {
+                schoolConfig.staffing.classCount = autoClasses;
+                if (classCountInput) classCountInput.value = String(autoClasses);
+                changed = true;
+            }
+
+            const activeSchoolType = schoolTypeSel?.value || schoolConfig.staffing.schoolType || 'thcs';
+            const legalDefQuota = getLegalDefaultQuotaBySchoolType(activeSchoolType);
+            if (autoApplyAll) {
+                if (schoolConfig.defaultQuota !== legalDefQuota) {
+                    schoolConfig.defaultQuota = legalDefQuota;
+                    if (defaultQuotaInput) defaultQuotaInput.value = String(legalDefQuota);
+                    changed = true;
+                }
+                if (!schoolConfig.baseSalary || schoolConfig.baseSalary === 2340000) {
+                    schoolConfig.baseSalary = 2530000;
+                    if (baseSalaryInput) baseSalaryInput.value = '2530000';
+                    changed = true;
+                }
+                if (!schoolConfig.ratePct) {
+                    schoolConfig.ratePct = 150;
+                    if (ratePctInput) ratePctInput.value = '150';
+                    changed = true;
+                }
+            }
+
+            const defQuota = Math.max(1, parseFloat(schoolConfig.defaultQuota) || legalDefQuota);
+            const numClasses = Math.max(1, parseInt(classCountInput?.value, 10) || autoClasses || 12);
+            const region = String(regionSel?.value || schoolConfig.staffing.region || '1');
+            const isLargeSchool = (region === '1') ? (numClasses >= 19) : (numClasses >= 28);
+
             let cbqlDetected = 0;
+            let pcCvFilledCount = 0;
+            let profileFilledCount = 0;
+            let extraDutyCount = 0;
 
             discovered.forEach((dispName, k) => {
                 const hr = homeroomMap.get(k);
                 const roleInfo = leadershipMap.get(k);
+                const prof = profileMap.get(k) || null;
                 if (roleInfo && (roleInfo.role === 'HT' || roleInfo.role === 'PHT')) cbqlDetected++;
                 const cur = schoolConfig.teachers[k];
                 const selfDef = getPersonalSalaryDefaultsFor(k);
-                const autoNote = buildAutoRoleNote(roleInfo, hr);
+                const duties = Array.isArray(prof?.duties) ? prof.duties : [];
+                const autoNote = buildAutoRoleNote(roleInfo, hr, duties);
 
-                // Theo Thông tư 05/2025/TT-BGDĐT:
-                // HT: ĐM 2 tiết/tuần (không quy đổi kiêm nhiệm); PHT: ĐM 4 tiết/tuần (không quy đổi kiêm nhiệm)
-                // Tổ trưởng CM: giảm 3 tiết/tuần; Tổ phó CM: giảm 1 tiết/tuần; GVCN: giảm 4 tiết/tuần
                 const isBgh = roleInfo && (roleInfo.role === 'HT' || roleInfo.role === 'PHT');
-                const roleQuota = roleInfo?.role === 'HT' ? 2 : (roleInfo?.role === 'PHT' ? 4 : null);
-                const roleKn = roleInfo?.role === 'TT' ? 3 : (roleInfo?.role === 'TP' ? 1 : 0);
+                const isTpt = roleInfo && roleInfo.role === 'TPT';
+                const roleQuota = roleInfo?.role === 'HT'
+                    ? 2
+                    : (roleInfo?.role === 'PHT'
+                        ? 4
+                        : (isTpt ? (numClasses >= 28 ? 6 : 8) : null));
+
+                let calcKn = 0;
+                if (!isBgh && !isTpt) {
+                    const knItems = [];
+                    if (roleInfo?.role === 'TT') knItems.push(3);
+                    else if (roleInfo?.role === 'TP') knItems.push(1);
+                    duties.forEach(d => {
+                        const v = getLegalDutyKn(d, isLargeSchool);
+                        if (v > 0) knItems.push(v);
+                    });
+                    if (duties.length > 0) extraDutyCount++;
+                    knItems.sort((a, b) => b - a);
+                    const maxKnSlots = hr ? 1 : 2;
+                    calcKn = knItems.slice(0, maxKnSlots).reduce((s, x) => s + x, 0);
+                }
+
+                const legalPcCv = roleInfo ? getLegalPcCv(roleInfo.role, activeSchoolType, isLargeSchool) : 0;
+                const autoPcCv = (prof?.pcCv !== undefined && prof.pcCv > 0) ? prof.pcCv : legalPcCv;
+                if (autoPcCv > 0) pcCvFilledCount++;
+                if (prof && (prof.hsl || prof.pcTn || prof.pcVk || prof.pcKhac)) profileFilledCount++;
+
+                const initHsl = prof?.hsl || selfDef?.hsl || 2.34;
+                const initPcTn = prof?.pcTn ?? selfDef?.pcTn ?? 0;
+                const initPcVk = prof?.pcVk ?? 0;
+                const initPcCv = autoPcCv || selfDef?.pcCv || 0;
+                const initPcKhac = prof?.pcKhac ?? selfDef?.pcKhac ?? 0;
 
                 if (!cur) {
                     schoolConfig.teachers[k] = {
                         name: dispName,
                         quota: roleQuota !== null ? roleQuota : defQuota,
                         manualQuota: roleQuota !== null,
-                        cn: (!isBgh && hr) ? 4 : 0,
-                        kn: isBgh ? 0 : roleKn,
-                        hsl: selfDef ? selfDef.hsl : 2.34,
-                        pcTn: selfDef ? selfDef.pcTn : 0,
-                        pcVk: 0,
-                        pcCv: selfDef ? selfDef.pcCv : 0,
-                        pcKhac: selfDef ? selfDef.pcKhac : 0,
+                        cn: (!isBgh && !isTpt && hr) ? 4 : 0,
+                        kn: calcKn,
+                        hsl: initHsl,
+                        pcTn: initPcTn,
+                        pcVk: initPcVk,
+                        pcCv: initPcCv,
+                        pcKhac: initPcKhac,
                         roleCode: roleInfo ? roleInfo.role : '',
                         note: autoNote,
                         manualCn: false,
@@ -5627,18 +5781,22 @@ document.addEventListener('DOMContentLoaded', () => {
                     changed = true;
                 } else {
                     if (!cur.name && dispName) { cur.name = dispName; changed = true; }
-                    if (cur.hsl === undefined) { cur.hsl = selfDef ? selfDef.hsl : 2.34; changed = true; }
-                    if (cur.pcTn === undefined) { cur.pcTn = selfDef ? selfDef.pcTn : 0; changed = true; }
-                    if (cur.pcVk === undefined) { cur.pcVk = 0; changed = true; }
-                    if (cur.pcCv === undefined) { cur.pcCv = selfDef ? selfDef.pcCv : 0; changed = true; }
-                    if (cur.pcKhac === undefined) { cur.pcKhac = selfDef ? selfDef.pcKhac : 0; changed = true; }
+                    if (cur.hsl === undefined || (autoApplyAll && prof?.hsl && cur.hsl === 2.34)) { cur.hsl = initHsl; changed = true; }
+                    if (cur.pcTn === undefined || (autoApplyAll && prof?.pcTn !== undefined && !cur.pcTn)) { cur.pcTn = initPcTn; changed = true; }
+                    if (cur.pcVk === undefined || (autoApplyAll && prof?.pcVk !== undefined && !cur.pcVk)) { cur.pcVk = initPcVk; changed = true; }
+                    if (cur.pcKhac === undefined || (autoApplyAll && prof?.pcKhac !== undefined && !cur.pcKhac)) { cur.pcKhac = initPcKhac; changed = true; }
+                    if (autoPcCv > 0 && (autoApplyAll || !cur.pcCv)) {
+                        if (cur.pcCv !== autoPcCv) { cur.pcCv = autoPcCv; changed = true; }
+                    } else if (cur.pcCv === undefined) {
+                        cur.pcCv = initPcCv; changed = true;
+                    }
                     if (roleInfo && cur.roleCode !== roleInfo.role) {
                         cur.roleCode = roleInfo.role;
                         changed = true;
                     }
 
-                    if (isBgh) {
-                        if (autoApplyAll || !cur.manualQuota || cur.quota === defQuota) {
+                    if (isBgh || isTpt) {
+                        if (autoApplyAll || !cur.manualQuota || cur.quota === defQuota || cur.quota === 19) {
                             cur.quota = roleQuota;
                             cur.manualQuota = true;
                             cur.cn = 0;
@@ -5650,9 +5808,16 @@ document.addEventListener('DOMContentLoaded', () => {
                             changed = true;
                         }
                     } else {
-                        if (roleKn > 0) {
+                        if (autoApplyAll && (!cur.manualQuota || cur.quota === 19 || cur.quota === 23 || cur.quota === 17)) {
+                            if (cur.quota !== defQuota) {
+                                cur.quota = defQuota;
+                                cur.manualQuota = false;
+                                changed = true;
+                            }
+                        }
+                        if (calcKn > 0) {
                             if (autoApplyAll || (!cur.manualKn && (cur.kn === 0 || cur.kn === undefined))) {
-                                cur.kn = roleKn;
+                                cur.kn = calcKn;
                                 cur.manualKn = false;
                                 changed = true;
                             }
@@ -5676,14 +5841,22 @@ document.addEventListener('DOMContentLoaded', () => {
             });
 
             if (cbqlDetected > 0 && (autoApplyAll || !schoolConfig.staffing?.manualManagers)) {
-                schoolConfig.staffing = schoolConfig.staffing || {};
                 schoolConfig.staffing.actualManagers = cbqlDetected;
                 if (actualManagersInput) actualManagersInput.value = String(cbqlDetected);
                 changed = true;
             }
+            const gvCountWithoutBgh = Math.max(0, discovered.size - cbqlDetected);
+            if (gvCountWithoutBgh > 0 && (autoApplyAll || !schoolConfig.staffing?.manualTeachers)) {
+                schoolConfig.staffing.actualTeachers = gvCountWithoutBgh;
+                if (actualTeachersInput) actualTeachersInput.value = String(gvCountWithoutBgh);
+                changed = true;
+            }
 
             if (changed) saveSchoolConfig();
-            return { discovered, homeroomMap, leadershipMap };
+            return {
+                discovered, homeroomMap, leadershipMap,
+                meta: { defQuota, pcCvFilledCount, profileFilledCount, extraDutyCount, autoClasses, autoStudents, cbqlDetected }
+            };
         }
 
         function computeSchoolOvertimeStats() {
@@ -5728,7 +5901,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const curWeek = detectCurrentSchoolWeek(latestSchoolWeeks, weekNums);
             let totalProjectedAdded = 0;
 
-            const defQuota = Math.max(1, parseFloat(defaultQuotaInput?.value) || schoolConfig.defaultQuota || 19);
+            const defQuota = Math.max(1, parseFloat(defaultQuotaInput?.value) || schoolConfig.defaultQuota || 20);
             const baseSalary = Math.max(0, parseFloat(baseSalaryInput?.value) || schoolConfig.baseSalary || 2530000);
             const ratePct = Math.max(1, parseFloat(ratePctInput?.value) || schoolConfig.ratePct || 150);
             const cap200 = cap200Chk ? cap200Chk.checked : (schoolConfig.cap200 !== false);
@@ -6000,7 +6173,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
             const soTuanNow = latestComputedStats[0]?.soTuan || (parseInt(weeksCountInput?.value, 10) || 1);
             if (resultScopeEl) {
-                resultScopeEl.textContent = `${soTuanNow} tuần • ĐM chuẩn ${fmtNum(parseFloat(schoolConfig.defaultQuota) || 19)} tiết/tuần`;
+                resultScopeEl.textContent = `${soTuanNow} tuần • ĐM chuẩn ${fmtNum(parseFloat(schoolConfig.defaultQuota) || 20)} tiết/tuần`;
             }
             if (kpiTeachers) kpiTeachers.textContent = `${latestComputedStats.length} GV`;
             if (kpiTeachersSub) kpiTeachersSub.textContent = `${overCount} GV thừa • ${shortCount} GV thiếu`;
@@ -6582,10 +6755,21 @@ document.addEventListener('DOMContentLoaded', () => {
                 schoolConfig.staffing.studentCount = Math.max(0, parseInt(studentCountInput?.value, 10) || 0);
                 schoolConfig.staffing.actualTeachers = Math.max(0, parseInt(actualTeachersInput?.value, 10) || 0);
                 schoolConfig.staffing.actualManagers = Math.max(0, parseInt(actualManagersInput?.value, 10) || 0);
+                if (el === schoolTypeSel) {
+                    schoolConfig.staffing.manualSchoolType = true;
+                    const newLegalQuota = getLegalDefaultQuotaBySchoolType(schoolConfig.staffing.schoolType);
+                    if (defaultQuotaInput && [17, 18, 19, 20, 23, 24].includes(parseFloat(defaultQuotaInput.value))) {
+                        defaultQuotaInput.value = String(newLegalQuota);
+                        schoolConfig.defaultQuota = newLegalQuota;
+                    }
+                }
                 if (el === classCountInput) schoolConfig.staffing.manualClasses = true;
                 if (el === actualTeachersInput) schoolConfig.staffing.manualTeachers = true;
+                if (el === actualManagersInput) schoolConfig.staffing.manualManagers = true;
                 saveSchoolConfig();
-                renderStaffingCalculation();
+                computeSchoolOvertimeStats();
+                renderConfigTable();
+                renderResultsTable();
             };
             el.addEventListener('input', handler);
             el.addEventListener('change', handler);
@@ -6605,29 +6789,33 @@ document.addEventListener('DOMContentLoaded', () => {
                 e.stopPropagation();
                 const origTxt = autoGvcnBtn.textContent;
                 autoGvcnBtn.disabled = true;
-                autoGvcnBtn.textContent = '⏳ Đang lấy chức vụ...';
+                autoGvcnBtn.textContent = '⏳ Đang cập nhật theo luật...';
                 try {
                     const roleRes = await fetchSchoolLeadershipRolesFromApi(true);
-                    const { homeroomMap, leadershipMap } = syncTeachersRegistry(true);
+                    const { homeroomMap, leadershipMap, meta } = syncTeachersRegistry(true);
                     computeSchoolOvertimeStats();
                     renderConfigTable();
                     renderResultsTable();
-                    renderStaffingAnalysis();
+                    renderStaffingCalculation();
                     const c = roleRes?.counts || {
                         ht: Array.from(leadershipMap.values()).filter(r => r.role === 'HT').length,
                         pht: Array.from(leadershipMap.values()).filter(r => r.role === 'PHT').length,
+                        tpt: Array.from(leadershipMap.values()).filter(r => r.role === 'TPT').length,
                         tt: Array.from(leadershipMap.values()).filter(r => r.role === 'TT').length,
                         tp: Array.from(leadershipMap.values()).filter(r => r.role === 'TP').length
                     };
-                    const parts = [];
-                    if (c.ht) parts.push(`${c.ht} HT (ĐM 2)`);
-                    if (c.pht) parts.push(`${c.pht} PHT (ĐM 4)`);
-                    if (c.tt) parts.push(`${c.tt} Tổ trưởng (KN 3)`);
-                    if (c.tp) parts.push(`${c.tp} Tổ phó (KN 1)`);
-                    if (homeroomMap.size) parts.push(`${homeroomMap.size} GVCN (CN 4)`);
-                    showToast(parts.length > 0
-                        ? `✨ Đã tự điền: ${parts.join(', ')}!`
-                        : '✨ Đã đồng bộ GVCN (không thấy chức vụ BGH/Tổ trên API vnEdu).');
+                    const parts = [`ĐM ${meta.defQuota}t/tuần (TT 99/2026)`];
+                    if (c.ht) parts.push(`${c.ht} HT`);
+                    if (c.pht) parts.push(`${c.pht} PHT`);
+                    if (c.tpt) parts.push(`${c.tpt} TPT Đội`);
+                    if (c.tt) parts.push(`${c.tt} Tổ trưởng`);
+                    if (c.tp) parts.push(`${c.tp} Tổ phó`);
+                    if (homeroomMap.size) parts.push(`${homeroomMap.size} GVCN`);
+                    if (meta.extraDutyCount) parts.push(`${meta.extraDutyCount} kiêm nhiệm khác`);
+                    if (meta.pcCvFilledCount) parts.push(`PC CV (${meta.pcCvFilledCount} người)`);
+                    if (meta.profileFilledCount) parts.push(`HSL/TN từ API (${meta.profileFilledCount})`);
+                    if (meta.autoStudents > 0) parts.push(`${meta.autoClasses} lớp / ${meta.autoStudents} HS`);
+                    showToast(`✨ Đã tự điền theo luật: ${parts.join(', ')}!`);
                 } finally {
                     autoGvcnBtn.disabled = false;
                     autoGvcnBtn.textContent = origTxt;
@@ -6693,7 +6881,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     await new Promise(resolve => chrome.storage.local.remove(['sdbSignedData', 'sdbSchoolData', 'sdbWeekCache', 'sdbSignedProgress'], resolve));
                 }
                 renderAllSchoolOt(null);
-                showToast('🗑️ Đã xoá bộ nhớ đệm SĐB dùng chung!');
+                showToast('🗑️ Đã xoá SĐB đã tải!');
             });
         }
         if (stopBtn) {
@@ -6722,7 +6910,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (tuTuanInput) tuTuanInput.value = String(schoolConfig.tuTuan || 1);
                 if (denTuanInput) denTuanInput.value = String(schoolConfig.denTuan || 18);
                 if (assumeFullWeekChk) assumeFullWeekChk.checked = schoolConfig.assumeFullCurrentWeek === true;
-                if (defaultQuotaInput) defaultQuotaInput.value = String(schoolConfig.defaultQuota || 19);
+                if (defaultQuotaInput) defaultQuotaInput.value = String(schoolConfig.defaultQuota || 20);
                 if (weeksCountInput && schoolConfig.weeksCountManual > 0) weeksCountInput.value = String(schoolConfig.weeksCountManual);
                 const syncedBase = schoolConfig.baseSalary || parseInt(st.sdbSalaryConfig?.luongCoSo, 10) || 2530000;
                 if (baseSalaryInput) baseSalaryInput.value = String(syncedBase);

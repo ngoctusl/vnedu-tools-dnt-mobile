@@ -5176,7 +5176,7 @@ class PersonCounterActivity : ComponentActivity() {
 
         previewView = PreviewView(this).apply {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
-            scaleType = PreviewView.ScaleType.FILL_CENTER
+            scaleType = PreviewView.ScaleType.FIT_CENTER
         }
         root.addView(previewView)
 
@@ -5271,7 +5271,7 @@ class PersonCounterActivity : ComponentActivity() {
         topBar.addView(statRow)
 
         hintTextView = TextView(this).apply {
-            text = "Hướng camera về phía lớp — bấm Chụp đếm để quét nét toàn lớp"
+            text = "Đếm trực tiếp toàn khung hình • Bấm Chụp đếm để dừng hình & chỉnh tay (±1)"
             setTextColor(Color.parseColor("#CBD5E1"))
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
             setPadding(dp(2f), dp(5f), dp(2f), 0)
@@ -5403,7 +5403,7 @@ class PersonCounterActivity : ComponentActivity() {
                 imageCapture = capture
 
                 val analysis = ImageAnalysis.Builder()
-                    .setTargetResolution(Size(960, 720))
+                    .setTargetResolution(Size(1280, 960))
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build()
@@ -5476,7 +5476,7 @@ class PersonCounterActivity : ComponentActivity() {
             val bmp = imageProxyToBitmap(imageProxy)
             imageProxy.close()
             if (bmp != null) {
-                val boxes = detectPersonsSingle(bmp, currentConfThreshold())
+                val boxes = detectPersonsLive(bmp, currentConfThreshold())
                 val bw = bmp.width
                 val bh = bmp.height
                 bmp.recycle()
@@ -5489,7 +5489,7 @@ class PersonCounterActivity : ComponentActivity() {
                         undoStack.clear()
                         currentImgW = bw
                         currentImgH = bh
-                        overlayView.updateState(detectedBoxes, removedIndices, manualPoints, bw, bh, false)
+                        overlayView.updateState(detectedBoxes, removedIndices, manualPoints, bw, bh, true)
                         updateCountBanner()
                     }
                 }
@@ -5607,7 +5607,7 @@ class PersonCounterActivity : ComponentActivity() {
         manualPoints.clear()
         undoStack.clear()
         undoBtn.visibility = View.GONE
-        hintTextView.text = "Hướng camera về phía lớp — bấm Chụp đếm để quét nét toàn lớp"
+        hintTextView.text = "Đếm trực tiếp toàn khung hình • Bấm Chụp đếm để dừng hình & chỉnh tay (±1)"
         if (!cameraStarted && ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
             startCamera()
         }
@@ -5636,28 +5636,60 @@ class PersonCounterActivity : ComponentActivity() {
         }
     }
 
-    private fun detectPersonsHighDensity(bmp: Bitmap, confThreshold: Float): List<PersonBox> {
+    private fun detectPersonsLive(bmp: Bitmap, confThreshold: Float): List<PersonBox> {
         val all = mutableListOf<PersonBox>()
-        all.addAll(detectPersonsSingle(bmp, confThreshold))
-        // Tiled left + right overlapping crops for wide/crowded classrooms
         val w = bmp.width
         val h = bmp.height
-        if (w >= 640 && h >= 420) {
-            val tileW = (w * 0.56f).toInt().coerceAtMost(w)
+        all.addAll(detectPersonsSingle(bmp, confThreshold))
+        if (w >= 640 && h >= 400) {
+            val tileW = (w * 0.55f).toInt().coerceAtMost(w)
             val leftCrop = Bitmap.createBitmap(bmp, 0, 0, tileW, h)
-            val leftBoxes = detectPersonsSingle(leftCrop, confThreshold)
+            all.addAll(detectPersonsSingle(leftCrop, confThreshold))
             leftCrop.recycle()
-            all.addAll(leftBoxes)
 
             val rightStart = (w - tileW).coerceAtLeast(0)
             val rightCrop = Bitmap.createBitmap(bmp, rightStart, 0, tileW, h)
-            val rightBoxes = detectPersonsSingle(rightCrop, confThreshold).map {
+            all.addAll(detectPersonsSingle(rightCrop, confThreshold).map {
                 PersonBox(it.left + rightStart, it.top, it.right + rightStart, it.bottom, it.score)
-            }
+            })
             rightCrop.recycle()
-            all.addAll(rightBoxes)
         }
-        return applyNms(all, 0.48f)
+        return applyClassroomNms(all, w, h)
+    }
+
+    private fun detectPersonsHighDensity(bmp: Bitmap, confThreshold: Float): List<PersonBox> {
+        val all = mutableListOf<PersonBox>()
+        val w = bmp.width
+        val h = bmp.height
+        all.addAll(detectPersonsSingle(bmp, confThreshold))
+        // 3 horizontal overlapping tiles + 2 upper-middle back-row zoomed strips
+        if (w >= 640 && h >= 360) {
+            val hTiles = listOf(0.0f to 0.44f, 0.28f to 0.72f, 0.56f to 1.0f)
+            for ((sf, ef) in hTiles) {
+                val x0 = (w * sf).toInt().coerceIn(0, w - 1)
+                val x1 = (w * ef).toInt().coerceIn(x0 + 1, w)
+                val crop = Bitmap.createBitmap(bmp, x0, 0, x1 - x0, h)
+                all.addAll(detectPersonsSingle(crop, confThreshold).map {
+                    PersonBox(it.left + x0, it.top, it.right + x0, it.bottom, it.score)
+                })
+                crop.recycle()
+            }
+            val y0 = (h * 0.20f).toInt().coerceIn(0, h - 1)
+            val y1 = (h * 0.78f).toInt().coerceIn(y0 + 1, h)
+            if (y1 - y0 >= 160) {
+                val backTiles = listOf(0.04f to 0.54f, 0.46f to 0.96f)
+                for ((sf, ef) in backTiles) {
+                    val x0 = (w * sf).toInt().coerceIn(0, w - 1)
+                    val x1 = (w * ef).toInt().coerceIn(x0 + 1, w)
+                    val crop = Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
+                    all.addAll(detectPersonsSingle(crop, confThreshold).map {
+                        PersonBox(it.left + x0, it.top + y0, it.right + x0, it.bottom + y0, it.score)
+                    })
+                    crop.recycle()
+                }
+            }
+        }
+        return applyClassroomNms(all, w, h)
     }
 
     private fun detectPersonsSingle(bmp: Bitmap, confThreshold: Float): List<PersonBox> {
@@ -5751,6 +5783,43 @@ class PersonCounterActivity : ComponentActivity() {
         return kept.sortedBy { it.left }
     }
 
+    private fun applyClassroomNms(boxes: List<PersonBox>, srcW: Int, srcH: Int): List<PersonBox> {
+        if (boxes.isEmpty()) return emptyList()
+        val minW = max(10f, srcW * 0.012f)
+        val minH = max(14f, srcH * 0.025f)
+        val filtered = boxes.filter { b ->
+            val bw = b.right - b.left
+            val bh = b.bottom - b.top
+            bw >= minW && bh >= minH && !(bw > srcW * 0.55f && bh > srcH * 0.78f)
+        }.sortedByDescending { it.score }
+        val kept = mutableListOf<PersonBox>()
+        for (cand in filtered) {
+            val cw = cand.right - cand.left
+            val ch = cand.bottom - cand.top
+            val chx = (cand.left + cand.right) * 0.5f
+            val chy = cand.top + ch * 0.18f
+            var suppressed = false
+            for (k in kept) {
+                val kw = k.right - k.left
+                val kh = k.bottom - k.top
+                val khx = (k.left + k.right) * 0.5f
+                val khy = k.top + kh * 0.18f
+                val iv = iou(cand, k)
+                val im = ioMin(cand, k)
+                val dx = chx - khx
+                val dy = chy - khy
+                val hDist = kotlin.math.sqrt(dx * dx + dy * dy)
+                val refW = min(cw, kw)
+                if (iv > 0.35f || im > 0.58f || (hDist < refW * 0.38f && (iv > 0.12f || im > 0.30f))) {
+                    suppressed = true
+                    break
+                }
+            }
+            if (!suppressed) kept.add(cand)
+        }
+        return kept.sortedBy { (it.left + it.right) * 0.5f }
+    }
+
     private fun iou(a: PersonBox, b: PersonBox): Float {
         val ix1 = max(a.left, b.left)
         val iy1 = max(a.top, b.top)
@@ -5763,6 +5832,20 @@ class PersonCounterActivity : ComponentActivity() {
         val areaA = max(1f, (a.right - a.left) * (a.bottom - a.top))
         val areaB = max(1f, (b.right - b.left) * (b.bottom - b.top))
         return inter / (areaA + areaB - inter)
+    }
+
+    private fun ioMin(a: PersonBox, b: PersonBox): Float {
+        val ix1 = max(a.left, b.left)
+        val iy1 = max(a.top, b.top)
+        val ix2 = min(a.right, b.right)
+        val iy2 = min(a.bottom, b.bottom)
+        val iw = max(0f, ix2 - ix1)
+        val ih = max(0f, iy2 - iy1)
+        val inter = iw * ih
+        if (inter <= 0f) return 0f
+        val areaA = max(1f, (a.right - a.left) * (a.bottom - a.top))
+        val areaB = max(1f, (b.right - b.left) * (b.bottom - b.top))
+        return inter / min(areaA, areaB)
     }
 
     private fun currentFinalCount(): Int {
@@ -5803,7 +5886,7 @@ class PersonCounterActivity : ComponentActivity() {
             val idx = last.removePrefix("rem:").toIntOrNull()
             if (idx != null) removedIndices.remove(idx)
         }
-        overlayView.updateState(detectedBoxes, removedIndices, manualPoints, currentImgW, currentImgH, isFrozen.get())
+        overlayView.updateState(detectedBoxes, removedIndices, manualPoints, currentImgW, currentImgH, true)
         updateCountBanner()
     }
 
@@ -5839,12 +5922,18 @@ class PersonCounterActivity : ComponentActivity() {
         private var manuals: List<PointF> = emptyList()
         private var srcW: Int = 1
         private var srcH: Int = 1
-        private var isFitCenter: Boolean = false
+        private var isFitCenter: Boolean = true
+        private val renderedBoxDots = mutableListOf<Triple<Int, Float, Float>>()
 
         private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(215, 16, 185, 129)
+            color = Color.argb(175, 16, 185, 129)
             style = Paint.Style.STROKE
-            strokeWidth = dp(1.1f).toFloat()
+            strokeWidth = dp(0.85f).toFloat()
+        }
+        private val leaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(190, 167, 243, 208)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(0.9f).toFloat()
         }
         private val dotFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(225, 5, 150, 105)
@@ -5857,11 +5946,11 @@ class PersonCounterActivity : ComponentActivity() {
         private val dotBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             style = Paint.Style.STROKE
-            strokeWidth = dp(1f).toFloat()
+            strokeWidth = dp(0.85f).toFloat()
         }
         private val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
-            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 10.5f, resources.displayMetrics)
+            textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 8.5f, resources.displayMetrics)
             typeface = Typeface.DEFAULT_BOLD
             textAlign = Paint.Align.CENTER
         }
@@ -5907,8 +5996,13 @@ class PersonCounterActivity : ComponentActivity() {
             super.onDraw(canvas)
             if (width <= 0 || height <= 0) return
             val (scale, dx, dy) = computeTransform()
-            val dotR = dp(10f).toFloat()
-            val cornerR = dp(6f).toFloat()
+            val dotR = dp(6.8f).toFloat()
+            val minSep = dotR * 2.2f
+            val cornerR = dp(4f).toFloat()
+            val minY = dp(64f).toFloat()
+            val maxY = height - dp(76f).toFloat()
+            val placed = mutableListOf<PointF>()
+            renderedBoxDots.clear()
             var displayNum = 0
 
             for (i in boxes.indices) {
@@ -5918,8 +6012,36 @@ class PersonCounterActivity : ComponentActivity() {
                 val rect = RectF(b.left * scale + dx, b.top * scale + dy, b.right * scale + dx, b.bottom * scale + dy)
                 canvas.drawRoundRect(rect, cornerR, cornerR, boxPaint)
 
-                val cx = rect.centerX()
-                val cy = (rect.top + dotR * 0.6f).coerceIn(dp(75f).toFloat(), height - dp(95f).toFloat())
+                val anchorX = rect.centerX()
+                val anchorY = rect.top.coerceIn(minY, maxY)
+                var cx = anchorX
+                var cy = (rect.top - dotR * 0.35f).coerceIn(minY, maxY)
+                var attempts = 0
+                while (attempts < 8) {
+                    var collides = false
+                    for (p in placed) {
+                        val ddx = cx - p.x
+                        val ddy = cy - p.y
+                        if (ddx * ddx + ddy * ddy < minSep * minSep) {
+                            collides = true
+                            break
+                        }
+                    }
+                    if (!collides) break
+                    attempts++
+                    val stepY = cy - dotR * 2.15f
+                    if (stepY >= minY) {
+                        cy = stepY
+                    } else {
+                        val dir = if (attempts % 2 == 1) 1f else -1f
+                        cx = (anchorX + dir * dotR * 2.15f * ((attempts + 1) / 2)).coerceIn(dotR + 4f, width - dotR - 4f)
+                    }
+                }
+                placed.add(PointF(cx, cy))
+                renderedBoxDots.add(Triple(i, cx, cy))
+                if (kotlin.math.abs(cy - anchorY) > dotR * 1.4f || kotlin.math.abs(cx - anchorX) > dotR * 1.2f) {
+                    canvas.drawLine(anchorX, anchorY, cx, cy, leaderPaint)
+                }
                 canvas.drawCircle(cx, cy, dotR, dotFillPaint)
                 canvas.drawCircle(cx, cy, dotR, dotBorderPaint)
                 val ty = cy - (numPaint.ascent() + numPaint.descent()) / 2f
@@ -5966,22 +6088,38 @@ class PersonCounterActivity : ComponentActivity() {
                         return true
                     }
                 }
-                // 2. Check AI boxes/dots
-                val dotR = dp(10f).toFloat()
-                for (i in detectedBoxes.indices) {
-                    if (removedIndices.contains(i)) continue
-                    val b = detectedBoxes[i]
-                    val rect = RectF(b.left * scale + dx, b.top * scale + dy, b.right * scale + dx, b.bottom * scale + dy)
-                    val cx = rect.centerX()
-                    val cy = (rect.top + dotR * 0.6f).coerceIn(dp(75f).toFloat(), height - dp(95f).toFloat())
-                    val hitDot = (tx - cx) * (tx - cx) + (ty - cy) * (ty - cy) <= hitR * hitR
-                    if (hitDot || rect.contains(tx, ty)) {
-                        removedIndices.add(i)
-                        undoStack.add("rem:$i")
+                // 2. Check rendered AI badge dots first (most precise when boxes overlap)
+                for ((idx, cx, cy) in renderedBoxDots) {
+                    if (removedIndices.contains(idx)) continue
+                    if ((tx - cx) * (tx - cx) + (ty - cy) * (ty - cy) <= hitR * hitR) {
+                        removedIndices.add(idx)
+                        undoStack.add("rem:$idx")
                         updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
                         updateCountBanner()
                         return true
                     }
+                }
+                // 2b. Fallback: check AI box interior (prefer smallest containing box)
+                var bestIdx = -1
+                var bestArea = Float.MAX_VALUE
+                for (i in detectedBoxes.indices) {
+                    if (removedIndices.contains(i)) continue
+                    val b = detectedBoxes[i]
+                    val rect = RectF(b.left * scale + dx, b.top * scale + dy, b.right * scale + dx, b.bottom * scale + dy)
+                    if (rect.contains(tx, ty)) {
+                        val area = rect.width() * rect.height()
+                        if (area < bestArea) {
+                            bestArea = area
+                            bestIdx = i
+                        }
+                    }
+                }
+                if (bestIdx >= 0) {
+                    removedIndices.add(bestIdx)
+                    undoStack.add("rem:$bestIdx")
+                    updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
+                    updateCountBanner()
+                    return true
                 }
                 // 3. Empty spot inside image -> add manual student (+1)
                 val imgX = (tx - dx) / scale

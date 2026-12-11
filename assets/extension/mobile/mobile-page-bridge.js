@@ -1634,41 +1634,97 @@
     return { isGvcn: false, lopHocId: '', lopName: '' };
   }
 
+  async function fetchSoKetDanhMucThang(origin, token, uid, year, lopHocId) {
+    try {
+      const qs = new URLSearchParams({
+        call: 'app.sochunhiem.serv.lop.getListDanhMucThang',
+        type: '1',
+        lop_hoc_id: String(lopHocId),
+        _dc: String(Date.now()),
+        my_user_id: String(uid || ''),
+        app_nam_hoc: String(year),
+        my_token: token,
+        page: '1',
+        start: '0',
+        limit: '25',
+      });
+      const resp = await fetch(`${origin}/v5/?${qs.toString()}`, { credentials: 'include' });
+      if (!resp.ok) return [];
+      const txt = (await resp.text()).trim();
+      if (!txt || (txt[0] !== '[' && txt[0] !== '{')) return [];
+      const parsed = JSON.parse(txt);
+      const arr = Array.isArray(parsed) ? parsed : (parsed?.data || parsed?.rows || []);
+      return Array.isArray(arr)
+        ? arr
+            .map((x) => ({ id: parseInt(x.id, 10), ten: String(x.ten || x.name || `Tháng ${x.id}`) }))
+            .filter((x) => !isNaN(x.id))
+        : [];
+    } catch (_) {
+      return [];
+    }
+  }
+
   async function loadKeHoachThangData(origin, token, uid, year, lopHocId, thang) {
-    const url = `${origin}/v5/?load=app.sochunhiem.serv.keHoachThang&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
-    const body = new URLSearchParams({
+    const winId = 'dnt_ke_hoach_thang';
+    const paramsObj = {
       my_token: token,
       my_user_id: String(uid || ''),
       app_nam_hoc: String(year),
-      winid: 'dnt_ke_hoach_thang',
+      winid: winId,
       lop_hoc_id: String(lopHocId),
       thang: String(thang),
-    });
-    const resp = await fetch(url, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: body.toString(),
-    });
-    if (!resp.ok) {
-      return { ok: false, error: `HTTP ${resp.status} khi tải Kế hoạch tháng ${thang}` };
+    };
+    const postUrl = `${origin}/v5/?load=app.sochunhiem.serv.keHoachThang&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    let html = '';
+    let lastStatus = 0;
+
+    // 1. Thử POST form-urlencoded (chuẩn ExtJS/jQuery khi truyền token trong body)
+    try {
+      const resp = await fetch(postUrl, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body: new URLSearchParams(paramsObj).toString(),
+      });
+      lastStatus = resp.status;
+      if (resp.ok) html = await resp.text();
+    } catch (_) {}
+
+    // 2. Fallback GET nếu POST trả rỗng hoặc thiếu table.hang_tuan
+    if (!html || (html.indexOf('hang_tuan') === -1 && html.indexOf('noi_dung') === -1)) {
+      try {
+        const getQs = new URLSearchParams({
+          load: 'app.sochunhiem.serv.keHoachThang',
+          ...paramsObj,
+        });
+        const resp2 = await fetch(`${origin}/v5/?${getQs.toString()}`, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        lastStatus = resp2.status;
+        if (resp2.ok) {
+          const h2 = await resp2.text();
+          if (h2 && h2.length > html.length) html = h2;
+        }
+      } catch (_) {}
     }
-    const html = await resp.text();
+
     if (!html || html.length < 50) {
-      return { ok: false, error: 'Phản hồi Kế hoạch tháng rỗng hoặc hết phiên đăng nhập.' };
+      return { ok: false, error: lastStatus ? `HTTP ${lastStatus} khi tải Kế hoạch tháng ${thang}` : 'Phản hồi Kế hoạch tháng rỗng hoặc hết phiên đăng nhập.' };
     }
 
     const doc = new DOMParser().parseFromString(html, 'text/html');
 
-    // 1. Trích xuất nguyên bản nội dung Kế hoạch tháng (noi_dung:html) — tuyệt đối không sửa
+    // 1. Trích xuất nguyên bản nội dung Kế hoạch tháng (textarea[name='noi_dung']) — tuyệt đối không sửa
     let noiDungHtml = '';
     let foundNoiDungField = false;
     const ndEl =
-      doc.querySelector('textarea[name="noi_dung:html"]') ||
       doc.querySelector('textarea[name="noi_dung"]') ||
+      doc.querySelector('textarea[name="noi_dung:html"]') ||
       doc.querySelector('textarea#noi_dung') ||
       doc.querySelector('textarea[name*="noi_dung"]');
     if (ndEl) {
@@ -1676,35 +1732,59 @@
       noiDungHtml = ndEl.value != null ? ndEl.value : (ndEl.textContent || '');
     }
 
-    // 2. Trích xuất toàn bộ dữ liệu bảng sơ kết hiện có: data[M][muc_id], data[M][tuan-K]
+    // 2. Trích xuất chuẩn từ <table class="hang_tuan"> (input[name="muc_id"] + input[name="tuan-1..5"])
     const existingRows = {}; // { [mucId]: { muc_id, 'tuan-1': val, ... } }
     let maxFormWeek = 0;
-    const fields = doc.querySelectorAll('input[name^="data["], select[name^="data["], textarea[name^="data["]');
-    fields.forEach((el) => {
-      const nm = el.getAttribute('name') || '';
-      const m = nm.match(/^data\[(\d+)\]\[([^\]]+)\]$/);
-      if (!m) return;
-      const mucId = parseInt(m[1], 10);
-      const colKey = m[2];
-      if (!existingRows[mucId]) existingRows[mucId] = { muc_id: String(mucId) };
-      let val = '';
+
+    const readInputVal = (el) => {
+      if (!el) return '';
       if (el.tagName === 'SELECT') {
         const selOpt = el.querySelector('option[selected]') || el.options[el.selectedIndex];
-        val = selOpt ? selOpt.value : (el.value || '');
-      } else if (el.tagName === 'TEXTAREA') {
-        val = el.value != null ? el.value : (el.textContent || '');
-      } else {
-        val = el.getAttribute('value') != null ? el.getAttribute('value') : (el.value || '');
+        return String(selOpt ? selOpt.value : (el.value || '')).trim();
       }
-      existingRows[mucId][colKey] = String(val).trim();
-      const wm = colKey.match(/^tuan-(\d+)$/);
-      if (wm) {
+      if (el.tagName === 'TEXTAREA') {
+        return String(el.value != null ? el.value : (el.textContent || '')).trim();
+      }
+      const attrVal = el.getAttribute('value');
+      return String(attrVal != null ? attrVal : (el.value || '')).trim();
+    };
+
+    const hangTuanRows = doc.querySelectorAll('table.hang_tuan tr');
+    hangTuanRows.forEach((tr) => {
+      const mucInp = tr.querySelector('input[name="muc_id"]');
+      if (!mucInp) return;
+      const mucId = parseInt(readInputVal(mucInp), 10);
+      if (isNaN(mucId) || mucId < 1) return;
+      if (!existingRows[mucId]) existingRows[mucId] = { muc_id: String(mucId) };
+      tr.querySelectorAll('input[name^="tuan-"], select[name^="tuan-"], textarea[name^="tuan-"]').forEach((inp) => {
+        const nm = inp.getAttribute('name') || '';
+        const wm = nm.match(/^tuan-(\d+)$/);
+        if (!wm) return;
         const wn = parseInt(wm[1], 10);
         if (wn > maxFormWeek) maxFormWeek = wn;
-      }
+        existingRows[mucId][nm] = readInputVal(inp);
+      });
     });
 
-    // Fallback: nếu form dùng table rows có input không có name chuẩn (rất hiếm)
+    // 3. Fallback: nếu bản vnEdu khác dùng name="data[M][col]"
+    if (Object.keys(existingRows).length < 10) {
+      const fields = doc.querySelectorAll('input[name^="data["], select[name^="data["], textarea[name^="data["]');
+      fields.forEach((el) => {
+        const nm = el.getAttribute('name') || '';
+        const m = nm.match(/^data\[(\d+)\]\[([^\]]+)\]$/);
+        if (!m) return;
+        const mucId = parseInt(m[1], 10);
+        const colKey = m[2];
+        if (!existingRows[mucId]) existingRows[mucId] = { muc_id: String(mucId) };
+        existingRows[mucId][colKey] = readInputVal(el);
+        const wm = colKey.match(/^tuan-(\d+)$/);
+        if (wm) {
+          const wn = parseInt(wm[1], 10);
+          if (wn > maxFormWeek) maxFormWeek = wn;
+        }
+      });
+    }
+
     const hasTableFields = Object.keys(existingRows).length >= 10;
 
     return {
@@ -1755,9 +1835,18 @@
       };
     }
 
-    const schoolWeeks = await resolveSchoolWeeksForSoKet(origin, token, uid, year);
+    const [schoolWeeks, availableMonths] = await Promise.all([
+      resolveSchoolWeeksForSoKet(origin, token, uid, year),
+      fetchSoKetDanhMucThang(origin, token, uid, year, cls.lopHocId),
+    ]);
     const monthInfo = computeLbgMonthWeeks(schoolWeeks, payload.thang);
-    const loaded = await loadKeHoachThangData(origin, token, uid, year, cls.lopHocId, monthInfo.thang);
+    let apiThang = monthInfo.thang;
+    if (availableMonths.length > 0 && !availableMonths.some((m) => m.id === apiThang)) {
+      if (apiThang === 6 && availableMonths.some((m) => m.id === 15)) {
+        apiThang = 15;
+      }
+    }
+    const loaded = await loadKeHoachThangData(origin, token, uid, year, cls.lopHocId, apiThang);
     if (!loaded.ok) {
       return { ok: false, error: loaded.error };
     }
@@ -1801,9 +1890,18 @@
       return { ok: false, error: 'Không tìm thấy lớp chủ nhiệm của tài khoản hiện tại.' };
     }
 
-    const schoolWeeks = await resolveSchoolWeeksForSoKet(origin, token, uid, year);
+    const [schoolWeeks, availableMonths] = await Promise.all([
+      resolveSchoolWeeksForSoKet(origin, token, uid, year),
+      fetchSoKetDanhMucThang(origin, token, uid, year, cls.lopHocId),
+    ]);
     const monthInfo = computeLbgMonthWeeks(schoolWeeks, payload.thang);
-    const loaded = await loadKeHoachThangData(origin, token, uid, year, cls.lopHocId, monthInfo.thang);
+    let apiThang = monthInfo.thang;
+    if (availableMonths.length > 0 && !availableMonths.some((m) => m.id === apiThang)) {
+      if (apiThang === 6 && availableMonths.some((m) => m.id === 15)) {
+        apiThang = 15;
+      }
+    }
+    const loaded = await loadKeHoachThangData(origin, token, uid, year, cls.lopHocId, apiThang);
     if (!loaded.ok) {
       return { ok: false, error: loaded.error };
     }
@@ -1893,7 +1991,7 @@
     form.append('my_user_id', String(uid || ''));
     form.append('app_nam_hoc', String(year));
     form.append('lop_hoc_id', String(cls.lopHocId));
-    form.append('thang', String(monthInfo.thang));
+    form.append('thang', String(apiThang));
     // Giữ nguyên 100% nội dung Kế hoạch chung / Sinh hoạt tuần / Biện pháp thực hiện
     form.append('noi_dung:html', loaded.noiDungHtml);
 
@@ -1904,7 +2002,6 @@
 
     for (const m of mucIds) {
       const row = nextRows[m];
-      form.append(`data[${m}][muc_id]`, String(row.muc_id || m));
       const colKeys = Object.keys(row)
         .filter((k) => k !== 'muc_id')
         .sort((a, b) => {
@@ -1912,11 +2009,11 @@
           const nb = parseInt(b.replace(/\D/g, ''), 10) || 0;
           return na - nb;
         });
-      for (const ck of colKeys) {
-        const val = row[ck] == null ? '' : String(row[ck]);
-        if (val !== '' || targetWeeks.includes(parseInt(ck.replace(/\D/g, ''), 10))) {
-          form.append(`data[${m}][${ck}]`, val);
-        }
+      const nonEmptyCols = colKeys.filter((ck) => row[ck] != null && String(row[ck]).trim() !== '');
+      if (nonEmptyCols.length === 0) continue;
+      form.append(`data[${m}][muc_id]`, String(row.muc_id || m));
+      for (const ck of nonEmptyCols) {
+        form.append(`data[${m}][${ck}]`, String(row[ck]).trim());
       }
     }
 
@@ -1951,6 +2048,567 @@
       filledWeeks: targetWeeks,
       countFilled,
       msg: saveJson.msg || 'Thực hiện thành công.',
+    };
+  }
+
+
+  // ==================== LỊCH BÁO GIẢNG (KHDH) MOBILE API ====================
+  let __lbgCachedCapHoc = null;
+  let __lbgCachedSaveCall = null;
+  let __lbgCachedMeta = null; // { aPhanCongGD, aPhanMon, aDanhSachCoiThi, winId, fetchedAt }
+
+  async function resolveLbgContext() {
+    const origin = getOrigin();
+    const { info, token, uid, year, classes } = await getAuthContext();
+    if (!token) {
+      throw new Error('Chưa có phiên đăng nhập vnEdu. Hãy mở tab vnEdu để đăng nhập.');
+    }
+    const gvId = String(info.giaoVienId || info.gvId || info.gv_id || '').trim();
+    if (!gvId) {
+      throw new Error('Chưa lấy được mã Giáo viên (giaoVienId). Hãy bấm Đồng bộ ở tab TKB trước.');
+    }
+    let capHoc = __lbgCachedCapHoc || String(info.capHoc || info.cap_hoc || '').trim();
+    if (!capHoc) {
+      try {
+        const qs = new URLSearchParams({
+          call: 'edu.lich_bao_giang.getCapHoc',
+          app_nam_hoc: year,
+          my_token: token,
+          _dc: String(Date.now()),
+        });
+        const r = await fetch(`${origin}/v5/?${qs.toString()}`, { credentials: 'include' });
+        const j = await r.json().catch(() => null);
+        const list = extractList(j);
+        if (list.length > 0 && list[0].id) {
+          capHoc = String(list[0].id);
+        }
+      } catch (_) {}
+    }
+    if (!capHoc) capHoc = '2';
+    __lbgCachedCapHoc = capHoc;
+    return { origin, info, token, uid, year, gvId, capHoc, classes };
+  }
+
+  async function lbgGetWeeks() {
+    const ctx = await resolveLbgContext();
+    const qs = new URLSearchParams({
+      call: 'edu.lich_bao_giang.getTuanHoc',
+      capHoc: ctx.capHoc,
+      app_nam_hoc: ctx.year,
+      my_token: ctx.token,
+      _dc: String(Date.now()),
+    });
+    const r = await fetch(`${ctx.origin}/v5/?${qs.toString()}`, { credentials: 'include' });
+    const txt = await r.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    const list = extractList(json);
+    const weeks = list.map((w) => {
+      const tuan = Number(w.tuan || w.id || w.tuan_hoc || 0);
+      const tuNgay = String(w.tu_ngay || w.ngay_bat_dau || w.tuNgay || '').trim();
+      const denNgay = String(w.den_ngay || w.ngay_ket_thuc || w.denNgay || '').trim();
+      const ten = String(w.ten || w.ten_tuan || (tuan ? `Tuần ${tuan}` : '')).trim();
+      return { tuan, ten, tu_ngay: tuNgay, den_ngay: denNgay };
+    }).filter((w) => w.tuan > 0);
+    return { ok: true, weeks, capHoc: ctx.capHoc, gvId: ctx.gvId };
+  }
+
+  async function lbgGenWeek(payload) {
+    const ctx = await resolveLbgContext();
+    const tuan = String(payload?.tuan || '').replace(/\D/g, '');
+    if (!tuan) return { ok: false, error: 'Thiếu số tuần cần tạo.' };
+    let tuNgay = String(payload?.tu_ngay || '').trim();
+    let denNgay = String(payload?.den_ngay || '').trim();
+
+    if (!tuNgay || !denNgay) {
+      const wRes = await lbgGetWeeks();
+      const found = (wRes.weeks || []).find((w) => String(w.tuan) === tuan);
+      if (found) {
+        tuNgay = tuNgay || found.tu_ngay;
+        denNgay = denNgay || found.den_ngay;
+      }
+    }
+
+    const url = `${ctx.origin}/v5/?call=edu.lich_bao_giang.genLichBaoGiangTuan&app_nam_hoc=${encodeURIComponent(ctx.year)}&my_token=${encodeURIComponent(ctx.token)}`;
+    const body = new URLSearchParams({
+      my_token: ctx.token,
+      my_user_id: String(ctx.uid || ''),
+      app_nam_hoc: ctx.year,
+      nam_hoc: ctx.year,
+      cap_hoc: ctx.capHoc,
+      gv_id: ctx.gvId,
+      tuan,
+      tu_ngay: tuNgay,
+      den_ngay: denNgay,
+    });
+    const r = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    const txt = await r.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    if (json && json.success === true) {
+      return { ok: true, msg: json.msg || `Đã tạo LBG Tuần ${tuan} thành công.` };
+    }
+    return {
+      ok: false,
+      error: (json && (json.msg || json.error)) || 'Không tạo được LBG tuần trên vnEdu.',
+    };
+  }
+
+  async function lbgDeleteWeek(payload) {
+    const ctx = await resolveLbgContext();
+    const tuan = String(payload?.tuan || '').replace(/\D/g, '');
+    if (!tuan) return { ok: false, error: 'Thiếu số tuần cần xóa.' };
+    const url = `${ctx.origin}/v5/?call=edu.lich_bao_giang.xoaLichBaoGiangGVHienTai&app_nam_hoc=${encodeURIComponent(ctx.year)}&my_token=${encodeURIComponent(ctx.token)}`;
+    const body = new URLSearchParams({
+      my_token: ctx.token,
+      my_user_id: String(ctx.uid || ''),
+      app_nam_hoc: ctx.year,
+      nam_hoc: ctx.year,
+      cap_hoc: ctx.capHoc,
+      gv_id: ctx.gvId,
+      tuan,
+    });
+    const r = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    const txt = await r.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    if (json && json.success === true) {
+      return { ok: true, msg: json.msg || `Đã xóa LBG Tuần ${tuan}.` };
+    }
+    return {
+      ok: false,
+      error: (json && (json.msg || json.error)) || 'Không xóa được LBG tuần trên vnEdu.',
+    };
+  }
+
+  async function lbgGetLog(payload) {
+    const ctx = await resolveLbgContext();
+    const tuan = String(payload?.tuan || '0').replace(/\D/g, '') || '0';
+    const qs = new URLSearchParams({
+      call: 'edu.lich_bao_giang.getLichBaoGiangLog',
+      capHoc: ctx.capHoc,
+      gv_id: ctx.gvId,
+      tuan,
+      page: '1',
+      start: '0',
+      limit: '200',
+      app_nam_hoc: ctx.year,
+      my_token: ctx.token,
+      _dc: String(Date.now()),
+    });
+    const r = await fetch(`${ctx.origin}/v5/?${qs.toString()}`, { credentials: 'include' });
+    const txt = await r.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    const items = extractList(json);
+    const total = Number(json?.iCount || items.length || 0);
+    return { ok: true, items, total };
+  }
+
+  async function lbgRestoreLog(payload) {
+    const ctx = await resolveLbgContext();
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    if (items.length === 0) return { ok: false, error: 'Chưa chọn tiết nào để khôi phục.' };
+    const url = `${ctx.origin}/v5/?call=edu.lich_bao_giang.khoiPhuc&app_nam_hoc=${encodeURIComponent(ctx.year)}&my_token=${encodeURIComponent(ctx.token)}`;
+    const body = new URLSearchParams({
+      my_token: ctx.token,
+      my_user_id: String(ctx.uid || ''),
+      app_nam_hoc: ctx.year,
+    });
+    const fields = [
+      'lop_hoc_id', 'cap_hoc', 'ten_lop', 'site_id', 'gv_id', 'full_name',
+      'tiet_tkb2', 'tiet_ppct', 'mon_hoc_id', 'ten_mon', 'ten_bai_day',
+      'ghi_chu', 'ngay', 'buoi', 'thu', 'tuan', 'ten_tuan', 'phan_mon_id',
+      'delete_user_id', 'delete_date_str', 'delete_date', 'trang_thai',
+      'tiet', 'delete_user_name',
+    ];
+    items.forEach((it, idx) => {
+      for (const f of fields) {
+        const val = it && it[f] !== undefined && it[f] !== null ? String(it[f]) : '';
+        body.append(`data[${idx}][${f}]`, val);
+      }
+    });
+    const r = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    const txt = await r.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    if (json && json.success === true) {
+      return { ok: true, msg: json.msg || 'Đã khôi phục thành công.' };
+    }
+    return {
+      ok: false,
+      error: (json && (json.msg || json.error)) || 'Không khôi phục được lịch sử LBG.',
+    };
+  }
+
+  function extractJsJsonVar(html, varName) {
+    const re = new RegExp(`var\\s+${varName}\\s*=\\s*([\\{\\[][\\s\\S]*?[\\}\\]])\\s*;`);
+    const m = html.match(re);
+    if (!m) return null;
+    try {
+      return JSON.parse(m[1]);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  async function fetchLbgWeekFormHtml(ctx, tuanHoc) {
+    const url = `${ctx.origin}/v5/?load=edu.lich_bao_giang.lich_bao_giang&app_nam_hoc=${encodeURIComponent(ctx.year)}&my_token=${encodeURIComponent(ctx.token)}`;
+    const body = new URLSearchParams({
+      my_token: ctx.token,
+      my_user_id: String(ctx.uid || ''),
+      app_nam_hoc: ctx.year,
+      winId: 'dnt_lbg_win',
+      namHoc: ctx.year,
+      capHoc: ctx.capHoc,
+      giaoVienId: ctx.gvId,
+      tuanHoc: String(tuanHoc),
+      iNgayTacDung: '',
+      diemTruongKHDH: '0',
+      isEdit: '1',
+    });
+    const r = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    if (!r.ok) throw new Error(`Lỗi tải form LBG (HTTP ${r.status})`);
+    const html = await r.text();
+    const aPhanCongGD = extractJsJsonVar(html, 'aPhanCongGD');
+    const aPhanMon = extractJsJsonVar(html, 'aPhanMon');
+    if (aPhanCongGD || aPhanMon) {
+      __lbgCachedMeta = {
+        aPhanCongGD: aPhanCongGD || (__lbgCachedMeta?.aPhanCongGD || null),
+        aPhanMon: aPhanMon || (__lbgCachedMeta?.aPhanMon || null),
+        fetchedAt: Date.now(),
+      };
+    }
+    return { html, aPhanCongGD, aPhanMon };
+  }
+
+  function resolveIdsFromPhanCong(meta, classes, lopName, monName, phanMonName, khoiHint) {
+    const targetLop = normVn(lopName).replace(/\s+/g, '');
+    const targetMon = normVn(monName);
+    const targetPm = normVn(phanMonName);
+    let lopId = '';
+    let monId = '';
+    let phanMonId = '0';
+    let khoiHoc = String(khoiHint || '').replace(/\D/g, '');
+
+    const clsObj = findClassObj(classes, lopName);
+    if (clsObj) {
+      lopId = String(clsObj.id || clsObj.lop_hoc_id || '');
+      if (!khoiHoc) {
+        khoiHoc = String(clsObj.khoi || clsObj.khoiHoc || clsObj.khoi_hoc || '').replace(/\D/g, '');
+      }
+    }
+    if (!khoiHoc) {
+      const km = String(lopName || '').match(/^(\d+)/);
+      if (km) khoiHoc = km[1];
+    }
+
+    const pc = meta && meta.aPhanCongGD;
+    if (pc && typeof pc === 'object') {
+      const entries = Array.isArray(pc) ? pc : Object.values(pc);
+      for (const item of entries) {
+        if (!item || typeof item !== 'object') continue;
+        const itemLop = normVn(item.ten_lop || item.tenLop || item.lop || '').replace(/\s+/g, '');
+        const itemLopId = String(item.lop_hoc_id || item.lopId || '');
+        if ((lopId && itemLopId === lopId) || (targetLop && itemLop === targetLop)) {
+          if (!lopId && itemLopId) lopId = itemLopId;
+          if (!khoiHoc && (item.khoi_hoc || item.khoi)) {
+            khoiHoc = String(item.khoi_hoc || item.khoi).replace(/\D/g, '');
+          }
+          const mons = item.mon || item.mon_hoc || item.ds_mon || null;
+          if (mons && typeof mons === 'object') {
+            const monList = Array.isArray(mons) ? mons : Object.values(mons);
+            for (const m of monList) {
+              if (!m || typeof m !== 'object') continue;
+              const mName = normVn(m.ten_mon || m.ten || m.name || '');
+              if (targetMon && (mName === targetMon || mName.includes(targetMon) || targetMon.includes(mName))) {
+                monId = String(m.mon_hoc_id || m.id || '');
+                break;
+              }
+            }
+          } else if (item.mon_hoc_id) {
+            const mName = normVn(item.ten_mon || item.mon || '');
+            if (targetMon && (mName === targetMon || mName.includes(targetMon) || targetMon.includes(mName))) {
+              monId = String(item.mon_hoc_id);
+            }
+          }
+        }
+      }
+    }
+
+    const pmMap = meta && meta.aPhanMon;
+    if (pmMap && typeof pmMap === 'object' && monId && targetPm) {
+      const list = Array.isArray(pmMap[monId])
+        ? pmMap[monId]
+        : (pmMap[monId] && typeof pmMap[monId] === 'object' ? Object.values(pmMap[monId]) : []);
+      for (const pm of list) {
+        if (!pm || typeof pm !== 'object') continue;
+        const pmName = normVn(pm.ten_phan_mon || pm.ten || pm.name || '');
+        if (pmName === targetPm || pmName.includes(targetPm) || targetPm.includes(pmName)) {
+          phanMonId = String(pm.phan_mon_id || pm.id || '0');
+          break;
+        }
+      }
+    }
+
+    return { lopId, monId, phanMonId, khoiHoc };
+  }
+
+  async function lbgLookupPpctSingle(ctx, item) {
+    const tiet = String(item?.tiet || item?.ppctRaw || '').replace(/\D/g, '');
+    if (!tiet) return { ok: false, error: 'Chưa nhập số tiết PPCT.' };
+
+    if (!__lbgCachedMeta && item?.tuan) {
+      try { await fetchLbgWeekFormHtml(ctx, item.tuan); } catch (_) {}
+    }
+    let { lopId, monId, phanMonId, khoiHoc } = resolveIdsFromPhanCong(
+      __lbgCachedMeta,
+      ctx.classes,
+      item?.lop || '',
+      item?.mon || '',
+      item?.phanMon || '',
+      item?.khoi || ''
+    );
+    if (!monId && lopId && item?.mon) {
+      try {
+        const sub = await findSubjectIds(ctx.origin, ctx.token, ctx.year, ctx.capHoc, lopId, item.mon, item.phanMon || '');
+        if (sub && sub.monHocId) {
+          monId = String(sub.monHocId);
+          if (sub.phanMonId && String(sub.phanMonId) !== '0') phanMonId = String(sub.phanMonId);
+        }
+      } catch (_) {}
+    }
+    if (!lopId || !monId) {
+      return { ok: false, error: `Chưa khớp được mã lớp/môn cho ${item?.lop || ''} - ${item?.mon || ''}.` };
+    }
+
+    const url = `${ctx.origin}/v5/?call=edu.phan_phoi_chuong_trinh.getByTiet&app_nam_hoc=${encodeURIComponent(ctx.year)}&my_token=${encodeURIComponent(ctx.token)}`;
+    const body = new URLSearchParams({
+      my_token: ctx.token,
+      my_user_id: String(ctx.uid || ''),
+      app_nam_hoc: ctx.year,
+      khoi_hoc: khoiHoc || '7',
+      lop_hoc_id: lopId,
+      mon_hoc_id: monId,
+      phan_mon_id: phanMonId || '0',
+      nam_hoc: ctx.year,
+      tiet,
+    });
+    const r = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    const txt = await r.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    let tenBai = '';
+    if (json) {
+      const rec = Array.isArray(json)
+        ? json[0]
+        : (json.data && Array.isArray(json.data) ? json.data[0] : (json.data || json));
+      if (rec && typeof rec === 'object') {
+        tenBai = String(
+          rec.ten_bai_day || rec.ten_bai || rec.tenBaiDay || rec.tenBai || rec.noi_dung || rec.name || ''
+        ).trim();
+      }
+    }
+    return { ok: true, tenBai, raw: json };
+  }
+
+  async function lbgLookupPpct(payload) {
+    const ctx = await resolveLbgContext();
+    return lbgLookupPpctSingle(ctx, payload || {});
+  }
+
+  async function lbgLookupPpctBatch(payload) {
+    const ctx = await resolveLbgContext();
+    const items = Array.isArray(payload?.items) ? payload.items : [];
+    if (items.length === 0) return { ok: true, results: {} };
+    if (!__lbgCachedMeta && payload?.tuan) {
+      try { await fetchLbgWeekFormHtml(ctx, payload.tuan); } catch (_) {}
+    }
+    const results = {};
+    const chunkSize = 4;
+    for (let i = 0; i < items.length; i += chunkSize) {
+      const chunk = items.slice(i, i + chunkSize);
+      await Promise.all(
+        chunk.map(async (it) => {
+          try {
+            const res = await lbgLookupPpctSingle(ctx, it);
+            if (res.ok && res.tenBai) {
+              results[String(it.key || '')] = res.tenBai;
+            }
+          } catch (_) {}
+        })
+      );
+    }
+    return { ok: true, results, foundCount: Object.keys(results).length };
+  }
+
+  async function discoverLbgSaveCall(ctx) {
+    if (__lbgCachedSaveCall) return __lbgCachedSaveCall;
+    try {
+      const r = await fetch(`${ctx.origin}/v5/module/edu/lich_bao_giang/lich_bao_giang.js`, {
+        credentials: 'include',
+      });
+      if (r.ok) {
+        const js = await r.text();
+        // Tìm call lưu trong lich_bao_giang.js (vd: edu.lich_bao_giang.saveLichBaoGiang / luuLichBaoGiang / update...)
+        const matches = Array.from(
+          js.matchAll(/call=(edu\.lich_bao_giang\.[a-zA-Z0-9_]+)/g)
+        ).map((m) => m[1]);
+        const saveCandidate = matches.find((c) => /luu|save|update|ghi|capNhat/i.test(c));
+        if (saveCandidate) {
+          __lbgCachedSaveCall = saveCandidate;
+          return __lbgCachedSaveCall;
+        }
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function lbgSaveWeek(payload) {
+    const ctx = await resolveLbgContext();
+    const tuan = String(payload?.tuan || '').replace(/\D/g, '');
+    const lessons = Array.isArray(payload?.lessons) ? payload.lessons : [];
+    if (!tuan) return { ok: false, error: 'Thiếu số tuần cần lưu.' };
+
+    const saveCall = await discoverLbgSaveCall(ctx);
+    if (!saveCall) {
+      return {
+        ok: false,
+        needWebSave: true,
+        error: 'Chưa xác định được API lưu trực tiếp của máy chủ vnEdu. Bản chỉnh sửa đã được lưu an toàn trên app.',
+      };
+    }
+
+    const { html } = await fetchLbgWeekFormHtml(ctx, tuan);
+    const parser = new DOMParser();
+    const doc = parser.parseFromString(html, 'text/html');
+    const form = doc.querySelector('form[id$="_frm"]') || doc.querySelector('form');
+    if (!form) {
+      return {
+        ok: false,
+        needWebSave: true,
+        error: 'Không đọc được biểu mẫu Lịch báo giảng từ vnEdu.',
+      };
+    }
+
+    // Cập nhật các dòng khớp (thu_buoi_tiet) trong form DOM
+    let matchedCount = 0;
+    for (const ls of lessons) {
+      const thuNum = Number(ls.thuNum || 0);
+      const buoi = String(ls.buoi || '1');
+      const tietNum = String(ls.tietTkb || '').replace(/\D/g, '');
+      if (!thuNum || !tietNum) continue;
+      const stt = `${thuNum}_${buoi}_${tietNum}`;
+      const row = form.querySelector(`[data_stt="${stt}"]`) || form.querySelector(`tr[id*="${stt}"]`);
+      const setVal = (prefix, val) => {
+        const el =
+          (row && row.querySelector(`[name*="${prefix}"], [id*="${prefix}"]`)) ||
+          form.querySelector(`[name="${prefix}${stt}"], [id$="${prefix}${stt}"]`);
+        if (el) {
+          if (el.tagName === 'SELECT') {
+            const opts = Array.from(el.options || []);
+            const found = opts.find((o) => o.value === String(val) || normVn(o.textContent) === normVn(val));
+            if (found) el.value = found.value;
+          } else {
+            el.value = String(val ?? '');
+          }
+          return true;
+        }
+        return false;
+      };
+      const okPpct = setVal('txtTietPPCT_', ls.ppctRaw ?? '');
+      const okTen = setVal('txtTenBai_', ls.tenBai ?? '');
+      setVal('txtGhiChu_', ls.ghiChu ?? '');
+      if (ls.trangThai !== undefined && ls.trangThai !== null) {
+        setVal('cboTrangThai_', String(ls.trangThai));
+      }
+      if (okPpct || okTen) matchedCount++;
+    }
+
+    const params = new URLSearchParams();
+    params.set('my_token', ctx.token);
+    params.set('my_user_id', String(ctx.uid || ''));
+    params.set('app_nam_hoc', ctx.year);
+    params.set('namHoc', ctx.year);
+    params.set('nam_hoc', ctx.year);
+    params.set('capHoc', ctx.capHoc);
+    params.set('cap_hoc', ctx.capHoc);
+    params.set('giaoVienId', ctx.gvId);
+    params.set('gv_id', ctx.gvId);
+    params.set('tuanHoc', tuan);
+    params.set('tuan', tuan);
+
+    const els = Array.from(form.querySelectorAll('input, select, textarea'));
+    for (const el of els) {
+      if (!el.name || el.disabled) continue;
+      if ((el.type === 'checkbox' || el.type === 'radio') && !el.checked) continue;
+      params.append(el.name, el.value ?? '');
+    }
+
+    const url = `${ctx.origin}/v5/?call=${encodeURIComponent(saveCall)}&app_nam_hoc=${encodeURIComponent(ctx.year)}&my_token=${encodeURIComponent(ctx.token)}`;
+    const r = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: params.toString(),
+    });
+    const txt = await r.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    if (json && (json.success === true || json.ok === true || json.status === 1)) {
+      return {
+        ok: true,
+        matchedCount,
+        msg: json.msg || `Đã lưu Lịch báo giảng Tuần ${tuan} lên vnEdu thành công!`,
+      };
+    }
+    return {
+      ok: false,
+      needWebSave: true,
+      error: (json && (json.msg || json.error)) || 'Máy chủ vnEdu không xác nhận lưu trực tiếp. Đã lưu bản nháp an toàn trên máy.',
     };
   }
 
@@ -2062,6 +2720,63 @@
 
       if (request.action === 'MOBILE_SOKET_AUTO_FILL') {
         autoFillSoKetGvcn(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+
+      if (request.action === 'MOBILE_LBG_GET_WEEKS') {
+        lbgGetWeeks()
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_LBG_GEN_WEEK') {
+        lbgGenWeek(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_LBG_DELETE_WEEK') {
+        lbgDeleteWeek(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_LBG_GET_LOG') {
+        lbgGetLog(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_LBG_RESTORE_LOG') {
+        lbgRestoreLog(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_LBG_LOOKUP_PPCT') {
+        lbgLookupPpct(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_LBG_LOOKUP_PPCT_BATCH') {
+        lbgLookupPpctBatch(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_LBG_SAVE_WEEK') {
+        lbgSaveWeek(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

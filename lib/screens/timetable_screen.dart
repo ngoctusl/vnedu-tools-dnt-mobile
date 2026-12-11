@@ -1398,7 +1398,7 @@ class _LessonCard extends StatelessWidget {
                               ),
                               const SizedBox(width: 4),
                               Text(
-                                statusLabel,
+                                isUnsigned ? 'Chưa ký' : statusLabel,
                                 style: TextStyle(
                                   fontSize: 12,
                                   fontWeight: FontWeight.w700,
@@ -1418,21 +1418,39 @@ class _LessonCard extends StatelessWidget {
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
-                        fontSize: 13,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w600,
                         color: isDark
-                            ? const Color(0xFFE2E8F0)
-                            : const Color(0xFF1E293B),
+                            ? const Color(0xFF7DD3FC)
+                            : const Color(0xFF0369A1),
                       ),
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 5),
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            'PPCT: ${lesson.ppctRaw.isNotEmpty ? lesson.ppctRaw : "—"}  •  ${lesson.ngayFull}',
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              color: cs.onSurfaceVariant,
+                          child: Text.rich(
+                            TextSpan(
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: cs.onSurfaceVariant,
+                              ),
+                              children: [
+                                const TextSpan(text: 'Tiết PPCT: '),
+                                TextSpan(
+                                  text: lesson.ppctRaw.isNotEmpty
+                                      ? lesson.ppctRaw
+                                      : '—',
+                                  style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: isDark
+                                        ? const Color(0xFFFDE68A)
+                                        : const Color(0xFFB45309),
+                                  ),
+                                ),
+                                TextSpan(text: '  •  ${lesson.ngayFull}'),
+                              ],
                             ),
                           ),
                         ),

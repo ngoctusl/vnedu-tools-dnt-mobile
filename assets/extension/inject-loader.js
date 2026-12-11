@@ -6318,20 +6318,68 @@
             if (!n) return '';
             if (/pho\s*hieu\s*truong|\bpht\b|pho\s*ht|hieu\s*pho/.test(n)) return 'PHT';
             if (/\bhieu\s*truong\b|\bht\b/.test(n) && !n.includes('pho')) return 'HT';
+            if (/tong\s*phu\s*trach|\btpt\s*doi\b|phu\s*trach\s*doi/.test(n)) return 'TPT';
             if (/to\s*truong|truong\s*to|\bttcm\b/.test(n) && !n.includes('pho')) return 'TT';
             if (/to\s*pho|pho\s*to|\btpcm\b/.test(n)) return 'TP';
             return '';
         };
 
-        const ROLE_PRIORITY = { HT: 4, PHT: 3, TT: 2, TP: 1 };
+        const extractExtraDuties = (txt) => {
+            const n = normVnStr(txt || '');
+            if (!n) return [];
+            const duties = [];
+            if (/bi\s*thu\s*(chi\s*bo|dang\s*bo|dang\s*uy)/.test(n)) duties.push('BT_CB');
+            if (/chu\s*tich\s*cong\s*doan|\bctcd\b/.test(n)) duties.push('CT_CD');
+            if (/bi\s*thu\s*doan|tro\s*ly\s*thanh\s*nien/.test(n)) duties.push('BT_DOAN');
+            if (/phong\s*tin\s*hoc|chuyen\s*doi\s*so|cong\s*nghe\s*thong\s*tin|\bcntt\b|quan\s*tri\s*(mang|he\s*thong)/.test(n)) duties.push('CNTT');
+            if (/thiet\s*bi|thi\s*nghiem|phong\s*(hoc\s*)?bo\s*mon/.test(n)) duties.push('THIET_BI');
+            if (/thu\s*vien/.test(n)) duties.push('THU_VIEN');
+            if (/tu\s*van\s*hoc\s*sinh|tu\s*van\s*tam\s*ly/.test(n)) duties.push('TU_VAN');
+            if (/tap\s*su|thu\s*viec/.test(n)) duties.push('TAP_SU');
+            return duties;
+        };
+
+        const ROLE_PRIORITY = { HT: 5, PHT: 4, TPT: 3, TT: 2, TP: 1 };
         const ROLE_LABEL = {
             HT: 'Hiệu trưởng',
             PHT: 'Phó Hiệu trưởng',
+            TPT: 'Tổng phụ trách Đội',
             TT: 'Tổ trưởng chuyên môn',
             TP: 'Tổ phó chuyên môn'
         };
 
         const roleMap = new Map(); // normName -> { name, normName, role, roleLabel, groupName }
+        const profileMap = new Map(); // normName -> { name, duties: [], hsl, pcTn, pcVk, pcCv, pcKhac, startYear }
+
+        const parseNum = (v) => {
+            if (v === null || v === undefined || v === '') return null;
+            const s = String(v).replace(',', '.').replace(/[^0-9.-]/g, '');
+            const n = parseFloat(s);
+            return Number.isFinite(n) ? n : null;
+        };
+        const parseStartYear = (v) => {
+            if (!v) return null;
+            const m = String(v).match(/(19[7-9]\d|20[0-3]\d)/);
+            return m ? parseInt(m[1], 10) : null;
+        };
+        const upsertProfile = (rawName, patch = {}) => {
+            const name = cleanName(rawName);
+            if (!name || name.length < 2 || /^\d+$/.test(name)) return;
+            const nKey = normVnStr(name);
+            if (!nKey || /^truong\s+(th|thcs|thpt|mn|ptdt)/i.test(nKey)) return;
+            const cur = profileMap.get(nKey) || { name, normName: nKey, duties: [] };
+            if (Array.isArray(patch.duties)) {
+                patch.duties.forEach(d => { if (d && !cur.duties.includes(d)) cur.duties.push(d); });
+            }
+            if (patch.hsl !== null && patch.hsl !== undefined && patch.hsl > 1 && patch.hsl <= 12 && !cur.hsl) cur.hsl = patch.hsl;
+            if (patch.pcTn !== null && patch.pcTn !== undefined && patch.pcTn >= 0 && patch.pcTn <= 100 && cur.pcTn === undefined) cur.pcTn = patch.pcTn;
+            if (patch.pcVk !== null && patch.pcVk !== undefined && patch.pcVk >= 0 && patch.pcVk <= 100 && cur.pcVk === undefined) cur.pcVk = patch.pcVk;
+            if (patch.pcCv !== null && patch.pcCv !== undefined && patch.pcCv >= 0 && patch.pcCv <= 3 && cur.pcCv === undefined) cur.pcCv = patch.pcCv;
+            if (patch.pcKhac !== null && patch.pcKhac !== undefined && patch.pcKhac >= 0 && patch.pcKhac <= 5 && cur.pcKhac === undefined) cur.pcKhac = patch.pcKhac;
+            if (patch.startYear && !cur.startYear) cur.startYear = patch.startYear;
+            profileMap.set(nKey, cur);
+        };
+
         const registerRole = (rawName, role, groupName = '') => {
             if (!role || !ROLE_PRIORITY[role]) return;
             const name = cleanName(rawName);
@@ -6427,6 +6475,34 @@
                 rememberTeacherId(ids, rawName);
                 const rCode = classifyRoleText(roleText);
                 if (rCode) registerRole(rawName, rCode, groupName);
+                const extraDuties = extractExtraDuties(roleText);
+                if (!Array.isArray(item) && rawName) {
+                    const hslVal = parseNum(item.he_so_luong ?? item.hsl ?? item.he_so ?? item.he_so_luong_hien_huong);
+                    const pcTnDirect = parseNum(item.phu_cap_tham_nien ?? item.pc_tham_nien ?? item.tham_nien_nghe ?? item.pc_tn);
+                    const startYr = parseStartYear(item.ngay_vao_nganh ?? item.nam_vao_nganh ?? item.ngay_tuyen_dung ?? item.ngay_bien_che ?? item.ngay_bd_cong_tac);
+                    const curYr = new Date().getFullYear();
+                    let computedTn = pcTnDirect;
+                    if (computedTn === null && startYr && startYr >= 1975 && startYr <= curYr) {
+                        const yrs = curYr - startYr;
+                        if (yrs >= 5) computedTn = Math.min(45, yrs);
+                    }
+                    const pcVkVal = parseNum(item.phu_cap_vuot_khung ?? item.pc_vuot_khung ?? item.vuot_khung ?? item.pc_vk);
+                    const pcCvVal = parseNum(item.phu_cap_chuc_vu ?? item.pc_chuc_vu ?? item.he_so_pc_cv ?? item.pc_cv);
+                    const pcKhacVal = parseNum(item.phu_cap_khu_vuc ?? item.pc_khu_vuc ?? item.phu_cap_khac ?? item.pc_khac);
+                    if (extraDuties.length > 0 || hslVal !== null || computedTn !== null || pcVkVal !== null || pcCvVal !== null || pcKhacVal !== null || startYr) {
+                        upsertProfile(rawName, {
+                            duties: extraDuties,
+                            hsl: hslVal,
+                            pcTn: computedTn,
+                            pcVk: pcVkVal,
+                            pcCv: pcCvVal,
+                            pcKhac: pcKhacVal,
+                            startYear: startYr
+                        });
+                    }
+                } else if (extraDuties.length > 0 && rawName) {
+                    upsertProfile(rawName, { duties: extraDuties });
+                }
             }
         }
 
@@ -6543,13 +6619,38 @@
         }
 
         const roles = Array.from(roleMap.values());
+        const profiles = Array.from(profileMap.values());
         const counts = {
             ht: roles.filter(r => r.role === 'HT').length,
             pht: roles.filter(r => r.role === 'PHT').length,
+            tpt: roles.filter(r => r.role === 'TPT').length,
             tt: roles.filter(r => r.role === 'TT').length,
-            tp: roles.filter(r => r.role === 'TP').length
+            tp: roles.filter(r => r.role === 'TP').length,
+            duties: profiles.filter(p => Array.isArray(p.duties) && p.duties.length > 0).length
         };
-        const payload = { ok: true, year, fetchedAt: Date.now(), roles, counts };
+        const rawSchoolName = String(info?.tenTruong || info?.schoolName || info?.truong || document.title || '').trim();
+        const normSch = normVnStr(rawSchoolName);
+        let detectedSchoolType = capHoc === '1' ? 'th_2b' : (capHoc === '3' ? 'thpt' : 'thcs');
+        if (/dtbt|ban\s*tru|dtnt|noi\s*tru/.test(normSch)) {
+            detectedSchoolType = capHoc === '3' ? 'thpt_dtnt' : 'thcs_dtbt';
+        } else if (/tieu\s*hoc/.test(normSch) && !/thcs|trung\s*hoc/.test(normSch)) {
+            detectedSchoolType = 'th_2b';
+        } else if (/thpt|trung\s*hoc\s*pho\s*thong/.test(normSch)) {
+            detectedSchoolType = 'thpt';
+        }
+        let totalStudents = 0;
+        allCls.forEach(c => {
+            const ss = parseInt(String(c.siSo ?? c.soHocSinh ?? c.si_so ?? '').replace(/\D/g, ''), 10);
+            if (ss > 0 && ss < 200) totalStudents += ss;
+        });
+        const schoolMeta = {
+            schoolName: rawSchoolName,
+            capHoc,
+            detectedSchoolType,
+            classCount: allCls.length,
+            totalStudents
+        };
+        const payload = { ok: true, year, fetchedAt: Date.now(), roles, profiles, counts, schoolMeta };
         try {
             chrome.storage.local.set({ schoolLeadershipRoles: payload }, () => { void chrome.runtime.lastError; });
         } catch (_) {}
