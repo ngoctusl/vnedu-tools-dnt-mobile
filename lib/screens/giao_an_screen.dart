@@ -100,7 +100,7 @@ class GiaoAnSettings {
     this.autoCheckMissingWeek = true,
     this.autoOpenSmartCa = true,
     this.autoSkipOversizeSign = true,
-    this.autoSubmitAfterSign = false,
+    this.autoSubmitAfterSign = true,
     this.autoFillPpct = true,
     this.uploadReminderEnabled = true,
     this.uploadReminderWeekdays = const [6, 7],
@@ -113,7 +113,7 @@ class GiaoAnSettings {
     this.autoUploadFolderLabel = '',
     this.autoUploadEnabled = false,
     this.autoUploadTarget = 'both',
-    this.autoUploadAutoSubmit = false,
+    this.autoUploadAutoSubmit = true,
     this.folderRules = const [],
   });
 
@@ -206,7 +206,7 @@ class GiaoAnSettings {
       autoCheckMissingWeek: json['autoCheckMissingWeek'] != false,
       autoOpenSmartCa: json['autoOpenSmartCa'] != false,
       autoSkipOversizeSign: json['autoSkipOversizeSign'] != false,
-      autoSubmitAfterSign: json['autoSubmitAfterSign'] == true,
+      autoSubmitAfterSign: json['autoSubmitAfterSign'] != false,
       autoFillPpct: json['autoFillPpct'] != false,
       uploadReminderEnabled: json['uploadReminderEnabled'] != false,
       uploadReminderWeekdays: parsedDays,
@@ -227,7 +227,7 @@ class GiaoAnSettings {
               .contains((json['autoUploadTarget'] ?? '').toString())
           ? json['autoUploadTarget'].toString()
           : 'both',
-      autoUploadAutoSubmit: json['autoUploadAutoSubmit'] == true,
+      autoUploadAutoSubmit: json['autoUploadAutoSubmit'] != false,
       folderRules: (json['folderRules'] is List)
           ? (json['folderRules'] as List)
               .whereType<Map>()
@@ -924,7 +924,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
               (e) => (e['id'] ?? '').toString() == id,
               orElse: () => {},
             );
-            return (item['status'] ?? '').toString() == '4';
+            final st = (item['status'] ?? '').toString();
+            return st == '4' || st == '2' || st == '6' || st == '10' || st.isEmpty;
           }).toList();
           if (draftIds.isNotEmpty) {
             final subRes = await widget.onBridgeCall('MOBILE_GADT_SUBMIT', {'ids': draftIds});
@@ -935,7 +936,14 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
               );
               _showSnack('Đã ký số $signedCount & tự gửi duyệt ${draftIds.length} giáo án!');
             } else {
-              _showSnack('Đã ký số $signedCount giáo án (gửi duyệt tự động lỗi).');
+              final errMsg = (subRes['error'] ?? subRes['msg'] ?? 'Không rõ lỗi').toString();
+              await AutoActivityLogService.log(
+                category: 'error',
+                title: 'Lỗi tự gửi duyệt ${draftIds.length} giáo án lên Tổ trưởng',
+                detail: errMsg,
+                status: 'error',
+              );
+              _showSnack('Đã ký số $signedCount giáo án (gửi Tổ trưởng lỗi: $errMsg).', isError: true);
             }
           } else {
             _showSnack('Đã ký số SmartCA thành công $signedCount giáo án!');
@@ -2313,8 +2321,24 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
 
       if (_settings.autoUploadAutoSubmit && createdIds.isNotEmpty) {
         try {
-          await widget.onBridgeCall('MOBILE_GADT_SUBMIT', {'ids': createdIds});
-        } catch (_) {}
+          final subRes = await widget.onBridgeCall('MOBILE_GADT_SUBMIT', {'ids': createdIds});
+          if (subRes['ok'] == true) {
+            await AutoActivityLogService.log(
+              category: 'giaoan',
+              title: 'Tự động gửi ${createdIds.length} giáo án lên Tổ trưởng kiểm tra',
+              detail: uploadedSummary.join(', '),
+            );
+          } else {
+            await AutoActivityLogService.log(
+              category: 'error',
+              title: 'Lỗi tự gửi ${createdIds.length} giáo án lên Tổ trưởng',
+              detail: (subRes['error'] ?? subRes['msg'] ?? '').toString(),
+              status: 'error',
+            );
+          }
+        } catch (e, st) {
+          await AutoActivityLogService.logError('Tự gửi duyệt giáo án', e, st);
+        }
       }
 
       if (uploadedCount > 0 || skippedWarnings.isNotEmpty) {
