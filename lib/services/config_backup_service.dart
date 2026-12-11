@@ -8,6 +8,8 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../app_version.dart';
 import 'auto_activity_log_service.dart';
 import 'daily_reminder_service.dart';
+import 'lesson_alarm_service.dart';
+import 'offline_cache_service.dart';
 
 class BackupInspectResult {
   final bool ok;
@@ -272,7 +274,14 @@ class ConfigBackupService {
 
       // Reschedule daily reminders if restored
       try {
-        await DailyReminderService.instance.rescheduleAll();
+        final drSettings = await DailyReminderService.instance.loadSettings();
+        final bellSettings = await LessonAlarmService.instance.loadSettings();
+        final offlineData = await OfflineCacheService.instance.loadDashboardData();
+        await DailyReminderService.instance.rescheduleAll(
+          settings: drSettings,
+          bellSettings: bellSettings,
+          data: offlineData,
+        );
       } catch (_) {}
 
       await AutoActivityLogService.log(

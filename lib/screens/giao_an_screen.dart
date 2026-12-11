@@ -6,10 +6,13 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/auto_activity_log_service.dart';
+import '../services/background_permission_service.dart';
 import '../services/offline_cache_service.dart';
 
 class GiaoAnSettings {
   static const String storageKey = 'dnt_giao_an_settings_v1';
+  static const int minUploadAlarmId = 94000;
+  static const int maxUploadAlarmId = 94099;
 
   final bool autoNotifyPending;
   final bool autoCheckMissingWeek;
@@ -18,6 +21,22 @@ class GiaoAnSettings {
   final bool autoSubmitAfterSign;
   final bool autoFillPpct;
 
+  // Weekly scheduled upload reminder
+  final bool uploadReminderEnabled;
+  final List<int> uploadReminderWeekdays; // 1=T2 .. 7=CN
+  final int uploadReminderHour;
+  final int uploadReminderMinute;
+  final String uploadReminderAlertMode; // voice_ring, ring, notification
+  final bool uploadReminderSkipIfDone;
+  final bool uploadReminderRequireAck;
+
+  // Silent folder auto-upload (auto-match subject/grade/week/period & upload silently)
+  final String autoUploadFolderUri;
+  final String autoUploadFolderLabel;
+  final bool autoUploadEnabled;
+  final String autoUploadTarget; // current, next, both
+  final bool autoUploadAutoSubmit;
+
   const GiaoAnSettings({
     this.autoNotifyPending = true,
     this.autoCheckMissingWeek = true,
@@ -25,6 +44,18 @@ class GiaoAnSettings {
     this.autoSkipOversizeSign = true,
     this.autoSubmitAfterSign = false,
     this.autoFillPpct = true,
+    this.uploadReminderEnabled = true,
+    this.uploadReminderWeekdays = const [6, 7],
+    this.uploadReminderHour = 20,
+    this.uploadReminderMinute = 0,
+    this.uploadReminderAlertMode = 'voice_ring',
+    this.uploadReminderSkipIfDone = true,
+    this.uploadReminderRequireAck = false,
+    this.autoUploadFolderUri = '',
+    this.autoUploadFolderLabel = '',
+    this.autoUploadEnabled = false,
+    this.autoUploadTarget = 'both',
+    this.autoUploadAutoSubmit = false,
   });
 
   GiaoAnSettings copyWith({
@@ -34,6 +65,18 @@ class GiaoAnSettings {
     bool? autoSkipOversizeSign,
     bool? autoSubmitAfterSign,
     bool? autoFillPpct,
+    bool? uploadReminderEnabled,
+    List<int>? uploadReminderWeekdays,
+    int? uploadReminderHour,
+    int? uploadReminderMinute,
+    String? uploadReminderAlertMode,
+    bool? uploadReminderSkipIfDone,
+    bool? uploadReminderRequireAck,
+    String? autoUploadFolderUri,
+    String? autoUploadFolderLabel,
+    bool? autoUploadEnabled,
+    String? autoUploadTarget,
+    bool? autoUploadAutoSubmit,
   }) {
     return GiaoAnSettings(
       autoNotifyPending: autoNotifyPending ?? this.autoNotifyPending,
@@ -42,6 +85,24 @@ class GiaoAnSettings {
       autoSkipOversizeSign: autoSkipOversizeSign ?? this.autoSkipOversizeSign,
       autoSubmitAfterSign: autoSubmitAfterSign ?? this.autoSubmitAfterSign,
       autoFillPpct: autoFillPpct ?? this.autoFillPpct,
+      uploadReminderEnabled:
+          uploadReminderEnabled ?? this.uploadReminderEnabled,
+      uploadReminderWeekdays:
+          uploadReminderWeekdays ?? this.uploadReminderWeekdays,
+      uploadReminderHour: uploadReminderHour ?? this.uploadReminderHour,
+      uploadReminderMinute: uploadReminderMinute ?? this.uploadReminderMinute,
+      uploadReminderAlertMode:
+          uploadReminderAlertMode ?? this.uploadReminderAlertMode,
+      uploadReminderSkipIfDone:
+          uploadReminderSkipIfDone ?? this.uploadReminderSkipIfDone,
+      uploadReminderRequireAck:
+          uploadReminderRequireAck ?? this.uploadReminderRequireAck,
+      autoUploadFolderUri: autoUploadFolderUri ?? this.autoUploadFolderUri,
+      autoUploadFolderLabel:
+          autoUploadFolderLabel ?? this.autoUploadFolderLabel,
+      autoUploadEnabled: autoUploadEnabled ?? this.autoUploadEnabled,
+      autoUploadTarget: autoUploadTarget ?? this.autoUploadTarget,
+      autoUploadAutoSubmit: autoUploadAutoSubmit ?? this.autoUploadAutoSubmit,
     );
   }
 
@@ -52,9 +113,32 @@ class GiaoAnSettings {
         'autoSkipOversizeSign': autoSkipOversizeSign,
         'autoSubmitAfterSign': autoSubmitAfterSign,
         'autoFillPpct': autoFillPpct,
+        'uploadReminderEnabled': uploadReminderEnabled,
+        'uploadReminderWeekdays': uploadReminderWeekdays,
+        'uploadReminderHour': uploadReminderHour,
+        'uploadReminderMinute': uploadReminderMinute,
+        'uploadReminderAlertMode': uploadReminderAlertMode,
+        'uploadReminderSkipIfDone': uploadReminderSkipIfDone,
+        'uploadReminderRequireAck': uploadReminderRequireAck,
+        'autoUploadFolderUri': autoUploadFolderUri,
+        'autoUploadFolderLabel': autoUploadFolderLabel,
+        'autoUploadEnabled': autoUploadEnabled,
+        'autoUploadTarget': autoUploadTarget,
+        'autoUploadAutoSubmit': autoUploadAutoSubmit,
       };
 
   factory GiaoAnSettings.fromJson(Map<String, dynamic> json) {
+    final rawDays = json['uploadReminderWeekdays'];
+    List<int> parsedDays = const [6, 7];
+    if (rawDays is List) {
+      parsedDays = rawDays
+          .map((e) => int.tryParse(e.toString()) ?? 0)
+          .where((d) => d >= 1 && d <= 7)
+          .toSet()
+          .toList()
+        ..sort();
+    }
+    final mode = (json['uploadReminderAlertMode'] ?? 'voice_ring').toString();
     return GiaoAnSettings(
       autoNotifyPending: json['autoNotifyPending'] != false,
       autoCheckMissingWeek: json['autoCheckMissingWeek'] != false,
@@ -62,6 +146,26 @@ class GiaoAnSettings {
       autoSkipOversizeSign: json['autoSkipOversizeSign'] != false,
       autoSubmitAfterSign: json['autoSubmitAfterSign'] == true,
       autoFillPpct: json['autoFillPpct'] != false,
+      uploadReminderEnabled: json['uploadReminderEnabled'] != false,
+      uploadReminderWeekdays: parsedDays,
+      uploadReminderHour:
+          ((json['uploadReminderHour'] as num?)?.toInt() ?? 20).clamp(0, 23),
+      uploadReminderMinute:
+          ((json['uploadReminderMinute'] as num?)?.toInt() ?? 0).clamp(0, 59),
+      uploadReminderAlertMode:
+          (mode == 'voice_ring' || mode == 'ring' || mode == 'notification')
+              ? mode
+              : 'voice_ring',
+      uploadReminderSkipIfDone: json['uploadReminderSkipIfDone'] != false,
+      uploadReminderRequireAck: json['uploadReminderRequireAck'] == true,
+      autoUploadFolderUri: (json['autoUploadFolderUri'] ?? '').toString(),
+      autoUploadFolderLabel: (json['autoUploadFolderLabel'] ?? '').toString(),
+      autoUploadEnabled: json['autoUploadEnabled'] == true,
+      autoUploadTarget: ['current', 'next', 'both']
+              .contains((json['autoUploadTarget'] ?? '').toString())
+          ? json['autoUploadTarget'].toString()
+          : 'both',
+      autoUploadAutoSubmit: json['autoUploadAutoSubmit'] == true,
     );
   }
 
@@ -85,6 +189,153 @@ class GiaoAnSettings {
       await prefs.setString(storageKey, jsonEncode(settings.toJson()));
     } catch (_) {}
   }
+
+  static Future<int> rescheduleUploadReminder(
+    GiaoAnSettings settings, {
+    List<String> missingNextWeek = const [],
+    int nextWeekNum = 0,
+    bool hasCheckedStatus = false,
+    bool logAction = false,
+  }) async {
+    await BackgroundPermissionService.instance.cancelNativeAlarmRange(
+      minId: minUploadAlarmId,
+      maxId: maxUploadAlarmId,
+    );
+    if (!settings.uploadReminderEnabled ||
+        settings.uploadReminderWeekdays.isEmpty) {
+      if (logAction) {
+        await AutoActivityLogService.log(
+          category: 'giaoan',
+          title: 'Đã tắt lịch nhắc nộp giáo án hằng tuần',
+          detail: 'Không còn báo thức nhắc nộp giáo án tự động.',
+        );
+      }
+      return 0;
+    }
+
+    final now = DateTime.now();
+    int scheduled = 0;
+    int nextId = minUploadAlarmId + 1;
+
+    for (int offset = 0; offset < 21; offset++) {
+      final day =
+          DateTime(now.year, now.month, now.day).add(Duration(days: offset));
+      if (!settings.uploadReminderWeekdays.contains(day.weekday)) continue;
+      final trigger = DateTime(
+        day.year,
+        day.month,
+        day.day,
+        settings.uploadReminderHour,
+        settings.uploadReminderMinute,
+      );
+      if (!trigger.isAfter(now.add(const Duration(seconds: 20)))) continue;
+
+      final isThisWeek = offset <= 6;
+      if (isThisWeek &&
+          settings.uploadReminderSkipIfDone &&
+          hasCheckedStatus &&
+          nextWeekNum > 0 &&
+          missingNextWeek.isEmpty) {
+        continue;
+      }
+
+      if (nextId > maxUploadAlarmId) break;
+      final hasMissingDetails = isThisWeek &&
+          hasCheckedStatus &&
+          nextWeekNum > 0 &&
+          missingNextWeek.isNotEmpty;
+      final title = hasMissingDetails
+          ? '📚 Nhắc nộp Giáo án Tuần $nextWeekNum'
+          : '📚 Nhắc nộp Giáo án tuần mới';
+      final body = hasMissingDetails
+          ? 'Còn thiếu ${missingNextWeek.length} giáo án (${missingNextWeek.join(', ')}). Hãy tải lên và gửi duyệt kịp thời.'
+          : 'Đến giờ kiểm tra và tải lên giáo án tuần tới trên vnEdu.';
+      final voiceText = hasMissingDetails
+          ? 'Nhắc nhở nộp giáo án tuần $nextWeekNum. Hiện còn thiếu ${missingNextWeek.length} giáo án chưa tải lên. Vui lòng kiểm tra và nộp giáo án.'
+          : 'Đến giờ kiểm tra và tải lên giáo án tuần tới trên vi en e du.';
+
+      await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
+        id: nextId++,
+        triggerAt: trigger,
+        title: title,
+        body: body,
+        voiceText: voiceText,
+        alertMode: settings.uploadReminderAlertMode,
+        volumePercent: 95,
+        showNotification: true,
+        autoDismiss: !settings.uploadReminderRequireAck,
+        repeatIntervalMinutes: settings.uploadReminderRequireAck ? 5 : 0,
+        repeatMaxCount: settings.uploadReminderRequireAck ? 6 : 0,
+        requireAck: settings.uploadReminderRequireAck,
+      );
+      scheduled++;
+    }
+
+    if (logAction) {
+      String two(int n) => n.toString().padLeft(2, '0');
+      const labels = {
+        1: 'T2',
+        2: 'T3',
+        3: 'T4',
+        4: 'T5',
+        5: 'T6',
+        6: 'T7',
+        7: 'CN'
+      };
+      final dayStr = settings.uploadReminderWeekdays
+          .map((d) => labels[d] ?? 'T$d')
+          .join(', ');
+      await AutoActivityLogService.log(
+        category: 'giaoan',
+        title: 'Lên lịch nhắc nộp giáo án hằng tuần',
+        detail:
+            'Đã đặt $scheduled lịch vào ${two(settings.uploadReminderHour)}:${two(settings.uploadReminderMinute)} ($dayStr)',
+      );
+    }
+    return scheduled;
+  }
+}
+
+class _AutoUploadDraft {
+  final String fileName;
+  final String mimeType;
+  final int sizeBytes;
+  final String base64Data;
+  String ten;
+  String loaiId;
+  String tbmId;
+  String khoiId;
+  String monId;
+  Set<String> lopIds;
+  int tuTuan;
+  int denTuan;
+  int fromTime;
+  int toTime;
+  String lectureContent;
+  final List<String> warnings;
+  String status; // ready, uploading, done, error
+  String statusMsg;
+
+  _AutoUploadDraft({
+    required this.fileName,
+    required this.mimeType,
+    required this.sizeBytes,
+    required this.base64Data,
+    required this.ten,
+    required this.loaiId,
+    required this.tbmId,
+    required this.khoiId,
+    required this.monId,
+    required this.lopIds,
+    required this.tuTuan,
+    required this.denTuan,
+    required this.fromTime,
+    required this.toTime,
+    this.lectureContent = '',
+    this.warnings = const [],
+    this.status = 'ready',
+    this.statusMsg = '',
+  });
 }
 
 class GiaoAnScreen extends StatefulWidget {
@@ -117,6 +368,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   ];
 
   GiaoAnSettings _settings = const GiaoAnSettings();
+  bool _silentAutoUploadRunning = false;
+  bool _silentAutoUploadRanSession = false;
 
   bool _loadingInit = true;
   bool _loadingList = false;
@@ -290,6 +543,14 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
           }
           _loadingList = false;
         });
+        _syncUploadReminderSchedule(logAction: false);
+        if (_settings.autoUploadEnabled &&
+            _settings.autoUploadFolderUri.isNotEmpty &&
+            !_silentAutoUploadRanSession &&
+            !_silentAutoUploadRunning) {
+          _silentAutoUploadRanSession = true;
+          _runSilentFolderAutoUpload(manual: false);
+        }
       }
     } catch (_) {
       if (mounted) setState(() => _loadingList = false);
@@ -1216,6 +1477,1304 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
     }
   }
 
+  Future<void> _syncUploadReminderSchedule({bool logAction = false}) async {
+    final curWeek = _detectCurrentWeekNum();
+    final nextWeek = curWeek > 0 ? curWeek + 1 : 0;
+    final missingNext =
+        nextWeek > 0 ? _findMissingSubjectsForWeek(nextWeek) : <String>[];
+    await GiaoAnSettings.rescheduleUploadReminder(
+      _settings,
+      missingNextWeek: missingNext,
+      nextWeekNum: nextWeek,
+      hasCheckedStatus: _myItems.isNotEmpty || widget.lessons.isNotEmpty,
+      logAction: logAction,
+    );
+  }
+
+  Future<void> _testUploadReminderNow() async {
+    final curWeek = _detectCurrentWeekNum();
+    final nextWeek = curWeek > 0 ? curWeek + 1 : 0;
+    final missingNext =
+        nextWeek > 0 ? _findMissingSubjectsForWeek(nextWeek) : <String>[];
+    final hasMissing = nextWeek > 0 && missingNext.isNotEmpty;
+    await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
+      id: GiaoAnSettings.maxUploadAlarmId,
+      triggerAt: DateTime.now().add(const Duration(seconds: 3)),
+      title: hasMissing
+          ? '📚 Nhắc nộp Giáo án Tuần $nextWeek'
+          : '📚 Nhắc nộp Giáo án tuần mới',
+      body: hasMissing
+          ? 'Còn thiếu ${missingNext.length} giáo án (${missingNext.join(', ')}).'
+          : 'Đến giờ kiểm tra và tải lên giáo án tuần tới trên vnEdu.',
+      voiceText: hasMissing
+          ? 'Nhắc nhở nộp giáo án tuần $nextWeek. Hiện còn thiếu ${missingNext.length} giáo án chưa tải lên.'
+          : 'Đến giờ kiểm tra và tải lên giáo án tuần tới trên vi en e du.',
+      alertMode: _settings.uploadReminderAlertMode,
+      volumePercent: 95,
+      showNotification: true,
+      autoDismiss: !_settings.uploadReminderRequireAck,
+      repeatIntervalMinutes: 0,
+      repeatMaxCount: 0,
+      requireAck: _settings.uploadReminderRequireAck,
+    );
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('🔔 Sẽ phát nhắc thử sau 3 giây...')),
+      );
+    }
+  }
+
+  String _stripAccentsLower(String s) {
+    var out = s.toLowerCase();
+    const map = {
+      'à': 'a', 'á': 'a', 'ả': 'a', 'ã': 'a', 'ạ': 'a',
+      'ă': 'a', 'ằ': 'a', 'ắ': 'a', 'ẳ': 'a', 'ẵ': 'a', 'ặ': 'a',
+      'â': 'a', 'ầ': 'a', 'ấ': 'a', 'ẩ': 'a', 'ẫ': 'a', 'ậ': 'a',
+      'è': 'e', 'é': 'e', 'ẻ': 'e', 'ẽ': 'e', 'ẹ': 'e',
+      'ê': 'e', 'ề': 'e', 'ế': 'e', 'ể': 'e', 'ễ': 'e', 'ệ': 'e',
+      'ì': 'i', 'í': 'i', 'ỉ': 'i', 'ĩ': 'i', 'ị': 'i',
+      'ò': 'o', 'ó': 'o', 'ỏ': 'o', 'õ': 'o', 'ọ': 'o',
+      'ô': 'o', 'ồ': 'o', 'ố': 'o', 'ổ': 'o', 'ỗ': 'o', 'ộ': 'o',
+      'ơ': 'o', 'ờ': 'o', 'ớ': 'o', 'ở': 'o', 'ỡ': 'o', 'ợ': 'o',
+      'ù': 'u', 'ú': 'u', 'ủ': 'u', 'ũ': 'u', 'ụ': 'u',
+      'ư': 'u', 'ừ': 'u', 'ứ': 'u', 'ử': 'u', 'ữ': 'u', 'ự': 'u',
+      'ỳ': 'y', 'ý': 'y', 'ỷ': 'y', 'ỹ': 'y', 'ỵ': 'y',
+      'đ': 'd',
+    };
+    map.forEach((k, v) => out = out.replaceAll(k, v));
+    return out;
+  }
+
+  String _normSimple(String s) {
+    return _stripAccentsLower(s).replaceAll(RegExp(r'[^a-z0-9]+'), ' ').trim();
+  }
+
+  /// Trích xuất khoảng tiết an toàn (chấp nhận biến thể/sai sót nhỏ nhưng không nhận nhầm):
+  /// Hỗ trợ: "Tiết 3+4", "Tiết 3 + 4", "Tiết 8 (KT)", "TIẾT 25-27 (KT)", "Tiết 12,13", "T15-16", "PPCT 8".
+  /// Trả về (range, isAmbiguous). Nếu có >= 2 cụm tiết mâu thuẫn nhau sẽ đánh dấu ambiguous để tránh nộp nhầm.
+  ((int, int)?, bool) _extractPeriodRangeStrict(String rawText) {
+    final clean = _stripAccentsLower(rawText);
+    // 1. Ưu tiên nhận diện từ khóa rõ ràng: tiet / tiet so / ppct
+    final explicitMatches = RegExp(
+      r'(?:^|[\s_\-/(\[,.;:])(?:tiet|ppct)(?:\s*so)?[\s.:_-]*0*(\d{1,3})(?:\s*(?:[-–—+&,]|\bden\b|\bva\b|\btoi\b)\s*0*(\d{1,3}))*(?=$|[\s_\-/)\],.;:(])',
+    ).allMatches(clean).toList();
+
+    List<RegExpMatch> targetMatches = explicitMatches;
+    // 2. Nếu không có "tiết/ppct", mới xét dạng viết tắt "T8", "T3+4", "T25-27"
+    // Chặn tuyệt đối "thứ 2..7" hoặc "t7a" (tên lớp) hoặc chữ cái dính liền phía sau
+    if (targetMatches.isEmpty) {
+      targetMatches = RegExp(
+        r'(?:^|[\s_\-/(\[,.;:])t[\s.:_-]*0*(\d{1,3})(?:\s*(?:[-–—+&,]|\bden\b|\bva\b|\btoi\b)\s*0*(\d{1,3}))*(?=$|[\s_\-/)\],.;:(])',
+      ).allMatches(clean).where((m) {
+        final before = clean.substring(0, m.start);
+        if (RegExp(r'\bthu\s*$').hasMatch(before)) return false;
+        return true;
+      }).toList();
+    }
+
+    if (targetMatches.isEmpty) return (null, false);
+
+    final ranges = <(int, int)>[];
+    for (final m in targetMatches) {
+      final matchedStr = m.group(0) ?? '';
+      final nums = RegExp(r'\d{1,3}')
+          .allMatches(matchedStr)
+          .map((x) => int.tryParse(x.group(0) ?? '') ?? 0)
+          .where((n) => n >= 1 && n <= 250)
+          .toList();
+      if (nums.isEmpty) continue;
+      nums.sort();
+      final a = nums.first;
+      final b = nums.last;
+      // Một bài giáo án hợp lệ tối đa kéo dài 12 tiết liên tiếp (chặn nối nhầm năm/số khác)
+      if (b - a > 12) return (null, true);
+      final r = (a, b);
+      if (!ranges.contains(r)) ranges.add(r);
+    }
+    if (ranges.isEmpty) return (null, false);
+    if (ranges.length > 1) return (null, true);
+    return (ranges.first, false);
+  }
+
+  (int, int)? _extractPeriodRange(String rawText) {
+    final res = _extractPeriodRangeStrict(rawText);
+    return res.$2 ? null : res.$1;
+  }
+
+  /// Trích xuất khoảng tuần an toàn: "Tuần 15", "Tuần 15-16", "Tuần 15+16", "W15"
+  ((int, int)?, bool) _extractWeekRangeStrict(String rawText) {
+    final clean = _stripAccentsLower(rawText);
+    final matches = RegExp(
+      r'(?:^|[\s_\-/(\[,.;:])(?:tuan|w)[\s.:_-]*0*(\d{1,2})(?:\s*(?:[-–—+&,]|\bden\b|\bva\b|\btoi\b)\s*0*(\d{1,2}))?(?=$|[\s_\-/)\],.;:(])',
+    ).allMatches(clean).toList();
+    if (matches.isEmpty) return (null, false);
+    final ranges = <(int, int)>[];
+    for (final m in matches) {
+      final a = int.tryParse(m.group(1) ?? '') ?? 0;
+      if (a < 1 || a > 40) continue;
+      final b = m.group(2) != null
+          ? (int.tryParse(m.group(2) ?? '') ?? a)
+          : a;
+      if (b < a || b > 40 || (b - a) > 8) return (null, true);
+      final r = (a, b);
+      if (!ranges.contains(r)) ranges.add(r);
+    }
+    if (ranges.isEmpty) return (null, false);
+    if (ranges.length > 1) return (null, true);
+    return (ranges.first, false);
+  }
+
+  (int, int)? _extractWeekRange(String rawText) {
+    final res = _extractWeekRangeStrict(rawText);
+    return res.$2 ? null : res.$1;
+  }
+
+  static const Map<String, List<String>> _subjectAliasMap = {
+    'tin': ['tin hoc', 'tinhoc', 'tin'],
+    'toan': ['toan hoc', 'toan', 'dai so', 'hinh hoc'],
+    'ngu van': ['ngu van', 'nguvan', 'van hoc', 'van'],
+    'tieng anh': ['tieng anh', 'tienganh', 'anh van', 'english', 't anh', 'ta'],
+    'khoa hoc tu nhien': [
+      'khtn', 'kh tu nhien', 'khoa hoc tu nhien',
+      'vat li', 'vat ly', 'hoa hoc', 'sinh hoc',
+    ],
+    'lich su': [
+      'lsdl', 'ls dl', 'ls va dl', 'su dia', 'su va dia',
+      'lich su va dia li', 'lich su va dia ly',
+      'lich su dia li', 'lich su dia ly',
+      'lich su', 'dia li', 'dia ly',
+    ],
+    'giao duc cong dan': ['gdcd', 'cong dan', 'giao duc cong dan'],
+    'cong nghe': ['cong nghe', 'congnghe', 'cn'],
+    'giao duc the chat': ['gdtc', 'the duc', 'giao duc the chat'],
+    'am nhac': ['am nhac', 'amnhac', 'a nhac', 'nhac'],
+    'mi thuat': ['mi thuat', 'my thuat', 'mithuat', 'mythuat', 'mt'],
+    'nghe thuat': ['nghe thuat'],
+    'hoat dong trai nghiem': [
+      'hdtn hn', 'hdtnhn', 'hdtn', 'tn hn', 'tnhn',
+      'trai nghiem huong nghiep', 'trai nghiem', 'huong nghiep',
+    ],
+    'giao duc dia phuong': ['gddp', 'gd dia phuong', 'dia phuong', 'giao duc dia phuong'],
+  };
+
+  /// Kiểm tra tên môn có khớp nghiêm ngặt trên ranh giới từ (tránh khớp nhầm chuỗi con).
+  /// Trả về độ dài khớp tốt nhất (0 nếu không khớp).
+  int _subjectMatchScore(String monName, String normText) {
+    final mNorm = _normSimple(monName);
+    if (mNorm.isEmpty || normText.isEmpty) return 0;
+    int best = 0;
+
+    bool hasBoundaryMatch(String phrase) {
+      final p = phrase.trim();
+      if (p.isEmpty) return false;
+      // Với mã viết tắt ngắn <= 2 ký tự (ta, cn, mt), yêu cầu đứng độc lập hoặc dính ngay trước số khối (VD: cn7, ta9)
+      if (p.length <= 2) {
+        return RegExp('(^|\\s)$p(?=(\\s|\$|[1-9](?:\\s|\$|[a-z])))').hasMatch(normText);
+      }
+      return RegExp('(^|\\s)$p(?=(\\s|\$|[0-9]))').hasMatch(normText);
+    }
+
+    if (hasBoundaryMatch(mNorm)) {
+      best = mNorm.length + 20;
+    }
+
+    for (final entry in _subjectAliasMap.entries) {
+      final keyHit = mNorm.contains(entry.key) ||
+          entry.key.contains(mNorm) ||
+          entry.value.any((a) => a.length >= 4 && mNorm.contains(a));
+      if (!keyHit) continue;
+      for (final alias in entry.value) {
+        if (hasBoundaryMatch(alias)) {
+          final sc = alias.length + 10;
+          if (sc > best) best = sc;
+        }
+      }
+    }
+    return best;
+  }
+
+  /// Xác định duy nhất 1 môn từ danh sách `_monHocs`.
+  /// Trả về (matchedMonMap, isAmbiguous). Nếu khớp >= 2 môn khác nhau cùng mức ưu tiên sẽ báo ambiguous.
+  (Map<String, dynamic>?, bool) _resolveSubjectStrict(String rawText) {
+    final normText = _normSimple(rawText);
+    final scored = <(Map<String, dynamic>, int)>[];
+    for (final m in _monHocs) {
+      final mName = (m['mon_hoc'] ?? '').toString();
+      final sc = _subjectMatchScore(mName, normText);
+      if (sc > 0) scored.add((m, sc));
+    }
+    if (scored.isEmpty) return (null, false);
+    if (scored.length == 1) return (scored.first.$1, false);
+    scored.sort((a, b) => b.$2.compareTo(a.$2));
+    // Chỉ chọn khi môn đứng đầu rõ ràng cụ thể hơn hẳn (ví dụ tên đầy đủ khớp thay vì chỉ từ khóa chung)
+    final top = scored.first;
+    final second = scored[1];
+    final topName = _normSimple((top.$1['mon_hoc'] ?? '').toString());
+    final secName = _normSimple((second.$1['mon_hoc'] ?? '').toString());
+    if (topName.contains(secName) && top.$2 > second.$2) {
+      return (top.$1, false);
+    }
+    return (null, true);
+  }
+
+  /// Loại bỏ các cụm số gây nhiễu (tiết, tuần, bài, chủ đề, chương, học kỳ, năm học, công văn)
+  /// TRƯỚC khi dò Khối/Lớp để tuyệt đối không nhận nhầm số tiết/tuần thành Khối.
+  String _stripNonGradeNumbers(String rawText) {
+    var clean = _stripAccentsLower(rawText);
+    // Bỏ phần mở rộng file
+    clean = clean.replaceFirst(RegExp(r'\.[a-z0-9]{2,5}$'), '');
+    // Bỏ cụm Tiết / PPCT / T<số>
+    clean = clean.replaceAll(
+      RegExp(r'(?:^|[\s_\-/(\[,.;:])(?:tiet|ppct)(?:\s*so)?[\s.:_-]*0*\d{1,3}(?:\s*(?:[-–—+&,]|\bden\b|\bva\b|\btoi\b)\s*0*\d{1,3})*'),
+      ' ',
+    );
+    clean = clean.replaceAll(
+      RegExp(r'(?:^|[\s_\-/(\[,.;:])t[\s.:_-]*0*\d{1,3}(?:\s*(?:[-–—+&,]|\bden\b|\bva\b|\btoi\b)\s*0*\d{1,3})*(?=$|[\s_\-/)\],.;:(])'),
+      ' ',
+    );
+    // Bỏ cụm Tuần / W<số>
+    clean = clean.replaceAll(
+      RegExp(r'(?:^|[\s_\-/(\[,.;:])(?:tuan|w)[\s.:_-]*0*\d{1,2}(?:\s*(?:[-–—+&,]|\bden\b|\bva\b|\btoi\b)\s*0*\d{1,2})*'),
+      ' ',
+    );
+    // Bỏ Bài, Chủ đề, Chương, Phần, Học kỳ, Năm học, Thứ, Công văn 5512
+    clean = clean.replaceAll(
+      RegExp(r'(?:^|[\s_\-/(\[,.;:])(?:bai|chu\s*de|chuong|phan|hk|hoc\s*ki|hoc\s*ky|thu|cv|cong\s*van|nam\s*hoc|nam)[\s.:_-]*\d{1,4}(?:\s*[-–—+&]\s*\d{1,4})*'),
+      ' ',
+    );
+    clean = clean.replaceAll(RegExp(r'\b(?:19|20)\d{2}\b|\b5512\b'), ' ');
+    return clean;
+  }
+
+  /// Trích xuất Khối & Lớp cụ thể một cách nghiêm ngặt (không nhận nhầm số tiết/tuần/bài thành Khối).
+  /// Trả về (khoiId, explicitLopIds, isAmbiguous).
+  (String?, Set<String>, bool) _extractGradeAndClassesStrict(String rawText) {
+    final cleaned = _stripNonGradeNumbers(rawText);
+    final norm = _normSimple(cleaned);
+    final validKhois = _khoiHocs.map((k) => k['id'].toString()).toSet();
+
+    // 1. Tìm tên lớp cụ thể khớp với danh sách `_lopHocs` (VD: "9A", "7A1", "8B")
+    final explicitLopIds = <String>{};
+    final explicitGrades = <String>{};
+    for (final l in _lopHocs) {
+      final lName = _normSimple((l['lop_hoc'] ?? '').toString());
+      final lId = (l['id'] ?? '').toString();
+      if (lName.length < 2 || lId.isEmpty) continue;
+      // Tên lớp thường có dạng số + chữ (VD: 9a, 7a1, 8b)
+      if (!RegExp(r'^([1-9]|1[0-2])[a-z]').hasMatch(lName)) continue;
+      if (RegExp('(^|\\s)(?:lop\\s*)?$lName(\\s|\$)').hasMatch(norm)) {
+        explicitLopIds.add(lId);
+        final gm = RegExp(r'^([1-9]|1[0-2])').firstMatch(lName);
+        if (gm != null) explicitGrades.add(gm.group(1)!);
+      }
+    }
+    if (explicitGrades.length > 1) return (null, {}, true);
+    if (explicitGrades.length == 1) {
+      final g = explicitGrades.first;
+      if (validKhois.isEmpty || validKhois.contains(g)) {
+        return (g, explicitLopIds, false);
+      }
+    }
+
+    // 2. Tìm Khối gắn sau từ khóa môn/khối/lớp (VD: "Tin học 9", "HĐTN,HN 7", "K8", "Khối 6", "Tin9")
+    final foundGrades = <String>{};
+    final ctxMatches = RegExp(
+      r'(?:^|\s)(?:khoi|lop|k|tin|tinhoc|hoc|toan|van|nguvan|anh|tienganh|ta|khtn|nhien|lsdl|dl|dia|su|gdcd|dan|cn|nghe|congnghe|hdtn|hdtnhn|hn|tnhn|nghiep|nghiem|gddp|phuong|nhac|amnhac|mt|thuat|gdtc|chat|duc|ga)\s*([1-9]|1[0-2])(?=\s|$|[a-z])',
+    ).allMatches(norm);
+    for (final m in ctxMatches) {
+      final g = m.group(1)!;
+      if (validKhois.isEmpty || validKhois.contains(g)) foundGrades.add(g);
+    }
+
+    // 3. Kiểm tra thêm số đứng độc lập trong phần đã lọc sạch tiết/tuần/bài (để bắt cả trường hợp ghi lẫn 2 khối)
+    for (final m in RegExp(r'(?:^|\s)([1-9]|1[0-2])(?=\s|$)').allMatches(norm)) {
+      final g = m.group(1)!;
+      if (validKhois.isEmpty || validKhois.contains(g)) foundGrades.add(g);
+    }
+
+    if (foundGrades.isEmpty) return (null, {}, false);
+    if (foundGrades.length > 1) return (null, {}, true);
+    return (foundGrades.first, {}, false);
+  }
+
+  _AutoUploadDraft _parseFileToDraft(Map<String, dynamic> fileMap) {
+    final name = (fileMap['name'] ?? 'giao_an.pdf').toString();
+    final baseName = name.replaceFirst(RegExp(r'\.[^.]+$'), '');
+    final warnings = <String>[];
+
+    final lastExisting = _myItems.isNotEmpty ? _myItems.first : null;
+    final defaultLoai = (lastExisting?['loai_giao_an'] ??
+            (_loaiGiaoAns.isNotEmpty ? _loaiGiaoAns.first['id'] : ''))
+        .toString();
+    final defaultTbm = (lastExisting?['to_chuyen_mon'] ??
+            (_toBoMons.isNotEmpty ? _toBoMons.first['id'] : ''))
+        .toString();
+
+    // 1. Match subject (strict, zero false positive)
+    String monId = (lastExisting?['mon_hoc_id'] ??
+            (_monHocs.isNotEmpty ? _monHocs.first['id'] : '1'))
+        .toString();
+    String matchedMonName = '';
+    final (matchedMon, monAmbiguous) = _resolveSubjectStrict(baseName);
+    if (matchedMon != null) {
+      monId = matchedMon['id'].toString();
+      matchedMonName = (matchedMon['mon_hoc'] ?? '').toString();
+    } else if (monAmbiguous) {
+      warnings.add('Tên tệp khớp nhiều môn cùng lúc — vui lòng chọn lại Môn');
+    } else {
+      warnings.add('Không thấy rõ tên Môn trong tên tệp — vui lòng kiểm tra Môn');
+    }
+
+    // 2. Match grade & specific classes (strict, ignores period/week/lesson numbers)
+    String khoiId = (lastExisting?['khoi_id'] ??
+            (_khoiHocs.isNotEmpty ? _khoiHocs.first['id'] : '6'))
+        .toString();
+    final (detectedGrade, explicitLopIds, gradeAmbiguous) =
+        _extractGradeAndClassesStrict(baseName);
+    if (detectedGrade != null &&
+        _khoiHocs.any((k) => k['id'].toString() == detectedGrade)) {
+      khoiId = detectedGrade;
+    } else if (gradeAmbiguous) {
+      warnings.add('Tên tệp có nhiều số Khối/Lớp khác nhau — vui lòng kiểm tra Khối');
+    } else {
+      warnings.add('Không thấy rõ Khối/Lớp trong tên tệp — vui lòng kiểm tra Khối');
+    }
+
+    // 3. Auto-select matching classes (prefer explicit classes like 9A if stated)
+    final lopIds = explicitLopIds.isNotEmpty
+        ? explicitLopIds
+        : _lopHocs
+            .where((l) => (l['lop_hoc'] ?? '').toString().startsWith(khoiId))
+            .map((l) => (l['id'] ?? '').toString())
+            .where((id) => id.isNotEmpty)
+            .toSet();
+
+    // 4. Detect week (tuTuan - denTuan)
+    final curWeek = _detectCurrentWeekNum();
+    int tuTuan = curWeek > 0 ? curWeek + 1 : 1;
+    int denTuan = tuTuan;
+    final (weekRange, _) = _extractWeekRangeStrict(baseName);
+    if (weekRange != null) {
+      tuTuan = weekRange.$1;
+      denTuan = weekRange.$2;
+    }
+
+    // 5. Detect periods (fromTime - toTime) strictly
+    int fromTime = 1;
+    int toTime = 1;
+    final (periodRange, periodAmbiguous) = _extractPeriodRangeStrict(baseName);
+    if (periodRange != null) {
+      fromTime = periodRange.$1;
+      toTime = periodRange.$2;
+    } else {
+      if (periodAmbiguous) {
+        warnings.add('Tên tệp có nhiều cụm Tiết mâu thuẫn — vui lòng kiểm tra số Tiết');
+      } else {
+        warnings.add('Không thấy số Tiết trong tên tệp — tạm điền tiết kế tiếp');
+      }
+      int maxPrev = 0;
+      for (final it in _myItems) {
+        if (it['khoi_id']?.toString() == khoiId &&
+            it['mon_hoc_id']?.toString() == monId) {
+          final tEnd =
+              int.tryParse((it['to_time'] ?? it['from_time'] ?? '0').toString()) ?? 0;
+          if (tEnd > maxPrev) maxPrev = tEnd;
+        }
+      }
+      if (maxPrev > 0) {
+        fromTime = maxPrev + 1;
+        toTime = maxPrev + 1;
+      } else {
+        fromTime = tuTuan;
+        toTime = tuTuan;
+      }
+    }
+
+    final fallbackMonList = _monHocs
+        .where((m) => m['id'].toString() == monId)
+        .map((m) => (m['mon_hoc'] ?? '').toString())
+        .toList();
+    final monLabel = matchedMonName.isNotEmpty
+        ? matchedMonName
+        : (fallbackMonList.isNotEmpty ? fallbackMonList.first : baseName);
+    final hasKtTag = RegExp(r'\(\s*kt\s*\)|\bkiem\s*tra\b').hasMatch(_stripAccentsLower(baseName));
+    final ten = monLabel.isNotEmpty
+        ? '${monLabel.toUpperCase()} $khoiId${hasKtTag ? ' (KT)' : ''}'
+        : baseName;
+
+    return _AutoUploadDraft(
+      fileName: name,
+      mimeType: (fileMap['mimeType'] ?? 'application/octet-stream').toString(),
+      sizeBytes: (fileMap['size'] as num?)?.toInt() ?? 0,
+      base64Data: (fileMap['base64'] ?? '').toString(),
+      ten: ten,
+      loaiId: defaultLoai,
+      tbmId: defaultTbm,
+      khoiId: khoiId,
+      monId: monId,
+      lopIds: lopIds,
+      tuTuan: tuTuan,
+      denTuan: denTuan,
+      fromTime: fromTime,
+      toTime: toTime,
+      warnings: warnings,
+    );
+  }
+
+  Future<void> _runSilentFolderAutoUpload({bool manual = false}) async {
+    if (_silentAutoUploadRunning) return;
+    if (_settings.autoUploadFolderUri.isEmpty) {
+      if (manual && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Vui lòng chọn thư mục chứa giáo án trước!')),
+        );
+      }
+      return;
+    }
+    _silentAutoUploadRunning = true;
+    try {
+      final curWeek = _detectCurrentWeekNum();
+      if (curWeek <= 0) return;
+
+      final targetWeeks = <int>[];
+      if (_settings.autoUploadTarget == 'current' || _settings.autoUploadTarget == 'both') {
+        targetWeeks.add(curWeek);
+      }
+      if (_settings.autoUploadTarget == 'next' || _settings.autoUploadTarget == 'both') {
+        targetWeeks.add(curWeek + 1);
+      }
+
+      // Collect missing (monId, monName, khoiId, weekNum) slots
+      final missingSlots = <Map<String, dynamic>>[];
+      for (final wk in targetWeeks) {
+        final missingLabels = _findMissingSubjectsForWeek(wk);
+        for (final label in missingLabels) {
+          final gradeM = RegExp(r'(\d{1,2})\s*$').firstMatch(label.trim());
+          final khoiId = gradeM?.group(1) ?? '';
+          if (khoiId.isEmpty) continue;
+          final monRaw = label.substring(0, gradeM!.start).replaceAll(RegExp(r'[-–•K]+$'), '').trim();
+          final monNorm = _normSimple(monRaw);
+          String monId = '';
+          String monName = monRaw;
+          for (final m in _monHocs) {
+            final mn = (m['mon_hoc'] ?? '').toString();
+            final mnNorm = _normSimple(mn);
+            if (mnNorm == monNorm || mnNorm.contains(monNorm) || monNorm.contains(mnNorm)) {
+              monId = m['id'].toString();
+              monName = mn;
+              break;
+            }
+          }
+          if (monId.isEmpty) continue;
+
+          // Determine next period number for this (monId, khoiId)
+          int maxPrev = 0;
+          for (final it in _myItems) {
+            if (it['khoi_id']?.toString() == khoiId &&
+                it['mon_hoc_id']?.toString() == monId) {
+              final tEnd = int.tryParse((it['to_time'] ?? it['from_time'] ?? '0').toString()) ?? 0;
+              if (tEnd > maxPrev) maxPrev = tEnd;
+            }
+          }
+          final periodNum = maxPrev > 0 ? maxPrev + 1 : wk;
+          missingSlots.add({
+            'week': wk,
+            'monId': monId,
+            'monName': monName,
+            'khoiId': khoiId,
+            'period': periodNum,
+          });
+        }
+      }
+
+      if (missingSlots.isEmpty) {
+        if (manual && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('✅ Giáo án các tuần đã chọn đều đã nộp đủ!')),
+          );
+        }
+        return;
+      }
+
+      final scanRes = await BackgroundPermissionService.instance
+          .scanGiaoAnFolder(_settings.autoUploadFolderUri);
+      if (scanRes['ok'] != true) {
+        if (manual && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text((scanRes['error'] ?? 'Không quét được thư mục giáo án.').toString())),
+          );
+        }
+        return;
+      }
+      final files = (scanRes['files'] is List)
+          ? (scanRes['files'] as List)
+              .whereType<Map>()
+              .map((e) => Map<String, dynamic>.from(e))
+              .toList()
+          : <Map<String, dynamic>>[];
+
+      if (files.isEmpty) {
+        if (manual && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Không tìm thấy tệp giáo án (.docx/.pdf) nào trong thư mục.')),
+          );
+        }
+        return;
+      }
+
+      final lastExisting = _myItems.isNotEmpty ? _myItems.first : null;
+      final defaultLoai = (lastExisting?['loai_giao_an'] ??
+              (_loaiGiaoAns.isNotEmpty ? _loaiGiaoAns.first['id'] : ''))
+          .toString();
+      final defaultTbm = (lastExisting?['to_chuyen_mon'] ??
+              (_toBoMons.isNotEmpty ? _toBoMons.first['id'] : ''))
+          .toString();
+
+      int uploadedCount = 0;
+      final uploadedSummary = <String>[];
+      final skippedWarnings = <String>[];
+      final createdIds = <String>[];
+      final usedUris = <String>{};
+
+      for (final slot in missingSlots) {
+        final wk = slot['week'] as int;
+        final monId = slot['monId'] as String;
+        final monName = slot['monName'] as String;
+        final khoiId = slot['khoiId'] as String;
+        final period = slot['period'] as int;
+
+        // Tuyệt đối không nhận nhầm: lọc nghiêm ngặt Môn duy nhất + Khối duy nhất + Tiết/Tuần chính xác
+        final candidates = <Map<String, dynamic>>[];
+        for (final f in files) {
+          final uri = (f['uri'] ?? '').toString();
+          if (uri.isEmpty || usedUris.contains(uri)) continue;
+          final rawRel = (f['relativePath'] ?? f['name'] ?? '').toString();
+
+          // 1. Môn phải xác định DUY NHẤT và trùng đúng slot.monId
+          final (resolvedMon, monAmbig) = _resolveSubjectStrict(rawRel);
+          if (monAmbig || resolvedMon == null) continue;
+          if (resolvedMon['id'].toString() != monId) continue;
+
+          // 2. Khối phải xác định DUY NHẤT (đã lọc số tiết/tuần/bài) và trùng đúng slot.khoiId
+          final (resolvedGrade, explicitLops, gradeAmbig) =
+              _extractGradeAndClassesStrict(rawRel);
+          if (gradeAmbig || resolvedGrade == null || resolvedGrade != khoiId) continue;
+
+          // 3. Tiết / Tuần phải khớp chính xác:
+          // - Nếu tên tệp có ghi Tiết -> BẮT BUỘC khoảng tiết phải chứa `period` (sai tiết là loại ngay)
+          // - Nếu tên tệp không ghi Tiết -> chỉ chấp nhận khi có ghi rõ Tuần khớp `wk`
+          final (pRange, pAmbig) = _extractPeriodRangeStrict(rawRel);
+          final (wRange, wAmbig) = _extractWeekRangeStrict(rawRel);
+          if (pAmbig) continue;
+
+          int matchedFrom = period;
+          int matchedTo = period;
+          int priority = 0;
+          if (pRange != null) {
+            if (period < pRange.$1 || period > pRange.$2) continue;
+            matchedFrom = pRange.$1;
+            matchedTo = pRange.$2;
+            priority = 2; // Khớp theo số Tiết chính xác
+          } else if (!wAmbig && wRange != null && wk >= wRange.$1 && wk <= wRange.$2) {
+            priority = 1; // Khớp theo số Tuần
+          } else {
+            continue;
+          }
+
+          candidates.add({
+            'file': f,
+            'fromTime': matchedFrom,
+            'toTime': matchedTo,
+            'explicitLops': explicitLops,
+            'priority': priority,
+          });
+        }
+
+        if (candidates.isEmpty) continue;
+
+        // Ưu tiên nhóm khớp theo Tiết hơn khớp theo Tuần
+        final maxPrio = candidates.map((c) => c['priority'] as int).reduce((a, b) => a > b ? a : b);
+        var topCandidates = candidates.where((c) => c['priority'] == maxPrio).toList();
+
+        // Nếu có >= 2 tệp trùng cùng 1 tiết:
+        // Chỉ cho phép gộp nếu cùng tên gốc (1 bản .pdf và 1 bản .docx -> chọn .pdf).
+        // Nếu là 2 tệp khác tên -> BỎ QUA để tuyệt đối không nộp nhầm bản cũ/bản nháp!
+        if (topCandidates.length > 1) {
+          final distinctBases = topCandidates
+              .map((c) => ((c['file'] as Map)['name'] ?? '')
+                  .toString()
+                  .replaceFirst(RegExp(r'\.[^.]+$'), '')
+                  .trim()
+                  .toLowerCase())
+              .toSet();
+          if (distinctBases.length > 1) {
+            skippedWarnings.add('$monName $khoiId Tiết $period (trùng ${topCandidates.length} tệp)');
+            continue;
+          }
+          // Cùng tên gốc (.pdf & .docx) -> ưu tiên .pdf
+          topCandidates.sort((a, b) {
+            final extA = ((a['file'] as Map)['name'] ?? '').toString().split('.').last.toLowerCase();
+            final extB = ((b['file'] as Map)['name'] ?? '').toString().split('.').last.toLowerCase();
+            return (extB == 'pdf' ? 1 : 0).compareTo(extA == 'pdf' ? 1 : 0);
+          });
+        }
+
+        final chosen = topCandidates.first;
+        final bestFile = chosen['file'] as Map<String, dynamic>;
+        final matchedFromTime = chosen['fromTime'] as int;
+        final matchedToTime = chosen['toTime'] as int;
+        final explicitLops = chosen['explicitLops'] as Set<String>;
+
+        final fileUri = (bestFile['uri'] ?? '').toString();
+        final fileName = (bestFile['name'] ?? 'giao_an.pdf').toString();
+        final fileMime = (bestFile['mimeType'] ?? 'application/octet-stream').toString();
+        final hasKtTag = RegExp(r'\(\s*kt\s*\)|\bkiem\s*tra\b').hasMatch(_stripAccentsLower(fileName));
+
+        final readRes = await BackgroundPermissionService.instance
+            .readDocumentUriBase64(fileUri);
+        if (readRes['ok'] != true) continue;
+        final b64 = (readRes['base64'] ?? '').toString();
+        if (b64.isEmpty) continue;
+
+        final lopIds = explicitLops.isNotEmpty
+            ? explicitLops.toList()
+            : _lopHocs
+                .where((l) => (l['lop_hoc'] ?? '').toString().startsWith(khoiId))
+                .map((l) => (l['id'] ?? '').toString())
+                .where((id) => id.isNotEmpty)
+                .toList();
+
+        String lectureContent = '';
+        if (_settings.autoFillPpct) {
+          try {
+            final ppctRes = await widget.onBridgeCall('MOBILE_GADT_GET_PPCT', {
+              'khoi_id': khoiId,
+              'mon_hoc_id': monId,
+              'lop_hoc_ids': lopIds,
+              'from_time': matchedFromTime.toString(),
+              'to_time': matchedToTime.toString(),
+            });
+            if (ppctRes['ok'] == true) {
+              lectureContent = (ppctRes['content'] ?? '').toString().trim();
+            }
+          } catch (_) {}
+        }
+
+        final upRes = await widget.onBridgeCall('MOBILE_GADT_UPLOAD_FILE', {
+          'ten': '${monName.toUpperCase()} $khoiId${hasKtTag ? ' (KT)' : ''}',
+          'loai_giao_an': defaultLoai,
+          'to_chuyen_mon': defaultTbm,
+          'khoi_id': khoiId,
+          'lop_hoc_ids': lopIds,
+          'mon_hoc_ids': [monId],
+          'phan_mon_id': '0',
+          'tu_tuan_hoc_id': wk.toString(),
+          'den_tuan_hoc_id': wk.toString(),
+          'from_time': matchedFromTime.toString(),
+          'to_time': matchedToTime.toString(),
+          'chuong_trinh': 'Cơ bản',
+          'lecture_content': lectureContent,
+          'to_pdf': true,
+          'nen_pdf': true,
+          'file_name': fileName,
+          'file_mime': fileMime,
+          'file_base64': b64,
+        });
+
+        if (upRes['ok'] == true) {
+          usedUris.add(fileUri);
+          uploadedCount++;
+          final tietLbl = matchedFromTime == matchedToTime
+              ? 'Tiết $matchedFromTime'
+              : 'Tiết $matchedFromTime-$matchedToTime';
+          uploadedSummary.add('$monName $khoiId (T$wk - $tietLbl)');
+          final cid = (upRes['id'] ?? '').toString();
+          if (cid.isNotEmpty) createdIds.add(cid);
+        }
+      }
+
+      if (_settings.autoUploadAutoSubmit && createdIds.isNotEmpty) {
+        try {
+          await widget.onBridgeCall('MOBILE_GADT_SUBMIT', {'ids': createdIds});
+        } catch (_) {}
+      }
+
+      if (uploadedCount > 0 || skippedWarnings.isNotEmpty) {
+        if (uploadedCount > 0) {
+          await AutoActivityLogService.log(
+            category: 'giaoan',
+            title: 'Tự động tìm & up $uploadedCount giáo án từ thư mục',
+            detail: uploadedSummary.join(', '),
+          );
+          await _loadMyItems();
+        }
+        if (skippedWarnings.isNotEmpty) {
+          await AutoActivityLogService.log(
+            category: 'giaoan',
+            title: 'Bỏ qua ${skippedWarnings.length} mục tránh nộp nhầm',
+            detail: skippedWarnings.join('; '),
+          );
+        }
+        if (manual && mounted) {
+          final msg = uploadedCount > 0
+              ? '✅ Đã tự tìm & up $uploadedCount giáo án: ${uploadedSummary.join(', ')}${skippedWarnings.isNotEmpty ? ' • Bỏ qua: ${skippedWarnings.join('; ')}' : ''}'
+              : '⚠️ Đã bỏ qua để tránh nộp nhầm: ${skippedWarnings.join('; ')}';
+          ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+        }
+      } else if (manual && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Không khớp chắc chắn được tệp nào cho ${missingSlots.length} giáo án đang thiếu. Bấm "Hướng dẫn" để xem quy tắc đặt tên chuẩn.',
+            ),
+          ),
+        );
+      }
+    } finally {
+      _silentAutoUploadRunning = false;
+    }
+  }
+
+  void _showAutoUploadGuideDialog() {
+    showDialog<void>(
+      context: context,
+      builder: (dCtx) {
+        final cs = Theme.of(dCtx).colorScheme;
+        Widget sectionTitle(String icon, String title) => Padding(
+              padding: const EdgeInsets.only(top: 12, bottom: 4),
+              child: Text(
+                '$icon $title',
+                style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+              ),
+            );
+        Widget bullet(String text) => Padding(
+              padding: const EdgeInsets.only(left: 4, bottom: 4),
+              child: Text(
+                text,
+                style: TextStyle(fontSize: 12.5, height: 1.38, color: cs.onSurface),
+              ),
+            );
+        return AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.menu_book_rounded, color: Color(0xFF0F766E), size: 22),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Hướng dẫn đặt tên & tự động nộp',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          content: SingleChildScrollView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF0F766E).withValues(alpha: 0.1),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Text(
+                    'Công thức chuẩn (đủ 3 phần):\n[Tên Môn] + [Khối / Lớp] + [Tiết]\n(Có thể đặt trong tên tệp hoặc tên thư mục cha)',
+                    style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.4),
+                  ),
+                ),
+                sectionTitle('✅', 'Ví dụ đặt tên ĐÚNG (khớp chuẩn 100%)'),
+                bullet('• Tin học 9 Tiết 3+4.docx  (nộp tiết 3 đến 4, tất cả lớp khối 9)'),
+                bullet('• TIN HỌC 9 Tiết 8 (KT).docx  (tự giữ nhãn (KT) khi nộp)'),
+                bullet('• HĐTN,HN 7 TIẾT 25-27 (KT).docx  (hỗ trợ môn viết tắt)'),
+                bullet('• Toan 8A T12-13.pdf  (ghi rõ 8A → chỉ chọn riêng lớp 8A)'),
+                bullet('• Hoặc chia thư mục: GiaoAn / Tin 9 / Tiet 3+4.docx'),
+                sectionTitle('✨', 'Các cách viết & sai sót nhỏ vẫn hiểu được'),
+                bullet('• Viết không dấu, HOA/thường, thừa khoảng trắng đều được.'),
+                bullet('• Nối nhiều tiết bằng dấu +, -, , hoặc chữ "và", "đến" (VD: Tiết 3 + 4, Tiết 03-04, T25-27).'),
+                bullet('• Viết tắt môn: HĐTN,HN / HDTN, KHTN, LSĐL / LS-ĐL, GDCD, GDDP, GDTC, CN, MT, TA, Tin, Văn, Toán.'),
+                sectionTitle('⛔', 'Cần TRÁNH để máy không bỏ qua / không nhầm'),
+                bullet('• Thiếu tên Môn hoặc thiếu Khối (VD: Giao an tiet 8.docx).'),
+                bullet('• Ghi lẫn 2 môn hoặc 2 khối trong cùng 1 tên tệp (VD: Tin 7 8 Tiet 5.docx).'),
+                bullet('• Để 2 tệp khác tên cùng trùng 1 tiết trong cùng thư mục (VD: bản cũ + bản mới) → hãy xóa hoặc cất bản cũ ra chỗ khác.'),
+                sectionTitle('🛡️', 'Nguyên tắc an toàn tuyệt đối'),
+                bullet('• Tự động nộp ngầm chỉ tải lên khi khớp DUY NHẤT 1 Môn, 1 Khối, 1 Tiết và 1 tệp. Nếu còn nghi ngờ, app tự bỏ qua và ghi vào Nhật ký hoạt động để bạn kiểm tra.'),
+                bullet('• Khi chọn tệp thủ công, tệp nào thiếu hoặc mơ hồ sẽ hiện khung cảnh báo màu cam để bạn rà lại trước khi bấm Tải lên.'),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(dCtx),
+              child: const Text('Đã hiểu'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Future<void> _openAutoUploadFlow() async {
+    if (_busyAction) return;
+    final picked = await BackgroundPermissionService.instance.pickGiaoAnFiles();
+    if (!mounted || picked == null) return;
+    final rawFiles = (picked['files'] is List) ? (picked['files'] as List) : [];
+    if (rawFiles.isEmpty) {
+      final errs = (picked['errors'] is List)
+          ? (picked['errors'] as List).join('; ')
+          : (picked['error'] ?? 'Chưa chọn được tệp giáo án hợp lệ.').toString();
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errs)));
+      return;
+    }
+
+    final drafts = rawFiles
+        .whereType<Map>()
+        .map((f) => _parseFileToDraft(Map<String, dynamic>.from(f)))
+        .toList();
+
+    bool convertToPdf = true;
+    bool compressPdf = true;
+    bool autoSubmitAfterUpload = _settings.autoSubmitAfterSign;
+    bool isUploading = false;
+    int uploadedOk = 0;
+    int currentIdx = 0;
+    bool ppctLoaded = false;
+
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            if (!ppctLoaded && _settings.autoFillPpct) {
+              ppctLoaded = true;
+              Future(() async {
+                for (final d in drafts) {
+                  try {
+                    final res = await widget.onBridgeCall('MOBILE_GADT_GET_PPCT', {
+                      'khoi_id': d.khoiId,
+                      'mon_hoc_id': d.monId,
+                      'lop_hoc_ids': d.lopIds.toList(),
+                      'from_time': d.fromTime.toString(),
+                      'to_time': d.toTime.toString(),
+                    });
+                    if (res['ok'] == true &&
+                        (res['content'] ?? '').toString().trim().isNotEmpty) {
+                      d.lectureContent = res['content'].toString().trim();
+                      if (ctx.mounted) setModalState(() {});
+                    }
+                  } catch (_) {}
+                }
+              });
+            }
+
+            Future<void> runBatchUpload() async {
+              if (isUploading || drafts.isEmpty) return;
+              setModalState(() {
+                isUploading = true;
+                uploadedOk = 0;
+                currentIdx = 0;
+              });
+              final createdIds = <String>[];
+              for (int i = 0; i < drafts.length; i++) {
+                final d = drafts[i];
+                if (d.status == 'done') continue;
+                setModalState(() {
+                  currentIdx = i + 1;
+                  d.status = 'uploading';
+                  d.statusMsg = 'Đang tải lên vnEdu...';
+                });
+                try {
+                  final res = await widget.onBridgeCall('MOBILE_GADT_UPLOAD_FILE', {
+                    'ten': d.ten,
+                    'loai_giao_an': d.loaiId,
+                    'to_chuyen_mon': d.tbmId,
+                    'khoi_id': d.khoiId,
+                    'lop_hoc_ids': d.lopIds.toList(),
+                    'mon_hoc_ids': [d.monId],
+                    'phan_mon_id': '0',
+                    'tu_tuan_hoc_id': d.tuTuan.toString(),
+                    'den_tuan_hoc_id': d.denTuan.toString(),
+                    'from_time': d.fromTime.toString(),
+                    'to_time': d.toTime.toString(),
+                    'chuong_trinh': 'Cơ bản',
+                    'lecture_content': d.lectureContent,
+                    'to_pdf': convertToPdf,
+                    'nen_pdf': compressPdf,
+                    'file_name': d.fileName,
+                    'file_mime': d.mimeType,
+                    'file_base64': d.base64Data,
+                  });
+                  if (res['ok'] == true) {
+                    final cid = (res['id'] ?? '').toString();
+                    if (cid.isNotEmpty) createdIds.add(cid);
+                    d.status = 'done';
+                    d.statusMsg = 'Đã tải lên thành công';
+                    uploadedOk++;
+                  } else {
+                    d.status = 'error';
+                    d.statusMsg = (res['error'] ?? res['msg'] ?? 'Lỗi tải lên').toString();
+                  }
+                } catch (e) {
+                  d.status = 'error';
+                  d.statusMsg = e.toString();
+                }
+                if (ctx.mounted) setModalState(() {});
+              }
+
+              if (autoSubmitAfterUpload && createdIds.isNotEmpty) {
+                try {
+                  await widget.onBridgeCall('MOBILE_GADT_SUBMIT', {'ids': createdIds});
+                } catch (_) {}
+              }
+
+              await AutoActivityLogService.log(
+                category: 'giaoan',
+                title: 'Tự động tải lên $uploadedOk/${drafts.length} giáo án',
+                detail: drafts
+                    .where((d) => d.status == 'done')
+                    .map((d) => '${d.ten} (T${d.tuTuan})')
+                    .join(', '),
+              );
+
+              if (ctx.mounted) setModalState(() => isUploading = false);
+              await _loadMyItems();
+              if (mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(
+                    content: Text(
+                      '✅ Đã up tự động $uploadedOk/${drafts.length} giáo án${autoSubmitAfterUpload && createdIds.isNotEmpty ? ' và gửi duyệt!' : '!'}',
+                    ),
+                  ),
+                );
+              }
+            }
+
+            return Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                4,
+                16,
+                MediaQuery.of(ctx).viewInsets.bottom + 20,
+              ),
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.of(ctx).size.height * 0.85,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(Icons.cloud_upload_rounded, color: Color(0xFF0284C7)),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Up giáo án tự động (${drafts.length} tệp)',
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _showAutoUploadGuideDialog,
+                          icon: const Icon(Icons.help_outline_rounded, size: 18),
+                          label: const Text('Hướng dẫn', style: TextStyle(fontSize: 12.5)),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 4,
+                      children: [
+                        FilterChip(
+                          label: const Text('Đổi Word → PDF & nén', style: TextStyle(fontSize: 12)),
+                          selected: convertToPdf && compressPdf,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: isUploading
+                              ? null
+                              : (v) => setModalState(() {
+                                    convertToPdf = v;
+                                    compressPdf = v;
+                                  }),
+                        ),
+                        FilterChip(
+                          label: const Text('Tự gửi duyệt sau khi up', style: TextStyle(fontSize: 12)),
+                          selected: autoSubmitAfterUpload,
+                          visualDensity: VisualDensity.compact,
+                          onSelected: isUploading
+                              ? null
+                              : (v) => setModalState(() => autoSubmitAfterUpload = v),
+                        ),
+                      ],
+                    ),
+                    if (isUploading) ...[
+                      const SizedBox(height: 8),
+                      LinearProgressIndicator(
+                        value: drafts.isNotEmpty ? currentIdx / drafts.length : null,
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Đang tải lên $currentIdx/${drafts.length} giáo án...',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    Flexible(
+                      child: ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: drafts.length,
+                        separatorBuilder: (_, __) => const SizedBox(height: 8),
+                        itemBuilder: (_, idx) {
+                          final d = drafts[idx];
+                          final statusColor = d.status == 'done'
+                              ? Colors.green
+                              : (d.status == 'error'
+                                  ? Colors.red
+                                  : (d.status == 'uploading'
+                                      ? Colors.blue
+                                      : Colors.grey));
+                          return Container(
+                            padding: const EdgeInsets.all(10),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(color: statusColor.withValues(alpha: 0.4)),
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        d.fileName,
+                                        style: const TextStyle(
+                                            fontSize: 13, fontWeight: FontWeight.w700),
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    if (!isUploading && d.status != 'done')
+                                      IconButton(
+                                        icon: const Icon(Icons.close, size: 16),
+                                        padding: EdgeInsets.zero,
+                                        constraints: const BoxConstraints(),
+                                        onPressed: () =>
+                                            setModalState(() => drafts.removeAt(idx)),
+                                      ),
+                                  ],
+                                ),
+                                if (d.warnings.isNotEmpty && d.status != 'done') ...[
+                                  const SizedBox(height: 6),
+                                  Container(
+                                    width: double.infinity,
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                    decoration: BoxDecoration(
+                                      color: Colors.amber.withValues(alpha: 0.16),
+                                      borderRadius: BorderRadius.circular(8),
+                                      border: Border.all(color: Colors.amber.shade700.withValues(alpha: 0.5)),
+                                    ),
+                                    child: Text(
+                                      d.warnings.map((w) => '⚠️ $w').join('\n'),
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontWeight: FontWeight.w600,
+                                        color: Colors.amber.shade900,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                                const SizedBox(height: 6),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      flex: 3,
+                                      child: DropdownButtonFormField<String>(
+                                        value: _monHocs.any((m) => m['id'].toString() == d.monId)
+                                            ? d.monId
+                                            : null,
+                                        isDense: true,
+                                        isExpanded: true,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Môn',
+                                          border: OutlineInputBorder(),
+                                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                        ),
+                                        items: _monHocs
+                                            .map((m) => DropdownMenuItem(
+                                                  value: m['id'].toString(),
+                                                  child: Text(
+                                                    (m['mon_hoc'] ?? m['id']).toString(),
+                                                    style: const TextStyle(fontSize: 12),
+                                                    overflow: TextOverflow.ellipsis,
+                                                  ),
+                                                ))
+                                            .toList(),
+                                        onChanged: isUploading
+                                            ? null
+                                            : (v) {
+                                                if (v == null) return;
+                                                setModalState(() {
+                                                  d.monId = v;
+                                                  final mMatches = _monHocs
+                                                      .where((m) => m['id'].toString() == v)
+                                                      .map((m) => (m['mon_hoc'] ?? '').toString())
+                                                      .toList();
+                                                  final mLbl = mMatches.isNotEmpty ? mMatches.first : '';
+                                                  if (mLbl.isNotEmpty) {
+                                                    d.ten = '${mLbl.toUpperCase()} ${d.khoiId}';
+                                                  }
+                                                });
+                                              },
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      flex: 2,
+                                      child: DropdownButtonFormField<String>(
+                                        value: _khoiHocs.any((k) => k['id'].toString() == d.khoiId)
+                                            ? d.khoiId
+                                            : null,
+                                        isDense: true,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Khối',
+                                          border: OutlineInputBorder(),
+                                          contentPadding: EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                        ),
+                                        items: _khoiHocs
+                                            .map((k) => DropdownMenuItem(
+                                                  value: k['id'].toString(),
+                                                  child: Text(
+                                                    'K${k['id']}',
+                                                    style: const TextStyle(fontSize: 12),
+                                                  ),
+                                                ))
+                                            .toList(),
+                                        onChanged: isUploading
+                                            ? null
+                                            : (v) {
+                                                if (v == null) return;
+                                                setModalState(() {
+                                                  d.khoiId = v;
+                                                  d.lopIds = _lopHocs
+                                                      .where((l) => (l['lop_hoc'] ?? '')
+                                                          .toString()
+                                                          .startsWith(v))
+                                                      .map((l) => (l['id'] ?? '').toString())
+                                                      .toSet();
+                                                });
+                                              },
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    SizedBox(
+                                      width: 58,
+                                      child: TextFormField(
+                                        initialValue: d.tuTuan.toString(),
+                                        enabled: !isUploading,
+                                        keyboardType: TextInputType.number,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Tuần',
+                                          border: OutlineInputBorder(),
+                                          contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                        ),
+                                        style: const TextStyle(fontSize: 12),
+                                        onChanged: (v) {
+                                          final n = int.tryParse(v.trim());
+                                          if (n != null && n >= 1 && n <= 38) {
+                                            d.tuTuan = n;
+                                            d.denTuan = n;
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    SizedBox(
+                                      width: 58,
+                                      child: TextFormField(
+                                        initialValue: d.fromTime == d.toTime
+                                            ? d.fromTime.toString()
+                                            : '${d.fromTime}-${d.toTime}',
+                                        enabled: !isUploading,
+                                        decoration: const InputDecoration(
+                                          labelText: 'Tiết',
+                                          border: OutlineInputBorder(),
+                                          contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+                                        ),
+                                        style: const TextStyle(fontSize: 12),
+                                        onChanged: (v) {
+                                          final nums = RegExp(r'\d+')
+                                              .allMatches(v)
+                                              .map((m) => int.tryParse(m.group(0) ?? '') ?? 0)
+                                              .where((n) => n >= 1)
+                                              .toList();
+                                          if (nums.isNotEmpty) {
+                                            nums.sort();
+                                            d.fromTime = nums.first;
+                                            d.toTime = nums.last;
+                                          }
+                                        },
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                if (d.lectureContent.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    'PPCT: ${d.lectureContent}',
+                                    style: const TextStyle(
+                                        fontSize: 11.5, color: Color(0xFF0F766E)),
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ],
+                                if (d.statusMsg.isNotEmpty) ...[
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    d.statusMsg,
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: statusColor,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        onPressed: (isUploading || drafts.isEmpty)
+                            ? null
+                            : runBatchUpload,
+                        icon: const Icon(Icons.rocket_launch_rounded, size: 18),
+                        label: Text(
+                          isUploading
+                              ? 'Đang tải lên ($currentIdx/${drafts.length})...'
+                              : 'Bắt đầu up tự động (${drafts.length} tệp)',
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _openSettingsSheet() async {
     GiaoAnSettings temp = _settings;
     await showModalBottomSheet(
@@ -1225,10 +2784,13 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setModalState) {
-            Future<void> update(GiaoAnSettings next) async {
+            Future<void> update(GiaoAnSettings next, {bool reschedule = false}) async {
               setModalState(() => temp = next);
               setState(() => _settings = next);
               await GiaoAnSettings.save(next);
+              if (reschedule) {
+                await _syncUploadReminderSchedule(logAction: true);
+              }
             }
 
             return Padding(
@@ -1309,6 +2871,261 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                           style: TextStyle(fontSize: 12)),
                       onChanged: (v) => update(temp.copyWith(autoFillPpct: v)),
                     ),
+                    const Divider(height: 20),
+                    Row(
+                      children: [
+                        const Icon(Icons.folder_copy_rounded, color: Color(0xFF0F766E), size: 20),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Tự động tìm & up giáo án từ thư mục',
+                            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed: _showAutoUploadGuideDialog,
+                          icon: const Icon(Icons.help_outline_rounded, size: 17),
+                          label: const Text('Hướng dẫn', style: TextStyle(fontSize: 12)),
+                          style: TextButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      'Chọn 1 lần thư mục chứa giáo án trên máy (VD: GiaoAn/Tin 7/Tiet 15.docx). Đến tuần/tiết còn thiếu, app sẽ tự tìm đúng bài và up ngầm mà không cần nhắc.',
+                      style: TextStyle(fontSize: 12, color: Theme.of(ctx).colorScheme.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: OutlinedButton.icon(
+                            onPressed: () async {
+                              final picked = await BackgroundPermissionService.instance
+                                  .pickGiaoAnFolder();
+                              if (picked != null && picked['ok'] == true) {
+                                final uri = (picked['treeUri'] ?? '').toString();
+                                final lbl = (picked['label'] ?? 'Thư mục giáo án').toString();
+                                await update(temp.copyWith(
+                                  autoUploadFolderUri: uri,
+                                  autoUploadFolderLabel: lbl,
+                                  autoUploadEnabled: true,
+                                ));
+                              }
+                            },
+                            icon: const Icon(Icons.folder_open_rounded, size: 18),
+                            label: Text(
+                              temp.autoUploadFolderLabel.isNotEmpty
+                                  ? temp.autoUploadFolderLabel
+                                  : 'Chọn thư mục giáo án',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                        ),
+                        if (temp.autoUploadFolderUri.isNotEmpty) ...[
+                          const SizedBox(width: 8),
+                          FilledButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _runSilentFolderAutoUpload(manual: true);
+                            },
+                            icon: const Icon(Icons.bolt_rounded, size: 18),
+                            label: const Text('Up ngay'),
+                          ),
+                        ],
+                      ],
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: temp.autoUploadEnabled,
+                      title: const Text('Bật tự động tìm & up ngầm',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                      subtitle: const Text(
+                          'Tự đối chiếu tiết/tuần đang thiếu và up bài khớp trong thư mục',
+                          style: TextStyle(fontSize: 12)),
+                      onChanged: (v) => update(temp.copyWith(autoUploadEnabled: v)),
+                    ),
+                    if (temp.autoUploadEnabled) ...[
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final opt in const [
+                            ('current', 'Tuần hiện tại'),
+                            ('next', 'Tuần tới'),
+                            ('both', 'Cả 2 tuần'),
+                          ])
+                            ChoiceChip(
+                              label: Text(opt.$2, style: const TextStyle(fontSize: 12)),
+                              selected: temp.autoUploadTarget == opt.$1,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (sel) {
+                                if (sel) update(temp.copyWith(autoUploadTarget: opt.$1));
+                              },
+                            ),
+                        ],
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: temp.autoUploadAutoSubmit,
+                        title: const Text('Tự gửi duyệt ngay sau khi up ngầm',
+                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                        onChanged: (v) => update(temp.copyWith(autoUploadAutoSubmit: v)),
+                      ),
+                    ],
+                    const Divider(height: 20),
+                    const Row(
+                      children: [
+                        Icon(Icons.alarm_rounded, color: Color(0xFF0284C7), size: 20),
+                        SizedBox(width: 8),
+                        Text(
+                          'Hẹn giờ nhắc up giáo án hằng tuần',
+                          style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                        ),
+                      ],
+                    ),
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      value: temp.uploadReminderEnabled,
+                      title: const Text('Bật lịch nhắc nộp giáo án tuần mới',
+                          style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600)),
+                      subtitle: const Text(
+                          'Tự đổ chuông/thông báo theo ngày & giờ cố định hằng tuần',
+                          style: TextStyle(fontSize: 12)),
+                      onChanged: (v) => update(
+                        temp.copyWith(uploadReminderEnabled: v),
+                        reschedule: true,
+                      ),
+                    ),
+                    if (temp.uploadReminderEnabled) ...[
+                      const Text(
+                        'Chọn ngày nhắc trong tuần:',
+                        style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          for (final d in const [1, 2, 3, 4, 5, 6, 7])
+                            FilterChip(
+                              label: Text(
+                                d == 7 ? 'CN' : 'T${d + 1}',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                              selected: temp.uploadReminderWeekdays.contains(d),
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (sel) {
+                                final nextDays = List<int>.from(temp.uploadReminderWeekdays);
+                                if (sel) {
+                                  if (!nextDays.contains(d)) nextDays.add(d);
+                                } else {
+                                  nextDays.remove(d);
+                                }
+                                nextDays.sort();
+                                update(
+                                  temp.copyWith(uploadReminderWeekdays: nextDays),
+                                  reschedule: true,
+                                );
+                              },
+                            ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          const Text(
+                            'Giờ nhắc:',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                          const SizedBox(width: 10),
+                          ActionChip(
+                            avatar: const Icon(Icons.schedule_rounded, size: 16),
+                            label: Text(
+                              '${temp.uploadReminderHour.toString().padLeft(2, '0')}:${temp.uploadReminderMinute.toString().padLeft(2, '0')}',
+                              style: const TextStyle(fontWeight: FontWeight.w700),
+                            ),
+                            onPressed: () async {
+                              final picked = await showTimePicker(
+                                context: ctx,
+                                initialTime: TimeOfDay(
+                                  hour: temp.uploadReminderHour,
+                                  minute: temp.uploadReminderMinute,
+                                ),
+                              );
+                              if (picked != null) {
+                                await update(
+                                  temp.copyWith(
+                                    uploadReminderHour: picked.hour,
+                                    uploadReminderMinute: picked.minute,
+                                  ),
+                                  reschedule: true,
+                                );
+                              }
+                            },
+                          ),
+                          const Spacer(),
+                          TextButton.icon(
+                            onPressed: _testUploadReminderNow,
+                            icon: const Icon(Icons.notifications_active_outlined, size: 16),
+                            label: const Text('Thử nhắc'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final opt in const [
+                            ('voice_ring', 'Chuông + Giọng đọc'),
+                            ('ring', 'Chỉ chuông'),
+                            ('notification', 'Chỉ thông báo'),
+                          ])
+                            ChoiceChip(
+                              label: Text(opt.$2, style: const TextStyle(fontSize: 12)),
+                              selected: temp.uploadReminderAlertMode == opt.$1,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: (sel) {
+                                if (sel) {
+                                  update(
+                                    temp.copyWith(uploadReminderAlertMode: opt.$1),
+                                    reschedule: true,
+                                  );
+                                }
+                              },
+                            ),
+                        ],
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: temp.uploadReminderSkipIfDone,
+                        title: const Text('Tự bỏ qua nếu tuần tới đã nộp đủ',
+                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                        subtitle: const Text(
+                            'Không làm phiền nếu đã tải lên đủ các môn cho tuần tới',
+                            style: TextStyle(fontSize: 12)),
+                        onChanged: (v) => update(
+                          temp.copyWith(uploadReminderSkipIfDone: v),
+                          reschedule: true,
+                        ),
+                      ),
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        value: temp.uploadReminderRequireAck,
+                        title: const Text('Nhắc liên tục cho tới khi xác nhận',
+                            style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                        subtitle: const Text(
+                            'Bật màn hình nhắc & lặp lại mỗi 5 phút tới khi bấm Đã hiểu',
+                            style: TextStyle(fontSize: 12)),
+                        onChanged: (v) => update(
+                          temp.copyWith(uploadReminderRequireAck: v),
+                          reschedule: true,
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
@@ -1418,7 +3235,12 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Tùy chọn tự động',
+                    tooltip: 'Up giáo án tự động (chọn nhiều file)',
+                    icon: const Icon(Icons.cloud_upload_rounded, color: Color(0xFF0284C7)),
+                    onPressed: _busyAction ? null : _openAutoUploadFlow,
+                  ),
+                  IconButton(
+                    tooltip: 'Tùy chọn tự động & Hẹn giờ nhắc',
                     icon: const Icon(Icons.tune_rounded),
                     onPressed: _openSettingsSheet,
                   ),

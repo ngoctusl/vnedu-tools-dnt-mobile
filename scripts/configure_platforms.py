@@ -422,6 +422,8 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import android.provider.OpenableColumns
+import android.provider.DocumentsContract
 import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
@@ -439,10 +441,14 @@ class MainActivity : FlutterActivity() {{
     private var pendingFaceScanResult: MethodChannel.Result? = null
     private var pendingPersonCountResult: MethodChannel.Result? = null
     private var pendingPickJsonResult: MethodChannel.Result? = null
+    private var pendingPickGiaoAnResult: MethodChannel.Result? = null
+    private var pendingPickGiaoAnFolderResult: MethodChannel.Result? = null
     private val reqDeviceAuth = 4099
     private val reqFaceScan = 4100
     private val reqPersonCount = 4101
     private val reqPickJson = 4102
+    private val reqPickGiaoAn = 4103
+    private val reqPickGiaoAnFolder = 4104
     private val faceExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
@@ -1178,6 +1184,135 @@ class MainActivity : FlutterActivity() {{
                             result.success(mapOf("ok" to false, "error" to (e.message ?: "Không mở được trình chọn tệp")))
                         }}
                     }}
+                    "pickGiaoAnFiles" -> {{
+                        try {{
+                            pendingPickGiaoAnResult?.success(null)
+                            pendingPickGiaoAnResult = result
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {{
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true)
+                                putExtra(
+                                    Intent.EXTRA_MIME_TYPES,
+                                    arrayOf(
+                                        "application/pdf",
+                                        "application/msword",
+                                        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                        "application/vnd.ms-powerpoint",
+                                        "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                        "application/vnd.ms-excel",
+                                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                                        "application/octet-stream"
+                                    )
+                                )
+                            }}
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqPickGiaoAn)
+                        }} catch (e: Exception) {{
+                            pendingPickGiaoAnResult = null
+                            result.success(mapOf("ok" to false, "error" to (e.message ?: "Không mở được trình chọn tệp giáo án")))
+                        }}
+                    }}
+                    "pickGiaoAnFolder" -> {{
+                        try {{
+                            pendingPickGiaoAnFolderResult?.success(null)
+                            pendingPickGiaoAnFolderResult = result
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {{
+                                addFlags(
+                                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                                        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                                        Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                                )
+                            }}
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqPickGiaoAnFolder)
+                        }} catch (e: Exception) {{
+                            pendingPickGiaoAnFolderResult = null
+                            result.success(mapOf("ok" to false, "error" to (e.message ?: "Không mở được trình chọn thư mục")))
+                        }}
+                    }}
+                    "scanGiaoAnFolder" -> {{
+                        val treeUriStr = call.argument<String>("treeUri") ?: ""
+                        if (treeUriStr.isBlank()) {{
+                            result.success(mapOf("ok" to false, "error" to "Chưa chọn thư mục giáo án"))
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val treeUri = android.net.Uri.parse(treeUriStr)
+                                    val rootDocId = DocumentsContract.getTreeDocumentId(treeUri)
+                                    val allowedExt = setOf("doc", "docx", "pdf", "ppt", "pptx", "xls", "xlsx")
+                                    val found = mutableListOf<Map<String, Any>>()
+
+                                    fun walkDir(parentDocId: String, relPrefix: String, depth: Int) {{
+                                        if (depth > 4 || found.size >= 500) return
+                                        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(treeUri, parentDocId)
+                                        val proj = arrayOf(
+                                            DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                                            DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                                            DocumentsContract.Document.COLUMN_MIME_TYPE,
+                                            DocumentsContract.Document.COLUMN_SIZE
+                                        )
+                                        contentResolver.query(childrenUri, proj, null, null, null)?.use {{ cursor ->
+                                            while (cursor.moveToNext() && found.size < 500) {{
+                                                val docId = cursor.getString(0) ?: continue
+                                                val name = cursor.getString(1) ?: ""
+                                                val mime = cursor.getString(2) ?: ""
+                                                val size = if (!cursor.isNull(3)) cursor.getLong(3) else 0L
+                                                val relPath = if (relPrefix.isEmpty()) name else "$relPrefix/$name"
+                                                if (mime == DocumentsContract.Document.MIME_TYPE_DIR) {{
+                                                    walkDir(docId, relPath, depth + 1)
+                                                }} else {{
+                                                    val ext = name.substringAfterLast('.', "").lowercase()
+                                                    if (ext in allowedExt && size <= 20L * 1024L * 1024L) {{
+                                                        val docUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, docId)
+                                                        found.add(mapOf(
+                                                            "uri" to docUri.toString(),
+                                                            "name" to name,
+                                                            "relativePath" to relPath,
+                                                            "mimeType" to mime,
+                                                            "size" to size
+                                                        ))
+                                                    }}
+                                                }}
+                                            }}
+                                        }}
+                                    }}
+
+                                    walkDir(rootDocId, "", 0)
+                                    mainHandler.post {{
+                                        result.success(mapOf("ok" to true, "files" to found))
+                                    }}
+                                }} catch (e: Exception) {{
+                                    mainHandler.post {{
+                                        result.success(mapOf("ok" to false, "error" to (e.message ?: "Không đọc được thư mục giáo án")))
+                                    }}
+                                }}
+                            }}
+                        }}
+                    }}
+                    "readDocumentUriBase64" -> {{
+                        val uriStr = call.argument<String>("uri") ?: ""
+                        if (uriStr.isBlank()) {{
+                            result.success(mapOf("ok" to false, "error" to "Thiếu đường dẫn tệp"))
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val uri = android.net.Uri.parse(uriStr)
+                                    val bytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }}
+                                    if (bytes == null || bytes.isEmpty()) {{
+                                        mainHandler.post {{ result.success(mapOf("ok" to false, "error" to "Tệp trống")) }}
+                                    }} else if (bytes.size > 20 * 1024 * 1024) {{
+                                        mainHandler.post {{ result.success(mapOf("ok" to false, "error" to "Tệp vượt quá 20MB")) }}
+                                    }} else {{
+                                        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                                        mainHandler.post {{ result.success(mapOf("ok" to true, "base64" to b64, "size" to bytes.size)) }}
+                                    }}
+                                }} catch (e: Exception) {{
+                                    mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi đọc tệp"))) }}
+                                }}
+                            }}
+                        }}
+                    }}
                     else -> result.notImplemented()
                 }}
             }}
@@ -1245,6 +1380,93 @@ class MainActivity : FlutterActivity() {{
                 }} catch (e: Exception) {{
                     pending?.success(mapOf("ok" to false, "error" to (e.message ?: "Không đọc được tệp")))
                 }}
+            }} else {{
+                pending?.success(null)
+            }}
+            return
+        }}
+        if (requestCode == reqPickGiaoAn) {{
+            val pending = pendingPickGiaoAnResult
+            pendingPickGiaoAnResult = null
+            if (resultCode == Activity.RESULT_OK && data != null) {{
+                val uris = mutableListOf<android.net.Uri>()
+                val clip = data.clipData
+                if (clip != null) {{
+                    for (i in 0 until clip.itemCount) {{
+                        clip.getItemAt(i)?.uri?.let {{ uris.add(it) }}
+                    }}
+                }} else {{
+                    data.data?.let {{ uris.add(it) }}
+                }}
+                if (uris.isEmpty()) {{
+                    pending?.success(null)
+                    return
+                }}
+                faceExecutor.execute {{
+                    val items = mutableListOf<Map<String, Any>>()
+                    val errors = mutableListOf<String>()
+                    for (uri in uris) {{
+                        try {{
+                            var displayName = "giao_an.pdf"
+                            contentResolver.query(uri, null, null, null, null)?.use {{ cursor ->
+                                val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (nameIdx >= 0 && cursor.moveToFirst()) {{
+                                    val n = cursor.getString(nameIdx)
+                                    if (!n.isNullOrBlank()) displayName = n
+                                }}
+                            }}
+                            val mime = contentResolver.getType(uri) ?: "application/octet-stream"
+                            val bytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }}
+                            if (bytes == null || bytes.isEmpty()) {{
+                                errors.add("$displayName: tệp trống")
+                            }} else if (bytes.size > 20 * 1024 * 1024) {{
+                                errors.add("$displayName: vượt quá 20MB")
+                            }} else {{
+                                val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                                items.add(mapOf(
+                                    "name" to displayName,
+                                    "mimeType" to mime,
+                                    "size" to bytes.size,
+                                    "base64" to b64
+                                ))
+                            }}
+                        }} catch (e: Exception) {{
+                            errors.add(e.message ?: "Lỗi đọc tệp")
+                        }}
+                    }}
+                    mainHandler.post {{
+                        pending?.success(mapOf(
+                            "ok" to items.isNotEmpty(),
+                            "files" to items,
+                            "errors" to errors
+                        ))
+                    }}
+                }}
+            }} else {{
+                pending?.success(null)
+            }}
+            return
+        }}
+        if (requestCode == reqPickGiaoAnFolder) {{
+            val pending = pendingPickGiaoAnFolderResult
+            pendingPickGiaoAnFolderResult = null
+            if (resultCode == Activity.RESULT_OK && data?.data != null) {{
+                val treeUri = data.data!!
+                try {{
+                    contentResolver.takePersistableUriPermission(
+                        treeUri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }} catch (_: Throwable) {{}}
+                var label = treeUri.lastPathSegment ?: "Thư mục giáo án"
+                if (label.contains(":")) {{
+                    label = label.substringAfterLast(":")
+                }}
+                pending?.success(mapOf(
+                    "ok" to true,
+                    "treeUri" to treeUri.toString(),
+                    "label" to label
+                ))
             }} else {{
                 pending?.success(null)
             }}

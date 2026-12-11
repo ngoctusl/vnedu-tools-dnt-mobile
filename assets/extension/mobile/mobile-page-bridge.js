@@ -2948,6 +2948,64 @@
     };
   }
 
+  async function gadtUploadFile(payload = {}) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    const b64 = String(payload.file_base64 || '').trim();
+    const fileName = String(payload.file_name || 'giao_an.pdf').trim() || 'giao_an.pdf';
+    if (!b64) return { ok: false, error: 'Thiếu dữ liệu tệp giáo án.' };
+
+    const binStr = atob(b64);
+    const bytes = new Uint8Array(binStr.length);
+    for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+    const ext = (fileName.split('.').pop() || '').toLowerCase();
+    const fallbackMime = ext === 'pdf'
+      ? 'application/pdf'
+      : (ext === 'docx'
+        ? 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+        : (ext === 'doc' ? 'application/msword' : 'application/octet-stream'));
+    const mime = String(payload.file_mime || fallbackMime);
+    const blob = new Blob([bytes], { type: mime });
+
+    const fd = new FormData();
+    fd.append('id', String(payload.id || ''));
+    fd.append('ten', String(payload.ten || fileName.replace(/\.[^.]+$/, '')));
+    fd.append('loai_giao_an', String(payload.loai_giao_an || ''));
+    fd.append('to_chuyen_mon', String(payload.to_chuyen_mon || ''));
+    fd.append('khoi_id', String(payload.khoi_id || ''));
+    const lopIds = Array.isArray(payload.lop_hoc_ids)
+      ? payload.lop_hoc_ids
+      : String(payload.lop_hoc_id || '').split(',').filter(Boolean);
+    for (const lid of lopIds) fd.append('lop_hoc_id[]', String(lid));
+    const monIds = Array.isArray(payload.mon_hoc_ids)
+      ? payload.mon_hoc_ids
+      : String(payload.mon_hoc_id || '').split(',').filter(Boolean);
+    for (const mid of monIds) fd.append('mon_hoc_id[]', String(mid));
+    fd.append('phan_mon_id[]', String(payload.phan_mon_id || '0'));
+    fd.append('tu_tuan_hoc_id', String(payload.tu_tuan_hoc_id || '1'));
+    fd.append('den_tuan_hoc_id', String(payload.den_tuan_hoc_id || payload.tu_tuan_hoc_id || '1'));
+    fd.append('from_time', String(payload.from_time || '1'));
+    fd.append('to_time', String(payload.to_time || payload.from_time || '1'));
+    fd.append('chuong_trinh', String(payload.chuong_trinh || 'Cơ bản'));
+    fd.append('lecture_content', String(payload.lecture_content || ''));
+    fd.append('file_url', '');
+    fd.append('file_name', '');
+    fd.append('toPdf', payload.to_pdf === false ? 'false' : 'true');
+    fd.append('nenPdf', payload.nen_pdf === false ? 'false' : 'true');
+    fd.append('description', String(payload.description || ''));
+    fd.append('file', blob, fileName);
+
+    const url = `${origin}/v5/?call=edu.gadt.saveGiaoAn&my_token=${encodeURIComponent(token)}&app_nam_hoc=${encodeURIComponent(year)}&so_ke_hoach=0&my_user_id=${encodeURIComponent(uid)}`;
+    const res = await gadtJsonFetch(url, { method: 'POST', body: fd });
+    const createdId = res && res.data && res.data.id ? String(res.data.id) : '';
+    return {
+      ok: res && res.success !== false,
+      id: createdId,
+      msg: (res && res.msg) || 'Đã tải lên giáo án.',
+      data: res && res.data ? res.data : null,
+    };
+  }
+
   async function gadtViewUrl(payload = {}) {
     const origin = getOrigin();
     const params = {
@@ -3267,6 +3325,13 @@
 
       if (request.action === 'MOBILE_GADT_SAVE_META') {
         gadtSaveMeta(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_UPLOAD_FILE') {
+        gadtUploadFile(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

@@ -232,6 +232,64 @@ class BackgroundPermissionService {
     return {'ok': false, 'error': 'Không đọc được tệp PDF.'};
   }
 
+  Future<Map<String, dynamic>?> pickGiaoAnFolder() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res =
+          await _channel.invokeMapMethod<String, dynamic>('pickGiaoAnFolder');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
+  Future<Map<String, dynamic>> scanGiaoAnFolder(String treeUri) async {
+    if (!Platform.isAndroid || treeUri.trim().isEmpty) {
+      return {'ok': false, 'error': 'Chưa chọn thư mục giáo án.'};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'scanGiaoAnFolder',
+        {'treeUri': treeUri},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return {'ok': false, 'error': 'Không đọc được thư mục.'};
+  }
+
+  Future<Map<String, dynamic>> readDocumentUriBase64(String uri) async {
+    if (!Platform.isAndroid || uri.trim().isEmpty) {
+      return {'ok': false, 'error': 'Thiếu đường dẫn tệp.'};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'readDocumentUriBase64',
+        {'uri': uri},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return {'ok': false, 'error': 'Không đọc được nội dung tệp.'};
+  }
+
+  Future<Map<String, dynamic>?> pickGiaoAnFiles() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res =
+          await _channel.invokeMapMethod<String, dynamic>('pickGiaoAnFiles');
+      if (res != null) {
+        return Map<String, dynamic>.from(res);
+      }
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
   Future<Map<String, dynamic>?> pickBackupJsonFile() async {
     if (!Platform.isAndroid) return null;
     try {
