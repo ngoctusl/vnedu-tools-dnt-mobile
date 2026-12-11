@@ -17,9 +17,9 @@
     meta.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=0.8, maximum-scale=3.0, user-scalable=yes');
   } else {
     var sw = Math.min(window.screen.width || 390, window.screen.height || 844);
-    var targetW = 680;
-    var initScale = Math.max(0.45, Math.min(1.0, sw / targetW)).toFixed(3);
-    meta.setAttribute('content', 'width=' + targetW + ', initial-scale=' + initScale + ', minimum-scale=0.32, maximum-scale=3.5, user-scalable=yes');
+    var targetW = 980;
+    var initScale = Math.max(0.32, Math.min(1.0, sw / targetW)).toFixed(3);
+    meta.setAttribute('content', 'width=' + targetW + ', initial-scale=' + initScale + ', minimum-scale=0.25, maximum-scale=4.0, user-scalable=yes');
   }
 
   if (isSso) return;
@@ -53,6 +53,11 @@
 
         if (r.height > safeH) {
           el.style.top = '4px';
+          var bodyEl = el.querySelector('.x-window-body');
+          if (bodyEl) {
+            bodyEl.style.maxHeight = Math.max(220, safeH - 86) + 'px';
+            bodyEl.style.overflow = 'auto';
+          }
         } else {
           var curTop = parseFloat(el.style.top);
           if (!isNaN(curTop)) {

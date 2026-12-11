@@ -5778,6 +5778,126 @@
     let isFetchingUnsignedAlerts = false;
     let hasAutoFetchedUnsignedThisLoad = false;
 
+    // Đọc động cấu trúc cột (Buổi Sáng/Chiều + Thứ 2..CN) từ chính hàng tiêu đề HTML bảng Thống kê SĐB (Mẫu 1)
+    // Tránh lệch cột/sai thứ/sai buổi khi mẫu thống kê có thêm cột (Tổng, Tổ, CN, hoặc xếp nhóm theo Thứ)
+    function parseThongKeMau1ColumnMap(doc) {
+        const tables = Array.from(doc.querySelectorAll('table'));
+        let bestTable = null;
+        let maxDataRows = -1;
+        for (const tbl of tables) {
+            let cnt = 0;
+            tbl.querySelectorAll('tr').forEach(tr => {
+                const c0 = (tr.cells[0]?.innerText || tr.cells[0]?.textContent || '').trim();
+                if (/^\d+$/.test(c0) && tr.cells.length >= 10) cnt++;
+            });
+            if (cnt > maxDataRows) {
+                maxDataRows = cnt;
+                bestTable = tbl;
+            }
+        }
+        if (!bestTable) return { table: null, slots: [], gvCol: 1, monCol: 2, lopCol: 4 };
+
+        const allRows = Array.from(bestTable.querySelectorAll('tr'));
+        const headerRows = [];
+        for (const tr of allRows) {
+            const c0 = (tr.cells[0]?.innerText || tr.cells[0]?.textContent || '').trim();
+            if (/^\d+$/.test(c0) && tr.cells.length >= 10) break;
+            if (tr.cells.length > 0) headerRows.push(tr);
+        }
+
+        const grid = [];
+        headerRows.forEach((tr, rIdx) => {
+            if (!grid[rIdx]) grid[rIdx] = [];
+            let cIdx = 0;
+            Array.from(tr.cells).forEach(cell => {
+                while (grid[rIdx][cIdx] !== undefined) cIdx++;
+                const txt = (cell.innerText || cell.textContent || '').replace(/\s+/g, ' ').trim();
+                const cs = Math.max(1, parseInt(cell.getAttribute('colspan') || '1', 10) || 1);
+                const rs = Math.max(1, parseInt(cell.getAttribute('rowspan') || '1', 10) || 1);
+                for (let dr = 0; dr < rs; dr++) {
+                    if (!grid[rIdx + dr]) grid[rIdx + dr] = [];
+                    for (let dc = 0; dc < cs; dc++) {
+                        grid[rIdx + dr][cIdx + dc] = txt;
+                    }
+                }
+                cIdx += cs;
+            });
+        });
+
+        const numCols = grid.reduce((m, row) => Math.max(m, (row || []).length), 0);
+        const colLabels = [];
+        for (let c = 0; c < numCols; c++) {
+            const parts = [];
+            for (let r = 0; r < grid.length; r++) {
+                const v = (grid[r] && grid[r][c]) ? grid[r][c] : '';
+                if (v && parts[parts.length - 1] !== v) parts.push(v);
+            }
+            colLabels.push(parts.join(' | '));
+        }
+
+        const detectThu = (s) => {
+            const n = normVnStr(s);
+            if (/\b(?:chu\s*nhat|cn)\b/.test(n)) return 8;
+            const m = n.match(/(?:thu\s*|t\s*)([2-7])\b/);
+            if (m) return parseInt(m[1], 10);
+            const leaf = normVnStr((s.split('|').pop() || '').trim());
+            if (/^[2-7]$/.test(leaf)) return parseInt(leaf, 10);
+            return 0;
+        };
+        const detectBuoi = (s) => {
+            const n = normVnStr(s);
+            const hasSang = /\bsang\b/.test(n);
+            const hasChieu = /\bchieu\b/.test(n);
+            if (hasChieu && !hasSang) return 'Chiều';
+            if (hasSang && !hasChieu) return 'Sáng';
+            const leaf = normVnStr((s.split('|').pop() || '').trim());
+            if (leaf === 'c') return 'Chiều';
+            if (leaf === 's') return 'Sáng';
+            return '';
+        };
+
+        const slots = [];
+        let gvCol = 1, monCol = 2, lopCol = 4;
+        colLabels.forEach((lbl, colIdx) => {
+            const norm = normVnStr(lbl);
+            if (norm.includes('giao vien') || norm.includes('ho ten') || norm.includes('ho va ten')) gvCol = colIdx;
+            else if (!norm.includes('chuyen mon') && (norm.includes('mon hoc') || norm === 'mon')) monCol = colIdx;
+            else if (norm === 'lop' || norm.includes('ten lop') || norm.includes('lop day') || norm.includes('cac lop')) lopCol = colIdx;
+
+            if (norm.includes('tong') || norm.includes('cong')) return;
+            const thuNum = detectThu(lbl);
+            const buoi = detectBuoi(lbl);
+            if (thuNum >= 2 && thuNum <= 8 && buoi) {
+                slots.push({ colIdx, thuNum, buoi });
+            }
+        });
+
+        if (slots.length === 0) {
+            const dayCols = [];
+            colLabels.forEach((lbl, colIdx) => {
+                const norm = normVnStr(lbl);
+                if (norm.includes('tong') || norm.includes('cong')) return;
+                const thuNum = detectThu(lbl);
+                if (thuNum >= 2 && thuNum <= 8) dayCols.push({ colIdx, thuNum });
+            });
+            if (dayCols.length >= 6) {
+                const seenThu = new Set();
+                let inAfternoon = false;
+                dayCols.forEach(dc => {
+                    if (seenThu.has(dc.thuNum)) inAfternoon = true;
+                    seenThu.add(dc.thuNum);
+                    slots.push({ colIdx: dc.colIdx, thuNum: dc.thuNum, buoi: inAfternoon ? 'Chiều' : 'Sáng' });
+                });
+            } else {
+                for (let s = 0; s < 12; s++) {
+                    slots.push({ colIdx: 6 + s, thuNum: (s % 6) + 2, buoi: s < 6 ? 'Sáng' : 'Chiều' });
+                }
+            }
+        }
+
+        return { table: bestTable, slots, gvCol, monCol, lopCol };
+    }
+
     async function fetchUnsignedAlertsForRecentWeeks() {
         if (isFetchingUnsignedAlerts) return { ok: false, error: 'Đang kiểm tra các tiết chưa ký...' };
         isFetchingUnsignedAlerts = true;
@@ -5823,16 +5943,28 @@
                     }
                 }
                 const weekLbg = lbgLessons.filter(l => String(l.weekKey || '').replace(/\D/g, '') === wStr);
-                const lookupTiet = (lopStr, monStr, thuNum) => {
+                const lookupTiet = (lopStr, monStr, thuNum, buoiStr) => {
                     const lops = String(lopStr || '').split(/[,;]/).map(s => s.trim().toUpperCase()).filter(Boolean);
                     const mNorm = normVnStr(monStr);
+                    const wantChieu = normVnStr(buoiStr || '').includes('chieu');
+                    const wantSang = normVnStr(buoiStr || '').includes('sang');
                     const matched = weekLbg.filter(l => {
                         const lLop = String(l.lop || '').toUpperCase();
                         if (lops.length > 0 && !lops.includes(lLop)) return false;
                         const lm = normVnStr(l.mon);
                         if (!(lm === mNorm || lm.includes(mNorm) || mNorm.includes(lm))) return false;
                         const lThu = l.thuNum || parseInt(String(l.thu || '').match(/\d/)?.[0] || '0', 10);
-                        return lThu === thuNum;
+                        if (lThu !== thuNum) return false;
+                        if (wantChieu || wantSang) {
+                            const lb = normVnStr(l.buoi || '');
+                            if (lb) {
+                                const isC = lb.includes('chieu') || lb === '2';
+                                const isS = lb.includes('sang') || lb === '1';
+                                if (wantChieu && isS && !isC) return false;
+                                if (wantSang && isC && !isS) return false;
+                            }
+                        }
+                        return true;
                     });
                     if (!matched.length) return '—';
                     return matched.map(l => {
@@ -5853,19 +5985,22 @@
                 });
                 if (!resp.ok) return [];
                 const doc = new DOMParser().parseFromString(await resp.text(), 'text/html');
+                const colMap = parseThongKeMau1ColumnMap(doc);
                 const found = [];
-                doc.querySelectorAll('table tr').forEach(tr => {
-                    const cells = Array.from(tr.cells).map(c => (c.innerText || '').replace(/\s+/g, ' ').trim());
-                    if (cells.length < 18 || !/^\d+$/.test(cells[0])) return;
-                    const gv = cells[1] || '';
+                const targetRows = colMap.table ? colMap.table.querySelectorAll('tr') : doc.querySelectorAll('table tr');
+                targetRows.forEach(tr => {
+                    const cells = Array.from(tr.cells).map(c => (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim());
+                    if (cells.length < 10 || !/^\d+$/.test(cells[0])) return;
+                    const gv = cells[colMap.gvCol] || '';
                     if (!teacherNorm || !normVnStr(gv).includes(teacherNorm)) return;
-                    const mon = cells[2] || '';
-                    const lop = cells[4] || '';
-                    for (let slot = 0; slot < 12; slot++) {
-                        const cnt = parseInt(cells[6 + slot], 10) || 0;
+                    const mon = cells[colMap.monCol] || '';
+                    const lop = cells[colMap.lopCol] || '';
+                    for (const sl of colMap.slots) {
+                        if (sl.colIdx >= cells.length) continue;
+                        const cnt = parseInt(cells[sl.colIdx], 10) || 0;
                         if (cnt <= 0) continue;
-                        const buoi = slot < 6 ? 'Sáng' : 'Chiều';
-                        const thuNum = (slot % 6) + 2;
+                        const buoi = sl.buoi;
+                        const thuNum = sl.thuNum;
                         let ngay = '', dMs = NaN;
                         if (!isNaN(mondayStartMs)) {
                             const d = new Date(mondayStartMs + (thuNum - 2) * 86400000);
@@ -5877,9 +6012,9 @@
                             tuan: wNum,
                             ngay,
                             thuNum,
-                            thuBuoi: `T${thuNum} • ${buoi}`,
+                            thuBuoi: `${thuNum === 8 ? 'CN' : 'T' + thuNum} • ${buoi}`,
                             buoi,
-                            tiet: lookupTiet(lop, mon, thuNum),
+                            tiet: lookupTiet(lop, mon, thuNum, buoi),
                             lop,
                             mon,
                             soTiet: cnt
@@ -5980,16 +6115,28 @@
 
             // Lập bảng tra cứu nhanh Tiết mấy từ lbgLessons của tuần targetWeek
             const weekLbg = lbgLessons.filter(l => String(l.weekKey || '').replace(/\D/g, '') === targetWeek);
-            const lookupTietFromLbg = (lopStr, monStr, thuNum) => {
+            const lookupTietFromLbg = (lopStr, monStr, thuNum, buoiStr) => {
                 const lops = String(lopStr || '').split(/[,;]/).map(s => s.trim().toUpperCase()).filter(Boolean);
                 const mNorm = normVnStr(monStr);
+                const wantChieu = normVnStr(buoiStr || '').includes('chieu');
+                const wantSang = normVnStr(buoiStr || '').includes('sang');
                 const matched = weekLbg.filter(l => {
                     const lLop = String(l.lop || '').toUpperCase();
                     if (lops.length > 0 && !lops.includes(lLop)) return false;
                     const lm = normVnStr(l.mon);
                     if (!(lm === mNorm || lm.includes(mNorm) || mNorm.includes(lm))) return false;
                     const lThu = l.thuNum || parseInt(String(l.thu || '').match(/\d/)?.[0] || '0', 10);
-                    return lThu === thuNum;
+                    if (lThu !== thuNum) return false;
+                    if (wantChieu || wantSang) {
+                        const lb = normVnStr(l.buoi || '');
+                        if (lb) {
+                            const isC = lb.includes('chieu') || lb === '2';
+                            const isS = lb.includes('sang') || lb === '1';
+                            if (wantChieu && isS && !isC) return false;
+                            if (wantSang && isC && !isS) return false;
+                        }
+                    }
+                    return true;
                 });
                 if (!matched.length) return '';
                 return matched.map(l => {
@@ -6037,27 +6184,30 @@
             const myItemsAllWeek = [];
             let skippedFuture = 0;
 
-            doc.querySelectorAll('table tr').forEach(tr => {
-                const cells = Array.from(tr.cells).map(c => (c.innerText || '').replace(/\s+/g, ' ').trim());
-                if (cells.length < 18) return;
+            const colMap = parseThongKeMau1ColumnMap(doc);
+            const targetRows = colMap.table ? colMap.table.querySelectorAll('tr') : doc.querySelectorAll('table tr');
+            targetRows.forEach(tr => {
+                const cells = Array.from(tr.cells).map(c => (c.innerText || c.textContent || '').replace(/\s+/g, ' ').trim());
+                if (cells.length < 10) return;
                 const stt = cells[0];
                 if (!/^\d+$/.test(stt)) return;
 
-                const gv = cells[1] || '';
-                const mon = cells[2] || '';
-                const lop = cells[4] || '';
+                const gv = cells[colMap.gvCol] || '';
+                const mon = cells[colMap.monCol] || '';
+                const lop = cells[colMap.lopCol] || '';
                 const isMine = Boolean(teacherNorm && normVnStr(gv).includes(teacherNorm));
 
-                for (let slot = 0; slot < 12; slot++) {
-                    const cnt = parseInt(cells[6 + slot], 10) || 0;
+                for (const sl of colMap.slots) {
+                    if (sl.colIdx >= cells.length) continue;
+                    const cnt = parseInt(cells[sl.colIdx], 10) || 0;
                     if (cnt <= 0) continue;
-                    const buoi = slot < 6 ? 'Sáng' : 'Chiều';
-                    const thuNum = (slot % 6) + 2;
-                    const thuLabel = `Thứ ${thuNum}`;
+                    const buoi = sl.buoi;
+                    const thuNum = sl.thuNum;
+                    const thuLabel = thuNum === 8 ? 'Chủ nhật' : `Thứ ${thuNum}`;
                     const { ngay, dMs } = formatDateFromThu(thuNum);
                     const isFuture = !isNaN(dMs) && dMs > todayEndMs;
 
-                    const tietTxt = isMine ? lookupTietFromLbg(lop, mon, thuNum) : '';
+                    const tietTxt = isMine ? lookupTietFromLbg(lop, mon, thuNum, buoi) : '';
                     const item = {
                         ngay,
                         thuNum,
