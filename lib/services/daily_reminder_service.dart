@@ -376,7 +376,7 @@ class DailyReminderService {
           final title = '🏫 Chuẩn bị đi trường ($buoiText • Tiết $tiet)';
           final body =
               'Còn ${settings.teachLeadMinutes} phút nữa đến Tiết $tiet (${range.startLabel}) lớp ${les.lop} - ${les.mon}.';
-          final lopSpoken = LessonAlarmSettings.formatClassNameForVietnameseTts(les.lop);
+          final lopSpoken = LessonBellSettings.formatClassNameForVietnameseTts(les.lop);
           final voice =
               'Nhắc thông báo chuẩn bị đi trường. Còn ${settings.teachLeadMinutes} phút nữa đến tiết $tiet, lúc ${range.startLabel}, lớp $lopSpoken, môn ${les.mon}.';
 
@@ -396,7 +396,7 @@ class DailyReminderService {
     if (settings.remindHomeroom) {
       final clsLabel = hrClass.isNotEmpty ? ' lớp $hrClass' : '';
       final clsSpokenLabel = hrClass.isNotEmpty
-          ? ' lớp ${LessonAlarmSettings.formatClassNameForVietnameseTts(hrClass)}'
+          ? ' lớp ${LessonBellSettings.formatClassNameForVietnameseTts(hrClass)}'
           : '';
       for (int offset = 0; offset < horizonDays; offset++) {
         final d = DateTime(refNow.year, refNow.month, refNow.day + offset);
@@ -514,11 +514,11 @@ class DailyReminderService {
     final triggerAt = DateTime.now().add(const Duration(seconds: 5));
     final repeatInterval = settings.repeatIntervalMinutes.clamp(1, 30);
     final repeatMax = settings.repeatMaxCount.clamp(2, 25);
-    final sampleClass = settings.homeroomClass.trim().isNotEmpty
-        ? settings.homeroomClass.trim()
+    final sampleClass = settings.homeroomClassOverride.trim().isNotEmpty
+        ? settings.homeroomClassOverride.trim()
         : '7A1';
     final spokenClass =
-        LessonAlarmSettings.formatClassNameForVietnameseTts(sampleClass);
+        LessonBellSettings.formatClassNameForVietnameseTts(sampleClass);
     await BackgroundPermissionService.instance.scheduleNativeLessonAlarm(
       id: maxAlarmId,
       triggerAt: triggerAt,

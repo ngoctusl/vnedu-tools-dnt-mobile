@@ -1319,7 +1319,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                 'Q' to "quy", 'R' to "rờ", 'S' to "ét", 'T' to "tê", 'U' to "u",
                 'V' to "vê", 'X' to "ích", 'Y' to "y"
             )
-            val rx = Regex("\\b(\\d{{1,2}})\\s*([A-Za-zĐđ])\\s*(\\d+)\\b")
+            val rx = Regex("\\\\b(\\\\d{{1,2}})\\\\s*([A-Za-zĐđ])\\\\s*(\\\\d+)\\\\b")
             return rx.replace(input) {{ m ->
                 val grade = m.groupValues[1]
                 val ch = m.groupValues[2].uppercase(Locale.ROOT).firstOrNull()
