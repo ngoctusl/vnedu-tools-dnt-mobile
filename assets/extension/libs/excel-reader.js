@@ -2615,7 +2615,7 @@
             'STT', 'Họ và tên giáo viên', 'Chức vụ / Ghi chú', 'ĐM/tuần',
             'Tiết CN', 'Tiết KN', 'Tổng CN+KN', 'Thực dạy SĐB',
             'Tổng thực dạy', 'Tổng định mức', 'Thừa/Thiếu', 'Tiết thanh toán',
-            'HSL', 'PC TN (%)', 'PC VK (%)', 'PC CV', 'PC khác',
+            'HSL', 'PC TN (%)', 'PC VK (%)', 'PC CV', 'PC riêng',
             'Tổng HS tháng', '1 tiết TG (đ)', 'Tổng tiền thừa giờ (đ)'
         ];
         sumHeaders.forEach((h, ci) => setCell(curRow, ci, h, ci === 19 || ci === 11 ? 2 : 3));

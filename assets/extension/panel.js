@@ -3314,6 +3314,8 @@ document.addEventListener('DOMContentLoaded', () => {
     const sdbLuongCoSo = document.getElementById('sdbLuongCoSo');
     const sdbPcThamNien = document.getElementById('sdbPcThamNien');
     const sdbPcChucVu = document.getElementById('sdbPcChucVu');
+    const sdbPcKhuVuc = document.getElementById('sdbPcKhuVuc');
+    const sdbPcUuDai = document.getElementById('sdbPcUuDai');
     const sdbPcKhac = document.getElementById('sdbPcKhac');
     const sdbTyLeThuaGio = document.getElementById('sdbTyLeThuaGio');
     const sdbResOtPctLbl = document.getElementById('sdbResOtPctLbl');
@@ -3530,13 +3532,15 @@ document.addEventListener('DOMContentLoaded', () => {
         const scope = getActiveSdbScope();
         const effLessons = scope.effectiveLessons || scope.lessons;
         const signedCount = effLessons.length;
-        const dinhMuc = Math.max(1, parseFloat(sdbDinhMuc?.value) || 19);
+        const dinhMuc = Math.max(1, parseFloat(sdbDinhMuc?.value) || 20);
         const kiemNhiem = Math.max(0, parseFloat(sdbKiemNhiem?.value) || 0);
         const soTuan = Math.max(1, parseFloat(sdbSoTuanTinh?.value) || 1);
         const heSo = getCurrentSalaryHeSo();
         const luongCoSo = Math.max(0, parseFloat(sdbLuongCoSo?.value) || 2530000);
         const pcTnPct = Math.max(0, parseFloat(sdbPcThamNien?.value) || 0);
         const pcCv = Math.max(0, parseFloat(sdbPcChucVu?.value) || 0);
+        const pcKv = Math.max(0, parseFloat(sdbPcKhuVuc?.value) || 0);
+        const pcUdPct = Math.max(0, parseFloat(sdbPcUuDai?.value) || 0);
         const pcKhac = Math.max(0, parseFloat(sdbPcKhac?.value) || 0);
         const tyLeThuaPct = Math.max(1, parseFloat(sdbTyLeThuaGio?.value) || 150);
         const tyLeThuaMul = tyLeThuaPct / 100;
@@ -3544,8 +3548,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sdbHeSoDisplay) sdbHeSoDisplay.textContent = `HS: ${heSo.toFixed(2)}`;
         if (sdbResOtPctLbl) sdbResOtPctLbl.textContent = String(tyLeThuaPct);
 
-        // Phụ cấp thâm niên nhà giáo tính trên (hệ số lương + phụ cấp chức vụ lãnh đạo nếu có)
-        const tongHeSoThang = (heSo + pcCv) * (1 + pcTnPct / 100) + pcKhac;
+        // Theo TT 21/2025/TT-BGDĐT & giải đáp Bộ GD&ĐT (02/2026):
+        // PC thâm niên + PC ưu đãi/thu hút tính trên (HSL + PC CV); PC khu vực & PC khác cộng trực tiếp theo hệ số
+        const tongHeSoThang = (heSo + pcCv) * (1 + (pcTnPct + pcUdPct) / 100) + pcKv + pcKhac;
         const tongLuong12Thang = tongHeSoThang * luongCoSo * 12;
         const tien1TietChuan = tongLuong12Thang / (dinhMuc * 52);
         const tien1TietThem = tien1TietChuan * tyLeThuaMul;
@@ -3553,7 +3558,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const dinhMucThuc = Math.max(0, (dinhMuc - kiemNhiem) * soTuan);
         const chenhLech = signedCount - dinhMucThuc;
         const soTietThua = Math.max(0, chenhLech);
-        const soTietThanhToan = Math.min(soTietThua, 200);
+        const maxCapSdb = Math.max(1, parseInt(window.__dntActiveMaxCapPeriods, 10) || 200);
+        const soTietThanhToan = Math.min(soTietThua, maxCapSdb);
         const tongTien = soTietThanhToan * tien1TietThem;
 
         sdbResSigned.textContent = scope.projectedAddedCount > 0 ? `${signedCount} (+${scope.projectedAddedCount} T${scope.projectedWeek})` : String(signedCount);
@@ -3572,7 +3578,7 @@ document.addEventListener('DOMContentLoaded', () => {
         sdbResUnitOt.textContent = fmtVnd(tien1TietThem);
         sdbResTotalMoney.textContent = fmtVnd(tongTien);
 
-        const hsFormulaStr = `(${heSo.toFixed(2)} + ${pcCv.toFixed(2)}) × (1 + ${pcTnPct}%) + ${pcKhac.toFixed(2)} = ${tongHeSoThang.toFixed(4)}`;
+        const hsFormulaStr = `(${heSo.toFixed(2)} + ${pcCv.toFixed(2)}) × (1 + ${pcTnPct}% + ${pcUdPct}%) + ${pcKv.toFixed(2)} + ${pcKhac.toFixed(2)} = ${tongHeSoThang.toFixed(4)}`;
         const luong12Str = `${tongHeSoThang.toFixed(4)} × ${fmtVnd(luongCoSo)} × 12 = ${fmtVnd(tongLuong12Thang)}`;
         const stdTip =
             `Công thức 1 tiết chuẩn (TT 21/2025/TT-BGDĐT):
@@ -3637,15 +3643,18 @@ document.addEventListener('DOMContentLoaded', () => {
             sdbRefreshBaseSalaryBtn.disabled = true;
             sdbRefreshBaseSalaryBtn.textContent = '⏳';
         }
-        chrome.runtime.sendMessage({ action: 'FETCH_BASE_SALARY_ONLINE', force }, (res) => {
+        chrome.runtime.sendMessage({ action: 'FETCH_OVERTIME_LAW_ONLINE', force, silent: !force }, (res) => {
             if (force && sdbRefreshBaseSalaryBtn) {
                 sdbRefreshBaseSalaryBtn.disabled = false;
                 sdbRefreshBaseSalaryBtn.textContent = '🔄';
             }
-            if (chrome.runtime.lastError || !res || !res.ok || !res.value) return;
+            const valFound = res?.baseSalary || res?.value;
+            if (chrome.runtime.lastError || !res || !res.ok || !valFound) return;
+            if (res.maxCapPeriods) window.__dntActiveMaxCapPeriods = parseInt(res.maxCapPeriods, 10) || 200;
             const curVal = parseInt(sdbLuongCoSo.value, 10) || 0;
-            const newVal = parseInt(res.value, 10) || 2530000;
-            const note = `Lương cơ sở ${newVal.toLocaleString('vi-VN')} đ${res.decree ? ` (NĐ ${res.decree})` : ''}${res.source ? ` • Nguồn: ${res.source}` : ''}`;
+            const newVal = parseInt(valFound, 10) || 2530000;
+            const decLabel = res.salaryDecree || (res.decree ? `NĐ ${res.decree}` : '');
+            const note = `Lương cơ sở ${newVal.toLocaleString('vi-VN')} đ${decLabel ? ` (${decLabel})` : ''}${res.overtimeLaw ? ` • ${res.overtimeLaw}` : ''}${res.source ? ` • ${res.source}` : ''}`;
             sdbLuongCoSo.title = note;
             if (sdbRefreshBaseSalaryBtn) sdbRefreshBaseSalaryBtn.title = `${note} — Bấm để kiểm tra lại online`;
             if (force || curVal === 0 || curVal === 2340000 || newVal > curVal) {
@@ -3676,7 +3685,7 @@ document.addEventListener('DOMContentLoaded', () => {
             autoLoadBg: sdbAutoLoadBg?.checked === true,
             assumeFullCurrentWeek: sdbAssumeFullCurrentWeek?.checked === true,
             scanAllSchool: sdbScanAllSchool?.checked === true,
-            dinhMuc: sdbDinhMuc?.value || '19',
+            dinhMuc: sdbDinhMuc?.value || '20',
             kiemNhiem: sdbKiemNhiem?.value || '4',
             soTuanTinh: sdbSoTuanTinh?.value || '14',
             hangGv: sdbHangGv?.value || 'III',
@@ -3684,6 +3693,8 @@ document.addEventListener('DOMContentLoaded', () => {
             luongCoSo: sdbLuongCoSo?.value || '2530000',
             pcThamNien: sdbPcThamNien?.value || '0',
             pcChucVu: sdbPcChucVu?.value || '0',
+            pcKhuVuc: sdbPcKhuVuc?.value || '0',
+            pcUuDai: sdbPcUuDai?.value || '0',
             pcKhac: sdbPcKhac?.value || '0',
             tyLeThuaGio: sdbTyLeThuaGio?.value || '150',
             minConsecutiveWeeks: sdbMinConsecutiveWeeks?.value || '2',
@@ -3714,6 +3725,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (sdbLuongCoSo && c.luongCoSo && String(c.luongCoSo) !== '2340000') sdbLuongCoSo.value = c.luongCoSo;
         if (sdbPcThamNien && c.pcThamNien !== undefined) sdbPcThamNien.value = c.pcThamNien;
         if (sdbPcChucVu && c.pcChucVu !== undefined) sdbPcChucVu.value = c.pcChucVu;
+        if (sdbPcKhuVuc && c.pcKhuVuc !== undefined) sdbPcKhuVuc.value = c.pcKhuVuc;
+        if (sdbPcUuDai && c.pcUuDai !== undefined) sdbPcUuDai.value = c.pcUuDai;
         if (sdbPcKhac && c.pcKhac !== undefined) sdbPcKhac.value = c.pcKhac;
         if (sdbTyLeThuaGio && c.tyLeThuaGio !== undefined) sdbTyLeThuaGio.value = c.tyLeThuaGio;
         if (sdbMinConsecutiveWeeks && c.minConsecutiveWeeks !== undefined) sdbMinConsecutiveWeeks.value = c.minConsecutiveWeeks;
@@ -4000,7 +4013,7 @@ document.addEventListener('DOMContentLoaded', () => {
             saveSdbSalaryConfig();
         });
     }
-    [sdbConcurrency, sdbAutoLoadBg, sdbAssumeFullCurrentWeek, sdbScanAllSchool, sdbDinhMuc, sdbKiemNhiem, sdbSoTuanTinh, sdbBacLuong, sdbLuongCoSo, sdbPcThamNien, sdbPcChucVu, sdbPcKhac, sdbTyLeThuaGio].forEach(el => {
+    [sdbConcurrency, sdbAutoLoadBg, sdbAssumeFullCurrentWeek, sdbScanAllSchool, sdbDinhMuc, sdbKiemNhiem, sdbSoTuanTinh, sdbBacLuong, sdbLuongCoSo, sdbPcThamNien, sdbPcChucVu, sdbPcKhuVuc, sdbPcUuDai, sdbPcKhac, sdbTyLeThuaGio].forEach(el => {
         if (el) {
             el.addEventListener('input', saveSdbSalaryConfig);
             el.addEventListener('change', saveSdbSalaryConfig);
@@ -5343,6 +5356,8 @@ document.addEventListener('DOMContentLoaded', () => {
         const reloadBtn = document.getElementById('schoolOtReloadBtn');
         const forceReloadBtn = document.getElementById('schoolOtForceReloadBtn');
         const stopBtn = document.getElementById('schoolOtStopBtn');
+        const updateLawBtn = document.getElementById('schoolOtUpdateLawBtn');
+        const sharedHintEl = document.getElementById('schoolOtSharedHint');
         const fullStatBtn = document.getElementById('schoolOtFullStatBtn');
         const exportBtn = document.getElementById('schoolOtExportExcelBtn');
         const progressWrap = document.getElementById('schoolOtProgressWrap');
@@ -5358,7 +5373,11 @@ document.addEventListener('DOMContentLoaded', () => {
         const baseSalaryInput = document.getElementById('schoolOtBaseSalary');
         const refreshBaseSalaryBtn = document.getElementById('schoolOtRefreshBaseSalaryBtn');
         const ratePctInput = document.getElementById('schoolOtRatePct');
+        const commonPcKvInput = document.getElementById('schoolOtCommonPcKv');
+        const commonPcUdInput = document.getElementById('schoolOtCommonPcUd');
+        const commonPcThInput = document.getElementById('schoolOtCommonPcTh');
         const cap200Chk = document.getElementById('schoolOtCap200');
+        const autoUpdateLawChk = document.getElementById('schoolOtAutoUpdateLaw');
 
         // Staffing (Biên chế TT 20/2023)
         const schoolTypeSel = document.getElementById('schoolOtSchoolType');
@@ -5407,7 +5426,22 @@ document.addEventListener('DOMContentLoaded', () => {
             weeksCountManual: 0,
             baseSalary: 2530000,
             ratePct: 150,
+            commonPcKv: 0,
+            commonPcUd: 0,
+            commonPcTh: 0,
             cap200: true,
+            autoUpdateLaw: true,
+            lawMeta: {
+                salaryDecree: 'NĐ 161/2026/NĐ-CP',
+                overtimeLaw: 'TT 21/2025/TT-BGDĐT',
+                quotaLaw: 'TT 99/2026/TT-BGDĐT',
+                staffingLaw: 'TT 20/2023/TT-BGDĐT',
+                positionAllowanceLaw: 'TT 33/2005/TT-BGD&ĐT',
+                maxCapPeriods: 200,
+                quotas: { th: 24, thcs: 20, thpt: 18 },
+                fetchedAt: 0,
+                source: ''
+            },
             staffing: {
                 schoolType: 'thcs',
                 region: '1',
@@ -5514,9 +5548,130 @@ document.addEventListener('DOMContentLoaded', () => {
         // - TT 33/2005/TT-BGD&ĐT: PC chức vụ HT (0.50-0.70), PHT (0.35-0.55), TT (0.20/0.25), TP (0.15).
         function getLegalDefaultQuotaBySchoolType(schoolType) {
             const st = String(schoolType || 'thcs');
-            if (st === 'th_2b' || st === 'th_1b') return 24;
-            if (st === 'thpt' || st === 'thpt_dtnt') return 18;
-            return 20;
+            const q = schoolConfig.lawMeta?.quotas || {};
+            if (st === 'th_2b' || st === 'th_1b') return Number(q.th) || 24;
+            if (st === 'thpt' || st === 'thpt_dtnt') return Number(q.thpt) || 18;
+            return Number(q.thcs) || 20;
+        }
+
+        function renderLawHintBanner() {
+            if (!sharedHintEl) return;
+            const lm = schoolConfig.lawMeta || {};
+            const lcsVal = Math.max(0, parseFloat(baseSalaryInput?.value) || schoolConfig.baseSalary || 2530000);
+            const lcsShort = (lcsVal / 1000000).toFixed(2).replace(/\.00$/, '').replace('.', ',');
+            const qLaw = lm.quotaLaw || 'TT 99/2026/TT-BGDĐT';
+            const sDec = lm.salaryDecree || 'NĐ 161/2026/NĐ-CP';
+            const otLaw = lm.overtimeLaw || 'TT 21/2025/TT-BGDĐT';
+            const stLaw = lm.staffingLaw || 'TT 20/2023/TT-BGDĐT';
+            let timeStr = '';
+            if (lm.fetchedAt && lm.fetchedAt > 0) {
+                try {
+                    const d = new Date(lm.fetchedAt);
+                    const hh = String(d.getHours()).padStart(2, '0');
+                    const mm = String(d.getMinutes()).padStart(2, '0');
+                    const dd = String(d.getDate()).padStart(2, '0');
+                    const mo = String(d.getMonth() + 1).padStart(2, '0');
+                    timeStr = ` <span style="color:#0369a1;font-weight:600;">• Đã kiểm tra luật: ${hh}:${mm} ${dd}/${mo}</span>`;
+                } catch (_) {}
+            }
+            sharedHintEl.innerHTML =
+                `⚖️ Tự động áp dụng chuẩn <b>${escKhdh(qLaw)}</b>, <b>${escKhdh(sDec)}</b> (LCS ${lcsShort}tr), <b>${escKhdh(otLaw)}</b> (tính đủ PC khu vực, ưu đãi, thu hút) &amp; <b>${escKhdh(stLaw)}</b>.${timeStr}`;
+        }
+
+        function syncCommonAllowancesToPersonalSdb(forceSync = false) {
+            const kv = Math.max(0, parseFloat(schoolConfig.commonPcKv) || 0);
+            const udTotal = Math.max(0, (parseFloat(schoolConfig.commonPcUd) || 0) + (parseFloat(schoolConfig.commonPcTh) || 0));
+            let sdbChanged = false;
+            if (sdbPcKhuVuc && (forceSync || ((parseFloat(sdbPcKhuVuc.value) || 0) === 0 && kv > 0))) {
+                if (parseFloat(sdbPcKhuVuc.value) !== kv) {
+                    sdbPcKhuVuc.value = String(kv);
+                    sdbChanged = true;
+                }
+            }
+            if (sdbPcUuDai && (forceSync || ((parseFloat(sdbPcUuDai.value) || 0) === 0 && udTotal > 0))) {
+                if (parseFloat(sdbPcUuDai.value) !== udTotal) {
+                    sdbPcUuDai.value = String(udTotal);
+                    sdbChanged = true;
+                }
+            }
+            if (sdbChanged && typeof saveSdbSalaryConfig === 'function') {
+                saveSdbSalaryConfig();
+            }
+        }
+
+        function syncOvertimeLawOnline(force = false, silent = false) {
+            if (typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+            if (force && updateLawBtn) {
+                updateLawBtn.disabled = true;
+                updateLawBtn.textContent = '⏳ Đang kiểm tra luật...';
+            }
+            chrome.runtime.sendMessage({ action: 'FETCH_OVERTIME_LAW_ONLINE', force, silent }, (res) => {
+                if (force && updateLawBtn) {
+                    updateLawBtn.disabled = false;
+                    updateLawBtn.textContent = '⚖️ Cập nhật luật mới';
+                }
+                if (chrome.runtime.lastError || !res || !res.ok) {
+                    if (force) showToast('⚠️ Không thể kiểm tra luật online lúc này.', true);
+                    return;
+                }
+                const newBase = parseInt(res.baseSalary, 10) || 2530000;
+                const newRate = parseInt(res.ratePct, 10) || 150;
+                const newCap = parseInt(res.maxCapPeriods, 10) || 200;
+                schoolConfig.lawMeta = {
+                    salaryDecree: res.salaryDecree || 'NĐ 161/2026/NĐ-CP',
+                    overtimeLaw: res.overtimeLaw || 'TT 21/2025/TT-BGDĐT',
+                    quotaLaw: res.quotaLaw || 'TT 99/2026/TT-BGDĐT',
+                    staffingLaw: res.staffingLaw || 'TT 20/2023/TT-BGDĐT',
+                    positionAllowanceLaw: res.positionAllowanceLaw || 'TT 33/2005/TT-BGD&ĐT',
+                    maxCapPeriods: newCap,
+                    quotas: res.quotas || { th: 24, thcs: 20, thpt: 18 },
+                    fetchedAt: res.fetchedAt || Date.now(),
+                    source: res.source || ''
+                };
+
+                let updatedFields = [];
+                const curBase = parseInt(baseSalaryInput?.value || schoolConfig.baseSalary, 10) || 0;
+                if (force || curBase === 0 || curBase === 2340000 || newBase > curBase) {
+                    if (curBase !== newBase) {
+                        schoolConfig.baseSalary = newBase;
+                        if (baseSalaryInput) baseSalaryInput.value = String(newBase);
+                        updatedFields.push(`LCS ${newBase.toLocaleString('vi-VN')} đ`);
+                    }
+                    if (sdbLuongCoSo && (parseInt(sdbLuongCoSo.value, 10) || 0) !== newBase) {
+                        sdbLuongCoSo.value = String(newBase);
+                        if (typeof saveSdbSalaryConfig === 'function') saveSdbSalaryConfig();
+                    }
+                }
+                if (force && ratePctInput && parseInt(ratePctInput.value, 10) !== newRate) {
+                    schoolConfig.ratePct = newRate;
+                    ratePctInput.value = String(newRate);
+                    updatedFields.push(`Tỷ lệ ${newRate}%`);
+                }
+                window.__dntActiveMaxCapPeriods = newCap;
+                const legalQ = getLegalDefaultQuotaBySchoolType(schoolTypeSel?.value || schoolConfig.staffing?.schoolType || 'thcs');
+                if (defaultQuotaInput && [17, 18, 19, 20, 23, 24].includes(parseFloat(defaultQuotaInput.value)) && parseFloat(defaultQuotaInput.value) !== legalQ) {
+                    defaultQuotaInput.value = String(legalQ);
+                    schoolConfig.defaultQuota = legalQ;
+                    updatedFields.push(`ĐM ${legalQ}t/tuần`);
+                }
+                if (sdbDinhMuc && [17, 18, 19, 20, 23, 24].includes(parseFloat(sdbDinhMuc.value)) && parseFloat(sdbDinhMuc.value) !== legalQ) {
+                    sdbDinhMuc.value = String(legalQ);
+                    if (typeof saveSdbSalaryConfig === 'function') saveSdbSalaryConfig();
+                }
+
+                saveSchoolConfig();
+                renderLawHintBanner();
+                computeSchoolOvertimeStats();
+                renderConfigTable();
+                renderResultsTable();
+
+                if (force || res.changed || updatedFields.length > 0) {
+                    const summaryTxt = updatedFields.length > 0
+                        ? `Đã cập nhật: ${updatedFields.join(', ')} (${schoolConfig.lawMeta.salaryDecree} • ${schoolConfig.lawMeta.overtimeLaw})`
+                        : `Luật đã ở bản mới nhất: ${schoolConfig.lawMeta.salaryDecree}, ${schoolConfig.lawMeta.overtimeLaw}, ${schoolConfig.lawMeta.quotaLaw}`;
+                    showToast(`⚖️ ${summaryTxt}`);
+                }
+            });
         }
 
         function getLegalPcCv(roleCode, schoolType, isLargeSchool) {
@@ -5664,6 +5819,15 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (schoolConfig.staffing.schoolType !== schMeta.detectedSchoolType) {
                     schoolConfig.staffing.schoolType = schMeta.detectedSchoolType;
                     if (schoolTypeSel) schoolTypeSel.value = schMeta.detectedSchoolType;
+                    changed = true;
+                }
+            }
+            const rawSchoolTitle = normKey(schMeta?.schoolName || latestClassesInfo?.schoolName || '');
+            const isMountainOrDtbt = (schoolConfig.staffing.schoolType === 'thcs_dtbt' || schoolConfig.staffing.schoolType === 'thpt_dtnt' || /ptdtbt|ptdtnt|ban tru|noi tru|son la|muong|dien bien|lai chau|ha giang|lao cai|cao bang|bac kan|yen bai/.test(rawSchoolTitle));
+            if (isMountainOrDtbt && (autoApplyAll || !schoolConfig.staffing.manualRegion)) {
+                if (schoolConfig.staffing.region !== '1') {
+                    schoolConfig.staffing.region = '1';
+                    if (regionSel) regionSel.value = '1';
                     changed = true;
                 }
             }
@@ -5904,6 +6068,10 @@ document.addEventListener('DOMContentLoaded', () => {
             const defQuota = Math.max(1, parseFloat(defaultQuotaInput?.value) || schoolConfig.defaultQuota || 20);
             const baseSalary = Math.max(0, parseFloat(baseSalaryInput?.value) || schoolConfig.baseSalary || 2530000);
             const ratePct = Math.max(1, parseFloat(ratePctInput?.value) || schoolConfig.ratePct || 150);
+            const commonPcKv = Math.max(0, parseFloat(commonPcKvInput?.value ?? schoolConfig.commonPcKv) || 0);
+            const commonPcUd = Math.max(0, parseFloat(commonPcUdInput?.value ?? schoolConfig.commonPcUd) || 0);
+            const commonPcTh = Math.max(0, parseFloat(commonPcThInput?.value ?? schoolConfig.commonPcTh) || 0);
+            const maxCapPeriods = Math.max(1, parseInt(schoolConfig.lawMeta?.maxCapPeriods, 10) || 200);
             const cap200 = cap200Chk ? cap200Chk.checked : (schoolConfig.cap200 !== false);
 
             const stats = [];
@@ -5938,13 +6106,14 @@ document.addEventListener('DOMContentLoaded', () => {
                 const totalQuota = quotaPerWeek * soTuan;
                 const overtime = totalWithExtra - totalQuota;
                 const rawPositiveOt = Math.max(0, overtime);
-                const payableOt = cap200 ? Math.min(rawPositiveOt, 200) : rawPositiveOt;
+                const payableOt = cap200 ? Math.min(rawPositiveOt, maxCapPeriods) : rawPositiveOt;
 
-                // Điều 5 TT 21/2025/TT-BGDĐT:
-                // Tổng HS tháng = (HSL + PC CV + HSL * VK%) * (1 + TN%) + PC khác
+                // Điều 5 TT 21/2025/TT-BGDĐT & giải đáp Bộ GD&ĐT (02/2026):
+                // Tổng HS tháng = (HSL + PC CV + HSL * VK%) * (1 + TN% + PC ưu đãi chung% + PC thu hút chung%) + PC khu vực chung + PC riêng
                 // CBQL/TPT Đội (quotaPerWeek < defQuota) dùng định mức GV cùng cấp học làm mẫu số (Điều 5.1.c)
                 const baseQuotaForUnit = (quotaPerWeek > 0 && quotaPerWeek < defQuota) ? defQuota : (quotaPerWeek || defQuota);
-                const tongHeSoThang = (hsl + pcCv + hsl * (pcVk / 100)) * (1 + pcTn / 100) + pcKhac;
+                const baseHsForPct = hsl + pcCv + hsl * (pcVk / 100);
+                const tongHeSoThang = baseHsForPct * (1 + (pcTn + commonPcUd + commonPcTh) / 100) + commonPcKv + pcKhac;
                 const tongLuong12Thang = tongHeSoThang * baseSalary * 12;
                 const tien1TietChuan = baseQuotaForUnit > 0 ? (tongLuong12Thang / (baseQuotaForUnit * 52)) : 0;
                 const tien1TietThem = tien1TietChuan * (ratePct / 100);
@@ -6189,7 +6358,15 @@ document.addEventListener('DOMContentLoaded', () => {
             if (kpiShortageSub) kpiShortageSub.textContent = `${shortCount} GV chưa đủ định mức`;
             if (kpiMoney) kpiMoney.textContent = fmtMoneyShort(totalMoneyAll);
             if (kpiMoneySub) {
-                kpiMoneySub.textContent = `Tỷ lệ ${ratePctInput?.value || 150}% • Lương CS ${fmtMoneyShort(parseInt(baseSalaryInput?.value, 10) || 2530000)} • Bấm 👁️ để xem từng tuần`;
+                const pcParts = [];
+                const kv = parseFloat(commonPcKvInput?.value || schoolConfig.commonPcKv) || 0;
+                const ud = parseFloat(commonPcUdInput?.value || schoolConfig.commonPcUd) || 0;
+                const th = parseFloat(commonPcThInput?.value || schoolConfig.commonPcTh) || 0;
+                if (kv > 0) pcParts.push(`PC KV ${kv}`);
+                if (ud > 0) pcParts.push(`PC ưu đãi ${ud}%`);
+                if (th > 0) pcParts.push(`PC thu hút ${th}%`);
+                const pcStr = pcParts.length > 0 ? ` • ${pcParts.join(' + ')}` : '';
+                kpiMoneySub.textContent = `Tỷ lệ ${ratePctInput?.value || 150}% • LCS ${fmtMoneyShort(parseInt(baseSalaryInput?.value, 10) || 2530000)}${pcStr}`;
             }
 
             let filtered = latestComputedStats.filter(s => {
@@ -6235,7 +6412,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <td style="text-align:center;font-weight:700;">${fmtNum(s.totalWithExtra)}</td>
                         <td style="text-align:center;">${fmtNum(s.totalQuota)}</td>
                         <td style="text-align:center;"><span class="school-ot-diff ${otCls}">${otLabel}</span></td>
-                        <td style="text-align:right;font-weight:700;color:${s.totalMoney > 0 ? '#047857' : '#64748b'};">${fmtMoneyShort(s.totalMoney)}</td>
+                        <td style="text-align:right;font-weight:700;color:${s.totalMoney > 0 ? '#047857' : '#64748b'};cursor:help;" title="${escKhdh(`Tổng HS tháng: ${s.tongHeSoThang.toFixed(4)} • 1 tiết chuẩn: ${fmtMoneyShort(s.tien1TietChuan)} • 1 tiết thêm: ${fmtMoneyShort(s.tien1TietThem)} • Tiết thanh toán: ${fmtNum(s.payableOt)} × ${fmtMoneyShort(s.tien1TietThem)} = ${fmtMoneyShort(s.totalMoney)}`)}">${fmtMoneyShort(s.totalMoney)}</td>
                         <td style="text-align:center;">
                             <button type="button" class="small-btn school-ot-view-btn" data-gv-key="${escKhdh(s.key)}" title="Xem chi tiết theo tuần &amp; tháng">👁️</button>
                         </td>
@@ -6377,7 +6554,17 @@ document.addEventListener('DOMContentLoaded', () => {
             const weekRangeStr = weekNums.length > 0 ? `Tuần ${weekNums[0]} → Tuần ${weekNums[weekNums.length - 1]} (${weekNums.length} tuần)` : '1 tuần';
             const projNote = latestProjectedInfo.addedCount > 0 ? ` • Đã tính đủ SĐB Tuần ${latestProjectedInfo.currentWeek} (+${latestProjectedInfo.addedCount} tiết)` : '';
             const subtitle = `Phạm vi: ${weekRangeStr} • Tổng số GV: ${sortedStats.length} (Sắp xếp ABC theo tên)${projNote}`;
-            const salaryMeta = `Lương cơ sở: ${baseSalary.toLocaleString('vi-VN')} đ • Tỷ lệ TG: ${ratePct}% • ${cap200 ? 'Áp trần 200 tiết/năm (TT 21/2025)' : 'Không áp trần 200 tiết'}`;
+            const cKv = Math.max(0, parseFloat(commonPcKvInput?.value ?? schoolConfig.commonPcKv) || 0);
+            const cUd = Math.max(0, parseFloat(commonPcUdInput?.value ?? schoolConfig.commonPcUd) || 0);
+            const cTh = Math.max(0, parseFloat(commonPcThInput?.value ?? schoolConfig.commonPcTh) || 0);
+            const commonPcList = [];
+            if (cKv > 0) commonPcList.push(`PC khu vực: ${cKv}`);
+            if (cUd > 0) commonPcList.push(`PC ưu đãi: ${cUd}%`);
+            if (cTh > 0) commonPcList.push(`PC thu hút/ĐB: ${cTh}%`);
+            const commonPcMeta = commonPcList.length > 0 ? ` • Phụ cấp chung: ${commonPcList.join(', ')}` : '';
+            const otLawRef = schoolConfig.lawMeta?.overtimeLaw || 'TT 21/2025';
+            const capNum = parseInt(schoolConfig.lawMeta?.maxCapPeriods, 10) || 200;
+            const salaryMeta = `Lương cơ sở: ${baseSalary.toLocaleString('vi-VN')} đ • Tỷ lệ TG: ${ratePct}%${commonPcMeta} • ${cap200 ? `Áp trần ${capNum} tiết/năm (${otLawRef})` : `Không áp trần ${capNum} tiết`}`;
             return {
                 weekNums,
                 monthGroups,
@@ -6566,7 +6753,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <th class="ot-hdr-blue">TN (%)</th>
                             <th class="ot-hdr-blue">VK (%)</th>
                             <th class="ot-hdr-blue">PC CV</th>
-                            <th class="ot-hdr-blue">PC khác</th>
+                            <th class="ot-hdr-blue">PC riêng</th>
                             <th class="ot-hdr-blue">Tổng HS</th>
                             <th class="ot-hdr-blue">1 tiết TG (đ)</th>
                             <th class="ot-hdr-beige ot-red">Tổng tiền TG (đ)</th>
@@ -6710,39 +6897,54 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
 
-        [baseSalaryInput, ratePctInput, cap200Chk].forEach(el => {
+        [baseSalaryInput, ratePctInput, commonPcKvInput, commonPcUdInput, commonPcThInput, cap200Chk, autoUpdateLawChk].forEach(el => {
             if (!el) return;
             const handler = () => {
                 schoolConfig.baseSalary = Math.max(0, parseFloat(baseSalaryInput?.value) || 2530000);
                 schoolConfig.ratePct = Math.max(1, parseFloat(ratePctInput?.value) || 150);
+                schoolConfig.commonPcKv = Math.max(0, parseFloat(commonPcKvInput?.value) || 0);
+                schoolConfig.commonPcUd = Math.max(0, parseFloat(commonPcUdInput?.value) || 0);
+                schoolConfig.commonPcTh = Math.max(0, parseFloat(commonPcThInput?.value) || 0);
                 schoolConfig.cap200 = cap200Chk ? cap200Chk.checked : true;
+                schoolConfig.autoUpdateLaw = autoUpdateLawChk ? autoUpdateLawChk.checked : true;
                 saveSchoolConfig();
+                renderLawHintBanner();
                 computeSchoolOvertimeStats();
                 renderResultsTable();
+                if (el === commonPcKvInput || el === commonPcUdInput || el === commonPcThInput) {
+                    syncCommonAllowancesToPersonalSdb(true);
+                }
             };
             el.addEventListener('input', handler);
             el.addEventListener('change', handler);
         });
 
-        if (refreshBaseSalaryBtn) {
-            refreshBaseSalaryBtn.addEventListener('click', () => {
-                if (typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
-                    refreshBaseSalaryBtn.disabled = true;
-                    refreshBaseSalaryBtn.textContent = '⏳';
-                    chrome.runtime.sendMessage({ action: 'FETCH_BASE_SALARY_ONLINE', force: true }, (res) => {
-                        refreshBaseSalaryBtn.disabled = false;
-                        refreshBaseSalaryBtn.textContent = '🔄';
-                        if (res && res.ok && res.value && baseSalaryInput) {
-                            baseSalaryInput.value = String(parseInt(res.value, 10) || 2530000);
-                            schoolConfig.baseSalary = parseInt(res.value, 10) || 2530000;
-                            saveSchoolConfig();
-                            computeSchoolOvertimeStats();
-                            renderResultsTable();
-                            showToast(`✅ Đã cập nhật lương cơ sở: ${schoolConfig.baseSalary.toLocaleString('vi-VN')} đ`);
-                        }
-                    });
-                }
+        if (updateLawBtn) {
+            updateLawBtn.addEventListener('click', () => syncOvertimeLawOnline(true, false));
+        }
+
+        document.querySelectorAll('.school-ot-pc-preset-btn').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const kv = parseFloat(btn.getAttribute('data-kv')) || 0;
+                const ud = parseFloat(btn.getAttribute('data-ud')) || 0;
+                const th = parseFloat(btn.getAttribute('data-th')) || 0;
+                const lbl = btn.getAttribute('data-label') || 'Đã áp mức phụ cấp chung';
+                schoolConfig.commonPcKv = kv;
+                schoolConfig.commonPcUd = ud;
+                schoolConfig.commonPcTh = th;
+                if (commonPcKvInput) commonPcKvInput.value = String(kv);
+                if (commonPcUdInput) commonPcUdInput.value = String(ud);
+                if (commonPcThInput) commonPcThInput.value = String(th);
+                saveSchoolConfig();
+                syncCommonAllowancesToPersonalSdb(true);
+                computeSchoolOvertimeStats();
+                renderResultsTable();
+                showToast(`🏫 Đã áp dụng: ${lbl}`);
             });
+        });
+
+        if (refreshBaseSalaryBtn) {
+            refreshBaseSalaryBtn.addEventListener('click', () => syncOvertimeLawOnline(true, false));
         }
 
         [schoolTypeSel, regionSel, classCountInput, studentCountInput, actualTeachersInput, actualManagersInput].forEach(el => {
@@ -6763,6 +6965,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         schoolConfig.defaultQuota = newLegalQuota;
                     }
                 }
+                if (el === regionSel) schoolConfig.staffing.manualRegion = true;
                 if (el === classCountInput) schoolConfig.staffing.manualClasses = true;
                 if (el === actualTeachersInput) schoolConfig.staffing.manualTeachers = true;
                 if (el === actualManagersInput) schoolConfig.staffing.manualManagers = true;
@@ -6901,6 +7104,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     schoolConfig = {
                         ...schoolConfig,
                         ...st.schoolOvertimeConfig,
+                        lawMeta: { ...schoolConfig.lawMeta, ...(st.schoolOvertimeConfig.lawMeta || {}) },
                         staffing: { ...schoolConfig.staffing, ...(st.schoolOvertimeConfig.staffing || {}) },
                         teachers: { ...(st.schoolOvertimeConfig.teachers || {}) }
                     };
@@ -6915,7 +7119,12 @@ document.addEventListener('DOMContentLoaded', () => {
                 const syncedBase = schoolConfig.baseSalary || parseInt(st.sdbSalaryConfig?.luongCoSo, 10) || 2530000;
                 if (baseSalaryInput) baseSalaryInput.value = String(syncedBase);
                 if (ratePctInput) ratePctInput.value = String(schoolConfig.ratePct || 150);
+                if (commonPcKvInput) commonPcKvInput.value = String(schoolConfig.commonPcKv || 0);
+                if (commonPcUdInput) commonPcUdInput.value = String(schoolConfig.commonPcUd || 0);
+                if (commonPcThInput) commonPcThInput.value = String(schoolConfig.commonPcTh || 0);
                 if (cap200Chk) cap200Chk.checked = schoolConfig.cap200 !== false;
+                if (autoUpdateLawChk) autoUpdateLawChk.checked = schoolConfig.autoUpdateLaw !== false;
+                renderLawHintBanner();
 
                 if (schoolTypeSel) schoolTypeSel.value = schoolConfig.staffing?.schoolType || 'thcs';
                 if (regionSel) regionSel.value = schoolConfig.staffing?.region || '1';
@@ -6936,6 +7145,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     });
                 }
                 if (st.sdbSignedProgress) renderSchoolProgress(st.sdbSignedProgress);
+                syncCommonAllowancesToPersonalSdb();
+                if (schoolConfig.autoUpdateLaw !== false) {
+                    syncOvertimeLawOnline(false, true);
+                }
             });
 
             chrome.storage.onChanged.addListener((changes, area) => {

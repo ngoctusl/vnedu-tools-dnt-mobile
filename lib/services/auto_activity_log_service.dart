@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 class AutoActivityLogEntry {
   final String id;
   final DateTime timestamp;
-  final String category; // 'lbg', 'sdb', 'alarm', 'sync', 'soket', 'other'
+  final String category; // 'sdb', 'kyso', 'lbg', 'giaoan', 'soket', 'alarm', 'sync', 'other'
   final String title;
   final String detail;
   final String status; // 'success', 'warning', 'error'
@@ -43,7 +43,18 @@ class AutoActivityLogEntry {
 
 class AutoActivityLogService {
   static const String _prefsKey = 'dnt_auto_activity_logs_v1';
-  static const int _maxEntries = 300;
+  static const int _maxEntries = 400;
+
+  static const List<String> orderedCategories = [
+    'sdb',
+    'kyso',
+    'lbg',
+    'giaoan',
+    'soket',
+    'alarm',
+    'sync',
+    'other',
+  ];
 
   static Future<void> log({
     required String category,
@@ -103,18 +114,34 @@ class AutoActivityLogService {
     } catch (_) {}
   }
 
+  static Future<void> clearCategory(String category) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final list = await loadLogs();
+      final kept = list.where((e) => e.category != category).toList();
+      await prefs.setString(
+        _prefsKey,
+        jsonEncode(kept.map((e) => e.toJson()).toList()),
+      );
+    } catch (_) {}
+  }
+
   static String categoryLabel(String category) {
     switch (category) {
+      case 'sdb':
+        return 'Ký Sổ đầu bài';
+      case 'kyso':
+        return 'Ký số SĐB (SmartCA)';
       case 'lbg':
         return 'Lịch báo giảng';
-      case 'sdb':
-        return 'Ký SĐB';
-      case 'alarm':
-        return 'Báo thức & Nhắc';
-      case 'sync':
-        return 'Đồng bộ';
+      case 'giaoan':
+        return 'Quản lý Giáo án';
       case 'soket':
         return 'Sơ kết GVCN';
+      case 'alarm':
+        return 'Báo thức & Nhắc nhở';
+      case 'sync':
+        return 'Đồng bộ dữ liệu';
       default:
         return 'Hệ thống';
     }

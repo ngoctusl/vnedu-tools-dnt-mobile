@@ -15,6 +15,7 @@ class AccountsScreen extends StatefulWidget {
   final AppAuthSettings settings;
   final LessonBellSettings bellSettings;
   final List<UnsignedAlertEntry> unsignedAlerts;
+  final List<LessonEntry> lessons;
   final void Function(List<VnEduAccount>, AppAuthSettings) onDataChanged;
   final Future<void> Function(LessonBellSettings next) onBellSettingsChanged;
   final Future<void> Function(bool clearCookies) onLoginNow;
@@ -26,6 +27,7 @@ class AccountsScreen extends StatefulWidget {
     required this.settings,
     required this.bellSettings,
     this.unsignedAlerts = const [],
+    this.lessons = const [],
     required this.onDataChanged,
     required this.onBellSettingsChanged,
     required this.onLoginNow,
@@ -1951,6 +1953,137 @@ class _AccountsScreenState extends State<AccountsScreen>
                           await _refreshBgPermissions();
                         }
                       }
+                    },
+                  ),
+
+                  const Divider(height: 20),
+                  Builder(
+                    builder: (context) {
+                      final discovered = <String>{};
+                      for (final l in widget.lessons) {
+                        final m = l.mon.trim();
+                        if (m.isNotEmpty) discovered.add(m);
+                      }
+                      for (final a in widget.unsignedAlerts) {
+                        final m = a.mon.trim();
+                        if (m.isNotEmpty) discovered.add(m);
+                      }
+                      for (final s in widget.bellSettings.primaryAlertSubjects) {
+                        final m = s.trim();
+                        if (m.isNotEmpty) discovered.add(m);
+                      }
+                      final allSubjects = discovered.toList()..sort();
+                      final selectedSet = widget.bellSettings.primaryAlertSubjects
+                          .map(LessonBellSettings.normalizeSubjectKey)
+                          .toSet();
+                      return Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              const Icon(Icons.filter_list_alt,
+                                  size: 18, color: Color(0xFF0068B7)),
+                              const SizedBox(width: 6),
+                              const Expanded(
+                                child: Text(
+                                  'Môn dạy chính (lọc cảnh báo SĐB & LBG)',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                              if (allSubjects.isNotEmpty)
+                                TextButton(
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                                    minimumSize: const Size(0, 30),
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  onPressed: () async {
+                                    final nextList = selectedSet.isEmpty
+                                        ? allSubjects
+                                        : <String>[];
+                                    await widget.onBellSettingsChanged(
+                                      widget.bellSettings.copyWith(
+                                        primaryAlertSubjects: nextList,
+                                      ),
+                                    );
+                                  },
+                                  child: Text(
+                                    selectedSet.isEmpty ? 'Chọn hết' : 'Bỏ lọc',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            selectedSet.isEmpty
+                                ? 'Chưa tích môn nào → hiện đang cảnh báo tất cả môn. Tích chọn các môn dạy chính để bỏ qua các môn không liên quan.'
+                                : 'Chỉ cảnh báo SĐB & LBG cho ${widget.bellSettings.primaryAlertSubjects.length} môn đã tích; các môn không tích sẽ được bỏ qua.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(height: 8),
+                          if (allSubjects.isEmpty)
+                            Text(
+                              'Hãy đồng bộ LBG/SĐB trước để ứng dụng tự lấy danh sách môn học của bạn.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontStyle: FontStyle.italic,
+                                color: Theme.of(context)
+                                    .colorScheme
+                                    .onSurfaceVariant,
+                              ),
+                            )
+                          else
+                            Wrap(
+                              spacing: 6,
+                              runSpacing: 6,
+                              children: allSubjects.map((mon) {
+                                final norm =
+                                    LessonBellSettings.normalizeSubjectKey(mon);
+                                final isChecked = selectedSet.contains(norm);
+                                return FilterChip(
+                                  label: Text(
+                                    mon,
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
+                                  selected: isChecked,
+                                  visualDensity: VisualDensity.compact,
+                                  onSelected: (val) async {
+                                    final next = List<String>.from(
+                                      widget.bellSettings.primaryAlertSubjects,
+                                    );
+                                    if (val) {
+                                      if (!next.any((x) =>
+                                          LessonBellSettings.normalizeSubjectKey(
+                                              x) ==
+                                          norm)) {
+                                        next.add(mon);
+                                      }
+                                    } else {
+                                      next.removeWhere((x) =>
+                                          LessonBellSettings.normalizeSubjectKey(
+                                              x) ==
+                                          norm);
+                                    }
+                                    await widget.onBellSettingsChanged(
+                                      widget.bellSettings.copyWith(
+                                        primaryAlertSubjects: next,
+                                      ),
+                                    );
+                                  },
+                                );
+                              }).toList(),
+                            ),
+                        ],
+                      );
                     },
                   ),
                 ],

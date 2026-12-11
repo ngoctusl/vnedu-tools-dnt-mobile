@@ -780,7 +780,7 @@
                 <div class="sdb-calc-grid">
                     <div class="form-group">
                         <label for="sdbDinhMuc">Định mức (tiết/tuần)</label>
-                        <input type="number" id="sdbDinhMuc" step="0.5" min="1" value="19">
+                        <input type="number" id="sdbDinhMuc" step="0.5" min="1" value="20">
                     </div>
                     <div class="form-group">
                         <label for="sdbKiemNhiem">Kiêm nhiệm (tiết/tuần)</label>
@@ -809,7 +809,7 @@
                         </label>
                         <input type="number" id="sdbLuongCoSo" step="10000" value="2530000" title="Mức lương cơ sở theo NĐ 161/2026/NĐ-CP (tự cập nhật online)">
                     </div>
-                    <div style="grid-column: 1 / -1; display: grid; grid-template-columns: 1.2fr 1.15fr 1fr 0.72fr; gap: 6px; align-items: end;">
+                    <div style="grid-column: 1 / -1; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; align-items: end;">
                         <div class="form-group" style="margin:0;min-width:0;">
                             <label for="sdbPcThamNien" style="font-size:12px;white-space:nowrap;">PC thâm niên (%)</label>
                             <input type="number" id="sdbPcThamNien" step="1" min="0" max="100" value="0" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
@@ -819,12 +819,20 @@
                             <input type="number" id="sdbPcChucVu" step="0.05" min="0" value="0" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
                         </div>
                         <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="sdbPcKhuVuc" style="font-size:12px;white-space:nowrap;">PC khu vực (HS)</label>
+                            <input type="number" id="sdbPcKhuVuc" step="0.1" min="0" max="1" value="0" title="Hệ số phụ cấp khu vực (tính vào lương dạy thêm giờ theo TT 21/2025 &amp; giải đáp Bộ GD&amp;ĐT 02/2026; tự đồng bộ với mức chung toàn trường)" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="sdbPcUuDai" style="font-size:12px;white-space:nowrap;">PC ưu đãi/TH (%)</label>
+                            <input type="number" id="sdbPcUuDai" step="5" min="0" max="150" value="0" title="Tổng % PC ưu đãi nghề + PC thu hút/đặc biệt nếu đang hưởng (tính trên HSL + PC CV theo TT 21/2025 &amp; Bộ GD&amp;ĐT 02/2026)" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;">
                             <label for="sdbPcKhac" style="font-size:12px;white-space:nowrap;">PC khác (HS)</label>
-                            <input type="number" id="sdbPcKhac" step="0.05" min="0" value="0" title="PC khu vực / chênh lệch bảo lưu tính tăng giờ (không cộng phụ cấp ưu đãi nghề)" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
+                            <input type="number" id="sdbPcKhac" step="0.05" min="0" value="0" title="Hệ số chênh lệch bảo lưu hoặc phụ cấp riêng khác tính tăng giờ" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
                         </div>
                         <div class="form-group" style="margin:0;min-width:0;">
                             <label for="sdbTyLeThuaGio" style="font-size:12px;white-space:nowrap;">Tỷ lệ TG (%)</label>
-                            <input type="number" id="sdbTyLeThuaGio" title="Tỷ lệ thanh toán 1 tiết dạy thêm so với 1 tiết chuẩn (mặc định 150% theo TT 21/2025/TT-BGDĐT; có thể đổi 100% để đối chiếu)" step="10" min="50" max="300" value="150" style="width:100%;max-width:64px;min-width:0;padding:5px 6px;font-size:13px;box-sizing:border-box;">
+                            <input type="number" id="sdbTyLeThuaGio" title="Tỷ lệ thanh toán 1 tiết dạy thêm so với 1 tiết chuẩn (mặc định 150% theo TT 21/2025/TT-BGDĐT)" step="10" min="50" max="300" value="150" style="width:100%;min-width:0;padding:5px 6px;font-size:13px;box-sizing:border-box;">
                         </div>
                     </div>
                 </div>
@@ -909,6 +917,7 @@
                         <button type="button" class="small-btn dnt-btn-tint-blue" id="schoolOtReloadBtn" title="Tải SĐB toàn trường (tận dụng bộ nhớ đệm dùng chung với SĐB cá nhân)">🔄 Tải toàn trường</button>
                         <button type="button" class="small-btn" id="schoolOtForceReloadBtn" title="Xoá dữ liệu SĐB đã tải dùng chung để quét mới lại từ đầu">🗑️ Xoá SĐB đã tải</button>
                         <button type="button" class="small-btn" id="schoolOtStopBtn" style="display:none;background:#dc2626;color:#fff;border-color:#dc2626;">⏹️ Dừng</button>
+                        <button type="button" class="small-btn" id="schoolOtUpdateLawBtn" style="background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe;" title="Kiểm tra &amp; tự động cập nhật Lương cơ sở, Thông tư dạy thêm giờ và Định mức tiết dạy mới nhất online">⚖️ Cập nhật luật mới</button>
                         <button type="button" class="small-btn" id="schoolOtFullStatBtn" style="background:#0f766e;color:#fff;border-color:#0f766e;" title="Xem bảng Thống kê thừa giờ toàn trường theo tuần &amp; tháng, chia sẻ ảnh &amp; xuất Excel">📊 Thống kê thừa giờ</button>
                         <button type="button" class="small-btn" id="schoolOtExportExcelBtn" title="Xuất file Excel (.xlsx) Thống kê thừa giờ &amp; tiền thừa giờ toàn trường">📥 Xuất Excel</button>
                     </div>
@@ -958,9 +967,39 @@
                         <input type="number" id="schoolOtRatePct" step="10" min="50" max="300" value="150">
                     </div>
                 </div>
-                <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;">
+                <div style="margin-top:10px;padding:8px 10px;border-radius:10px;background:rgba(15,118,110,0.06);border:1px solid rgba(15,118,110,0.18);">
+                    <div style="font-size:12px;font-weight:700;color:#0f766e;margin-bottom:6px;display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                        <span>🏫 Phụ cấp chung toàn trường (tự động áp cho mọi GV)</span>
+                        <span style="font-size:11px;font-weight:500;color:#475569;">Điền 1 lần ở đây, không cần nhập lại từng người</span>
+                    </div>
+                    <div style="display:grid;grid-template-columns:repeat(3, minmax(0, 1fr));gap:8px;align-items:end;">
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="schoolOtCommonPcKv" style="font-size:12px;white-space:nowrap;">PC khu vực (HS)</label>
+                            <input type="number" id="schoolOtCommonPcKv" step="0.1" min="0" max="1" value="0" title="Hệ số phụ cấp khu vực chung của trường (0; 0.1; ... 0.7) — cộng vào tổng HS tháng tính dạy thêm giờ theo TT 21/2025 &amp; Bộ GD&amp;ĐT 02/2026" style="width:100%;min-width:0;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="schoolOtCommonPcUd" style="font-size:12px;white-space:nowrap;">PC ưu đãi nghề (%)</label>
+                            <input type="number" id="schoolOtCommonPcUd" step="5" min="0" max="100" value="0" title="Phụ cấp ưu đãi nhà giáo chung toàn trường (30%, 35%, 50%, 70%...) tính trên (HSL + PC CV + PC VK) — tính vào lương dạy thêm giờ theo TT 21/2025 &amp; Bộ GD&amp;ĐT 02/2026" style="width:100%;min-width:0;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="schoolOtCommonPcTh" style="font-size:12px;white-space:nowrap;">PC thu hút/ĐB (%)</label>
+                            <input type="number" id="schoolOtCommonPcTh" step="5" min="0" max="100" value="0" title="Phụ cấp thu hút / đặc biệt vùng ĐBKK chung toàn trường (nếu đang hưởng)" style="width:100%;min-width:0;box-sizing:border-box;">
+                        </div>
+                    </div>
+                    <div style="margin-top:7px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                        <span style="font-size:11px;color:#475569;font-weight:600;">Chọn nhanh:</span>
+                        <button type="button" class="small-btn school-ot-pc-preset-btn" data-kv="0.7" data-ud="70" data-th="0" data-label="Vùng ĐBKK / PTDTBT (KV 0.7 • ƯĐ 70%)" style="font-size:11px;padding:2px 7px;">🏔️ ĐBKK/PTDTBT (0.7 • 70%)</button>
+                        <button type="button" class="small-btn school-ot-pc-preset-btn" data-kv="0.5" data-ud="50" data-th="0" data-label="Miền núi (KV 0.5 • ƯĐ 50%)" style="font-size:11px;padding:2px 7px;">⛰️ Miền núi (0.5 • 50%)</button>
+                        <button type="button" class="small-btn school-ot-pc-preset-btn" data-kv="0" data-ud="30" data-th="0" data-label="THCS đồng bằng (KV 0 • ƯĐ 30%)" style="font-size:11px;padding:2px 7px;">🏫 Đồng bằng (0 • 30%)</button>
+                        <button type="button" class="small-btn school-ot-pc-preset-btn" data-kv="0" data-ud="0" data-th="0" data-label="Đặt phụ cấp chung về 0" style="font-size:11px;padding:2px 7px;">🧹 Về 0</button>
+                    </div>
+                </div>
+                <div style="margin-top:8px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;">
                     <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#475569;cursor:pointer;margin:0;">
-                        <input type="checkbox" id="schoolOtCap200" checked style="width:auto;margin:0;"> Áp trần 200 tiết/năm học mỗi GV (Điều 3 TT 21/2025)
+                        <input type="checkbox" id="schoolOtCap200" checked style="width:auto;margin:0;"> Áp trần 200 tiết/năm học mỗi GV (TT 21/2025)
+                    </label>
+                    <label style="display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;color:#1d4ed8;cursor:pointer;margin:0;" title="Tự động kiểm tra và cập nhật Lương cơ sở, Thông tư dạy thêm giờ và Định mức mới nhất mỗi ngày khi mở bảng">
+                        <input type="checkbox" id="schoolOtAutoUpdateLaw" checked style="width:auto;margin:0;"> Tự động cập nhật luật mới
                     </label>
                 </div>
             </div>
@@ -1033,7 +1072,7 @@
                                 <th style="width:60px;text-align:center;" title="Phụ cấp thâm niên nhà giáo (%)">TN (%)</th>
                                 <th style="width:60px;text-align:center;" title="Phụ cấp thâm niên vượt khung (%)">VK (%)</th>
                                 <th style="width:62px;text-align:center;" title="Phụ cấp chức vụ lãnh đạo (hệ số)">PC CV</th>
-                                <th style="width:64px;text-align:center;" title="PC khu vực / chênh lệch bảo lưu (hệ số)">PC khác</th>
+                                <th style="width:64px;text-align:center;" title="Phụ cấp riêng từng GV (chênh lệch bảo lưu, độc hại...) — PC khu vực/ưu đãi/thu hút đã lấy tự động từ mục chung ở trên">PC riêng</th>
                                 <th style="width:110px;text-align:left;">Chức vụ / Ghi chú</th>
                             </tr>
                         </thead>

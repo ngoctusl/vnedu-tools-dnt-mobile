@@ -62,6 +62,7 @@ class LessonBellSettings {
   final bool autoSyncKySoSdbEnabled; // tự động tải dữ liệu Ký số SĐB khi đồng bộ
   final bool kySoSdbReminderEnabled; // nhắc nhở trong Thông báo khi có file SĐB cần ký số
   final bool soKetGvcnReminderEnabled; // nhắc nhở khi hết tuần mà chưa điền Sơ kết GVCN
+  final List<String> primaryAlertSubjects; // các môn dạy chính để cảnh báo SĐB & LBG (rỗng = tất cả)
 
   const LessonBellSettings({
     this.enabled = false,
@@ -91,6 +92,7 @@ class LessonBellSettings {
     this.autoSyncKySoSdbEnabled = true,
     this.kySoSdbReminderEnabled = true,
     this.soKetGvcnReminderEnabled = true,
+    this.primaryAlertSubjects = const [],
   });
 
   LessonBellSettings copyWith({
@@ -121,6 +123,7 @@ class LessonBellSettings {
     bool? autoSyncKySoSdbEnabled,
     bool? kySoSdbReminderEnabled,
     bool? soKetGvcnReminderEnabled,
+    List<String>? primaryAlertSubjects,
   }) {
     return LessonBellSettings(
       enabled: enabled ?? this.enabled,
@@ -163,6 +166,8 @@ class LessonBellSettings {
           kySoSdbReminderEnabled ?? this.kySoSdbReminderEnabled,
       soKetGvcnReminderEnabled:
           soKetGvcnReminderEnabled ?? this.soKetGvcnReminderEnabled,
+      primaryAlertSubjects:
+          primaryAlertSubjects ?? this.primaryAlertSubjects,
     );
   }
 
@@ -194,6 +199,7 @@ class LessonBellSettings {
         'autoSyncKySoSdbEnabled': autoSyncKySoSdbEnabled,
         'kySoSdbReminderEnabled': kySoSdbReminderEnabled,
         'soKetGvcnReminderEnabled': soKetGvcnReminderEnabled,
+        'primaryAlertSubjects': primaryAlertSubjects,
       };
 
   factory LessonBellSettings.fromJson(Map<String, dynamic> json) {
@@ -243,7 +249,32 @@ class LessonBellSettings {
       autoSyncKySoSdbEnabled: json['autoSyncKySoSdbEnabled'] != false,
       kySoSdbReminderEnabled: json['kySoSdbReminderEnabled'] != false,
       soKetGvcnReminderEnabled: json['soKetGvcnReminderEnabled'] != false,
+      primaryAlertSubjects: (json['primaryAlertSubjects'] is List)
+          ? (json['primaryAlertSubjects'] as List)
+              .map((e) => e.toString().trim())
+              .where((e) => e.isNotEmpty)
+              .toList()
+          : const [],
     );
+  }
+
+
+  static String normalizeSubjectKey(String raw) {
+    return raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  /// Trả về true nếu môn học được phép cảnh báo SĐB & LBG.
+  /// Nếu chưa tích chọn môn dạy chính nào (danh sách rỗng), mặc định cảnh báo tất cả môn.
+  bool isSubjectAllowedForAlerts(String subjectName) {
+    if (primaryAlertSubjects.isEmpty) return true;
+    final norm = normalizeSubjectKey(subjectName);
+    if (norm.isEmpty) return true;
+    return primaryAlertSubjects.any((s) => normalizeSubjectKey(s) == norm);
+  }
+
+  List<LessonEntry> filterLessonsForAlerts(List<LessonEntry> lessons) {
+    if (primaryAlertSubjects.isEmpty) return lessons;
+    return lessons.where((l) => isSubjectAllowedForAlerts(l.mon)).toList();
   }
 
   static int parseHmToMinutes(String hm, int fallbackMin) {
@@ -675,7 +706,9 @@ class LessonAlarmService {
   }) {
     final refNow = now ?? DateTime.now();
     return alerts
-        .where((a) => isUnsignedAlertFinished(a, settings, now: refNow))
+        .where((a) =>
+            settings.isSubjectAllowedForAlerts(a.mon) &&
+            isUnsignedAlertFinished(a, settings, now: refNow))
         .toList();
   }
 
@@ -844,15 +877,30 @@ class LessonAlarmService {
   }
 
   /// Kiểm tra đến ngày nhắc trong tuần (mặc định Thứ 7) mà LBG tuần sau vẫn chưa có tiết nào.
+  static int countFilteredPpctIssues(
+    List<LessonEntry> lessons,
+    int fallbackTotal,
+    LessonBellSettings settings,
+  ) {
+    if (settings.primaryAlertSubjects.isEmpty) return fallbackTotal;
+    return lessons
+        .where((l) =>
+            (l.ppctIssueMessage != null && l.ppctIssueMessage!.isNotEmpty) &&
+            settings.isSubjectAllowedForAlerts(l.mon))
+        .length;
+  }
+
   static bool shouldShowNextWeekLbgReminder(
     List<LessonEntry> lessons,
     LessonBellSettings settings, {
     DateTime? now,
   }) {
     if (!settings.lbgNextWeekReminderEnabled || lessons.isEmpty) return false;
+    final filteredLessons = settings.filterLessonsForAlerts(lessons);
+    if (filteredLessons.isEmpty) return false;
     final refNow = now ?? DateTime.now();
     if (refNow.weekday < settings.lbgNextWeekReminderWeekday) return false;
-    return isNextWeekLbgMissing(lessons, now: refNow);
+    return isNextWeekLbgMissing(filteredLessons, now: refNow);
   }
 
   static bool isNextWeekLbgMissing(
@@ -930,6 +978,55 @@ class LessonAlarmService {
       );
     } catch (e) {
       debugPrint('showKySoSdbPendingNotification warning: $e');
+    }
+  }
+
+
+  Future<void> showGiaoAnPendingNotification({
+    required int rejectedCount,
+    required int draftCount,
+    required int pendingReviewCount,
+    required int unsignedGvCount,
+  }) async {
+    final total = rejectedCount + draftCount + pendingReviewCount;
+    if (total <= 0 && unsignedGvCount <= 0) return;
+    if (!_initialized) {
+      await initialize();
+    }
+    final parts = <String>[];
+    if (rejectedCount > 0) parts.add('$rejectedCount bị từ chối');
+    if (pendingReviewCount > 0) parts.add('$pendingReviewCount giáo án tổ chờ duyệt');
+    if (draftCount > 0) parts.add('$draftCount đang soạn chưa gửi');
+    if (unsignedGvCount > 0 && parts.length < 3) parts.add('$unsignedGvCount chưa ký số');
+    final title = rejectedCount > 0
+        ? '📚 Có $rejectedCount giáo án bị từ chối cần sửa'
+        : (pendingReviewCount > 0
+            ? '📚 Có $pendingReviewCount giáo án Tổ BM chờ duyệt'
+            : '📚 Nhắc nhở Quản lý Giáo án');
+    final body = '${parts.join(' • ')}. Chạm để mở Quản lý Giáo án.';
+    const androidDetails = AndroidNotificationDetails(
+      'dnt_giao_an_reminder',
+      'Nhắc nhở Quản lý Giáo án',
+      channelDescription: 'Thông báo giáo án chưa gửi, bị từ chối hoặc chờ duyệt tổ bộ môn',
+      importance: Importance.high,
+      priority: Priority.high,
+      autoCancel: true,
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    try {
+      await _plugin.show(
+        8812,
+        title,
+        body,
+        const NotificationDetails(android: androidDetails, iOS: iosDetails),
+        payload: 'giao_an',
+      );
+    } catch (e) {
+      debugPrint('showGiaoAnPendingNotification warning: $e');
     }
   }
 
@@ -1080,7 +1177,8 @@ class LessonAlarmService {
 
     // Always schedule end-of-day unsigned SĐB reminder independently of lesson bells
     await _scheduleEndOfDayUnsignedReminders(unsignedAlerts, settings);
-    await _scheduleNextWeekLbgReminder(lessons, settings);
+    final alertLessons = settings.filterLessonsForAlerts(lessons);
+    await _scheduleNextWeekLbgReminder(alertLessons, settings);
 
     if (!settings.enabled || lessons.isEmpty) {
       return 0;

@@ -9,6 +9,7 @@ import 'package:share_plus/share_plus.dart';
 import 'background_permission_service.dart';
 import 'extension_storage_service.dart';
 import 'lesson_alarm_service.dart';
+import 'auto_activity_log_service.dart';
 
 /// Acts as the Chrome Extension background service worker inside Flutter:
 /// - Synchronizes chrome.storage.local between vnEdu WebView and Panel WebView
@@ -32,6 +33,24 @@ class BackgroundBridgeService {
     'decree': '161/2026/NĐ-CP',
     'effectiveFrom': '01/07/2026',
     'source': 'Mặc định theo NĐ 161/2026/NĐ-CP',
+  };
+
+  static const Map<String, dynamic> _overtimeLawFallback = {
+    'baseSalary': 2530000,
+    'salaryDecree': 'NĐ 161/2026/NĐ-CP',
+    'salaryEffectiveFrom': '01/07/2026',
+    'overtimeLaw': 'TT 21/2025/TT-BGDĐT',
+    'overtimeEffectiveFrom': '23/09/2025',
+    'quotaLaw': 'TT 99/2026/TT-BGDĐT',
+    'quotaEffectiveFrom': '30/11/2026',
+    'staffingLaw': 'TT 20/2023/TT-BGDĐT',
+    'positionAllowanceLaw': 'TT 33/2005/TT-BGD&ĐT',
+    'ratePct': 150,
+    'maxCapPeriods': 200,
+    'quotas': {'th': 24, 'thcs': 20, 'thpt': 18},
+    'allowancesNote':
+        'Tính đủ PC khu vực, PC ưu đãi nghề, PC thu hút, PC thâm niên, PC chức vụ... (TT 21/2025 & Bộ GD&ĐT 02/2026)',
+    'source': 'Chuẩn pháp lý hiện hành (TT 21/2025, TT 99/2026, NĐ 161/2026)',
   };
 
   void attachHandlers(
@@ -254,16 +273,29 @@ class BackgroundBridgeService {
           .renderPdfBase64Pages(b64, maxPages: maxPages);
     }
 
-    // 2. Native CORS-free base salary lookup
+    // 2. Native CORS-free base salary & overtime law lookup
     if (action == 'FETCH_BASE_SALARY_ONLINE') {
       return await _fetchBaseSalaryOnline(force: map?['force'] == true);
+    }
+    if (action == 'FETCH_OVERTIME_LAW_ONLINE') {
+      return await _fetchOvertimeLawOnline(
+        force: map?['force'] == true,
+        silent: map?['silent'] == true,
+      );
     }
 
     // 2b. Native notification after silent auto-sign SDB completes
     if (action == 'NOTIFY_AUTO_SIGN_SDB_DONE') {
+      final wk = (map?['week'] ?? '').toString();
+      final sm = (map?['summary'] ?? '').toString();
       await LessonAlarmService.instance.showAutoSignSdbCompletedNotification(
-        weekLabel: (map?['week'] ?? '').toString(),
-        summary: (map?['summary'] ?? '').toString(),
+        weekLabel: wk,
+        summary: sm,
+      );
+      await AutoActivityLogService.log(
+        category: 'sdb',
+        title: wk.isNotEmpty ? 'Tự động ký Sổ đầu bài ($wk)' : 'Tự động ký Sổ đầu bài',
+        detail: sm,
       );
       return {'ok': true};
     }
@@ -293,7 +325,7 @@ class BackgroundBridgeService {
       final resp = await dispatchToController(
         pageController,
         message,
-        timeout: action == 'MOBILE_SDTH_SIGN_HASH'
+        timeout: (action == 'MOBILE_SDTH_SIGN_HASH' || action == 'MOBILE_GADT_SIGN_SMARTCA')
             ? const Duration(seconds: 360)
             : const Duration(seconds: 90),
       );
@@ -478,6 +510,151 @@ class BackgroundBridgeService {
 
     await storage.setItems({'baseSalaryOnlineCache': fallback});
     return {'ok': true, 'fromCache': false, ...fallback};
+  }
+
+  Future<Map<String, dynamic>> _fetchOvertimeLawOnline({
+    bool force = false,
+    bool silent = false,
+  }) async {
+    const cacheTtlMs = 24 * 60 * 60 * 1000;
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    final cachedMap = await storage.getItems(['overtimeLawOnlineCache']);
+    final prevCached = cachedMap['overtimeLawOnlineCache'];
+
+    if (!force && prevCached is Map) {
+      final fetchedAt = (prevCached['fetchedAt'] as num?)?.toInt() ?? 0;
+      final baseSalary = (prevCached['baseSalary'] as num?)?.toInt() ?? 0;
+      if (baseSalary >= 2530000 && nowMs - fetchedAt < cacheTtlMs) {
+        return {
+          'ok': true,
+          'fromCache': true,
+          'changed': false,
+          ...Map<String, dynamic>.from(prevCached),
+        };
+      }
+    }
+
+    final result = Map<String, dynamic>.from(_overtimeLawFallback);
+    result['quotas'] = Map<String, dynamic>.from(
+      _overtimeLawFallback['quotas'] as Map,
+    );
+    result['fetchedAt'] = nowMs;
+    final sources = <String>[];
+
+    // 1. Check latest base salary & decree via Wikipedia VI (CORS-free)
+    try {
+      final wikiUrl = Uri.parse(
+        'https://vi.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&titles=L%C6%B0%C6%A1ng_c%C6%A1_s%E1%BB%9F&format=json&origin=*',
+      );
+      final resp = await http.get(wikiUrl).timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200) {
+        final data = jsonDecode(resp.body);
+        final pages = (data['query']?['pages'] as Map?) ?? {};
+        final text =
+            pages.values.map((p) => (p?['extract'] ?? '').toString()).join('
+');
+        final reFull = RegExp(
+          r'(\d[.,]\d{3}[.,]\d{3})\s*(?:đồng|vnđ|vnd)',
+          caseSensitive: false,
+        );
+        int best = (result['baseSalary'] as num?)?.toInt() ?? 2530000;
+        for (final m in reFull.allMatches(text)) {
+          final numVal =
+              int.tryParse((m.group(1) ?? '').replaceAll(RegExp(r'[.,]'), '')) ??
+                  0;
+          if (numVal >= 2530000 &&
+              numVal <= 15000000 &&
+              numVal % 10000 == 0 &&
+              numVal > best) {
+            best = numVal;
+          }
+        }
+        result['baseSalary'] = best;
+        // Look for any newer Nghị định (2026+)
+        final reDecree = RegExp(
+          r'(\d{1,3}/20(?:2[6-9]|3\d)/NĐ-CP)',
+          caseSensitive: false,
+        );
+        final decMatches = reDecree.allMatches(text).toList();
+        if (decMatches.isNotEmpty) {
+          result['salaryDecree'] = 'NĐ ${decMatches.last.group(1)}';
+        }
+        sources.add('Wikipedia VI');
+      }
+    } catch (_) {}
+
+    // 2. Check Bao Chinh Phu RSS/search for newer teacher overtime or quota circulars
+    try {
+      final rssUrl = Uri.parse(
+        'https://baochinhphu.vn/rss/chinh-sach-va-cuoc-song.rss',
+      );
+      final resp = await http.get(rssUrl).timeout(const Duration(seconds: 8));
+      if (resp.statusCode == 200 && resp.body.isNotEmpty) {
+        final body = resp.body;
+        final lower = body.toLowerCase();
+        // Detect any newer TT-BGDĐT (2026+) mentioning dạy thêm giờ
+        if (lower.contains('dạy thêm giờ') || lower.contains('thừa giờ')) {
+          final reOtLaw = RegExp(
+            r'(\d{1,3}/20(?:2[6-9]|3\d)/TT-BGDĐT)',
+            caseSensitive: false,
+          );
+          final m = reOtLaw.firstMatch(body);
+          if (m != null) {
+            result['overtimeLaw'] = 'TT ${m.group(1)}';
+          }
+        }
+        sources.add('Báo Chính phủ');
+      }
+    } catch (_) {}
+
+    if (sources.isNotEmpty) {
+      result['source'] = 'Đã đối chiếu online (${sources.join(' • ')})';
+    }
+
+    final prevSalary =
+        (prevCached is Map ? (prevCached['baseSalary'] as num?)?.toInt() : null) ??
+            0;
+    final prevOtLaw =
+        (prevCached is Map ? (prevCached['overtimeLaw'] ?? '').toString() : '');
+    final prevDecree =
+        (prevCached is Map ? (prevCached['salaryDecree'] ?? '').toString() : '');
+    final changed = prevCached is Map &&
+        (prevSalary != result['baseSalary'] ||
+            prevOtLaw != result['overtimeLaw'] ||
+            prevDecree != result['salaryDecree']);
+
+    await storage.setItems({
+      'overtimeLawOnlineCache': result,
+      'baseSalaryOnlineCache': {
+        'value': result['baseSalary'],
+        'decree': result['salaryDecree'].toString().replaceFirst('NĐ ', ''),
+        'source': result['source'],
+        'fetchedAt': nowMs,
+      },
+    });
+
+    if (force || changed || !silent) {
+      final rawLcs = (result['baseSalary'] as num?)?.toInt() ?? 2530000;
+      final lcsFormatted = rawLcs.toString().replaceAllMapped(
+            RegExp(r'(\d)(?=(\d{3})+(?!\d))'),
+            (m) => '${m[1]}.',
+          );
+      await AutoActivityLogService.log(
+        category: 'sync',
+        title: changed
+            ? 'Cập nhật luật thừa giờ & lương mới'
+            : 'Kiểm tra cập nhật luật thừa giờ',
+        detail:
+            'LCS: $lcsFormatted đ (${result['salaryDecree']}) • ${result['overtimeLaw']} (${result['ratePct']}%, trần ${result['maxCapPeriods']}t) • ${result['quotaLaw']}',
+      );
+    }
+
+    return {
+      'ok': true,
+      'fromCache': false,
+      'changed': changed,
+      ...result,
+    };
   }
 
   String _inferMimeType(String filename) {

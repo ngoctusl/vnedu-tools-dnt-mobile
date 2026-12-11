@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'background_permission_service.dart';
+import 'auto_activity_log_service.dart';
 import 'lesson_alarm_service.dart';
 import 'offline_cache_service.dart';
 
@@ -506,6 +507,15 @@ class DailyReminderService {
         requireAck: true,
       );
       count++;
+    }
+    if (count > 0) {
+      await AutoActivityLogService.log(
+        category: 'alarm',
+        title: 'Cập nhật lịch nhắc hàng ngày ($count mục)',
+        detail: settings.repeatUntilAck
+            ? 'Nhắc lặp mỗi ${settings.repeatIntervalMinutes} phút đến khi xác nhận.'
+            : 'Nhắc 1 lần theo lịch đã cấu hình.',
+      );
     }
     return count;
   }

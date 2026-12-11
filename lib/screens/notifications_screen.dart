@@ -51,11 +51,16 @@ class NotificationsScreen extends StatelessWidget {
         bellSettings.kySoSdbReminderEnabled && kySoTotalPending > 0;
     final showSoKetAlert = bellSettings.soKetGvcnReminderEnabled &&
         data.soKetMissingWeekLabels.isNotEmpty;
+    final filteredPpctIssueCount = LessonAlarmService.countFilteredPpctIssues(
+      data.lessons,
+      data.ppctIssueCount,
+      bellSettings,
+    );
     final totalTaskCount = (!hasAccount ? 1 : 0) +
         (showKySoAlert ? 1 : 0) +
         (showSoKetAlert ? 1 : 0) +
         (needCreateNextWeekLbg ? 1 : 0) +
-        (data.ppctIssueCount > 0 ? 1 : 0) +
+        (filteredPpctIssueCount > 0 ? 1 : 0) +
         (data.lbgMissingTransferWeeks.isNotEmpty ? 1 : 0) +
         finishedUnsignedAlerts.length;
     final hasAnyAlert = totalTaskCount > 0;
@@ -318,7 +323,7 @@ class NotificationsScreen extends StatelessWidget {
                   onTap: onJumpToKhdhIssues,
                 ),
               ),
-            if (data.ppctIssueCount > 0)
+            if (filteredPpctIssueCount > 0)
               Card(
                 margin: const EdgeInsets.only(bottom: 8),
                 color: isDark
@@ -332,7 +337,7 @@ class NotificationsScreen extends StatelessWidget {
                         : Colors.red.shade700,
                   ),
                   title: Text(
-                    'Cảnh báo nhảy tiết PPCT (${data.ppctIssueCount} dòng)',
+                    'Cảnh báo nhảy tiết PPCT ($filteredPpctIssueCount dòng)',
                     style: TextStyle(
                       fontWeight: FontWeight.w700,
                       fontSize: 14,

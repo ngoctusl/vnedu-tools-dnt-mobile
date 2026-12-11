@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/background_permission_service.dart';
+import '../services/auto_activity_log_service.dart';
 
 class KySoSoDiemScreen extends StatefulWidget {
   final Future<Map<String, dynamic>> Function(
@@ -636,6 +637,11 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
             await BackgroundPermissionService.instance.openSmartCaApp();
           }
           final totalSubmitted = submittedByRole.values.fold<int>(0, (s, l) => s + l.length);
+          AutoActivityLogService.log(
+            category: 'kyso',
+            title: 'Gửi ký số SmartCA $totalSubmitted tệp SĐB',
+            detail: 'Đã chuyển sang ứng dụng VNPT SmartCA để xác nhận.',
+          );
           setState(() {
             _lastServerHint = '';
             _signTotal = totalSubmitted;

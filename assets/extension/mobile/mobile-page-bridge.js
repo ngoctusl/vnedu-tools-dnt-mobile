@@ -2612,6 +2612,432 @@
     };
   }
 
+
+  // =========================================================================
+  // QUẢN LÝ GIÁO ÁN ĐIỆN TỬ (edu.gadt.*) — v1.5.0
+  // =========================================================================
+  async function gadtJsonFetch(url, options = {}) {
+    const res = await fetch(url, { credentials: 'include', ...options });
+    const txt = (await res.text()).trim();
+    try {
+      return JSON.parse(txt);
+    } catch (_) {
+      return { raw: txt, _parseError: true };
+    }
+  }
+
+  async function gadtPostForm(callName, formFields = {}, extraQs = '') {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    const qs = `?call=${encodeURIComponent(callName)}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}&my_user_id=${encodeURIComponent(uid)}${extraQs ? '&' + extraQs : ''}`;
+    const body = new URLSearchParams();
+    body.append('my_token', token);
+    body.append('my_user_id', uid);
+    body.append('app_nam_hoc', year);
+    for (const [k, v] of Object.entries(formFields || {})) {
+      if (Array.isArray(v)) {
+        for (const item of v) body.append(k, String(item));
+      } else if (v !== undefined && v !== null) {
+        body.append(k, String(v));
+      }
+    }
+    return gadtJsonFetch(`${origin}/v5/${qs}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      body: body.toString(),
+    });
+  }
+
+  async function gadtGet(callName, params = {}) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    const sp = new URLSearchParams();
+    sp.set('call', callName);
+    sp.set('app_nam_hoc', year);
+    sp.set('my_token', token);
+    sp.set('my_user_id', uid);
+    sp.set('_dc', String(Date.now()));
+    for (const [k, v] of Object.entries(params || {})) {
+      if (v !== undefined && v !== null) sp.set(k, String(v));
+    }
+    return gadtJsonFetch(`${origin}/v5/?${sp.toString()}`);
+  }
+
+  function gadtNormalizeList(raw) {
+    if (Array.isArray(raw)) return raw;
+    if (raw && Array.isArray(raw.data)) return raw.data;
+    if (raw && Array.isArray(raw.root)) return raw.root;
+    return [];
+  }
+
+  async function gadtInit() {
+    const auth = await getAuthContext();
+    if (!auth.token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy mở tab vnEdu trước.' };
+    }
+    const [
+      shireRes,
+      roleRes,
+      tbmRes,
+      tbmReviewRes,
+      monRes,
+      khoiRes,
+      lopRes,
+      loaiRes,
+      spaceRes,
+      pcgdRes,
+      gvHasGaRes,
+      smartCaRes,
+    ] = await Promise.all([
+      gadtGet('edu.gadt.shire', { json: 1 }).catch(() => null),
+      gadtGet('edu.gadt.listRoleGv').catch(() => null),
+      gadtGet('edu.gadt.dsToBoMonGv', { page: 1, start: 0, limit: 999 }).catch(() => null),
+      gadtGet('edu.gadt.dsToBoMonQuyenKiemTra', { page: 1, start: 0, limit: 999 }).catch(() => null),
+      gadtGet('edu.gadt.dsMonHoc', { page: 1, start: 0, limit: 999 }).catch(() => null),
+      gadtGet('edu.gadt.dsKhoiHoc', { page: 1, start: 0, limit: 999 }).catch(() => null),
+      gadtGet('edu.gadt.dsLopHoc', { menu_type: 1, page: 1, start: 0, limit: 999 }).catch(() => null),
+      gadtGet('edu.gadt.dmLoaiGiaoAn', { page: 1, start: 0, limit: 999 }).catch(() => null),
+      gadtGet('edu.gadt.checkOutOfSpace').catch(() => null),
+      gadtPostForm('edu.gadt.getPhanCongGiangDay', { id: 0 }).catch(() => null),
+      gadtGet('edu.gadt.dsGiaovienHasGa', { tt: 1, page: 1, start: 0, limit: 999 }).catch(() => null),
+      getSmartCaInfoMobile().catch(() => null),
+    ]);
+
+    const khois = gadtNormalizeList(khoiRes);
+    const firstKhoiId = khois.length > 0 ? String(khois[khois.length - 1].id || '9') : '9';
+    const capHoc = String((auth.classes && auth.classes[0] && (auth.classes[0].cap_hoc || auth.classes[0].capHoc)) || '2');
+    const tuanRes = await gadtGet('edu.gadt.getTuanHoc', {
+      cap: capHoc,
+      khoi_id: firstKhoiId,
+      page: 1,
+      start: 0,
+      limit: 999,
+    }).catch(() => []);
+
+    const shire = (shireRes && shireRes.data) ? shireRes.data : {};
+    const roleData = (roleRes && roleRes.data) ? roleRes.data : {};
+    const tbmList = gadtNormalizeList(tbmRes).filter((x) => x && x.ten && String(x.ten) !== '0');
+    const tbmReviewList = gadtNormalizeList(tbmReviewRes).filter((x) => x && x.ten && String(x.ten) !== '0');
+    const canReview = tbmReviewList.length > 0 || (Array.isArray(roleData.roles) && roleData.roles.some((r) => String(r) === '2' || String(r) === '3' || String(r) === '4' || String(r) === '10'));
+
+    const smartCaSafe = smartCaRes && smartCaRes.ok
+      ? {
+          ready: true,
+          ownerName: smartCaRes.ownerName || smartCaRes.ten_tai_khoan_ks || '',
+          validRange: smartCaRes.validRange || smartCaRes.ngay_hieu_luc || '',
+          hasAccount: !!(smartCaRes.smartcaaccount || smartCaRes.tai_khoan_ks),
+        }
+      : { ready: false, ownerName: '', validRange: '', hasAccount: false };
+
+    return {
+      ok: true,
+      capHoc,
+      shire,
+      roles: Array.isArray(roleData.roles) ? roleData.roles.map(String) : [],
+      gvId: String((roleData.details && roleData.details.gv_id) || ''),
+      canReview,
+      toBoMons: tbmList,
+      toBoMonReviews: tbmReviewList,
+      monHocs: gadtNormalizeList(monRes),
+      khoiHocs: khois,
+      lopHocs: gadtNormalizeList(lopRes),
+      loaiGiaoAns: gadtNormalizeList(loaiRes),
+      tuanHocs: gadtNormalizeList(tuanRes),
+      outOfSpace: spaceRes && spaceRes.success === false,
+      outOfSpaceMsg: (spaceRes && spaceRes.msg) ? String(spaceRes.msg) : '',
+      phanCong: (pcgdRes && pcgdRes.data) ? pcgdRes.data : {},
+      teachersWithGa: gadtNormalizeList(gvHasGaRes),
+      smartCa: smartCaSafe,
+    };
+  }
+
+  async function gadtList(payload = {}) {
+    const mode = String(payload.mode || 'mine');
+    const params = {
+      status: payload.status ?? 0,
+      roleSignStt: payload.roleSignStt ?? 0,
+      mon: payload.mon ?? 0,
+      khoi: payload.khoi ?? 0,
+      lop: payload.lop ?? 0,
+      from_tuan: payload.from_tuan ?? 0,
+      to_tuan: payload.to_tuan ?? 0,
+      loai_giao_an: payload.loai_giao_an ?? 0,
+      cap: payload.cap ?? 2,
+      diem_truong_id: 0,
+      page: payload.page ?? 1,
+      start: ((Number(payload.page || 1) - 1) * Number(payload.limit || 100)),
+      limit: payload.limit ?? 100,
+    };
+    if (mode === 'review') {
+      params.to_chuyen_mon = payload.to_chuyen_mon ?? 0;
+      params.tt = 0;
+      params.qtt = 1;
+      params.filter_gv = payload.filter_gv ?? 0;
+      params.filter_by = payload.filter_by ?? 2;
+    } else {
+      params.share = 0;
+      if (payload.to_chuyen_mon) params.to_chuyen_mon = payload.to_chuyen_mon;
+    }
+
+    const res = await gadtGet('edu.gadt.dsGiaoAn', params);
+    const items = gadtNormalizeList(res);
+    const count = Number((res && res.count) || items.length);
+    return { ok: true, count, items };
+  }
+
+  async function gadtSubmit(payload = {}) {
+    const ids = Array.isArray(payload.ids) ? payload.ids.join(',') : String(payload.ids || '');
+    if (!ids) return { ok: false, error: 'Chưa chọn giáo án để gửi duyệt.' };
+    const res = await gadtGet('edu.gadt.submitForReview', { ids });
+    return { ok: res && res.success !== false, msg: (res && res.msg) || 'Đã gửi duyệt giáo án.', data: res };
+  }
+
+  async function gadtCancelSubmit(payload = {}) {
+    const id = String(payload.id || '');
+    if (!id) return { ok: false, error: 'Thiếu ID giáo án.' };
+    const res = await gadtGet('edu.gadt.huyGuiDuyet', { id });
+    return { ok: res && res.success !== false, msg: (res && res.msg) || 'Đã hủy gửi duyệt.', data: res };
+  }
+
+  async function gadtDelete(payload = {}) {
+    const ids = Array.isArray(payload.ids) ? payload.ids.join(',') : String(payload.ids || '');
+    if (!ids) return { ok: false, error: 'Chưa chọn giáo án để xóa.' };
+    const res = await gadtGet('edu.gadt.delete', { ids });
+    return { ok: res && res.success !== false, msg: (res && res.msg) || 'Đã xóa giáo án.', data: res };
+  }
+
+  async function gadtReview(payload = {}) {
+    const ids = Array.isArray(payload.ids) ? payload.ids.join(',') : String(payload.ids || '');
+    const status = String(payload.status ?? '1');
+    const comment = String(payload.comment || '');
+    if (!ids) return { ok: false, error: 'Chưa chọn giáo án để xét duyệt.' };
+    const res = await gadtPostForm('edu.gadt.doReview', {
+      admin_right: '0',
+      ids,
+      status,
+      comment,
+      file_name: '',
+      file_id: '',
+      file_mimetype: '',
+    });
+    const cleanMsg = String((res && res.msg) || '').replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    return { ok: res && res.success !== false, msg: cleanMsg || 'Đã cập nhật kết quả duyệt.', data: res };
+  }
+
+  async function gadtSignSmartCa(payload = {}) {
+    const rawIds = Array.isArray(payload.ids) ? payload.ids : String(payload.ids || '').split(',').filter(Boolean);
+    if (!rawIds.length) return { ok: false, error: 'Chưa chọn giáo án để ký số.' };
+    const isTt = payload.tt ? 1 : 0;
+    const skipOversize = payload.skipOversize !== false;
+
+    const ca = await getSmartCaInfoMobile();
+    const smartcaaccount = (ca && (ca.smartcaaccount || ca.tai_khoan_ks)) || '';
+    const smartcaseri = (ca && (ca.smartcaseri || ca.seri)) || '';
+    const smartcaid = localStorage.getItem('gadt_smartcaid') || '0';
+    if (!smartcaaccount || !smartcaseri) {
+      return { ok: false, error: 'Không lấy được thông tin chứng thư số VNPT SmartCA. Hãy kiểm tra cấu hình ký số trên vnEdu.' };
+    }
+
+    const listIdParam = JSON.stringify(rawIds.map((x) => Number(x) || String(x)));
+    const getParams = {
+      list_id: listIdParam,
+      smartcaaccount,
+      smartcaseri,
+    };
+    if (isTt) getParams.tt = 1;
+    if (skipOversize) getParams.bo_qua_qua_dung_luong = 1;
+
+    const fileRes = await gadtGet('edu.gadt.getFileKySoSmartCA', getParams);
+    if (!fileRes || fileRes.success === false) {
+      return { ok: false, error: (fileRes && fileRes.msg) || 'Không lấy được danh sách tệp ký số SmartCA.' };
+    }
+    const rawList = (fileRes.data && Array.isArray(fileRes.data.data))
+      ? fileRes.data.data
+      : (Array.isArray(fileRes.data) ? fileRes.data : []);
+    if (!rawList.length) {
+      return { ok: false, error: 'Không có tệp PDF hợp lệ để ký số SmartCA.' };
+    }
+
+    const dataGet = rawList.map((v) => ({
+      ga_id: v.ga_id,
+      file_id: v.file_id,
+      version: v.version,
+      itype: v.itype,
+      valid_file_size: typeof v.valid_file_size === 'undefined' ? true : !!v.valid_file_size,
+    }));
+
+    const hashForm = {
+      'data[dataKy]': JSON.stringify(dataGet),
+      smartcaaccount,
+      smartcaseri,
+      smartcaid,
+    };
+    if (isTt) hashForm.tt = 1;
+
+    const hashRes = await gadtPostForm('edu.gadt.SmartCAHashFile', hashForm);
+    if (!hashRes || hashRes.success === false) {
+      return { ok: false, error: (hashRes && hashRes.msg) || 'Lỗi tạo mã băm SmartCA.' };
+    }
+
+    const signForm = {
+      data: JSON.stringify(hashRes.data),
+      smartcaaccount,
+      smartcaseri,
+      smartcaid,
+    };
+    if (isTt) signForm.tt = 1;
+
+    const signRes = await gadtPostForm('edu.gadt.signSmartCA', signForm);
+    if (!signRes || signRes.success === false) {
+      return { ok: false, error: (signRes && signRes.msg) || 'Ký số SmartCA chưa thành công hoặc đã hết thời gian xác nhận.' };
+    }
+    return {
+      ok: true,
+      signedCount: dataGet.length,
+      msg: (signRes && signRes.msg) || `Đã ký số SmartCA thành công ${dataGet.length} giáo án.`,
+      data: signRes.data || null,
+    };
+  }
+
+  async function gadtGetPpct(payload = {}) {
+    const res = await gadtPostForm('edu.gadt.getPPCT', {
+      khoi_hoc_id: String(payload.khoi_id || ''),
+      'mon_hoc_id[]': Array.isArray(payload.mon_hoc_ids) ? payload.mon_hoc_ids : [String(payload.mon_hoc_id || '')],
+      'lop_hoc_id[]': Array.isArray(payload.lop_hoc_ids) ? payload.lop_hoc_ids : String(payload.lop_hoc_id || '').split(',').filter(Boolean),
+      'phan_mon_id[]': [String(payload.phan_mon_id || '0')],
+      tiet1: String(payload.from_time || ''),
+      tiet2: String(payload.to_time || payload.from_time || ''),
+    });
+    return { ok: res && res.success !== false, lectureContent: String((res && res.data) || '') };
+  }
+
+  async function gadtSaveMeta(payload = {}) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    const fd = new FormData();
+    fd.append('id', String(payload.id || ''));
+    fd.append('ten', String(payload.ten || ''));
+    fd.append('loai_giao_an', String(payload.loai_giao_an || ''));
+    fd.append('to_chuyen_mon', String(payload.to_chuyen_mon || ''));
+    fd.append('khoi_id', String(payload.khoi_id || ''));
+    const lopIds = Array.isArray(payload.lop_hoc_ids)
+      ? payload.lop_hoc_ids
+      : String(payload.lop_hoc_id || '').split(',').filter(Boolean);
+    for (const lid of lopIds) fd.append('lop_hoc_id[]', String(lid));
+    const monIds = Array.isArray(payload.mon_hoc_ids)
+      ? payload.mon_hoc_ids
+      : String(payload.mon_hoc_id || '').split(',').filter(Boolean);
+    for (const mid of monIds) fd.append('mon_hoc_id[]', String(mid));
+    fd.append('phan_mon_id[]', String(payload.phan_mon_id || '0'));
+    fd.append('tu_tuan_hoc_id', String(payload.tu_tuan_hoc_id || '1'));
+    fd.append('den_tuan_hoc_id', String(payload.den_tuan_hoc_id || payload.tu_tuan_hoc_id || '1'));
+    fd.append('from_time', String(payload.from_time || ''));
+    fd.append('to_time', String(payload.to_time || payload.from_time || ''));
+    fd.append('chuong_trinh', String(payload.chuong_trinh || 'Cơ bản'));
+    fd.append('lecture_content', String(payload.lecture_content || ''));
+    fd.append('file_url', String(payload.file_url || ''));
+    fd.append('file_name', String(payload.file_name || ''));
+    fd.append('description', String(payload.description || ''));
+
+    const url = `${origin}/v5/?call=edu.gadt.saveGiaoAn&my_token=${encodeURIComponent(token)}&app_nam_hoc=${encodeURIComponent(year)}&so_ke_hoach=0&my_user_id=${encodeURIComponent(uid)}`;
+    const res = await gadtJsonFetch(url, { method: 'POST', body: fd });
+    return {
+      ok: res && res.success !== false,
+      msg: (res && res.msg) || 'Đã lưu giáo án.',
+      data: res && res.data ? res.data : null,
+    };
+  }
+
+  async function gadtViewUrl(payload = {}) {
+    const origin = getOrigin();
+    const params = {
+      id: String(payload.id || ''),
+      share: payload.share ?? 0,
+    };
+    if (payload.tt) params.tt = 1;
+    const res = await gadtGet('edu.gadt.checkGaForView', params);
+    if (!res || res.success === false || !res.data || !res.data.url) {
+      return { ok: false, error: (res && res.msg) || 'Không mở được tệp giáo án.' };
+    }
+    const rel = String(res.data.url);
+    const fullUrl = rel.startsWith('http') ? rel : `${origin}/v5/${rel.replace(/^\//, '')}`;
+    return { ok: true, url: fullUrl, fileType: String(res.data.file_type || 'pdf') };
+  }
+
+  async function gadtGetComments(payload = {}) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    const thang = Number(payload.thang || (new Date().getMonth() + 1));
+    const tbm = String(payload.to_chuyen_mon || '0');
+    const body = new URLSearchParams();
+    body.append('my_token', token);
+    body.append('my_user_id', uid);
+    body.append('app_nam_hoc', year);
+    body.append('winid', 'dnt_mobile_nx_' + Date.now());
+    body.append('nam_hoc', year);
+    body.append('iThang', String(thang));
+    body.append('to_chuyen_mon', tbm);
+    const res = await fetch(`${origin}/v5/?load=edu.gadt.nhan_xet_tt_bgh&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      body: body.toString(),
+    });
+    const html = await res.text();
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const blocks = [];
+    if (doc.querySelectorAll('textarea').length > 0) {
+      doc.querySelectorAll('textarea').forEach((ta, i) => {
+        const prev = ta.previousElementSibling;
+        const label = (prev && prev.textContent ? prev.textContent.trim() : '') || `Nhận xét #${i + 1}`;
+        const content = (ta.value || ta.textContent || '').trim();
+        blocks.push({ label, content });
+      });
+    } else {
+      const plain = (doc.body ? doc.body.innerText : '').trim();
+      if (plain) blocks.push({ label: 'Nhận xét tháng ' + thang, content: plain });
+    }
+    return { ok: true, thang, blocks };
+  }
+
+  async function gadtQuickSummary() {
+    const auth = await getAuthContext();
+    if (!auth.token) return { ok: false, error: 'Chưa đăng nhập vnEdu.' };
+    const [mineRes, tbmReviewRes] = await Promise.all([
+      gadtList({ mode: 'mine', limit: 100 }).catch(() => ({ ok: false, items: [] })),
+      gadtGet('edu.gadt.dsToBoMonQuyenKiemTra', { page: 1, start: 0, limit: 50 }).catch(() => null),
+    ]);
+    const mine = (mineRes && mineRes.items) || [];
+    let draftCount = 0;
+    let rejectedCount = 0;
+    let unsignedGvCount = 0;
+    for (const it of mine) {
+      const st = String(it.status || '');
+      if (st === '4') draftCount++;
+      if (st === '2' || st === '6') rejectedCount++;
+      if (String(it.ks_status_gv || '0') !== '2' && (st === '4' || st === '3')) unsignedGvCount++;
+    }
+    let pendingReviewCount = 0;
+    const reviewTbms = gadtNormalizeList(tbmReviewRes).filter((x) => x && x.id && String(x.ten) !== '0');
+    if (reviewTbms.length > 0) {
+      const revRes = await gadtList({
+        mode: 'review',
+        to_chuyen_mon: reviewTbms[0].id,
+        status: 3,
+        limit: 100,
+      }).catch(() => ({ ok: false, items: [] }));
+      pendingReviewCount = ((revRes && revRes.items) || []).length;
+    }
+    return {
+      ok: true,
+      totalMine: mine.length,
+      draftCount,
+      rejectedCount,
+      unsignedGvCount,
+      pendingReviewCount,
+    };
+  }
+
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (!request || !request.action) return;
@@ -2777,6 +3203,91 @@
 
       if (request.action === 'MOBILE_LBG_SAVE_WEEK') {
         lbgSaveWeek(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+
+      if (request.action === 'MOBILE_GADT_INIT') {
+        gadtInit()
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_LIST') {
+        gadtList(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_SUBMIT') {
+        gadtSubmit(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_CANCEL_SUBMIT') {
+        gadtCancelSubmit(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_DELETE') {
+        gadtDelete(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_REVIEW') {
+        gadtReview(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_SIGN_SMARTCA') {
+        gadtSignSmartCa(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_GET_PPCT') {
+        gadtGetPpct(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_SAVE_META') {
+        gadtSaveMeta(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_VIEW_URL') {
+        gadtViewUrl(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_GET_COMMENTS') {
+        gadtGetComments(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_GADT_QUICK_SUMMARY') {
+        gadtQuickSummary()
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;
