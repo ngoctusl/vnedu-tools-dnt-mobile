@@ -439,7 +439,51 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       debugPrint('Auto-login inject warning: $e');
     }
 
-    // Giữ nguyên giao diện web gốc vnEdu (không chèn CSS/JS giả app đè lên ExtJS)
+    // Giữ nguyên 100% giao diện web gốc vnEdu, CHỈ mở khóa cuộn ngang/dọc & thu phóng trên các panel/toolbar ExtJS hẹp
+    try {
+      await controller.evaluateJavascript(
+        source: r'''(function(){
+          var isSso = /user\.vnedu\.vn/i.test(window.location.href || '');
+          var meta = document.querySelector('meta[name="viewport"]');
+          if (!meta) {
+            meta = document.createElement('meta');
+            meta.name = 'viewport';
+            (document.head || document.documentElement).appendChild(meta);
+          }
+          if (isSso) {
+            meta.setAttribute('content', 'width=device-width, initial-scale=1.0, minimum-scale=0.5, maximum-scale=4.0, user-scalable=yes');
+            return;
+          }
+          var sw = Math.min(window.screen.width || 390, window.screen.height || 844);
+          var targetW = 1280;
+          var initScale = Math.max(0.25, Math.min(1.0, sw / targetW)).toFixed(3);
+          meta.setAttribute('content', 'width=' + targetW + ', initial-scale=' + initScale + ', minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes');
+
+          var st = document.getElementById('dnt-vnedu-scroll-unlock');
+          if (!st) {
+            st = document.createElement('style');
+            st.id = 'dnt-vnedu-scroll-unlock';
+            (document.head || document.documentElement).appendChild(st);
+          }
+          st.textContent = [
+            'html, body { overflow: auto !important; -webkit-overflow-scrolling: touch !important; touch-action: pan-x pan-y pinch-zoom !important; }',
+            '.x-panel-body, .x-panel-bwrap, .x-window-body, .x-window-bwrap, .x-tab-panel-body, .x-tab-strip-wrap,',
+            '.x-toolbar, .x-toolbar-ct, .x-panel-tbar, .x-panel-bbar, .x-panel-fbar, .x-window-footer, .x-box-inner,',
+            '.x-grid3-scroller, .x-grid3-viewport, .x-grid-body, .x-grid-view, .x-tree-root-ct, .x-combo-list-inner {',
+            '  overflow-x: auto !important;',
+            '  -webkit-overflow-scrolling: touch !important;',
+            '  touch-action: pan-x pan-y pinch-zoom !important;',
+            '}',
+            '.x-panel-body, .x-window-body, .x-grid3-scroller, .x-tree-root-ct, .x-combo-list-inner {',
+            '  overflow-y: auto !important;',
+            '}',
+            '.x-form-trigger, .x-tool { background-repeat: no-repeat !important; }'
+          ].join('\n');
+        })();''',
+      );
+    } catch (e) {
+      debugPrint('vnEdu scroll unlock warning: $e');
+    }
 
     // Auto-sync once when teacher enters vnEdu workspace (e.g. /v5/ or /giao-vien)
     if (isWorkspacePage &&
@@ -1672,6 +1716,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       supportZoom: true,
       builtInZoomControls: true,
       displayZoomControls: false,
+      horizontalScrollBarEnabled: true,
+      verticalScrollBarEnabled: true,
       textZoom: 100,
       mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
       allowFileAccessFromFileURLs: true,

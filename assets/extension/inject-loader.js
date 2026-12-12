@@ -2207,62 +2207,109 @@
 
         const parseApprovalFromHtml = (html) => {
             const raw = String(html || '');
+            // Loại bỏ hoàn toàn <script> và <style> trước khi phân tích để không bao giờ khớp nhầm biến JS (vd: duyet_bgh = 1 trong handler nút bấm)
+            const noScriptHtml = raw
+                .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+                .replace(/<style[\s\S]*?<\/style>/gi, ' ');
+
+            const STOP_LABEL_RE = /(?:Duyệt\s*của\s*(?:BGH|TCM|TTCM|Lãnh\s*đạo|Ban\s*giám\s*hiệu|Tổ\s*chuyên\s*môn|Tổ\s*trưởng)\s*:|Giáo\s*viên\s*(?:lập|bộ\s*môn|dạy)?\s*:|Hiệu\s*trưởng|Phó\s*hiệu\s*trưởng|Tổ\s*trưởng|Người\s*lập|Ký\s*,?\s*ghi\s*rõ\s*họ\s*tên|Ngày\s*[.\s]*\d*\s*tháng)/i;
+            const BOILERPLATE_ONLY_RE = /^(?:chưa\s*duyệt|chưa\s*có|chưa\s*ký|không\s*có|không\s*duyệt|từ\s*chối|chờ\s*duyệt|đang\s*soạn|trống|null|undefined|lưu|đóng|hủy|huỷ|duyệt|in|xuất|xuất\s*excel|ký\s*tên|ký\s*ghi\s*rõ\s*họ\s*tên|hiệu\s*trưởng|phó\s*hiệu\s*trưởng|ban\s*giám\s*hiệu|tổ\s*trưởng|tổ\s*chuyên\s*môn|giáo\s*viên|người\s*lập|nhận\s*xét|ghi\s*chú|bgh|tcm|ttcm)$/i;
+
+            const cleanApprovalVal = (val) => {
+                return String(val || '')
+                    .split(STOP_LABEL_RE)[0]
+                    .replace(/^[.:\-–—…\s()]+|[.:\-–—…\s()]+$/g, '')
+                    .replace(/\s+/g, ' ')
+                    .trim();
+            };
+
+            const isRealApprovalText = (txt) => {
+                const t = String(txt || '').replace(/[._\-–—…,:;\s()]+/g, ' ').trim();
+                if (t.length < 2) return false;
+                if (BOILERPLATE_ONLY_RE.test(t)) return false;
+                if (/^(?:chưa\s*duyệt|không\s*duyệt|từ\s*chối|chờ\s*duyệt)\b/i.test(t)) return false;
+                if (/^ngày\s+tháng\s+năm/i.test(t)) return false;
+                return true;
+            };
+
             let bghComment = '';
             let tcmComment = '';
+            let bghCheckedInput = false;
+            let tcmCheckedInput = false;
 
             try {
-                const doc = new DOMParser().parseFromString(raw, 'text/html');
-                doc.querySelectorAll('script, style').forEach(el => el.remove());
+                const doc = new DOMParser().parseFromString(noScriptHtml, 'text/html');
+                doc.querySelectorAll('button, script, style').forEach(el => el.remove());
+
                 const extractAfterLabel = (labelRe) => {
                     const allEls = Array.from(doc.querySelectorAll('td, div, p, span, b, strong, label'));
                     for (const el of allEls) {
                         const ownTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
-                        if (!labelRe.test(ownTxt) || ownTxt.length > 300) continue;
-                        const box = el.closest('td, div') || el.parentElement || el;
+                        if (!labelRe.test(ownTxt) || ownTxt.length > 260) continue;
+
+                        const box = el.closest('td, tr, div') || el.parentElement || el;
+                        // 1) Kiểm tra input/textarea giá trị thực bên trong cùng ô/hàng
+                        const field = box.querySelector('textarea, input[type="text"]');
+                        if (field) {
+                            const fVal = cleanApprovalVal(field.value || field.getAttribute('value') || field.textContent || '');
+                            if (isRealApprovalText(fVal)) return { text: fVal, checked: false };
+                        }
+                        const chk = box.querySelector('input[type="checkbox"]');
+                        if (chk && (chk.checked || chk.hasAttribute('checked'))) {
+                            return { text: '', checked: true };
+                        }
+
+                        // 2) Đọc văn bản nằm NGAY sau nhãn trong cùng một ô/khối
                         const boxTxt = (box.textContent || '').replace(/\s+/g, ' ').trim();
                         const m = boxTxt.match(new RegExp(labelRe.source + '\\s*(.*)$', 'i'));
                         if (m && m[1]) {
-                            const val = m[1].split(/Duyệt\s*của\s*(?:BGH|TCM)\s*:/i)[0].replace(/^[.:\-–—\s]+|[\s]+$/g, '').trim();
-                            if (val.length > 0) return val;
+                            const val = cleanApprovalVal(m[1]);
+                            if (isRealApprovalText(val)) return { text: val, checked: false };
                         }
+
+                        // 3) Chỉ đọc phần tử anh em liền kề nếu là thẻ nội dung (không phải nút/nhãn khác)
                         const nextEl = el.nextElementSibling;
-                        if (nextEl) {
-                            const nextTxt = (nextEl.textContent || '').replace(/\s+/g, ' ').trim();
-                            if (nextTxt && !/^Duyệt\s*của\s*(?:BGH|TCM)/i.test(nextTxt)) return nextTxt;
+                        if (nextEl && !/^(BUTTON|A|INPUT|SELECT)$/i.test(nextEl.tagName)) {
+                            const nextVal = cleanApprovalVal(nextEl.textContent || '');
+                            if (isRealApprovalText(nextVal)) return { text: nextVal, checked: false };
                         }
                     }
-                    return '';
+                    return { text: '', checked: false };
                 };
-                bghComment = extractAfterLabel(/Duyệt\s*của\s*(?:BGH|Lãnh\s*đạo|Ban\s*giám\s*hiệu)\s*:/i);
-                tcmComment = extractAfterLabel(/Duyệt\s*của\s*(?:TCM|TTCM|Tổ\s*chuyên\s*môn|Tổ\s*trưởng)\s*:/i);
+
+                const bghRes = extractAfterLabel(/Duyệt\s*của\s*(?:BGH|Lãnh\s*đạo|Ban\s*giám\s*hiệu)\s*:/i);
+                const tcmRes = extractAfterLabel(/Duyệt\s*của\s*(?:TCM|TTCM|Tổ\s*chuyên\s*môn|Tổ\s*trưởng)\s*:/i);
+                bghComment = bghRes.text;
+                bghCheckedInput = bghRes.checked;
+                tcmComment = tcmRes.text;
+                tcmCheckedInput = tcmRes.checked;
             } catch (_) {}
 
-            const plain = raw
-                .replace(/<script[\s\S]*?<\/script>/gi, ' ')
-                .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+            const plain = noScriptHtml
+                .replace(/<button[\s\S]*?<\/button>/gi, ' ')
                 .replace(/<[^>]+>/g, ' ')
                 .replace(/&nbsp;/gi, ' ')
                 .replace(/\s+/g, ' ')
                 .trim();
 
             if (!bghComment) {
-                const mBgh = plain.match(/Duyệt\s*của\s*(?:BGH|Lãnh\s*đạo|Ban\s*giám\s*hiệu)\s*:([\s\S]{1,250})$/i);
-                if (mBgh) bghComment = mBgh[1].split(/Duyệt\s*của\s*TCM\s*:/i)[0].replace(/^[.:\-–—\s]+|[\s]+$/g, '').trim();
+                const mBgh = plain.match(/Duyệt\s*của\s*(?:BGH|Lãnh\s*đạo|Ban\s*giám\s*hiệu)\s*:([\s\S]{1,180})/i);
+                if (mBgh) {
+                    const cand = cleanApprovalVal(mBgh[1]);
+                    if (isRealApprovalText(cand)) bghComment = cand;
+                }
             }
             if (!tcmComment) {
-                const mTcm = plain.match(/Duyệt\s*của\s*(?:TCM|TTCM|Tổ\s*chuyên\s*môn)\s*:([\s\S]*?)(?=Duyệt\s*của\s*(?:BGH|Lãnh\s*đạo)|$)/i);
-                if (mTcm) tcmComment = mTcm[1].replace(/^[.:\-–—\s]+|[\s]+$/g, '').trim();
+                const mTcm = plain.match(/Duyệt\s*của\s*(?:TCM|TTCM|Tổ\s*chuyên\s*môn|Tổ\s*trưởng)\s*:([\s\S]{1,180})/i);
+                if (mTcm) {
+                    const cand = cleanApprovalVal(mTcm[1]);
+                    if (isRealApprovalText(cand)) tcmComment = cand;
+                }
             }
 
-            const isRealApprovalText = (txt) => {
-                const t = String(txt || '').replace(/[._\-–—…\s]+/g, ' ').trim();
-                if (t.length < 2) return false;
-                if (/^(?:chưa\s*duyệt|chưa\s*có|không\s*có|trống|null|undefined)$/i.test(t)) return false;
-                return true;
-            };
-
-            const hasBghFlag = /\b(?:is_?bgh_?duyet|bgh_?duyet|duyet_?bgh|trang_?thai_?bgh|ld_?duyet|duyet_?ld)\b\s*[:=]\s*["']?(?:1|true)\b/i.test(raw);
-            const hasTcmFlag = /\b(?:is_?tcm_?duyet|tcm_?duyet|ttcm_?duyet|duyet_?tcm|trang_?thai_?tcm)\b\s*[:=]\s*["']?(?:1|true)\b/i.test(raw);
+            // Chỉ nhận cờ trạng thái khi nằm trong thuộc tính HTML thực (không phải mã JS trong <script>)
+            const hasBghFlag = bghCheckedInput || /\b(?:is_?bgh_?duyet|bgh_?duyet|duyet_?bgh|trang_?thai_?bgh|ld_?duyet|duyet_?ld)\s*=\s*["'](?:1|true)["']/i.test(noScriptHtml);
+            const hasTcmFlag = tcmCheckedInput || /\b(?:is_?tcm_?duyet|tcm_?duyet|ttcm_?duyet|duyet_?tcm|trang_?thai_?tcm)\s*=\s*["'](?:1|true)["']/i.test(noScriptHtml);
 
             const bghApproved = hasBghFlag || isRealApprovalText(bghComment);
             const tcmApproved = hasTcmFlag || isRealApprovalText(tcmComment);
