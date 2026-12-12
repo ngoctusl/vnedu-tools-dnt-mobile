@@ -2699,3 +2699,128 @@ body.dnt-dark-mode .dnt-export-light-sheet td.dnt-exp-sub-col {
   text-align: left !important;
   color: #0f172a !important;
 }
+
+
+/* =====================================================================
+   v1.5.27: POLISHED ROUNDED CORNERS & ZERO-OVERFLOW PANEL GUARD
+   ===================================================================== */
+.card,
+.section,
+details.section,
+.panel-section,
+.section-box,
+.khdh-toolbar-card,
+.khdh-table-card,
+.dt-card,
+.dt-table-card,
+.info-session-card,
+.info-classes-card,
+.lbg-card,
+.lbg-check-card,
+.kt-random-box,
+.unsigned-card,
+.log-card {
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  border-radius: 20px !important;
+  overflow-x: hidden !important;
+  box-sizing: border-box !important;
+}
+
+/* Mọi hàng flex/toolbar bên trong panel đều tự xuống dòng gọn gàng, không bao giờ tràn viền */
+.tab-panel [style*="display:flex"],
+.tab-panel [style*="display: flex"],
+.tab-panel .btn-row,
+.tab-panel .action-row,
+.tab-panel .toolbar,
+.tab-panel .card-header,
+.tab-panel .section-header,
+.tab-panel .dt-actions,
+.tab-panel .khdh-actions,
+.tab-panel .lbg-actions,
+.tab-panel .sdb-actions,
+.tab-panel .form-row,
+.tab-panel .inline-row,
+.tab-panel .filter-row,
+.tab-panel details > summary {
+  flex-wrap: wrap !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  gap: 8px !important;
+  box-sizing: border-box !important;
+}
+
+/* Bo tròn đều đẹp cho mọi nút, ô nhập, select và không cho nút vượt viền panel */
+.tab-panel button,
+.tab-panel .btn,
+.tab-panel .small-btn,
+.tab-panel label.btn,
+.tab-panel a.btn {
+  max-width: 100% !important;
+  min-width: 0 !important;
+  border-radius: 14px !important;
+  white-space: normal !important;
+  overflow-wrap: anywhere !important;
+  text-align: center !important;
+  line-height: 1.25 !important;
+  box-sizing: border-box !important;
+}
+
+.tab-panel input[type="text"],
+.tab-panel input[type="number"],
+.tab-panel input[type="time"],
+.tab-panel input[type="date"],
+.tab-panel input[type="search"],
+.tab-panel select,
+.tab-panel textarea {
+  max-width: 100% !important;
+  min-width: 0 !important;
+  border-radius: 14px !important;
+  box-sizing: border-box !important;
+}
+
+/* Các bảng dữ liệu cuộn ngang gọn trong khung bo tròn, không đẩy phình panel */
+.tab-panel .table-wrap,
+.tab-panel .dt-table-wrap,
+.tab-panel .khdh-table-wrap,
+.tab-panel .sdb-table-wrap,
+.tab-panel .unsigned-table-wrap,
+.tab-panel .ot-table-wrap {
+  width: 100% !important;
+  max-width: 100% !important;
+  border-radius: 14px !important;
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+  box-sizing: border-box !important;
+}
+
+.tab-panel .badge,
+.tab-panel .pill,
+.tab-panel .dt-sub-chip,
+.tab-panel .status-pill {
+  border-radius: 999px !important;
+  max-width: 100% !important;
+}
+
+/* Class tự động gắn bởi JS khi phát hiện hàng/nút bị tràn khỏi viền panel */
+.dnt-overflow-row-fixed {
+  display: flex !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
+  gap: 8px !important;
+  width: 100% !important;
+  max-width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box !important;
+}
+
+.dnt-overflow-btn-fixed {
+  max-width: 100% !important;
+  min-width: 0 !important;
+  flex: 1 1 auto !important;
+  white-space: normal !important;
+  word-break: break-word !important;
+  border-radius: 14px !important;
+  box-sizing: border-box !important;
+}

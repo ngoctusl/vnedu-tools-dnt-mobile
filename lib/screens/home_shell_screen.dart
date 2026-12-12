@@ -439,30 +439,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       debugPrint('Auto-login inject warning: $e');
     }
 
-    // App-like Material 3 mobile layout, image & button optimizer for vnEdu (SSO + ExtJS workspace)
-    try {
-      final isDarkNow = mounted && Theme.of(context).brightness == Brightness.dark;
-      final appCss = await rootBundle
-          .loadString('assets/extension/mobile/vnedu-mobile-app.css');
-      final appJs = await rootBundle
-          .loadString('assets/extension/mobile/vnedu-mobile-app.js');
-      await controller.evaluateJavascript(
-        source:
-            'document.documentElement.classList.toggle("dnt-vnedu-dark", $isDarkNow);'
-            '(function(cssText){'
-            '  var st = document.getElementById("dnt-vnedu-mobile-fit");'
-            '  if (!st) {'
-            '    st = document.createElement("style");'
-            '    st.id = "dnt-vnedu-mobile-fit";'
-            '    (document.head || document.documentElement).appendChild(st);'
-            '  }'
-            '  st.textContent = cssText;'
-            '})(${jsonEncode(appCss)});',
-      );
-      await controller.evaluateJavascript(source: appJs);
-    } catch (e) {
-      debugPrint('vnEdu mobile app UI inject warning: $e');
-    }
+    // Giữ nguyên giao diện web gốc vnEdu (không chèn CSS/JS giả app đè lên ExtJS)
 
     // Auto-sync once when teacher enters vnEdu workspace (e.g. /v5/ or /giao-vien)
     if (isWorkspacePage &&

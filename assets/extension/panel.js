@@ -7178,4 +7178,66 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     })();
 
+
+    // =====================================================================
+    // Tự động phát hiện & xử lý các nút/ô điều khiển bị tràn khỏi viền panel
+    // =====================================================================
+    (function setupAutoPanelOverflowGuard() {
+        let timer = null;
+        const PANEL_SELECTOR = '.card, .section, details.section, .panel-section, .section-box, .khdh-toolbar-card, .khdh-table-card, .dt-card, .dt-table-card, .info-session-card, .info-classes-card, .lbg-card, .lbg-check-card, .kt-random-box, .tab-panel';
+        const CONTROL_SELECTOR = 'button, .btn, .small-btn, a.btn, label.btn, select, input[type="text"], input[type="number"], input[type="search"], input[type="time"]';
+
+        function fixOverflowingControls() {
+            try {
+                const panels = document.querySelectorAll(PANEL_SELECTOR);
+                for (let i = 0; i < panels.length; i++) {
+                    const panel = panels[i];
+                    if (!panel || panel.offsetParent === null) continue;
+                    const pRect = panel.getBoundingClientRect();
+                    if (pRect.width < 80) continue;
+
+                    const controls = panel.querySelectorAll(CONTROL_SELECTOR);
+                    for (let j = 0; j < controls.length; j++) {
+                        const el = controls[j];
+                        if (!el || el.offsetParent === null) continue;
+                        // Bỏ qua các nút nằm bên trong bảng cuộn ngang có chủ đích
+                        if (el.closest('table, .table-wrap, .dt-table-wrap, .khdh-table-wrap, .sdb-table-wrap, .ot-table-wrap')) continue;
+                        const r = el.getBoundingClientRect();
+                        if (r.width <= 0 || r.height <= 0) continue;
+
+                        if (r.right > pRect.right - 2 || r.left < pRect.left + 2) {
+                            const parent = el.parentElement;
+                            if (parent && parent !== panel && !parent.classList.contains('dnt-overflow-row-fixed')) {
+                                parent.classList.add('dnt-overflow-row-fixed');
+                            }
+                            el.classList.add('dnt-overflow-btn-fixed');
+                            // Xóa inline min-width/width cứng gây tràn nếu có
+                            if (el.style.minWidth) el.style.minWidth = '0px';
+                            if (r.width > pRect.width - 20) {
+                                el.style.width = '100%';
+                            }
+                        }
+                    }
+                }
+            } catch (_) {}
+        }
+
+        function scheduleFix() {
+            if (timer) clearTimeout(timer);
+            timer = setTimeout(fixOverflowingControls, 120);
+        }
+
+        window.addEventListener('resize', scheduleFix);
+        document.addEventListener('click', scheduleFix, true);
+        if (document.body) {
+            new MutationObserver(scheduleFix).observe(document.body, {
+                childList: true,
+                subtree: true
+            });
+        }
+        scheduleFix();
+        setTimeout(scheduleFix, 500);
+        setTimeout(scheduleFix, 1500);
+    })();
+
 });
