@@ -2108,9 +2108,12 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
               final errGroups = widget.data.lbgWarningGroups
                   .where((g) => g.hasIssues)
                   .toList();
+              final noteGroups = widget.data.lbgWarningGroups
+                  .where((g) => !g.hasIssues && g.hasNotes)
+                  .toList();
               final displayGroups = _showAllProgressGroups
                   ? widget.data.lbgWarningGroups
-                  : errGroups;
+                  : [...errGroups, ...noteGroups];
               final hasMissingTransfer =
                   widget.data.lbgMissingTransferWeeks.isNotEmpty;
               final hasAnyWarn = errGroups.isNotEmpty || hasMissingTransfer;
@@ -2328,7 +2331,9 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                           Text(
                                             g.hasIssues
                                                 ? '${g.issueTexts.length} lỗi'
-                                                : '✅ ${g.lessonCount} tiết',
+                                                : (g.isNoteOnly
+                                                    ? '📝 Ghi chú (${g.lessonCount} tiết)'
+                                                    : '✅ ${g.lessonCount} tiết'),
                                             style: TextStyle(
                                               fontSize: 11.5,
                                               fontWeight: FontWeight.w700,
@@ -2336,9 +2341,13 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                                   ? (isDark
                                                       ? const Color(0xFFFCA5A5)
                                                       : Colors.red.shade700)
-                                                  : (isDark
-                                                      ? const Color(0xFF6EE7B7)
-                                                      : Colors.green.shade700),
+                                                  : (g.isNoteOnly
+                                                      ? (isDark
+                                                          ? const Color(0xFF7DD3FC)
+                                                          : Colors.blue.shade700)
+                                                      : (isDark
+                                                          ? const Color(0xFF6EE7B7)
+                                                          : Colors.green.shade700)),
                                             ),
                                           ),
                                         ],
@@ -2356,6 +2365,23 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                                         ? const Color(
                                                             0xFFFCA5A5)
                                                         : Colors.red.shade800,
+                                                  ),
+                                                ),
+                                              ),
+                                            ),
+                                      if (g.hasNotes)
+                                        ...g.noteTexts.take(2).map(
+                                              (t) => Padding(
+                                                padding: const EdgeInsets.only(
+                                                    top: 2),
+                                                child: Text(
+                                                  '• $t',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    color: isDark
+                                                        ? const Color(
+                                                            0xFF93C5FD)
+                                                        : Colors.blue.shade800,
                                                   ),
                                                 ),
                                               ),

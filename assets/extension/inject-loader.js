@@ -822,7 +822,7 @@
             let addedCount = 0;
             let modeUsed = 'overwrite';
             if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-                const cur = await new Promise(resolve => safeStorageGet(['vneduConfig', 'vneduRows', 'khdhMinWeeks'], resolve));
+                const cur = await new Promise(resolve => safeStorageGet(['vneduConfig', 'vneduRows', 'khdhMinWeeks', 'sdbSchoolData'], resolve));
                 const nextConfig = { ...(cur.vneduConfig || {}) };
                 if (parsed.toChuyenMon && !nextConfig.toChuyenMon) {
                     nextConfig.toChuyenMon = parsed.toChuyenMon;
@@ -847,8 +847,9 @@
                     addedCount = parsed.vneduRows.length;
                 }
 
+                const schoolRefForLbg = Array.isArray(cur.sdbSchoolData?.lessons) ? cur.sdbSchoolData.lessons : null;
                 const khdhAnalysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
-                    ? window.VnEduExcelReader.analyzeLbgLessons(allLessons, hocKy, Math.max(1, parseInt(cur.khdhMinWeeks, 10) || 2))
+                    ? window.VnEduExcelReader.analyzeLbgLessons(allLessons, hocKy, Math.max(1, parseInt(cur.khdhMinWeeks, 10) || 2), schoolRefForLbg)
                     : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: allLessons.length, lessonIssuesMap: {} };
 
                 await new Promise(resolve => safeStorageSet({
@@ -4264,10 +4265,11 @@
                     || String(a.lop || '').localeCompare(String(b.lop || ''), undefined, { numeric: true });
             });
 
-            const buildPersonalPayloadFromLessons = (pLessons, extraMeta = {}) => {
+            const buildPersonalPayloadFromLessons = (pLessons, extraMeta = {}, schoolRefOverride = null) => {
                 sortLessonsStd(pLessons);
+                const schoolRef = Array.isArray(schoolRefOverride) ? schoolRefOverride : (Array.isArray(st.sdbSchoolData?.lessons) ? st.sdbSchoolData.lessons : null);
                 const pAnalysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
-                    ? window.VnEduExcelReader.analyzeLbgLessons(pLessons, hocKyForAnalysis, minConsecutiveWeeks)
+                    ? window.VnEduExcelReader.analyzeLbgLessons(pLessons, hocKyForAnalysis, minConsecutiveWeeks, schoolRef)
                     : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: pLessons.length, lessonIssuesMap: {} };
                 const pCountByClass = {};
                 pLessons.forEach(l => {
@@ -4340,7 +4342,7 @@
                 const prevPersonalMs = Number(st.sdbSignedData?.updatedAtMs || 0);
                 if (finishedAtMs >= prevPersonalMs) {
                     const personalLessons = filterLessonsForTeacher(allLessons);
-                    toSave.sdbSignedData = buildPersonalPayloadFromLessons(personalLessons, { source: 'school_sync' });
+                    toSave.sdbSignedData = buildPersonalPayloadFromLessons(personalLessons, { source: 'school_sync' }, allLessons);
                 }
                 returnPayload = {
                     ok: true,
@@ -4383,6 +4385,17 @@
                 };
             }
 
+            const freshSchoolLessons = toSave.sdbSchoolData?.lessons || st.sdbSchoolData?.lessons || null;
+            if (Array.isArray(freshSchoolLessons) && freshSchoolLessons.length > 0 && st.lbgKhdhData && Array.isArray(st.lbgKhdhData.lessons) && st.lbgKhdhData.lessons.length > 0 && window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function') {
+                const lbgMinW = Math.max(1, parseInt(st.khdhMinWeeks, 10) || 2);
+                const updatedLbgAnalysis = window.VnEduExcelReader.analyzeLbgLessons(
+                    st.lbgKhdhData.lessons,
+                    st.lbgKhdhData.hocKy || hocKyForAnalysis,
+                    lbgMinW,
+                    freshSchoolLessons
+                );
+                toSave.lbgKhdhData = { ...st.lbgKhdhData, analysis: updatedLbgAnalysis };
+            }
             if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
                 await new Promise(resolve => safeStorageSet(toSave, resolve));
             }

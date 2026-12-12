@@ -1,20 +1,20 @@
-/* VnEdu Tools - DNT Mobile: App-like Material 3 Layout, Image & Button Optimizer for vnEdu WebView */
+/* VnEdu Tools - DNT Mobile: App-like Launcher (All Modules + Show/Hide) & Safe ExtJS Mobile Optimizer */
 
 :root {
-  --dnt-bg: #f4f8fc;
+  --dnt-bg: #f1f5f9;
   --dnt-surface: #ffffff;
   --dnt-surface-2: #f8fafc;
-  --dnt-border: #e2e8f0;
+  --dnt-border: #cbd5e1;
   --dnt-text: #0f172a;
   --dnt-muted: #475569;
   --dnt-primary: #0068b7;
   --dnt-primary-2: #0284c7;
   --dnt-accent: #f37021;
-  --dnt-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+  --dnt-shadow: 0 8px 24px rgba(15, 23, 42, 0.10);
 }
 
 html.dnt-vnedu-dark {
-  --dnt-bg: #0f172a;
+  --dnt-bg: #0b1220;
   --dnt-surface: #1e293b;
   --dnt-surface-2: #0f172a;
   --dnt-border: #334155;
@@ -23,12 +23,11 @@ html.dnt-vnedu-dark {
   --dnt-primary: #0ea5e9;
   --dnt-primary-2: #38bdf8;
   --dnt-accent: #fb923c;
-  --dnt-shadow: 0 8px 24px rgba(2, 6, 23, 0.45);
+  --dnt-shadow: 0 10px 28px rgba(2, 6, 23, 0.50);
 }
 
 html, body {
   -webkit-text-size-adjust: 100% !important;
-  touch-action: manipulation;
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif !important;
 }
 
@@ -79,57 +78,157 @@ html.dnt-vnedu-sso img {
   object-fit: contain !important;
 }
 
-/* ==================== 2. VNEDU WORKSPACE DESKTOP APP GRID ==================== */
+/* ==================== 2. VNEDU WORKSPACE APP LAUNCHER (SCALED FOR 980px VIEWPORT) ==================== */
 html.dnt-vnedu-workspace body,
 html.dnt-vnedu-workspace #x-desktop {
-  background: linear-gradient(160deg, #eff6ff 0%, #f4f8fc 55%, #e0f2fe 100%) !important;
-  background-image: linear-gradient(160deg, #eff6ff 0%, #f4f8fc 55%, #e0f2fe 100%) !important;
+  background: linear-gradient(160deg, #e0f2fe 0%, #f1f5f9 50%, #e2e8f0 100%) !important;
+  background-image: linear-gradient(160deg, #e0f2fe 0%, #f1f5f9 50%, #e2e8f0 100%) !important;
+  touch-action: pan-x pan-y pinch-zoom !important;
 }
 
 html.dnt-vnedu-dark.dnt-vnedu-workspace body,
 html.dnt-vnedu-dark.dnt-vnedu-workspace #x-desktop {
-  background: linear-gradient(160deg, #0f172a 0%, #111c33 55%, #0c192c 100%) !important;
-  background-image: linear-gradient(160deg, #0f172a 0%, #111c33 55%, #0c192c 100%) !important;
+  background: linear-gradient(160deg, #0b1220 0%, #111c33 55%, #0c192c 100%) !important;
+  background-image: linear-gradient(160deg, #0b1220 0%, #111c33 55%, #0c192c 100%) !important;
 }
 
-/* Rearrange desktop shortcuts into clean Material 3 3-column app icon grid */
+/* Thanh tìm kiếm & quản lý Ẩn/Hiện mục phía trên lưới ứng dụng */
+#dnt-vnedu-home-bar {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: 0 !important;
+  z-index: 40 !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  backdrop-filter: blur(10px) !important;
+  border-bottom: 2px solid var(--dnt-border) !important;
+  padding: 18px 20px !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 14px !important;
+  box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08) !important;
+  box-sizing: border-box !important;
+}
+
+html.dnt-vnedu-dark #dnt-vnedu-home-bar {
+  background: rgba(15, 23, 42, 0.96) !important;
+}
+
+html.dnt-has-active-win #dnt-vnedu-home-bar {
+  display: none !important;
+}
+
+#dnt-vnedu-home-bar .dnt-hb-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 14px !important;
+  width: 100% !important;
+}
+
+#dnt-vnedu-search-input {
+  flex: 1 !important;
+  min-width: 0 !important;
+  height: 76px !important;
+  padding: 0 24px !important;
+  border-radius: 22px !important;
+  border: 2px solid var(--dnt-border) !important;
+  background: var(--dnt-surface-2) !important;
+  color: var(--dnt-text) !important;
+  font-size: 30px !important;
+  font-weight: 500 !important;
+  outline: none !important;
+  box-sizing: border-box !important;
+}
+
+#dnt-vnedu-search-input:focus {
+  border-color: var(--dnt-primary) !important;
+}
+
+#dnt-vnedu-home-bar .dnt-hb-btn {
+  height: 76px !important;
+  padding: 0 24px !important;
+  border-radius: 22px !important;
+  border: 2px solid var(--dnt-border) !important;
+  background: var(--dnt-surface) !important;
+  color: var(--dnt-text) !important;
+  font-size: 28px !important;
+  font-weight: 700 !important;
+  white-space: nowrap !important;
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  gap: 8px !important;
+  cursor: pointer !important;
+  flex-shrink: 0 !important;
+}
+
+#dnt-vnedu-home-bar .dnt-hb-btn.is-active {
+  background: linear-gradient(135deg, var(--dnt-primary), var(--dnt-primary-2)) !important;
+  border-color: var(--dnt-primary) !important;
+  color: #ffffff !important;
+}
+
+#dnt-vnedu-home-bar .dnt-hb-sub {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  font-size: 26px !important;
+  color: var(--dnt-muted) !important;
+  font-weight: 600 !important;
+}
+
+#dnt-vnedu-home-bar .dnt-hb-link {
+  background: transparent !important;
+  border: none !important;
+  color: var(--dnt-primary) !important;
+  font-size: 26px !important;
+  font-weight: 700 !important;
+  padding: 4px 10px !important;
+  cursor: pointer !important;
+}
+
+/* Lưới toàn bộ các mục vnEdu to rõ, dễ nhìn như màn hình App */
 html.dnt-vnedu-workspace #x-shortcuts {
   display: grid !important;
   grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
-  gap: 14px !important;
-  padding: 16px 14px 86px 14px !important;
+  gap: 22px !important;
+  padding: 176px 22px 124px 22px !important;
   margin: 0 !important;
   width: 100% !important;
-  height: auto !important;
-  max-height: calc(100vh - 58px) !important;
+  height: 100vh !important;
   overflow-y: auto !important;
+  overflow-x: hidden !important;
   -webkit-overflow-scrolling: touch !important;
   box-sizing: border-box !important;
+  align-content: start !important;
 }
 
 html.dnt-vnedu-workspace #x-shortcuts dt,
 html.dnt-vnedu-workspace #x-shortcuts .ux-desktop-shortcut {
-  position: static !important;
+  position: relative !important;
   float: none !important;
   width: auto !important;
   height: auto !important;
+  min-height: 215px !important;
   margin: 0 !important;
-  padding: 14px 10px 12px !important;
-  background: rgba(255, 255, 255, 0.94) !important;
-  border: 1px solid var(--dnt-border) !important;
-  border-radius: 20px !important;
+  padding: 24px 16px 20px !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 2px solid var(--dnt-border) !important;
+  border-radius: 28px !important;
   box-shadow: var(--dnt-shadow) !important;
   display: flex !important;
   flex-direction: column !important;
   align-items: center !important;
   justify-content: center !important;
   text-align: center !important;
-  transition: transform 0.14s ease, border-color 0.14s ease !important;
+  box-sizing: border-box !important;
+  transition: transform 0.14s ease, border-color 0.14s ease, opacity 0.14s ease !important;
 }
 
 html.dnt-vnedu-dark.dnt-vnedu-workspace #x-shortcuts dt,
 html.dnt-vnedu-dark.dnt-vnedu-workspace #x-shortcuts .ux-desktop-shortcut {
-  background: rgba(30, 41, 59, 0.94) !important;
+  background: rgba(30, 41, 59, 0.96) !important;
 }
 
 html.dnt-vnedu-workspace #x-shortcuts dt:active,
@@ -138,51 +237,99 @@ html.dnt-vnedu-workspace #x-shortcuts .ux-desktop-shortcut:active {
   border-color: var(--dnt-primary) !important;
 }
 
+html.dnt-vnedu-workspace #x-shortcuts dt.dnt-sc-hidden {
+  display: none !important;
+}
+
+html.dnt-vnedu-workspace.dnt-edit-shortcuts #x-shortcuts dt.dnt-sc-hidden {
+  display: flex !important;
+  opacity: 0.48 !important;
+  border-style: dashed !important;
+}
+
+html.dnt-vnedu-workspace #x-shortcuts dt.dnt-sc-search-miss {
+  display: none !important;
+}
+
 html.dnt-vnedu-workspace #x-shortcuts dt a,
 html.dnt-vnedu-workspace #x-shortcuts .ux-desktop-shortcut a {
   display: flex !important;
   flex-direction: column !important;
   align-items: center !important;
   justify-content: center !important;
-  gap: 8px !important;
+  gap: 14px !important;
   width: 100% !important;
   text-decoration: none !important;
   color: var(--dnt-text) !important;
 }
 
-/* Crisp, unified shortcut icon images */
+/* Ảnh biểu tượng mục to, sắc nét, không bao giờ mất ảnh */
 html.dnt-vnedu-workspace #x-shortcuts dt img,
 html.dnt-vnedu-workspace #x-shortcuts .ux-desktop-shortcut img {
-  width: 52px !important;
-  height: 52px !important;
+  width: 96px !important;
+  height: 96px !important;
+  min-width: 96px !important;
+  min-height: 96px !important;
   object-fit: contain !important;
-  border-radius: 14px !important;
-  padding: 4px !important;
-  background: rgba(0, 104, 183, 0.06) !important;
+  border-radius: 24px !important;
+  padding: 10px !important;
+  background: rgba(0, 104, 183, 0.08) !important;
+  box-sizing: border-box !important;
   image-rendering: -webkit-optimize-contrast !important;
-  filter: drop-shadow(0 2px 4px rgba(15, 23, 42, 0.12)) !important;
+  filter: drop-shadow(0 3px 6px rgba(15, 23, 42, 0.14)) !important;
 }
 
 html.dnt-vnedu-dark.dnt-vnedu-workspace #x-shortcuts dt img,
 html.dnt-vnedu-dark.dnt-vnedu-workspace #x-shortcuts .ux-desktop-shortcut img {
-  background: rgba(56, 189, 248, 0.12) !important;
+  background: rgba(56, 189, 248, 0.14) !important;
 }
 
 html.dnt-vnedu-workspace #x-shortcuts dt div,
-html.dnt-vnedu-workspace #x-shortcuts dt span,
+html.dnt-vnedu-workspace #x-shortcuts dt span:not(.dnt-sc-badge),
 html.dnt-vnedu-workspace #x-shortcuts .ux-desktop-shortcut div,
-html.dnt-vnedu-workspace #x-shortcuts .ux-desktop-shortcut span {
+html.dnt-vnedu-workspace #x-shortcuts .ux-desktop-shortcut span:not(.dnt-sc-badge) {
   color: var(--dnt-text) !important;
-  font-size: 13.5px !important;
+  font-size: 29px !important;
   font-weight: 700 !important;
-  line-height: 1.3 !important;
+  line-height: 1.28 !important;
   text-shadow: none !important;
   white-space: normal !important;
   word-break: break-word !important;
   display: -webkit-box !important;
-  -webkit-line-clamp: 2 !important;
+  -webkit-line-clamp: 3 !important;
   -webkit-box-orient: vertical !important;
   overflow: hidden !important;
+}
+
+/* Nhãn trạng thái Ẩn/Hiện khi bật chế độ chỉnh sửa */
+.dnt-sc-badge {
+  display: none !important;
+  position: absolute !important;
+  top: 12px !important;
+  right: 12px !important;
+  padding: 6px 14px !important;
+  border-radius: 999px !important;
+  font-size: 22px !important;
+  font-weight: 800 !important;
+  line-height: 1.1 !important;
+  pointer-events: none !important;
+  z-index: 3 !important;
+}
+
+html.dnt-edit-shortcuts .dnt-sc-badge {
+  display: inline-block !important;
+}
+
+.dnt-sc-badge.is-shown {
+  background: #dcfce7 !important;
+  color: #166534 !important;
+  border: 2px solid #86efac !important;
+}
+
+.dnt-sc-badge.is-hidden {
+  background: #fee2e2 !important;
+  color: #991b1b !important;
+  border: 2px solid #fca5a5 !important;
 }
 
 /* ==================== 3. OPTIMIZED IMAGES ACROSS WORKSPACE ==================== */
@@ -192,18 +339,18 @@ html.dnt-vnedu-workspace img:not([src*="s.gif"]):not(.x-tree-ec-icon):not(.x-tre
   image-rendering: -webkit-optimize-contrast;
 }
 
-/* ==================== 4. MODERNIZED TASKBAR & START MENU ==================== */
+/* ==================== 4. TASKBAR & START MENU (DỄ BẤM TRÊN ĐIỆN THOẠI) ==================== */
 html.dnt-vnedu-workspace #ux-taskbar {
-  height: 54px !important;
+  height: 82px !important;
   background: var(--dnt-surface) !important;
   background-image: none !important;
-  border-top: 1px solid var(--dnt-border) !important;
-  box-shadow: 0 -4px 16px rgba(15, 23, 42, 0.08) !important;
+  border-top: 2px solid var(--dnt-border) !important;
+  box-shadow: 0 -6px 20px rgba(15, 23, 42, 0.10) !important;
 }
 
 html.dnt-vnedu-workspace #ux-taskbar-start,
 html.dnt-vnedu-workspace #ux-taskbuttons-panel {
-  height: 54px !important;
+  height: 82px !important;
   background: transparent !important;
   background-image: none !important;
 }
@@ -214,48 +361,49 @@ html.dnt-vnedu-workspace #ux-taskbuttons-panel {
 }
 
 html.dnt-vnedu-workspace #ux-taskbar-start .x-btn {
-  margin: 6px 8px !important;
-  border-radius: 12px !important;
+  margin: 10px 12px !important;
+  border-radius: 18px !important;
   background: linear-gradient(135deg, var(--dnt-primary), var(--dnt-primary-2)) !important;
-  box-shadow: 0 2px 8px rgba(0, 104, 183, 0.28) !important;
+  box-shadow: 0 3px 10px rgba(0, 104, 183, 0.30) !important;
 }
 
 html.dnt-vnedu-workspace #ux-taskbar-start .x-btn button,
 html.dnt-vnedu-workspace #ux-taskbar-start .x-btn-text {
   color: #ffffff !important;
   font-weight: 800 !important;
-  font-size: 14px !important;
-  min-height: 38px !important;
-  padding: 0 12px !important;
+  font-size: 26px !important;
+  min-height: 58px !important;
+  padding: 0 22px !important;
+}
+
+html.dnt-vnedu-workspace #ux-taskbuttons-panel .x-btn-text {
+  font-size: 24px !important;
+  font-weight: 700 !important;
+  line-height: 52px !important;
 }
 
 html.dnt-vnedu-workspace .ux-start-menu,
 html.dnt-vnedu-workspace .x-menu {
-  border-radius: 16px !important;
-  border: 1px solid var(--dnt-border) !important;
+  border-radius: 18px !important;
+  border: 2px solid var(--dnt-border) !important;
   box-shadow: var(--dnt-shadow) !important;
-  max-height: calc(100vh - 68px) !important;
-  max-width: calc(100vw - 16px) !important;
+  max-height: calc(100vh - 96px) !important;
+  max-width: calc(100vw - 20px) !important;
   overflow-y: auto !important;
   -webkit-overflow-scrolling: touch !important;
 }
 
 html.dnt-vnedu-workspace .x-menu-list-item,
 html.dnt-vnedu-workspace .x-menu-item {
-  min-height: 40px !important;
-  line-height: 36px !important;
-  font-size: 14px !important;
-  padding-top: 2px !important;
-  padding-bottom: 2px !important;
+  min-height: 48px !important;
+  line-height: 44px !important;
+  font-size: 24px !important;
+  padding-top: 3px !important;
+  padding-bottom: 3px !important;
 }
 
 /* ==================== 5. EXTJS SCROLLING, TOUCH & SPRITE-SAFE LAYOUT ==================== */
-html.dnt-vnedu-workspace,
-html.dnt-vnedu-workspace body {
-  touch-action: pan-x pan-y pinch-zoom !important;
-}
-
-/* Giữ nguyên kích thước sprite gốc của ExtJS (.x-form-trigger, .x-tool, input) để KHÔNG bị lặp mũi tên và KHÔNG bị cắt ô nhập liệu */
+/* Giữ nguyên kích thước sprite gốc của ExtJS (.x-form-trigger, .x-tool, input) để KHÔNG lặp mũi tên và KHÔNG mất nút */
 html.dnt-vnedu-workspace .x-form-trigger,
 html.dnt-vnedu-workspace .x-tool {
   background-repeat: no-repeat !important;
@@ -284,16 +432,16 @@ html.dnt-vnedu-workspace .x-window-footer .x-btn {
 /* ==================== 6. EXTJS WINDOWS, DIALOGS & TABLES ==================== */
 html.dnt-vnedu-workspace .x-window,
 html.dnt-vnedu-workspace .x-message-box {
-  max-width: calc(100vw - 8px) !important;
-  max-height: calc(100vh - 56px) !important;
-  border-radius: 12px !important;
-  box-shadow: 0 14px 38px rgba(15, 23, 42, 0.28) !important;
+  max-width: calc(100vw - 12px) !important;
+  max-height: calc(100vh - 90px) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 16px 42px rgba(15, 23, 42, 0.28) !important;
 }
 
 html.dnt-vnedu-workspace .x-window-header {
   background: linear-gradient(135deg, var(--dnt-primary), var(--dnt-primary-2)) !important;
   background-image: linear-gradient(135deg, var(--dnt-primary), var(--dnt-primary-2)) !important;
-  border-radius: 12px 12px 0 0 !important;
+  border-radius: 14px 14px 0 0 !important;
 }
 
 html.dnt-vnedu-workspace .x-window-header-text {
@@ -301,15 +449,10 @@ html.dnt-vnedu-workspace .x-window-header-text {
   font-weight: 700 !important;
 }
 
-/* Cho phép cuộn mượt cả ngang lẫn dọc trong mọi cửa sổ, form nhập liệu và bảng lưới ExtJS */
+/* Cuộn mượt cả ngang lẫn dọc trong mọi cửa sổ, biểu mẫu và bảng lưới ExtJS */
 html.dnt-vnedu-workspace .x-window-body,
 html.dnt-vnedu-workspace .x-window-body .x-panel-body,
-html.dnt-vnedu-workspace .x-window-body form.x-panel-body {
-  overflow: auto !important;
-  -webkit-overflow-scrolling: touch !important;
-  touch-action: pan-x pan-y pinch-zoom !important;
-}
-
+html.dnt-vnedu-workspace .x-window-body form.x-panel-body,
 html.dnt-vnedu-workspace .x-grid3-scroller,
 html.dnt-vnedu-workspace .x-panel-body,
 html.dnt-vnedu-workspace .x-tree-root-ct,
@@ -317,4 +460,42 @@ html.dnt-vnedu-workspace .x-combo-list-inner {
   overflow: auto !important;
   -webkit-overflow-scrolling: touch !important;
   touch-action: pan-x pan-y pinch-zoom !important;
+}
+
+/* ==================== 7. FLOATING WINDOW HELPER PILL (CHỈ HIỆN KHI ĐANG MỞ CỬA SỔ) ==================== */
+#dnt-win-helper {
+  position: fixed !important;
+  right: 16px !important;
+  bottom: 94px !important;
+  z-index: 2147483000 !important;
+  display: none !important;
+  align-items: center !important;
+  gap: 10px !important;
+  padding: 10px 14px !important;
+  border-radius: 999px !important;
+  background: rgba(15, 23, 42, 0.88) !important;
+  backdrop-filter: blur(8px) !important;
+  border: 2px solid rgba(255, 255, 255, 0.20) !important;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35) !important;
+}
+
+html.dnt-has-active-win #dnt-win-helper {
+  display: flex !important;
+}
+
+#dnt-win-helper button {
+  height: 58px !important;
+  padding: 0 20px !important;
+  border-radius: 999px !important;
+  border: none !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+  font-size: 25px !important;
+  font-weight: 700 !important;
+  white-space: nowrap !important;
+  cursor: pointer !important;
+}
+
+#dnt-win-helper button:active {
+  background: var(--dnt-primary) !important;
 }

@@ -1036,13 +1036,18 @@
         return uniq.length;
     }
 
-    function analyzeLbgLessons(lessons, hocKy = '1', minConsecutiveWeeks = 2) {
+    function analyzeLbgLessons(lessons, hocKy = '1', minConsecutiveWeeks = 2, schoolRefLessons = null) {
         const minWeeks = Math.max(1, parseInt(minConsecutiveWeeks, 10) || 2);
+        const makeGroupKey = (ls) => `${normalizeHeader(ls.mon)}||${normalizeHeader(ls.phanMon)}||${(ls.lop || '').toUpperCase()}`;
+        const makeLooseKey = (ls) => `${normalizeHeader(ls.mon)}||${(ls.lop || '').toUpperCase()}`;
+
         const byKey = new Map();
         (lessons || []).forEach((ls, idx) => {
-            const key = `${normalizeHeader(ls.mon)}||${normalizeHeader(ls.phanMon)}||${(ls.lop || '').toUpperCase()}`;
+            const key = makeGroupKey(ls);
             if (!byKey.has(key)) {
                 byKey.set(key, {
+                    key,
+                    looseKey: makeLooseKey(ls),
                     mon: ls.mon,
                     phanMon: ls.phanMon || '',
                     lop: (ls.lop || '').toUpperCase(),
@@ -1052,6 +1057,47 @@
             }
             byKey.get(key).items.push({ ...ls, _idx: idx });
         });
+
+        // Lập chỉ mục SĐB / LBG toàn trường theo (môn, phân môn, lớp) để đối chiếu môn dạy thay & tiết GV khác dạy thay
+        const schoolExactMap = new Map();
+        const schoolLooseMap = new Map();
+        if (Array.isArray(schoolRefLessons) && schoolRefLessons.length > 0) {
+            schoolRefLessons.forEach(ls => {
+                if (!ls) return;
+                const ek = makeGroupKey(ls);
+                const lk = makeLooseKey(ls);
+                if (!schoolExactMap.has(ek)) schoolExactMap.set(ek, []);
+                schoolExactMap.get(ek).push(ls);
+                if (!schoolLooseMap.has(lk)) schoolLooseMap.set(lk, []);
+                schoolLooseMap.get(lk).push(ls);
+            });
+        }
+
+        const compressRanges = (nums) => {
+            if (!nums || nums.length === 0) return [];
+            const sorted = Array.from(new Set(nums)).sort((a, b) => a - b);
+            const ranges = [];
+            let rStart = sorted[0], rPrev = sorted[0];
+            for (let i = 1; i < sorted.length; i++) {
+                if (sorted[i] === rPrev + 1) rPrev = sorted[i];
+                else { ranges.push([rStart, rPrev]); rStart = rPrev = sorted[i]; }
+            }
+            ranges.push([rStart, rPrev]);
+            return ranges;
+        };
+
+        const extractPpctNums = (ls) => {
+            if (Array.isArray(ls?.ppctNums) && ls.ppctNums.length > 0) return ls.ppctNums.filter(n => Number.isFinite(n) && n > 0);
+            const raw = String(ls?.ppctRaw || ls?.tiet_ppct || '').trim();
+            const ms = raw.match(/\d+/g);
+            return ms ? ms.map(x => parseInt(x, 10)).filter(n => n > 0) : [];
+        };
+
+        let maxTeacherWeeks = 0;
+        for (const grp of byKey.values()) {
+            const dw = new Set(grp.items.map(it => it.weekKey).filter(Boolean)).size;
+            if (dw > maxTeacherWeeks) maxTeacherWeeks = dw;
+        }
 
         const analyzed = [];
         const skipped = [];
@@ -1064,23 +1110,100 @@
             const maxConsecutiveWeeks = computeMaxConsecutiveWeeks(weekKeys);
             const label = grp.phanMon ? `${grp.mon} (${grp.phanMon})` : grp.mon;
 
-            // Bỏ qua môn/lớp có tổng lượng tiết < minWeeks tuần liên tục (có khả năng chỉ là dạy thay)
-            if (distinctWeeks < minWeeks || maxConsecutiveWeeks < minWeeks) {
+            const schoolItems = schoolExactMap.get(grp.key) || schoolLooseMap.get(grp.looseKey) || [];
+            const myCount = grp.items.length;
+            const schoolCount = schoolItems.length;
+
+            // Tính khoảng PPCT của bản thân
+            const myPpctList = [];
+            grp.items.forEach(it => extractPpctNums(it).forEach(n => myPpctList.push(n)));
+            const myMinPpct = myPpctList.length > 0 ? Math.min(...myPpctList) : null;
+            const myMaxPpct = myPpctList.length > 0 ? Math.max(...myPpctList) : null;
+
+            // Nhận diện môn dạy thay / dạy tạm vài tiết:
+            // 1) Dưới minWeeks tuần liên tục
+            // 2) So với SĐB toàn trường lớp đó: mình chỉ dạy phần nhỏ (<= 4 tiết, < 45% tổng tiết lớp, hoặc GV khác dạy >= 3 tiết)
+            // 3) Khi chưa có SĐB toàn trường: chỉ dạy <= 4 tiết trong <= 3 tuần trong khi lịch dạy chính >= 5 tuần
+            const isMinorityVsSchool = schoolCount > myCount && (
+                myCount <= 4 ||
+                (myCount / schoolCount) < 0.45 ||
+                (schoolCount - myCount) >= 3
+            );
+            const isFewTempLessons = maxTeacherWeeks >= 5 && myCount <= 4 && distinctWeeks <= 3;
+            const isTempSub = (distinctWeeks < minWeeks || maxConsecutiveWeeks < minWeeks) || isMinorityVsSchool || isFewTempLessons;
+
+            if (isTempSub) {
+                let wholeClassOk = null;
+                let reason = '';
+                if (schoolCount > 0) {
+                    const wholeCountByPpct = new Map();
+                    const seenSlot = new Set();
+                    const feedWhole = (arr) => {
+                        arr.forEach(it => {
+                            const sKey = `${it.weekKey || ''}|${it.thuNum || it.thu || ''}|${it.buoi || ''}|${it.tietTkb || ''}|${extractPpctNums(it).join(',')}`;
+                            if (seenSlot.has(sKey)) return;
+                            seenSlot.add(sKey);
+                            extractPpctNums(it).forEach(n => {
+                                wholeCountByPpct.set(n, (wholeCountByPpct.get(n) || 0) + 1);
+                            });
+                        });
+                    };
+                    feedWhole(schoolItems);
+                    feedWhole(grp.items);
+
+                    const wholeNums = Array.from(wholeCountByPpct.keys()).sort((a, b) => a - b);
+                    if (wholeNums.length > 0) {
+                        const wMin = wholeNums[0];
+                        const wMax = wholeNums[wholeNums.length - 1];
+                        const wStart = String(hocKy) === '1' ? 1 : wMin;
+                        const wMiss = [];
+                        for (let n = wStart; n <= wMax; n++) {
+                            if (!wholeCountByPpct.has(n)) wMiss.push(n);
+                        }
+                        const wDups = wholeNums.filter(n => (wholeCountByPpct.get(n) || 0) > 1);
+                        const parts = [];
+                        if (wMiss.length > 0) {
+                            parts.push('thiếu PPCT ' + compressRanges(wMiss).map(([a, b]) => formatMissingRange(a, b)).join(', '));
+                        }
+                        if (wDups.length > 0) {
+                            parts.push('trùng PPCT ' + wDups.join(', '));
+                        }
+                        if (parts.length === 0) {
+                            wholeClassOk = true;
+                            reason = `Ghi chú dạy thay (${myCount} tiết / ${distinctWeeks} tuần): SĐB toàn trường lớp ${grp.lop} đã đủ & đúng PPCT (${wMin}→${wMax}).`;
+                        } else {
+                            wholeClassOk = false;
+                            reason = `Ghi chú dạy thay (${myCount} tiết / ${distinctWeeks} tuần): Kiểm tra SĐB toàn trường lớp ${grp.lop} (${wMin}→${wMax}) thấy ${parts.join('; ')}.`;
+                        }
+                    }
+                }
+                if (!reason) {
+                    reason = `Ghi chú dạy thay / dạy tạm (${myCount} tiết / ${distinctWeeks} tuần) — không tính lỗi cá nhân (đồng bộ SĐB toàn trường để kiểm tra đủ PPCT cả lớp).`;
+                }
+
                 skipped.push({
                     mon: grp.mon,
                     phanMon: grp.phanMon,
                     label,
                     lop: grp.lop,
                     khoi: grp.khoi,
-                    lessonCount: grp.items.length,
+                    lessonCount: myCount,
                     distinctWeeks,
                     maxConsecutiveWeeks,
-                    reason: `Chỉ dạy ${distinctWeeks} tuần, tối đa ${maxConsecutiveWeeks} tuần liên tục (< ${minWeeks} tuần)`
+                    firstPpct: myMinPpct,
+                    lastPpct: myMaxPpct,
+                    isTempSub: true,
+                    wholeClassOk,
+                    reason
                 });
                 continue;
             }
 
+            const schoolPpctSet = new Set();
+            schoolItems.forEach(it => extractPpctNums(it).forEach(n => schoolPpctSet.add(n)));
+
             const issues = [];
+            const notes = [];
             const seq = []; // { ppct, item }
             let missingPpctCount = 0;
 
@@ -1099,7 +1222,6 @@
 
             let firstPpct = null, lastPpct = null;
             if (seq.length > 0) {
-                // Phân tích TOÀN BỘ học kỳ (tập hợp tất cả số tiết PPCT đã dạy), không báo giả khi đổi thứ tự tiết trong tuần
                 const countByPpct = new Map(); // ppct -> [item, ...]
                 let minPpct = Infinity;
                 let maxPpct = -Infinity;
@@ -1111,27 +1233,24 @@
                     countByPpct.get(n).push(entry.item);
                 }
 
-                // 1. Kiểm tra các tiết PPCT bị thiếu hoàn toàn trong cả kỳ (HK1 tính từ tiết 1..maxPpct, HK2 từ minPpct..maxPpct)
+                // 1. Kiểm tra các tiết PPCT bị thiếu hoàn toàn trong cả kỳ (đối chiếu SĐB toàn trường để loại trừ tiết có GV khác dạy thay)
                 const rangeStart = String(hocKy) === '1' ? 1 : minPpct;
                 const missingNums = [];
+                const coveredByOther = [];
                 for (let n = rangeStart; n <= maxPpct; n++) {
-                    if (!countByPpct.has(n)) missingNums.push(n);
+                    if (!countByPpct.has(n)) {
+                        if (schoolPpctSet.has(n)) coveredByOther.push(n);
+                        else missingNums.push(n);
+                    }
+                }
+
+                if (coveredByOther.length > 0) {
+                    const covTxt = compressRanges(coveredByOther).map(([a, b]) => formatMissingRange(a, b)).join(', ');
+                    notes.push(`Ghi chú: Tiết PPCT ${covTxt} đã có GV khác dạy thay trên SĐB toàn trường (lớp vẫn đủ PPCT).`);
                 }
 
                 if (missingNums.length > 0) {
-                    // Gom các số thiếu liên tiếp thành đoạn gọn (VD: 4, 12–13)
-                    const ranges = [];
-                    let rStart = missingNums[0], rPrev = missingNums[0];
-                    for (let i = 1; i < missingNums.length; i++) {
-                        if (missingNums[i] === rPrev + 1) {
-                            rPrev = missingNums[i];
-                        } else {
-                            ranges.push([rStart, rPrev]);
-                            rStart = rPrev = missingNums[i];
-                        }
-                    }
-                    ranges.push([rStart, rPrev]);
-
+                    const ranges = compressRanges(missingNums);
                     for (const [a, b] of ranges) {
                         const missTxt = formatMissingRange(a, b);
                         const nextExisting = countByPpct.get(b + 1)?.[0];
@@ -1183,13 +1302,14 @@
                 label,
                 lop: grp.lop,
                 khoi: grp.khoi,
-                lessonCount: grp.items.length,
+                lessonCount: myCount,
                 distinctWeeks,
                 maxConsecutiveWeeks,
                 firstPpct,
                 lastPpct,
                 missingPpctCount,
-                issues
+                issues,
+                notes
             });
         }
 

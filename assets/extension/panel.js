@@ -3205,7 +3205,7 @@ document.addEventListener('DOMContentLoaded', () => {
         storageSet({ khdhMinWeeks: String(minW) });
         if (!cachedKhdhData || !Array.isArray(cachedKhdhData.lessons) || cachedKhdhData.lessons.length === 0) return;
         if (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function') {
-            const newAnalysis = window.VnEduExcelReader.analyzeLbgLessons(cachedKhdhData.lessons, cachedKhdhData.hocKy || '1', minW);
+            const newAnalysis = window.VnEduExcelReader.analyzeLbgLessons(cachedKhdhData.lessons, cachedKhdhData.hocKy || '1', minW, cachedSdbSchoolData?.lessons || null);
             const updated = { ...cachedKhdhData, analysis: newAnalysis };
             renderKhdhData(updated);
             storageSet({ lbgKhdhData: updated });
@@ -3512,7 +3512,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const hk = rng.tu > 18 ? '2' : '1';
         const minW = Math.max(1, parseInt(sdbMinConsecutiveWeeks?.value, 10) || 2);
         const analysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
-            ? window.VnEduExcelReader.analyzeLbgLessons(scopedLessons, hk, minW)
+            ? window.VnEduExcelReader.analyzeLbgLessons(scopedLessons, hk, minW, cachedSdbSchoolData?.lessons || null)
             : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: scopedLessons.length, lessonIssuesMap: {} };
         const pRes = applyProjection(scopedLessons, rng.tu, rng.den);
         return {
@@ -4041,7 +4041,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function') {
             const minW = Math.max(1, parseInt(sdbMinConsecutiveWeeks?.value, 10) || 2);
             const hk = (cachedSdbData.tuTuan && cachedSdbData.tuTuan > 18) ? '2' : '1';
-            const newAnalysis = window.VnEduExcelReader.analyzeLbgLessons(cachedSdbData.lessons, hk, minW);
+            const newAnalysis = window.VnEduExcelReader.analyzeLbgLessons(cachedSdbData.lessons, hk, minW, cachedSdbSchoolData?.lessons || null);
             const updated = { ...cachedSdbData, analysis: newAnalysis };
             renderSdbData(updated, false);
             storageSet({ sdbSignedData: updated });
