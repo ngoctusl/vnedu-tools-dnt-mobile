@@ -5015,7 +5015,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const cls = s.sameSubject ? 'dt-sub-chip same-subj' : (s.sameGroup ? 'dt-sub-chip same-grp' : 'dt-sub-chip');
                     const tip = [
                         s.toName ? `Tổ: ${s.toName}` : '',
-                        s.sameSubject ? 'Cùng môn dạy' : '',
+                        s.sameSubject ? 'Cùng môn (theo LBG tuần này)' : '',
                         `Số tiết ngày này: ${s.dayLessonsCount || 0}`
                     ].filter(Boolean).join(' • ');
                     return `<span class="${cls}" title="${dtEscapeHtml(tip)}">${s.sameSubject ? '★ ' : ''}${dtEscapeHtml(cleanDispName(s.name))}</span>`;

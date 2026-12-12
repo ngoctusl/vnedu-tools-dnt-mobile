@@ -1403,7 +1403,7 @@
             }
 
             const lop = String(it.lop || '').trim();
-            const mon = String(it.mon || it.phanMon || '').trim();
+            const mon = (it.mon && it.phanMon && !normVnStr(it.mon).includes(normVnStr(it.phanMon))) ? `${String(it.mon).trim()} (${String(it.phanMon).trim()})` : String(it.mon || it.phanMon || '').trim();
             const tenBai = String(it.tenBai || '').trim();
             const ghiChu = String(it.ghiChu || '').trim();
             const displayBai = tenBai || ghiChu;
@@ -2107,10 +2107,10 @@
                     toName: gv.toName || '',
                     mon: gv.mon || '',
                     busySlots: parsed.busySlots || new Set(),
-                    subjectsNorm: new Set([
-                        ...(parsed.subjects || []).map(s => normVnStr(s)),
-                        ...(gv.mon ? [normVnStr(gv.mon)] : [])
-                    ].filter(Boolean)),
+                    // Chỉ tính môn dạy thực tế theo LBG tuần đó của giáo viên (không lấy theo PPCM gv.mon)
+                    subjectsNorm: new Set(
+                        (parsed.subjects || []).map(s => normVnStr(s)).filter(Boolean)
+                    ),
                     dayCountMap: parsed.dayCountMap || {}
                 });
             } else {
@@ -4697,7 +4697,7 @@
             }
             await appendLog(`📅 Phạm vi tuần cần ký: ${targetWeek === 'ALL' ? 'Tất cả tuần' : `Tuần ${targetWeek}`}`);
 
-            const isRestText = (txt) => /^(nghi|nghi le|nghi tet|nghi day|tam nghi|khong day|day bu)/i.test(normVnStr(txt));
+            const isRestText = (txt) => /^(nghi|nghi le|nghi tet|nghi day|tam nghi|khong day)\b/i.test(normVnStr(txt));
             const taskFilterSet = new Set();
             tasks.forEach(t => {
                 const l = String(t.lop || '').trim().toUpperCase();
@@ -4952,7 +4952,7 @@
                     if (rHtml.ok) {
                         const docHtml = new DOMParser().parseFromString(await rHtml.text(), 'text/html');
                         docHtml.querySelectorAll('tr').forEach(tr => {
-                            const txt = tr.innerText || '';
+                            const txt = tr.textContent || tr.innerText || '';
                             const dm = txt.match(/(\d{2}\/\d{2}\/\d{4})/);
                             const td = tr.querySelector('td[chitiet_id]');
                             if (dm && td && td.getAttribute('thu')) {
@@ -4974,7 +4974,7 @@
                                 const cells = tr ? Array.from(tr.children) : [];
                                 const lastCell = cells.length > 0 ? cells[cells.length - 1] : null;
                                 const gvText = [
-                                    lastCell?.innerText || '',
+                                    lastCell?.textContent || lastCell?.innerText || '',
                                     lastCell?.getAttribute?.('title') || '',
                                     gvKyThay
                                 ].filter(Boolean).join(' ');
@@ -4989,7 +4989,7 @@
                                     signedMonPpctMap.set(`${mId}|${pmId}|${ppct}`, slotMeta);
                                 }
                                 if (mId) {
-                                    const monTxt = (cells[cells.indexOf(td) + 2]?.innerText || '').replace(/\s+/g, ' ').trim();
+                                    const monTxt = (cells[cells.indexOf(td) + 2]?.textContent || cells[cells.indexOf(td) + 2]?.innerText || '').replace(/\s+/g, ' ').trim();
                                     if (monTxt) {
                                         const pmM = monTxt.match(/^(.+?)\s*\(([^)]+)\)$/);
                                         const mName = normVnStr(pmM ? pmM[1] : monTxt);
@@ -5065,7 +5065,12 @@
                     let isOverwriteAction = false;
                     let thuToSave = thu;
                     let tietToSave = tiet;
-                    let buoi = ls.buoi || '';
+                    let buoi = (() => {
+                        const nb = normVnStr(ls.buoi || '');
+                        if (nb === '2' || nb.includes('chieu')) return '2';
+                        if (nb === '1' || nb.includes('sang')) return '1';
+                        return '';
+                    })();
 
                     const isOwnExisting = (ex) => {
                         if (!ex) return false;
@@ -5379,26 +5384,38 @@
                         const missBuoiCode = miss.buoi === 'Chiều' ? '2' : '1';
                         const tuanVal = String(finalStatsRes.tuan || targetWeek);
 
-                        let matchedCandidates = candidates.filter(ls => {
-                            const lLop = String(ls.lop || '').toUpperCase();
-                            if (missLops.length > 0 && !missLops.includes(lLop)) return false;
-                            const lm = normVnStr(ls.mon || '');
-                            if (!(lm === missMonNorm || lm.includes(missMonNorm) || missMonNorm.includes(lm))) return false;
-                            const lThu = ls.thuNum || parseInt(String(ls.thu || '').match(/\d/)?.[0] || '0', 10);
-                            return lThu === miss.thuNum;
-                        });
-                        // Ưu tiên đúng buổi (Sáng/Chiều) nếu cùng ngày có cả 2 buổi để tránh ký lặp nhầm buổi khác
-                        const sameBuoiCandidates = matchedCandidates.filter(ls => {
-                            const b = String(ls.buoi || ls.buoiCode || '').toLowerCase();
-                            if (!b) return false;
-                            return missBuoiCode === '2' ? (b === '2' || b.includes('chi')) : (b === '1' || b.includes('san'));
-                        });
-                        if (sameBuoiCandidates.length > 0) matchedCandidates = sameBuoiCandidates;
+                        const matchLessonPool = (pool) => {
+                            let arr = pool.filter(ls => {
+                                const lLop = String(ls.lop || '').toUpperCase();
+                                if (missLops.length > 0 && !missLops.includes(lLop)) return false;
+                                const lm = normVnStr(ls.mon || '');
+                                if (!(lm === missMonNorm || lm.includes(missMonNorm) || missMonNorm.includes(lm))) return false;
+                                const lThu = ls.thuNum || parseInt(String(ls.thu || '').match(/\d/)?.[0] || '0', 10);
+                                return lThu === miss.thuNum;
+                            });
+                            const sameB = arr.filter(ls => {
+                                const b = normVnStr(ls.buoi || ls.buoiCode || '');
+                                if (!b) return false;
+                                return missBuoiCode === '2' ? (b === '2' || b.includes('chieu')) : (b === '1' || b.includes('sang'));
+                            });
+                            return sameB.length > 0 ? sameB : arr;
+                        };
 
-                        // Nếu LBG thiếu dòng này (VD: tiết chiều chưa có trong LBG Excel) hoặc vòng 2+ vẫn còn sót:
-                        // Đọc trực tiếp hàng chữ đỏ chưa ký (chitiet_id rỗng) từ HTML SĐB của lớp để ký bù chính xác 100%!
+                        let matchedCandidates = matchLessonPool(candidates);
+                        // Nếu bộ lọc lớp-môn (taskFilterSet) bỏ sót lớp này nhưng chính Thống kê vnEdu báo bạn còn thiếu -> tìm lại trong toàn bộ LBG của tuần!
+                        if (matchedCandidates.length === 0) {
+                            const weekAllLessons = lessonsAll.filter(ls => {
+                                const wM = String(ls.weekKey || ls.weekLabel || '').match(/\d+/);
+                                return wM && wM[0] === tuanVal;
+                            });
+                            matchedCandidates = matchLessonPool(weekAllLessons);
+                        }
+
+                        // Nếu LBG thiếu dòng này hoặc vòng 2+ vẫn còn sót:
+                        // Đọc trực tiếp hàng chữ đỏ chưa ký (hoặc ô trống khớp tiết) từ HTML SĐB của lớp để ký bù!
                         if (matchedCandidates.length === 0 || retryRound >= 2) {
                             let signedFromSdbHtml = 0;
+                            const missTietNums = new Set((String(miss.tiet || '').match(/\d+/g) || []).map(x => String(parseInt(x, 10))));
                             for (const lopUp of missLops) {
                                 if (await isStopped()) break;
                                 const clsObj = classByName.get(lopUp);
@@ -5409,37 +5426,44 @@
                                 const capHoc = parseInt(khoiNum, 10) >= 10 ? '3' : (parseInt(khoiNum, 10) <= 5 ? '1' : '2');
 
                                 const unsignedRows = [];
-                                docH.querySelectorAll('td[chitiet_id]').forEach(td => {
+                                const nodeText = (el) => (el ? (el.textContent || el.innerText || '') : '').replace(/\s+/g, ' ').trim();
+                                docH.querySelectorAll('td[chitiet_id], td[thu][tiet]').forEach(td => {
                                     const ctId = (td.getAttribute('chitiet_id') || '').trim();
                                     if (ctId && ctId !== '0') return; // đã ký rồi
                                     const tdThu = (td.getAttribute('thu') || '').trim();
-                                    const tdBuoi = (td.getAttribute('buoi') || '').trim();
-                                    if (tdThu !== String(miss.thuNum) || tdBuoi !== missBuoiCode) return;
+                                    const tdBuoiRaw = normVnStr(td.getAttribute('buoi') || '');
+                                    const tdBuoi = (tdBuoiRaw === '2' || tdBuoiRaw.includes('chieu')) ? '2' : ((tdBuoiRaw === '1' || tdBuoiRaw.includes('sang')) ? '1' : '');
+                                    if (tdThu !== String(miss.thuNum)) return;
+                                    if (tdBuoi && tdBuoi !== missBuoiCode) return;
 
                                     const tr = td.closest('tr');
                                     const cells = tr ? Array.from(tr.children) : [];
                                     const aIdx = cells.indexOf(td);
-                                    const tietTxt = (td.getAttribute('tiet') || (aIdx >= 0 ? cells[aIdx + 1]?.innerText : '') || '').replace(/\D+/g, '').trim();
-                                    const monTxt = (aIdx >= 0 ? (cells[aIdx + 2]?.innerText || '') : '').replace(/\s+/g, ' ').trim();
-                                    const ppctTxt = (td.getAttribute('tiet_ppct') || (aIdx >= 0 ? cells[aIdx + 3]?.innerText : '') || '').replace(/\D+/g, '').trim();
-                                    const baiTxt = (aIdx >= 0 ? (cells[aIdx + 5]?.innerText || '') : '').replace(/\s+/g, ' ').trim();
+                                    const tietTxt = (td.getAttribute('tiet') || (aIdx >= 0 ? nodeText(cells[aIdx + 1]) : '') || '').replace(/\D+/g, '').trim();
+                                    const monTxt = aIdx >= 0 ? nodeText(cells[aIdx + 2]) : '';
+                                    const ppctTxt = (td.getAttribute('tiet_ppct') || (aIdx >= 0 ? nodeText(cells[aIdx + 3]) : '') || '').replace(/\D+/g, '').trim();
+                                    const baiTxt = aIdx >= 0 ? nodeText(cells[aIdx + 5]) : '';
                                     const monCellNorm = normVnStr(monTxt);
-                                    if (!monCellNorm) return;
-                                    if (!(monCellNorm === missMonNorm || monCellNorm.includes(missMonNorm) || missMonNorm.includes(monCellNorm))) return;
 
+                                    const isMonMatch = monCellNorm && (monCellNorm === missMonNorm || monCellNorm.includes(missMonNorm) || missMonNorm.includes(monCellNorm));
+                                    const isBlankTietMatch = !monCellNorm && tietTxt && missTietNums.has(String(parseInt(tietTxt, 10)));
+                                    if (!isMonMatch && !isBlankTietMatch) return;
+
+                                    const effMonTxt = monTxt || miss.mon || '';
                                     const attrMonId = (td.getAttribute('mon_hoc_id') || '').trim();
                                     const attrPmId = (td.getAttribute('phan_mon_id') || '').trim();
-                                    const pmM = monTxt.match(/^(.+?)\s*\(([^)]+)\)$/);
-                                    const sub = resolveSubjectIds(pmM ? pmM[1] : monTxt, pmM ? pmM[2] : '');
+                                    const pmM = effMonTxt.match(/^(.+?)\s*\(([^)]+)\)$/);
+                                    const sub = resolveSubjectIds(pmM ? pmM[1] : effMonTxt, pmM ? pmM[2] : '');
                                     const monHocId = attrMonId || sub?.mon_hoc_id || '';
                                     const phanMonId = attrPmId || sub?.phan_mon_id || '0';
                                     if (!monHocId || !tietTxt) return;
 
+                                    if (unsignedRows.some(r => r.tiet === tietTxt && r.monHocId === monHocId)) return;
                                     unsignedRows.push({
                                         tiet: tietTxt,
                                         ppct: ppctTxt,
                                         tenBai: baiTxt,
-                                        monTxt,
+                                        monTxt: effMonTxt,
                                         monHocId,
                                         phanMonId
                                     });
@@ -5520,7 +5544,7 @@
                             const ngay = ls.ngayFull || miss.ngay || '';
                             if (!ngay) continue;
 
-                            liveModal.updateRow(ls.__rowIdx, `🔄 Đang ký lại (${retryRound}/3)...`, '#b45309', '#fef3c7', miss.buoi);
+                            if (ls.__rowIdx !== undefined) liveModal.updateRow(ls.__rowIdx, `🔄 Đang ký lại (${retryRound}/3)...`, '#b45309', '#fef3c7', miss.buoi);
                             const ktVal = genKtMieng(lopUp);
                             const nxVal = pickComment(cfg.nhanXet, 'Lớp chú ý');
                             const body = new URLSearchParams({
@@ -5558,10 +5582,10 @@
                                 if (rRetry.ok && !/error|false|lỗi/i.test(rTxt.slice(0, 120))) {
                                     signed++;
                                     retrySignedThisRound++;
-                                    liveModal.updateRow(ls.__rowIdx, `✅ Đã ký lại (lần ${retryRound})`, '#047857', '#dcfce7', miss.buoi);
+                                    if (ls.__rowIdx !== undefined) liveModal.updateRow(ls.__rowIdx, `✅ Đã ký lại (lần ${retryRound})`, '#047857', '#dcfce7', miss.buoi); else liveModal.appendExtraRow(ngay, miss.thuLabel, lopUp, ls.mon, ls.tenBai || `PPCT ${ppct}`, `✅ Đã ký lại (lần ${retryRound})`, '#047857', '#dcfce7');
                                     await appendLog(`✅ [Ký lại ${retryRound}/3] ${lopUp} • ${ls.mon} (${ngay}, ${miss.buoi} T${tiet})`);
                                 } else {
-                                    liveModal.updateRow(ls.__rowIdx, `❌ Thử lại ${retryRound}/3 lỗi`, '#dc2626', '#fef2f2', miss.buoi);
+                                    if (ls.__rowIdx !== undefined) liveModal.updateRow(ls.__rowIdx, `❌ Thử lại ${retryRound}/3 lỗi`, '#dc2626', '#fef2f2', miss.buoi);
                                     await appendLog(`⚠️ [Ký lại ${retryRound}/3] ${lopUp} • ${ls.mon}: ${rTxt.slice(0, 90)}`);
                                 }
                             } catch (eR) {
