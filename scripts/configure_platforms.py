@@ -5815,11 +5815,11 @@ class PersonCounterActivity : ComponentActivity() {
     private val modelReady = AtomicBoolean(false)
     private var modelLoadError: String? = null
 
-    private var sensitivityLevel: Int = 1 // 0=Thấp (0.45), 1=Vừa (0.33), 2=Cao (0.22)
+    private var sensitivityLevel: Int = 1 // 0=Thấp (0.42), 1=Vừa (0.32), 2=Cao (0.24)
     private fun currentConfThreshold(): Float = when (sensitivityLevel) {
-        0 -> 0.45f
-        2 -> 0.22f
-        else -> 0.33f
+        0 -> 0.42f
+        2 -> 0.24f
+        else -> 0.32f
     }
     private fun sensitivityLabel(): String = when (sensitivityLevel) {
         0 -> "Nhạy: Thấp"
@@ -6077,9 +6077,9 @@ class PersonCounterActivity : ComponentActivity() {
     private fun loadYoloModelAsync() {
         aiExecutor.execute {
             try {
-                val modelFile = File(cacheDir, "yolo11n_640.onnx")
-                if (!modelFile.exists() || modelFile.length() < 1000000L) {
-                    val assetPath = "flutter_assets/assets/models/yolo11n_640.onnx"
+                val modelFile = File(cacheDir, "yolov11_phd_s.onnx")
+                if (!modelFile.exists() || modelFile.length() < 10000000L) {
+                    val assetPath = "flutter_assets/assets/models/yolov11_phd_s.onnx"
                     assets.open(assetPath).use { input ->
                         FileOutputStream(modelFile).use { output ->
                             input.copyTo(output)
@@ -6368,66 +6368,81 @@ class PersonCounterActivity : ComponentActivity() {
     }
 
     private fun detectPersonsLive(bmp: Bitmap, confThreshold: Float): List<PersonBox> {
-        val all = mutableListOf<PersonBox>()
+        val allHeads = mutableListOf<PersonBox>()
+        val allPersons = mutableListOf<PersonBox>()
         val w = bmp.width
         val h = bmp.height
-        all.addAll(detectPersonsSingle(bmp, confThreshold))
+        val personConf = (confThreshold + 0.08f).coerceAtMost(0.55f)
+        val (h0, p0) = detectPhdSingle(bmp, confThreshold, personConf)
+        allHeads.addAll(h0)
+        allPersons.addAll(p0)
         if (w >= 640 && h >= 400) {
             val tileW = (w * 0.55f).toInt().coerceAtMost(w)
             val leftCrop = Bitmap.createBitmap(bmp, 0, 0, tileW, h)
-            all.addAll(detectPersonsSingle(leftCrop, confThreshold))
+            val (hl, pl) = detectPhdSingle(leftCrop, confThreshold, personConf)
+            allHeads.addAll(hl)
+            allPersons.addAll(pl)
             leftCrop.recycle()
 
             val rightStart = (w - tileW).coerceAtLeast(0)
             val rightCrop = Bitmap.createBitmap(bmp, rightStart, 0, tileW, h)
-            all.addAll(detectPersonsSingle(rightCrop, confThreshold).map {
-                PersonBox(it.left + rightStart, it.top, it.right + rightStart, it.bottom, it.score)
-            })
+            val (hr, pr) = detectPhdSingle(rightCrop, confThreshold, personConf)
+            allHeads.addAll(hr.map { PersonBox(it.left + rightStart, it.top, it.right + rightStart, it.bottom, it.score) })
+            allPersons.addAll(pr.map { PersonBox(it.left + rightStart, it.top, it.right + rightStart, it.bottom, it.score) })
             rightCrop.recycle()
         }
-        return applyClassroomNms(all, w, h)
+        return fuseHeadsAndPersons(allHeads, allPersons, w, h)
     }
 
     private fun detectPersonsHighDensity(bmp: Bitmap, confThreshold: Float): List<PersonBox> {
-        val all = mutableListOf<PersonBox>()
+        val allHeads = mutableListOf<PersonBox>()
+        val allPersons = mutableListOf<PersonBox>()
         val w = bmp.width
         val h = bmp.height
-        all.addAll(detectPersonsSingle(bmp, confThreshold))
-        // 3 horizontal overlapping tiles + 2 upper-middle back-row zoomed strips
+        val personConf = (confThreshold + 0.08f).coerceAtMost(0.55f)
+        val (h0, p0) = detectPhdSingle(bmp, confThreshold, personConf)
+        allHeads.addAll(h0)
+        allPersons.addAll(p0)
+
+        // 3 mảnh cắt ngang chồng lấn + 2 mảnh zoom hàng ghế sau (nửa trên ảnh)
         if (w >= 640 && h >= 360) {
-            val hTileConf = (confThreshold + 0.05f).coerceAtMost(0.55f)
-            val backTileConf = (confThreshold + 0.02f).coerceAtMost(0.50f)
+            val tileHeadConf = (confThreshold + 0.03f).coerceAtMost(0.50f)
+            val tilePersonConf = (confThreshold + 0.10f).coerceAtMost(0.58f)
             val hTiles = listOf(0.0f to 0.44f, 0.28f to 0.72f, 0.56f to 1.0f)
             for ((sf, ef) in hTiles) {
                 val x0 = (w * sf).toInt().coerceIn(0, w - 1)
                 val x1 = (w * ef).toInt().coerceIn(x0 + 1, w)
                 val crop = Bitmap.createBitmap(bmp, x0, 0, x1 - x0, h)
-                all.addAll(detectPersonsSingle(crop, hTileConf).map {
-                    PersonBox(it.left + x0, it.top, it.right + x0, it.bottom, it.score)
-                })
+                val (ht, pt) = detectPhdSingle(crop, tileHeadConf, tilePersonConf)
+                allHeads.addAll(ht.map { PersonBox(it.left + x0, it.top, it.right + x0, it.bottom, it.score) })
+                allPersons.addAll(pt.map { PersonBox(it.left + x0, it.top, it.right + x0, it.bottom, it.score) })
                 crop.recycle()
             }
-            val y0 = (h * 0.20f).toInt().coerceIn(0, h - 1)
-            val y1 = (h * 0.78f).toInt().coerceIn(y0 + 1, h)
-            if (y1 - y0 >= 160) {
-                val backTiles = listOf(0.04f to 0.54f, 0.46f to 0.96f)
+            val y0 = (h * 0.08f).toInt().coerceIn(0, h - 1)
+            val y1 = (h * 0.60f).toInt().coerceIn(y0 + 1, h)
+            if (y1 - y0 >= 140) {
+                val backTiles = listOf(0.0f to 0.54f, 0.46f to 1.0f)
                 for ((sf, ef) in backTiles) {
                     val x0 = (w * sf).toInt().coerceIn(0, w - 1)
                     val x1 = (w * ef).toInt().coerceIn(x0 + 1, w)
                     val crop = Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
-                    all.addAll(detectPersonsSingle(crop, backTileConf).map {
-                        PersonBox(it.left + x0, it.top + y0, it.right + x0, it.bottom + y0, it.score)
-                    })
+                    val (hb, pb) = detectPhdSingle(crop, tileHeadConf, tilePersonConf)
+                    allHeads.addAll(hb.map { PersonBox(it.left + x0, it.top + y0, it.right + x0, it.bottom + y0, it.score) })
+                    allPersons.addAll(pb.map { PersonBox(it.left + x0, it.top + y0, it.right + x0, it.bottom + y0, it.score) })
                     crop.recycle()
                 }
             }
         }
-        return applyClassroomNms(all, w, h)
+        return fuseHeadsAndPersons(allHeads, allPersons, w, h)
     }
 
-    private fun detectPersonsSingle(bmp: Bitmap, confThreshold: Float): List<PersonBox> {
-        val env = ortEnv ?: return emptyList()
-        val session = ortSession ?: return emptyList()
+    private fun detectPhdSingle(
+        bmp: Bitmap,
+        headConf: Float,
+        personConf: Float
+    ): Pair<List<PersonBox>, List<PersonBox>> {
+        val env = ortEnv ?: return Pair(emptyList(), emptyList())
+        val session = ortSession ?: return Pair(emptyList(), emptyList())
         val inputSize = 640
         val srcW = bmp.width
         val srcH = bmp.height
@@ -6460,106 +6475,119 @@ class PersonCounterActivity : ComponentActivity() {
         floatBuf.rewind()
 
         val shape = longArrayOf(1L, 3L, inputSize.toLong(), inputSize.toLong())
-        val candidates = mutableListOf<PersonBox>()
+        val heads = mutableListOf<PersonBox>()
+        val persons = mutableListOf<PersonBox>()
         OnnxTensor.createTensor(env, floatBuf, shape).use { tensor ->
             session.run(mapOf(ortInputName to tensor)).use { results ->
-                val rawOut = results[0].value
-                @Suppress("UNCHECKED_CAST")
-                val out3d = rawOut as? Array<Array<FloatArray>> ?: return emptyList()
-                val mat = out3d[0] // [84][8400]
-                if (mat.size < 5) return emptyList()
-                val numAnchors = mat[0].size
-                val cxArr = mat[0]
-                val cyArr = mat[1]
-                val wArr = mat[2]
-                val hArr = mat[3]
-                val personArr = mat[4] // COCO class 0 = person
-
-                for (i in 0 until numAnchors) {
-                    val score = personArr[i]
-                    if (score < confThreshold) continue
-                    // Loại bỏ nhận nhầm đồ vật (ghế, bàn, giường, cặp sách...) có điểm class khác cao hơn person
-                    var maxOtherScore = 0f
-                    for (c in 5 until mat.size) {
-                        val os = mat[c][i]
-                        if (os > maxOtherScore) maxOtherScore = os
-                    }
-                    if (maxOtherScore > score * 1.05f) continue
-                    val cx = cxArr[i]
-                    val cy = cyArr[i]
-                    val bw = wArr[i]
-                    val bh = hArr[i]
-                    val x1 = ((cx - bw / 2f) - padX) / scale
-                    val y1 = ((cy - bh / 2f) - padY) / scale
-                    val x2 = ((cx + bw / 2f) - padX) / scale
-                    val y2 = ((cy + bh / 2f) - padY) / scale
-                    val cl = x1.coerceIn(0f, srcW.toFloat())
-                    val ct = y1.coerceIn(0f, srcH.toFloat())
-                    val cr = x2.coerceIn(0f, srcW.toFloat())
-                    val cb = y2.coerceIn(0f, srcH.toFloat())
-                    if (cr - cl >= 10f && cb - ct >= 14f) {
-                        candidates.add(PersonBox(cl, ct, cr, cb, score))
+                if (results.size() >= 3) {
+                    // yolov11_phd_s.onnx: boxes[1,8400,4], scores[1,8400,1], classes[1,8400,1] (0=person, 1=head)
+                    @Suppress("UNCHECKED_CAST")
+                    val boxes3d = results[0].value as? Array<Array<FloatArray>> ?: return Pair(emptyList(), emptyList())
+                    @Suppress("UNCHECKED_CAST")
+                    val scores3d = results[1].value as? Array<Array<FloatArray>> ?: return Pair(emptyList(), emptyList())
+                    @Suppress("UNCHECKED_CAST")
+                    val classes3d = results[2].value as? Array<Array<FloatArray>> ?: return Pair(emptyList(), emptyList())
+                    val bArr = boxes3d[0]
+                    val sArr = scores3d[0]
+                    val cArr = classes3d[0]
+                    val count = min(bArr.size, min(sArr.size, cArr.size))
+                    for (i in 0 until count) {
+                        val score = sArr[i][0]
+                        val clsId = cArr[i][0].toInt()
+                        val thr = if (clsId == 1) headConf else personConf
+                        if (score < thr) continue
+                        val box = bArr[i]
+                        if (box.size < 4) continue
+                        val cx = box[0]
+                        val cy = box[1]
+                        val bw = box[2]
+                        val bh = box[3]
+                        val cl = (((cx - bw / 2f) - padX) / scale).coerceIn(0f, srcW.toFloat())
+                        val ct = (((cy - bh / 2f) - padY) / scale).coerceIn(0f, srcH.toFloat())
+                        val cr = (((cx + bw / 2f) - padX) / scale).coerceIn(0f, srcW.toFloat())
+                        val cb = (((cy + bh / 2f) - padY) / scale).coerceIn(0f, srcH.toFloat())
+                        if (cr - cl < 8f || cb - ct < 8f) continue
+                        if (clsId == 1) {
+                            heads.add(PersonBox(cl, ct, cr, cb, score))
+                        } else if (clsId == 0) {
+                            persons.add(PersonBox(cl, ct, cr, cb, score))
+                        }
                     }
                 }
             }
         }
-        return applyNms(candidates, 0.48f)
+        return Pair(applyHeadOrPersonNms(heads), applyHeadOrPersonNms(persons))
     }
 
-    private fun applyNms(boxes: List<PersonBox>, iouThreshold: Float): List<PersonBox> {
+    private fun applyHeadOrPersonNms(boxes: List<PersonBox>): List<PersonBox> {
         if (boxes.size <= 1) return boxes
         val sorted = boxes.sortedByDescending { it.score }
         val kept = mutableListOf<PersonBox>()
         for (cand in sorted) {
-            var suppressed = false
-            for (k in kept) {
-                if (iou(cand, k) > iouThreshold) {
-                    suppressed = true
-                    break
-                }
-            }
-            if (!suppressed) kept.add(cand)
-        }
-        return kept.sortedBy { it.left }
-    }
-
-    private fun applyClassroomNms(boxes: List<PersonBox>, srcW: Int, srcH: Int): List<PersonBox> {
-        if (boxes.isEmpty()) return emptyList()
-        val minW = max(10f, srcW * 0.012f)
-        val minH = max(14f, srcH * 0.025f)
-        val filtered = boxes.filter { b ->
-            val bw = b.right - b.left
-            val bh = b.bottom - b.top
-            val aspect = bw / max(1f, bh)
-            val isFlatFurniture = aspect > 2.35f && b.score < 0.55f
-            bw >= minW && bh >= minH && !isFlatFurniture && !(bw > srcW * 0.55f && bh > srcH * 0.78f)
-        }.sortedByDescending { it.score }
-        val kept = mutableListOf<PersonBox>()
-        for (cand in filtered) {
             val cw = cand.right - cand.left
             val ch = cand.bottom - cand.top
-            val chx = (cand.left + cand.right) * 0.5f
-            val chy = cand.top + ch * 0.18f
+            val ccx = (cand.left + cand.right) * 0.5f
+            val ccy = (cand.top + cand.bottom) * 0.5f
             var suppressed = false
             for (k in kept) {
                 val kw = k.right - k.left
-                val kh = k.bottom - k.top
-                val khx = (k.left + k.right) * 0.5f
-                val khy = k.top + kh * 0.18f
+                val kcx = (k.left + k.right) * 0.5f
+                val kcy = (k.top + k.bottom) * 0.5f
                 val iv = iou(cand, k)
                 val im = ioMin(cand, k)
-                val dx = chx - khx
-                val dy = chy - khy
-                val hDist = kotlin.math.sqrt(dx * dx + dy * dy)
-                val refW = min(cw, kw)
-                if (iv > 0.35f || im > 0.58f || (hDist < refW * 0.38f && (iv > 0.12f || im > 0.30f))) {
+                val dist = kotlin.math.sqrt((ccx - kcx) * (ccx - kcx) + (ccy - kcy) * (ccy - kcy))
+                if (iv > 0.30f || im > 0.55f || dist < min(cw, kw) * 0.70f) {
                     suppressed = true
                     break
                 }
             }
             if (!suppressed) kept.add(cand)
         }
-        return kept.sortedBy { (it.left + it.right) * 0.5f }
+        return kept
+    }
+
+    private fun fuseHeadsAndPersons(
+        rawHeads: List<PersonBox>,
+        rawPersons: List<PersonBox>,
+        srcW: Int,
+        srcH: Int
+    ): List<PersonBox> {
+        val minHead = max(8f, min(srcW, srcH) * 0.010f)
+        val filteredHeads = rawHeads.filter { b ->
+            (b.right - b.left) >= minHead && (b.bottom - b.top) >= minHead
+        }
+        val heads = applyHeadOrPersonNms(filteredHeads)
+
+        val minPw = max(14f, srcW * 0.020f)
+        val minPh = max(18f, srcH * 0.030f)
+        val filteredPersons = rawPersons.filter { b ->
+            val bw = b.right - b.left
+            val bh = b.bottom - b.top
+            val aspect = bw / max(1f, bh)
+            bw >= minPw && bh >= minPh && aspect <= 2.2f && !(bw > srcW * 0.55f && bh > srcH * 0.78f)
+        }
+        val persons = applyHeadOrPersonNms(filteredPersons)
+
+        val result = heads.toMutableList()
+        for (p in persons) {
+            val pw = p.right - p.left
+            val ph = p.bottom - p.top
+            var hasHead = false
+            for (h in heads) {
+                val hcx = (h.left + h.right) * 0.5f
+                val hcy = (h.top + h.bottom) * 0.5f
+                if (hcx in (p.left - pw * 0.08f)..(p.right + pw * 0.08f) &&
+                    hcy in (p.top - ph * 0.12f)..(p.top + ph * 0.65f)
+                ) {
+                    hasHead = true
+                    break
+                }
+            }
+            if (!hasHead) {
+                result.add(p)
+            }
+        }
+        return result.sortedBy { (it.left + it.right) * 0.5f }
     }
 
     private fun iou(a: PersonBox, b: PersonBox): Float {

@@ -168,6 +168,97 @@ class _TimetableScreenState extends State<TimetableScreen> {
     }
   }
 
+  int? _extractSmallWeekNum(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return null;
+    final mLabel = RegExp(r'(?:tuần|tuan|week|t|w)\s*(\d{1,2})\b', caseSensitive: false).firstMatch(s);
+    if (mLabel != null) {
+      final n = int.tryParse(mLabel.group(1) ?? '');
+      if (n != null && n >= 1 && n <= 45) return n;
+    }
+    if (RegExp(r'^\d{1,2}$').hasMatch(s)) {
+      final n = int.tryParse(s);
+      if (n != null && n >= 1 && n <= 45) return n;
+    }
+    return null;
+  }
+
+  DateTime? _parseWeekKeyDate(String raw) {
+    final s = raw.trim();
+    final mIso = RegExp(r'^(\d{4})-(\d{1,2})-(\d{1,2})$').firstMatch(s);
+    if (mIso != null) {
+      final y = int.tryParse(mIso.group(1)!) ?? 0;
+      final mo = int.tryParse(mIso.group(2)!) ?? 0;
+      final d = int.tryParse(mIso.group(3)!) ?? 0;
+      if (y >= 2020 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        return DateTime(y, mo, d);
+      }
+    }
+    final digits = s.replaceAll(RegExp(r'\D'), '');
+    if (digits.length == 8) {
+      final y = int.tryParse(digits.substring(0, 4)) ?? 0;
+      final mo = int.tryParse(digits.substring(4, 6)) ?? 0;
+      final d = int.tryParse(digits.substring(6, 8)) ?? 0;
+      if (y >= 2020 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        return DateTime(y, mo, d);
+      }
+    }
+    return null;
+  }
+
+  DateTime? _parseAnyLessonDate(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return null;
+    final mDmy = RegExp(r'(\d{1,2})/(\d{1,2})/(\d{4})').firstMatch(s);
+    if (mDmy != null) {
+      final d = int.tryParse(mDmy.group(1)!) ?? 0;
+      final mo = int.tryParse(mDmy.group(2)!) ?? 0;
+      final y = int.tryParse(mDmy.group(3)!) ?? 0;
+      if (y >= 2020 && mo >= 1 && mo <= 12 && d >= 1 && d <= 31) {
+        return DateTime(y, mo, d);
+      }
+    }
+    return _parseWeekKeyDate(s);
+  }
+
+  int? _resolveWeekNumber(String weekKey) {
+    final direct = _extractSmallWeekNum(weekKey);
+    if (direct != null) return direct;
+    DateTime? targetDate = _parseWeekKeyDate(weekKey);
+    for (final l in widget.data.lessons) {
+      if (l.weekKey != weekKey) continue;
+      final fromLabel = _extractSmallWeekNum(l.weekLabel);
+      if (fromLabel != null) return fromLabel;
+      targetDate ??= _parseAnyLessonDate(l.ngayFull);
+    }
+    if (targetDate != null) {
+      final targetMon = targetDate.subtract(Duration(days: targetDate.weekday - 1));
+      for (final l in widget.data.lessons) {
+        final refNum = _extractSmallWeekNum(l.weekKey) ?? _extractSmallWeekNum(l.weekLabel);
+        if (refNum == null) continue;
+        final refDate = _parseAnyLessonDate(l.ngayFull);
+        if (refDate == null) continue;
+        final refMon = refDate.subtract(Duration(days: refDate.weekday - 1));
+        final diffWeeks = (targetMon.difference(refMon).inDays / 7.0).round();
+        final inferred = refNum + diffWeeks;
+        if (inferred >= 1 && inferred <= 45) return inferred;
+      }
+    }
+    return null;
+  }
+
+  String _formatWeekTitle(String weekKey) {
+    final num = _resolveWeekNumber(weekKey);
+    if (num != null) return 'Tuần $num';
+    final dt = _parseWeekKeyDate(weekKey);
+    if (dt != null) {
+      final dd = dt.day.toString().padLeft(2, '0');
+      final mm = dt.month.toString().padLeft(2, '0');
+      return 'Tuần $dd/$mm';
+    }
+    return weekKey.startsWith('Tuần') ? weekKey : 'Tuần $weekKey';
+  }
+
   List<String> get _availableWeeks {
     final set = <String>{};
     for (final l in widget.data.lessons) {
@@ -175,9 +266,13 @@ class _TimetableScreenState extends State<TimetableScreen> {
     }
     final list = set.toList()
       ..sort((a, b) {
-        final na = int.tryParse(a.replaceAll(RegExp(r'\D'), '')) ?? 0;
-        final nb = int.tryParse(b.replaceAll(RegExp(r'\D'), '')) ?? 0;
-        return na.compareTo(nb);
+        final na = _resolveWeekNumber(a);
+        final nb = _resolveWeekNumber(b);
+        if (na != null && nb != null) return na.compareTo(nb);
+        final da = _parseWeekKeyDate(a);
+        final db = _parseWeekKeyDate(b);
+        if (da != null && db != null) return da.compareTo(db);
+        return a.compareTo(b);
       });
     return list;
   }
@@ -808,8 +903,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
                           .map(
                             (w) => DropdownMenuItem(
                               value: w,
-                              child: Text(
-                                  'Tuần ${w.replaceAll(RegExp(r'\D'), '')}'),
+                              child: Text(_formatWeekTitle(w)),
                             ),
                           )
                           .toList(),
@@ -850,34 +944,6 @@ class _TimetableScreenState extends State<TimetableScreen> {
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
-                if (DateTime.now().weekday <= 6 &&
-                    _selectedThu != DateTime.now().weekday + 1)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: ActionChip(
-                      avatar: Icon(
-                        Icons.today_rounded,
-                        size: 15,
-                        color: isDark
-                            ? const Color(0xFF38BDF8)
-                            : const Color(0xFF0068B7),
-                      ),
-                      label: const Text(
-                        'Hôm nay',
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      onPressed: () {
-                        final wd = DateTime.now().weekday;
-                        setState(() {
-                          _selectedThu = (wd >= 1 && wd <= 6) ? wd + 1 : 2;
-                          _syncDefaultWeek();
-                        });
-                      },
-                    ),
-                  ),
                 ...[2, 3, 4, 5, 6, 7].map((thu) {
                 final isSelected = _selectedThu == thu;
                 final isToday = DateTime.now().weekday + 1 == thu;
