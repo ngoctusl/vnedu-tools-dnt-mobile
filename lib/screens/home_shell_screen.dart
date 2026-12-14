@@ -569,6 +569,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       await Future.delayed(Duration(milliseconds: silent ? 450 : 200));
       await safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20);
       await Future.delayed(Duration(milliseconds: silent ? 450 : 200));
+      // Nếu bật tự động ký SĐB: kiểm tra và ký ngay các tiết đã hoàn thành theo giờ dạy
+      await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 35);
+      await Future.delayed(Duration(milliseconds: silent ? 300 : 150));
 
       if (_bellSettings.autoSyncKySoSdbEnabled) {
         try {

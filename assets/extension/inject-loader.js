@@ -6491,7 +6491,8 @@
 
     function computePeriodEndMinutes(buoi, tietNum, bellCfg) {
         const cfg = bellCfg || {};
-        const isAfternoon = String(buoi || '').trim() === '2' || String(buoi || '').toLowerCase().includes('chi');
+        const bStr = String(buoi || '').trim().toLowerCase();
+        const isAfternoon = bStr === '2' || bStr === 'c' || bStr.startsWith('c') || bStr.includes('chi');
         const periodMin = Number(cfg.periodMinutes) || 45;
         const shortBreak = cfg.shortBreakMinutes !== undefined ? Number(cfg.shortBreakMinutes) : 5;
         const longBreakAfter = Number(cfg.longBreakAfterPeriod) || 2;
@@ -6529,7 +6530,10 @@
             .map(v => parseInt(v, 10))
             .filter(v => v >= 1 && v <= 5);
         const endTiet = nums.length ? Math.max(...nums) : 5;
-        const buoiNorm = String(buoi || '').trim() ? buoi : '2';
+        const rawTietUpper = String(tietStr || '').trim().toUpperCase();
+        const buoiNorm = String(buoi || '').trim()
+            ? buoi
+            : (rawTietUpper.startsWith('S') ? '1' : '2');
         const endMins = computePeriodEndMinutes(buoiNorm, endTiet, bellCfg);
         const nowMins = now.getHours() * 60 + now.getMinutes();
         return nowMins >= endMins;
@@ -6551,18 +6555,18 @@
             console.log('[VnEdu Tools] Tạm hoãn Ký tự động: chưa có tiết nào hoàn thành.');
             return;
         }
-        if (cfgSt.savedConfig.autoSignAfterLesson === false && !isAfterAutoSignTime(cfgSt.savedConfig)) {
-            const afterStr = String(cfgSt.savedConfig.autoSignAfterTime || '17:00').trim();
-            console.log(`[VnEdu Tools] Tạm hoãn Ký tự động: chưa tới ${afterStr}.`);
-            return;
-        }
-
-        // Chỉ ký các tuần thực sự có tiết đã hoàn thành nhưng chưa ký
+        // Chỉ ký các tuần thực sự có tiết đã hoàn thành theo giờ trống (ký ngay sau khi hết tiết, không chờ 17:00 và không ký trước)
         const weeksToSign = Array.from(new Set(finishedItems.map(it => String(it.tuan)).filter(Boolean)));
+        let totalSigned = 0;
         for (const wk of weeksToSign) {
             if (!isExtContextAlive() || isRunningApiSign) break;
-            await runApiSignSdb({ weekFilter: wk, silentAuto: true }).catch(() => {});
+            const r = await runApiSignSdb({ weekFilter: wk, silentAuto: true }).catch(() => null);
+            if (r && r.signed > 0) totalSigned += r.signed;
         }
+        if (totalSigned > 0) {
+            await fetchUnsignedAlertsForRecentWeeks().catch(() => {});
+        }
+        return { ok: true, signed: totalSigned };
     }
 
     // Định kỳ mỗi 5 phút: nếu bật "Ký tự động" thì kiểm tra tiết chưa ký và tự động ký
@@ -7368,8 +7372,10 @@
                 return true;
             }
             if (request && request.action === 'TRIGGER_SILENT_AUTO_SIGN') {
-                sendResponse({ ok: true, started: true });
-                checkAndRunSilentAutoSign().catch(() => {});
+                (async () => {
+                    const res = await checkAndRunSilentAutoSign().catch(() => ({ ok: false, signed: 0 }));
+                    sendResponse(res || { ok: true, signed: 0 });
+                })();
                 return true;
             }
             if (request && request.action === 'REFRESH_UNSIGNED_ALERTS') {

@@ -410,7 +410,9 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
+import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -1587,6 +1589,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         const val ACTION_ACK_ALARM = "vn.dnt.vnedutools.ACTION_ACK_ALARM"
         const val ACTION_SNOOZE_ALARM = "vn.dnt.vnedutools.ACTION_SNOOZE_ALARM"
         @Volatile
+        private var activeMediaPlayer: MediaPlayer? = null
+        @Volatile
         private var activeRingtone: android.media.Ringtone? = null
         @Volatile
         private var activeTts: TextToSpeech? = null
@@ -1616,6 +1620,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                 activeLoopHandler = null
                 activeLoopStopper = null
             }} catch (_: Throwable) {{}}
+            try {{ activeMediaPlayer?.stop(); activeMediaPlayer?.release(); activeMediaPlayer = null }} catch (_: Throwable) {{}}
             try {{ activeRingtone?.stop(); activeRingtone = null }} catch (_: Throwable) {{}}
             try {{ activeTts?.stop(); activeTts?.shutdown(); activeTts = null }} catch (_: Throwable) {{}}
             try {{
@@ -2084,9 +2089,6 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
                     val targetAlarm = ((maxAlarm * volumePercent + 50) / 100).coerceIn(1, maxAlarm)
                     am.setStreamVolume(AudioManager.STREAM_ALARM, targetAlarm, 0)
-                    val maxMusic = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                    val targetMusic = ((maxMusic * volumePercent + 50) / 100).coerceIn(1, maxMusic)
-                    am.setStreamVolume(AudioManager.STREAM_MUSIC, targetMusic, 0)
                 }}
             }} catch (_: Throwable) {{}}
         }}
@@ -2126,42 +2128,93 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             }}
         }} catch (_: Throwable) {{}}
 
-        // 3. Show auto-dismissing notification if enabled; if hidden in sound_vibrate mode, play Alarm ringtone directly
+        // 3. Always play Alarm directly via MediaPlayer (USAGE_ALARM / STREAM_ALARM) like native Alarm Clock app
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        if ((requireAck || !showNotification) && wantSound) {{
+        if (wantSound) {{
             try {{
                 val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                val ring = RingtoneManager.getRingtone(appCtx, alarmUri)
-                if (ring != null) {{
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
-                        ring.audioAttributes = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                val alarmAttrs = AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                    .build()
+                try {{
+                    val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    if (am != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                        val focusReq = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                            .setAudioAttributes(alarmAttrs)
+                            .setAcceptsDelayedFocusGain(false)
                             .build()
+                        am.requestAudioFocus(focusReq)
                     }}
-                    try {{ activeRingtone?.stop() }} catch (_: Throwable) {{}}
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && requireAck) {{
-                        try {{ ring.isLooping = true }} catch (_: Throwable) {{}}
-                    }}
-                    activeRingtone = ring
-                    ring.play()
-                    val loopH = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
-                    if (requireAck) {{
-                        val keepRinging = object : Runnable {{
-                            override fun run() {{
-                                val r = activeRingtone ?: return
-                                try {{ if (!r.isPlaying) r.play() }} catch (_: Throwable) {{}}
-                                loopH.postDelayed(this, 4_000L)
-                            }}
+                }} catch (_: Throwable) {{}}
+
+                var startedWithMp = false
+                if (alarmUri != null) {{
+                    try {{
+                        try {{ activeMediaPlayer?.stop(); activeMediaPlayer?.release(); activeMediaPlayer = null }} catch (_: Throwable) {{}}
+                        val mp = MediaPlayer()
+                        mp.setDataSource(appCtx, alarmUri)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
+                            mp.setAudioAttributes(alarmAttrs)
+                        }} else {{
+                            @Suppress("DEPRECATION")
+                            mp.setAudioStreamType(AudioManager.STREAM_ALARM)
                         }}
-                        loopH.postDelayed(keepRinging, 4_000L)
-                        loopH.postDelayed({{ stopAllActiveAlerts(appCtx) }}, 90_000L)
-                    }} else {{
-                        loopH.postDelayed({{
-                            try {{ if (ring.isPlaying) ring.stop() }} catch (_: Throwable) {{}}
-                        }}, 12_000L)
+                        mp.isLooping = requireAck
+                        mp.setVolume(1.0f, 1.0f)
+                        mp.prepare()
+                        mp.start()
+                        activeMediaPlayer = mp
+                        startedWithMp = true
+                        val loopH = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
+                        if (requireAck) {{
+                            loopH.postDelayed({{ stopAllActiveAlerts(appCtx) }}, 90_000L)
+                        }} else {{
+                            loopH.postDelayed({{
+                                try {{
+                                    if (activeMediaPlayer === mp) {{
+                                        mp.stop()
+                                        mp.release()
+                                        activeMediaPlayer = null
+                                    }}
+                                }} catch (_: Throwable) {{}}
+                            }}, 15_000L)
+                        }}
+                    }} catch (_: Throwable) {{
+                        startedWithMp = false
+                    }}
+                }}
+
+                if (!startedWithMp && alarmUri != null) {{
+                    val ring = RingtoneManager.getRingtone(appCtx, alarmUri)
+                    if (ring != null) {{
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
+                            ring.audioAttributes = alarmAttrs
+                        }}
+                        try {{ activeRingtone?.stop() }} catch (_: Throwable) {{}}
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && requireAck) {{
+                            try {{ ring.isLooping = true }} catch (_: Throwable) {{}}
+                        }}
+                        activeRingtone = ring
+                        ring.play()
+                        val loopH = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
+                        if (requireAck) {{
+                            val keepRinging = object : Runnable {{
+                                override fun run() {{
+                                    val r = activeRingtone ?: return
+                                    try {{ if (!r.isPlaying) r.play() }} catch (_: Throwable) {{}}
+                                    loopH.postDelayed(this, 4_000L)
+                                }}
+                            }}
+                            loopH.postDelayed(keepRinging, 4_000L)
+                            loopH.postDelayed({{ stopAllActiveAlerts(appCtx) }}, 90_000L)
+                        }} else {{
+                            loopH.postDelayed({{
+                                try {{ if (ring.isPlaying) ring.stop() }} catch (_: Throwable) {{}}
+                            }}, 15_000L)
+                        }}
                     }}
                 }}
             }} catch (_: Throwable) {{}}
@@ -2238,7 +2291,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
 
         if (showNotification && nm != null) {{
             val channelId = if (wantSound) {{
-                "dnt_native_lesson_alarm_sound_v1"
+                "dnt_native_lesson_alarm_sound_v2"
             }} else if (requireAck) {{
                 "dnt_native_reminder_popup_v2"
             }} else {{
@@ -2254,18 +2307,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     enableVibration(true)
                     vibrationPattern = longArrayOf(0L, 500L, 220L, 500L, 220L, 700L)
                     lockscreenVisibility = android.app.Notification.VISIBILITY_PUBLIC
-                    if (wantSound) {{
-                        val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                        val audioAttrs = AudioAttributes.Builder()
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .build()
-                        setSound(alarmUri, audioAttrs)
-                    }} else {{
-                        setSound(null, null)
-                    }}
+                    // Âm báo thức phát trực tiếp qua MediaPlayer(USAGE_ALARM) để đạt âm lượng tối đa như đồng hồ báo thức, không phát chồng qua NotificationChannel
+                    setSound(null, null)
                 }}
                 nm.createNotificationChannel(ch)
             }}
@@ -2370,6 +2413,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                                     .build()
                             )
                             val params = Bundle().apply {{
+                                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
                                 putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
                             }}
                             tts?.speak(normalizeVietnameseClassNamesForTts(adjustedVoiceText), TextToSpeech.QUEUE_FLUSH, params, uttId)
