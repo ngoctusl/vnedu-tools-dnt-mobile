@@ -1036,7 +1036,7 @@
         return uniq.length;
     }
 
-    function analyzeLbgLessons(lessons, hocKy = '1', minConsecutiveWeeks = 2, schoolRefLessons = null) {
+    function analyzeLbgLessons(lessons, hocKy = '1', minConsecutiveWeeks = 2, schoolRefLessons = null, signedRefLessons = null) {
         const minWeeks = Math.max(1, parseInt(minConsecutiveWeeks, 10) || 2);
         const makeGroupKey = (ls) => `${normalizeHeader(ls.mon)}||${normalizeHeader(ls.phanMon)}||${(ls.lop || '').toUpperCase()}`;
         const makeLooseKey = (ls) => `${normalizeHeader(ls.mon)}||${(ls.lop || '').toUpperCase()}`;
@@ -1103,6 +1103,94 @@
         const skipped = [];
         let totalIssues = 0;
         const lessonIssuesMap = {}; // lessonIndex -> [issueText]
+
+        // Xây dựng chỉ mục các tiết đã ký SĐB (từ SĐB cá nhân + SĐB toàn trường nếu có)
+        const sdbRefAll = [];
+        if (Array.isArray(signedRefLessons)) sdbRefAll.push(...signedRefLessons);
+        if (Array.isArray(schoolRefLessons)) sdbRefAll.push(...schoolRefLessons);
+        const hasSdbRef = sdbRefAll.length > 0;
+        const signedByDateSlot = new Set();
+        const signedByWeekSlot = new Set();
+        const signedByPpct = new Set();
+        const normSlotDate = (raw) => {
+            const m = String(raw || '').match(/(\d{1,2})\/(\d{1,2})/);
+            if (!m) return '';
+            return `${String(parseInt(m[1], 10)).padStart(2, '0')}/${String(parseInt(m[2], 10)).padStart(2, '0')}`;
+        };
+        const normSlotBuoi = (b) => {
+            const s = String(b || '').trim().toLowerCase();
+            if (s === '2' || s.includes('chi')) return '2';
+            if (s === '1' || s.includes('san') || s.includes('sán')) return '1';
+            return '';
+        };
+        const normSlotTiet = (t) => {
+            const m = String(t || '').match(/\d+/);
+            return m ? String(parseInt(m[0], 10)) : '';
+        };
+        const normSlotWeek = (w) => {
+            const m = String(w || '').match(/\d+/);
+            return m ? String(parseInt(m[0], 10)) : '';
+        };
+        if (hasSdbRef) {
+            for (const sr of sdbRefAll) {
+                const sLop = String(sr?.lop || '').trim().toUpperCase();
+                if (!sLop) continue;
+                const sDate = normSlotDate(sr.ngayFull || sr.ngay);
+                const sBuoi = normSlotBuoi(sr.buoi);
+                const sTiet = normSlotTiet(sr.tietTkb || sr.tiet);
+                const sWeek = normSlotWeek(sr.weekKey || sr.weekLabel || sr.tuan);
+                const sThu = sr.thuNum ? String(sr.thuNum) : (String(sr.thu || '').match(/\d/)?.[0] || '');
+                if (sDate && sTiet) {
+                    signedByDateSlot.add(`${sLop}||${sDate}||${sBuoi}||${sTiet}`);
+                    signedByDateSlot.add(`${sLop}||${sDate}||||${sTiet}`);
+                }
+                if (sWeek && sThu && sTiet) {
+                    signedByWeekSlot.add(`${sLop}||${sWeek}||${sThu}||${sBuoi}||${sTiet}`);
+                    signedByWeekSlot.add(`${sLop}||${sWeek}||${sThu}||||${sTiet}`);
+                }
+                const sMonNorm = normalizeHeader(sr.mon || '');
+                const sPpcts = Array.isArray(sr.ppctNums) && sr.ppctNums.length > 0
+                    ? sr.ppctNums
+                    : (parseInt(sr.ppctRaw, 10) > 0 ? [parseInt(sr.ppctRaw, 10)] : []);
+                for (const pn of sPpcts) {
+                    if (sWeek && sMonNorm) signedByPpct.add(`${sLop}||${sMonNorm}||${sWeek}||${pn}`);
+                    if (sDate && sMonNorm) signedByPpct.add(`${sLop}||${sMonNorm}||${sDate}||${pn}`);
+                }
+            }
+        }
+        const checkLessonSignedSdb = (it) => {
+            if (!hasSdbRef || !it) return null;
+            const lop = String(it.lop || '').trim().toUpperCase();
+            if (!lop) return false;
+            const dStr = normSlotDate(it.ngayFull || it.ngay);
+            const buoi = normSlotBuoi(it.buoi);
+            const tiet = normSlotTiet(it.tietTkb || it.tiet);
+            const wk = normSlotWeek(it.weekKey || it.weekLabel || it.tuan);
+            const thu = it.thuNum ? String(it.thuNum) : (String(it.thu || '').match(/\d/)?.[0] || '');
+            if (dStr && tiet) {
+                if (buoi && signedByDateSlot.has(`${lop}||${dStr}||${buoi}||${tiet}`)) return true;
+                if (!buoi && signedByDateSlot.has(`${lop}||${dStr}||||${tiet}`)) return true;
+            }
+            if (wk && thu && tiet) {
+                if (buoi && signedByWeekSlot.has(`${lop}||${wk}||${thu}||${buoi}||${tiet}`)) return true;
+                if (!buoi && signedByWeekSlot.has(`${lop}||${wk}||${thu}||||${tiet}`)) return true;
+            }
+            const monNorm = normalizeHeader(it.mon || '');
+            const ppcts = Array.isArray(it.ppctNums) && it.ppctNums.length > 0
+                ? it.ppctNums
+                : (parseInt(it.ppctRaw, 10) > 0 ? [parseInt(it.ppctRaw, 10)] : []);
+            for (const pn of ppcts) {
+                if (wk && monNorm && signedByPpct.has(`${lop}||${monNorm}||${wk}||${pn}`)) return true;
+                if (dStr && monNorm && signedByPpct.has(`${lop}||${monNorm}||${dStr}||${pn}`)) return true;
+            }
+            return false;
+        };
+        const getSdbStatusTag = (it) => {
+            const st = checkLessonSignedSdb(it);
+            if (st === true) return ' [✅ Đã ký SĐB]';
+            if (st === false) return ' [⏳ Chưa ký SĐB]';
+            return '';
+        };
 
         for (const grp of byKey.values()) {
             const weekKeys = grp.items.map(it => it.weekKey);
@@ -1211,10 +1299,11 @@
                 const nums = Array.isArray(it.ppctNums) ? it.ppctNums : [];
                 if (nums.length === 0) {
                     missingPpctCount++;
-                    const msg = `Thiếu số tiết PPCT (${it.weekLabel || it.ngay || '—'})`;
-                    issues.push({ type: 'missing_ppct', text: msg, weekLabel: it.weekLabel, ngay: it.ngay, lessonIdx: it._idx });
+                    const sdbTag = getSdbStatusTag(it);
+                    const msg = `Thiếu số tiết PPCT (${it.weekLabel || it.ngay || '—'})${sdbTag}`;
+                    issues.push({ type: 'missing_ppct', text: msg, weekLabel: it.weekLabel, ngay: it.ngay, lessonIdx: it._idx, sdbSigned: checkLessonSignedSdb(it) });
                     if (!lessonIssuesMap[it._idx]) lessonIssuesMap[it._idx] = [];
-                    lessonIssuesMap[it._idx].push('Thiếu PPCT');
+                    lessonIssuesMap[it._idx].push(`Thiếu PPCT${sdbTag}`);
                 } else {
                     for (const n of nums) seq.push({ ppct: n, item: it });
                 }
@@ -1254,18 +1343,20 @@
                     for (const [a, b] of ranges) {
                         const missTxt = formatMissingRange(a, b);
                         const nextExisting = countByPpct.get(b + 1)?.[0];
+                        const sdbTag = nextExisting ? getSdbStatusTag(nextExisting) : '';
                         const loc = nextExisting ? [nextExisting.weekLabel, nextExisting.ngay].filter(Boolean).join(' • ') : '';
-                        const msg = `Thiếu tiết PPCT ${missTxt}${loc ? ` (trước tiết ${b + 1} — ${loc})` : ''}`;
+                        const msg = `Thiếu tiết PPCT ${missTxt}${loc ? ` (trước tiết ${b + 1} — ${loc}${sdbTag})` : sdbTag}`;
                         issues.push({
                             type: 'missing',
                             text: msg,
                             weekLabel: nextExisting?.weekLabel || '',
                             ngay: nextExisting?.ngay || '',
-                            lessonIdx: nextExisting ? nextExisting._idx : -1
+                            lessonIdx: nextExisting ? nextExisting._idx : -1,
+                            sdbSigned: nextExisting ? checkLessonSignedSdb(nextExisting) : null
                         });
                         if (nextExisting) {
                             if (!lessonIssuesMap[nextExisting._idx]) lessonIssuesMap[nextExisting._idx] = [];
-                            lessonIssuesMap[nextExisting._idx].push(`Thiếu PPCT ${missTxt}`);
+                            lessonIssuesMap[nextExisting._idx].push(`Thiếu PPCT ${missTxt}${sdbTag}`);
                         }
                     }
                 }
@@ -1275,18 +1366,22 @@
                 for (const n of sortedPpcts) {
                     const list = countByPpct.get(n);
                     if (list.length > 1) {
-                        const locs = list.map(it => [it.weekLabel, it.ngay ? it.ngay.slice(0, 5) : ''].filter(Boolean).join(' ')).filter(Boolean);
+                        const locs = list.map(it => {
+                            const baseLoc = [it.weekLabel, it.ngay ? it.ngay.slice(0, 5) : ''].filter(Boolean).join(' ');
+                            return baseLoc ? `${baseLoc}${getSdbStatusTag(it)}` : '';
+                        }).filter(Boolean);
                         const msg = `Trùng tiết PPCT ${n} (${list.length} lần${locs.length ? ': ' + locs.join(', ') : ''})`;
                         issues.push({
                             type: 'dup',
                             text: msg,
                             weekLabel: list[1]?.weekLabel || '',
                             ngay: list[1]?.ngay || '',
-                            lessonIdx: list[1]?._idx ?? -1
+                            lessonIdx: list[1]?._idx ?? -1,
+                            sdbSigned: checkLessonSignedSdb(list[1])
                         });
                         for (const it of list) {
                             if (!lessonIssuesMap[it._idx]) lessonIssuesMap[it._idx] = [];
-                            lessonIssuesMap[it._idx].push(`Trùng PPCT ${n} (${list.length} lần)`);
+                            lessonIssuesMap[it._idx].push(`Trùng PPCT ${n} (${list.length} lần)${getSdbStatusTag(it)}`);
                         }
                     }
                 }

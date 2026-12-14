@@ -372,6 +372,10 @@ input[type="radio"] {
   border: 1px solid var(--border) !important;
   background: var(--surface-alt) !important;
   color: var(--text-sub) !important;
+  white-space: normal !important;
+  overflow: visible !important;
+  text-overflow: unset !important;
+  word-break: break-word !important;
 }
 
 .status-pill.sky {

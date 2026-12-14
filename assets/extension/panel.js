@@ -448,7 +448,7 @@ document.addEventListener('DOMContentLoaded', () => {
             });
         }
         if (autoSignAfterTimeInput) { const rawT = String(config.autoSignAfterTime || '17:00').trim(); autoSignAfterTimeInput.value = /^\d{2}:\d{2}$/.test(rawT) ? rawT : '17:00'; }
-        const afterLesson = config.autoSignAfterLesson === true;
+        const afterLesson = config.autoSignAfterLesson !== false;
         if (autoSignAfterLessonChk) autoSignAfterLessonChk.checked = afterLesson;
         if (autoSignStartTimeRow) autoSignStartTimeRow.style.display = afterLesson ? 'none' : 'flex';
         amBaoHoanTatInput.checked = config.amBaoHoanTat !== false;
@@ -3207,7 +3207,7 @@ document.addEventListener('DOMContentLoaded', () => {
         storageSet({ khdhMinWeeks: String(minW) });
         if (!cachedKhdhData || !Array.isArray(cachedKhdhData.lessons) || cachedKhdhData.lessons.length === 0) return;
         if (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function') {
-            const newAnalysis = window.VnEduExcelReader.analyzeLbgLessons(cachedKhdhData.lessons, cachedKhdhData.hocKy || '1', minW, cachedSdbSchoolData?.lessons || null);
+            const newAnalysis = window.VnEduExcelReader.analyzeLbgLessons(cachedKhdhData.lessons, cachedKhdhData.hocKy || '1', minW, cachedSdbSchoolData?.lessons || null, cachedSdbData?.lessons || null);
             const updated = { ...cachedKhdhData, analysis: newAnalysis };
             renderKhdhData(updated);
             storageSet({ lbgKhdhData: updated });
@@ -3514,7 +3514,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const hk = rng.tu > 18 ? '2' : '1';
         const minW = Math.max(1, parseInt(sdbMinConsecutiveWeeks?.value, 10) || 2);
         const analysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
-            ? window.VnEduExcelReader.analyzeLbgLessons(scopedLessons, hk, minW, cachedSdbSchoolData?.lessons || null)
+            ? window.VnEduExcelReader.analyzeLbgLessons(scopedLessons, hk, minW, cachedSdbSchoolData?.lessons || null, cachedSdbData?.lessons || null)
             : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: scopedLessons.length, lessonIssuesMap: {} };
         const pRes = applyProjection(scopedLessons, rng.tu, rng.den);
         return {

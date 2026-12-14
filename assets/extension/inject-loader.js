@@ -822,7 +822,7 @@
             let addedCount = 0;
             let modeUsed = 'overwrite';
             if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-                const cur = await new Promise(resolve => safeStorageGet(['vneduConfig', 'vneduRows', 'khdhMinWeeks', 'sdbSchoolData'], resolve));
+                const cur = await new Promise(resolve => safeStorageGet(['vneduConfig', 'vneduRows', 'khdhMinWeeks', 'sdbSchoolData', 'sdbSignedData'], resolve));
                 const nextConfig = { ...(cur.vneduConfig || {}) };
                 if (parsed.toChuyenMon && !nextConfig.toChuyenMon) {
                     nextConfig.toChuyenMon = parsed.toChuyenMon;
@@ -848,8 +848,9 @@
                 }
 
                 const schoolRefForLbg = Array.isArray(cur.sdbSchoolData?.lessons) ? cur.sdbSchoolData.lessons : null;
+                const signedRefForLbg = Array.isArray(cur.sdbSignedData?.lessons) ? cur.sdbSignedData.lessons : null;
                 const khdhAnalysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
-                    ? window.VnEduExcelReader.analyzeLbgLessons(allLessons, hocKy, Math.max(1, parseInt(cur.khdhMinWeeks, 10) || 2), schoolRefForLbg)
+                    ? window.VnEduExcelReader.analyzeLbgLessons(allLessons, hocKy, Math.max(1, parseInt(cur.khdhMinWeeks, 10) || 2), schoolRefForLbg, signedRefForLbg)
                     : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: allLessons.length, lessonIssuesMap: {} };
 
                 await new Promise(resolve => safeStorageSet({
@@ -3750,8 +3751,7 @@
             ? window.location.origin
             : 'https://vnedu.vn';
 
-        const qs = new URLSearchParams({
-            call: 'edu.lich_bao_giang.exportPDF',
+        const baseQsParams = {
             namHoc: year,
             capHoc,
             giaoVienId: gvId,
@@ -3775,9 +3775,10 @@
             isHienThiGVKy: flag('Hiển thị phần Giáo viên ký', true),
             isHienThiTCMKy: flag('Hiển thị phần TCM ký', true),
             isHienThiLDKy: flag('Hiển thị phần Lãnh đạo ký', true),
+            my_user_id: String(uid),
             app_nam_hoc: year,
             my_token: token
-        });
+        };
 
         const postBody = new URLSearchParams({
             my_token: token,
@@ -3787,7 +3788,8 @@
             ket_chuyen: '1'
         });
 
-        try {
+        const invokeExportCall = async (callName) => {
+            const qs = new URLSearchParams({ call: callName, ...baseQsParams });
             const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
                 method: 'POST',
                 credentials: 'include',
@@ -3799,18 +3801,78 @@
             });
             const rawTxt = await resp.text();
             if (!resp.ok) {
-                return { ok: false, error: `Máy chủ vnEdu trả lỗi HTTP ${resp.status}.` };
+                return { ok: false, status: resp.status, error: `Máy chủ vnEdu trả lỗi HTTP ${resp.status}.` };
             }
             let parsed = null;
             try { parsed = JSON.parse(rawTxt); } catch (_) {}
             if (parsed && (parsed.success === false || parsed.ok === false || parsed.error)) {
                 return { ok: false, error: parsed.msg || parsed.message || parsed.error || 'Kết chuyển thất bại.' };
             }
-            if (!parsed && /"success"\s*:\s*false|lỗi|error/i.test(rawTxt.slice(0, 180))) {
-                return { ok: false, error: rawTxt.replace(/<[^>]+>/g, '').trim().slice(0, 140) || 'Kết chuyển thất bại.' };
+            if (!parsed && /"success"\s*:\s*false|lỗi|error|không có quyền/i.test(rawTxt.slice(0, 240))) {
+                return { ok: false, error: rawTxt.replace(/<[^>]+>/g, '').trim().slice(0, 200) || 'Kết chuyển thất bại.' };
             }
             const msg = parsed?.msg || parsed?.message || `Đã kết chuyển LBG Tuần ${tuanHoc} (${ngayKy}) thành công!`;
             return { ok: true, message: msg, tuanHoc, ngayKy, folderId };
+        };
+
+        try {
+            let res = await invokeExportCall('edu.lich_bao_giang.exportPDF');
+            if (res.ok) return res;
+
+            // Nếu vnEdu báo không có quyền API: khởi tạo lại phiên module LBG rồi thử lại + dò tên API mới trong lich_bao_giang.js
+            if (/không có quyền|permission|403/i.test(String(res.error || '')) || res.status === 403) {
+                try {
+                    const warmUrl = `${origin}/v5/?load=edu.lich_bao_giang.lich_bao_giang&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+                    const warmBody = new URLSearchParams({
+                        my_token: token,
+                        my_user_id: String(uid),
+                        app_nam_hoc: year,
+                        winId: '1',
+                        namHoc: year,
+                        capHoc: String(capHoc || '2'),
+                        giaoVienId: String(gvId),
+                        tuanHoc: String(tuanHoc),
+                        iNgayTacDung: '',
+                        diemTruongKHDH: '0',
+                        isEdit: '0'
+                    });
+                    await fetch(warmUrl, {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: warmBody.toString()
+                    });
+                } catch (_) {}
+
+                res = await invokeExportCall('edu.lich_bao_giang.exportPDF');
+                if (res.ok) return res;
+
+                // Dò động trong lich_bao_giang.js xem vnEdu có đổi tên API exportPDF / ketChuyen hay không
+                try {
+                    const jsResp = await fetch(`${origin}/v5/module/edu/lich_bao_giang/lich_bao_giang.js`, { credentials: 'include' });
+                    if (jsResp.ok) {
+                        const jsText = await jsResp.text();
+                        const matches = jsText.match(/edu\.lich_bao_giang\.[a-zA-Z0-9_]*(?:export|pdf|ketChuyen|ket_chuyen)[a-zA-Z0-9_]*/gi) || [];
+                        const candidates = Array.from(new Set(matches)).filter(
+                            c => c !== 'edu.lich_bao_giang.exportPDF' && !/exportLbgGvByHocKy|exportExcel/i.test(c)
+                        );
+                        for (const cand of candidates.slice(0, 3)) {
+                            const altRes = await invokeExportCall(cand);
+                            if (altRes.ok) return altRes;
+                        }
+                    }
+                } catch (_) {}
+
+                return {
+                    ok: false,
+                    error: `${res.error} (vnEdu chặn quyền API này — hãy kiểm tra phân quyền Xuất/Kết chuyển LBG của tài khoản hoặc mở trực tiếp mục Lịch báo giảng ở tab vnEdu rồi thử lại)`
+                };
+            }
+
+            return res;
         } catch (err) {
             return { ok: false, error: err?.message || 'Lỗi kết nối khi kết chuyển Lịch báo giảng.' };
         }
@@ -4466,13 +4528,16 @@
             }
 
             const freshSchoolLessons = toSave.sdbSchoolData?.lessons || st.sdbSchoolData?.lessons || null;
-            if (Array.isArray(freshSchoolLessons) && freshSchoolLessons.length > 0 && st.lbgKhdhData && Array.isArray(st.lbgKhdhData.lessons) && st.lbgKhdhData.lessons.length > 0 && window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function') {
+            const freshPersonalLessons = toSave.sdbSignedData?.lessons || st.sdbSignedData?.lessons || null;
+            const hasAnyFreshSdb = (Array.isArray(freshSchoolLessons) && freshSchoolLessons.length > 0) || (Array.isArray(freshPersonalLessons) && freshPersonalLessons.length > 0);
+            if (hasAnyFreshSdb && st.lbgKhdhData && Array.isArray(st.lbgKhdhData.lessons) && st.lbgKhdhData.lessons.length > 0 && window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function') {
                 const lbgMinW = Math.max(1, parseInt(st.khdhMinWeeks, 10) || 2);
                 const updatedLbgAnalysis = window.VnEduExcelReader.analyzeLbgLessons(
                     st.lbgKhdhData.lessons,
                     st.lbgKhdhData.hocKy || hocKyForAnalysis,
                     lbgMinW,
-                    freshSchoolLessons
+                    freshSchoolLessons,
+                    freshPersonalLessons
                 );
                 toSave.lbgKhdhData = { ...st.lbgKhdhData, analysis: updatedLbgAnalysis };
             }
@@ -4866,13 +4931,17 @@
                     rowsMeta
                 );
 
-            const bellStWrap = (isSilentAuto && cfg.autoSignAfterLesson === true)
-                ? await new Promise(resolve => safeStorageGet(['mobileBellSettings'], resolve))
-                : {};
+            const bellStWrap = await new Promise(resolve => safeStorageGet(['mobileBellSettings'], resolve));
             const activeBellCfg = bellStWrap.mobileBellSettings || null;
-            const effectiveCandidates = (isSilentAuto && cfg.autoSignAfterLesson === true)
+            // Ký tự động: TUYỆT ĐỐI chỉ ký các tiết đã hoàn thành theo giờ trống (không bao giờ ký trước hàng loạt)
+            const effectiveCandidates = isSilentAuto
                 ? candidates.filter(ls => isLessonFinishedByBell(ls.ngayFull || ls.ngay, ls.buoi, ls.tietTkb, activeBellCfg))
                 : candidates;
+            if (isSilentAuto && effectiveCandidates.length === 0) {
+                await setProg(1, 1, 'Chưa có tiết nào hoàn thành để tự động ký', 100);
+                await appendLog('⏳ Ký tự động: chưa có tiết nào hoàn thành theo giờ dạy → bỏ qua, không ký trước.');
+                return { ok: true, signed: 0, skipped: 0, errors: 0 };
+            }
 
             // Nhóm theo (lop||tuan) để mỗi lớp-tuần chỉ tải HTML SĐB 1 lần
             const groupByLopWeek = new Map();
@@ -6440,24 +6509,28 @@
     function isLessonFinishedByBell(ngayStr, buoi, tietStr, bellCfg) {
         const now = new Date();
         const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-        const dm = /^(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?$/.exec(String(ngayStr || '').trim());
-        if (dm) {
-            const d = parseInt(dm[1], 10);
-            const mo = parseInt(dm[2], 10);
-            let y = dm[3] ? parseInt(dm[3], 10) : now.getFullYear();
-            if (!dm[3]) {
-                if (now.getMonth() === 0 && mo === 12) y -= 1;
-                else if (now.getMonth() === 11 && mo === 1) y += 1;
-            }
-            const lessonDay = new Date(y, mo - 1, d).getTime();
-            if (lessonDay < today) return true;
-            if (lessonDay > today) return false;
+        const dm = /(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?/.exec(String(ngayStr || '').trim());
+        // Không xác định được ngày dạy -> tuyệt đối không coi là đã hoàn thành để tránh ký trước
+        if (!dm) return false;
+        const d = parseInt(dm[1], 10);
+        const mo = parseInt(dm[2], 10);
+        let y = dm[3] ? parseInt(dm[3], 10) : now.getFullYear();
+        if (!dm[3]) {
+            if (now.getMonth() === 0 && mo === 12) y -= 1;
+            else if (now.getMonth() === 11 && mo === 1) y += 1;
         }
+        const lessonDay = new Date(y, mo - 1, d).getTime();
+        if (isNaN(lessonDay)) return false;
+        if (lessonDay < today) return true;
+        if (lessonDay > today) return false;
+
+        // Cùng ngày hôm nay: chỉ coi là hoàn thành khi thời gian hiện tại >= giờ kết thúc tiết dạy
         const nums = (String(tietStr || '').match(/\d+/g) || [])
             .map(v => parseInt(v, 10))
             .filter(v => v >= 1 && v <= 5);
         const endTiet = nums.length ? Math.max(...nums) : 5;
-        const endMins = computePeriodEndMinutes(buoi, endTiet, bellCfg);
+        const buoiNorm = String(buoi || '').trim() ? buoi : '2';
+        const endMins = computePeriodEndMinutes(buoiNorm, endTiet, bellCfg);
         const nowMins = now.getHours() * 60 + now.getMinutes();
         return nowMins >= endMins;
     }
@@ -6468,23 +6541,24 @@
         if (!uRes || !uRes.ok || uRes.totalTiet <= 0 || isRunningApiSign) return;
         const cfgSt = await new Promise(resolve => safeStorageGet(['savedConfig', 'mobileBellSettings'], resolve));
         if (!cfgSt.savedConfig || cfgSt.savedConfig.autoSignOnLoad !== true || isRunningApiSign) return;
-        if (cfgSt.savedConfig.autoSignAfterLesson === true) {
-            const bellCfg = cfgSt.mobileBellSettings || null;
-            const finishedItems = (uRes.items || []).filter(it =>
-                isLessonFinishedByBell(it.ngay, it.buoi, it.tiet, bellCfg)
-            );
-            if (finishedItems.length === 0) {
-                console.log('[VnEdu Tools] Tạm hoãn Ký tự động ngay sau tiết dạy: chưa có tiết nào dạy xong.');
-                return;
-            }
-        } else if (!isAfterAutoSignTime(cfgSt.savedConfig)) {
+
+        // Luôn lọc chỉ lấy các tiết đã hoàn thành theo giờ dạy (không bao giờ ký trước các tiết chưa dạy)
+        const bellCfg = cfgSt.mobileBellSettings || null;
+        const finishedItems = (uRes.items || []).filter(it =>
+            isLessonFinishedByBell(it.ngay, it.buoi, it.tiet, bellCfg)
+        );
+        if (finishedItems.length === 0) {
+            console.log('[VnEdu Tools] Tạm hoãn Ký tự động: chưa có tiết nào hoàn thành.');
+            return;
+        }
+        if (cfgSt.savedConfig.autoSignAfterLesson === false && !isAfterAutoSignTime(cfgSt.savedConfig)) {
             const afterStr = String(cfgSt.savedConfig.autoSignAfterTime || '17:00').trim();
             console.log(`[VnEdu Tools] Tạm hoãn Ký tự động: chưa tới ${afterStr}.`);
             return;
         }
 
-        // Ký tự động các tuần có tiết chưa ký (ưu tiên tuần trước nếu còn sót rồi tới tuần hiện tại)
-        const weeksToSign = Array.from(new Set((uRes.items || []).map(it => String(it.tuan)).filter(Boolean)));
+        // Chỉ ký các tuần thực sự có tiết đã hoàn thành nhưng chưa ký
+        const weeksToSign = Array.from(new Set(finishedItems.map(it => String(it.tuan)).filter(Boolean)));
         for (const wk of weeksToSign) {
             if (!isExtContextAlive() || isRunningApiSign) break;
             await runApiSignSdb({ weekFilter: wk, silentAuto: true }).catch(() => {});
