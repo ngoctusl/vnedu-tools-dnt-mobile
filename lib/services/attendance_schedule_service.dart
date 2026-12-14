@@ -9,25 +9,47 @@ class AttendanceScheduleSettings {
   final bool autoSubmitEnabled;
   final int submitHour;
   final int submitMinute;
+  final int endHour;
+  final int endMinute;
 
   const AttendanceScheduleSettings({
     this.autoSubmitEnabled = true,
     this.submitHour = 7,
-    this.submitMinute = 30,
+    this.submitMinute = 0,
+    this.endHour = 8,
+    this.endMinute = 0,
   });
 
-  String get timeLabel =>
+  String get startTimeLabel =>
       '${submitHour.toString().padLeft(2, '0')}:${submitMinute.toString().padLeft(2, '0')}';
+
+  String get endTimeLabel =>
+      '${endHour.toString().padLeft(2, '0')}:${endMinute.toString().padLeft(2, '0')}';
+
+  String get timeLabel => '$startTimeLabel–$endTimeLabel';
 
   AttendanceScheduleSettings copyWith({
     bool? autoSubmitEnabled,
     int? submitHour,
     int? submitMinute,
+    int? endHour,
+    int? endMinute,
   }) {
+    final sh = (submitHour ?? this.submitHour).clamp(0, 23);
+    final sm = (submitMinute ?? this.submitMinute).clamp(0, 59);
+    int eh = (endHour ?? this.endHour).clamp(0, 23);
+    int em = (endMinute ?? this.endMinute).clamp(0, 59);
+    if (eh * 60 + em <= sh * 60 + sm) {
+      final total = (sh * 60 + sm + 60).clamp(0, 23 * 60 + 59);
+      eh = total ~/ 60;
+      em = total % 60;
+    }
     return AttendanceScheduleSettings(
       autoSubmitEnabled: autoSubmitEnabled ?? this.autoSubmitEnabled,
-      submitHour: submitHour ?? this.submitHour,
-      submitMinute: submitMinute ?? this.submitMinute,
+      submitHour: sh,
+      submitMinute: sm,
+      endHour: eh,
+      endMinute: em,
     );
   }
 
@@ -35,14 +57,34 @@ class AttendanceScheduleSettings {
         'autoSubmitEnabled': autoSubmitEnabled,
         'submitHour': submitHour,
         'submitMinute': submitMinute,
+        'endHour': endHour,
+        'endMinute': endMinute,
       };
 
   factory AttendanceScheduleSettings.fromJson(Map<String, dynamic> json) {
+    final sh = ((json['submitHour'] as num?)?.toInt() ?? 7).clamp(0, 23);
+    final sm = ((json['submitMinute'] as num?)?.toInt() ?? 0).clamp(0, 59);
+    int eh;
+    int em;
+    if (json['endHour'] != null) {
+      eh = ((json['endHour'] as num?)?.toInt() ?? (sh + 1)).clamp(0, 23);
+      em = ((json['endMinute'] as num?)?.toInt() ?? sm).clamp(0, 59);
+    } else {
+      final total = (sh * 60 + sm + 60).clamp(0, 23 * 60 + 59);
+      eh = total ~/ 60;
+      em = total % 60;
+    }
+    if (eh * 60 + em <= sh * 60 + sm) {
+      final total = (sh * 60 + sm + 60).clamp(0, 23 * 60 + 59);
+      eh = total ~/ 60;
+      em = total % 60;
+    }
     return AttendanceScheduleSettings(
       autoSubmitEnabled: json['autoSubmitEnabled'] != false,
-      submitHour: ((json['submitHour'] as num?)?.toInt() ?? 7).clamp(0, 23),
-      submitMinute:
-          ((json['submitMinute'] as num?)?.toInt() ?? 30).clamp(0, 59),
+      submitHour: sh,
+      submitMinute: sm,
+      endHour: eh,
+      endMinute: em,
     );
   }
 }
@@ -63,6 +105,8 @@ class ScheduledAttendanceEntry {
   final String code;
   final int submitHour;
   final int submitMinute;
+  final int endHour;
+  final int endMinute;
   final String createdAtIso;
 
   const ScheduledAttendanceEntry({
@@ -81,6 +125,8 @@ class ScheduledAttendanceEntry {
     required this.code,
     required this.submitHour,
     required this.submitMinute,
+    required this.endHour,
+    required this.endMinute,
     required this.createdAtIso,
   });
 
@@ -96,18 +142,33 @@ class ScheduledAttendanceEntry {
   DateTime get targetDateTime =>
       DateTime(year, month, day, submitHour, submitMinute);
 
-  String get timeLabel =>
+  DateTime get endDateTime =>
+      DateTime(year, month, day, endHour, endMinute);
+
+  String get startTimeLabel =>
       '${submitHour.toString().padLeft(2, '0')}:${submitMinute.toString().padLeft(2, '0')}';
+
+  String get endTimeLabel =>
+      '${endHour.toString().padLeft(2, '0')}:${endMinute.toString().padLeft(2, '0')}';
+
+  String get timeLabel => '$startTimeLabel–$endTimeLabel';
 
   String get dateLabel =>
       '${day.toString().padLeft(2, '0')}/${month.toString().padLeft(2, '0')}/$year';
 
-  bool isDue(DateTime now) => !now.isBefore(targetDateTime);
+  /// Hết khung giờ hẹn (lỡ quá giờ kết thúc thì bỏ qua)
+  bool isExpired(DateTime now) => now.isAfter(endDateTime);
+
+  /// Chỉ hợp lệ khi đang nằm TRONG khoảng [targetDateTime, endDateTime]
+  bool isDue(DateTime now) =>
+      !now.isBefore(targetDateTime) && !now.isAfter(endDateTime);
 
   ScheduledAttendanceEntry copyWith({
     String? code,
     int? submitHour,
     int? submitMinute,
+    int? endHour,
+    int? endMinute,
   }) {
     return ScheduledAttendanceEntry(
       id: id,
@@ -125,6 +186,8 @@ class ScheduledAttendanceEntry {
       code: code ?? this.code,
       submitHour: submitHour ?? this.submitHour,
       submitMinute: submitMinute ?? this.submitMinute,
+      endHour: endHour ?? this.endHour,
+      endMinute: endMinute ?? this.endMinute,
       createdAtIso: createdAtIso,
     );
   }
@@ -145,10 +208,29 @@ class ScheduledAttendanceEntry {
         'code': code,
         'submitHour': submitHour,
         'submitMinute': submitMinute,
+        'endHour': endHour,
+        'endMinute': endMinute,
         'createdAtIso': createdAtIso,
       };
 
   factory ScheduledAttendanceEntry.fromJson(Map<String, dynamic> json) {
+    final sh = ((json['submitHour'] as num?)?.toInt() ?? 7).clamp(0, 23);
+    final sm = ((json['submitMinute'] as num?)?.toInt() ?? 0).clamp(0, 59);
+    int eh;
+    int em;
+    if (json['endHour'] != null) {
+      eh = ((json['endHour'] as num?)?.toInt() ?? (sh + 1)).clamp(0, 23);
+      em = ((json['endMinute'] as num?)?.toInt() ?? sm).clamp(0, 59);
+    } else {
+      final total = (sh * 60 + sm + 60).clamp(0, 23 * 60 + 59);
+      eh = total ~/ 60;
+      em = total % 60;
+    }
+    if (eh * 60 + em <= sh * 60 + sm) {
+      final total = (sh * 60 + sm + 60).clamp(0, 23 * 60 + 59);
+      eh = total ~/ 60;
+      em = total % 60;
+    }
     return ScheduledAttendanceEntry(
       id: (json['id'] ?? '').toString(),
       khoi: (json['khoi'] ?? '').toString(),
@@ -163,9 +245,10 @@ class ScheduledAttendanceEntry {
       attId: (json['attId'] ?? '').toString(),
       hoTen: (json['hoTen'] ?? '').toString(),
       code: (json['code'] ?? '').toString().trim().toUpperCase(),
-      submitHour: ((json['submitHour'] as num?)?.toInt() ?? 7).clamp(0, 23),
-      submitMinute:
-          ((json['submitMinute'] as num?)?.toInt() ?? 30).clamp(0, 59),
+      submitHour: sh,
+      submitMinute: sm,
+      endHour: eh,
+      endMinute: em,
       createdAtIso: (json['createdAtIso'] ?? '').toString(),
     );
   }
@@ -227,6 +310,27 @@ class AttendanceScheduleService {
     );
   }
 
+  /// Tự động xoá các mục hẹn đã quá khung giờ kết thúc (lỡ giờ thì thôi).
+  static Future<List<ScheduledAttendanceEntry>> pruneExpiredEntries() async {
+    final all = await loadEntries();
+    if (all.isEmpty) return all;
+    final now = DateTime.now();
+    final expired = all.where((e) => e.isExpired(now)).toList();
+    if (expired.isEmpty) return all;
+    final remaining = all.where((e) => !e.isExpired(now)).toList();
+    await _saveEntries(remaining);
+    final summary = expired
+        .map((e) => '${e.hoTen} (${e.dateLabel} ${e.timeLabel})')
+        .take(5)
+        .join(', ');
+    await AutoActivityLogService.log(
+      category: 'diemdanh',
+      title: 'Bỏ qua ${expired.length} mục hẹn điểm danh đã quá khung giờ',
+      detail: summary,
+    );
+    return remaining;
+  }
+
   static Future<List<ScheduledAttendanceEntry>> upsertEntry(
       ScheduledAttendanceEntry entry) async {
     final list = await loadEntries();
@@ -247,10 +351,17 @@ class AttendanceScheduleService {
   static Future<List<ScheduledAttendanceEntry>> updateAllPendingTime({
     required int hour,
     required int minute,
+    required int endHour,
+    required int endMinute,
   }) async {
     final list = await loadEntries();
     final updated = list
-        .map((e) => e.copyWith(submitHour: hour, submitMinute: minute))
+        .map((e) => e.copyWith(
+              submitHour: hour,
+              submitMinute: minute,
+              endHour: endHour,
+              endMinute: endMinute,
+            ))
         .toList();
     await _saveEntries(updated);
     return updated;
@@ -259,12 +370,13 @@ class AttendanceScheduleService {
   static Future<bool> hasDueEntries() async {
     final settings = await loadSettings();
     if (!settings.autoSubmitEnabled) return false;
-    final list = await loadEntries();
+    final list = await pruneExpiredEntries();
     final now = DateTime.now();
     return list.any((e) => e.isDue(now));
   }
 
-  /// Tự động đẩy các mục điểm danh đã đến ngày & giờ lên vnEdu.
+  /// Tự động đẩy các mục điểm danh đang nằm TRONG khoảng giờ hẹn lên vnEdu.
+  /// Nếu đã quá giờ kết thúc thì tự bỏ qua, không đẩy muộn.
   static Future<Map<String, dynamic>> processDueEntries({
     required Future<Map<String, dynamic>> Function(
       String action,
@@ -281,7 +393,7 @@ class AttendanceScheduleService {
       if (!forceRun && !settings.autoSubmitEnabled) {
         return {'ok': true, 'submittedCount': 0};
       }
-      final allEntries = await loadEntries();
+      final allEntries = await pruneExpiredEntries();
       if (allEntries.isEmpty) {
         return {'ok': true, 'submittedCount': 0};
       }

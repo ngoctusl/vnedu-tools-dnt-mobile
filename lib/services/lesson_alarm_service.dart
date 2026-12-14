@@ -47,7 +47,7 @@ class LessonBellSettings {
   final String alertMode; // sound_vibrate_tts, sound_vibrate, vibrate_only, tts_only
   final String ringtoneStyle; // alarm, notification, silent
   final bool speakVietnamese; // đọc giọng tiếng Việt
-  final int alarmVolumePercent; // mức âm lượng 10..100%
+  final int alarmVolumePercent; // mức âm lượng 0..500% (>100% tự Boost)
   final bool showPhoneNotification; // hiển thị banner thông báo trên điện thoại
   final bool lockScreenTodoPinned; // ghim tóm tắt việc cần làm ngoài màn hình khóa
   final bool endOfDayUnsignedReminderEnabled; // nhắc tiết chưa ký SĐB cuối ngày
@@ -141,7 +141,7 @@ class LessonBellSettings {
       alertMode: alertMode ?? this.alertMode,
       ringtoneStyle: ringtoneStyle ?? this.ringtoneStyle,
       speakVietnamese: speakVietnamese ?? this.speakVietnamese,
-      alarmVolumePercent: (alarmVolumePercent ?? this.alarmVolumePercent).clamp(10, 100),
+      alarmVolumePercent: (alarmVolumePercent ?? this.alarmVolumePercent).clamp(0, 500),
       showPhoneNotification: showPhoneNotification ?? this.showPhoneNotification,
       lockScreenTodoPinned: lockScreenTodoPinned ?? this.lockScreenTodoPinned,
       endOfDayUnsignedReminderEnabled: endOfDayUnsignedReminderEnabled ??
@@ -233,7 +233,7 @@ class LessonBellSettings {
         return rawMode == 'tts_only' || rawMode == 'tts_vibrate';
       }(),
       alarmVolumePercent:
-          parseInt(json['alarmVolumePercent'], 100).clamp(10, 100),
+          parseInt(json['alarmVolumePercent'], 100).clamp(0, 500),
       showPhoneNotification: json['showPhoneNotification'] != false,
       lockScreenTodoPinned: json['lockScreenTodoPinned'] != false,
       endOfDayUnsignedReminderEnabled:
@@ -538,6 +538,7 @@ class LessonAlarmService {
 
   Future<void> speakVietnamese(String text) async {
     if (text.trim().isEmpty) return;
+    if (_currentSettings.alarmVolumePercent <= 0) return;
     await initialize();
     try {
       await BackgroundPermissionService.instance.setMaxAlarmVolume(
@@ -547,9 +548,15 @@ class LessonAlarmService {
       await _tts.setLanguage('vi-VN');
       await _tts.setSpeechRate(0.48);
       await _tts.setVolume(1.0);
-      await _tts.speak(text);
+      await _tts.awaitSpeakCompletion(true);
+      await _tts.speak(text).timeout(
+            const Duration(seconds: 12),
+            onTimeout: () => null,
+          );
     } catch (e) {
       debugPrint('TTS speak error: $e');
+    } finally {
+      await BackgroundPermissionService.instance.restoreAlarmVolume();
     }
   }
 
@@ -1308,11 +1315,6 @@ class LessonAlarmService {
       byDate.putIfAbsent(l.ngayFull, () => []).add(l);
     }
 
-    if (settings.ringtoneStyle != 'silent' && settings.alertMode != 'vibrate_only') {
-      await BackgroundPermissionService.instance.setMaxAlarmVolume(
-        percent: settings.alarmVolumePercent,
-      );
-    }
     int scheduledCount = 0;
     int notifId = 1000;
     final details = _buildDetails(settings);
@@ -1591,11 +1593,6 @@ class LessonAlarmService {
   Future<void> testAlarmIn5Seconds(LessonBellSettings settings) async {
     _currentSettings = settings;
     await requestPermissions();
-    if (settings.ringtoneStyle != 'silent' && settings.alertMode != 'vibrate_only') {
-      await BackgroundPermissionService.instance.setMaxAlarmVolume(
-        percent: settings.alarmVolumePercent,
-      );
-    }
     final triggerAt = DateTime.now().add(const Duration(seconds: 5));
     final sampleRange = settings.computePeriodTime('1', 1);
     final testTitle = settings.buildNotificationTitle(tietNum: 1, lop: '7A1');

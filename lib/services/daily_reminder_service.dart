@@ -87,7 +87,7 @@ class DailyReminderSettings {
   final int repeatIntervalMinutes; // 2, 3, 5, 10
   final int repeatMaxCount; // 5, 10, 15, 20
   final String alertMode; // sound_vibrate, tts_vibrate, vibrate_only
-  final int volumePercent; // 10..100
+  final int volumePercent; // 0..500
 
   // 4. Nhắc việc hàng ngày tuỳ chỉnh
   final List<CustomDailyReminder> customReminders;
@@ -160,7 +160,7 @@ class DailyReminderSettings {
           repeatIntervalMinutes ?? this.repeatIntervalMinutes,
       repeatMaxCount: repeatMaxCount ?? this.repeatMaxCount,
       alertMode: alertMode ?? this.alertMode,
-      volumePercent: (volumePercent ?? this.volumePercent).clamp(10, 100),
+      volumePercent: (volumePercent ?? this.volumePercent).clamp(0, 500),
       customReminders: customReminders ?? this.customReminders,
     );
   }
@@ -225,7 +225,7 @@ class DailyReminderSettings {
           ((m['repeatMaxCount'] as num?)?.toInt() ?? 10).clamp(1, 25),
       alertMode: (m['alertMode'] ?? 'sound_vibrate').toString(),
       volumePercent:
-          ((m['volumePercent'] as num?)?.toInt() ?? 100).clamp(10, 100),
+          ((m['volumePercent'] as num?)?.toInt() ?? 100).clamp(0, 500),
       customReminders: customs,
     );
   }

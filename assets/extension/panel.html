@@ -273,11 +273,11 @@
 
         <!-- ==================== TAB 2: SƠ KẾT GVCN ==================== -->
         <section class="tab-panel" id="tab-soket" role="tabpanel">
-            <div class="card" style="padding: 7px 9px;">
+            <div class="card" style="padding: 8px 10px;">
                 <div class="soket-top-row" style="margin-bottom: 6px;">
                     <div class="inline-field">
                         <label for="soKetThang">Tháng:</label>
-                        <select id="soKetThang" style="min-width: 108px;">
+                        <select id="soKetThang" style="min-width: 112px;">
                             <option value="0">Tự động (LBG)</option>
                             <option value="8">Tháng 8</option>
                             <option value="9">Tháng 9</option>
@@ -291,160 +291,183 @@
                             <option value="5">Tháng 5</option>
                         </select>
                     </div>
-                    <button type="button" class="small-btn" id="soKetCheckBtn" style="padding: 4px 8px; font-size: 11.5px;">🔄 Kiểm tra tuần LBG</button>
+                    <button type="button" class="small-btn" id="soKetCheckBtn" style="padding: 5px 9px; font-size: 11.5px;">🔄 Tải dữ liệu</button>
                 </div>
                 <div id="soKetLbgInfo" class="dnt-info-callout">
-                    📅 Tự tính số tuần trong tháng theo Lịch báo giảng (3–5 tuần) • Giữ nguyên 100% Kế hoạch chung &amp; nội dung khác.
-                </div>
-                <div class="soket-top-row">
-                    <div class="inline-field">
-                        <label for="tuTuan">Từ tuần:</label>
-                        <select id="tuTuan">
-                            <option value="1">1</option>
-                            <option value="2">2</option>
-                            <option value="3">3</option>
-                            <option value="4">4</option>
-                            <option value="5">5</option>
-                        </select>
-                        <span class="hint-text">đến</span>
-                        <select id="denTuan">
-                            <option value="1">1</option>
-                            <option value="2">2</option>
-                            <option value="3">3</option>
-                            <option value="4" selected>4</option>
-                            <option value="5">5</option>
-                        </select>
-                    </div>
-                    <div class="inline-field">
-                        <label for="xepLoaiChung">Xếp loại:</label>
-                        <select id="xepLoaiChung" style="min-width: 92px;">
-                            <option value="Tốt">Tốt</option>
-                            <option value="Khá">Khá</option>
-                            <option value="Đạt">Đạt</option>
-                            <option value="Chưa đạt">Chưa đạt</option>
-                        </select>
-                    </div>
+                    📅 Đang kết nối Sổ chủ nhiệm &amp; Lịch báo giảng...
                 </div>
             </div>
 
-            <div class="card soket-card">
-                <div class="card-title">
-                    <span>🎲 Khoảng số ngẫu nhiên theo chỉ tiêu (Từ – Đến)</span>
-                </div>
-                <div class="soket-grid">
-                    <div class="metric-row">
-                        <label>HS đi muộn</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_di_muon" value="0">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_di_muon" value="3">
-                        </div>
-                    </div>
-                    <div class="metric-row positive">
-                        <label>Số điểm tốt</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_diem_tot" value="3">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_diem_tot" value="7">
-                        </div>
-                    </div>
-
-                    <div class="metric-row">
-                        <label>HS bỏ tiết</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_bo_tiet" value="0">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_bo_tiet" value="1">
-                        </div>
-                    </div>
-                    <div class="metric-row positive">
-                        <label>Số việc tốt</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_viec_tot" value="2">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_viec_tot" value="6">
-                        </div>
-                    </div>
-
-                    <div class="metric-row">
-                        <label>Không chuẩn bị bài</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_chuan_bi" value="0">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_chuan_bi" value="2">
-                        </div>
-                    </div>
-                    <div class="metric-row positive">
-                        <label>HS được khen</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_khen" value="1">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_khen" value="5">
-                        </div>
-                    </div>
-
-                    <div class="metric-row">
-                        <label>Dưới 5.0 / Nhận xét</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_duoi_5" value="0">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_duoi_5" value="3">
-                        </div>
-                    </div>
-                    <div class="metric-row positive">
-                        <label>Tiết tự quản tốt</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_tu_quan" value="0">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_tu_quan" value="3">
-                        </div>
-                    </div>
-
-                    <div class="metric-row">
-                        <label>Yếu, kém</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_yeu_kem" value="0">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_yeu_kem" value="1">
-                        </div>
-                    </div>
-                    <div class="metric-row">
-                        <label>HS bị phê bình</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_phe_binh" value="0">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_phe_binh" value="4">
-                        </div>
-                    </div>
-
-                    <div class="metric-row">
-                        <label>Mắc thái độ sai</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_thai_do" value="0">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_thai_do" value="2">
-                        </div>
-                    </div>
-                    <div class="metric-row">
-                        <label>Số tiết trống</label>
-                        <div class="range-inputs">
-                            <input type="text" id="min_tiet_trong" value="0">
-                            <span class="range-sep">–</span>
-                            <input type="text" id="max_tiet_trong" value="2">
-                        </div>
+            <!-- 1. KẾ HOẠCH THÁNG & KẾ HOẠCH TUẦN (XEM & SỬA TRỰC TIẾP) -->
+            <div class="card soket-live-card" style="padding: 9px 10px;">
+                <div class="card-title" style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;">
+                    <span>📋 Kế hoạch tháng &amp; Kế hoạch tuần</span>
+                    <div class="soket-editor-tools">
+                        <button type="button" class="soket-tool-btn" data-cmd="bold" title="In đậm"><b>B</b></button>
+                        <button type="button" class="soket-tool-btn" data-cmd="italic" title="In nghiêng"><i>I</i></button>
+                        <button type="button" class="soket-tool-btn" data-cmd="insertUnorderedList" title="Danh sách">•</button>
+                        <button type="button" class="soket-tool-btn soket-tpl-btn" id="soKetInsertTplBtn" title="Chèn khung Kế hoạch tháng & tuần">+ Mẫu KH</button>
                     </div>
                 </div>
+                <div id="soKetNoiDungEditor" class="soket-plan-editor" contenteditable="true" data-placeholder="Chưa có nội dung Kế hoạch tháng/tuần. Nhập trực tiếp tại đây hoặc bấm '+ Mẫu KH'..."></div>
             </div>
 
-            <label style="display:flex;align-items:center;gap:6px;font-size:12px;color:#334155;margin:4px 2px 8px 2px;cursor:pointer;">
-                <input type="checkbox" id="soKetOnlyEmpty" checked style="width:15px;height:15px;">
-                <span>Chỉ điền tuần chưa có số liệu (giữ nguyên tuần đã điền &amp; Kế hoạch chung)</span>
-            </label>
-            <div class="btn-row">
-                <button type="button" class="btn btn-teal" id="soKetBtn" style="flex: 2;">🚀 Tự động điền &amp; Lưu Sơ kết</button>
-                <button type="button" class="btn btn-secondary" id="soKetOpenKhtBtn" style="flex: 1.05;" title="Mở thẳng Sổ chủ nhiệm → Kế hoạch tháng trên trang vnEdu">📂 Mở Kế hoạch tháng</button>
+            <!-- 2. BẢNG SƠ KẾT HÀNG TUẦN (XEM & SỬA TRỰC TIẾP) -->
+            <div class="card soket-live-card" style="padding: 9px 10px;">
+                <div class="card-title" style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px;flex-wrap:wrap;">
+                    <span>📊 Bảng Sơ kết hàng tuần</span>
+                    <button type="button" class="small-btn" id="soKetFillTableLocalBtn" style="padding:4px 8px;font-size:11px;" title="Sinh số ngẫu nhiên vào bảng để xem trước và chỉnh sửa">🎲 Điền thử vào bảng</button>
+                </div>
+                <div id="soKetLiveTableWrap" class="soket-live-table-wrap">
+                    <div style="text-align:center;color:#94a3b8;font-size:12px;padding:16px;">⏳ Đang tải bảng Sơ kết từ vnEdu...</div>
+                </div>
+                <div class="btn-row" style="margin-top: 8px;">
+                    <button type="button" class="btn btn-primary" id="soKetSaveFullBtn" style="flex: 1.4; background: linear-gradient(135deg, #059669, #10b981);">💾 Lưu Kế hoạch &amp; Sơ kết</button>
+                    <button type="button" class="btn btn-teal" id="soKetBtn" style="flex: 1;">🚀 Tự điền &amp; Lưu</button>
+                </div>
+                <div class="status-pill teal" id="soKetStatus" style="margin-top:6px;">Sẵn sàng — Xem, chỉnh sửa trực tiếp Kế hoạch tháng/tuần &amp; Bảng Sơ kết ngay tại đây.</div>
             </div>
-            <div class="status-pill teal" id="soKetStatus">Sẵn sàng — Tự tính số tuần theo LBG, chỉ điền bảng Sơ kết &amp; giữ nguyên nội dung khác.</div>
+
+            <!-- 3. CẤU HÌNH ĐIỀN NGẪU NHIÊN (THU GỌN GỌN GÀNG) -->
+            <details class="card soket-card" id="soKetConfigDetails">
+                <summary class="card-title" style="cursor:pointer;user-select:none;list-style:none;display:flex;align-items:center;justify-content:space-between;">
+                    <span>⚙️ Cấu hình khoảng số ngẫu nhiên &amp; tuần điền</span>
+                    <span style="font-size:11px;opacity:0.75;">Chạm mở ▼</span>
+                </summary>
+                <div style="margin-top:8px;">
+                    <div class="soket-top-row" style="margin-bottom:8px;">
+                        <div class="inline-field">
+                            <label for="tuTuan">Từ tuần:</label>
+                            <select id="tuTuan">
+                                <option value="1">1</option>
+                                <option value="2">2</option>
+                                <option value="3">3</option>
+                                <option value="4">4</option>
+                                <option value="5">5</option>
+                            </select>
+                            <span class="hint-text">đến</span>
+                            <select id="denTuan">
+                                <option value="1">1</option>
+                                <option value="2">2</option>
+                                <option value="3">3</option>
+                                <option value="4" selected>4</option>
+                                <option value="5">5</option>
+                            </select>
+                        </div>
+                        <div class="inline-field">
+                            <label for="xepLoaiChung">Xếp loại:</label>
+                            <select id="xepLoaiChung" style="min-width: 92px;">
+                                <option value="Tốt">Tốt</option>
+                                <option value="Khá">Khá</option>
+                                <option value="Đạt">Đạt</option>
+                                <option value="Chưa đạt">Chưa đạt</option>
+                            </select>
+                        </div>
+                    </div>
+                    <label style="display:flex;align-items:center;gap:6px;font-size:12px;margin:2px 2px 8px 2px;cursor:pointer;">
+                        <input type="checkbox" id="soKetOnlyEmpty" checked style="width:15px;height:15px;">
+                        <span>Chỉ điền tuần chưa có số liệu (giữ nguyên tuần đã điền)</span>
+                    </label>
+                    <div class="soket-grid">
+                        <div class="metric-row">
+                            <label>HS đi muộn</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_di_muon" value="0">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_di_muon" value="3">
+                            </div>
+                        </div>
+                        <div class="metric-row positive">
+                            <label>Số điểm tốt</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_diem_tot" value="3">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_diem_tot" value="7">
+                            </div>
+                        </div>
+                        <div class="metric-row">
+                            <label>HS bỏ tiết</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_bo_tiet" value="0">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_bo_tiet" value="1">
+                            </div>
+                        </div>
+                        <div class="metric-row positive">
+                            <label>Số việc tốt</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_viec_tot" value="2">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_viec_tot" value="6">
+                            </div>
+                        </div>
+                        <div class="metric-row">
+                            <label>Không chuẩn bị bài</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_chuan_bi" value="0">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_chuan_bi" value="2">
+                            </div>
+                        </div>
+                        <div class="metric-row positive">
+                            <label>HS được khen</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_khen" value="1">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_khen" value="5">
+                            </div>
+                        </div>
+                        <div class="metric-row">
+                            <label>Dưới 5.0 / Nhận xét</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_duoi_5" value="0">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_duoi_5" value="3">
+                            </div>
+                        </div>
+                        <div class="metric-row positive">
+                            <label>Tiết tự quản tốt</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_tu_quan" value="0">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_tu_quan" value="3">
+                            </div>
+                        </div>
+                        <div class="metric-row">
+                            <label>Yếu, kém</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_yeu_kem" value="0">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_yeu_kem" value="1">
+                            </div>
+                        </div>
+                        <div class="metric-row">
+                            <label>HS bị phê bình</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_phe_binh" value="0">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_phe_binh" value="4">
+                            </div>
+                        </div>
+                        <div class="metric-row">
+                            <label>Mắc thái độ sai</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_thai_do" value="0">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_thai_do" value="2">
+                            </div>
+                        </div>
+                        <div class="metric-row">
+                            <label>Số tiết trống</label>
+                            <div class="range-inputs">
+                                <input type="text" id="min_tiet_trong" value="0">
+                                <span class="range-sep">–</span>
+                                <input type="text" id="max_tiet_trong" value="2">
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </details>
         </section>
 
         <!-- ==================== TAB 3: UP GIÁO ÁN ==================== -->

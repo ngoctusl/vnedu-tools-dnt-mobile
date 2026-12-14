@@ -413,6 +413,8 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.LoudnessEnhancer
+import kotlin.math.log10
 import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -664,16 +666,16 @@ class MainActivity : FlutterActivity() {{
                     }}
                     "setMaxAlarmVolume" -> {{
                         try {{
-                            val pct = (call.argument<Number>("percent")?.toInt() ?: 100).coerceIn(10, 100)
-                            val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                            if (am != null) {{
-                                val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-                                val targetAlarm = ((maxAlarm * pct + 50) / 100).coerceIn(1, maxAlarm)
-                                am.setStreamVolume(AudioManager.STREAM_ALARM, targetAlarm, 0)
-                                val maxMusic = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
-                                val targetMusic = ((maxMusic * pct + 50) / 100).coerceIn(1, maxMusic)
-                                am.setStreamVolume(AudioManager.STREAM_MUSIC, targetMusic, 0)
-                            }}
+                            val pct = (call.argument<Number>("percent")?.toInt() ?: 100).coerceIn(0, 500)
+                            VnEduAlarmReceiver.applyVolumeWithBackup(applicationContext, pct, includeMusic = true)
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "restoreAlarmVolume" -> {{
+                        try {{
+                            VnEduAlarmReceiver.restoreOriginalVolume(applicationContext)
                             result.success(true)
                         }} catch (_: Exception) {{
                             result.success(false)
@@ -748,7 +750,7 @@ class MainActivity : FlutterActivity() {{
                             val body = call.argument<String>("body") ?: ""
                             val voiceText = call.argument<String>("voiceText") ?: ""
                             val alertMode = call.argument<String>("alertMode") ?: "sound_vibrate"
-                            val volumePercent = (call.argument<Number>("volumePercent")?.toInt() ?: 100).coerceIn(10, 100)
+                            val volumePercent = (call.argument<Number>("volumePercent")?.toInt() ?: 100).coerceIn(0, 500)
                             val showNotification = call.argument<Boolean>("showNotification") ?: true
                             val autoDismiss = call.argument<Boolean>("autoDismiss") ?: true
                             val repeatIntervalMinutes = (call.argument<Number>("repeatIntervalMinutes")?.toInt() ?: 0).coerceIn(0, 60)
@@ -1498,6 +1500,7 @@ import android.view.WindowManager
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
+import android.widget.Toast
 import java.text.SimpleDateFormat
 import java.util.Date
 import android.content.BroadcastReceiver
@@ -1556,7 +1559,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         putExtra("body", obj.optString("body", ""))
                         putExtra("voiceText", obj.optString("voiceText", ""))
                         putExtra("alertMode", obj.optString("alertMode", "sound_vibrate"))
-                        putExtra("volumePercent", obj.optInt("volumePercent", 100).coerceIn(10, 100))
+                        putExtra("volumePercent", obj.optInt("volumePercent", 100).coerceIn(0, 500))
                         putExtra("showNotification", obj.optBoolean("showNotification", true))
                         putExtra("autoDismiss", obj.optBoolean("autoDismiss", true))
                         putExtra("repeatIntervalMinutes", obj.optInt("repeatIntervalMinutes", 0))
@@ -1602,6 +1605,115 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         private var activeLoopHandler: Handler? = null
         @Volatile
         private var activeLoopStopper: Runnable? = null
+        private val volumeLock = Any()
+        @Volatile
+        private var savedAlarmVolume: Int? = null
+        @Volatile
+        private var savedMusicVolume: Int? = null
+        @Volatile
+        private var activeMediaBoost: LoudnessEnhancer? = null
+        @Volatile
+        private var activeGlobalBoost: LoudnessEnhancer? = null
+
+        fun computeBoostGainMb(percent: Int): Int {{
+            if (percent <= 100) return 0
+            // 100% -> 0 dB, 200% -> +6 dB, 300% -> +9.5 dB, 400% -> +12 dB, 500% -> +14 dB
+            return (2000.0 * log10(percent.toDouble() / 100.0)).toInt().coerceIn(0, 1400)
+        }}
+
+        fun applyVolumeWithBackup(appCtx: Context, rawPercent: Int, includeMusic: Boolean = false) {{
+            val pct = rawPercent.coerceIn(0, 500)
+            synchronized(volumeLock) {{
+                try {{
+                    val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+                    if (savedAlarmVolume == null) {{
+                        savedAlarmVolume = am.getStreamVolume(AudioManager.STREAM_ALARM)
+                    }}
+                    if (includeMusic && savedMusicVolume == null) {{
+                        savedMusicVolume = am.getStreamVolume(AudioManager.STREAM_MUSIC)
+                    }}
+                    if (pct <= 0) {{
+                        try {{ am.setStreamVolume(AudioManager.STREAM_ALARM, 0, 0) }} catch (_: Throwable) {{}}
+                        if (includeMusic) {{
+                            try {{ am.setStreamVolume(AudioManager.STREAM_MUSIC, 0, 0) }} catch (_: Throwable) {{}}
+                        }}
+                        releaseEnhancersLocked()
+                        return
+                    }}
+                    val hwPct = pct.coerceAtMost(100)
+                    val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
+                    val targetAlarm = ((maxAlarm * hwPct + 50) / 100).coerceIn(1, maxAlarm)
+                    am.setStreamVolume(AudioManager.STREAM_ALARM, targetAlarm, 0)
+                    if (includeMusic) {{
+                        val maxMusic = am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)
+                        val targetMusic = ((maxMusic * hwPct + 50) / 100).coerceIn(1, maxMusic)
+                        am.setStreamVolume(AudioManager.STREAM_MUSIC, targetMusic, 0)
+                    }}
+                    val gainMb = computeBoostGainMb(pct)
+                    releaseGlobalEnhancerLocked()
+                    if (gainMb > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {{
+                        try {{
+                            val enh = LoudnessEnhancer(0)
+                            enh.setTargetGain(gainMb)
+                            enh.enabled = true
+                            activeGlobalBoost = enh
+                        }} catch (_: Throwable) {{}}
+                    }}
+                }} catch (_: Throwable) {{}}
+            }}
+        }}
+
+        fun attachMediaPlayerBoost(mp: MediaPlayer, rawPercent: Int) {{
+            val pct = rawPercent.coerceIn(0, 500)
+            val gainMb = computeBoostGainMb(pct)
+            synchronized(volumeLock) {{
+                releaseMediaEnhancerLocked()
+                if (gainMb > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {{
+                    try {{
+                        val enh = LoudnessEnhancer(mp.audioSessionId)
+                        enh.setTargetGain(gainMb)
+                        enh.enabled = true
+                        activeMediaBoost = enh
+                    }} catch (_: Throwable) {{}}
+                }}
+            }}
+        }}
+
+        private fun releaseMediaEnhancerLocked() {{
+            try {{ activeMediaBoost?.enabled = false }} catch (_: Throwable) {{}}
+            try {{ activeMediaBoost?.release() }} catch (_: Throwable) {{}}
+            activeMediaBoost = null
+        }}
+
+        private fun releaseGlobalEnhancerLocked() {{
+            try {{ activeGlobalBoost?.enabled = false }} catch (_: Throwable) {{}}
+            try {{ activeGlobalBoost?.release() }} catch (_: Throwable) {{}}
+            activeGlobalBoost = null
+        }}
+
+        private fun releaseEnhancersLocked() {{
+            releaseMediaEnhancerLocked()
+            releaseGlobalEnhancerLocked()
+        }}
+
+        fun restoreOriginalVolume(appCtx: Context) {{
+            synchronized(volumeLock) {{
+                releaseEnhancersLocked()
+                try {{
+                    val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+                    if (am != null) {{
+                        savedAlarmVolume?.let {{ orig ->
+                            try {{ am.setStreamVolume(AudioManager.STREAM_ALARM, orig, 0) }} catch (_: Throwable) {{}}
+                        }}
+                        savedMusicVolume?.let {{ orig ->
+                            try {{ am.setStreamVolume(AudioManager.STREAM_MUSIC, orig, 0) }} catch (_: Throwable) {{}}
+                        }}
+                    }}
+                }} catch (_: Throwable) {{}}
+                savedAlarmVolume = null
+                savedMusicVolume = null
+            }}
+        }}
 
         fun dismissOverlayAlert(appCtx: Context) {{
             try {{
@@ -1635,6 +1747,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     vib?.cancel()
                 }}
             }} catch (_: Throwable) {{}}
+            restoreOriginalVolume(appCtx)
             dismissOverlayAlert(appCtx)
         }}
 
@@ -1977,7 +2090,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         val body = intent.getStringExtra("body") ?: ""
         val voiceText = intent.getStringExtra("voiceText") ?: ""
         val alertMode = intent.getStringExtra("alertMode") ?: "sound_vibrate"
-        val volumePercent = intent.getIntExtra("volumePercent", 100).coerceIn(10, 100)
+        val volumePercent = intent.getIntExtra("volumePercent", 100).coerceIn(0, 500)
         val showNotification = intent.getBooleanExtra("showNotification", true)
         val autoDismiss = intent.getBooleanExtra("autoDismiss", true)
         val repeatIntervalMinutes = intent.getIntExtra("repeatIntervalMinutes", 0).coerceIn(0, 60)
@@ -2083,16 +2196,11 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             }} catch (_: Throwable) {{ null }}
         }}
 
-        // 1. Apply user-selected alarm & media volume percentage when sound or voice is used
-        if (wantSound || wantVoice) {{
-            try {{
-                val am = appCtx.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-                if (am != null) {{
-                    val maxAlarm = am.getStreamMaxVolume(AudioManager.STREAM_ALARM)
-                    val targetAlarm = ((maxAlarm * volumePercent + 50) / 100).coerceIn(1, maxAlarm)
-                    am.setStreamVolume(AudioManager.STREAM_ALARM, targetAlarm, 0)
-                }}
-            }} catch (_: Throwable) {{}}
+        // 1. Snapshot original volume, then apply user-selected volume (0..500% with LoudnessEnhancer boost)
+        val effectiveWantSound = wantSound && volumePercent > 0
+        val effectiveWantVoice = wantVoice && volumePercent > 0
+        if (effectiveWantSound || effectiveWantVoice) {{
+            applyVolumeWithBackup(appCtx, volumePercent, includeMusic = false)
         }}
 
         // 2. Native USAGE_ALARM vibration (continuous loop when requireAck until teacher acknowledges)
@@ -2132,7 +2240,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
 
         // 3. Always play Alarm directly via MediaPlayer (USAGE_ALARM / STREAM_ALARM) like native Alarm Clock app
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
-        if (wantSound) {{
+        if (effectiveWantSound) {{
             try {{
                 val alarmUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
                     ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
@@ -2167,6 +2275,18 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         mp.isLooping = requireAck
                         mp.setVolume(1.0f, 1.0f)
                         mp.prepare()
+                        attachMediaPlayerBoost(mp, volumePercent)
+                        if (!requireAck) {{
+                            mp.setOnCompletionListener {{
+                                try {{
+                                    if (activeMediaPlayer === mp) {{
+                                        mp.release()
+                                        activeMediaPlayer = null
+                                    }}
+                                }} catch (_: Throwable) {{}}
+                                if (activeTts == null) restoreOriginalVolume(appCtx)
+                            }}
+                        }}
                         mp.start()
                         activeMediaPlayer = mp
                         startedWithMp = true
@@ -2182,6 +2302,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                                         activeMediaPlayer = null
                                     }}
                                 }} catch (_: Throwable) {{}}
+                                if (activeTts == null) restoreOriginalVolume(appCtx)
                             }}, 15_000L)
                         }}
                     }} catch (_: Throwable) {{
@@ -2215,6 +2336,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         }} else {{
                             loopH.postDelayed({{
                                 try {{ if (ring.isPlaying) ring.stop() }} catch (_: Throwable) {{}}
+                                if (activeTts == null) restoreOriginalVolume(appCtx)
                             }}, 15_000L)
                         }}
                     }}
@@ -2360,13 +2482,20 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         }}
 
         // 4. Native Android Vietnamese TTS with goAsync() so OS does not kill receiver mid-speech
-        if (wantVoice && adjustedVoiceText.isNotBlank()) {{
+        if (effectiveWantVoice && adjustedVoiceText.isNotBlank()) {{
             val pendingResult = goAsync()
             val finished = AtomicBoolean(false)
             val ttsHolder = arrayOfNulls<TextToSpeech>(1)
             val finishAll = {{
                 if (finished.compareAndSet(false, true)) {{
-                    try {{ ttsHolder[0]?.stop(); ttsHolder[0]?.shutdown() }} catch (_: Throwable) {{}}
+                    try {{
+                        if (activeTts === ttsHolder[0]) activeTts = null
+                        ttsHolder[0]?.stop()
+                        ttsHolder[0]?.shutdown()
+                    }} catch (_: Throwable) {{}}
+                    if (activeMediaPlayer == null && activeRingtone == null) {{
+                        restoreOriginalVolume(appCtx)
+                    }}
                     try {{ if (wakeLock?.isHeld == true) wakeLock.release() }} catch (_: Throwable) {{}}
                     try {{ pendingResult.finish() }} catch (_: Throwable) {{}}
                 }}
@@ -3393,6 +3522,7 @@ class FaceEmbedder(context: Context) {
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -5729,9 +5859,12 @@ import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.os.Handler
 import android.os.Looper
+import android.provider.MediaStore
 import android.util.Size
 import android.util.TypedValue
 import android.view.Gravity
@@ -5761,6 +5894,9 @@ import androidx.core.content.ContextCompat
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.FloatBuffer
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -5790,6 +5926,7 @@ class PersonCounterActivity : ComponentActivity() {
     private lateinit var saveBtn: TextView
     private lateinit var torchBtn: TextView
     private lateinit var switchCamBtn: TextView
+    private lateinit var savePhotoBtn: TextView
 
     private val aiExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -6062,12 +6199,16 @@ class PersonCounterActivity : ComponentActivity() {
             useFrontCamera = !useFrontCamera
             startCamera()
         }
+        savePhotoBtn = makePillBtn("💾 Lưu ảnh", Color.argb(215, 14, 116, 144), Color.argb(200, 103, 232, 249)) {
+            saveAnnotatedPhoto()
+        }
         val row2Lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
-            marginStart = dp(6f)
-            marginEnd = dp(6f)
+            marginStart = dp(5f)
+            marginEnd = dp(5f)
         }
         row2.addView(torchBtn, row2Lp)
         row2.addView(switchCamBtn, row2Lp)
+        row2.addView(savePhotoBtn, row2Lp)
         bottomBar.addView(row2)
 
         root.addView(bottomBar)
@@ -6570,24 +6711,241 @@ class PersonCounterActivity : ComponentActivity() {
 
         val result = heads.toMutableList()
         for (p in persons) {
+            if (p.score < 0.50f) continue
             val pw = p.right - p.left
             val ph = p.bottom - p.top
             var hasHead = false
             for (h in heads) {
                 val hcx = (h.left + h.right) * 0.5f
                 val hcy = (h.top + h.bottom) * 0.5f
-                if (hcx in (p.left - pw * 0.08f)..(p.right + pw * 0.08f) &&
-                    hcy in (p.top - ph * 0.12f)..(p.top + ph * 0.65f)
+                if ((hcx in (p.left - pw * 0.25f)..(p.right + pw * 0.25f) &&
+                    hcy in (p.top - ph * 0.22f)..(p.top + ph * 0.75f)) ||
+                    ioMin(h, p) > 0.18f
                 ) {
                     hasHead = true
                     break
                 }
             }
             if (!hasHead) {
-                result.add(p)
+                var overlapsExisting = false
+                for (k in result) {
+                    if (iou(p, k) > 0.25f || ioMin(p, k) > 0.40f) {
+                        overlapsExisting = true
+                        break
+                    }
+                }
+                if (!overlapsExisting) {
+                    result.add(p)
+                }
             }
         }
         return result.sortedBy { (it.left + it.right) * 0.5f }
+    }
+
+    private fun saveAnnotatedPhoto() {
+        val baseBmp = frozenBitmap ?: previewView.bitmap
+        if (baseBmp == null || baseBmp.isRecycled) {
+            Toast.makeText(this, "Chưa có ảnh để lưu. Hãy chụp hoặc chọn ảnh trước.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val boxesSnap = detectedBoxes.toList()
+        val removedSnap = removedIndices.toSet()
+        val manualsSnap = manualPoints.toList()
+        val srcW = max(1, currentImgW).toFloat()
+        val srcH = max(1, currentImgH).toFloat()
+        val present = max(0, boxesSnap.size - removedSnap.size) + manualsSnap.size
+        val cls = className.trim()
+        val roster = totalRoster
+
+        savePhotoBtn.isEnabled = false
+        savePhotoBtn.text = "⏳ Đang lưu..."
+
+        val copyBmp = try {
+            baseBmp.copy(Bitmap.Config.ARGB_8888, true)
+        } catch (_: Throwable) {
+            null
+        }
+        if (copyBmp == null) {
+            savePhotoBtn.isEnabled = true
+            savePhotoBtn.text = "💾 Lưu ảnh"
+            Toast.makeText(this, "Không tạo được ảnh để lưu.", Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        aiExecutor.execute {
+            try {
+                val canvas = Canvas(copyBmp)
+                val outW = copyBmp.width.toFloat()
+                val outH = copyBmp.height.toFloat()
+                val sx = outW / srcW
+                val sy = outH / srcH
+                val refDim = min(outW, outH)
+
+                val strokeW = max(2f, refDim * 0.0028f)
+                val dotR = max(11f, refDim * 0.017f)
+                val cornerR = max(6f, refDim * 0.009f)
+                val minSep = dotR * 2.2f
+
+                val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(215, 16, 185, 129)
+                    style = Paint.Style.STROKE
+                    strokeWidth = strokeW
+                }
+                val leaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(210, 167, 243, 208)
+                    style = Paint.Style.STROKE
+                    strokeWidth = strokeW * 0.9f
+                }
+                val dotFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(235, 5, 150, 105)
+                    style = Paint.Style.FILL
+                }
+                val manualFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(240, 2, 132, 199)
+                    style = Paint.Style.FILL
+                }
+                val dotBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    style = Paint.Style.STROKE
+                    strokeWidth = max(1.6f, strokeW * 0.75f)
+                }
+                val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = dotR * 1.15f
+                    typeface = Typeface.DEFAULT_BOLD
+                    textAlign = Paint.Align.CENTER
+                }
+
+                val bannerH = max(44f, refDim * 0.058f)
+                val minY = bannerH + dotR + 4f
+                val maxY = outH - dotR - 4f
+                val placed = mutableListOf<PointF>()
+                var displayNum = 0
+
+                for (i in boxesSnap.indices) {
+                    if (removedSnap.contains(i)) continue
+                    displayNum++
+                    val b = boxesSnap[i]
+                    val rect = RectF(b.left * sx, b.top * sy, b.right * sx, b.bottom * sy)
+                    canvas.drawRoundRect(rect, cornerR, cornerR, boxPaint)
+
+                    val anchorX = rect.centerX()
+                    val anchorY = rect.top.coerceIn(minY, maxY)
+                    var cx = anchorX
+                    var cy = (rect.top - dotR * 0.35f).coerceIn(minY, maxY)
+                    var attempts = 0
+                    while (attempts < 8) {
+                        var collides = false
+                        for (p in placed) {
+                            val ddx = cx - p.x
+                            val ddy = cy - p.y
+                            if (ddx * ddx + ddy * ddy < minSep * minSep) {
+                                collides = true
+                                break
+                            }
+                        }
+                        if (!collides) break
+                        attempts++
+                        val ring = (attempts + 1) / 2
+                        val dir = if (attempts % 2 == 1) -1f else 1f
+                        cx = (anchorX + dir * ring * minSep * 0.55f).coerceIn(dotR + 4f, outW - dotR - 4f)
+                        cy = (anchorY - ring * minSep * 0.72f).coerceIn(minY, maxY)
+                    }
+                    placed.add(PointF(cx, cy))
+                    val dist = kotlin.math.hypot((cx - anchorX).toDouble(), (cy - anchorY).toDouble()).toFloat()
+                    if (dist > dotR * 1.4f) {
+                        canvas.drawLine(anchorX, anchorY, cx, cy, leaderPaint)
+                    }
+                    canvas.drawCircle(cx, cy, dotR, dotFillPaint)
+                    canvas.drawCircle(cx, cy, dotR, dotBorderPaint)
+                    val fm = numPaint.fontMetrics
+                    val textY = cy - (fm.ascent + fm.descent) / 2f
+                    canvas.drawText(displayNum.toString(), cx, textY, numPaint)
+                }
+
+                for (pt in manualsSnap) {
+                    displayNum++
+                    val mx = (pt.x * sx).coerceIn(dotR + 4f, outW - dotR - 4f)
+                    val my = (pt.y * sy).coerceIn(minY, maxY)
+                    canvas.drawCircle(mx, my, dotR * 1.05f, manualFillPaint)
+                    canvas.drawCircle(mx, my, dotR * 1.05f, dotBorderPaint)
+                    val fm = numPaint.fontMetrics
+                    val textY = my - (fm.ascent + fm.descent) / 2f
+                    canvas.drawText(displayNum.toString(), mx, textY, numPaint)
+                }
+
+                // Header banner with class name, count, and timestamp
+                val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(190, 15, 23, 42)
+                    style = Paint.Style.FILL
+                }
+                canvas.drawRect(0f, 0f, outW, bannerH, bannerPaint)
+                val nowStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
+                val countPart = if (roster > 0) "Có mặt: $present / $roster (Vắng: ${max(0, roster - present)})" else "Có mặt: $present HS"
+                val titleText = if (cls.isNotEmpty()) "Lớp $cls • $countPart • $nowStr" else "$countPart • $nowStr"
+                val headerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = bannerH * 0.44f
+                    typeface = Typeface.DEFAULT_BOLD
+                    textAlign = Paint.Align.LEFT
+                }
+                val hfm = headerTextPaint.fontMetrics
+                val hTextY = bannerH / 2f - (hfm.ascent + hfm.descent) / 2f
+                canvas.drawText(titleText, max(16f, bannerH * 0.35f), hTextY, headerTextPaint)
+
+                val tsFile = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
+                val safeCls = cls.replace(Regex("[^a-zA-Z0-9_-]"), "")
+                val fileName = if (safeCls.isNotEmpty()) "DiemDanh_${safeCls}_$tsFile.jpg" else "DiemDanh_$tsFile.jpg"
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/VnEdu_DiemDanh")
+                        put(MediaStore.Images.Media.IS_PENDING, 1)
+                    }
+                    val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                        ?: throw IllegalStateException("Không tạo được tệp ảnh trong Thư viện.")
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        copyBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    } ?: throw IllegalStateException("Không ghi được dữ liệu ảnh.")
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                } else {
+                    @Suppress("DEPRECATION")
+                    val picDir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "VnEdu_DiemDanh")
+                    if (!picDir.exists()) picDir.mkdirs()
+                    val outFile = File(picDir, fileName)
+                    FileOutputStream(outFile).use { out ->
+                        copyBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                    }
+                    val values = ContentValues().apply {
+                        put(MediaStore.Images.Media.DATA, outFile.absolutePath)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    }
+                    try { contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) } catch (_: Throwable) {}
+                }
+                copyBmp.recycle()
+
+                mainHandler.post {
+                    if (!isDestroyedFlag.get()) {
+                        savePhotoBtn.isEnabled = true
+                        savePhotoBtn.text = "💾 Lưu ảnh"
+                        Toast.makeText(this, "✅ Đã lưu ảnh vào Thư viện (Pictures/VnEdu_DiemDanh)", Toast.LENGTH_LONG).show()
+                    }
+                }
+            } catch (e: Throwable) {
+                try { copyBmp.recycle() } catch (_: Throwable) {}
+                mainHandler.post {
+                    if (!isDestroyedFlag.get()) {
+                        savePhotoBtn.isEnabled = true
+                        savePhotoBtn.text = "💾 Lưu ảnh"
+                        Toast.makeText(this, "❌ Lưu ảnh thất bại: ${e.message ?: "Lỗi không xác định"}", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+        }
     }
 
     private fun iou(a: PersonBox, b: PersonBox): Float {

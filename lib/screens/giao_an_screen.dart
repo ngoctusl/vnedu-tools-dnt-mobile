@@ -447,6 +447,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   bool _busyAction = false;
   String? _errorMsg;
   String? _listErrorMsg;
+  String? _listDebugHint;
 
   // Sub-tab: 0 = Của tôi, 1 = Duyệt Tổ BM, 2 = Tổng quan & Nhận xét
   int _subTab = 0;
@@ -613,6 +614,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
           if (res['ok'] == true) {
             _myItems = _asMapList(res['items']);
             _listErrorMsg = null;
+            final dh = (res['debugHint'] ?? '').toString().trim();
+            _listDebugHint = dh.isNotEmpty ? dh : null;
             _selectedMineIds.removeWhere(
               (id) => !_myItems.any((e) => (e['id'] ?? '').toString() == id),
             );
@@ -4167,12 +4170,30 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                     textAlign: TextAlign.center,
                     style: TextStyle(color: cs.onSurfaceVariant),
                   ),
+                  if (_myItems.isEmpty && _listDebugHint != null) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      _listDebugHint!,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant.withValues(alpha: 0.8)),
+                    ),
+                  ],
                   if (_myItems.isEmpty) ...[
                     const SizedBox(height: 10),
                     OutlinedButton.icon(
-                      onPressed: _loadMyItems,
+                      onPressed: () => _loadAll(silent: false),
                       icon: const Icon(Icons.refresh_rounded, size: 16),
                       label: const Text('Tải lại danh sách'),
+                    ),
+                  ] else if (_tuanFilterMine != '0' || _khoiFilterMine != '0') ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: () => setState(() {
+                        _tuanFilterMine = '0';
+                        _khoiFilterMine = '0';
+                      }),
+                      icon: const Icon(Icons.filter_alt_off_rounded, size: 16),
+                      label: const Text('Xem tất cả khối & tuần'),
                     ),
                   ],
                 ],

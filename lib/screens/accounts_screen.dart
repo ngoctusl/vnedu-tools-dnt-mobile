@@ -1798,6 +1798,121 @@ class _AccountsScreenState extends State<AccountsScreen>
                       ),
                     ),
                   ],
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: widget.bellSettings.alarmVolumePercent > 100
+                            ? const Color(0xFFF37021).withValues(alpha: 0.45)
+                            : cs.outlineVariant.withValues(alpha: 0.5),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              widget.bellSettings.alarmVolumePercent == 0
+                                  ? Icons.volume_off_rounded
+                                  : (widget.bellSettings.alarmVolumePercent > 100
+                                      ? Icons.campaign_rounded
+                                      : Icons.volume_up_rounded),
+                              size: 18,
+                              color: widget.bellSettings.alarmVolumePercent > 100
+                                  ? const Color(0xFFF37021)
+                                  : cs.primary,
+                            ),
+                            const SizedBox(width: 6),
+                            const Expanded(
+                              child: Text(
+                                'Âm lượng báo tiết & thông báo',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 13,
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: (widget.bellSettings.alarmVolumePercent > 100
+                                        ? const Color(0xFFF37021)
+                                        : cs.primary)
+                                    .withValues(alpha: 0.14),
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                              child: Text(
+                                widget.bellSettings.alarmVolumePercent == 0
+                                    ? 'Tắt tiếng'
+                                    : (widget.bellSettings.alarmVolumePercent > 100
+                                        ? '${widget.bellSettings.alarmVolumePercent}% • Boost'
+                                        : '${widget.bellSettings.alarmVolumePercent}%'),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: widget.bellSettings.alarmVolumePercent > 100
+                                      ? const Color(0xFFF37021)
+                                      : cs.primary,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        Slider(
+                          value: widget.bellSettings.alarmVolumePercent
+                              .clamp(0, 500)
+                              .toDouble(),
+                          min: 0,
+                          max: 500,
+                          divisions: 50,
+                          label: widget.bellSettings.alarmVolumePercent == 0
+                              ? 'Tắt tiếng'
+                              : '${widget.bellSettings.alarmVolumePercent}%',
+                          onChanged: (v) {
+                            widget.onBellSettingsChanged(
+                              widget.bellSettings.copyWith(
+                                alarmVolumePercent: v.round(),
+                              ),
+                            );
+                          },
+                        ),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                '0–100%: âm lượng chuẩn • >100%: khuếch đại loa. Báo xong tự trả về âm lượng cũ của máy.',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            TextButton.icon(
+                              onPressed: () => LessonAlarmService.instance
+                                  .speakSample(widget.bellSettings),
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 4),
+                                minimumSize: const Size(0, 30),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              icon: const Icon(Icons.play_arrow_rounded, size: 16),
+                              label: const Text(
+                                'Nghe thử',
+                                style: TextStyle(fontSize: 11.5),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
                   const SizedBox(height: 8),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,

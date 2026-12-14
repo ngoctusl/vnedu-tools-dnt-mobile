@@ -156,7 +156,7 @@ class BackgroundPermissionService {
         'body': body,
         'voiceText': voiceText,
         'alertMode': alertMode,
-        'volumePercent': volumePercent.clamp(10, 100),
+        'volumePercent': volumePercent.clamp(0, 500),
         'showNotification': showNotification,
         'autoDismiss': autoDismiss,
         'repeatIntervalMinutes': repeatIntervalMinutes.clamp(0, 60),
@@ -197,8 +197,15 @@ class BackgroundPermissionService {
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod('setMaxAlarmVolume', {
-        'percent': percent.clamp(10, 100),
+        'percent': percent.clamp(0, 500),
       });
+    } catch (_) {}
+  }
+
+  Future<void> restoreAlarmVolume() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('restoreAlarmVolume');
     } catch (_) {}
   }
 

@@ -370,6 +370,7 @@ class BackgroundBridgeService {
         'MOBILE_SDTH_UPDATE_STATUS',
         'MOBILE_SOKET_GET_STATUS',
         'MOBILE_SOKET_AUTO_FILL',
+        'MOBILE_SOKET_SAVE_FULL',
         'MOBILE_LBG_GET_WEEKS',
         'MOBILE_LBG_CHECK_WEEK_EXISTS',
         'MOBILE_LBG_GEN_WEEK',
@@ -394,7 +395,6 @@ class BackgroundBridgeService {
       const switchToVnEduActions = {
         'OPEN_KE_HOACH_THANG',
         'SIGN_KYSO_FOLDER_FILE',
-        'PREVIEW_KYSO_FOLDER_FILE',
         'RUN_API_SIGN',
         'FILL_LBG_NOW',
       };

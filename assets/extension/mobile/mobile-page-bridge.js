@@ -1827,6 +1827,7 @@
 
     // 2. Trích xuất chuẩn từ <table class="hang_tuan"> (input[name="muc_id"] + input[name="tuan-1..5"])
     const existingRows = {}; // { [mucId]: { muc_id, 'tuan-1': val, ... } }
+    const rowLabels = {};
     let maxFormWeek = 0;
 
     const readInputVal = (el) => {
@@ -1849,6 +1850,17 @@
       const mucId = parseInt(readInputVal(mucInp), 10);
       if (isNaN(mucId) || mucId < 1) return;
       if (!existingRows[mucId]) existingRows[mucId] = { muc_id: String(mucId) };
+      if (!rowLabels[mucId]) {
+        const tds = Array.from(tr.querySelectorAll('td, th'));
+        for (const td of tds) {
+          if (td.querySelector('input[name^="tuan-"], select[name^="tuan-"], textarea[name^="tuan-"]')) continue;
+          const txt = (td.textContent || '').replace(/\s+/g, ' ').trim();
+          if (txt && !/^\d+[.)]?$/.test(txt) && txt.length >= 3) {
+            rowLabels[mucId] = txt;
+            break;
+          }
+        }
+      }
       tr.querySelectorAll('input[name^="tuan-"], select[name^="tuan-"], textarea[name^="tuan-"]').forEach((inp) => {
         const nm = inp.getAttribute('name') || '';
         const wm = nm.match(/^tuan-(\d+)$/);
@@ -1885,6 +1897,7 @@
       foundNoiDungField,
       noiDungHtml,
       existingRows,
+      rowLabels,
       hasTableFields,
       maxFormWeek: maxFormWeek || 5,
     };
@@ -1964,7 +1977,12 @@
       missingEndedWeeks,
       missingEndedWeekNums: missingEndedWeeks.map((w) => w.weekInMonth),
       filledWeekNums,
+      apiThang,
+      maxFormWeek: loaded.maxFormWeek || 5,
       hasNoiDung: Boolean(loaded.noiDungHtml && loaded.noiDungHtml.trim().length > 0),
+      noiDungHtml: loaded.noiDungHtml || '',
+      existingRows: loaded.existingRows || {},
+      rowLabels: loaded.rowLabels || {},
     };
   }
 
@@ -2141,6 +2159,112 @@
       filledWeeks: targetWeeks,
       countFilled,
       msg: saveJson.msg || 'Thực hiện thành công.',
+    };
+  }
+
+  async function saveSoKetGvcnFull(payload = {}) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy đăng nhập trước.' };
+    }
+    const cls = await resolveHomeroomClass(origin, token, uid, year, payload.lopHocId || '');
+    if (!cls.isGvcn || !cls.lopHocId) {
+      return { ok: false, error: 'Không tìm thấy lớp chủ nhiệm của tài khoản hiện tại.' };
+    }
+    const [schoolWeeks, availableMonths] = await Promise.all([
+      resolveSchoolWeeksForSoKet(origin, token, uid, year),
+      fetchSoKetDanhMucThang(origin, token, uid, year, cls.lopHocId),
+    ]);
+    const monthInfo = computeLbgMonthWeeks(schoolWeeks, payload.thang);
+    let apiThang = monthInfo.thang;
+    if (availableMonths.length > 0 && !availableMonths.some((m) => m.id === apiThang)) {
+      if (apiThang === 6 && availableMonths.some((m) => m.id === 15)) apiThang = 15;
+    }
+    const loaded = await loadKeHoachThangData(origin, token, uid, year, cls.lopHocId, apiThang);
+    if (!loaded.ok) {
+      return { ok: false, error: loaded.error };
+    }
+
+    const finalNoiDungHtml = (typeof payload.noiDungHtml === 'string')
+      ? payload.noiDungHtml
+      : (loaded.noiDungHtml || '');
+
+    const nextRows = {};
+    Object.keys(loaded.existingRows || {}).forEach((k) => {
+      nextRows[k] = Object.assign({}, loaded.existingRows[k]);
+    });
+    if (payload.rows && typeof payload.rows === 'object') {
+      for (const [mKey, rowVal] of Object.entries(payload.rows)) {
+        const m = parseInt(mKey, 10);
+        if (isNaN(m) || m < 1) continue;
+        if (!nextRows[m]) nextRows[m] = { muc_id: String(m) };
+        nextRows[m].muc_id = String(m);
+        if (rowVal && typeof rowVal === 'object') {
+          for (const [ck, val] of Object.entries(rowVal)) {
+            if (ck === 'muc_id') continue;
+            nextRows[m][ck] = val == null ? '' : String(val).trim();
+          }
+        }
+      }
+    }
+
+    const form = new URLSearchParams();
+    form.append('my_token', token);
+    form.append('my_user_id', String(uid || ''));
+    form.append('app_nam_hoc', String(year));
+    form.append('lop_hoc_id', String(cls.lopHocId));
+    form.append('thang', String(apiThang));
+    form.append('noi_dung:html', finalNoiDungHtml);
+
+    const mucIds = Object.keys(nextRows)
+      .map((x) => parseInt(x, 10))
+      .filter((x) => !isNaN(x))
+      .sort((a, b) => a - b);
+
+    for (const m of mucIds) {
+      const row = nextRows[m];
+      const colKeys = Object.keys(row)
+        .filter((k) => k !== 'muc_id')
+        .sort((a, b) => {
+          const na = parseInt(a.replace(/\D/g, ''), 10) || 0;
+          const nb = parseInt(b.replace(/\D/g, ''), 10) || 0;
+          return na - nb;
+        });
+      const nonEmptyCols = colKeys.filter((ck) => row[ck] != null && String(row[ck]).trim() !== '');
+      if (nonEmptyCols.length === 0) continue;
+      form.append(`data[${m}][muc_id]`, String(row.muc_id || m));
+      for (const ck of nonEmptyCols) {
+        form.append(`data[${m}][${ck}]`, String(row[ck]).trim());
+      }
+    }
+
+    const saveUrl = `${origin}/v5/?call=app.sochunhiem.serv.keHoach.saveKeHoachThang&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const saveResp = await fetch(saveUrl, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: form.toString(),
+    });
+    const saveTxt = await saveResp.text();
+    let saveJson = null;
+    try { saveJson = JSON.parse(saveTxt); } catch (_) {}
+
+    const success = saveResp.ok && saveJson && saveJson.success === true;
+    if (!success) {
+      return {
+        ok: false,
+        error: saveJson?.msg || saveJson?.message || `Lưu Kế hoạch & Sơ kết thất bại (HTTP ${saveResp.status})`,
+      };
+    }
+    return {
+      ok: true,
+      thang: monthInfo.thang,
+      lopName: cls.lopName,
+      msg: saveJson.msg || 'Đã lưu Kế hoạch tháng & Bảng Sơ kết lên vnEdu!',
     };
   }
 
@@ -2859,20 +2983,20 @@
   function gadtNormalizeList(raw) {
     if (!raw) return [];
     if (Array.isArray(raw)) return raw;
-    if (Array.isArray(raw.data)) return raw.data;
-    if (Array.isArray(raw.root)) return raw.root;
-    if (Array.isArray(raw.aRoot)) return raw.aRoot;
-    if (Array.isArray(raw.rows)) return raw.rows;
-    if (Array.isArray(raw.items)) return raw.items;
-    if (Array.isArray(raw.list)) return raw.list;
-    if (Array.isArray(raw.result)) return raw.result;
+    const keys = ['data', 'root', 'aRoot', 'aData', 'rows', 'items', 'list', 'result', 'records', 'giao_an', 'dsGiaoAn'];
+    for (const k of keys) {
+      if (Array.isArray(raw[k])) return raw[k];
+    }
     if (raw.data && typeof raw.data === 'object') {
-      if (Array.isArray(raw.data.data)) return raw.data.data;
-      if (Array.isArray(raw.data.root)) return raw.data.root;
-      if (Array.isArray(raw.data.aRoot)) return raw.data.aRoot;
-      if (Array.isArray(raw.data.rows)) return raw.data.rows;
-      if (Array.isArray(raw.data.items)) return raw.data.items;
-      if (Array.isArray(raw.data.list)) return raw.data.list;
+      for (const k of keys) {
+        if (Array.isArray(raw.data[k])) return raw.data[k];
+      }
+      for (const v of Object.values(raw.data)) {
+        if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'object') return v;
+      }
+    }
+    for (const v of Object.values(raw)) {
+      if (Array.isArray(v) && v.length > 0 && typeof v[0] === 'object') return v;
     }
     return [];
   }
@@ -3007,28 +3131,39 @@
       items = gadtNormalizeList(res);
     }
 
-    // Fallback thông minh cho mode='mine' khi trả 0 giáo án (khác cấp học / khác tham số share/to_chuyen_mon)
-    if (mode === 'mine' && items.length === 0 && res && !res._parseError && res.success !== false) {
-      const fb1 = { ...baseParams, cap: 0, to_chuyen_mon: 0, tt: 0, qtt: 0 };
-      delete fb1.share;
-      const resFb1 = await gadtGet('edu.gadt.dsGiaoAn', fb1);
-      const itemsFb1 = gadtNormalizeList(resFb1);
-      if (itemsFb1.length > 0) {
-        res = resFb1;
-        items = itemsFb1;
-      } else {
-        // Thử warm-up module lần nữa và gọi bỏ lọc cap/diem_truong_id
-        await warmGadtSession(false);
-        const fb2 = { ...baseParams, to_chuyen_mon: 0, tt: 0, qtt: 0 };
-        delete fb2.cap;
-        delete fb2.diem_truong_id;
-        delete fb2.share;
-        const resFb2 = await gadtGet('edu.gadt.dsGiaoAn', fb2);
-        const itemsFb2 = gadtNormalizeList(resFb2);
-        if (itemsFb2.length > 0) {
-          res = resFb2;
-          items = itemsFb2;
-        }
+    // Fallback đa tầng cho mode='mine' khi trả 0 giáo án
+    if (mode === 'mine' && items.length === 0) {
+      const limitVal = payload.limit ?? 150;
+      const attempts = [
+        // 1. Minimal GET (bỏ from_tuan=0 / to_tuan=0 / diem_truong_id=0 tránh SQL lọc rỗng)
+        () => gadtGet('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal, share: 0 }),
+        // 2. Khoảng tuần rộng 1..40
+        () => gadtGet('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal, cap: payload.cap ?? 2, from_tuan: 1, to_tuan: 40, share: 0 }),
+        // 3. POST form-urlencoded (một số cụm vnEdu chỉ đọc $_POST)
+        () => gadtPostForm('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal, cap: payload.cap ?? 2, share: 0 }),
+        // 4. Bỏ cap/share, truyền to_chuyen_mon=0, tt=0, qtt=0 sau khi warm-up lại
+        async () => {
+          await warmGadtSession(true);
+          return gadtGet('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal, to_chuyen_mon: 0, tt: 0, qtt: 0 });
+        },
+        // 5. Fallback theo gv_id (từ info/auth)
+        () => {
+          const gvId = String((auth.info && (auth.info.giaoVienId || auth.info.gvId || auth.info.gv_id)) || '');
+          const p = { page: 1, start: 0, limit: limitVal, tt: 0, qtt: 0, filter_by: 0 };
+          if (gvId) p.filter_gv = gvId;
+          return gadtGet('edu.gadt.dsGiaoAn', p);
+        },
+      ];
+      for (const runAttempt of attempts) {
+        try {
+          const rTry = await runAttempt();
+          const itTry = gadtNormalizeList(rTry);
+          if (itTry.length > 0) {
+            res = rTry;
+            items = itTry;
+            break;
+          }
+        } catch (_) {}
       }
     }
 
@@ -3044,7 +3179,10 @@
     }
 
     const count = Number((res && (res.count || res.total || res.totalCount)) || items.length);
-    return { ok: true, count, items };
+    const debugHint = items.length === 0
+      ? `Năm học ${auth.year || '?'} • Cấp ${payload.cap ?? 2} • Phản hồi: ${res && typeof res === 'object' ? Object.keys(res).slice(0, 6).join(', ') : 'trống'}`
+      : '';
+    return { ok: true, count, items, debugHint };
   }
 
   async function gadtSubmit(payload = {}) {
@@ -3987,6 +4125,13 @@
 
       if (request.action === 'MOBILE_SOKET_AUTO_FILL') {
         autoFillSoKetGvcn(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SOKET_SAVE_FULL') {
+        saveSoKetGvcnFull(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

@@ -3178,6 +3178,30 @@
             if (!fid) return { ok: false, error: 'Thiếu ID tệp để xem nhanh.' };
             const fname = String(options.fileName || ('ID ' + fid));
             const furl = String(options.fallbackUrl || '');
+            if (options.resolveOnly) {
+                try {
+                    const res = await callSignFileKySo(fid);
+                    const fileList = Array.isArray(res.parsed?.data?.data) ? res.parsed.data.data : (Array.isArray(res.parsed?.data) ? res.parsed.data : []);
+                    const fm = fileList[0] || {};
+                    const objUrl = String(fm.url_obj || '').trim();
+                    const fileUrl = String(fm.url_file || furl || '').trim();
+                    const fetchTargetUrl = objUrl || fileUrl;
+                    return {
+                        ok: !!fetchTargetUrl,
+                        fileId: fid,
+                        name: String(fm.name || fname),
+                        objUrl,
+                        fileUrl,
+                        fetchTargetUrl,
+                        error: fetchTargetUrl ? '' : 'Không tìm thấy đường dẫn PDF của hồ sơ này.'
+                    };
+                } catch (err) {
+                    if (furl) {
+                        return { ok: true, fileId: fid, name: fname, objUrl: '', fileUrl: furl, fetchTargetUrl: furl };
+                    }
+                    return { ok: false, error: err?.message || 'Lỗi lấy đường dẫn PDF.' };
+                }
+            }
             const doc = document;
             const esc = (x) => String(x ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
             doc.getElementById('vnedu-dnt-pdf-preview-modal')?.remove();

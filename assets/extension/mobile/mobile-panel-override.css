@@ -2829,3 +2829,353 @@ details.section,
   border-radius: 14px !important;
   box-sizing: border-box !important;
 }
+
+
+/* ==================== v1.5.53: Sơ kết GVCN In-Tab Workspace ==================== */
+.soket-editor-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.soket-tool-btn {
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(148, 163, 184, 0.14);
+  color: inherit;
+  border-radius: 6px;
+  padding: 2px 7px;
+  font-size: 11.5px;
+  cursor: pointer;
+  line-height: 1.4;
+}
+.soket-tpl-btn {
+  background: rgba(14, 165, 233, 0.16);
+  border-color: rgba(14, 165, 233, 0.45);
+  color: #0284c7;
+  font-weight: 700;
+}
+body.dnt-dark .soket-tpl-btn {
+  color: #38bdf8;
+}
+.soket-plan-editor {
+  min-height: 110px;
+  max-height: 240px;
+  overflow-y: auto;
+  padding: 9px 10px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: #ffffff;
+  color: #0f172a;
+  font-size: 12.5px;
+  line-height: 1.45;
+  outline: none;
+}
+body.dnt-dark .soket-plan-editor {
+  background: #0f172a;
+  color: #e2e8f0;
+  border-color: #334155;
+}
+.soket-plan-editor:empty::before {
+  content: attr(data-placeholder);
+  color: #94a3b8;
+}
+.soket-plan-editor p, .soket-plan-editor ul {
+  margin: 0 0 5px 0;
+}
+.soket-plan-editor ul {
+  padding-left: 18px;
+}
+
+.soket-live-table-wrap {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+}
+.soket-live-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.soket-live-table th {
+  background: rgba(14, 165, 233, 0.12);
+  color: #0369a1;
+  font-weight: 700;
+  padding: 6px 4px;
+  text-align: center;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.28);
+  white-space: nowrap;
+}
+body.dnt-dark .soket-live-table th {
+  background: rgba(14, 165, 233, 0.18);
+  color: #7dd3fc;
+}
+.soket-live-table th.sk-lbl-th {
+  text-align: left;
+  padding-left: 8px;
+  min-width: 116px;
+}
+.sk-th-sub {
+  font-size: 9.5px;
+  font-weight: 600;
+  opacity: 0.75;
+}
+.soket-live-table td {
+  padding: 4px 3px;
+  border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+  text-align: center;
+}
+.soket-live-table tr.sk-row-pos td.sk-lbl-cell {
+  color: #047857;
+}
+body.dnt-dark .soket-live-table tr.sk-row-pos td.sk-lbl-cell {
+  color: #34d399;
+}
+.soket-live-table td.sk-lbl-cell {
+  text-align: left;
+  padding-left: 8px;
+  font-weight: 600;
+  font-size: 11.5px;
+  line-height: 1.25;
+}
+.soket-live-table td.sk-total-cell {
+  font-weight: 800;
+  color: #0284c7;
+  min-width: 42px;
+}
+body.dnt-dark .soket-live-table td.sk-total-cell {
+  color: #38bdf8;
+}
+.sk-cell-input {
+  width: 42px;
+  padding: 4px 2px;
+  text-align: center;
+  border-radius: 7px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12px;
+  font-weight: 700;
+}
+.sk-cell-input.sk-select {
+  width: 58px;
+  font-size: 11px;
+  padding: 4px 1px;
+}
+body.dnt-dark .sk-cell-input {
+  background: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+
+/* ==================== v1.5.53: Thống kê SĐB Mobile Card UI ==================== */
+.sdb-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 7px;
+  margin-bottom: 6px;
+}
+.sdb-kpi-box {
+  border-radius: 10px;
+  padding: 7px 6px;
+  text-align: center;
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  background: rgba(148, 163, 184, 0.08);
+}
+.sdb-kpi-box.is-warn {
+  background: rgba(239, 68, 68, 0.11);
+  border-color: rgba(239, 68, 68, 0.35);
+}
+.sdb-kpi-box.is-warn .sdb-kpi-num { color: #dc2626; }
+body.dnt-dark .sdb-kpi-box.is-warn .sdb-kpi-num { color: #f87171; }
+.sdb-kpi-box.is-ok {
+  background: rgba(16, 185, 129, 0.12);
+  border-color: rgba(16, 185, 129, 0.35);
+}
+.sdb-kpi-box.is-ok .sdb-kpi-num { color: #059669; }
+body.dnt-dark .sdb-kpi-box.is-ok .sdb-kpi-num { color: #34d399; }
+.sdb-kpi-box.is-info {
+  background: rgba(14, 165, 233, 0.11);
+  border-color: rgba(14, 165, 233, 0.32);
+}
+.sdb-kpi-box.is-info .sdb-kpi-num { color: #0284c7; }
+body.dnt-dark .sdb-kpi-box.is-info .sdb-kpi-num { color: #38bdf8; }
+.sdb-kpi-num {
+  font-size: 18px;
+  font-weight: 800;
+  line-height: 1.1;
+}
+.sdb-kpi-lbl {
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.8;
+  margin-top: 2px;
+}
+.sdb-kpi-meta {
+  font-size: 11.5px;
+  opacity: 0.78;
+  margin-bottom: 4px;
+}
+.sdb-stats-search-row {
+  margin-bottom: 8px;
+}
+.sdb-stats-search {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border-radius: 9px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: #f8fafc;
+  color: #0f172a;
+  font-size: 12.5px;
+}
+body.dnt-dark .sdb-stats-search {
+  background: #0f172a;
+  color: #f1f5f9;
+  border-color: #334155;
+}
+.sdb-stats-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 360px;
+  overflow-y: auto;
+}
+.sdb-stat-item {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 11px;
+  background: #f8fafc;
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  border-left: 3.5px solid #ef4444;
+}
+.sdb-stat-item.is-future {
+  border-left-color: #64748b;
+  opacity: 0.82;
+}
+body.dnt-dark .sdb-stat-item {
+  background: #0f172a;
+  border-color: #334155;
+  border-left-color: #f87171;
+}
+body.dnt-dark .sdb-stat-item.is-future {
+  border-left-color: #64748b;
+}
+.sdb-stat-left {
+  min-width: 54px;
+  text-align: center;
+  padding: 5px 6px;
+  border-radius: 8px;
+  background: rgba(14, 165, 233, 0.13);
+  flex-shrink: 0;
+}
+.sdb-stat-lop {
+  font-size: 12.5px;
+  font-weight: 800;
+  color: #0369a1;
+}
+body.dnt-dark .sdb-stat-lop { color: #7dd3fc; }
+.sdb-stat-tiet {
+  font-size: 10.5px;
+  font-weight: 600;
+  opacity: 0.82;
+}
+.sdb-stat-mid {
+  flex: 1;
+  min-width: 0;
+}
+.sdb-stat-mon {
+  font-size: 12.5px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.sdb-stat-sub {
+  font-size: 11px;
+  opacity: 0.78;
+  margin-top: 1px;
+}
+.sdb-card-gv {
+  font-size: 11px;
+  font-weight: 600;
+  color: #0284c7;
+  margin-top: 2px;
+}
+body.dnt-dark .sdb-card-gv { color: #38bdf8; }
+.sdb-stat-right {
+  flex-shrink: 0;
+}
+.sdb-card-badge {
+  display: inline-block;
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.sdb-card-badge.is-missing {
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+}
+body.dnt-dark .sdb-card-badge.is-missing {
+  background: rgba(239, 68, 68, 0.22);
+  color: #fca5a5;
+}
+.sdb-card-badge.is-future {
+  background: rgba(100, 116, 139, 0.18);
+  color: #475569;
+}
+body.dnt-dark .sdb-card-badge.is-future {
+  color: #cbd5e1;
+}
+.sdb-stats-empty {
+  text-align: center;
+  padding: 18px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #059669;
+}
+body.dnt-dark .sdb-stats-empty {
+  color: #34d399;
+}
+
+
+/* ==================== v1.5.53: Highlight GV đăng nhập (Thừa giờ toàn trường) ==================== */
+tr.school-ot-me-row td {
+  background: rgba(245, 158, 11, 0.14) !important;
+  border-top: 1px solid rgba(245, 158, 11, 0.45) !important;
+  border-bottom: 1px solid rgba(245, 158, 11, 0.45) !important;
+}
+tr.school-ot-me-row td:first-child {
+  border-left: 3.5px solid #f59e0b !important;
+  font-weight: 800;
+  color: #b45309;
+}
+body.dnt-dark tr.school-ot-me-row td {
+  background: rgba(245, 158, 11, 0.18) !important;
+  border-top-color: rgba(251, 191, 36, 0.45) !important;
+  border-bottom-color: rgba(251, 191, 36, 0.45) !important;
+}
+body.dnt-dark tr.school-ot-me-row td:first-child {
+  border-left: 3.5px solid #fbbf24 !important;
+  color: #fcd34d;
+}
+.school-ot-me-name {
+  color: #b45309;
+}
+body.dnt-dark .school-ot-me-name {
+  color: #fde68a;
+}
+.school-ot-me-badge {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  background: linear-gradient(135deg, #f59e0b, #d97706);
+  color: #ffffff;
+  vertical-align: middle;
+}

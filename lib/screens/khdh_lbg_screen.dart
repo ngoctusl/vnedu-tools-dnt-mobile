@@ -238,6 +238,64 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
     return weeks;
   }
 
+  bool _isHolidayLesson(LessonEntry l) {
+    final st = (l.trangThai != 0 ? (kLbgTrangThaiLabels[l.trangThai] ?? '') : '').toLowerCase();
+    final gc = l.ghiChu.toLowerCase();
+    final tb = l.tenBai.toLowerCase();
+    final combined = '$st $gc $tb';
+    return combined.contains('nghỉ') ||
+        combined.contains('nghi le') ||
+        combined.contains('nghỉ lễ') ||
+        combined.contains('nghỉ tết') ||
+        combined.contains('không dạy') ||
+        combined.contains('khong day') ||
+        l.trangThai == 2 ||
+        l.trangThai == 3;
+  }
+
+  bool _isUnsignedLesson(LessonEntry l) {
+    if (_isHolidayLesson(l)) return false;
+    final wNum = int.tryParse(l.weekKey.replaceAll(RegExp(r'\D'), '')) ?? -1;
+    final lLop = l.lop.trim().toUpperCase();
+    final lMon = OfflineCacheService.normalizeVn(l.mon);
+    for (final a in widget.data.unsignedAlerts) {
+      if (wNum > 0 && a.tuan != wNum) continue;
+      if (a.thuNum > 0 && l.thuNum > 0 && a.thuNum != l.thuNum) continue;
+      final aLops = a.lop
+          .split(RegExp(r'[,;]'))
+          .map((e) => e.trim().toUpperCase())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (aLops.isNotEmpty && !aLops.contains(lLop)) continue;
+      final aMon = OfflineCacheService.normalizeVn(a.mon);
+      if (lMon == aMon || lMon.contains(aMon) || aMon.contains(lMon)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  DateTime? _parseLessonDate(String dStr) {
+    final m = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(dStr.trim());
+    if (m == null) return null;
+    return DateTime(
+      int.parse(m.group(3)!),
+      int.parse(m.group(2)!),
+      int.parse(m.group(1)!),
+    );
+  }
+
+  /// Trả về: 'holiday' | 'unsigned' | 'upcoming' | 'signed'
+  String _lessonSignStatusKey(LessonEntry l) {
+    if (_isHolidayLesson(l)) return 'holiday';
+    if (_isUnsignedLesson(l)) return 'unsigned';
+    final d = _parseLessonDate(l.ngayFull);
+    final now = DateTime.now();
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    if (d != null && d.isAfter(todayEnd)) return 'upcoming';
+    return 'signed';
+  }
+
   int _weekNum(String weekKey) =>
       int.tryParse(weekKey.replaceAll(RegExp(r'\D'), '')) ?? 0;
 
@@ -2400,6 +2458,75 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
             },
           ),
 
+        // Thanh tổng quan trạng thái SĐB & tiết nghỉ của tuần đang xem
+        if (filtered.isNotEmpty)
+          Builder(
+            builder: (_) {
+              int cntSigned = 0;
+              int cntUnsigned = 0;
+              int cntHoliday = 0;
+              int cntUpcoming = 0;
+              for (final item in filtered) {
+                switch (_lessonSignStatusKey(item)) {
+                  case 'holiday':
+                    cntHoliday++;
+                    break;
+                  case 'unsigned':
+                    cntUnsigned++;
+                    break;
+                  case 'upcoming':
+                    cntUpcoming++;
+                    break;
+                  default:
+                    cntSigned++;
+                }
+              }
+              Widget pill(IconData icon, String label, Color color) => Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: isDark ? 0.18 : 0.10),
+                      borderRadius: BorderRadius.circular(20),
+                      border: Border.all(color: color.withValues(alpha: 0.35)),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(icon, size: 13, color: color),
+                        const SizedBox(width: 4),
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: color,
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    pill(Icons.verified_rounded, 'Đã ký SĐB: $cntSigned',
+                        isDark ? const Color(0xFF34D399) : const Color(0xFF059669)),
+                    if (cntUnsigned > 0)
+                      pill(Icons.pending_actions_rounded, 'Chưa ký: $cntUnsigned',
+                          isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626)),
+                    if (cntHoliday > 0)
+                      pill(Icons.event_busy_rounded, 'Tiết nghỉ: $cntHoliday',
+                          isDark ? const Color(0xFFC084FC) : const Color(0xFF7C3AED)),
+                    if (cntUpcoming > 0)
+                      pill(Icons.schedule_rounded, 'Chưa đến: $cntUpcoming',
+                          isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569)),
+                  ],
+                ),
+              );
+            },
+          ),
+
         // Danh sách tiết nhóm theo Thứ & Buổi
         Expanded(
           child: filtered.isEmpty
@@ -2433,9 +2560,36 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                         ? (kLbgTrangThaiLabels[l.trangThai] ?? '')
                         : '';
 
-                    final titleColor = isDark
-                        ? const Color(0xFF38BDF8)
-                        : const Color(0xFF00569E);
+                    final statusKey = _lessonSignStatusKey(l);
+                    final isHoliday = statusKey == 'holiday';
+                    final isUnsigned = statusKey == 'unsigned';
+                    final isSigned = statusKey == 'signed';
+                    final Color statusColor = isHoliday
+                        ? (isDark ? const Color(0xFFC084FC) : const Color(0xFF7C3AED))
+                        : (isUnsigned
+                            ? (isDark ? const Color(0xFFF87171) : const Color(0xFFDC2626))
+                            : (isSigned
+                                ? (isDark ? const Color(0xFF34D399) : const Color(0xFF059669))
+                                : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569))));
+                    final String statusLabel = isHoliday
+                        ? (trangThaiName.isNotEmpty ? trangThaiName : 'Tiết nghỉ')
+                        : (isUnsigned
+                            ? 'Chưa ký SĐB'
+                            : (isSigned ? 'Đã ký SĐB' : 'Chưa đến tiết'));
+                    final IconData statusIcon = isHoliday
+                        ? Icons.event_busy_rounded
+                        : (isUnsigned
+                            ? Icons.warning_amber_rounded
+                            : (isSigned ? Icons.check_circle_rounded : Icons.schedule_rounded));
+                    final bool hasMeaningfulNote = l.ghiChu.trim().isNotEmpty &&
+                        l.ghiChu.trim().toLowerCase() != 'bình thường' &&
+                        l.ghiChu.trim().toLowerCase() != 'binh thuong';
+
+                    final titleColor = isHoliday
+                        ? (isDark ? const Color(0xFFD8B4FE) : const Color(0xFF6D28D9))
+                        : (isDark
+                            ? const Color(0xFF38BDF8)
+                            : const Color(0xFF00569E));
 
                     return Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -2472,24 +2626,34 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                           ),
                         Card(
                           margin: const EdgeInsets.only(bottom: 7),
+                          clipBehavior: Clip.antiAlias,
                           shape: RoundedRectangleBorder(
                             borderRadius: BorderRadius.circular(14),
                             side: BorderSide(
                               color: l.hasPpctIssue
                                   ? Colors.red.shade300
-                                  : (isEdited
-                                      ? Colors.blue.shade300
-                                      : (isDark
-                                          ? const Color(0xFF334155)
-                                          : const Color(0xFFE2E8F0))),
+                                  : (isUnsigned
+                                      ? Colors.red.withValues(alpha: 0.45)
+                                      : (isHoliday
+                                          ? Colors.purple.withValues(alpha: 0.40)
+                                          : (isEdited
+                                              ? Colors.blue.shade300
+                                              : (isDark
+                                                  ? const Color(0xFF334155)
+                                                  : const Color(0xFFE2E8F0))))),
                             ),
                           ),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(14),
                             onTap: () => _openEditLessonSheet(l),
-                            child: Padding(
+                            child: Container(
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  left: BorderSide(color: statusColor, width: 3.5),
+                                ),
+                              ),
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 10),
+                                  horizontal: 10, vertical: 9),
                               child: Row(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
@@ -2498,8 +2662,8 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                     padding: const EdgeInsets.symmetric(
                                         vertical: 6, horizontal: 4),
                                     decoration: BoxDecoration(
-                                      color: cs.primary
-                                          .withValues(alpha: isDark ? 0.22 : 0.1),
+                                      color: (isHoliday ? statusColor : cs.primary)
+                                          .withValues(alpha: isDark ? 0.22 : 0.10),
                                       borderRadius: BorderRadius.circular(11),
                                     ),
                                     child: Column(
@@ -2509,7 +2673,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                           style: TextStyle(
                                             fontSize: 11,
                                             fontWeight: FontWeight.w700,
-                                            color: cs.primary,
+                                            color: isHoliday ? statusColor : cs.primary,
                                           ),
                                         ),
                                         const SizedBox(height: 2),
@@ -2544,19 +2708,91 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                                 overflow: TextOverflow.ellipsis,
                                               ),
                                             ),
-                                            if (trangThaiName.isNotEmpty)
+                                            Container(
+                                              margin: const EdgeInsets.only(left: 6),
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 7, vertical: 2.5),
+                                              decoration: BoxDecoration(
+                                                color: statusColor.withValues(
+                                                    alpha: isDark ? 0.20 : 0.12),
+                                                borderRadius: BorderRadius.circular(20),
+                                                border: Border.all(
+                                                    color: statusColor.withValues(alpha: 0.35)),
+                                              ),
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  Icon(statusIcon,
+                                                      size: 11.5, color: statusColor),
+                                                  const SizedBox(width: 3),
+                                                  Text(
+                                                    statusLabel,
+                                                    style: TextStyle(
+                                                      fontSize: 10.5,
+                                                      fontWeight: FontWeight.w700,
+                                                      color: statusColor,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 3),
+                                        Text(
+                                          l.tenBai.isNotEmpty
+                                              ? l.tenBai
+                                              : (isHoliday
+                                                  ? '(Tiết nghỉ)'
+                                                  : '(Chưa có tên bài — bấm để nhập)'),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: l.tenBai.isNotEmpty
+                                                ? titleColor
+                                                : cs.onSurfaceVariant,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 5),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 4,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            Container(
+                                              padding: const EdgeInsets.symmetric(
+                                                  horizontal: 7, vertical: 2),
+                                              decoration: BoxDecoration(
+                                                color: (l.hasPpctIssue
+                                                        ? Colors.red
+                                                        : cs.primary)
+                                                    .withValues(alpha: isDark ? 0.16 : 0.08),
+                                                borderRadius: BorderRadius.circular(7),
+                                              ),
+                                              child: Text(
+                                                'PPCT: ${l.ppctRaw.isNotEmpty ? l.ppctRaw : "?"}',
+                                                style: TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: l.hasPpctIssue
+                                                      ? (isDark
+                                                          ? const Color(0xFFFCA5A5)
+                                                          : Colors.red.shade700)
+                                                      : cs.onSurface,
+                                                ),
+                                              ),
+                                            ),
+                                            if (!isHoliday && trangThaiName.isNotEmpty)
                                               Container(
-                                                margin: const EdgeInsets.only(
-                                                    left: 6),
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                        horizontal: 7,
-                                                        vertical: 2),
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 6, vertical: 2),
                                                 decoration: BoxDecoration(
                                                   color: Colors.orange
                                                       .withValues(alpha: 0.15),
-                                                  borderRadius:
-                                                      BorderRadius.circular(8),
+                                                  borderRadius: BorderRadius.circular(7),
                                                 ),
                                                 child: Text(
                                                   trangThaiName,
@@ -2569,47 +2805,10 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                                   ),
                                                 ),
                                               ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 3),
-                                        Text(
-                                          l.tenBai.isNotEmpty
-                                              ? l.tenBai
-                                              : '(Chưa có tên bài — bấm để nhập)',
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: l.tenBai.isNotEmpty
-                                                ? titleColor
-                                                : cs.onSurfaceVariant,
-                                          ),
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Wrap(
-                                          spacing: 8,
-                                          runSpacing: 4,
-                                          crossAxisAlignment:
-                                              WrapCrossAlignment.center,
-                                          children: [
-                                            Text(
-                                              'Tiết PPCT: ${l.ppctRaw.isNotEmpty ? l.ppctRaw : "?"}',
-                                              style: TextStyle(
-                                                fontSize: 13,
-                                                fontWeight: FontWeight.w800,
-                                                color: l.hasPpctIssue
-                                                    ? (isDark
-                                                        ? const Color(
-                                                            0xFFFCA5A5)
-                                                        : Colors.red.shade700)
-                                                    : cs.onSurface,
-                                              ),
-                                            ),
                                             if (isEdited)
                                               Text(
                                                 l.isCustomDraft
-                                                    ? '• Tuần mới / Nháp'
+                                                    ? '• Nháp'
                                                     : '• Đã sửa',
                                                 style: TextStyle(
                                                   fontSize: 11.5,
@@ -2621,17 +2820,20 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                               ),
                                           ],
                                         ),
-                                        if (l.ghiChu.isNotEmpty)
+                                        if (hasMeaningfulNote)
                                           Padding(
                                             padding:
-                                                const EdgeInsets.only(top: 2),
+                                                const EdgeInsets.only(top: 3),
                                             child: Text(
-                                              'Ghi chú: ${l.ghiChu}',
+                                              '📝 ${l.ghiChu}',
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: TextStyle(
                                                 fontSize: 11.5,
-                                                color: cs.onSurfaceVariant,
+                                                fontWeight: FontWeight.w500,
+                                                color: isDark
+                                                    ? const Color(0xFFFDE68A)
+                                                    : Colors.amber.shade900,
                                               ),
                                             ),
                                           ),

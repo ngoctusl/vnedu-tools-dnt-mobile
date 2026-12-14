@@ -836,20 +836,33 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
                             fontSize: 12.5, fontWeight: FontWeight.w600)),
                     Expanded(
                       child: Slider(
-                        value: _settings.volumePercent.toDouble(),
-                        min: 20,
-                        max: 100,
-                        divisions: 8,
-                        label: '${_settings.volumePercent}%',
+                        value: _settings.volumePercent.clamp(0, 500).toDouble(),
+                        min: 0,
+                        max: 500,
+                        divisions: 50,
+                        label: _settings.volumePercent == 0
+                            ? 'Tắt tiếng'
+                            : (_settings.volumePercent > 100
+                                ? '${_settings.volumePercent}% (Boost)'
+                                : '${_settings.volumePercent}%'),
                         onChanged: (v) => setState(() => _settings =
                             _settings.copyWith(volumePercent: v.round())),
                         onChangeEnd: (v) => _update(
                             _settings.copyWith(volumePercent: v.round())),
                       ),
                     ),
-                    Text('${_settings.volumePercent}%',
-                        style: const TextStyle(
-                            fontSize: 12.5, fontWeight: FontWeight.w700)),
+                    Text(
+                      _settings.volumePercent == 0
+                          ? '0%'
+                          : '${_settings.volumePercent}%',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: _settings.volumePercent > 100
+                            ? const Color(0xFFF37021)
+                            : null,
+                      ),
+                    ),
                   ],
                 ),
               ],

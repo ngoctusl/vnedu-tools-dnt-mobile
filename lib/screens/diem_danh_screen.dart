@@ -176,7 +176,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
 
   Future<void> _loadScheduleState() async {
     final settings = await AttendanceScheduleService.loadSettings();
-    final entries = await AttendanceScheduleService.loadEntries();
+    final entries = await AttendanceScheduleService.pruneExpiredEntries();
     if (mounted) {
       setState(() {
         _scheduleSettings = settings;
@@ -749,6 +749,8 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
       code: code,
       submitHour: _scheduleSettings.submitHour,
       submitMinute: _scheduleSettings.submitMinute,
+      endHour: _scheduleSettings.endHour,
+      endMinute: _scheduleSettings.endMinute,
       createdAtIso: DateTime.now().toIso8601String(),
     );
     final updated = await AttendanceScheduleService.upsertEntry(entry);
@@ -758,7 +760,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Đã hẹn tự nhập ${s.hoTen} ($code) lúc ${entry.timeLabel} ngày ${entry.dateLabel}',
+            'Đã hẹn tự nhập ${s.hoTen} ($code) khung ${entry.timeLabel} ngày ${entry.dateLabel}',
           ),
           duration: const Duration(seconds: 2),
         ),
@@ -841,6 +843,8 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
         code: code,
         submitHour: _scheduleSettings.submitHour,
         submitMinute: _scheduleSettings.submitMinute,
+        endHour: _scheduleSettings.endHour,
+        endMinute: _scheduleSettings.endMinute,
         createdAtIso: DateTime.now().toIso8601String(),
       );
       await AttendanceScheduleService.upsertEntry(entry);
@@ -858,7 +862,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(
-            'Đã hẹn tự nhập $queuedCount HS lúc ${_scheduleSettings.timeLabel} hôm nay!',
+            'Đã hẹn tự nhập $queuedCount HS khung ${_scheduleSettings.timeLabel} hôm nay!',
           ),
           backgroundColor: const Color(0xFF0D9488),
         ),
@@ -1026,15 +1030,24 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
     }
   }
 
-  Future<void> _updateScheduleTime(int hour, int minute) async {
+  Future<void> _updateScheduleWindow({
+    required int startHour,
+    required int startMinute,
+    required int endHour,
+    required int endMinute,
+  }) async {
     final next = _scheduleSettings.copyWith(
-      submitHour: hour,
-      submitMinute: minute,
+      submitHour: startHour,
+      submitMinute: startMinute,
+      endHour: endHour,
+      endMinute: endMinute,
     );
     await AttendanceScheduleService.saveSettings(next);
     final updatedEntries = await AttendanceScheduleService.updateAllPendingTime(
-      hour: hour,
-      minute: minute,
+      hour: next.submitHour,
+      minute: next.submitMinute,
+      endHour: next.endHour,
+      endMinute: next.endMinute,
     );
     if (mounted) {
       setState(() {
@@ -1060,7 +1073,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
             final dueCount =
                 _scheduledEntries.where((e) => e.isDue(now)).length;
 
-            Future<void> pickCustomTime() async {
+            Future<void> pickStartTime() async {
               final picked = await showTimePicker(
                 context: ctx,
                 initialTime: TimeOfDay(
@@ -1069,7 +1082,51 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
                 ),
               );
               if (picked != null) {
-                await _updateScheduleTime(picked.hour, picked.minute);
+                int eh = _scheduleSettings.endHour;
+                int em = _scheduleSettings.endMinute;
+                if (eh * 60 + em <= picked.hour * 60 + picked.minute) {
+                  final total =
+                      (picked.hour * 60 + picked.minute + 60).clamp(0, 23 * 60 + 59);
+                  eh = total ~/ 60;
+                  em = total % 60;
+                }
+                await _updateScheduleWindow(
+                  startHour: picked.hour,
+                  startMinute: picked.minute,
+                  endHour: eh,
+                  endMinute: em,
+                );
+                setSheetState(() {});
+              }
+            }
+
+            Future<void> pickEndTime() async {
+              final picked = await showTimePicker(
+                context: ctx,
+                initialTime: TimeOfDay(
+                  hour: _scheduleSettings.endHour,
+                  minute: _scheduleSettings.endMinute,
+                ),
+              );
+              if (picked != null) {
+                final startTotal = _scheduleSettings.submitHour * 60 +
+                    _scheduleSettings.submitMinute;
+                final endTotal = picked.hour * 60 + picked.minute;
+                if (endTotal <= startTotal) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Giờ kết thúc phải sau giờ bắt đầu.'),
+                      duration: Duration(seconds: 2),
+                    ),
+                  );
+                  return;
+                }
+                await _updateScheduleWindow(
+                  startHour: _scheduleSettings.submitHour,
+                  startMinute: _scheduleSettings.submitMinute,
+                  endHour: picked.hour,
+                  endMinute: picked.minute,
+                );
                 setSheetState(() {});
               }
             }
@@ -1162,7 +1219,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
                                         ),
                                         const SizedBox(height: 2),
                                         Text(
-                                          'Chỉ nhập đúng ngày đã hẹn, không đẩy sớm các ngày sau.',
+                                          'Chỉ tự nhập trong khoảng giờ đã chọn cùng ngày. Nếu lỡ quá giờ kết thúc sẽ tự bỏ qua.',
                                           style: TextStyle(
                                             fontSize: 11.5,
                                             color: isDark
@@ -1191,23 +1248,50 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
                                 ],
                               ),
                               const SizedBox(height: 10),
+                              const Text(
+                                'Khoảng giờ tự nhập cùng ngày:',
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700),
+                              ),
+                              const SizedBox(height: 8),
                               Row(
                                 children: [
-                                  const Text(
-                                    'Giờ tự nhập cùng ngày:',
-                                    style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w700),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: pickStartTime,
+                                      icon: const Icon(Icons.access_time_rounded,
+                                          size: 15),
+                                      label: Text(
+                                        'Từ ${_scheduleSettings.startTimeLabel}',
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 12.5),
+                                      ),
+                                    ),
                                   ),
-                                  const Spacer(),
-                                  OutlinedButton.icon(
-                                    onPressed: pickCustomTime,
-                                    icon: const Icon(Icons.access_time_rounded,
-                                        size: 16),
-                                    label: Text(
-                                      _scheduleSettings.timeLabel,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w800),
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 8),
+                                    child: Icon(
+                                      Icons.arrow_forward_rounded,
+                                      size: 18,
+                                      color: isDark
+                                          ? const Color(0xFF94A3B8)
+                                          : const Color(0xFF64748B),
+                                    ),
+                                  ),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: pickEndTime,
+                                      icon: const Icon(Icons.timer_off_outlined,
+                                          size: 15),
+                                      label: Text(
+                                        'Đến ${_scheduleSettings.endTimeLabel}',
+                                        style: const TextStyle(
+                                            fontWeight: FontWeight.w800,
+                                            fontSize: 12.5),
+                                      ),
                                     ),
                                   ),
                                 ],
@@ -1218,21 +1302,27 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
                                 runSpacing: 7,
                                 children: [
                                   for (final preset in const [
-                                    [7, 0, '07:00'],
-                                    [7, 30, '07:30'],
-                                    [8, 0, '08:00'],
-                                    [14, 0, '14:00'],
+                                    [7, 0, 8, 0, '07:00–08:00'],
+                                    [7, 0, 8, 30, '07:00–08:30'],
+                                    [7, 30, 9, 0, '07:30–09:00'],
+                                    [13, 30, 15, 0, '13:30–15:00'],
                                   ])
                                     ChoiceChip(
-                                      label: Text(preset[2] as String),
+                                      label: Text(preset[4] as String),
                                       selected: _scheduleSettings.submitHour ==
                                               preset[0] &&
                                           _scheduleSettings.submitMinute ==
-                                              preset[1],
+                                              preset[1] &&
+                                          _scheduleSettings.endHour ==
+                                              preset[2] &&
+                                          _scheduleSettings.endMinute ==
+                                              preset[3],
                                       onSelected: (_) async {
-                                        await _updateScheduleTime(
-                                          preset[0] as int,
-                                          preset[1] as int,
+                                        await _updateScheduleWindow(
+                                          startHour: preset[0] as int,
+                                          startMinute: preset[1] as int,
+                                          endHour: preset[2] as int,
+                                          endMinute: preset[3] as int,
                                         );
                                         setSheetState(() {});
                                       },
@@ -1259,7 +1349,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
                               borderRadius: BorderRadius.circular(14),
                             ),
                             child: Text(
-                              'Chưa có mục hẹn nào.\nMẹo: Chạm chọn ngày mai (hoặc ngày bất kỳ sắp tới) trên thanh ngày rồi bấm P / K để hẹn trước — sang đúng ngày đó lúc ${_scheduleSettings.timeLabel} app sẽ tự nhập lên vnEdu.',
+                              'Chưa có mục hẹn nào.\nMẹo: Chạm chọn ngày mai (hoặc ngày bất kỳ sắp tới) trên thanh ngày rồi bấm P / K để hẹn trước — sang đúng ngày đó trong khoảng ${_scheduleSettings.timeLabel} app sẽ tự nhập lên vnEdu (nếu lỡ quá giờ sẽ tự bỏ qua).',
                               style: TextStyle(
                                 fontSize: 12.5,
                                 height: 1.4,
@@ -1328,7 +1418,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
                                               fontSize: 13),
                                         ),
                                         Text(
-                                          '${isDue ? "Đã đến giờ" : "Hẹn"} ${e.timeLabel} • Ngày ${e.dateLabel}',
+                                          '${isDue ? "Trong khung giờ" : "Hẹn"} ${e.timeLabel} • Ngày ${e.dateLabel}',
                                           style: TextStyle(
                                             fontSize: 11.5,
                                             color: isDue
@@ -2457,7 +2547,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
                   const SizedBox(width: 7),
                   Expanded(
                     child: Text(
-                      'Ngày sắp tới: bấm P / K để hẹn trước — sang ngày $_selectedDay/$_tableMonth lúc ${_scheduleSettings.timeLabel} app sẽ tự nhập lên vnEdu.',
+                      'Ngày sắp tới: bấm P / K để hẹn trước — sang ngày $_selectedDay/$_tableMonth khung ${_scheduleSettings.timeLabel} app sẽ tự nhập (quá giờ sẽ tự bỏ qua).',
                       style: TextStyle(
                         fontSize: 11.5,
                         fontWeight: FontWeight.w600,

@@ -582,6 +582,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let inlineStatsShowAll = false;
     let inlineStatsOnlyTodayVal = true;
 
+    let inlineStatsSearchQuery = '';
+
     function renderInlineApiStats(report) {
         const card = document.getElementById('inlineApiStatsCard');
         const titleEl = document.getElementById('inlineStatsTitle');
@@ -604,16 +606,38 @@ document.addEventListener('DOMContentLoaded', () => {
         const allFiltered = inlineStatsOnlyTodayVal ? allAllWeek.filter(x => !x.isFuture) : allAllWeek;
         const myTotal = myFiltered.reduce((s, x) => s + (Number(x.soTiet) || 0), 0);
         const allTotal = allFiltered.reduce((s, x) => s + (Number(x.soTiet) || 0), 0);
-        const list = inlineStatsShowAll ? allFiltered : myFiltered;
+
+        const q = inlineStatsSearchQuery.trim().toLowerCase();
+        const baseList = inlineStatsShowAll ? allFiltered : myFiltered;
+        const list = q
+            ? baseList.filter((it) => {
+                const hay = `${it.giaoVien || ''} ${it.lop || ''} ${it.mon || ''} ${it.ngay || ''} ${it.thuLabel || ''}`.toLowerCase();
+                return hay.includes(q);
+            })
+            : baseList;
 
         if (titleEl) {
-            titleEl.textContent = `📊 Thống kê SĐB chưa ký — Tuần ${report.tuan || '?'} (${report.todayStr || ''})`;
+            titleEl.textContent = `📊 Thống kê SĐB — Tuần ${report.tuan || '?'} (${report.todayStr || ''})`;
         }
         if (summaryEl) {
-            summaryEl.innerHTML = `<b>GV:</b> ${escHtml(report.teacherName || '---')} • ` +
-                `<span class="${myTotal > 0 ? 'inline-stats-warn' : 'inline-stats-ok'}">Còn thiếu: ${myTotal} tiết (${myFiltered.length} mục)</span> • ` +
-                `Toàn trường: <b>${allTotal} tiết</b>` +
-                (inlineStatsOnlyTodayVal && report.skippedFuture > 0 ? ` • <span class="inline-stats-muted">Ẩn ${report.skippedFuture} tiết chưa tới</span>` : '');
+            const teacherLabel = escHtml(report.teacherName || 'Giáo viên');
+            summaryEl.innerHTML = `
+                <div class="sdb-kpi-grid">
+                    <div class="sdb-kpi-box ${myTotal > 0 ? 'is-warn' : 'is-ok'}">
+                        <div class="sdb-kpi-num">${myTotal}</div>
+                        <div class="sdb-kpi-lbl">Tiết tôi thiếu</div>
+                    </div>
+                    <div class="sdb-kpi-box is-info">
+                        <div class="sdb-kpi-num">${allTotal}</div>
+                        <div class="sdb-kpi-lbl">Toàn trường thiếu</div>
+                    </div>
+                    <div class="sdb-kpi-box is-neutral">
+                        <div class="sdb-kpi-num">${report.skippedFuture || 0}</div>
+                        <div class="sdb-kpi-lbl">Tiết chưa tới</div>
+                    </div>
+                </div>
+                <div class="sdb-kpi-meta">👤 ${teacherLabel} • ${inlineStatsOnlyTodayVal ? 'Tính đến hôm nay' : 'Cả tuần học'}</div>
+            `;
         }
         if (btnMine) {
             btnMine.textContent = `👤 Của tôi (${myTotal})`;
@@ -624,36 +648,51 @@ document.addEventListener('DOMContentLoaded', () => {
             btnAll.classList.toggle('active', inlineStatsShowAll);
         }
         if (wrapEl) {
-            const colCount = inlineStatsShowAll ? 8 : 7;
-            const rowsHtml = list.length > 0
-                ? list.map((it, idx) => `
-                    <tr class="${it.isFuture ? 'is-future' : ''}">
-                        <td class="c-num">${idx + 1}</td>
-                        <td class="c-date">${escHtml(it.ngay || '—')}</td>
-                        <td class="c-thu">${escHtml(it.thuLabel || '—')} • ${escHtml(it.buoi || '—')}</td>
-                        <td class="c-tiet">${escHtml(it.tiet || '—')}</td>
-                        <td class="c-lop">${escHtml(it.lop || '—')}</td>
-                        <td class="c-mon">${escHtml(it.mon || '—')}</td>
-                        <td class="c-cnt">${escHtml(it.soTiet)}</td>
-                        ${inlineStatsShowAll ? `<td class="c-gv">${escHtml(it.giaoVien || '—')}</td>` : ''}
-                    </tr>`).join('')
-                : `<tr><td colspan="${colCount}" class="inline-stats-empty">🎉 Không còn tiết nào chưa ký ${inlineStatsOnlyTodayVal ? `đến hôm nay (${escHtml(report.todayStr || '')})` : 'trong tuần này'}!</td></tr>`;
+            const searchBarHtml = (baseList.length > 3 || q)
+                ? `<div class="sdb-stats-search-row">
+                    <input type="text" id="inlineStatsSearchInput" class="sdb-stats-search" value="${escHtml(inlineStatsSearchQuery)}" placeholder="🔍 Lọc nhanh theo tên GV, lớp, môn...">
+                </div>`
+                : '';
 
-            wrapEl.innerHTML = `<table class="inline-stats-table">
-                <thead>
-                    <tr>
-                        <th>#</th>
-                        <th>Ngày</th>
-                        <th>Thứ / Buổi</th>
-                        <th>Tiết</th>
-                        <th>Lớp</th>
-                        <th>Môn học</th>
-                        <th>Số tiết</th>
-                        ${inlineStatsShowAll ? '<th>Giáo viên</th>' : ''}
-                    </tr>
-                </thead>
-                <tbody>${rowsHtml}</tbody>
-            </table>`;
+            const cardsHtml = list.length > 0
+                ? `<div class="sdb-stats-cards">` + list.map((it) => {
+                    const cnt = Number(it.soTiet) || 1;
+                    const isFut = !!it.isFuture;
+                    const statusBadge = isFut
+                        ? `<span class="sdb-card-badge is-future">🕒 Chưa tới</span>`
+                        : `<span class="sdb-card-badge is-missing">⚠️ Thiếu ${cnt} tiết</span>`;
+                    const gvLine = inlineStatsShowAll && it.giaoVien
+                        ? `<div class="sdb-card-gv">👤 ${escHtml(it.giaoVien)}</div>`
+                        : '';
+                    return `
+                        <div class="sdb-stat-item ${isFut ? 'is-future' : ''}">
+                            <div class="sdb-stat-left">
+                                <div class="sdb-stat-lop">${escHtml(it.lop || '—')}</div>
+                                <div class="sdb-stat-tiet">Tiết ${escHtml(it.tiet || '—')}</div>
+                            </div>
+                            <div class="sdb-stat-mid">
+                                <div class="sdb-stat-mon">${escHtml(it.mon || '—')}</div>
+                                <div class="sdb-stat-sub">${escHtml(it.thuLabel || '')} • ${escHtml(it.buoi || '')} • ${escHtml(it.ngay || '—')}</div>
+                                ${gvLine}
+                            </div>
+                            <div class="sdb-stat-right">${statusBadge}</div>
+                        </div>`;
+                }).join('') + `</div>`
+                : `<div class="sdb-stats-empty">${q ? '🔍 Không tìm thấy mục nào khớp từ khoá.' : `🎉 Không còn tiết nào chưa ký ${inlineStatsOnlyTodayVal ? `đến hôm nay (${escHtml(report.todayStr || '')})` : 'trong tuần này'}!`}</div>`;
+
+            wrapEl.innerHTML = searchBarHtml + cardsHtml;
+            const searchInp = document.getElementById('inlineStatsSearchInput');
+            if (searchInp) {
+                searchInp.addEventListener('input', (ev) => {
+                    inlineStatsSearchQuery = ev.target.value || '';
+                    renderInlineApiStats(inlineStatsReport);
+                    const again = document.getElementById('inlineStatsSearchInput');
+                    if (again) {
+                        again.focus();
+                        again.setSelectionRange(again.value.length, again.value.length);
+                    }
+                });
+            }
         }
     }
 
@@ -916,6 +955,237 @@ document.addEventListener('DOMContentLoaded', () => {
                 const missHint = missCount > 0 ? ` — <b>Còn ${missCount} tuần đã hết chưa điền!</b>` : '';
                 soKetLbgInfo.innerHTML = `📅 <b>${lopTxt}Tháng ${r.thang} (${r.totalWeeksInMonth} tuần theo LBG)</b>${missHint}<br>${weekBadges}`;
             }
+            renderSoKetLiveWorkspace(r);
+        });
+    }
+
+    const SOKET_DEFAULT_LABELS = {
+        1: 'Số HS đi muộn',
+        2: 'Số HS bỏ tiết',
+        3: 'Không chuẩn bị bài',
+        4: 'Dưới 5.0 / Nhận xét',
+        5: 'Yếu, kém',
+        6: 'Mắc thái độ sai',
+        7: 'Số điểm tốt',
+        8: 'Số việc tốt',
+        9: 'HS được khen',
+        10: 'HS bị phê bình',
+        11: 'Số tiết trống',
+        12: 'Tiết tự quản tốt',
+        13: 'Xếp loại cả lớp',
+    };
+
+    const soKetNoiDungEditor = document.getElementById('soKetNoiDungEditor');
+    const soKetLiveTableWrap = document.getElementById('soKetLiveTableWrap');
+    const soKetSaveFullBtn = document.getElementById('soKetSaveFullBtn');
+    const soKetFillTableLocalBtn = document.getElementById('soKetFillTableLocalBtn');
+    const soKetInsertTplBtn = document.getElementById('soKetInsertTplBtn');
+
+    function updateSoKetRowTotal(tr) {
+        if (!tr) return;
+        const mucId = parseInt(tr.getAttribute('data-muc-id') || '0', 10);
+        const totalTd = tr.querySelector('.sk-total-cell');
+        if (!totalTd) return;
+        if (mucId === 13) {
+            const vals = Array.from(tr.querySelectorAll('select.sk-cell-input')).map(el => (el.value || '').trim()).filter(Boolean);
+            totalTd.textContent = vals.length > 0 ? vals[vals.length - 1] : '—';
+            return;
+        }
+        let sum = 0;
+        let hasAny = false;
+        tr.querySelectorAll('input.sk-cell-input').forEach((inp) => {
+            const v = (inp.value || '').trim();
+            if (v !== '' && !isNaN(Number(v))) {
+                sum += Number(v);
+                hasAny = true;
+            }
+        });
+        totalTd.textContent = hasAny ? String(sum) : '—';
+    }
+
+    function renderSoKetLiveWorkspace(r) {
+        if (!r || !r.isGvcn) return;
+        if (soKetNoiDungEditor) {
+            soKetNoiDungEditor.innerHTML = r.noiDungHtml || '';
+        }
+        if (!soKetLiveTableWrap) return;
+        const totalWeeks = Math.max(1, Math.min(5, parseInt(r.totalWeeksInMonth, 10) || 4));
+        const rowsData = r.existingRows || {};
+        const labels = r.rowLabels || {};
+        const weeksMeta = Array.isArray(r.weeks) ? r.weeks : [];
+        const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+
+        const headerCols = [];
+        for (let w = 1; w <= totalWeeks; w++) {
+            const wm = weeksMeta.find(x => x.weekInMonth === w);
+            const sub = wm ? `<div class="sk-th-sub">T.${wm.tuanHoc}</div>` : '';
+            headerCols.push(`<th>Tuần ${w}${sub}</th>`);
+        }
+
+        const bodyRows = [];
+        for (let m = 1; m <= 13; m++) {
+            const rowObj = rowsData[m] || rowsData[String(m)] || {};
+            const lbl = labels[m] || labels[String(m)] || SOKET_DEFAULT_LABELS[m] || `Mục ${m}`;
+            const cells = [];
+            for (let w = 1; w <= totalWeeks; w++) {
+                const val = rowObj[`tuan-${w}`] != null ? String(rowObj[`tuan-${w}`]).trim() : '';
+                if (m === 13) {
+                    const opts = ['', 'Tốt', 'Khá', 'Đạt', 'Chưa đạt'];
+                    if (val && !opts.includes(val)) opts.push(val);
+                    cells.push(`<td><select class="sk-cell-input sk-select" data-muc="${m}" data-week="${w}">${opts.map(o => `<option value="${esc(o)}"${o === val ? ' selected' : ''}>${o ? esc(o) : '—'}</option>`).join('')}</select></td>`);
+                } else {
+                    cells.push(`<td><input type="text" inputmode="numeric" class="sk-cell-input" data-muc="${m}" data-week="${w}" value="${esc(val)}" placeholder="—"></td>`);
+                }
+            }
+            const isPos = [7, 8, 9, 12, 13].includes(m);
+            bodyRows.push(`<tr data-muc-id="${m}" class="${isPos ? 'sk-row-pos' : ''}">
+                <td class="sk-lbl-cell">${esc(lbl)}</td>
+                ${cells.join('')}
+                <td class="sk-total-cell">—</td>
+            </tr>`);
+        }
+
+        soKetLiveTableWrap.innerHTML = `<table class="soket-live-table">
+            <thead>
+                <tr>
+                    <th class="sk-lbl-th">Chỉ tiêu</th>
+                    ${headerCols.join('')}
+                    <th>Tháng</th>
+                </tr>
+            </thead>
+            <tbody>${bodyRows.join('')}</tbody>
+        </table>`;
+
+        soKetLiveTableWrap.querySelectorAll('tbody tr').forEach((tr) => {
+            updateSoKetRowTotal(tr);
+            tr.querySelectorAll('.sk-cell-input').forEach((el) => {
+                el.addEventListener('input', () => updateSoKetRowTotal(tr));
+                el.addEventListener('change', () => updateSoKetRowTotal(tr));
+            });
+        });
+    }
+
+    function collectSoKetTableRows() {
+        const rows = {};
+        if (!soKetLiveTableWrap) return rows;
+        soKetLiveTableWrap.querySelectorAll('.sk-cell-input').forEach((el) => {
+            const m = parseInt(el.getAttribute('data-muc') || '0', 10);
+            const w = parseInt(el.getAttribute('data-week') || '0', 10);
+            if (!m || !w) return;
+            if (!rows[m]) rows[m] = { muc_id: String(m) };
+            rows[m][`tuan-${w}`] = (el.value || '').trim();
+        });
+        return rows;
+    }
+
+    document.querySelectorAll('.soket-tool-btn[data-cmd]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+            const cmd = btn.getAttribute('data-cmd');
+            if (soKetNoiDungEditor && cmd) {
+                soKetNoiDungEditor.focus();
+                try { document.execCommand(cmd, false, null); } catch (_) {}
+            }
+        });
+    });
+
+    if (soKetInsertTplBtn && soKetNoiDungEditor) {
+        soKetInsertTplBtn.addEventListener('click', () => {
+            const thang = soKetLastStatus?.thang || parseInt(soKetThangEl?.value || '0', 10) || (new Date().getMonth() + 1);
+            const totalW = Math.max(1, Math.min(5, soKetLastStatus?.totalWeeksInMonth || 4));
+            const weeksList = Array.from({ length: totalW }, (_, i) => {
+                const wm = (soKetLastStatus?.weeks || []).find(x => x.weekInMonth === i + 1);
+                const dateInfo = wm ? ` (${wm.tuNgay} – ${wm.denNgay})` : '';
+                return `<li><b>Tuần ${i + 1}${dateInfo}:</b> Ổn định nền nếp, kiểm tra bài cũ, theo dõi chuyên cần và sinh hoạt lớp cuối tuần.</li>`;
+            }).join('');
+            const tpl = `<p><b>I. KẾ HOẠCH CHUNG THÁNG ${thang}:</b></p><ul><li>Duy trì sĩ số, đi học đúng giờ, thực hiện tốt nội quy trường lớp.</li><li>Nâng cao chất lượng học tập, tăng cường truy bài đầu giờ và đôi bạn cùng tiến.</li></ul><p><b>II. KẾ HOẠCH CỤ THỂ TỪNG TUẦN:</b></p><ul>${weeksList}</ul><p><b>III. BIỆN PHÁP THỰC HIỆN:</b></p><ul><li>Phối hợp chặt chẽ với GVBM và phụ huynh học sinh trong quản lý nề nếp, học tập.</li></ul>`;
+            if (soKetNoiDungEditor.innerText.trim().length > 0) {
+                soKetNoiDungEditor.innerHTML += tpl;
+            } else {
+                soKetNoiDungEditor.innerHTML = tpl;
+            }
+            showToast(`Đã chèn khung Kế hoạch Tháng ${thang}`);
+        });
+    }
+
+    if (soKetFillTableLocalBtn) {
+        soKetFillTableLocalBtn.addEventListener('click', () => {
+            if (!soKetLiveTableWrap) return;
+            const cfg = collectSoKetConfig();
+            const totalW = Math.max(1, Math.min(5, soKetLastStatus?.totalWeeksInMonth || 4));
+            const tu = Math.max(1, Math.min(totalW, parseInt(cfg.tuTuan, 10) || 1));
+            const den = Math.max(1, Math.min(totalW, parseInt(cfg.denTuan, 10) || totalW));
+            const sW = Math.min(tu, den);
+            const eW = Math.max(tu, den);
+            const onlyEmpty = soKetOnlyEmptyEl ? soKetOnlyEmptyEl.checked : true;
+            const rand = (a, b) => {
+                const mn = Math.min(parseInt(a, 10) || 0, parseInt(b, 10) || 0);
+                const mx = Math.max(parseInt(a, 10) || 0, parseInt(b, 10) || 0);
+                return Math.floor(Math.random() * (mx - mn + 1)) + mn;
+            };
+            const genVal = (m) => {
+                switch (m) {
+                    case 1: return String(rand(cfg.min_di_muon, cfg.max_di_muon));
+                    case 2: return String(rand(cfg.min_bo_tiet, cfg.max_bo_tiet));
+                    case 3: return String(rand(cfg.min_chuan_bi, cfg.max_chuan_bi));
+                    case 4: return String(rand(cfg.min_duoi_5, cfg.max_duoi_5));
+                    case 5: return String(rand(cfg.min_yeu_kem, cfg.max_yeu_kem));
+                    case 6: return String(rand(cfg.min_thai_do, cfg.max_thai_do));
+                    case 7: return String(rand(cfg.min_diem_tot, cfg.max_diem_tot));
+                    case 8: return String(rand(cfg.min_viec_tot, cfg.max_viec_tot));
+                    case 9: return String(rand(cfg.min_khen, cfg.max_khen));
+                    case 10: return String(rand(cfg.min_phe_binh, cfg.max_phe_binh));
+                    case 11: return String(rand(cfg.min_tiet_trong, cfg.max_tiet_trong));
+                    case 12: return String(rand(cfg.min_tu_quan, cfg.max_tu_quan));
+                    case 13: return String(cfg.xepLoaiChung || 'Tốt');
+                    default: return '';
+                }
+            };
+            let filledCols = 0;
+            for (let w = sW; w <= eW; w++) {
+                if (onlyEmpty) {
+                    const colInputs = Array.from(soKetLiveTableWrap.querySelectorAll(`.sk-cell-input[data-week="${w}"]`));
+                    const nonEmpty = colInputs.filter(el => (el.value || '').trim() !== '').length;
+                    if (nonEmpty >= 4) continue;
+                }
+                for (let m = 1; m <= 13; m++) {
+                    const el = soKetLiveTableWrap.querySelector(`.sk-cell-input[data-muc="${m}"][data-week="${w}"]`);
+                    if (el) el.value = genVal(m);
+                }
+                filledCols++;
+            }
+            soKetLiveTableWrap.querySelectorAll('tbody tr').forEach(updateSoKetRowTotal);
+            if (filledCols === 0) {
+                soKetStatus.textContent = 'ℹ️ Các tuần chọn đã có số liệu (bỏ tick "Chỉ điền tuần chưa có số liệu" nếu muốn điền đè).';
+            } else {
+                soKetStatus.textContent = `🎲 Đã điền thử ${filledCols} tuần vào bảng — xem lại rồi bấm "💾 Lưu Kế hoạch & Sơ kết".`;
+                showToast(`Đã điền thử ${filledCols} tuần`);
+            }
+        });
+    }
+
+    if (soKetSaveFullBtn) {
+        soKetSaveFullBtn.addEventListener('click', () => {
+            if (!hasChromeRuntime) return;
+            const thangVal = parseInt(soKetThangEl?.value || '0', 10) || (soKetLastStatus?.thang || 0);
+            const rows = collectSoKetTableRows();
+            const noiDungHtml = soKetNoiDungEditor ? soKetNoiDungEditor.innerHTML : '';
+            soKetSaveFullBtn.disabled = true;
+            soKetStatus.textContent = '💾 Đang lưu Kế hoạch tháng/tuần & Bảng Sơ kết lên vnEdu...';
+            chrome.runtime.sendMessage({
+                action: 'MOBILE_SOKET_SAVE_FULL',
+                payload: { thang: thangVal, noiDungHtml, rows }
+            }, (response) => {
+                soKetSaveFullBtn.disabled = false;
+                const r = response?.result || response;
+                if (chrome.runtime.lastError || !r || !r.ok) {
+                    const err = chrome.runtime.lastError?.message || r?.error || 'Lưu thất bại.';
+                    soKetStatus.textContent = '❌ ' + err;
+                    return;
+                }
+                soKetStatus.textContent = `✅ Đã lưu Kế hoạch & Bảng Sơ kết Tháng ${r.thang}${r.lopName ? ' • Lớp ' + r.lopName : ''} lên vnEdu!`;
+                showToast(`Đã lưu Tháng ${r.thang}`);
+                refreshSoKetStatusFromApi(true);
+            });
         });
     }
 
@@ -1858,19 +2128,147 @@ document.addEventListener('DOMContentLoaded', () => {
         lbgRefreshFilesBtn.addEventListener('click', () => loadLbgFolderFilesInline(false));
     }
 
+    function openInlineKySoPdfPreview(fid, fname, furl) {
+        const doc = document;
+        doc.getElementById('vnedu-dnt-panel-pdf-preview-modal')?.remove();
+        const pvOverlay = doc.createElement('div');
+        pvOverlay.id = 'vnedu-dnt-panel-pdf-preview-modal';
+        pvOverlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.78);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:8px;font-family:"Segoe UI",Arial,sans-serif;';
+        const pvCard = doc.createElement('div');
+        pvCard.style.cssText = 'background:#ffffff;border-radius:12px;width:98vw;max-width:980px;height:94vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,0.48);overflow:hidden;border:2px solid #0284c7;';
+        pvCard.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 10px;background:linear-gradient(135deg,#0369a1,#0284c7);color:#fff;gap:6px;flex-shrink:0;">
+                <div style="min-width:0;flex:1;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📄 ${escHtmlLbg(fname)}</div>
+                <button type="button" id="vnedu-dnt-panel-pv-share" style="display:none;background:#10b981;color:#fff;border:none;padding:5px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;flex-shrink:0;">📤 Tải / Chia sẻ</button>
+                <button type="button" id="vnedu-dnt-panel-pv-close" style="background:#dc2626;color:#fff;border:none;padding:5px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;flex-shrink:0;">✕ Đóng</button>
+            </div>
+            <div id="vnedu-dnt-panel-pv-loading" style="padding:24px 16px;text-align:center;font-size:13px;color:#475569;font-weight:600;">⏳ Đang tải file PDF đã ký...</div>
+            <div id="vnedu-dnt-panel-pv-pages" style="display:none;flex:1;overflow:auto;-webkit-overflow-scrolling:touch;background:#334155;padding:10px;text-align:center;"></div>
+            <iframe id="vnedu-dnt-panel-pv-iframe" style="display:none;flex:1;width:100%;height:100%;border:none;background:#525659;"></iframe>
+        `;
+        pvOverlay.appendChild(pvCard);
+        doc.body.appendChild(pvOverlay);
+
+        let blobUrlToRevoke = '';
+        let loadedPdfBytes = null;
+        const closePv = () => {
+            if (blobUrlToRevoke) {
+                try { URL.revokeObjectURL(blobUrlToRevoke); } catch (_) {}
+                blobUrlToRevoke = '';
+            }
+            pvOverlay.remove();
+            doc.removeEventListener('keydown', onEsc);
+        };
+        const onEsc = (ev) => { if (ev.key === 'Escape') closePv(); };
+        doc.addEventListener('keydown', onEsc);
+        pvOverlay.addEventListener('click', (ev) => { if (ev.target === pvOverlay) closePv(); });
+        pvCard.querySelector('#vnedu-dnt-panel-pv-close').addEventListener('click', closePv);
+
+        const shareBtn = pvCard.querySelector('#vnedu-dnt-panel-pv-share');
+        if (shareBtn) {
+            shareBtn.addEventListener('click', async () => {
+                if (!loadedPdfBytes) return;
+                const safeName = (fname && fname.toLowerCase().endsWith('.pdf')) ? fname : ((fname || 'HoSo_LBG') + '.pdf');
+                if (typeof window.__dntShareFile === 'function') {
+                    await window.__dntShareFile(loadedPdfBytes, safeName, 'application/pdf');
+                } else {
+                    const url = URL.createObjectURL(new Blob([loadedPdfBytes], { type: 'application/pdf' }));
+                    const a = doc.createElement('a');
+                    a.href = url;
+                    a.download = safeName;
+                    doc.body.appendChild(a);
+                    a.click();
+                    a.remove();
+                    setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_) {} }, 3000);
+                }
+            });
+        }
+
+        const loadEl = pvCard.querySelector('#vnedu-dnt-panel-pv-loading');
+        const pagesEl = pvCard.querySelector('#vnedu-dnt-panel-pv-pages');
+        const ifrEl = pvCard.querySelector('#vnedu-dnt-panel-pv-iframe');
+
+        (async () => {
+            try {
+                const resolveResp = await new Promise((resolve) => {
+                    chrome.runtime.sendMessage({
+                        action: 'PREVIEW_KYSO_FOLDER_FILE',
+                        options: {
+                            folderId: selectedKySoFolderId,
+                            fileId: fid,
+                            fileName: fname,
+                            fallbackUrl: furl,
+                            resolveOnly: true
+                        }
+                    }, (r) => resolve(r?.result || r || null));
+                });
+                const fetchTargetUrl = String(resolveResp?.fetchTargetUrl || resolveResp?.objUrl || resolveResp?.fileUrl || furl || '').trim();
+                const fileUrl = String(resolveResp?.fileUrl || furl || '').trim();
+                let shown = false;
+
+                if (fetchTargetUrl) {
+                    const b64Res = await new Promise((resolve) => {
+                        chrome.runtime.sendMessage({ action: 'FETCH_PDF_BASE64', url: fetchTargetUrl }, (r) => {
+                            resolve(!chrome.runtime.lastError && r?.ok && r.base64 ? r.base64 : '');
+                        });
+                    });
+                    if (b64Res) {
+                        const bin = atob(b64Res);
+                        const u8 = new Uint8Array(bin.length);
+                        for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+                        loadedPdfBytes = u8;
+                        if (shareBtn) shareBtn.style.display = 'inline-block';
+
+                        const renderRes = await new Promise((resolve) => {
+                            chrome.runtime.sendMessage({ action: 'RENDER_PDF_PAGES', base64: b64Res, maxPages: 20 }, (r) => {
+                                resolve(!chrome.runtime.lastError && r?.ok && Array.isArray(r.pages) && r.pages.length > 0 ? r : null);
+                            });
+                        });
+                        if (renderRes && pagesEl) {
+                            pagesEl.innerHTML = renderRes.pages.map((src, idx) =>
+                                `<div style="margin-bottom:10px;"><div style="font-size:11px;color:#cbd5e1;margin-bottom:4px;">Trang ${idx + 1}/${renderRes.pageCount || renderRes.pages.length}</div><img src="${src}" style="width:100%;max-width:100%;height:auto;border-radius:6px;box-shadow:0 3px 12px rgba(0,0,0,0.3);background:#fff;display:block;margin:0 auto;"></div>`
+                            ).join('');
+                            pagesEl.style.display = 'block';
+                            loadEl.style.display = 'none';
+                            shown = true;
+                        } else {
+                            try {
+                                blobUrlToRevoke = URL.createObjectURL(new Blob([u8], { type: 'application/pdf' }));
+                                ifrEl.src = blobUrlToRevoke;
+                                ifrEl.style.display = 'block';
+                                loadEl.style.display = 'none';
+                                shown = true;
+                            } catch (_) {}
+                        }
+                    }
+                }
+                if (!shown && fileUrl) {
+                    ifrEl.src = fileUrl;
+                    ifrEl.style.display = 'block';
+                    loadEl.style.display = 'none';
+                    shown = true;
+                }
+                if (!shown) {
+                    loadEl.textContent = '❌ ' + (resolveResp?.error || 'Không tải được nội dung PDF. Hãy kiểm tra phiên đăng nhập vnEdu rồi thử lại.');
+                    loadEl.style.color = '#dc2626';
+                }
+            } catch (err) {
+                loadEl.textContent = '❌ Lỗi xem PDF: ' + (err?.message || 'Không xác định');
+                loadEl.style.color = '#dc2626';
+            }
+        })();
+    }
+
     if (lbgFolderFilesList) {
         lbgFolderFilesList.addEventListener('click', (e) => {
             const pvLink = e.target.closest('.lbg-kyso-preview-link');
             if (pvLink) {
                 e.preventDefault();
                 const fid = pvLink.getAttribute('data-file-id');
-                const fname = pvLink.getAttribute('data-file-name') || '';
+                const fname = pvLink.getAttribute('data-file-name') || ('ID ' + fid);
                 const furl = pvLink.getAttribute('data-file-url') || '';
                 if (fid && hasChromeRuntime) {
-                    chrome.runtime.sendMessage({
-                        action: 'PREVIEW_KYSO_FOLDER_FILE',
-                        options: { folderId: selectedKySoFolderId, fileId: fid, fileName: fname, fallbackUrl: furl }
-                    }, () => {});
+                    openInlineKySoPdfPreview(fid, fname, furl);
                 }
                 return;
             }
@@ -6390,8 +6788,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 return;
             }
 
+            const normNameMe = (v) => String(v || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/gi, 'd').replace(/\s+/g, ' ').trim().toLowerCase();
+            const myTeacherNameRaw = (document.getElementById('tenGiaoVien')?.value || latestSchoolData?.teacherName || '').trim();
+            const myTeacherKey = normNameMe(myTeacherNameRaw);
+
             let sumSdb = 0, sumExtra = 0, sumAll = 0, sumQuota = 0, sumOt = 0, sumMoney = 0;
             const rowsHtml = filtered.map((s, idx) => {
+                const isMe = !!(myTeacherKey && normNameMe(s.name) === myTeacherKey);
                 sumSdb += s.taught;
                 sumExtra += s.extraTotal;
                 sumAll += s.totalWithExtra;
@@ -6405,10 +6808,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 subParts.push(`HSL ${s.hsl.toFixed(2)}${s.pcTn > 0 ? ' • TN ' + s.pcTn + '%' : ''}`);
                 if (s.projectedAdded > 0) subParts.push(`+${s.projectedAdded} dự kiến T${latestProjectedInfo.currentWeek}`);
                 const subNote = `<div class="school-ot-subnote">${escKhdh(subParts.join(' • '))}</div>`;
+                const meBadge = isMe ? '<span class="school-ot-me-badge">⭐ Bạn</span>' : '';
                 return `
-                    <tr>
+                    <tr class="${isMe ? 'school-ot-me-row' : ''}">
                         <td style="text-align:center;">${idx + 1}</td>
-                        <td class="school-ot-gv-cell" style="text-align:left;"><b>${escKhdh(s.name)}</b>${buildRoleBadgeHtml(s.roleCode)}${subNote}</td>
+                        <td class="school-ot-gv-cell" style="text-align:left;"><b class="${isMe ? 'school-ot-me-name' : ''}">${escKhdh(s.name)}</b>${meBadge}${buildRoleBadgeHtml(s.roleCode)}${subNote}</td>
                         <td style="text-align:center;">${fmtNum(s.taught)}</td>
                         <td style="text-align:center;">${fmtNum(s.extraTotal)}</td>
                         <td style="text-align:center;font-weight:700;">${fmtNum(s.totalWithExtra)}</td>
