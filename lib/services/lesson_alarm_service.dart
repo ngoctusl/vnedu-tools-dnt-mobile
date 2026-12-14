@@ -1413,7 +1413,7 @@ class LessonAlarmService {
     if (finishedUnsigned.isNotEmpty) {
       final sample = finishedUnsigned
           .take(2)
-          .map((e) => '${e.lop} T${e.tietTkb}')
+          .map((e) => '${e.lop} T${e.tiet}')
           .join(', ');
       lines.add(
         '• ${finishedUnsigned.length} tiết chưa ký SĐB${sample.isNotEmpty ? ' ($sample${finishedUnsigned.length > 2 ? '...' : ''})' : ''}',

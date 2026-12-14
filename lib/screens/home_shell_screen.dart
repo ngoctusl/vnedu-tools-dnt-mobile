@@ -2361,6 +2361,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               },
               onJumpToAccounts: () => setState(() => _currentTab = 4),
               onToggleLockScreenTodo: (val) async {
+                if (val) {
+                  await LessonAlarmService.instance.requestPermissions();
+                }
                 final next = _bellSettings.copyWith(lockScreenTodoPinned: val);
                 if (mounted) {
                   setState(() => _bellSettings = next);
