@@ -22,6 +22,7 @@ import '../services/attendance_schedule_service.dart';
 import '../services/auto_activity_log_service.dart';
 import 'auto_log_screen.dart';
 import 'diem_danh_screen.dart';
+import 'lop_va_anh_screen.dart';
 import 'giao_an_screen.dart';
 import 'khdh_lbg_screen.dart';
 import '../services/daily_reminder_service.dart';
@@ -50,6 +51,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   int _kySoOpenTrigger = 0;
   int _giaoAnOpenTrigger = 0;
   int _diemDanhOpenTrigger = 0;
+  int _lopVaAnhOpenTrigger = 0;
   int _previousNavTab = 0;
   int? _jumpWeekNum;
   int? _jumpThuNum;
@@ -116,6 +118,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'color': Color(0xFF0D9488),
       'title': 'Điểm danh GVCN',
       'sub': 'Điểm danh ngày & báo cáo',
+    },
+    {
+      'id': '__native_lop_va_anh',
+      'icon': Icons.badge_rounded,
+      'color': Color(0xFF0284C7),
+      'title': 'Lớp & Ảnh',
+      'sub': 'Sửa hồ sơ & ảnh thẻ AI',
     },
     {
       'id': 'soket',
@@ -566,6 +575,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         _showToast('Đã tự nhập điểm danh hẹn trước ($submitted HS) lên vnEdu!');
         if (_currentTab == 13) {
           setState(() => _diemDanhOpenTrigger++);
+        }
+        if (_currentTab == 14) {
+          setState(() => _lopVaAnhOpenTrigger++);
         }
       }
     } catch (e) {
@@ -1452,7 +1464,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   Future<void> _openAppFeature(String tabId, String title) async {
     if (tabId == '__native_khdh') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 6;
@@ -1461,7 +1473,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_kyso_sdth') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 8;
@@ -1471,7 +1483,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_daily_reminder') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 9;
@@ -1480,7 +1492,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_student_count') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 10;
@@ -1489,7 +1501,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_auto_log') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 11;
@@ -1499,7 +1511,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_giao_an') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 12;
@@ -1509,7 +1521,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_diem_danh') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 13;
@@ -1517,8 +1529,18 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       });
       return;
     }
+    if (tabId == '__native_lop_va_anh') {
+      setState(() {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) {
+          _previousNavTab = _currentTab;
+        }
+        _currentTab = 14;
+        _lopVaAnhOpenTrigger++;
+      });
+      return;
+    }
     setState(() {
-      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
+      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) {
         _previousNavTab = _currentTab;
       }
       _activeFeatureTitle = title;
@@ -1691,7 +1713,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
   Future<bool> _handleBackGesture() async {
-    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13) {
+    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14) {
       setState(() => _currentTab = _previousNavTab);
       return false;
     }
@@ -1937,6 +1959,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         return 'Quản lý Giáo án';
       case 13:
         return 'Điểm danh GVCN';
+      case 14:
+        return 'Lớp & Ảnh';
       default:
         return 'VnEdu Tools - DNT';
     }
@@ -2024,7 +2048,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       );
     }
 
-    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13;
+    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14;
 
     return Container(
       decoration: BoxDecoration(
@@ -2174,7 +2198,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13)
+          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: () =>
@@ -2183,7 +2207,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               : null,
           title: Row(
             children: [
-              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) ...[
+              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14) ...[
                 Container(
                   width: 34,
                   height: 34,
@@ -2680,6 +2704,29 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             // 13: Điểm danh học sinh GVCN
             DiemDanhScreen(
               openTrigger: _diemDanhOpenTrigger,
+              onBridgeCall: (action, payload) async {
+                if (_bridge.pageController == null) {
+                  return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
+                }
+                final resp = await _bridge.handleRuntimeMessage(
+                  source: 'panel',
+                  message: {'action': action, 'payload': payload},
+                  onToast: _showToast,
+                );
+                if (resp is Map && resp['result'] is Map) {
+                  return Map<String, dynamic>.from(resp['result'] as Map);
+                }
+                if (resp is Map) {
+                  return Map<String, dynamic>.from(resp);
+                }
+                return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+              },
+              onOpenVnEduWeb: _switchBackToVnEduTab,
+            ),
+
+            // 14: Lớp & Ảnh học sinh (GVCN + AI ảnh thẻ)
+            LopVaAnhScreen(
+              openTrigger: _lopVaAnhOpenTrigger,
               onBridgeCall: (action, payload) async {
                 if (_bridge.pageController == null) {
                   return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};

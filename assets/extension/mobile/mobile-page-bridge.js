@@ -4017,6 +4017,496 @@
     }
   }
 
+
+  // =========================================================================
+  // LỚP & ẢNH HỌC SINH (GVCN — Xem/Sửa hồ sơ & Tải ảnh thẻ nhanh)
+  // =========================================================================
+  let _hsCatalogCache = null;
+
+  function _hsCleanStr(v) {
+    if (v === null || v === undefined) return '';
+    return String(v).trim();
+  }
+
+  function _hsFormatDateDdMmYyyy(val) {
+    const s = _hsCleanStr(val);
+    if (!s) return '';
+    if (/^\d{2}\/\d{2}\/\d{4}$/.test(s)) return s;
+    const mIso = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+    if (mIso) return `${mIso[3]}/${mIso[2]}/${mIso[1]}`;
+    const mDash = s.match(/^(\d{2})-(\d{2})-(\d{4})/);
+    if (mDash) return `${mDash[1]}/${mDash[2]}/${mDash[3]}`;
+    return s;
+  }
+
+  function _hsHasRealPhoto(st) {
+    const imgId = _hsCleanStr(st?.image_id);
+    const imgUrl = _hsCleanStr(st?.image_url);
+    if (imgId && imgId !== '0' && imgId !== '106512') return true;
+    if (imgUrl && !imgUrl.includes('106512') && !imgUrl.includes('no-avatar') && !imgUrl.includes('default')) {
+      return true;
+    }
+    return false;
+  }
+
+  function _hsBuildThumbUrl(origin, st) {
+    const imgId = _hsCleanStr(st?.image_id);
+    const imgUrl = _hsCleanStr(st?.image_url);
+    if (imgId && imgId !== '0' && imgId !== '106512') {
+      return `${origin}/v5/file/thumb/100/${encodeURIComponent(imgId)}.jpg`;
+    }
+    if (imgUrl && !imgUrl.includes('106512')) {
+      if (imgUrl.startsWith('http://') || imgUrl.startsWith('https://')) return imgUrl;
+      if (imgUrl.startsWith('/')) return `${origin}${imgUrl}`;
+      return `${origin}/v5/${imgUrl}`;
+    }
+    return '';
+  }
+
+  function _hsBuildFullPhotoUrl(origin, st) {
+    const imgId = _hsCleanStr(st?.image_id);
+    if (imgId && imgId !== '0' && imgId !== '106512') {
+      return `${origin}/v5/file/download/${encodeURIComponent(imgId)}.html`;
+    }
+    return _hsBuildThumbUrl(origin, st);
+  }
+
+  async function _hsFetchImageAsDataUrl(url) {
+    if (!url) return '';
+    try {
+      const resp = await fetch(url, { credentials: 'include' });
+      if (!resp.ok) return '';
+      const blob = await resp.blob();
+      if (!blob || blob.size < 100) return '';
+      return await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  async function hsGetClasses() {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+
+    const url = `${origin}/v5/?call=edu.lop_hoc.getLopAndMonChuyen&app_status_lop_hoc=*&nam_hoc=${encodeURIComponent(year)}&_dc=${Date.now()}&my_user_id=${encodeURIComponent(uid || '')}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    if (!resp.ok) return { ok: false, error: `Không tải được danh sách lớp (HTTP ${resp.status}).` };
+    const data = await resp.json();
+    const rows = Array.isArray(data?.aRoot) ? data.aRoot : (Array.isArray(data) ? data : []);
+
+    const classes = rows.map((r) => ({
+      id: _hsCleanStr(r.id),
+      ten: _hsCleanStr(r.ten),
+      khoi: _hsCleanStr(r.khoi),
+      sy_so: parseInt(r.sy_so || '0', 10) || 0,
+      hotengv: _hsCleanStr(r.hotengv),
+      is_chunhiem: _hsCleanStr(r.is_chunhiem) === '1',
+      gvcn_sua: _hsCleanStr(r.gvcn_sua) === '1',
+    })).filter((c) => c.id && c.ten);
+
+    const cnClass = classes.find((c) => c.is_chunhiem) || classes.find((c) => c.gvcn_sua) || classes[0] || null;
+    return {
+      ok: true,
+      year: String(year),
+      classes,
+      defaultLopId: cnClass ? cnClass.id : '',
+    };
+  }
+
+  async function hsGetStudents(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+
+    const lopId = _hsCleanStr(payload?.lopId);
+    if (!lopId) return { ok: false, error: 'Thiếu mã lớp học.' };
+
+    const url = `${origin}/v5/?call=edu.hoc_sinh.getHocSinh&lop_id=${encodeURIComponent(lopId)}&nam_hoc=${encodeURIComponent(year)}&check=1&limit=200&_dc=${Date.now()}&my_user_id=${encodeURIComponent(uid || '')}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, { credentials: 'include', headers: { 'X-Requested-With': 'XMLHttpRequest' } });
+    if (!resp.ok) return { ok: false, error: `Không tải được danh sách học sinh (HTTP ${resp.status}).` };
+    const data = await resp.json();
+    const rows = Array.isArray(data?.aRoot) ? data.aRoot : (Array.isArray(data) ? data : []);
+
+    const students = rows.map((st, idx) => {
+      const hasPhoto = _hsHasRealPhoto(st);
+      return {
+        id: _hsCleanStr(st.id || st.hoc_sinh_id),
+        stt: parseInt(st.stt || String(idx + 1), 10) || (idx + 1),
+        ma_hs: _hsCleanStr(st.ma_hoc_sinh || st.ma_hs),
+        moet_id: _hsCleanStr(st.moet_id),
+        ho_ten: _hsCleanStr(st.ho_ten || st.full_name),
+        ngay_sinh: _hsFormatDateDdMmYyyy(st.ngay_sinh_text || st.ngay_sinh),
+        gioi_tinh: _hsCleanStr(st.gioi_tinh),
+        dan_toc: _hsCleanStr(st.dan_toc),
+        ma_dinh_danh: _hsCleanStr(st.ma_dinh_danh || st.citizen_id || st.cmt),
+        sll_mobile: _hsCleanStr(st.sll_mobile),
+        dia_chi: _hsCleanStr(st.dia_chi),
+        dia_chi2: _hsCleanStr(st.dia_chi2),
+        loai_cu_tru: _hsCleanStr(st.loai_cu_tru),
+        loai_cu_tru_text: _hsCleanStr(st.loai_cu_tru_text),
+        image_id: _hsCleanStr(st.image_id),
+        hasPhoto,
+        thumbUrl: hasPhoto ? _hsBuildThumbUrl(origin, st) : '',
+        fullPhotoUrl: hasPhoto ? _hsBuildFullPhotoUrl(origin, st) : '',
+        raw: st,
+      };
+    });
+
+    return {
+      ok: true,
+      lopId,
+      year: String(year),
+      total: students.length,
+      students,
+    };
+  }
+
+  async function hsFetchThumbs(payload) {
+    const items = Array.isArray(payload?.items) ? payload.items.slice(0, 20) : [];
+    const results = {};
+    const concurrency = 4;
+    let cursor = 0;
+
+    async function worker() {
+      while (cursor < items.length) {
+        const cur = items[cursor++];
+        if (!cur || !cur.id || !cur.url) continue;
+        const dataUrl = await _hsFetchImageAsDataUrl(cur.url);
+        if (dataUrl) results[String(cur.id)] = dataUrl;
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(concurrency, items.length) }, () => worker()));
+    return { ok: true, thumbs: results };
+  }
+
+  async function hsGetStudentExtra(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+
+    const hsId = _hsCleanStr(payload?.hsId);
+    const photoUrl = _hsCleanStr(payload?.fullPhotoUrl || payload?.thumbUrl);
+
+    let health = {};
+    if (hsId) {
+      try {
+        const body = new URLSearchParams({
+          my_token: token,
+          my_user_id: String(uid || ''),
+          app_nam_hoc: String(year),
+          hoc_sinh_id: hsId,
+          nam_hoc: String(year),
+        });
+        const resp = await fetch(
+          `${origin}/v5/?call=edu.hoc_sinh.getLatestSucKhoe&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
+          {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: body.toString(),
+          }
+        );
+        if (resp.ok) {
+          const j = await resp.json();
+          if (j && typeof j === 'object') health = j;
+        }
+      } catch (_) {}
+    }
+
+    if (!_hsCatalogCache) {
+      const fetchCat = async (callName) => {
+        try {
+          const u = `${origin}/v5/?call=${encodeURIComponent(callName)}&_dc=${Date.now()}&my_user_id=${encodeURIComponent(uid || '')}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+          const r = await fetch(u, { credentials: 'include' });
+          if (!r.ok) return [];
+          const arr = await r.json();
+          return Array.isArray(arr) ? arr : [];
+        } catch (_) {
+          return [];
+        }
+      };
+      const [dienChinhSach, khuyetTat, dienUuTien, dienUuDai, khuVuc, banTru] = await Promise.all([
+        fetchCat('edu.dien_uu_tien_tn.getDMDienChinhSach'),
+        fetchCat('edu.dien_uu_tien_tn.getDMKhuyetTat'),
+        fetchCat('edu.dien_uu_tien_tn.getDMDienUuTien'),
+        fetchCat('edu.dien_uu_tien_tn.getDMDienUuDai'),
+        fetchCat('edu.hoc_sinh.getListKhuVuc'),
+        fetchCat('edu.hoc_sinh.getListHocBanTru'),
+      ]);
+      _hsCatalogCache = { dienChinhSach, khuyetTat, dienUuTien, dienUuDai, khuVuc, banTru };
+    }
+
+    let photoDataUrl = '';
+    if (photoUrl) {
+      photoDataUrl = await _hsFetchImageAsDataUrl(photoUrl);
+    }
+
+    return {
+      ok: true,
+      health,
+      catalogs: _hsCatalogCache,
+      photoDataUrl,
+    };
+  }
+
+  async function hsUploadPhoto(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+
+    const hsId = _hsCleanStr(payload?.hsId);
+    let b64 = _hsCleanStr(payload?.base64);
+    if (!b64) return { ok: false, error: 'Không có dữ liệu ảnh để tải lên.' };
+    if (b64.includes(',')) b64 = b64.split(',').pop();
+
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: String(year),
+      dataBase64: b64,
+      hs_id: hsId || '0',
+    });
+
+    const url = `${origin}/v5/?call=app.edu.hocsinh.hoc_sinh.uploadAnh&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    const txt = (await resp.text()).trim();
+    if (!resp.ok) return { ok: false, error: `Tải ảnh lên thất bại (HTTP ${resp.status}).` };
+    try {
+      const json = JSON.parse(txt);
+      if (!json || json.success === false || !json.file_id) {
+        return { ok: false, error: _hsCleanStr(json?.msg || json?.message || 'vnEdu từ chối tải ảnh lên.') };
+      }
+      return {
+        ok: true,
+        file_id: String(json.file_id),
+        image_url: `/v5/file/download/${json.file_id}.html`,
+        msg: _hsCleanStr(json.msg || 'Tải ảnh thành công'),
+      };
+    } catch (_) {
+      return { ok: false, error: `Phản hồi không hợp lệ khi tải ảnh: ${txt.slice(0, 140)}` };
+    }
+  }
+
+  function _hsBuildSaveFormData(raw, health, edits, year, newImageId) {
+    const r = Object.assign({}, raw || {});
+    const h = Object.assign({}, health || {});
+    const e = Object.assign({}, edits || {});
+
+    const pick = (key, fallback = '') => {
+      if (e[key] !== undefined && e[key] !== null) return String(e[key]);
+      if (r[key] !== undefined && r[key] !== null) return String(r[key]);
+      return String(fallback);
+    };
+    const pickH = (key, fallback = '') => {
+      if (e[key] !== undefined && e[key] !== null) return String(e[key]);
+      if (h[key] !== undefined && h[key] !== null) return String(h[key]);
+      if (r[key] !== undefined && r[key] !== null) return String(r[key]);
+      return String(fallback);
+    };
+
+    const imgId = newImageId ? String(newImageId) : pick('image_id', '0');
+    const imgUrl = newImageId
+      ? `/v5/file/download/${newImageId}.html`
+      : (imgId && imgId !== '0' ? `/v5/file/download/${imgId}.html` : pick('image_url', ''));
+
+    const hsId = pick('id', pick('hoc_sinh_id', ''));
+    const ngaySinh = _hsFormatDateDdMmYyyy(e.ngay_sinh !== undefined ? e.ngay_sinh : (r.ngay_sinh_text || r.ngay_sinh));
+    const ngayVaoTruong = _hsFormatDateDdMmYyyy(e.ngay_vao_truong !== undefined ? e.ngay_vao_truong : (r.ngay_vao_truong_text || r.ngay_vao_truong));
+
+    const fd = new FormData();
+    const fields = [
+      ['xac_nhan_xoa_diem_danh', '0'],
+      ['image_id', imgId],
+      ['id', hsId],
+      ['check_so_danh_bo', ''],
+      ['lop_hoc_id', pick('lop_hoc_id', '')],
+      ['ma_hoc_sinh', pick('ma_hoc_sinh', pick('ma_hs', ''))],
+      ['moet_id', pick('moet_id', '')],
+      ['so_danh_bo', pick('so_danh_bo', '')],
+      ['ngay_vao_truong', ngayVaoTruong],
+      ['ho_ten', pick('ho_ten', pick('full_name', ''))],
+      ['ngay_sinh', ngaySinh],
+      ['sll_phone', pick('sll_phone', '')],
+      ['dia_chi_tinh_id', pick('dia_chi_tinh_id', '0')],
+      ['dia_chi_xa_id', pick('dia_chi_xa_id', '0')],
+      ['dia_chi', pick('dia_chi', '')],
+      ['khu_dan_cu_hn', pick('khu_dan_cu_hn', '0')],
+      ['ho_khau_tinh_id', pick('ho_khau_tinh_id', '0')],
+      ['ho_khau_xa_id', pick('ho_khau_xa_id', '0')],
+      ['ho_khau', pick('ho_khau', '')],
+      ['khu_dan_cu_hk', pick('khu_dan_cu_hk', '0')],
+      ['que_quan_tinh_id', pick('que_quan_tinh_id', '0')],
+      ['que_quan_xa_id', pick('que_quan_xa_id', '0')],
+      ['que_quan', pick('que_quan', '')],
+      ['noi_sinh_tinh_id', pick('noi_sinh_tinh_id', '0')],
+      ['noi_sinh_xa_id', pick('noi_sinh_xa_id', '0')],
+      ['noi_sinh', pick('noi_sinh', '')],
+      ['noi_khai_sinh_tinh_id', pick('noi_khai_sinh_tinh_id', '0')],
+      ['noi_khai_sinh_xa_id', pick('noi_khai_sinh_xa_id', '0')],
+      ['ma_dinh_danh', pick('ma_dinh_danh', pick('citizen_id', pick('cmt', '')))],
+      ['noi_cap_cmt', pick('noi_cap_cmt', '')],
+      ['loai_cu_tru', pick('loai_cu_tru', '0')],
+      ['gioi_tinh', pick('gioi_tinh', '1')],
+      ['ten_goi_khac', pick('ten_goi_khac', '')],
+      ['dan_toc_tren_giay_ks', pick('dan_toc_tren_giay_ks', pick('dan_toc', ''))],
+      ['quoc_tich', pick('quoc_tich', 'Việt Nam')],
+      ['dan_toc', pick('dan_toc', '')],
+      ['ton_giao', pick('ton_giao', 'Không')],
+      ['sll_email', pick('sll_email', '')],
+      ['sll_mobile', pick('sll_mobile', '')],
+      ['dien_chinh_sach_id', pick('dien_chinh_sach_id', '0')],
+      ['khuyet_tat_id', pick('khuyet_tat_id', '0')],
+      ['dien_uu_tien_id', pick('dien_uu_tien_id', '0')],
+      ['dien_uu_dai_id', pick('dien_uu_dai_id', '0')],
+      ['ten_cha', pick('ten_cha', '')],
+      ['nam_sinh_cha', pick('nam_sinh_cha', '')],
+      ['nghe_nghiep_cha', pick('nghe_nghiep_cha', '')],
+      ['dvct_cha', pick('dvct_cha', '')],
+      ['ten_me', pick('ten_me', '')],
+      ['nam_sinh_me', pick('nam_sinh_me', '')],
+      ['nghe_nghiep_me', pick('nghe_nghiep_me', '')],
+      ['dvct_me', pick('dvct_me', '')],
+      ['dt_bo', pick('dt_bo', '')],
+      ['dt_me', pick('dt_me', '')],
+      ['cccd_bo', pick('cccd_bo', '')],
+      ['cccd_me', pick('cccd_me', '')],
+      ['ten_nguoi_do_dau', pick('ten_nguoi_do_dau', '')],
+      ['nam_sinh_nguoi_do_dau', pick('nam_sinh_nguoi_do_dau', '0')],
+      ['nghe_nghiep_nguoi_do_dau', pick('nghe_nghiep_nguoi_do_dau', '')],
+      ['cccd_nguoi_do_dau', pick('cccd_nguoi_do_dau', '')],
+      ['vemis_id', pick('vemis_id', '')],
+      ['image_url', imgUrl],
+      ['ghi_chu', pick('ghi_chu', '')],
+      ['sk_id', pickH('sk_id', '')],
+      ['hoc_sinh_id', hsId],
+      ['nam_hoc', String(year)],
+      ['hoc_ky_id', pickH('hoc_ky_id', '1')],
+      ['thi_luc_id', pickH('thi_luc_id', '1')],
+      ['chieu_cao', pickH('chieu_cao', '')],
+      ['can_nang', pickH('can_nang', '')],
+      ['tang_truong_can_nang', pickH('tang_truong_can_nang', '0')],
+      ['so_bhxh', pick('so_bhxh', '')],
+      ['noi_kham_chua_benh_bhxh', pick('noi_kham_chua_benh_bhxh', '')],
+      ['so_bhtt', pick('so_bhtt', '')],
+      ['sk_ghi_chu', pickH('sk_ghi_chu', pickH('ghi_chu', ''))],
+      ['nang_luc_dac_biet', pick('nang_luc_dac_biet', '')],
+      ['benh_mat', pick('benh_mat', '0')],
+      ['hoc_sinh_lop_ban_tru', pick('hoc_sinh_lop_ban_tru', '')],
+      ['nhom_mau_id', pick('nhom_mau_id', '0')],
+      ['dang_vien', pick('dang_vien', '0')],
+      ['doan_vien', pick('doan_vien', '0')],
+      ['doi_vien', pick('doi_vien', '0')],
+      ['can_ngheo', pick('can_ngheo', '0')],
+      ['khu_vuc', pick('khu_vuc', '0')],
+      ['co_me_dan_toc', pick('co_me_dan_toc', '0')],
+      ['co_cha_dan_toc', pick('co_cha_dan_toc', '0')],
+      ['hoc_sinh_biet_boi', pick('hoc_sinh_biet_boi', '0')],
+      ['huong_cddt_ban_tru', pick('huong_cddt_ban_tru', '0')],
+      ['chat_doc_da_cam', pick('chat_doc_da_cam', '0')],
+      ['phu_huynh_co_smart_phone', pick('phu_huynh_co_smart_phone', '0')],
+      ['may_tinh_ket_noi_internet', pick('may_tinh_ket_noi_internet', '0')],
+      ['huong_noi_tru', pick('huong_noi_tru', '0')],
+      ['mien_hoc_phi', pick('mien_hoc_phi', '0')],
+      ['giam_hoc_phi', pick('giam_hoc_phi', '0')],
+      ['ho_tro_chi_phi_hoc_tap', pick('ho_tro_chi_phi_hoc_tap', '0')],
+      ['ho_tro_nha_o', pick('ho_tro_nha_o', '0')],
+      ['cap_tien_hang_thang', pick('cap_tien_hang_thang', '0')],
+      ['cap_gao', pick('cap_gao', '0')],
+      ['hoc_ctgd_cua_bo', pick('hoc_ctgd_cua_bo', '0')],
+      ['hoc_song_ngu', pick('hoc_song_ngu', '0')],
+      ['luu_ban_nam_truoc', pick('luu_ban_nam_truoc', '0')],
+      ['benh_ve_mat', pick('benh_ve_mat', '0')],
+      ['ky_nang_song', pick('ky_nang_song', '0')],
+      ['hoc_tieng_dan_toc', pick('hoc_tieng_dan_toc', '0')],
+      ['hoc_sinh_ptdt_ban_tru', pick('hoc_sinh_ptdt_ban_tru', '0')],
+      ['huong_nghiep_day_nghe', pick('huong_nghiep_day_nghe', '0')],
+    ];
+    for (const [k, v] of fields) {
+      fd.append(k, v === undefined || v === null ? '' : String(v));
+    }
+    return fd;
+  }
+
+  async function hsSaveStudent(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+
+    const raw = payload?.raw || {};
+    const health = payload?.health || {};
+    const edits = payload?.edits || {};
+    const newImageId = _hsCleanStr(payload?.newImageId);
+
+    const fd = _hsBuildSaveFormData(raw, health, edits, year, newImageId);
+    const url = `${origin}/v5/?call=edu.hoc_sinh.save&my_user_id=${encodeURIComponent(uid || '')}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      body: fd,
+    });
+    const txt = (await resp.text()).trim();
+    if (!resp.ok) return { ok: false, error: `Lưu thông tin học sinh thất bại (HTTP ${resp.status}).` };
+    try {
+      const json = JSON.parse(txt);
+      if (!json || json.success === false) {
+        return { ok: false, error: _hsCleanStr(json?.msg || json?.message || 'vnEdu từ chối lưu học sinh.') };
+      }
+      return {
+        ok: true,
+        hoc_sinh_id: String(json.hoc_sinh_id || raw.id || ''),
+        image_id: newImageId || _hsCleanStr(raw.image_id),
+        msg: _hsCleanStr(json.msg || 'Đã lưu thông tin học sinh thành công!'),
+      };
+    } catch (_) {
+      return { ok: false, error: `Phản hồi không hợp lệ: ${txt.slice(0, 140)}` };
+    }
+  }
+
+  async function hsQuickUpdatePhoto(payload) {
+    const raw = payload?.raw || {};
+    const hsId = _hsCleanStr(payload?.hsId || raw.id || raw.hoc_sinh_id);
+    const base64 = _hsCleanStr(payload?.base64);
+    if (!hsId || !base64) return { ok: false, error: 'Thiếu mã học sinh hoặc dữ liệu ảnh.' };
+
+    const up = await hsUploadPhoto({ hsId, base64 });
+    if (!up.ok) return up;
+
+    const extra = await hsGetStudentExtra({ hsId });
+    const saveRes = await hsSaveStudent({
+      raw,
+      health: extra?.health || {},
+      edits: {},
+      newImageId: up.file_id,
+    });
+    if (!saveRes.ok) return saveRes;
+
+    return {
+      ok: true,
+      file_id: up.file_id,
+      image_url: up.image_url,
+      msg: 'Đã cập nhật ảnh thẻ học sinh lên vnEdu!',
+    };
+  }
+
+
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (!request || !request.action) return;
@@ -4311,6 +4801,55 @@
       if (request.action === 'MOBILE_DIEM_DANH_LOAD') {
         diemDanhLoad(request.payload || {})
           .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_HS_GET_CLASSES') {
+        hsGetClasses()
+          .then((res) => sendResponse(res))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_HS_LIST') {
+        hsGetStudents(request.payload || {})
+          .then((res) => sendResponse(res))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_HS_FETCH_THUMBS') {
+        hsFetchThumbs(request.payload || {})
+          .then((res) => sendResponse(res))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_HS_GET_EXTRA') {
+        hsGetStudentExtra(request.payload || {})
+          .then((res) => sendResponse(res))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_HS_UPLOAD_PHOTO') {
+        hsUploadPhoto(request.payload || {})
+          .then((res) => sendResponse(res))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_HS_SAVE_STUDENT') {
+        hsSaveStudent(request.payload || {})
+          .then((res) => sendResponse(res))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_HS_QUICK_UPDATE_PHOTO') {
+        hsQuickUpdatePhoto(request.payload || {})
+          .then((res) => sendResponse(res))
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;
       }

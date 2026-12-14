@@ -180,6 +180,17 @@ def configure_android():
                 '    </application>'
             )
             text = text.replace("    </application>", person_act, 1)
+        if "IdPhotoStudioActivity" not in text:
+            id_photo_act = (
+                '        <activity\n'
+                '            android:name=".IdPhotoStudioActivity"\n'
+                '            android:exported="false"\n'
+                '            android:screenOrientation="portrait"\n'
+                '            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"\n'
+                '            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />\n'
+                '    </application>'
+            )
+            text = text.replace("    </application>", id_photo_act, 1)
         if "ReminderAlertActivity" not in text:
             rem_act = (
                 '        <activity\n'
@@ -322,6 +333,8 @@ def configure_android():
                 '    implementation("androidx.camera:camera-lifecycle:1.3.4")\n'
                 '    implementation("androidx.camera:camera-view:1.3.4")\n'
                 '    implementation("com.google.mlkit:face-detection:16.1.7")\n'
+                '    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")\n'
+                '    implementation("androidx.exifinterface:exifinterface:1.3.7")\n'
                 '    implementation("org.tensorflow:tensorflow-lite:2.14.0")\n'
                 '    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")\n'
                 '}\n'
@@ -371,6 +384,8 @@ def configure_android():
                 '    implementation "androidx.camera:camera-lifecycle:1.3.4"\n'
                 '    implementation "androidx.camera:camera-view:1.3.4"\n'
                 '    implementation "com.google.mlkit:face-detection:16.1.7"\n'
+                '    implementation "com.google.mlkit:segmentation-selfie:16.0.0-beta6"\n'
+                '    implementation "androidx.exifinterface:exifinterface:1.3.7"\n'
                 '    implementation "org.tensorflow:tensorflow-lite:2.14.0"\n'
                 '    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.20.0"\n'
                 '}\n'
@@ -444,12 +459,14 @@ class MainActivity : FlutterActivity() {{
     private var pendingAuthResult: MethodChannel.Result? = null
     private var pendingFaceScanResult: MethodChannel.Result? = null
     private var pendingPersonCountResult: MethodChannel.Result? = null
+    private var pendingIdPhotoResult: MethodChannel.Result? = null
     private var pendingPickJsonResult: MethodChannel.Result? = null
     private var pendingPickGiaoAnResult: MethodChannel.Result? = null
     private var pendingPickGiaoAnFolderResult: MethodChannel.Result? = null
     private val reqDeviceAuth = 4099
     private val reqFaceScan = 4100
     private val reqPersonCount = 4101
+    private val reqIdPhoto = 4102
     private val reqPickJson = 4102
     private val reqPickGiaoAn = 4103
     private val reqPickGiaoAnFolder = 4104
@@ -1081,6 +1098,25 @@ class MainActivity : FlutterActivity() {{
                             result.success(null)
                         }}
                     }}
+                    "openIdPhotoStudio" -> {{
+                        try {{
+                            val studentName = call.argument<String>("studentName") ?: ""
+                            val className = call.argument<String>("className") ?: ""
+                            val startMode = call.argument<String>("startMode") ?: "camera"
+                            pendingIdPhotoResult?.success(null)
+                            pendingIdPhotoResult = result
+                            val intent = Intent(this, IdPhotoStudioActivity::class.java).apply {{
+                                putExtra("studentName", studentName)
+                                putExtra("className", className)
+                                putExtra("startMode", startMode)
+                            }}
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqIdPhoto)
+                        }} catch (_: Throwable) {{
+                            pendingIdPhotoResult = null
+                            result.success(null)
+                        }}
+                    }}
                     "openSmartCaApp" -> {{
                         try {{
                             val pkgCandidates = listOf(
@@ -1355,6 +1391,37 @@ class MainActivity : FlutterActivity() {{
                     "absentCount" to data.getIntExtra("absentCount", 0),
                     "timestampMs" to data.getLongExtra("timestampMs", System.currentTimeMillis())
                 ))
+            }} else {{
+                pending?.success(null)
+            }}
+            return
+        }}
+        if (requestCode == reqIdPhoto) {{
+            val pending = pendingIdPhotoResult
+            pendingIdPhotoResult = null
+            if (resultCode == Activity.RESULT_OK && data != null) {{
+                try {{
+                    val filePath = data.getStringExtra("filePath") ?: ""
+                    val width = data.getIntExtra("width", 0)
+                    val height = data.getIntExtra("height", 0)
+                    val savedGallery = data.getBooleanExtra("savedGallery", false)
+                    val f = java.io.File(filePath)
+                    if (filePath.isNotEmpty() && f.exists() && f.length() > 0L) {{
+                        val bytes = f.readBytes()
+                        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                        pending?.success(mapOf(
+                            "base64" to b64,
+                            "width" to width,
+                            "height" to height,
+                            "savedGallery" to savedGallery,
+                            "sizeBytes" to bytes.size
+                        ))
+                    }} else {{
+                        pending?.success(null)
+                    }}
+                }} catch (_: Throwable) {{
+                    pending?.success(null)
+                }}
             }} else {{
                 pending?.success(null)
             }}
@@ -7271,6 +7338,1482 @@ class PersonCounterActivity : ComponentActivity() {
 """.replace("__PKG__", pkg_name)
     (target.parent / "PersonCounterActivity.kt").write_text(person_counter_kt, encoding="utf-8")
     print(f"[OK] Wrote {target.parent / 'PersonCounterActivity.kt'}")
+
+    id_photo_studio_kt = """package """ + pkg_name + """
+
+import android.Manifest
+import android.app.Activity
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
+import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.RadialGradient
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import android.graphics.drawable.GradientDrawable
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
+import android.util.Size
+import android.util.TypedValue
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.HorizontalScrollView
+import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.ProgressBar
+import android.widget.ScrollView
+import android.widget.SeekBar
+import android.widget.Switch
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.ComponentActivity
+import androidx.camera.core.Camera
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.exifinterface.media.ExifInterface
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetector
+import com.google.mlkit.vision.face.FaceDetectorOptions
+import com.google.mlkit.vision.face.FaceLandmark
+import com.google.mlkit.vision.segmentation.Segmentation
+import com.google.mlkit.vision.segmentation.Segmenter
+import com.google.mlkit.vision.segmentation.selfie.SelfieSegmenterOptions
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.ByteBuffer
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+class IdPhotoStudioActivity : ComponentActivity() {
+    companion object {
+        private const val REQ_CAMERA_PERM = 5201
+        private const val REQ_PICK_IMAGE = 5202
+    }
+
+    private enum class RatioMode(val label: String, val w: Int, val h: Int) {
+        R3X4("3×4", 525, 700),
+        R4X6("4×6", 466, 700),
+        R2X3("2×3", 466, 700)
+    }
+
+    private enum class BgMode(val label: String, val colorTop: Int, val colorBottom: Int) {
+        ORIGINAL("Nền gốc", 0, 0),
+        STUDIO_BLUE("Xanh thẻ", 0xFF2176C1.toInt(), 0xFF175C9E.toInt()),
+        LIGHT_BLUE("Xanh sáng", 0xFF4FA3F7.toInt(), 0xFF2D7FD9.toInt()),
+        WHITE("Trắng", 0xFFFFFFFF.toInt(), 0xFFF4F6FA.toInt()),
+        RED("Đỏ", 0xFFD32F2F.toInt(), 0xFFB71C1C.toInt())
+    }
+
+    private enum class UniformMode(val label: String) {
+        NONE("Không đổi"),
+        WHITE_SCARF("Sơ mi + Khăn quàng"),
+        WHITE_SHIRT("Sơ mi trắng"),
+        SHIRT_TIE("Sơ mi + Cà vạt"),
+        VEST("Vest học sinh")
+    }
+
+    private var studentName: String = ""
+    private var className: String = ""
+    private var startMode: String = "camera"
+
+    private lateinit var rootLayout: FrameLayout
+    private lateinit var cameraContainer: FrameLayout
+    private lateinit var editorContainer: LinearLayout
+    private lateinit var previewView: PreviewView
+    private lateinit var guideOverlay: IdGuideOverlayView
+    private lateinit var statusPill: TextView
+    private lateinit var flashBtn: TextView
+
+    private lateinit var resultImageView: ImageView
+    private lateinit var editorProgress: ProgressBar
+    private lateinit var editorStatusText: TextView
+
+    private var cameraProvider: ProcessCameraProvider? = null
+    private var imageCapture: ImageCapture? = null
+    private var boundCamera: Camera? = null
+    private var useFrontCamera: Boolean = false
+    private var torchEnabled: Boolean = false
+
+    private val workerExecutor: ExecutorService = Executors.newSingleThreadExecutor()
+    private var faceDetector: FaceDetector? = null
+    private var segmenter: Segmenter? = null
+
+    // Source & cached AI analysis
+    private var rawSourceBitmap: Bitmap? = null
+    private var croppedPersonBitmap: Bitmap? = null
+    private var personMaskAlpha: FloatArray? = null
+    private var maskW: Int = 0
+    private var maskH: Int = 0
+    private var faceRectNorm: RectF? = null
+    private var detectedAutoGain: Float = 1.0f
+    private var detectedAutoOffset: Float = 0.0f
+    private var renderedResultBitmap: Bitmap? = null
+    private var savedToGallery: Boolean = false
+
+    // User studio parameters
+    private var ratioMode: RatioMode = RatioMode.R3X4
+    private var bgMode: BgMode = BgMode.STUDIO_BLUE
+    private var uniformMode: UniformMode = UniformMode.NONE
+    private var autoEnhanceEnabled: Boolean = true
+    private var manualBrightness: Float = 0f // -40..+40
+    private var manualContrast: Float = 1.0f // 0.75..1.35
+    private var cropZoom: Float = 1.0f       // 0.85..1.35
+    private var uniformYOffset: Float = 0f   // -0.15..+0.15
+    private var uniformScale: Float = 1.0f   // 0.80..1.25
+
+    private val ratioButtons = mutableMapOf<RatioMode, TextView>()
+    private val bgButtons = mutableMapOf<BgMode, TextView>()
+    private val uniformButtons = mutableMapOf<UniformMode, TextView>()
+    private lateinit var uniformAdjustRow: LinearLayout
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+
+        studentName = intent.getStringExtra("studentName") ?: ""
+        className = intent.getStringExtra("className") ?: ""
+        startMode = intent.getStringExtra("startMode") ?: "camera"
+
+        val faceOpts = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+            .setMinFaceSize(0.12f)
+            .build()
+        faceDetector = FaceDetection.getClient(faceOpts)
+
+        val segOpts = SelfieSegmenterOptions.Builder()
+            .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
+            .enableRawSizeMask()
+            .build()
+        segmenter = Segmentation.getClient(segOpts)
+
+        buildUi()
+
+        if (startMode == "gallery") {
+            showCameraView(false)
+            launchGalleryPicker()
+        } else {
+            showCameraView(true)
+            ensureCameraPermissionAndStart()
+        }
+    }
+
+    override fun onDestroy() {
+        super.onDestroy()
+        try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
+        try { faceDetector?.close() } catch (_: Throwable) {}
+        try { segmenter?.close() } catch (_: Throwable) {}
+        try { workerExecutor.shutdownNow() } catch (_: Throwable) {}
+    }
+
+    private fun dp(v: Int): Int = TypedValue.applyDimension(
+        TypedValue.COMPLEX_UNIT_DIP, v.toFloat(), resources.displayMetrics
+    ).roundToInt()
+
+    private fun roundedBg(color: Int, radiusDp: Int, strokeColor: Int = 0, strokeDp: Int = 0): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(color)
+            cornerRadius = dp(radiusDp).toFloat()
+            if (strokeDp > 0 && strokeColor != 0) {
+                setStroke(dp(strokeDp), strokeColor)
+            }
+        }
+    }
+
+    private fun buildUi() {
+        rootLayout = FrameLayout(this).apply {
+            setBackgroundColor(0xFF0B1120.toInt())
+        }
+
+        // ==================== CAMERA CONTAINER ====================
+        cameraContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+        }
+        previewView = PreviewView(this).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+        }
+        guideOverlay = IdGuideOverlayView(this)
+        cameraContainer.addView(
+            previewView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+        cameraContainer.addView(
+            guideOverlay,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT)
+        )
+
+        // Top bar on camera
+        val camTopBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(36), dp(12), dp(12))
+            setBackgroundColor(0x880B1120.toInt())
+        }
+        val backBtn = makePillButton("← Đóng", 0x44FFFFFF, Color.WHITE) {
+            setResult(Activity.RESULT_CANCELED)
+            finish()
+        }
+        val titleCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(10), 0, dp(10), 0)
+        }
+        val titleText = TextView(this).apply {
+            text = if (studentName.isNotEmpty()) studentName else "Chụp ảnh thẻ AI"
+            setTextColor(Color.WHITE)
+            textSize = 15f
+            setTypeface(null, Typeface.BOLD)
+            maxLines = 1
+        }
+        val subText = TextView(this).apply {
+            text = if (className.isNotEmpty()) "Lớp $className • Ảnh thẻ chuẩn 3×4" else "Tự động căn mặt, tách nền & ghép áo"
+            setTextColor(0xFFCBD5E1.toInt())
+            textSize = 11.5f
+        }
+        titleCol.addView(titleText)
+        titleCol.addView(subText)
+
+        flashBtn = makePillButton("⚡", 0x44FFFFFF, Color.WHITE) {
+            torchEnabled = !torchEnabled
+            boundCamera?.cameraControl?.enableTorch(torchEnabled)
+            flashBtn.background = roundedBg(if (torchEnabled) 0xFFF59E0B.toInt() else 0x44FFFFFF, 18)
+        }
+        val flipBtn = makePillButton("🔄", 0x44FFFFFF, Color.WHITE) {
+            useFrontCamera = !useFrontCamera
+            torchEnabled = false
+            startCamera()
+        }
+        camTopBar.addView(backBtn)
+        camTopBar.addView(titleCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        camTopBar.addView(flashBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { marginEnd = dp(6) })
+        camTopBar.addView(flipBtn)
+        cameraContainer.addView(
+            camTopBar,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP)
+        )
+
+        statusPill = TextView(this).apply {
+            text = "Đặt khuôn mặt học sinh vào khung bầu dục"
+            setTextColor(Color.WHITE)
+            textSize = 12.5f
+            setPadding(dp(14), dp(7), dp(14), dp(7))
+            background = roundedBg(0xAA0F172A.toInt(), 20, 0x6638BDF8, 1)
+        }
+        cameraContainer.addView(
+            statusPill,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(104)
+            }
+        )
+
+        // Bottom bar on camera
+        val camBottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(20), dp(18), dp(20), dp(30))
+            setBackgroundColor(0xB30B1120.toInt())
+        }
+        val galleryBtn = makePillButton("🖼 Thư viện", 0xFF1E293B.toInt(), Color.WHITE) {
+            launchGalleryPicker()
+        }
+        val shutterOuter = FrameLayout(this).apply {
+            background = roundedBg(Color.WHITE, 40, 0xFF38BDF8.toInt(), 3)
+            setOnClickListener { capturePhoto() }
+        }
+        val shutterInner = View(this).apply {
+            background = roundedBg(0xFF0EA5E9.toInt(), 32)
+        }
+        shutterOuter.addView(
+            shutterInner,
+            FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER)
+        )
+        val ratioCycleBtn = makePillButton("3×4", 0xFF1E293B.toInt(), 0xFF38BDF8.toInt()) {
+            ratioMode = when (ratioMode) {
+                RatioMode.R3X4 -> RatioMode.R4X6
+                RatioMode.R4X6 -> RatioMode.R2X3
+                RatioMode.R2X3 -> RatioMode.R3X4
+            }
+            guideOverlay.setAspect(ratioMode.w.toFloat() / ratioMode.h.toFloat())
+            (it as? TextView)?.text = ratioMode.label
+        }
+
+        camBottomBar.addView(galleryBtn, LinearLayout.LayoutParams(0, dp(44), 1f))
+        camBottomBar.addView(shutterOuter, LinearLayout.LayoutParams(dp(74), dp(74)).apply {
+            marginStart = dp(18)
+            marginEnd = dp(18)
+        })
+        camBottomBar.addView(ratioCycleBtn, LinearLayout.LayoutParams(0, dp(44), 1f))
+        cameraContainer.addView(
+            camBottomBar,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
+        )
+
+        // ==================== EDITOR CONTAINER ====================
+        editorContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0B1120.toInt())
+            visibility = View.GONE
+        }
+
+        val edTopBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(34), dp(12), dp(10))
+            setBackgroundColor(0xFF111827.toInt())
+        }
+        val retakeBtn = makePillButton("📷 Chụp lại", 0xFF1E293B.toInt(), Color.WHITE) {
+            showCameraView(true)
+            ensureCameraPermissionAndStart()
+        }
+        val edTitle = TextView(this).apply {
+            text = if (studentName.isNotEmpty()) "Ảnh thẻ • $studentName" else "Chỉnh ảnh thẻ AI"
+            setTextColor(Color.WHITE)
+            textSize = 14.5f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            maxLines = 1
+        }
+        val pickOtherBtn = makePillButton("🖼 Ảnh khác", 0xFF1E293B.toInt(), Color.WHITE) {
+            launchGalleryPicker()
+        }
+        edTopBar.addView(retakeBtn)
+        edTopBar.addView(edTitle, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+            marginStart = dp(6)
+            marginEnd = dp(6)
+        })
+        edTopBar.addView(pickOtherBtn)
+        editorContainer.addView(edTopBar)
+
+        // Preview Box
+        val previewBox = FrameLayout(this).apply {
+            setBackgroundColor(0xFF060B16.toInt())
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        resultImageView = ImageView(this).apply {
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            background = roundedBg(0xFF111827.toInt(), 12, 0xFF334155.toInt(), 1)
+            setPadding(dp(3), dp(3), dp(3), dp(3))
+        }
+        editorProgress = ProgressBar(this).apply {
+            visibility = View.GONE
+        }
+        editorStatusText = TextView(this).apply {
+            text = "Đang nhận diện khuôn mặt & tách nền..."
+            setTextColor(0xFF38BDF8.toInt())
+            textSize = 12f
+            setPadding(dp(12), dp(5), dp(12), dp(5))
+            background = roundedBg(0xCC0F172A.toInt(), 16)
+            visibility = View.GONE
+        }
+        previewBox.addView(
+            resultImageView,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER)
+        )
+        previewBox.addView(
+            editorProgress,
+            FrameLayout.LayoutParams(dp(44), dp(44), Gravity.CENTER)
+        )
+        previewBox.addView(
+            editorStatusText,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(8)
+            }
+        )
+        editorContainer.addView(previewBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.05f))
+
+        // Controls ScrollView
+        val controlsScroll = ScrollView(this).apply {
+            setBackgroundColor(0xFF0F172A.toInt())
+        }
+        val controlsCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+        }
+
+        // 1. Ratio selector
+        controlsCol.addView(makeSectionLabel("Kích thước ảnh thẻ chuẩn"))
+        val ratioRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (rm in RatioMode.values()) {
+            val btn = makeChipButton(rm.label) {
+                if (ratioMode != rm) {
+                    ratioMode = rm
+                    refreshChipStates()
+                    reprocessWithNewCrop()
+                }
+            }
+            ratioButtons[rm] = btn
+            ratioRow.addView(btn, LinearLayout.LayoutParams(0, dp(36), 1f).apply { marginEnd = dp(6) })
+        }
+        controlsCol.addView(ratioRow)
+
+        // 2. Background replacement selector
+        controlsCol.addView(makeSectionLabel("Thay đổi nền (AI nhận diện người)"))
+        val bgScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val bgRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (bm in BgMode.values()) {
+            val btn = makeChipButton(bm.label) {
+                bgMode = bm
+                refreshChipStates()
+                renderCompositeAsync()
+            }
+            bgButtons[bm] = btn
+            bgRow.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)).apply { marginEnd = dp(6) })
+        }
+        bgScroll.addView(bgRow)
+        controlsCol.addView(bgScroll)
+
+        // 3. Student uniform overlay selector
+        controlsCol.addView(makeSectionLabel("Trang phục học sinh (Tuỳ chọn)"))
+        val uniScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val uniRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        for (um in UniformMode.values()) {
+            val btn = makeChipButton(um.label) {
+                uniformMode = um
+                refreshChipStates()
+                uniformAdjustRow.visibility = if (um == UniformMode.NONE) View.GONE else View.VISIBLE
+                renderCompositeAsync()
+            }
+            uniformButtons[um] = btn
+            uniRow.addView(btn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)).apply { marginEnd = dp(6) })
+        }
+        uniScroll.addView(uniRow)
+        controlsCol.addView(uniScroll)
+
+        // Uniform fine-tune buttons
+        uniformAdjustRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(8), 0, 0)
+            visibility = View.GONE
+        }
+        uniformAdjustRow.addView(TextView(this).apply {
+            text = "Chỉnh áo:"
+            setTextColor(0xFF94A3B8.toInt())
+            textSize = 12f
+            setPadding(0, 0, dp(8), 0)
+        })
+        uniformAdjustRow.addView(makeSmallNudge("↑ Lên") {
+            uniformYOffset = max(-0.15f, uniformYOffset - 0.018f)
+            renderCompositeAsync()
+        })
+        uniformAdjustRow.addView(makeSmallNudge("↓ Xuống") {
+            uniformYOffset = min(0.15f, uniformYOffset + 0.018f)
+            renderCompositeAsync()
+        })
+        uniformAdjustRow.addView(makeSmallNudge("− Nhỏ") {
+            uniformScale = max(0.78f, uniformScale - 0.05f)
+            renderCompositeAsync()
+        })
+        uniformAdjustRow.addView(makeSmallNudge("+ To") {
+            uniformScale = min(1.30f, uniformScale + 0.05f)
+            renderCompositeAsync()
+        })
+        controlsCol.addView(uniformAdjustRow)
+
+        // 4. Auto enhance toggle + fine sliders
+        val enhanceRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(10), 0, dp(4))
+        }
+        enhanceRow.addView(TextView(this).apply {
+            text = "Tự động cân bằng sáng & làm nét"
+            setTextColor(Color.WHITE)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+        }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        val enhanceSwitch = Switch(this).apply {
+            isChecked = autoEnhanceEnabled
+            setOnCheckedChangeListener { _, checked ->
+                autoEnhanceEnabled = checked
+                renderCompositeAsync()
+            }
+        }
+        enhanceRow.addView(enhanceSwitch)
+        controlsCol.addView(enhanceRow)
+
+        controlsCol.addView(makeSliderRow("Độ sáng", 50) { progress ->
+            manualBrightness = (progress - 50) * 0.9f
+            renderCompositeAsync()
+        })
+        controlsCol.addView(makeSliderRow("Tương phản", 50) { progress ->
+            manualContrast = 0.70f + (progress / 100f) * 0.65f
+            renderCompositeAsync()
+        })
+        controlsCol.addView(makeSliderRow("Thu phóng khung", 35) { progress ->
+            val newZoom = 0.85f + (progress / 100f) * 0.50f
+            if (abs(newZoom - cropZoom) > 0.03f) {
+                cropZoom = newZoom
+                reprocessWithNewCrop()
+            }
+        })
+
+        controlsScroll.addView(controlsCol)
+        editorContainer.addView(controlsScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.0f))
+
+        // Bottom Action Bar in Editor
+        val edBottomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(12), dp(10), dp(12), dp(18))
+            setBackgroundColor(0xFF111827.toInt())
+        }
+        val saveGalleryBtn = makePillButton("💾 Lưu máy", 0xFF1E293B.toInt(), Color.WHITE) {
+            saveCurrentToGallery()
+        }
+        val confirmBtn = makePillButton("✓ Dùng ảnh này & Tải lên vnEdu", 0xFF0284C7.toInt(), Color.WHITE) {
+            confirmAndReturn()
+        }
+        edBottomBar.addView(saveGalleryBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(46)).apply {
+            marginEnd = dp(8)
+        })
+        edBottomBar.addView(confirmBtn, LinearLayout.LayoutParams(0, dp(46), 1f))
+        editorContainer.addView(edBottomBar)
+
+        rootLayout.addView(cameraContainer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        rootLayout.addView(editorContainer, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        setContentView(rootLayout)
+        refreshChipStates()
+    }
+
+    private fun makeSectionLabel(text: String): TextView = TextView(this).apply {
+        this.text = text
+        setTextColor(0xFF94A3B8.toInt())
+        textSize = 11.5f
+        setTypeface(null, Typeface.BOLD)
+        setPadding(0, dp(8), 0, dp(5))
+    }
+
+    private fun makePillButton(label: String, bgColor: Int, textColor: Int, onClick: (View) -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(textColor)
+            textSize = 13f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = roundedBg(bgColor, 18)
+            setOnClickListener(onClick)
+        }
+    }
+
+    private fun makeChipButton(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(Color.WHITE)
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            gravity = Gravity.CENTER
+            setPadding(dp(12), dp(6), dp(12), dp(6))
+            background = roundedBg(0xFF1E293B.toInt(), 16, 0xFF334155.toInt(), 1)
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun makeSmallNudge(label: String, onClick: () -> Unit): TextView {
+        return TextView(this).apply {
+            text = label
+            setTextColor(0xFFE2E8F0.toInt())
+            textSize = 11.5f
+            gravity = Gravity.CENTER
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = roundedBg(0xFF1E293B.toInt(), 12, 0xFF475569.toInt(), 1)
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginEnd = dp(6)
+            }
+            setOnClickListener { onClick() }
+        }
+    }
+
+    private fun makeSliderRow(label: String, initVal: Int, onChanged: (Int) -> Unit): LinearLayout {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(3), 0, dp(3))
+        }
+        row.addView(TextView(this).apply {
+            text = label
+            setTextColor(0xFFCBD5E1.toInt())
+            textSize = 12f
+        }, LinearLayout.LayoutParams(dp(104), LinearLayout.LayoutParams.WRAP_CONTENT))
+        val seek = SeekBar(this).apply {
+            max = 100
+            progress = initVal
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(sb: SeekBar?, p: Int, fromUser: Boolean) {
+                    if (fromUser) onChanged(p)
+                }
+                override fun onStartTrackingTouch(sb: SeekBar?) {}
+                override fun onStopTrackingTouch(sb: SeekBar?) {}
+            })
+        }
+        row.addView(seek, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
+        return row
+    }
+
+    private fun refreshChipStates() {
+        for ((k, v) in ratioButtons) {
+            val active = k == ratioMode
+            v.background = roundedBg(if (active) 0xFF0284C7.toInt() else 0xFF1E293B.toInt(), 16, if (active) 0xFF38BDF8.toInt() else 0xFF334155.toInt(), 1)
+        }
+        for ((k, v) in bgButtons) {
+            val active = k == bgMode
+            v.background = roundedBg(if (active) 0xFF0284C7.toInt() else 0xFF1E293B.toInt(), 16, if (active) 0xFF38BDF8.toInt() else 0xFF334155.toInt(), 1)
+        }
+        for ((k, v) in uniformButtons) {
+            val active = k == uniformMode
+            v.background = roundedBg(if (active) 0xFF0D9488.toInt() else 0xFF1E293B.toInt(), 16, if (active) 0xFF2DD4BF.toInt() else 0xFF334155.toInt(), 1)
+        }
+    }
+
+    private fun showCameraView(showCam: Boolean) {
+        cameraContainer.visibility = if (showCam) View.VISIBLE else View.GONE
+        editorContainer.visibility = if (showCam) View.GONE else View.VISIBLE
+    }
+
+    private fun ensureCameraPermissionAndStart() {
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
+            startCamera()
+        } else {
+            ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.CAMERA), REQ_CAMERA_PERM)
+        }
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == REQ_CAMERA_PERM) {
+            if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
+                startCamera()
+            } else {
+                Toast.makeText(this, "Cần quyền Camera để chụp ảnh thẻ", Toast.LENGTH_LONG).show()
+                launchGalleryPicker()
+            }
+        }
+    }
+
+    private fun startCamera() {
+        val future = ProcessCameraProvider.getInstance(this)
+        future.addListener({
+            try {
+                val provider = future.get()
+                cameraProvider = provider
+                val preview = Preview.Builder().build().also {
+                    it.setSurfaceProvider(previewView.surfaceProvider)
+                }
+                val capture = ImageCapture.Builder()
+                    .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                    .setTargetResolution(Size(1200, 1600))
+                    .build()
+                imageCapture = capture
+                val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                provider.unbindAll()
+                boundCamera = provider.bindToLifecycle(this, selector, preview, capture)
+            } catch (e: Throwable) {
+                Toast.makeText(this, "Không mở được camera: ${e.message}", Toast.LENGTH_SHORT).show()
+            }
+        }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun capturePhoto() {
+        val cap = imageCapture ?: return
+        statusPill.text = "Đang chụp ảnh..."
+        val tmpFile = File(cacheDir, "id_capture_raw.jpg")
+        val opts = ImageCapture.OutputFileOptions.Builder(tmpFile).build()
+        cap.takePicture(opts, ContextCompat.getMainExecutor(this), object : ImageCapture.OnImageSavedCallback {
+            override fun onImageSaved(outputFileResults: ImageCapture.OutputFileResults) {
+                loadAndProcessFile(tmpFile)
+            }
+            override fun onError(exception: ImageCaptureException) {
+                statusPill.text = "Chụp lỗi, thử lại"
+                Toast.makeText(this@IdPhotoStudioActivity, "Lỗi chụp ảnh: ${exception.message}", Toast.LENGTH_SHORT).show()
+            }
+        })
+    }
+
+    private fun launchGalleryPicker() {
+        try {
+            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                addCategory(Intent.CATEGORY_OPENABLE)
+                type = "image/*"
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_IMAGE)
+        } catch (_: Throwable) {
+            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                type = "image/*"
+            }
+            @Suppress("DEPRECATION")
+            startActivityForResult(intent, REQ_PICK_IMAGE)
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (requestCode == REQ_PICK_IMAGE) {
+            val uri = data?.data
+            if (resultCode == Activity.RESULT_OK && uri != null) {
+                loadAndProcessUri(uri)
+            } else if (rawSourceBitmap == null) {
+                if (startMode == "gallery") {
+                    setResult(Activity.RESULT_CANCELED)
+                    finish()
+                } else {
+                    showCameraView(true)
+                }
+            }
+        }
+    }
+
+    private fun loadAndProcessFile(file: File) {
+        showCameraView(false)
+        setEditorBusy(true, "Đang nhận diện khuôn mặt & tách nền...")
+        workerExecutor.execute {
+            try {
+                val bmp = decodeBitmapWithExif(file.absolutePath, null)
+                if (bmp == null) {
+                    runOnUiThread {
+                        setEditorBusy(false, "")
+                        Toast.makeText(this, "Không đọc được ảnh vừa chụp", Toast.LENGTH_SHORT).show()
+                    }
+                    return@execute
+                }
+                rawSourceBitmap = bmp
+                analyzeCropAndSegment(bmp)
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    setEditorBusy(false, "")
+                    Toast.makeText(this, "Lỗi xử lý ảnh: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun loadAndProcessUri(uri: Uri) {
+        showCameraView(false)
+        setEditorBusy(true, "Đang phân tích ảnh & tự căn ảnh thẻ...")
+        workerExecutor.execute {
+            try {
+                val bmp = decodeBitmapWithExif(null, uri)
+                if (bmp == null) {
+                    runOnUiThread {
+                        setEditorBusy(false, "")
+                        Toast.makeText(this, "Không đọc được file ảnh đã chọn", Toast.LENGTH_SHORT).show()
+                    }
+                    return@execute
+                }
+                rawSourceBitmap = bmp
+                analyzeCropAndSegment(bmp)
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    setEditorBusy(false, "")
+                    Toast.makeText(this, "Lỗi xử lý ảnh: ${e.message}", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+
+    private fun decodeBitmapWithExif(path: String?, uri: Uri?): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        if (path != null) {
+            BitmapFactory.decodeFile(path, bounds)
+        } else if (uri != null) {
+            contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+        var sample = 1
+        val maxDim = 1600
+        while (bounds.outWidth / sample > maxDim || bounds.outHeight / sample > maxDim) {
+            sample *= 2
+        }
+        val opts = BitmapFactory.Options().apply {
+            inSampleSize = sample
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val raw = if (path != null) {
+            BitmapFactory.decodeFile(path, opts)
+        } else {
+            contentResolver.openInputStream(uri!!)?.use { BitmapFactory.decodeStream(it, null, opts) }
+        } ?: return null
+
+        val orientation = try {
+            val exif = if (path != null) ExifInterface(path) else contentResolver.openInputStream(uri!!)?.use { ExifInterface(it) }
+            exif?.getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL) ?: ExifInterface.ORIENTATION_NORMAL
+        } catch (_: Throwable) {
+            ExifInterface.ORIENTATION_NORMAL
+        }
+
+        val m = Matrix()
+        when (orientation) {
+            ExifInterface.ORIENTATION_ROTATE_90 -> m.postRotate(90f)
+            ExifInterface.ORIENTATION_ROTATE_180 -> m.postRotate(180f)
+            ExifInterface.ORIENTATION_ROTATE_270 -> m.postRotate(270f)
+            ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> m.postScale(-1f, 1f)
+            ExifInterface.ORIENTATION_FLIP_VERTICAL -> m.postScale(1f, -1f)
+            else -> return raw
+        }
+        val rotated = Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, m, true)
+        if (rotated != raw) raw.recycle()
+        return rotated
+    }
+
+    private fun reprocessWithNewCrop() {
+        val src = rawSourceBitmap ?: return
+        setEditorBusy(true, "Đang căn lại khung ảnh thẻ...")
+        workerExecutor.execute {
+            analyzeCropAndSegment(src)
+        }
+    }
+
+    private fun analyzeCropAndSegment(src: Bitmap) {
+        val outW = ratioMode.w
+        val outH = ratioMode.h
+        val targetAspect = outW.toFloat() / outH.toFloat()
+
+        // 1. Detect face for auto-straighten and standard ID framing
+        var workingBmp = src
+        var bestFaceBox: RectF? = null
+        try {
+            val faces = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(src, 0)))
+            if (faces.isNotEmpty()) {
+                val primary = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }!!
+                val roll = primary.headEulerAngleZ
+                if (abs(roll) in 1.5f..15f) {
+                    val rotM = Matrix().apply { postRotate(-roll) }
+                    val straightened = Bitmap.createBitmap(src, 0, 0, src.width, src.height, rotM, true)
+                    workingBmp = straightened
+                    val faces2 = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(straightened, 0)))
+                    val p2 = faces2.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                    if (p2 != null) bestFaceBox = RectF(p2.boundingBox)
+                } else {
+                    bestFaceBox = RectF(primary.boundingBox)
+                }
+            }
+        } catch (_: Throwable) {}
+
+        // 2. Compute standard ID crop rectangle (face height ~ 38% of photo height, centered horizontally, eyes ~ 40% from top)
+        val w = workingBmp.width.toFloat()
+        val h = workingBmp.height.toFloat()
+        val cropRect: RectF
+        if (bestFaceBox != null) {
+            val fCx = bestFaceBox.centerX()
+            val fCy = bestFaceBox.centerY()
+            val fH = bestFaceBox.height()
+            val desiredCropH = (fH / 0.37f) / cropZoom
+            val desiredCropW = desiredCropH * targetAspect
+            // Shift center slightly downward so there is proper headroom and shoulder space
+            val centerY = fCy + fH * 0.24f
+            var left = fCx - desiredCropW / 2f
+            var top = centerY - desiredCropH / 2f
+            var right = left + desiredCropW
+            var bottom = top + desiredCropH
+
+            // Clamp within image bounds while keeping aspect ratio
+            if (desiredCropW > w || desiredCropH > h) {
+                val scaleFit = min(w / desiredCropW, h / desiredCropH)
+                val fitW = desiredCropW * scaleFit
+                val fitH = desiredCropH * scaleFit
+                left = (fCx - fitW / 2f).coerceIn(0f, max(0f, w - fitW))
+                top = (centerY - fitH / 2f).coerceIn(0f, max(0f, h - fitH))
+                right = left + fitW
+                bottom = top + fitH
+            } else {
+                if (left < 0f) { right -= left; left = 0f }
+                if (top < 0f) { bottom -= top; top = 0f }
+                if (right > w) { left -= (right - w); right = w }
+                if (bottom > h) { top -= (bottom - h); bottom = h }
+            }
+            cropRect = RectF(left.coerceAtLeast(0f), top.coerceAtLeast(0f), right.coerceAtMost(w), bottom.coerceAtMost(h))
+        } else {
+            // Fallback center portrait crop
+            val curAspect = w / h
+            val cw: Float
+            val ch: Float
+            if (curAspect > targetAspect) {
+                ch = h / cropZoom
+                cw = ch * targetAspect
+            } else {
+                cw = w / cropZoom
+                ch = cw / targetAspect
+            }
+            val l = ((w - cw) / 2f).coerceAtLeast(0f)
+            val t = ((h - ch) * 0.28f).coerceAtLeast(0f)
+            cropRect = RectF(l, t, (l + cw).coerceAtMost(w), (t + ch).coerceAtMost(h))
+        }
+
+        // Render cropped person to exact output resolution
+        val cropped = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+        val cCanvas = Canvas(cropped)
+        val cPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        val srcRect = android.graphics.Rect(
+            cropRect.left.roundToInt(),
+            cropRect.top.roundToInt(),
+            cropRect.right.roundToInt().coerceAtLeast(cropRect.left.roundToInt() + 1),
+            cropRect.bottom.roundToInt().coerceAtLeast(cropRect.top.roundToInt() + 1)
+        )
+        cCanvas.drawBitmap(workingBmp, srcRect, android.graphics.Rect(0, 0, outW, outH), cPaint)
+        croppedPersonBitmap = cropped
+
+        // Normalize face box in output coordinates for uniform placement & auto-exposure
+        faceRectNorm = if (bestFaceBox != null) {
+            RectF(
+                ((bestFaceBox.left - cropRect.left) / cropRect.width()).coerceIn(0.05f, 0.95f),
+                ((bestFaceBox.top - cropRect.top) / cropRect.height()).coerceIn(0.05f, 0.95f),
+                ((bestFaceBox.right - cropRect.left) / cropRect.width()).coerceIn(0.05f, 0.95f),
+                ((bestFaceBox.bottom - cropRect.top) / cropRect.height()).coerceIn(0.05f, 0.95f)
+            )
+        } else {
+            RectF(0.30f, 0.22f, 0.70f, 0.56f)
+        }
+
+        // 3. Auto-exposure estimation from face region
+        estimateAutoEnhance(cropped, faceRectNorm!!)
+
+        // 4. ML Kit Selfie Segmentation for crisp person foreground mask
+        try {
+            val mask = Tasks.await(segmenter!!.process(InputImage.fromBitmap(cropped, 0)))
+            val mw = mask.width
+            val mh = mask.height
+            val buf: ByteBuffer = mask.buffer
+            buf.rewind()
+            val rawMask = FloatArray(mw * mh)
+            for (i in rawMask.indices) {
+                val conf = buf.float
+                // Soft-threshold around 0.45..0.72 for clean hair edges
+                rawMask[i] = ((conf - 0.38f) / 0.34f).coerceIn(0f, 1f)
+            }
+            // Light 3x3 feather pass
+            val smooth = FloatArray(mw * mh)
+            for (y in 0 until mh) {
+                for (x in 0 until mw) {
+                    var sum = 0f
+                    var cnt = 0
+                    for (dy in -1..1) {
+                        val ny = y + dy
+                        if (ny < 0 || ny >= mh) continue
+                        for (dx in -1..1) {
+                            val nx = x + dx
+                            if (nx < 0 || nx >= mw) continue
+                            sum += rawMask[ny * mw + nx]
+                            cnt++
+                        }
+                    }
+                    smooth[y * mw + x] = sum / cnt
+                }
+            }
+            personMaskAlpha = smooth
+            maskW = mw
+            maskH = mh
+        } catch (_: Throwable) {
+            personMaskAlpha = null
+        }
+
+        val finalBmp = composeFinalBitmap()
+        renderedResultBitmap = finalBmp
+        runOnUiThread {
+            setEditorBusy(false, "")
+            if (finalBmp != null) resultImageView.setImageBitmap(finalBmp)
+        }
+    }
+
+    private fun estimateAutoEnhance(bmp: Bitmap, faceNorm: RectF) {
+        val x0 = (faceNorm.left * bmp.width).roundToInt().coerceIn(0, bmp.width - 1)
+        val x1 = (faceNorm.right * bmp.width).roundToInt().coerceIn(x0 + 1, bmp.width)
+        val y0 = (faceNorm.top * bmp.height).roundToInt().coerceIn(0, bmp.height - 1)
+        val y1 = (faceNorm.bottom * bmp.height).roundToInt().coerceIn(y0 + 1, bmp.height)
+
+        var lumSum = 0.0
+        var count = 0
+        val step = 4
+        var y = y0
+        while (y < y1) {
+            var x = x0
+            while (x < x1) {
+                val c = bmp.getPixel(x, y)
+                val r = Color.red(c)
+                val g = Color.green(c)
+                val b = Color.blue(c)
+                lumSum += (0.299 * r + 0.587 * g + 0.114 * b)
+                count++
+                x += step
+            }
+            y += step
+        }
+        val avgLum = if (count > 0) (lumSum / count).toFloat() else 135f
+        val targetLum = 152f
+        val delta = (targetLum - avgLum).coerceIn(-24f, 34f)
+        detectedAutoOffset = delta * 0.72f
+        detectedAutoGain = if (avgLum < 110f) 1.09f else 1.05f
+    }
+
+    private fun renderCompositeAsync() {
+        if (croppedPersonBitmap == null) return
+        workerExecutor.execute {
+            val bmp = composeFinalBitmap()
+            renderedResultBitmap = bmp
+            runOnUiThread {
+                if (bmp != null) resultImageView.setImageBitmap(bmp)
+            }
+        }
+    }
+
+    private fun composeFinalBitmap(): Bitmap? {
+        val person = croppedPersonBitmap ?: return null
+        val w = person.width
+        val h = person.height
+
+        // Step 1: Apply auto & manual brightness/contrast to person bitmap
+        val enhancedPerson = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val epCanvas = Canvas(enhancedPerson)
+        val epPaint = Paint(Paint.ANTI_ALIAS_FLAG)
+        val totalContrast = (if (autoEnhanceEnabled) detectedAutoGain else 1.0f) * manualContrast
+        val totalBright = (if (autoEnhanceEnabled) detectedAutoOffset else 0f) + manualBrightness
+        val t = (1f - totalContrast) * 128f + totalBright
+        val cm = ColorMatrix(floatArrayOf(
+            totalContrast, 0f, 0f, 0f, t,
+            0f, totalContrast, 0f, 0f, t,
+            0f, 0f, totalContrast, 0f, t,
+            0f, 0f, 0f, 1f, 0f
+        ))
+        // Slight studio vibrance when auto-enhance is on
+        if (autoEnhanceEnabled) {
+            val sat = ColorMatrix().apply { setSaturation(1.06f) }
+            cm.postConcat(sat)
+        }
+        epPaint.colorFilter = ColorMatrixColorFilter(cm)
+        epCanvas.drawBitmap(person, 0f, 0f, epPaint)
+
+        // Step 2: Background replacement using ML Kit segmentation mask
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(out)
+        val mask = personMaskAlpha
+        if (bgMode == BgMode.ORIGINAL || mask == null || maskW <= 0 || maskH <= 0) {
+            canvas.drawBitmap(enhancedPerson, 0f, 0f, null)
+        } else {
+            // Draw subtle studio radial/linear gradient background
+            val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                shader = RadialGradient(
+                    w * 0.5f, h * 0.36f, h * 0.85f,
+                    bgMode.colorTop, bgMode.colorBottom,
+                    Shader.TileMode.CLAMP
+                )
+            }
+            canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
+
+            // Composite foreground pixels with bilinearly sampled alpha mask
+            val bgPixels = IntArray(w * h)
+            val fgPixels = IntArray(w * h)
+            out.getPixels(bgPixels, 0, w, 0, 0, w, h)
+            enhancedPerson.getPixels(fgPixels, 0, w, 0, 0, w, h)
+
+            val scaleX = maskW.toFloat() / w.toFloat()
+            val scaleY = maskH.toFloat() / h.toFloat()
+            for (y in 0 until h) {
+                val my = (y * scaleY).toInt().coerceIn(0, maskH - 1)
+                val rowOff = y * w
+                val mRowOff = my * maskW
+                for (x in 0 until w) {
+                    val mx = (x * scaleX).toInt().coerceIn(0, maskW - 1)
+                    val a = mask[mRowOff + mx]
+                    if (a <= 0.01f) continue
+                    val idx = rowOff + x
+                    if (a >= 0.99f) {
+                        bgPixels[idx] = fgPixels[idx]
+                    } else {
+                        val fg = fgPixels[idx]
+                        val bg = bgPixels[idx]
+                        val inv = 1f - a
+                        val r = (Color.red(fg) * a + Color.red(bg) * inv).roundToInt()
+                        val g = (Color.green(fg) * a + Color.green(bg) * inv).roundToInt()
+                        val b = (Color.blue(fg) * a + Color.blue(bg) * inv).roundToInt()
+                        bgPixels[idx] = Color.rgb(r, g, b)
+                    }
+                }
+            }
+            out.setPixels(bgPixels, 0, w, 0, 0, w, h)
+        }
+
+        // Step 3: Optional Student Uniform Overlay aligned to detected face & neck
+        if (uniformMode != UniformMode.NONE) {
+            drawStudentUniform(canvas, w.toFloat(), h.toFloat(), faceRectNorm ?: RectF(0.30f, 0.22f, 0.70f, 0.56f))
+        }
+
+        enhancedPerson.recycle()
+        return out
+    }
+
+    private fun drawStudentUniform(canvas: Canvas, w: Float, h: Float, face: RectF) {
+        val cx = face.centerX() * w
+        val faceW = face.width() * w
+        val chinY = face.bottom * h
+        val neckY = chinY + faceW * 0.14f + uniformYOffset * h
+        val shoulderW = faceW * 2.48f * uniformScale
+        val neckHalfW = faceW * 0.34f * uniformScale
+        val shoulderDropY = neckY + faceW * 0.42f * uniformScale
+
+        canvas.save()
+
+        // 1. Base white shirt body (covers shoulders and chest smoothly)
+        val shirtPath = Path().apply {
+            moveTo(cx - neckHalfW * 1.15f, neckY)
+            cubicTo(
+                cx - shoulderW * 0.32f, neckY + faceW * 0.08f,
+                cx - shoulderW * 0.48f, shoulderDropY * 0.98f,
+                cx - shoulderW * 0.54f, h + 10f
+            )
+            lineTo(cx + shoulderW * 0.54f, h + 10f)
+            cubicTo(
+                cx + shoulderW * 0.48f, shoulderDropY * 0.98f,
+                cx + shoulderW * 0.32f, neckY + faceW * 0.08f,
+                cx + neckHalfW * 1.15f, neckY
+            )
+            // V-opening under neck so natural neck skin stays visible
+            lineTo(cx, neckY + faceW * 0.46f * uniformScale)
+            close()
+        }
+
+        val shirtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(
+                cx - shoulderW * 0.5f, neckY,
+                cx + shoulderW * 0.5f, h,
+                intArrayOf(0xFFF8FAFC.toInt(), 0xFFFFFFFF.toInt(), 0xFFE2E8F0.toInt()),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawPath(shirtPath, shirtPaint)
+
+        // Subtle shoulder crease shading
+        val creasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x2264748B
+            style = Paint.Style.STROKE
+            strokeWidth = max(2f, w * 0.005f)
+        }
+        canvas.drawLine(cx, neckY + faceW * 0.45f * uniformScale, cx, h, creasePaint)
+
+        // Shirt buttons (when not covered by scarf/tie)
+        if (uniformMode == UniformMode.WHITE_SHIRT) {
+            val btnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCBD5E1.toInt() }
+            val btnStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFF94A3B8.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 1.5f
+            }
+            for (i in 1..3) {
+                val by = neckY + faceW * (0.48f + i * 0.25f) * uniformScale
+                if (by < h - 10f) {
+                    canvas.drawCircle(cx, by, faceW * 0.032f, btnPaint)
+                    canvas.drawCircle(cx, by, faceW * 0.032f, btnStroke)
+                }
+            }
+        }
+
+        // 2. Crisp white shirt collar (left & right lapels)
+        val collarFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = LinearGradient(cx, neckY, cx, neckY + faceW * 0.5f, 0xFFFFFFFF.toInt(), 0xFFE2E8F0.toInt(), Shader.TileMode.CLAMP)
+        }
+        val collarBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFFCBD5E1.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = max(1.8f, w * 0.004f)
+        }
+        val leftCollar = Path().apply {
+            moveTo(cx - neckHalfW * 1.15f, neckY - faceW * 0.05f)
+            lineTo(cx - neckHalfW * 1.65f, neckY + faceW * 0.30f * uniformScale)
+            lineTo(cx - faceW * 0.03f, neckY + faceW * 0.48f * uniformScale)
+            lineTo(cx, neckY + faceW * 0.34f * uniformScale)
+            close()
+        }
+        val rightCollar = Path().apply {
+            moveTo(cx + neckHalfW * 1.15f, neckY - faceW * 0.05f)
+            lineTo(cx + neckHalfW * 1.65f, neckY + faceW * 0.30f * uniformScale)
+            lineTo(cx + faceW * 0.03f, neckY + faceW * 0.48f * uniformScale)
+            lineTo(cx, neckY + faceW * 0.34f * uniformScale)
+            close()
+        }
+        canvas.drawPath(leftCollar, collarFill)
+        canvas.drawPath(leftCollar, collarBorder)
+        canvas.drawPath(rightCollar, collarFill)
+        canvas.drawPath(rightCollar, collarBorder)
+
+        // 3. Variant details: Red Scarf / Necktie / Vest Blazer
+        when (uniformMode) {
+            UniformMode.WHITE_SCARF -> {
+                val scarfGrad = LinearGradient(
+                    cx - neckHalfW * 2f, neckY,
+                    cx + neckHalfW * 2f, h,
+                    intArrayOf(0xFFE53935.toInt(), 0xFFC62828.toInt(), 0xFFB71C1C.toInt()),
+                    floatArrayOf(0f, 0.55f, 1f),
+                    Shader.TileMode.CLAMP
+                )
+                val scarfPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = scarfGrad }
+                val scarfShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = 0x447F1D1D
+                    style = Paint.Style.STROKE
+                    strokeWidth = max(2f, w * 0.005f)
+                }
+                // Scarf wrap around collar
+                val wrapPath = Path().apply {
+                    moveTo(cx - neckHalfW * 1.50f, neckY + faceW * 0.08f * uniformScale)
+                    quadTo(cx - neckHalfW * 1.35f, neckY + faceW * 0.34f * uniformScale, cx - faceW * 0.08f, neckY + faceW * 0.48f * uniformScale)
+                    lineTo(cx + faceW * 0.08f, neckY + faceW * 0.48f * uniformScale)
+                    quadTo(cx + neckHalfW * 1.35f, neckY + faceW * 0.34f * uniformScale, cx + neckHalfW * 1.50f, neckY + faceW * 0.08f * uniformScale)
+                    lineTo(cx + neckHalfW * 1.12f, neckY + faceW * 0.02f * uniformScale)
+                    quadTo(cx, neckY + faceW * 0.42f * uniformScale, cx - neckHalfW * 1.12f, neckY + faceW * 0.02f * uniformScale)
+                    close()
+                }
+                canvas.drawPath(wrapPath, scarfPaint)
+                canvas.drawPath(wrapPath, scarfShadow)
+
+                // Flowing scarf tails
+                val tailL = Path().apply {
+                    moveTo(cx - faceW * 0.09f, neckY + faceW * 0.46f * uniformScale)
+                    lineTo(cx - faceW * 0.30f * uniformScale, h + 10f)
+                    lineTo(cx - faceW * 0.01f, h + 10f)
+                    lineTo(cx + faceW * 0.02f, neckY + faceW * 0.50f * uniformScale)
+                    close()
+                }
+                val tailR = Path().apply {
+                    moveTo(cx + faceW * 0.09f, neckY + faceW * 0.46f * uniformScale)
+                    lineTo(cx + faceW * 0.30f * uniformScale, h + 10f)
+                    lineTo(cx + faceW * 0.01f, h + 10f)
+                    lineTo(cx - faceW * 0.02f, neckY + faceW * 0.50f * uniformScale)
+                    close()
+                }
+                canvas.drawPath(tailL, scarfPaint)
+                canvas.drawPath(tailR, scarfPaint)
+                canvas.drawPath(tailL, scarfShadow)
+                canvas.drawPath(tailR, scarfShadow)
+
+                // Scarf knot
+                val knotRect = RectF(
+                    cx - faceW * 0.12f * uniformScale,
+                    neckY + faceW * 0.36f * uniformScale,
+                    cx + faceW * 0.12f * uniformScale,
+                    neckY + faceW * 0.56f * uniformScale
+                )
+                canvas.drawRoundRect(knotRect, faceW * 0.05f, faceW * 0.05f, scarfPaint)
+                canvas.drawRoundRect(knotRect, faceW * 0.05f, faceW * 0.05f, scarfShadow)
+            }
+            UniformMode.SHIRT_TIE, UniformMode.VEST -> {
+                val tiePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    shader = LinearGradient(cx, neckY, cx, h, 0xFF1E3A8A.toInt(), 0xFF0F172A.toInt(), Shader.TileMode.CLAMP)
+                }
+                val tieKnot = Path().apply {
+                    moveTo(cx - faceW * 0.10f * uniformScale, neckY + faceW * 0.34f * uniformScale)
+                    lineTo(cx + faceW * 0.10f * uniformScale, neckY + faceW * 0.34f * uniformScale)
+                    lineTo(cx + faceW * 0.06f * uniformScale, neckY + faceW * 0.52f * uniformScale)
+                    lineTo(cx - faceW * 0.06f * uniformScale, neckY + faceW * 0.52f * uniformScale)
+                    close()
+                }
+                val tieBody = Path().apply {
+                    moveTo(cx - faceW * 0.06f * uniformScale, neckY + faceW * 0.50f * uniformScale)
+                    lineTo(cx + faceW * 0.06f * uniformScale, neckY + faceW * 0.50f * uniformScale)
+                    lineTo(cx + faceW * 0.13f * uniformScale, h + 10f)
+                    lineTo(cx - faceW * 0.13f * uniformScale, h + 10f)
+                    close()
+                }
+                canvas.drawPath(tieBody, tiePaint)
+                canvas.drawPath(tieKnot, tiePaint)
+
+                if (uniformMode == UniformMode.VEST) {
+                    val blazerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        shader = LinearGradient(cx - shoulderW * 0.5f, neckY, cx + shoulderW * 0.5f, h, 0xFF1E293B.toInt(), 0xFF0F172A.toInt(), Shader.TileMode.CLAMP)
+                    }
+                    val leftJacket = Path().apply {
+                        moveTo(cx - neckHalfW * 1.25f, neckY - faceW * 0.03f)
+                        cubicTo(
+                            cx - shoulderW * 0.34f, neckY + faceW * 0.08f,
+                            cx - shoulderW * 0.50f, shoulderDropY,
+                            cx - shoulderW * 0.56f, h + 10f
+                        )
+                        lineTo(cx - faceW * 0.06f * uniformScale, h + 10f)
+                        lineTo(cx - neckHalfW * 1.05f, neckY + faceW * 0.25f * uniformScale)
+                        close()
+                    }
+                    val rightJacket = Path().apply {
+                        moveTo(cx + neckHalfW * 1.25f, neckY - faceW * 0.03f)
+                        cubicTo(
+                            cx + shoulderW * 0.34f, neckY + faceW * 0.08f,
+                            cx + shoulderW * 0.50f, shoulderDropY,
+                            cx + shoulderW * 0.56f, h + 10f
+                        )
+                        lineTo(cx + faceW * 0.06f * uniformScale, h + 10f)
+                        lineTo(cx + neckHalfW * 1.05f, neckY + faceW * 0.25f * uniformScale)
+                        close()
+                    }
+                    canvas.drawPath(leftJacket, blazerPaint)
+                    canvas.drawPath(rightJacket, blazerPaint)
+                }
+            }
+            else -> {}
+        }
+
+        canvas.restore()
+    }
+
+    private fun setEditorBusy(busy: Boolean, msg: String) {
+        editorProgress.visibility = if (busy) View.VISIBLE else View.GONE
+        editorStatusText.text = msg
+        editorStatusText.visibility = if (busy && msg.isNotEmpty()) View.VISIBLE else View.GONE
+    }
+
+    private fun saveCurrentToGallery() {
+        val bmp = renderedResultBitmap ?: return
+        try {
+            val cleanName = studentName.replace(Regex("[^A-Za-z0-9_-]+"), "_").trim('_').ifEmpty { "HocSinh" }
+            val fileName = "AnhThe_${cleanName}_${System.currentTimeMillis() % 100000}.jpg"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/VnEdu_AnhThe")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        bmp.compress(Bitmap.CompressFormat.JPEG, 94, out)
+                    }
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                    savedToGallery = true
+                    Toast.makeText(this, "Đã lưu ảnh thẻ vào Pictures/VnEdu_AnhThe", Toast.LENGTH_SHORT).show()
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "VnEdu_AnhThe")
+                dir.mkdirs()
+                val outFile = File(dir, fileName)
+                FileOutputStream(outFile).use { out ->
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 94, out)
+                }
+                savedToGallery = true
+                Toast.makeText(this, "Đã lưu: ${outFile.name}", Toast.LENGTH_SHORT).show()
+            }
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Không lưu được vào thư viện: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun confirmAndReturn() {
+        val bmp = renderedResultBitmap ?: return
+        try {
+            val outFile = File(cacheDir, "id_photo_result.jpg")
+            FileOutputStream(outFile).use { out ->
+                bmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+            }
+            val resIntent = Intent().apply {
+                putExtra("filePath", outFile.absolutePath)
+                putExtra("width", bmp.width)
+                putExtra("height", bmp.height)
+                putExtra("savedGallery", savedToGallery)
+            }
+            setResult(Activity.RESULT_OK, resIntent)
+            finish()
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Lỗi xuất ảnh thẻ: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private class IdGuideOverlayView(ctx: Context) : View(ctx) {
+        private var aspect: Float = 3f / 4f
+        private val dimPaint = Paint().apply { color = 0x88000000.toInt() }
+        private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xFF38BDF8.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 4f
+        }
+        private val guidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0xBBFFFFFF.toInt()
+            style = Paint.Style.STROKE
+            strokeWidth = 3f
+            pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f)
+        }
+
+        fun setAspect(a: Float) {
+            aspect = a
+            invalidate()
+        }
+
+        override fun onDraw(canvas: Canvas) {
+            super.onDraw(canvas)
+            val vw = width.toFloat()
+            val vh = height.toFloat()
+            if (vw <= 0f || vh <= 0f) return
+
+            val boxW = vw * 0.74f
+            val boxH = min(vh * 0.62f, boxW / aspect)
+            val adjW = boxH * aspect
+            val left = (vw - adjW) / 2f
+            val top = (vh - boxH) * 0.44f
+            val rect = RectF(left, top, left + adjW, top + boxH)
+
+            // Dim outside frame
+            canvas.drawRect(0f, 0f, vw, rect.top, dimPaint)
+            canvas.drawRect(0f, rect.bottom, vw, vh, dimPaint)
+            canvas.drawRect(0f, rect.top, rect.left, rect.bottom, dimPaint)
+            canvas.drawRect(rect.right, rect.top, vw, rect.bottom, dimPaint)
+
+            // Outer ID frame
+            canvas.drawRoundRect(rect, 18f, 18f, framePaint)
+
+            // Head oval guide
+            val ovalW = adjW * 0.46f
+            val ovalH = boxH * 0.42f
+            val ovalRect = RectF(
+                rect.centerX() - ovalW / 2f,
+                rect.top + boxH * 0.14f,
+                rect.centerX() + ovalW / 2f,
+                rect.top + boxH * 0.14f + ovalH
+            )
+            canvas.drawOval(ovalRect, guidePaint)
+
+            // Shoulder arc guide
+            val shPath = Path().apply {
+                moveTo(rect.left + adjW * 0.08f, rect.bottom - boxH * 0.04f)
+                quadTo(rect.centerX(), rect.top + boxH * 0.62f, rect.right - adjW * 0.08f, rect.bottom - boxH * 0.04f)
+            }
+            canvas.drawPath(shPath, guidePaint)
+        }
+    }
+}
+"""
+    (target.parent / "IdPhotoStudioActivity.kt").write_text(id_photo_studio_kt, encoding="utf-8")
+    print(f"[OK] Wrote {target.parent / 'IdPhotoStudioActivity.kt'}")
+
     reminder_alert_kt = """package __PKG__
 
 import android.app.Activity

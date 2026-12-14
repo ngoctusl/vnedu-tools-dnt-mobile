@@ -436,6 +436,27 @@ class BackgroundPermissionService {
     }
   }
 
+  Future<Map<String, dynamic>?> openIdPhotoStudio({
+    required String studentName,
+    String className = '',
+    String startMode = 'camera',
+  }) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMethod<dynamic>('openIdPhotoStudio', {
+        'studentName': studentName,
+        'className': className,
+        'startMode': startMode,
+      });
+      if (res is Map) {
+        return Map<String, dynamic>.from(res);
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<String> getNetworkType() async {
     if (!Platform.isAndroid) return 'wifi';
     try {
