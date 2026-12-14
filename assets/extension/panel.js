@@ -1371,7 +1371,9 @@ document.addEventListener('DOMContentLoaded', () => {
             return;
         }
         if (res.maxBghWeek > 0) {
-            const baseTxt = `✅ BGH đã duyệt tới: Tuần ${res.maxBghWeek}${res.maxTcmWeek > res.maxBghWeek ? ` (TCM: Tuần ${res.maxTcmWeek})` : ''}`;
+            const bghNote = String(res.weekStatusMap?.[res.maxBghWeek]?.bghComment || '').trim();
+            const noteHint = bghNote ? ` ("${bghNote.slice(0, 36)}${bghNote.length > 36 ? '…' : ''}")` : '';
+            const baseTxt = `✅ BGH đã duyệt tới: Tuần ${res.maxBghWeek}${noteHint}${res.maxTcmWeek > res.maxBghWeek ? ` (TCM: Tuần ${res.maxTcmWeek})` : ''}`;
             const hasFolderCheck = res.transferredWeeksChecked === true;
             const maxTr = Number(res.maxTransferredWeek) || 0;
             const missingList = Array.isArray(res.missingTransferWeeks) ? res.missingTransferWeeks : [];
@@ -4709,7 +4711,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
         // Load Module 4
         cachedSchoolWeeksForLbg = Array.isArray(res.schoolWeeks) ? res.schoolWeeks : (res.schoolWeeks?.weeks || []);
-        if (res.lbgApprovalStatus) {
+        if (res.lbgApprovalStatus && Number(res.lbgApprovalStatus.parserVersion || 0) >= 2) {
             applyLbgApprovalStatusUI(res.lbgApprovalStatus, false);
         }
         applyLbgConfig(res.lbgConfig || lbgDefaults);

@@ -1192,6 +1192,27 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       final lastStamp = await OfflineCacheService.getLastAutoCreatedLbgWeek();
       if (lastStamp == stamp) return;
 
+      // Kiểm tra trực tiếp trên máy chủ vnEdu trước khi tự tạo để tuyệt đối không ghi đè tuần đã làm trên web
+      if (_bridge.pageController == null) return;
+      final serverCheck = await _callBridgeAction(
+        'MOBILE_LBG_CHECK_WEEK_EXISTS',
+        {'tuan': nextWeekNum},
+      );
+      if (serverCheck['ok'] != true) {
+        // Không xác minh được máy chủ -> dừng an toàn, không tự tạo/ghi đè
+        return;
+      }
+      if (serverCheck['exists'] == true) {
+        await OfflineCacheService.setLastAutoCreatedLbgWeek(stamp);
+        await AutoActivityLogService.log(
+          category: 'lbg',
+          title: 'Bỏ qua tự tạo LBG Tuần $nextWeekNum',
+          detail: 'Tuần $nextWeekNum đã có sẵn LBG trên máy chủ vnEdu (${serverCheck['lessonCount'] ?? ''} tiết) — giữ nguyên, không ghi đè.',
+          status: 'info',
+        );
+        return;
+      }
+
       final sourceLessons = _dashboardData.lessons
           .where((l) =>
               (int.tryParse(l.weekKey.replaceAll(RegExp(r'\D'), '')) ?? 0) ==

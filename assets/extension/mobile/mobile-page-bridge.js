@@ -2113,6 +2113,70 @@
     return { ok: true, weeks, capHoc: ctx.capHoc, gvId: ctx.gvId };
   }
 
+  async function lbgCheckWeekExists(payload) {
+    const ctx = await resolveLbgContext();
+    const tuan = String(payload?.tuan || '').replace(/\D/g, '');
+    if (!tuan) return { ok: false, exists: null, error: 'Thiếu số tuần cần kiểm tra.' };
+
+    const url = `${ctx.origin}/v5/?load=edu.lich_bao_giang.lich_bao_giang&app_nam_hoc=${encodeURIComponent(ctx.year)}&my_token=${encodeURIComponent(ctx.token)}`;
+    const body = new URLSearchParams({
+      my_token: ctx.token,
+      my_user_id: String(ctx.uid || ''),
+      app_nam_hoc: ctx.year,
+      winId: 'dnt_lbg_chk',
+      namHoc: ctx.year,
+      capHoc: ctx.capHoc,
+      giaoVienId: ctx.gvId,
+      tuanHoc: tuan,
+      iNgayTacDung: '',
+      diemTruongKHDH: '0',
+      isEdit: '0',
+    });
+    const r = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    if (!r.ok) return { ok: false, exists: null, error: `HTTP ${r.status}` };
+    const html = await r.text();
+    if (!html || /dang_nhap|login/i.test(html.slice(0, 600))) {
+      return { ok: false, exists: null, error: 'Phiên vnEdu chưa sẵn sàng.' };
+    }
+    const cleanHtml = html
+      .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+      .replace(/<style[\s\S]*?<\/style>/gi, ' ');
+    let lessonRowCount = 0;
+    try {
+      const doc = new DOMParser().parseFromString(cleanHtml, 'text/html');
+      const rows = Array.from(doc.querySelectorAll('table tr'));
+      for (const tr of rows) {
+        const cells = Array.from(tr.querySelectorAll('td')).map(td => (td.textContent || '').replace(/\s+/g, ' ').trim());
+        if (cells.length < 4) continue;
+        const rowTxt = cells.join(' ');
+        // Có tên lớp (vd: 6A1, 7A5, 9B) hoặc có nội dung tên bài/môn thực tế
+        const hasClass = /\b\d{1,2}[A-Za-z]\d*\b/.test(rowTxt);
+        const nonEmptyLong = cells.filter(c => c.length >= 4 && !/^(thứ|sáng|chiều|tuần|tiết|ngày|lớp|môn|tên bài)/i.test(c));
+        if (hasClass && nonEmptyLong.length >= 2) {
+          lessonRowCount++;
+        }
+      }
+      if (lessonRowCount === 0) {
+        const filledFields = Array.from(doc.querySelectorAll('textarea, input[type="text"]')).filter(el => {
+          const v = String(el.value || el.getAttribute('value') || el.textContent || '').trim();
+          return v.length >= 3 && !/^(chưa|trống|0)$/i.test(v);
+        });
+        if (filledFields.length > 0) lessonRowCount = filledFields.length;
+      }
+    } catch (_) {
+      return { ok: false, exists: null, error: 'Không phân tích được HTML LBG.' };
+    }
+    return { ok: true, exists: lessonRowCount > 0, lessonCount: lessonRowCount, tuan };
+  }
+
   async function lbgGenWeek(payload) {
     const ctx = await resolveLbgContext();
     const tuan = String(payload?.tuan || '').replace(/\D/g, '');
@@ -3214,6 +3278,13 @@
         lbgGetWeeks()
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_LBG_CHECK_WEEK_EXISTS') {
+        lbgCheckWeekExists(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, exists: null, error: String(e?.message || e) }));
         return true;
       }
 
