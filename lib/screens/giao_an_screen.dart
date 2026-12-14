@@ -446,6 +446,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   bool _loadingComments = false;
   bool _busyAction = false;
   String? _errorMsg;
+  String? _listErrorMsg;
 
   // Sub-tab: 0 = Của tôi, 1 = Duyệt Tổ BM, 2 = Tổng quan & Nhận xét
   int _subTab = 0;
@@ -595,7 +596,12 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   }
 
   Future<void> _loadMyItems() async {
-    if (mounted) setState(() => _loadingList = true);
+    if (mounted) {
+      setState(() {
+        _loadingList = true;
+        _listErrorMsg = null;
+      });
+    }
     try {
       final res = await widget.onBridgeCall('MOBILE_GADT_LIST', {
         'mode': 'mine',
@@ -606,9 +612,14 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         setState(() {
           if (res['ok'] == true) {
             _myItems = _asMapList(res['items']);
+            _listErrorMsg = null;
             _selectedMineIds.removeWhere(
               (id) => !_myItems.any((e) => (e['id'] ?? '').toString() == id),
             );
+          } else {
+            _listErrorMsg = (res['error'] ??
+                    'Không tải được danh sách giáo án từ vnEdu. Hãy kiểm tra phiên đăng nhập ở tab vnEdu.')
+                .toString();
           }
           _loadingList = false;
         });
@@ -621,8 +632,13 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
           _runSilentFolderAutoUpload(manual: false);
         }
       }
-    } catch (_) {
-      if (mounted) setState(() => _loadingList = false);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loadingList = false;
+          _listErrorMsg = 'Lỗi tải danh sách giáo án: $e';
+        });
+      }
     }
   }
 
@@ -3825,14 +3841,16 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   // =========================================================================
   Widget _buildMyTab(bool isDark, ColorScheme cs) {
     int draftCount = 0;
-    int pendingCount = 0;
+    int waitingTcmCount = 0;
+    int waitingBghCount = 0;
     int approvedCount = 0;
     int rejectedCount = 0;
     int unsignedCount = 0;
     for (final it in _myItems) {
       final st = (it['status'] ?? '').toString();
       if (st == '4') draftCount++;
-      if (st == '3' || st == '5') pendingCount++;
+      if (st == '3') waitingTcmCount++;
+      if (st == '5') waitingBghCount++;
       if (st == '1' || st == '10') approvedCount++;
       if (st == '2' || st == '6') rejectedCount++;
       if ((it['ks_status_gv'] ?? '0').toString() != '2') unsignedCount++;
@@ -3841,6 +3859,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
     final filtered = _myItems.where((it) {
       final st = (it['status'] ?? '').toString();
       if (_statusFilterMine == 'draft' && st != '4') return false;
+      if (_statusFilterMine == 'wait_tcm' && st != '3') return false;
+      if (_statusFilterMine == 'wait_bgh' && st != '5') return false;
       if (_statusFilterMine == 'pending' && st != '3' && st != '5') return false;
       if (_statusFilterMine == 'approved' && st != '1' && st != '10') return false;
       if (_statusFilterMine == 'rejected' && st != '2' && st != '6') return false;
@@ -3874,16 +3894,96 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       child: ListView(
         padding: EdgeInsets.fromLTRB(12, 10, 12, _selectedMineIds.isNotEmpty ? 84 : 24),
         children: [
+          // Bảng tiến độ duyệt Tổ chuyên môn & BGH (nhấn để lọc nhanh)
+          if (_myItems.isNotEmpty) ...[
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: cs.surfaceContainerLow,
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.45)),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Icon(Icons.fact_check_rounded, size: 16, color: cs.primary),
+                      const SizedBox(width: 6),
+                      const Expanded(
+                        child: Text(
+                          'Tiến độ duyệt Tổ CM & Ban Giám hiệu',
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      Text(
+                        '${_myItems.length} bài',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildApprovalStatTile(
+                          label: 'Chờ Tổ',
+                          count: waitingTcmCount,
+                          filterKey: 'wait_tcm',
+                          color: const Color(0xFFD97706),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: _buildApprovalStatTile(
+                          label: 'Tổ duyệt',
+                          subLabel: 'Chờ BGH',
+                          count: waitingBghCount,
+                          filterKey: 'wait_bgh',
+                          color: const Color(0xFF2563EB),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: _buildApprovalStatTile(
+                          label: 'BGH duyệt',
+                          count: approvedCount,
+                          filterKey: 'approved',
+                          color: const Color(0xFF059669),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: _buildApprovalStatTile(
+                          label: 'Từ chối',
+                          count: rejectedCount,
+                          filterKey: 'rejected',
+                          color: const Color(0xFFDC2626),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+
           // KPI interactive filter strip
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
               children: [
                 _buildKpiChip('Tất cả', _myItems.length, 'all', const Color(0xFF0068B7)),
-                _buildKpiChip('Đang soạn', draftCount, 'draft', const Color(0xFF64748B)),
-                _buildKpiChip('Chờ duyệt', pendingCount, 'pending', const Color(0xFFD97706)),
-                _buildKpiChip('Đã duyệt', approvedCount, 'approved', const Color(0xFF059669)),
+                _buildKpiChip('Chờ Tổ', waitingTcmCount, 'wait_tcm', const Color(0xFFD97706)),
+                _buildKpiChip('Tổ duyệt • Chờ BGH', waitingBghCount, 'wait_bgh', const Color(0xFF2563EB)),
+                _buildKpiChip('BGH đã duyệt', approvedCount, 'approved', const Color(0xFF059669)),
                 _buildKpiChip('Từ chối', rejectedCount, 'rejected', const Color(0xFFDC2626)),
+                _buildKpiChip('Đang soạn', draftCount, 'draft', const Color(0xFF64748B)),
                 _buildKpiChip('Chưa ký số', unsignedCount, 'unsigned', const Color(0xFF7C3AED)),
               ],
             ),
@@ -4018,14 +4118,64 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
               padding: EdgeInsets.all(24),
               child: Center(child: CircularProgressIndicator()),
             )
+          else if (_listErrorMsg != null)
+            Container(
+              margin: const EdgeInsets.symmetric(vertical: 16),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: Colors.red.withValues(alpha: isDark ? 0.18 : 0.08),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(color: Colors.red.withValues(alpha: 0.35)),
+              ),
+              child: Column(
+                children: [
+                  const Icon(Icons.cloud_off_rounded, color: Colors.red, size: 32),
+                  const SizedBox(height: 8),
+                  Text(
+                    _listErrorMsg!,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      FilledButton.icon(
+                        onPressed: _loadMyItems,
+                        icon: const Icon(Icons.refresh_rounded, size: 16),
+                        label: const Text('Thử tải lại'),
+                      ),
+                      OutlinedButton.icon(
+                        onPressed: () => _loadAll(silent: false),
+                        icon: const Icon(Icons.sync_rounded, size: 16),
+                        label: const Text('Khởi tạo lại'),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            )
           else if (filtered.isEmpty)
             Padding(
-              padding: const EdgeInsets.symmetric(vertical: 40),
-              child: Center(
-                child: Text(
-                  'Không có giáo án nào khớp bộ lọc.',
-                  style: TextStyle(color: cs.onSurfaceVariant),
-                ),
+              padding: const EdgeInsets.symmetric(vertical: 36),
+              child: Column(
+                children: [
+                  Text(
+                    _myItems.isEmpty
+                        ? 'Chưa tải được giáo án nào cho năm học hiện tại.'
+                        : 'Không có giáo án nào khớp bộ lọc.',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: cs.onSurfaceVariant),
+                  ),
+                  if (_myItems.isEmpty) ...[
+                    const SizedBox(height: 10),
+                    OutlinedButton.icon(
+                      onPressed: _loadMyItems,
+                      icon: const Icon(Icons.refresh_rounded, size: 16),
+                      label: const Text('Tải lại danh sách'),
+                    ),
+                  ],
+                ],
               ),
             )
           else
@@ -4058,6 +4208,90 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildApprovalStatTile({
+    required String label,
+    String? subLabel,
+    required int count,
+    required String filterKey,
+    required Color color,
+  }) {
+    final active = _statusFilterMine == filterKey;
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () => setState(() {
+        _statusFilterMine = active ? 'all' : filterKey;
+      }),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+        decoration: BoxDecoration(
+          color: active ? color : color.withValues(alpha: 0.10),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: active ? 1 : 0.30)),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              '$count',
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w800,
+                color: active ? Colors.white : color,
+              ),
+            ),
+            const SizedBox(height: 1),
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: active ? Colors.white : color,
+              ),
+            ),
+            if (subLabel != null)
+              Text(
+                subLabel,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  color: active ? Colors.white.withValues(alpha: 0.9) : color.withValues(alpha: 0.8),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildApprovalStepPill(String role, String text, Color color, IconData icon) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.11),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.30)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 12, color: color),
+          const SizedBox(width: 4),
+          Text(
+            '$role: $text',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: color,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -4332,6 +4566,71 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ],
+                        if (!isReview) ...[
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              if (st == '5' || st == '1' || st == '10' || ttSigned)
+                                _buildApprovalStepPill(
+                                  'Tổ CM',
+                                  'Đã duyệt',
+                                  const Color(0xFF059669),
+                                  Icons.check_circle_rounded,
+                                )
+                              else if (st == '6')
+                                _buildApprovalStepPill(
+                                  'Tổ CM',
+                                  'Từ chối',
+                                  const Color(0xFFDC2626),
+                                  Icons.cancel_rounded,
+                                )
+                              else if (st == '3')
+                                _buildApprovalStepPill(
+                                  'Tổ CM',
+                                  'Chờ duyệt',
+                                  const Color(0xFFD97706),
+                                  Icons.hourglass_top_rounded,
+                                )
+                              else
+                                _buildApprovalStepPill(
+                                  'Tổ CM',
+                                  'Chưa gửi',
+                                  const Color(0xFF64748B),
+                                  Icons.edit_note_rounded,
+                                ),
+                              if (st == '1' || st == '10' || htSigned)
+                                _buildApprovalStepPill(
+                                  'BGH',
+                                  'Đã duyệt',
+                                  const Color(0xFF059669),
+                                  Icons.verified_rounded,
+                                )
+                              else if (st == '2')
+                                _buildApprovalStepPill(
+                                  'BGH',
+                                  'Từ chối',
+                                  const Color(0xFFDC2626),
+                                  Icons.cancel_rounded,
+                                )
+                              else if (st == '5')
+                                _buildApprovalStepPill(
+                                  'BGH',
+                                  'Chờ duyệt',
+                                  const Color(0xFF2563EB),
+                                  Icons.hourglass_top_rounded,
+                                )
+                              else
+                                _buildApprovalStepPill(
+                                  'BGH',
+                                  'Chưa duyệt',
+                                  const Color(0xFF64748B),
+                                  Icons.schedule_rounded,
+                                ),
+                            ],
                           ),
                         ],
                         const SizedBox(height: 6),

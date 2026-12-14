@@ -776,6 +776,73 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             } else if (rej == 0 && rev == 0 && draft == 0) {
               _lastNotifiedGiaoAnKey = '';
             }
+
+            // Phát hiện thay đổi trạng thái duyệt của Tổ CM / BGH trên giáo án đã tải lên
+            final rawItems = ga['statusItems'];
+            if (rawItems is List && rawItems.isNotEmpty) {
+              try {
+                final prefs = await SharedPreferences.getInstance();
+                const snapKey = 'dnt_giao_an_status_snapshot_v1';
+                final prevRaw = prefs.getString(snapKey);
+                final prevMap = <String, String>{};
+                if (prevRaw != null && prevRaw.isNotEmpty) {
+                  final decoded = jsonDecode(prevRaw);
+                  if (decoded is Map) {
+                    decoded.forEach((k, v) {
+                      prevMap[k.toString()] = v.toString();
+                    });
+                  }
+                }
+                final nextMap = <String, String>{};
+                final newlyBghApproved = <String>[];
+                final newlyTcmApproved = <String>[];
+                final newlyRejected = <String>[];
+                for (final entry in rawItems) {
+                  if (entry is! Map) continue;
+                  final id = (entry['id'] ?? '').toString();
+                  final st = (entry['status'] ?? '').toString();
+                  if (id.isEmpty) continue;
+                  nextMap[id] = st;
+                  if (prevMap.isNotEmpty) {
+                    final oldSt = prevMap[id];
+                    if (oldSt != null && oldSt != st) {
+                      final ten = (entry['ten'] ?? 'Giáo án').toString();
+                      final mon = (entry['mon_hoc'] ?? '').toString();
+                      final label = mon.isNotEmpty ? '$ten ($mon)' : ten;
+                      if ((st == '1' || st == '10') && oldSt != '1' && oldSt != '10') {
+                        newlyBghApproved.add(label);
+                      } else if (st == '5' && oldSt != '5' && oldSt != '1' && oldSt != '10') {
+                        newlyTcmApproved.add(label);
+                      } else if ((st == '2' || st == '6') && oldSt != '2' && oldSt != '6') {
+                        newlyRejected.add(st == '6' ? 'Tổ từ chối: $label' : 'BGH từ chối: $label');
+                      }
+                    }
+                  }
+                }
+                await prefs.setString(snapKey, jsonEncode(nextMap));
+                if (newlyBghApproved.isNotEmpty ||
+                    newlyTcmApproved.isNotEmpty ||
+                    newlyRejected.isNotEmpty) {
+                  unawaited(
+                    LessonAlarmService.instance.showGiaoAnApprovalUpdateNotification(
+                      bghApprovedNames: newlyBghApproved,
+                      tcmApprovedNames: newlyTcmApproved,
+                      rejectedNames: newlyRejected,
+                    ),
+                  );
+                  unawaited(
+                    AutoActivityLogService.log(
+                      category: 'giaoan',
+                      title: 'Cập nhật duyệt Giáo án (Tổ / BGH)',
+                      detail:
+                          'BGH duyệt: ${newlyBghApproved.length} • Tổ duyệt: ${newlyTcmApproved.length} • Từ chối: ${newlyRejected.length}',
+                    ),
+                  );
+                }
+              } catch (e) {
+                debugPrint('GiaoAn status snapshot warning: $e');
+              }
+            }
           }
         }
       } catch (e) {

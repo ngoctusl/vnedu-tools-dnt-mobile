@@ -1040,6 +1040,62 @@ class LessonAlarmService {
     }
   }
 
+  Future<void> showGiaoAnApprovalUpdateNotification({
+    required List<String> bghApprovedNames,
+    required List<String> tcmApprovedNames,
+    required List<String> rejectedNames,
+  }) async {
+    final total = bghApprovedNames.length + tcmApprovedNames.length + rejectedNames.length;
+    if (total <= 0) return;
+    if (!_initialized) {
+      await initialize();
+    }
+    final parts = <String>[];
+    if (bghApprovedNames.isNotEmpty) {
+      final preview = bghApprovedNames.take(2).join(', ');
+      parts.add('BGH đã duyệt ${bghApprovedNames.length} bài ($preview${bghApprovedNames.length > 2 ? '...' : ''})');
+    }
+    if (tcmApprovedNames.isNotEmpty) {
+      final preview = tcmApprovedNames.take(2).join(', ');
+      parts.add('Tổ đã duyệt ${tcmApprovedNames.length} bài ($preview${tcmApprovedNames.length > 2 ? '...' : ''}) — đang chờ BGH');
+    }
+    if (rejectedNames.isNotEmpty) {
+      final preview = rejectedNames.take(2).join(', ');
+      parts.add('Bị từ chối ${rejectedNames.length} bài ($preview${rejectedNames.length > 2 ? '...' : ''})');
+    }
+    final title = rejectedNames.isNotEmpty
+        ? '❌ Cập nhật duyệt Giáo án: Có bài bị từ chối'
+        : (bghApprovedNames.isNotEmpty
+            ? '🎉 BGH đã duyệt ${bghApprovedNames.length} giáo án của bạn'
+            : '✅ Tổ CM đã duyệt ${tcmApprovedNames.length} giáo án của bạn');
+    final body = '${parts.join(' • ')}. Chạm để xem trong Quản lý Giáo án.';
+    const androidDetails = AndroidNotificationDetails(
+      'dnt_giao_an_approval_update',
+      'Cập nhật duyệt Giáo án (Tổ / BGH)',
+      channelDescription: 'Thông báo ngay khi Tổ chuyên môn hoặc Ban Giám hiệu duyệt/từ chối giáo án bạn đã tải lên',
+      importance: Importance.high,
+      priority: Priority.high,
+      visibility: NotificationVisibility.public,
+      autoCancel: true,
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    try {
+      await _plugin.show(
+        8813,
+        title,
+        body,
+        const NotificationDetails(android: androidDetails, iOS: iosDetails),
+        payload: 'giao_an',
+      );
+    } catch (e) {
+      debugPrint('showGiaoAnApprovalUpdateNotification warning: $e');
+    }
+  }
+
   Future<void> showSoKetGvcnPendingNotification({
     required int thang,
     required String lopName,

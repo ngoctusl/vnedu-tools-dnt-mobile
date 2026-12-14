@@ -2771,26 +2771,58 @@
 
 
   // =========================================================================
-  // QUẢN LÝ GIÁO ÁN ĐIỆN TỬ (edu.gadt.*) — v1.5.0
+  // QUẢN LÝ GIÁO ÁN ĐIỆN TỬ (edu.gadt.*) — v1.5.45
   // =========================================================================
+  let gadtSessionWarmed = false;
+
+  async function warmGadtSession(force = false) {
+    if (gadtSessionWarmed && !force) return;
+    gadtSessionWarmed = true;
+    try {
+      const origin = getOrigin();
+      const { token, uid, year } = await getAuthContext();
+      if (!token) return;
+      const baseQs = `app_nam_hoc=${encodeURIComponent(year)}&nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}&my_user_id=${encodeURIComponent(uid)}`;
+      await Promise.all([
+        fetch(`${origin}/v5/?load=edu.gadt.giao_an&${baseQs}`, {
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        }).catch(() => null),
+        fetch(`${origin}/v5/?load=edu.gadt.quan_ly_giao_an&${baseQs}`, {
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        }).catch(() => null),
+      ]);
+    } catch (_) {}
+  }
+
   async function gadtJsonFetch(url, options = {}) {
-    const res = await fetch(url, { credentials: 'include', ...options });
+    const mergedHeaders = {
+      'X-Requested-With': 'XMLHttpRequest',
+      ...(options.headers || {}),
+    };
+    const res = await fetch(url, {
+      credentials: 'include',
+      ...options,
+      headers: mergedHeaders,
+    });
     const txt = (await res.text()).trim();
     try {
       return JSON.parse(txt);
     } catch (_) {
-      return { raw: txt, _parseError: true };
+      return { raw: txt, _parseError: true, _httpStatus: res.status };
     }
   }
 
   async function gadtPostForm(callName, formFields = {}, extraQs = '') {
     const origin = getOrigin();
     const { token, uid, year } = await getAuthContext();
-    const qs = `?call=${encodeURIComponent(callName)}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}&my_user_id=${encodeURIComponent(uid)}${extraQs ? '&' + extraQs : ''}`;
+    const qs = `?call=${encodeURIComponent(callName)}&app_nam_hoc=${encodeURIComponent(year)}&nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}&my_user_id=${encodeURIComponent(uid)}${extraQs ? '&' + extraQs : ''}`;
     const body = new URLSearchParams();
     body.append('my_token', token);
     body.append('my_user_id', uid);
     body.append('app_nam_hoc', year);
+    body.append('nam_hoc', year);
     for (const [k, v] of Object.entries(formFields || {})) {
       if (Array.isArray(v)) {
         for (const item of v) body.append(k, String(item));
@@ -2800,7 +2832,10 @@
     }
     return gadtJsonFetch(`${origin}/v5/${qs}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8' },
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
       body: body.toString(),
     });
   }
@@ -2811,19 +2846,34 @@
     const sp = new URLSearchParams();
     sp.set('call', callName);
     sp.set('app_nam_hoc', year);
+    sp.set('nam_hoc', year);
     sp.set('my_token', token);
     sp.set('my_user_id', uid);
     sp.set('_dc', String(Date.now()));
     for (const [k, v] of Object.entries(params || {})) {
-      if (v !== undefined && v !== null) sp.set(k, String(v));
+      if (v !== undefined && v !== null && v !== '') sp.set(k, String(v));
     }
     return gadtJsonFetch(`${origin}/v5/?${sp.toString()}`);
   }
 
   function gadtNormalizeList(raw) {
+    if (!raw) return [];
     if (Array.isArray(raw)) return raw;
-    if (raw && Array.isArray(raw.data)) return raw.data;
-    if (raw && Array.isArray(raw.root)) return raw.root;
+    if (Array.isArray(raw.data)) return raw.data;
+    if (Array.isArray(raw.root)) return raw.root;
+    if (Array.isArray(raw.aRoot)) return raw.aRoot;
+    if (Array.isArray(raw.rows)) return raw.rows;
+    if (Array.isArray(raw.items)) return raw.items;
+    if (Array.isArray(raw.list)) return raw.list;
+    if (Array.isArray(raw.result)) return raw.result;
+    if (raw.data && typeof raw.data === 'object') {
+      if (Array.isArray(raw.data.data)) return raw.data.data;
+      if (Array.isArray(raw.data.root)) return raw.data.root;
+      if (Array.isArray(raw.data.aRoot)) return raw.data.aRoot;
+      if (Array.isArray(raw.data.rows)) return raw.data.rows;
+      if (Array.isArray(raw.data.items)) return raw.data.items;
+      if (Array.isArray(raw.data.list)) return raw.data.list;
+    }
     return [];
   }
 
@@ -2832,6 +2882,7 @@
     if (!auth.token) {
       return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy mở tab vnEdu trước.' };
     }
+    await warmGadtSession(false);
     const [
       shireRes,
       roleRes,
@@ -2909,8 +2960,18 @@
   }
 
   async function gadtList(payload = {}) {
+    const auth = await getAuthContext();
+    if (!auth.token) {
+      return {
+        ok: false,
+        error: 'Chưa có phiên đăng nhập vnEdu. Hãy mở tab vnEdu đăng nhập trước.',
+        count: 0,
+        items: [],
+      };
+    }
+
     const mode = String(payload.mode || 'mine');
-    const params = {
+    const baseParams = {
       status: payload.status ?? 0,
       roleSignStt: payload.roleSignStt ?? 0,
       mon: payload.mon ?? 0,
@@ -2926,19 +2987,63 @@
       limit: payload.limit ?? 100,
     };
     if (mode === 'review') {
-      params.to_chuyen_mon = payload.to_chuyen_mon ?? 0;
-      params.tt = 0;
-      params.qtt = 1;
-      params.filter_gv = payload.filter_gv ?? 0;
-      params.filter_by = payload.filter_by ?? 2;
+      baseParams.to_chuyen_mon = payload.to_chuyen_mon ?? 0;
+      baseParams.tt = 0;
+      baseParams.qtt = 1;
+      baseParams.filter_gv = payload.filter_gv ?? 0;
+      baseParams.filter_by = payload.filter_by ?? 2;
     } else {
-      params.share = 0;
-      if (payload.to_chuyen_mon) params.to_chuyen_mon = payload.to_chuyen_mon;
+      baseParams.share = 0;
+      if (payload.to_chuyen_mon) baseParams.to_chuyen_mon = payload.to_chuyen_mon;
     }
 
-    const res = await gadtGet('edu.gadt.dsGiaoAn', params);
-    const items = gadtNormalizeList(res);
-    const count = Number((res && res.count) || items.length);
+    let res = await gadtGet('edu.gadt.dsGiaoAn', baseParams);
+    let items = gadtNormalizeList(res);
+
+    // Nếu API trả lỗi phiên/chưa khởi tạo module edu.gadt -> warm-up rồi gọi lại 1 lần
+    if (res && (res._parseError || res.success === false)) {
+      await warmGadtSession(true);
+      res = await gadtGet('edu.gadt.dsGiaoAn', baseParams);
+      items = gadtNormalizeList(res);
+    }
+
+    // Fallback thông minh cho mode='mine' khi trả 0 giáo án (khác cấp học / khác tham số share/to_chuyen_mon)
+    if (mode === 'mine' && items.length === 0 && res && !res._parseError && res.success !== false) {
+      const fb1 = { ...baseParams, cap: 0, to_chuyen_mon: 0, tt: 0, qtt: 0 };
+      delete fb1.share;
+      const resFb1 = await gadtGet('edu.gadt.dsGiaoAn', fb1);
+      const itemsFb1 = gadtNormalizeList(resFb1);
+      if (itemsFb1.length > 0) {
+        res = resFb1;
+        items = itemsFb1;
+      } else {
+        // Thử warm-up module lần nữa và gọi bỏ lọc cap/diem_truong_id
+        await warmGadtSession(false);
+        const fb2 = { ...baseParams, to_chuyen_mon: 0, tt: 0, qtt: 0 };
+        delete fb2.cap;
+        delete fb2.diem_truong_id;
+        delete fb2.share;
+        const resFb2 = await gadtGet('edu.gadt.dsGiaoAn', fb2);
+        const itemsFb2 = gadtNormalizeList(resFb2);
+        if (itemsFb2.length > 0) {
+          res = resFb2;
+          items = itemsFb2;
+        }
+      }
+    }
+
+    if (res && (res._parseError || res.success === false) && items.length === 0) {
+      const rawMsg = String((res && (res.msg || res.message || res.error)) || '')
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      const errText = rawMsg || (res._parseError
+        ? 'vnEdu trả về trang HTML thay vì dữ liệu giáo án (có thể phiên đăng nhập hết hạn hoặc chưa mở module Giáo án).'
+        : 'Không tải được danh sách giáo án từ vnEdu.');
+      return { ok: false, error: errText, count: 0, items: [] };
+    }
+
+    const count = Number((res && (res.count || res.total || res.totalCount)) || items.length);
     return { ok: true, count, items };
   }
 
@@ -3219,19 +3324,39 @@
     const auth = await getAuthContext();
     if (!auth.token) return { ok: false, error: 'Chưa đăng nhập vnEdu.' };
     const [mineRes, tbmReviewRes] = await Promise.all([
-      gadtList({ mode: 'mine', limit: 100 }).catch(() => ({ ok: false, items: [] })),
+      gadtList({ mode: 'mine', limit: 150 }).catch(() => ({ ok: false, items: [] })),
       gadtGet('edu.gadt.dsToBoMonQuyenKiemTra', { page: 1, start: 0, limit: 50 }).catch(() => null),
     ]);
     const mine = (mineRes && mineRes.items) || [];
     let draftCount = 0;
-    let rejectedCount = 0;
+    let waitingTcmCount = 0;
+    let waitingBghCount = 0;
+    let approvedBghCount = 0;
+    let rejectedTcmCount = 0;
+    let rejectedBghCount = 0;
     let unsignedGvCount = 0;
+    const statusItems = [];
     for (const it of mine) {
       const st = String(it.status || '');
       if (st === '4') draftCount++;
-      if (st === '2' || st === '6') rejectedCount++;
+      else if (st === '3') waitingTcmCount++;
+      else if (st === '5') waitingBghCount++;
+      else if (st === '1' || st === '10') approvedBghCount++;
+      else if (st === '6') rejectedTcmCount++;
+      else if (st === '2') rejectedBghCount++;
       if (String(it.ks_status_gv || '0') !== '2' && (st === '4' || st === '3')) unsignedGvCount++;
+      if (it.id !== undefined && it.id !== null && statusItems.length < 150) {
+        statusItems.push({
+          id: String(it.id),
+          status: st,
+          ten: String(it.ten || 'Giáo án'),
+          mon_hoc: String(it.mon_hoc || ''),
+          lop_hoc: String(it.lop_hoc || ''),
+          tuan: String(it.tuan_display || it.tuan || ''),
+        });
+      }
     }
+    const rejectedCount = rejectedTcmCount + rejectedBghCount;
     let pendingReviewCount = 0;
     const reviewTbms = gadtNormalizeList(tbmReviewRes).filter((x) => x && x.id && String(x.ten) !== '0');
     if (reviewTbms.length > 0) {
@@ -3244,12 +3369,19 @@
       pendingReviewCount = ((revRes && revRes.items) || []).length;
     }
     return {
-      ok: true,
+      ok: mineRes && mineRes.ok !== false,
+      error: (mineRes && mineRes.error) || '',
       totalMine: mine.length,
       draftCount,
+      waitingTcmCount,
+      waitingBghCount,
+      approvedBghCount,
+      rejectedTcmCount,
+      rejectedBghCount,
       rejectedCount,
       unsignedGvCount,
       pendingReviewCount,
+      statusItems,
     };
   }
 
