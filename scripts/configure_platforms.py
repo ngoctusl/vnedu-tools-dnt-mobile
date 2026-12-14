@@ -1509,6 +1509,8 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.audiofx.LoudnessEnhancer
+import kotlin.math.log10
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
@@ -5846,6 +5848,8 @@ import ai.onnxruntime.OrtSession
 import android.Manifest
 import android.app.Activity
 import android.content.Context
+import android.content.ContentValues
+import android.widget.Toast
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
