@@ -295,6 +295,21 @@ class DailyReminderService {
     return int.tryParse(m?.group(0) ?? '') ?? 0;
   }
 
+  bool _isRestOrEmptyLesson(LessonEntry les) {
+    final lop = les.lop.trim();
+    final mon = les.mon.trim();
+    final bai = les.tenBai.trim();
+    if (lop.isEmpty && mon.isEmpty) return true;
+    final combined = '$mon $bai'.toLowerCase();
+    if (RegExp(r'(?:nghỉ\s*(?:lễ|tết|học|dạy|phép|bù)|được\s*nghỉ|tạm\s*nghỉ|ngày\s*nghỉ)').hasMatch(combined)) {
+      return true;
+    }
+    return false;
+  }
+
+  String _dateKeyOf(DateTime d) =>
+      '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+
   List<UpcomingDailyReminder> computeUpcomingReminders({
     required DailyReminderSettings settings,
     required LessonBellSettings bellSettings,
@@ -310,23 +325,36 @@ class DailyReminderService {
         ? settings.homeroomClassOverride.trim()
         : data.soKetLopName.trim();
 
-    // 1. Nhắc chuẩn bị đi trường theo TKB thực tế
+    // Xác định các ngày và buổi (Sáng/Chiều) thực sự có lịch dạy trên LBG (bỏ qua ngày/tiết nghỉ)
+    final todayStart = DateTime(refNow.year, refNow.month, refNow.day);
+    final horizonEnd = todayStart.add(Duration(days: horizonDays + 1));
+    final activeLbgDates = <String>{};
+    final activeLbgDateSessions = <String>{};
+    for (final les in data.lessons) {
+      if (_isRestOrEmptyLesson(les)) continue;
+      final d = _parseNgayFull(les.ngayFull);
+      if (d == null) continue;
+      if (d.isBefore(todayStart) || !d.isBefore(horizonEnd)) continue;
+      final dKey = _dateKeyOf(d);
+      final buoi = les.buoi == '2' ? '2' : '1';
+      activeLbgDates.add(dKey);
+      activeLbgDateSessions.add('${dKey}_$buoi');
+    }
+
+    // 1. Nhắc chuẩn bị đi trường theo TKB/LBG thực tế
     if (settings.remindBeforeTeaching && data.lessons.isNotEmpty) {
       // Group lessons by date (yyyy-mm-dd) and session ('1' = Sáng, '2' = Chiều)
       final byDateSession = <String, List<LessonEntry>>{};
-      final horizonEnd = DateTime(refNow.year, refNow.month, refNow.day)
-          .add(Duration(days: horizonDays + 1));
-      final todayStart = DateTime(refNow.year, refNow.month, refNow.day);
 
       for (final les in data.lessons) {
+        if (_isRestOrEmptyLesson(les)) continue;
         final d = _parseNgayFull(les.ngayFull);
         if (d == null) continue;
         if (d.isBefore(todayStart) || !d.isBefore(horizonEnd)) continue;
         final buoi = les.buoi == '2' ? '2' : '1';
         if (buoi == '1' && !settings.remindMorningSession) continue;
         if (buoi == '2' && !settings.remindAfternoonSession) continue;
-        final key =
-            '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}_$buoi';
+        final key = '${_dateKeyOf(d)}_$buoi';
         byDateSession.putIfAbsent(key, () => <LessonEntry>[]).add(les);
       }
 
@@ -393,7 +421,7 @@ class DailyReminderService {
       }
     }
 
-    // 2. Nhắc lên chủ nhiệm trông lớp / truy bài
+    // 2. Nhắc lên chủ nhiệm trông lớp / truy bài (chỉ nhắc đúng ngày & buổi có lịch trên LBG)
     if (settings.remindHomeroom) {
       final clsLabel = hrClass.isNotEmpty ? ' lớp $hrClass' : '';
       final clsSpokenLabel = hrClass.isNotEmpty
@@ -402,8 +430,11 @@ class DailyReminderService {
       for (int offset = 0; offset < horizonDays; offset++) {
         final d = DateTime(refNow.year, refNow.month, refNow.day + offset);
         if (!settings.homeroomWeekdays.contains(d.weekday)) continue;
+        final dKey = _dateKeyOf(d);
+        if (!activeLbgDates.contains(dKey)) continue;
 
-        if (settings.homeroomMorningEnabled) {
+        if (settings.homeroomMorningEnabled &&
+            activeLbgDateSessions.contains('${dKey}_1')) {
           final mins = LessonBellSettings.parseHmToMinutes(
               settings.homeroomMorningTime, 6 * 60 + 30);
           final triggerAt =
@@ -422,7 +453,8 @@ class DailyReminderService {
           }
         }
 
-        if (settings.homeroomAfternoonEnabled) {
+        if (settings.homeroomAfternoonEnabled &&
+            activeLbgDateSessions.contains('${dKey}_2')) {
           final mins = LessonBellSettings.parseHmToMinutes(
               settings.homeroomAfternoonTime, 13 * 60 + 15);
           final triggerAt =
@@ -443,13 +475,23 @@ class DailyReminderService {
       }
     }
 
-    // 3. Nhắc việc cá nhân tuỳ chỉnh
+    // 3. Nhắc việc cá nhân tuỳ chỉnh (bỏ qua ngày/buổi không có lịch trên LBG)
     for (final c in settings.customReminders) {
       if (!c.enabled || c.title.trim().isEmpty) continue;
       final mins = LessonBellSettings.parseHmToMinutes(c.timeHm, 7 * 60);
       for (int offset = 0; offset < horizonDays; offset++) {
         final d = DateTime(refNow.year, refNow.month, refNow.day + offset);
         if (!c.weekdays.contains(d.weekday)) continue;
+        final dKey = _dateKeyOf(d);
+        if (!activeLbgDates.contains(dKey)) continue;
+        if (mins < 12 * 60 && !activeLbgDateSessions.contains('${dKey}_1')) {
+          continue;
+        }
+        if (mins >= 12 * 60 &&
+            mins < 18 * 60 &&
+            !activeLbgDateSessions.contains('${dKey}_2')) {
+          continue;
+        }
         final triggerAt =
             DateTime(d.year, d.month, d.day, mins ~/ 60, mins % 60);
         if (!triggerAt.isAfter(refNow)) continue;

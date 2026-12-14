@@ -371,6 +371,7 @@ class BackgroundBridgeService {
         'MOBILE_SOKET_GET_STATUS',
         'MOBILE_SOKET_AUTO_FILL',
         'MOBILE_LBG_GET_WEEKS',
+        'MOBILE_LBG_CHECK_WEEK_EXISTS',
         'MOBILE_LBG_GEN_WEEK',
         'MOBILE_LBG_DELETE_WEEK',
         'MOBILE_LBG_GET_LOG',

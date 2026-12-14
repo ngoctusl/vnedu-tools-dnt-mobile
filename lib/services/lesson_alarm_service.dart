@@ -1187,9 +1187,14 @@ class LessonAlarmService {
     final now = DateTime.now();
     final horizon = now.add(const Duration(days: 14));
 
-    // Group upcoming lessons by date
+    // Group upcoming lessons by date (bỏ qua tiết nghỉ lễ/nghỉ học trên LBG)
     final byDate = <String, List<LessonEntry>>{};
     for (final l in lessons) {
+      if (l.lop.trim().isEmpty && l.mon.trim().isEmpty) continue;
+      final restCheck = '${l.mon} ${l.tenBai}'.toLowerCase();
+      if (RegExp(r'(?:nghỉ\s*(?:lễ|tết|học|dạy|phép|bù)|được\s*nghỉ|tạm\s*nghỉ|ngày\s*nghỉ)').hasMatch(restCheck)) {
+        continue;
+      }
       final d = _parseDate(l.ngayFull);
       if (d == null) continue;
       if (d.isBefore(DateTime(now.year, now.month, now.day))) continue;

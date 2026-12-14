@@ -927,16 +927,21 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     'so_dinh_danh_ca_nhan': 'Số định danh cá nhân',
     'so_cmnd': 'CCCD / CMND',
     'cmnd': 'CCCD / CMND',
+    'cmt': 'CCCD / CMND',
     'cccd': 'CCCD / CMND',
     'ngay_cap_cmnd': 'Ngày cấp CCCD',
+    'ngay_cap_cmt': 'Ngày cấp CCCD',
     'noi_cap_cmnd': 'Nơi cấp CCCD',
+    'noi_cap_cmt': 'Nơi cấp CCCD',
     'so_so_dang_bo': 'Số sổ đăng bộ',
     'so_dang_bo': 'Số sổ đăng bộ',
+    'so_danh_bo': 'Số danh bộ',
     'ngay_sinh': 'Ngày sinh',
     'gioi_tinh': 'Giới tính',
     'ten_gioi_tinh': 'Giới tính',
     'dan_toc': 'Dân tộc',
     'ten_dan_toc': 'Dân tộc',
+    'dan_toc_thieu_so': 'Dân tộc thiểu số',
     'ton_giao': 'Tôn giáo',
     'ten_ton_giao': 'Tôn giáo',
     'quoc_tich': 'Quốc tịch',
@@ -950,6 +955,9 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     'cho_o_hien_tai': 'Chỗ ở hiện tại',
     'ho_khau': 'Hộ khẩu thường trú',
     'ho_khau_thuong_tru': 'Hộ khẩu thường trú',
+    'khu_dan_cu_hk': 'Khu dân cư (hộ khẩu)',
+    'khu_dan_cu_hn': 'Khu dân cư (hiện nay)',
+    'loai_cu_tru': 'Loại cư trú',
     'tinh_thuong_tru': 'Tỉnh/TP thường trú',
     'huyen_thuong_tru': 'Quận/Huyện thường trú',
     'xa_thuong_tru': 'Xã/Phường thường trú',
@@ -963,11 +971,17 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     'ho_ten_bo': 'Họ tên bố',
     'ho_ten_cha': 'Họ tên cha',
     'nam_sinh_bo': 'Năm sinh bố',
+    'nam_sinh_cha': 'Năm sinh cha',
     'ngay_sinh_bo': 'Ngày sinh bố',
+    'ngay_sinh_cha': 'Ngày sinh cha',
     'nghe_nghiep_bo': 'Nghề nghiệp bố',
+    'nghe_nghiep_cha': 'Nghề nghiệp cha',
     'dien_thoai_bo': 'SĐT bố',
+    'dien_thoai_cha': 'SĐT cha',
     'sdt_bo': 'SĐT bố',
+    'sdt_cha': 'SĐT cha',
     'phone_bo': 'SĐT bố',
+    'phone_cha': 'SĐT cha',
     'ho_ten_me': 'Họ tên mẹ',
     'nam_sinh_me': 'Năm sinh mẹ',
     'ngay_sinh_me': 'Ngày sinh mẹ',
@@ -980,6 +994,9 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     'nghe_nghiep_ngh': 'Nghề nghiệp người giám hộ',
     'dien_thoai_ngh': 'SĐT người giám hộ',
     'sdt_ngh': 'SĐT người giám hộ',
+    'nguoi_do_dau': 'Người đỡ đầu',
+    'ho_ten_nguoi_do_dau': 'Người đỡ đầu',
+    'nam_sinh_nguoi_do_dau': 'Năm sinh người đỡ đầu',
     'trang_thai': 'Trạng thái',
     'ten_trang_thai': 'Trạng thái',
     'doi_tuong_chinh_sach': 'Đối tượng chính sách',
@@ -988,17 +1005,36 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     'ho_ngheo': 'Hộ nghèo',
     'can_ngheo': 'Hộ cận nghèo',
     'khuyet_tat': 'Khuyết tật',
+    'khuyet_tat_2': 'Khuyết tật (nhóm 2)',
     'loai_khuyet_tat': 'Loại khuyết tật',
+    'con_giao_vien': 'Con giáo viên',
+    'con_thuong_binh': 'Con thương binh',
+    'con_liet_si': 'Con liệt sĩ',
+    'con_liet_sy': 'Con liệt sĩ',
+    'mo_coi': 'Mồ côi',
+    'chat_doc_da_cam': 'Chất độc da cam',
+    'mien_hoc_phi': 'Miễn học phí',
+    'giam_hoc_phi': 'Giảm học phí',
+    'vung_kho_khan': 'Vùng khó khăn',
     'ban_tru': 'Bán trú',
     'noi_tru': 'Nội trú',
+    'huong_noi_tru': 'Hưởng chế độ nội trú',
+    'huong_ban_tru': 'Hưởng chế độ bán trú',
+    'hoc_ban_tru': 'Học bán trú',
+    'hoc_noi_tru': 'Học nội trú',
+    'hoc_2_buoi': 'Học 2 buổi/ngày',
+    'dang_vien': 'Đảng viên',
     'doan_vien': 'Đoàn viên',
     'doi_vien': 'Đội viên',
+    'ngay_vao_dang': 'Ngày vào Đảng',
     'ngay_vao_doan': 'Ngày vào Đoàn',
     'ngay_vao_doi': 'Ngày vào Đội',
     'nam_vao_truong': 'Năm vào trường',
     'ngay_vao_truong': 'Ngày vào trường',
     'truong_cu': 'Trường cũ',
     'lop_cu': 'Lớp cũ',
+    'luu_ban': 'Lưu ban',
+    'gdtx': 'Hệ GDTX',
     'ghi_chu': 'Ghi chú',
     'nhom_mau': 'Nhóm máu',
     'chieu_cao': 'Chiều cao',
@@ -1020,6 +1056,11 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     'img',
     'hinh_anh',
     'ho_ten',
+    'ho_ten_unsign',
+    'ho_ten_hash',
+    'ho',
+    'ten',
+    'ho_dem',
     'full_name',
     'fullname',
     'ten_lop',
@@ -1028,18 +1069,139 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     'my_token',
     'stt',
     'row_index',
+    'check_so_danh_bo',
+    'sim_khuyen_mai',
+  };
+
+  static const Set<String> _booleanFlagKeys = {
+    'dang_vien',
+    'doan_vien',
+    'doi_vien',
+    'ho_ngheo',
+    'can_ngheo',
+    'khuyet_tat',
+    'khuyet_tat_2',
+    'con_giao_vien',
+    'con_thuong_binh',
+    'con_liet_si',
+    'con_liet_sy',
+    'mo_coi',
+    'chat_doc_da_cam',
+    'huong_noi_tru',
+    'huong_ban_tru',
+    'ban_tru',
+    'noi_tru',
+    'hoc_ban_tru',
+    'hoc_noi_tru',
+    'hoc_2_buoi',
+    'mien_hoc_phi',
+    'giam_hoc_phi',
+    'vung_kho_khan',
+    'dan_toc_thieu_so',
+    'luu_ban',
+    'gdtx',
+  };
+
+  static const Map<String, String> _vnWordDict = {
+    'nam': 'năm',
+    'sinh': 'sinh',
+    'ngay': 'ngày',
+    'thang': 'tháng',
+    'ho': 'họ',
+    'ten': 'tên',
+    'cha': 'cha',
+    'me': 'mẹ',
+    'bo': 'bố',
+    'nguoi': 'người',
+    'do': 'đỡ',
+    'dau': 'đầu',
+    'giao': 'giáo',
+    'vien': 'viên',
+    'hoc': 'học',
+    'truong': 'trường',
+    'lop': 'lớp',
+    'dia': 'địa',
+    'chi': 'chỉ',
+    'tinh': 'tỉnh',
+    'huyen': 'huyện',
+    'xa': 'xã',
+    'thon': 'thôn',
+    'khu': 'khu',
+    'dan': 'dân',
+    'cu': 'cư',
+    'loai': 'loại',
+    'trang': 'trạng',
+    'thai': 'thái',
+    'so': 'số',
+    'ma': 'mã',
+    'noi': 'nơi',
+    'cap': 'cấp',
+    'vao': 'vào',
+    'khuyet': 'khuyết',
+    'tat': 'tật',
+    'huong': 'hưởng',
+    'ban': 'bán',
+    'tru': 'trú',
+    'ngheo': 'nghèo',
+    'can': 'cận',
+    'dang': 'đảng',
+    'doan': 'đoàn',
+    'doi': 'đội',
+    'dien': 'điện',
+    'thoai': 'thoại',
+    'nghe': 'nghề',
+    'nghiep': 'nghiệp',
+    'ghi': 'ghi',
+    'chu': 'chú',
+    'quan': 'quán',
+    'quoc': 'quốc',
+    'tich': 'tịch',
+    'ton': 'tôn',
+    'luu': 'lưu',
+    'chuyen': 'chuyển',
+    'mien': 'miễn',
+    'giam': 'giảm',
+    'phi': 'phí',
+    'thuong': 'thường',
+    'hien': 'hiện',
+    'nay': 'nay',
+    'tai': 'tại',
+    'moi': 'mới',
+    'tong': 'tổng',
+    'diem': 'điểm',
+    'xep': 'xếp',
+    'hanh': 'hạnh',
+    'kiem': 'kiểm',
+    'luc': 'lực',
+    'danh': 'danh',
+    'hieu': 'hiệu',
+    'chat': 'chất',
+    'doc': 'độc',
+    'cam': 'cam',
+    'da': 'da',
+    'con': 'con',
+    'hk': '(HK)',
+    'hn': '(hiện nay)',
+    'cmt': 'CCCD/CMND',
+    'cmnd': 'CCCD/CMND',
+    'cccd': 'CCCD',
+    'sdt': 'SĐT',
+    'bhyt': 'BHYT',
+    'gdtx': 'GDTX',
   };
 
   String _formatDynamicLabel(String key) {
     final lower = key.trim().toLowerCase();
     if (_vnFieldLabels.containsKey(lower)) return _vnFieldLabels[lower]!;
-    final words = lower
+    final tokens = lower
         .replaceAll(RegExp(r'^ten_'), '')
         .split(RegExp(r'[_\s]+'))
         .where((w) => w.isNotEmpty)
-        .map((w) => w[0].toUpperCase() + w.substring(1))
         .toList();
-    return words.isEmpty ? key : words.join(' ');
+    if (tokens.isEmpty) return key;
+    final mapped = tokens.map((w) => _vnWordDict[w] ?? w).toList();
+    final joined = mapped.join(' ');
+    return joined[0].toUpperCase() + joined.substring(1);
   }
 
   bool _isCopyableKey(String key) {
@@ -1049,6 +1211,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
         l.contains('phone') ||
         l.contains('mobile') ||
         l.contains('cmnd') ||
+        l.contains('cmt') ||
         l.contains('cccd') ||
         l.contains('dinh_danh') ||
         l.contains('ma_hoc_sinh') ||
@@ -1064,9 +1227,23 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     final str = raw.toString().trim();
     if (str.isEmpty || str == 'null' || str == 'undefined') return '';
     if (str.startsWith('data:image/') || str.length > 350) return '';
+    // Bỏ qua chuỗi mã hóa tìm kiếm nội bộ kiểu "h0o6n0g0 c0a0..." hoặc MD5 hash 32 ký tự hex
+    if (RegExp(r'^[a-f0-9]{32}$', caseSensitive: false).hasMatch(str)) return '';
+    if (RegExp(r'(?:[a-z]\d){3,}', caseSensitive: false).hasMatch(str)) return '';
     final l = key.toLowerCase();
     if (l == 'gioi_tinh' || l == 'sex' || l == 'gender') {
       return _formatGender(str);
+    }
+    if (_booleanFlagKeys.contains(l)) {
+      if (str == '0' || str.toLowerCase() == 'false') return 'Không';
+      if (str == '1' || str.toLowerCase() == 'true') return 'Có';
+    }
+    // Ẩn giá trị "0" vô nghĩa ở các trường năm sinh / mã khu dân cư / loại cư trú
+    if (str == '0' &&
+        (l.startsWith('nam_sinh_') ||
+            l.startsWith('khu_dan_cu_') ||
+            l == 'loai_cu_tru')) {
+      return '';
     }
     return str;
   }
@@ -1075,6 +1252,10 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     if (_hiddenTechnicalKeys.contains(lowerKey)) return true;
     if (lowerKey == 'id' ||
         lowerKey.endsWith('_id') ||
+        lowerKey.endsWith('_unsign') ||
+        lowerKey.endsWith('_hash') ||
+        lowerKey.endsWith('_md5') ||
+        lowerKey.startsWith('check_') ||
         lowerKey.startsWith('created_') ||
         lowerKey.startsWith('updated_') ||
         lowerKey == 'deleted' ||
@@ -1133,6 +1314,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
         'cccd',
         'so_cmnd',
         'cmnd',
+        'cmt',
         'ma_dinh_danh',
       ]),
       copyable: true,
@@ -1142,6 +1324,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
         'cccd',
         'so_cmnd',
         'cmnd',
+        'cmt',
         'ma_dinh_danh',
       ],
     );
