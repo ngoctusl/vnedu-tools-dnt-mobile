@@ -5815,11 +5815,11 @@ class PersonCounterActivity : ComponentActivity() {
     private val modelReady = AtomicBoolean(false)
     private var modelLoadError: String? = null
 
-    private var sensitivityLevel: Int = 1 // 0=Thấp (0.40), 1=Vừa (0.28), 2=Cao (0.18)
+    private var sensitivityLevel: Int = 1 // 0=Thấp (0.45), 1=Vừa (0.33), 2=Cao (0.22)
     private fun currentConfThreshold(): Float = when (sensitivityLevel) {
-        0 -> 0.40f
-        2 -> 0.18f
-        else -> 0.28f
+        0 -> 0.45f
+        2 -> 0.22f
+        else -> 0.33f
     }
     private fun sensitivityLabel(): String = when (sensitivityLevel) {
         0 -> "Nhạy: Thấp"
@@ -6395,12 +6395,14 @@ class PersonCounterActivity : ComponentActivity() {
         all.addAll(detectPersonsSingle(bmp, confThreshold))
         // 3 horizontal overlapping tiles + 2 upper-middle back-row zoomed strips
         if (w >= 640 && h >= 360) {
+            val hTileConf = (confThreshold + 0.05f).coerceAtMost(0.55f)
+            val backTileConf = (confThreshold + 0.02f).coerceAtMost(0.50f)
             val hTiles = listOf(0.0f to 0.44f, 0.28f to 0.72f, 0.56f to 1.0f)
             for ((sf, ef) in hTiles) {
                 val x0 = (w * sf).toInt().coerceIn(0, w - 1)
                 val x1 = (w * ef).toInt().coerceIn(x0 + 1, w)
                 val crop = Bitmap.createBitmap(bmp, x0, 0, x1 - x0, h)
-                all.addAll(detectPersonsSingle(crop, confThreshold).map {
+                all.addAll(detectPersonsSingle(crop, hTileConf).map {
                     PersonBox(it.left + x0, it.top, it.right + x0, it.bottom, it.score)
                 })
                 crop.recycle()
@@ -6413,7 +6415,7 @@ class PersonCounterActivity : ComponentActivity() {
                     val x0 = (w * sf).toInt().coerceIn(0, w - 1)
                     val x1 = (w * ef).toInt().coerceIn(x0 + 1, w)
                     val crop = Bitmap.createBitmap(bmp, x0, y0, x1 - x0, y1 - y0)
-                    all.addAll(detectPersonsSingle(crop, confThreshold).map {
+                    all.addAll(detectPersonsSingle(crop, backTileConf).map {
                         PersonBox(it.left + x0, it.top + y0, it.right + x0, it.bottom + y0, it.score)
                     })
                     crop.recycle()
@@ -6476,6 +6478,13 @@ class PersonCounterActivity : ComponentActivity() {
                 for (i in 0 until numAnchors) {
                     val score = personArr[i]
                     if (score < confThreshold) continue
+                    // Loại bỏ nhận nhầm đồ vật (ghế, bàn, giường, cặp sách...) có điểm class khác cao hơn person
+                    var maxOtherScore = 0f
+                    for (c in 5 until mat.size) {
+                        val os = mat[c][i]
+                        if (os > maxOtherScore) maxOtherScore = os
+                    }
+                    if (maxOtherScore > score * 1.05f) continue
                     val cx = cxArr[i]
                     val cy = cyArr[i]
                     val bw = wArr[i]
@@ -6521,7 +6530,9 @@ class PersonCounterActivity : ComponentActivity() {
         val filtered = boxes.filter { b ->
             val bw = b.right - b.left
             val bh = b.bottom - b.top
-            bw >= minW && bh >= minH && !(bw > srcW * 0.55f && bh > srcH * 0.78f)
+            val aspect = bw / max(1f, bh)
+            val isFlatFurniture = aspect > 2.35f && b.score < 0.55f
+            bw >= minW && bh >= minH && !isFlatFurniture && !(bw > srcW * 0.55f && bh > srcH * 0.78f)
         }.sortedByDescending { it.score }
         val kept = mutableListOf<PersonBox>()
         for (cand in filtered) {
