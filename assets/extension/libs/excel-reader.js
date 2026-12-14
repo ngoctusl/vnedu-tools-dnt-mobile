@@ -2108,6 +2108,7 @@
 
                 const buoiPrefix = buoi === '2' ? 'C' : (buoi === '1' ? 'S' : '');
                 lessons.push({
+                    chitietId: String(td.getAttribute('chitiet_id') || '').trim(),
                     weekKey: `T:${tuanNum}`,
                     weekLabel: `Tuần ${tuanNum}`,
                     thu: thu ? `Thứ ${thu}` : '',
@@ -2183,6 +2184,7 @@
             const xepLoai = isValidXepLoai(prevLastCellText) ? prevLastCellText : ([diemAttr, xlName].filter(Boolean).join(' - ') || xlName);
             const buoiPrefix = buoi === '2' ? 'C' : (buoi === '1' ? 'S' : '');
             lessons.push({
+                chitietId: getAttr('chitiet_id'),
                 weekKey: `T:${tuanNum}`, weekLabel: `Tuần ${tuanNum}`,
                 thu: thu ? `Thứ ${thu}` : '', ngay: dateByThu[thu] || '',
                 tietTkb: buoiPrefix ? `${buoiPrefix}${tietTkb}` : tietTkb,

@@ -195,7 +195,7 @@
 
   async function signSingleSdbLesson(payload) {
     const origin = getOrigin();
-    const { token, year, classes } = await getAuthContext();
+    const { token, uid, year, classes } = await getAuthContext();
     if (!token) {
       return {
         ok: false,
@@ -235,8 +235,12 @@
       sub = { mon_hoc_id: '0', phan_mon_id: '0' };
     }
 
-    const saveUrl = `${origin}/v5/?call=app.sodaubai.serv.so_dau_bai.save&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const uidPartSave = uid ? `&my_user_id=${encodeURIComponent(String(uid))}` : '';
+    const saveUrl = `${origin}/v5/?call=app.sodaubai.serv.so_dau_bai.save&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}${uidPartSave}`;
     const body = new URLSearchParams({
+      my_token: token,
+      app_nam_hoc: year,
+      ...(uid ? { my_user_id: String(uid) } : {}),
       mon_hoc_id: sub.mon_hoc_id,
       phan_mon_id: sub.phan_mon_id || '0',
       thu: String(thuNum),
@@ -302,37 +306,75 @@
     return '1';
   }
 
-  async function fetchSdbRowInfo(origin, token, year, capHoc, clsObj, tuan, thuNum, buoi, tiet) {
+  function normalizeBuoiNum(raw) {
+    const s = normVn(raw);
+    if (s === '2' || s.includes('chieu') || s === 'c') return '2';
+    if (s === '1' || s.includes('sang') || s === 's') return '1';
+    return '';
+  }
+
+  async function fetchSdbRowInfo(origin, token, uid, year, capHoc, clsObj, tuan, thuNum, buoi, tiet, monHint = '', ppctHint = '') {
     const khoiNum = String(clsObj.khoi || clsObj.khoiHoc || (String(clsObj.tenLop || '').match(/^\d+/)?.[0] || ''));
-    const sdbUrl = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${encodeURIComponent(capHoc)}&lopHoc=${encodeURIComponent(clsObj.id)}&khoiHoc=${encodeURIComponent(khoiNum)}&tuanHoc=${encodeURIComponent(tuan || '1')}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const uidPart = uid ? `&my_user_id=${encodeURIComponent(String(uid))}` : '';
+    const sdbUrl = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${encodeURIComponent(capHoc)}&lopHoc=${encodeURIComponent(clsObj.id)}&khoiHoc=${encodeURIComponent(khoiNum)}&tuanHoc=${encodeURIComponent(tuan || '1')}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}${uidPart}`;
     const resp = await fetch(sdbUrl, { credentials: 'include' });
     if (!resp.ok) return { htmlText: '', row: null, deleteEndpoint: '' };
     const htmlText = await resp.text();
-    const epMatch = htmlText.match(/app\.sodaubai\.serv\.so_dau_bai\.(delete|del|xoa|remove)\b/i);
+    const epMatch = htmlText.match(/app\.sodaubai\.serv\.so_dau_bai\.([a-zA-Z0-9_]*(?:delete|del|xoa|remove)[a-zA-Z0-9_]*)/i);
     const deleteEndpoint = epMatch ? `app.sodaubai.serv.so_dau_bai.${epMatch[1]}` : '';
 
     if (typeof DOMParser === 'undefined') {
       return { htmlText, row: null, deleteEndpoint };
     }
     const doc = new DOMParser().parseFromString(htmlText, 'text/html');
-    const tds = Array.from(doc.querySelectorAll('td[chitiet_id]'));
-    const tStr = String(tiet || '').replace(/\D/g, '');
-    const thuStr = String(thuNum || '');
-    const buoiStr = String(buoi || '');
-
-    const pick = tds.find((td) => {
+    const tds = Array.from(doc.querySelectorAll('td[chitiet_id]')).filter((td) => {
       const ct = (td.getAttribute('chitiet_id') || '').trim();
-      if (!ct) return false;
-      const tdThu = (td.getAttribute('thu') || '').trim();
-      const tdTiet = (td.getAttribute('tiet') || '').replace(/\D/g, '');
-      const tdBuoi = (td.getAttribute('buoi') || '').trim();
-      return tdThu === thuStr && tdTiet === tStr && (!buoiStr || !tdBuoi || tdBuoi === buoiStr);
-    }) || tds.find((td) => {
-      const ct = (td.getAttribute('chitiet_id') || '').trim();
-      if (!ct) return false;
-      return (td.getAttribute('thu') || '').trim() === thuStr &&
-             (td.getAttribute('tiet') || '').replace(/\D/g, '') === tStr;
+      return ct && ct !== '0';
     });
+    const tStr = String(tiet || '').replace(/\D/g, '');
+    const tNum = parseInt(tStr, 10) || 0;
+    const thuStr = String(thuNum || '');
+    const buoiStr = normalizeBuoiNum(buoi);
+    const ppctStr = String(ppctHint || '').replace(/\D/g, '');
+    const monNorm = normVn(monHint);
+
+    const tietMatches = (tdTietRaw) => {
+      const tdT = String(tdTietRaw || '').replace(/\D/g, '');
+      if (!tStr) return false;
+      if (tdT === tStr) return true;
+      const tdNum = parseInt(tdT, 10) || 0;
+      if (buoiStr === '2' && tNum > 0) {
+        if (tdNum === tNum + 5 || (tNum > 5 && tdNum === tNum - 5)) return true;
+      }
+      return false;
+    };
+
+    const pick =
+      tds.find((td) => {
+        const tdThu = (td.getAttribute('thu') || '').replace(/\D/g, '');
+        const tdBuoi = normalizeBuoiNum(td.getAttribute('buoi') || '');
+        return tdThu === thuStr && tietMatches(td.getAttribute('tiet')) && (!buoiStr || !tdBuoi || tdBuoi === buoiStr);
+      }) ||
+      tds.find((td) => {
+        const tdThu = (td.getAttribute('thu') || '').replace(/\D/g, '');
+        return tdThu === thuStr && tietMatches(td.getAttribute('tiet'));
+      }) ||
+      (ppctStr
+        ? tds.find((td) => {
+            const tdThu = (td.getAttribute('thu') || '').replace(/\D/g, '');
+            const tdPpct = (td.getAttribute('tiet_ppct') || '').replace(/\D/g, '');
+            return tdThu === thuStr && tdPpct === ppctStr;
+          })
+        : null) ||
+      (monNorm
+        ? tds.find((td) => {
+            const tdThu = (td.getAttribute('thu') || '').replace(/\D/g, '');
+            if (tdThu !== thuStr) return false;
+            const tr = td.closest('tr');
+            const trText = normVn(tr ? tr.textContent : '');
+            return trText.includes(monNorm);
+          })
+        : null);
 
     if (!pick) return { htmlText, row: null, deleteEndpoint };
 
@@ -361,9 +403,43 @@
     return { htmlText, row, deleteEndpoint };
   }
 
+  async function findCachedSdbChitietId(lop, tuan, thuNum, buoi, tiet, monHint, ppctHint) {
+    try {
+      const st = await new Promise((resolve) => {
+        if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+          chrome.storage.local.get(['sdbSignedData'], (d) => resolve(d || {}));
+        } else {
+          resolve({});
+        }
+      });
+      const lessons = Array.isArray(st?.sdbSignedData?.lessons) ? st.sdbSignedData.lessons : [];
+      const lopU = String(lop || '').trim().toUpperCase();
+      const tStr = String(tiet || '').replace(/\D/g, '');
+      const thuStr = String(thuNum || '');
+      const buoiN = normalizeBuoiNum(buoi);
+      const match = lessons.find((ls) => {
+        if (!ls || !ls.chitietId || ls.chitietId === '0') return false;
+        if (String(ls.lop || '').trim().toUpperCase() !== lopU) return false;
+        const lsW = String(ls.weekKey || ls.weekLabel || '').replace(/\D/g, '');
+        if (lsW && lsW !== tuan) return false;
+        const lsThu = String(ls.thu || '').replace(/\D/g, '');
+        if (lsThu && lsThu !== thuStr) return false;
+        const lsTiet = String(ls.tietTkb || '').replace(/\D/g, '');
+        const lsBuoi = normalizeBuoiNum(ls.tietTkb || '');
+        if (lsTiet === tStr && (!buoiN || !lsBuoi || lsBuoi === buoiN)) return true;
+        const ppctStr = String(ppctHint || '').replace(/\D/g, '');
+        if (ppctStr && String(ls.ppctRaw || '').replace(/\D/g, '') === ppctStr && normVn(ls.mon || '') === normVn(monHint || '')) return true;
+        return false;
+      });
+      return match ? String(match.chitietId).trim() : '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   async function getSingleSdbLessonDetail(payload) {
     const origin = getOrigin();
-    const { token, year, classes } = await getAuthContext();
+    const { token, uid, year, classes } = await getAuthContext();
     if (!token) {
       return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
     }
@@ -377,7 +453,10 @@
       return { ok: false, error: `Không tìm thấy lớp "${lop}".` };
     }
     const capHoc = String(clsObj.cap_hoc || clsObj.capHoc || '2');
-    const { row } = await fetchSdbRowInfo(origin, token, year, capHoc, clsObj, tuan, thuNum, buoi, tiet);
+    const { row } = await fetchSdbRowInfo(
+      origin, token, uid, year, capHoc, clsObj, tuan, thuNum, buoi, tiet,
+      payload.mon || '', payload.ppct || ''
+    );
     if (!row) {
       return { ok: false, error: 'Không tìm thấy chi tiết tiết đã ký trên SĐB.' };
     }
@@ -386,7 +465,7 @@
 
   async function deleteSingleSdbLesson(payload) {
     const origin = getOrigin();
-    const { token, year, classes } = await getAuthContext();
+    const { token, uid, year, classes } = await getAuthContext();
     if (!token) {
       return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy đăng nhập ở tab "vnEdu" trước.' };
     }
@@ -403,26 +482,40 @@
 
     let chitietId = String(payload.chitietId || '').trim();
     let detectedEndpoint = '';
-    const fetched = await fetchSdbRowInfo(origin, token, year, capHoc, clsObj, tuan, thuNum, buoi, tiet);
+    const fetched = await fetchSdbRowInfo(
+      origin, token, uid, year, capHoc, clsObj, tuan, thuNum, buoi, tiet,
+      payload.mon || '', payload.ppct || ''
+    );
     detectedEndpoint = fetched.deleteEndpoint || '';
     if (!chitietId && fetched.row?.chitietId) {
       chitietId = fetched.row.chitietId;
     }
     if (!chitietId) {
-      return { ok: false, error: 'Không tìm thấy mã tiết đã ký trên vnEdu để xóa.' };
+      chitietId = await findCachedSdbChitietId(
+        lop, tuan, thuNum, buoi, tiet, payload.mon || '', payload.ppct || ''
+      );
+    }
+    if (!chitietId) {
+      return { ok: false, error: `Không tìm thấy mã tiết đã ký trên SĐB vnEdu (Lớp ${lop}, Tuần ${tuan}, Thứ ${thuNum}, Tiết ${tiet}). Hãy bấm Làm mới hoặc Mở SĐB lớp.` };
     }
 
     const candidates = [
       detectedEndpoint,
       'app.sodaubai.serv.so_dau_bai.delete',
+      'app.sodaubai.serv.so_dau_bai.deleteChiTiet',
+      'app.sodaubai.serv.so_dau_bai.xoaChiTiet',
       'app.sodaubai.serv.so_dau_bai.del',
       'app.sodaubai.serv.so_dau_bai.xoa',
     ].filter((v, idx, arr) => v && arr.indexOf(v) === idx);
 
     let lastErr = '';
+    const uidPart = uid ? `&my_user_id=${encodeURIComponent(String(uid))}` : '';
     for (const ep of candidates) {
-      const delUrl = `${origin}/v5/?call=${encodeURIComponent(ep)}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+      const delUrl = `${origin}/v5/?call=${encodeURIComponent(ep)}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}${uidPart}`;
       const body = new URLSearchParams({
+        my_token: token,
+        app_nam_hoc: year,
+        ...(uid ? { my_user_id: String(uid) } : {}),
         id: chitietId,
         chitiet_id: chitietId,
         cap_hoc: capHoc,

@@ -403,7 +403,10 @@ class OfflineCacheService {
     final approval = data['lbgApprovalStatus'] is Map
         ? Map<String, dynamic>.from(data['lbgApprovalStatus'] as Map)
         : <String, dynamic>{};
-    final lbgMaxApprovedWeek = (approval['maxApprovedWeek'] as num?)?.toInt() ?? 0;
+    final lbgMaxApprovedWeek =
+        (approval['maxBghWeek'] as num?)?.toInt() ??
+        (approval['maxApprovedWeek'] as num?)?.toInt() ??
+        0;
     final lbgMaxTcmWeek = (approval['maxTcmWeek'] as num?)?.toInt() ?? 0;
     final lbgMissingTransferWeeks = <int>[];
     if (approval['missingTransferWeeks'] is List) {
@@ -412,6 +415,11 @@ class OfflineCacheService {
         if (wn > 0) lbgMissingTransferWeeks.add(wn);
       }
     }
+    final resolvedMaxApprovedWeek = lbgMaxApprovedWeek > 0
+        ? lbgMaxApprovedWeek
+        : (lbgMissingTransferWeeks.isNotEmpty
+            ? lbgMissingTransferWeeks.reduce((a, b) => a > b ? a : b)
+            : 0);
 
     final lessons = <LessonEntry>[];
     final rawLessons = lbg['lessons'];
@@ -621,7 +629,7 @@ class OfflineCacheService {
       classStats: classStats,
       ppctIssueCount: ppctIssueCount,
       lbgWarningGroups: lbgWarningGroups,
-      lbgMaxApprovedWeek: lbgMaxApprovedWeek,
+      lbgMaxApprovedWeek: resolvedMaxApprovedWeek,
       lbgMaxTcmWeek: lbgMaxTcmWeek,
       lbgMissingTransferWeeks: lbgMissingTransferWeeks,
       kySoGvbmPendingCount: kySoGvbmPendingCount,

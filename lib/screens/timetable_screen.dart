@@ -308,6 +308,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
             detailFetchStarted = true;
             widget.onGetSingleLessonDetail!({
               'lop': lesson.lop,
+              'mon': lesson.mon,
+              'ppct': lesson.ppctRaw,
               'tuan': lesson.weekKey,
               'thuNum': lesson.thuNum,
               'tiet': lesson.tietTkb,
@@ -672,6 +674,8 @@ class _TimetableScreenState extends State<TimetableScreen> {
                                 setSheetState(() => deleting = true);
                                 final res = await widget.onDeleteSingleLesson!({
                                   'lop': lesson.lop,
+                                  'mon': lesson.mon,
+                                  'ppct': ppctCtrl.text.trim().isNotEmpty ? ppctCtrl.text.trim() : lesson.ppctRaw,
                                   'tuan': lesson.weekKey,
                                   'thuNum': lesson.thuNum,
                                   'tiet': lesson.tietTkb,
