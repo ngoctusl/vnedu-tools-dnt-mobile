@@ -49,6 +49,7 @@ class LessonBellSettings {
   final bool speakVietnamese; // đọc giọng tiếng Việt
   final int alarmVolumePercent; // mức âm lượng 10..100%
   final bool showPhoneNotification; // hiển thị banner thông báo trên điện thoại
+  final bool lockScreenTodoPinned; // ghim tóm tắt việc cần làm ngoài màn hình khóa
   final bool endOfDayUnsignedReminderEnabled; // nhắc tiết chưa ký SĐB cuối ngày
   final bool autoSignSdbNotificationEnabled; // thông báo sau khi ký SĐB tự động
   final String endOfDayUnsignedReminderTime; // mặc định 20:00
@@ -79,6 +80,7 @@ class LessonBellSettings {
     this.speakVietnamese = false,
     this.alarmVolumePercent = 100,
     this.showPhoneNotification = true,
+    this.lockScreenTodoPinned = true,
     this.endOfDayUnsignedReminderEnabled = true,
     this.autoSignSdbNotificationEnabled = true,
     this.endOfDayUnsignedReminderTime = '20:00',
@@ -110,6 +112,7 @@ class LessonBellSettings {
     bool? speakVietnamese,
     int? alarmVolumePercent,
     bool? showPhoneNotification,
+    bool? lockScreenTodoPinned,
     bool? endOfDayUnsignedReminderEnabled,
     bool? autoSignSdbNotificationEnabled,
     String? endOfDayUnsignedReminderTime,
@@ -140,6 +143,7 @@ class LessonBellSettings {
       speakVietnamese: speakVietnamese ?? this.speakVietnamese,
       alarmVolumePercent: (alarmVolumePercent ?? this.alarmVolumePercent).clamp(10, 100),
       showPhoneNotification: showPhoneNotification ?? this.showPhoneNotification,
+      lockScreenTodoPinned: lockScreenTodoPinned ?? this.lockScreenTodoPinned,
       endOfDayUnsignedReminderEnabled: endOfDayUnsignedReminderEnabled ??
           this.endOfDayUnsignedReminderEnabled,
       autoSignSdbNotificationEnabled: autoSignSdbNotificationEnabled ??
@@ -186,6 +190,7 @@ class LessonBellSettings {
         'speakVietnamese': speakVietnamese,
         'alarmVolumePercent': alarmVolumePercent,
         'showPhoneNotification': showPhoneNotification,
+        'lockScreenTodoPinned': lockScreenTodoPinned,
         'endOfDayUnsignedReminderEnabled': endOfDayUnsignedReminderEnabled,
         'autoSignSdbNotificationEnabled': autoSignSdbNotificationEnabled,
         'endOfDayUnsignedReminderTime': endOfDayUnsignedReminderTime,
@@ -230,6 +235,7 @@ class LessonBellSettings {
       alarmVolumePercent:
           parseInt(json['alarmVolumePercent'], 100).clamp(10, 100),
       showPhoneNotification: json['showPhoneNotification'] != false,
+      lockScreenTodoPinned: json['lockScreenTodoPinned'] != false,
       endOfDayUnsignedReminderEnabled:
           json['endOfDayUnsignedReminderEnabled'] != false,
       autoSignSdbNotificationEnabled:
@@ -580,6 +586,7 @@ class LessonAlarmService {
           : AudioAttributesUsage.notification,
       category: AndroidNotificationCategory.alarm,
       fullScreenIntent: useAlarmStream,
+      visibility: NotificationVisibility.public,
       autoCancel: true,
       timeoutAfter: s.autoDismissLessonAlarm ? (wantSound ? 20000 : 12000) : null,
     );
@@ -741,6 +748,7 @@ class LessonAlarmService {
       channelDescription: 'Hiển thị danh sách tiết chưa ký Sổ đầu bài vào cuối ngày',
       importance: Importance.high,
       priority: Priority.high,
+      visibility: NotificationVisibility.public,
       autoCancel: true,
       timeoutAfter: autoDismiss ? 20000 : null,
       styleInformation: BigTextStyleInformation(
@@ -961,6 +969,7 @@ class LessonAlarmService {
       channelDescription: 'Thông báo khi có tệp SĐB điện tử chờ ký số SmartCA',
       importance: Importance.high,
       priority: Priority.high,
+      visibility: NotificationVisibility.public,
       autoCancel: true,
     );
     const iosDetails = DarwinNotificationDetails(
@@ -1010,6 +1019,7 @@ class LessonAlarmService {
       channelDescription: 'Thông báo giáo án chưa gửi, bị từ chối hoặc chờ duyệt tổ bộ môn',
       importance: Importance.high,
       priority: Priority.high,
+      visibility: NotificationVisibility.public,
       autoCancel: true,
     );
     const iosDetails = DarwinNotificationDetails(
@@ -1050,6 +1060,7 @@ class LessonAlarmService {
       channelDescription: 'Thông báo khi hết tuần học mà chưa điền bảng Sơ kết GVCN',
       importance: Importance.high,
       priority: Priority.high,
+      visibility: NotificationVisibility.public,
       autoCancel: true,
     );
     const iosDetails = DarwinNotificationDetails(
@@ -1110,6 +1121,7 @@ class LessonAlarmService {
       channelDescription: 'Nhắc tạo Lịch báo giảng khi tuần tới chưa có dữ liệu',
       importance: Importance.high,
       priority: Priority.high,
+      visibility: NotificationVisibility.public,
       autoCancel: true,
       timeoutAfter: settings.autoDismissLbgNextWeek ? 20000 : null,
     );
@@ -1328,6 +1340,7 @@ class LessonAlarmService {
       channelDescription: 'Hiển thị thông báo ngay sau khi ứng dụng tự động ký xong Sổ đầu bài',
       importance: Importance.high,
       priority: Priority.high,
+      visibility: NotificationVisibility.public,
       autoCancel: true,
       timeoutAfter: settings.autoDismissAutoSignSdb ? 20000 : null,
       styleInformation: BigTextStyleInformation(
@@ -1351,6 +1364,133 @@ class LessonAlarmService {
       );
     } catch (e) {
       debugPrint('Auto-sign SDB notification failed: $e');
+    }
+  }
+
+  static const int lockScreenTodoNotificationId = 8899;
+
+  /// Ghim hoặc gỡ thông báo tóm tắt "Việc cần làm" trên màn hình khóa (im lặng, không rung/chuông).
+  Future<void> syncLockScreenTodoNotification({
+    required OfflineDashboardData data,
+    required LessonBellSettings settings,
+    required bool hasAccount,
+  }) async {
+    if (!_initialized) {
+      await initialize();
+    }
+    if (!settings.lockScreenTodoPinned) {
+      try {
+        await _plugin.cancel(lockScreenTodoNotificationId);
+      } catch (_) {}
+      return;
+    }
+
+    final finishedUnsigned = filterFinishedUnsignedAlerts(
+      data.unsignedAlerts,
+      settings,
+    );
+    final needNextWeekLbg = shouldShowNextWeekLbgReminder(
+      data.lessons,
+      settings,
+    );
+    final kySoTotal = data.kySoGvbmPendingCount +
+        data.kySoGvcnReadyCount +
+        data.kySoBghPendingCount;
+    final showKySo = settings.kySoSdbReminderEnabled && kySoTotal > 0;
+    final showSoKet = settings.soKetGvcnReminderEnabled &&
+        data.soKetMissingWeekLabels.isNotEmpty;
+    final rawPpct = countFilteredPpctIssues(
+      data.lessons,
+      data.ppctIssueCount,
+      settings,
+    );
+    final ppctIssues = rawPpct > 0 ? rawPpct : data.ppctIssueCount;
+
+    final lines = <String>[];
+    if (!hasAccount) {
+      lines.add('• Chưa đăng nhập tài khoản vnEdu');
+    }
+    if (finishedUnsigned.isNotEmpty) {
+      final sample = finishedUnsigned
+          .take(2)
+          .map((e) => '${e.lop} T${e.tietTkb}')
+          .join(', ');
+      lines.add(
+        '• ${finishedUnsigned.length} tiết chưa ký SĐB${sample.isNotEmpty ? ' ($sample${finishedUnsigned.length > 2 ? '...' : ''})' : ''}',
+      );
+    }
+    if (data.lbgMissingTransferWeeks.isNotEmpty) {
+      final wks = data.lbgMissingTransferWeeks;
+      final wksTxt = wks.length > 4
+          ? 'Tuần ${wks.first}–${wks.last} (${wks.length} tuần)'
+          : 'Tuần ${wks.join(', ')}';
+      lines.add('• Chưa kết chuyển LBG đã duyệt: $wksTxt');
+    }
+    if (showKySo) {
+      lines.add('• $kySoTotal tệp SĐB điện tử chờ ký số SmartCA');
+    }
+    if (showSoKet) {
+      lines.add(
+        '• Chưa điền Sơ kết GVCN Tháng ${data.soKetMonth} (${data.soKetMissingWeekLabels.join(', ')})',
+      );
+    }
+    if (needNextWeekLbg) {
+      lines.add('• Tuần tới chưa có Lịch báo giảng');
+    }
+    if (ppctIssues > 0) {
+      lines.add('• $ppctIssues lỗi PPCT trong Lịch báo giảng');
+    }
+
+    if (lines.isEmpty) {
+      try {
+        await _plugin.cancel(lockScreenTodoNotificationId);
+      } catch (_) {}
+      return;
+    }
+
+    final totalCount = (!hasAccount ? 1 : 0) +
+        (showKySo ? 1 : 0) +
+        (showSoKet ? 1 : 0) +
+        (needNextWeekLbg ? 1 : 0) +
+        (ppctIssues > 0 ? 1 : 0) +
+        (data.lbgMissingTransferWeeks.isNotEmpty ? 1 : 0) +
+        finishedUnsigned.length;
+    final title = '📌 VnEdu: $totalCount việc cần làm';
+    final body = lines.join('\n');
+
+    final androidDetails = AndroidNotificationDetails(
+      'dnt_lockscreen_todo_v1',
+      'Việc cần làm trên màn hình khóa',
+      channelDescription: 'Hiển thị tóm tắt các việc cần làm từ tab Thông báo ngay trên màn hình khóa',
+      importance: Importance.defaultImportance,
+      priority: Priority.defaultPriority,
+      playSound: false,
+      enableVibration: false,
+      onlyAlertOnce: true,
+      ongoing: true,
+      autoCancel: false,
+      visibility: NotificationVisibility.public,
+      styleInformation: InboxStyleInformation(
+        lines,
+        contentTitle: title,
+        summaryText: 'Chạm để mở tab Thông báo',
+      ),
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: false,
+      presentBadge: true,
+      presentSound: false,
+    );
+    try {
+      await _plugin.show(
+        lockScreenTodoNotificationId,
+        title,
+        body,
+        NotificationDetails(android: androidDetails, iOS: iosDetails),
+        payload: 'OPEN_UNSIGNED_ALERTS',
+      );
+    } catch (e) {
+      debugPrint('syncLockScreenTodoNotification warning: $e');
     }
   }
 

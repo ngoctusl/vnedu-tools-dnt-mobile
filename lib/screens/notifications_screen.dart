@@ -15,6 +15,7 @@ class NotificationsScreen extends StatelessWidget {
   final VoidCallback onJumpToKySoSdb;
   final Future<void> Function() onAutoFillSoKetGvcn;
   final bool isFillingSoKet;
+  final ValueChanged<bool>? onToggleLockScreenTodo;
 
   const NotificationsScreen({
     super.key,
@@ -29,6 +30,7 @@ class NotificationsScreen extends StatelessWidget {
     required this.onJumpToKySoSdb,
     required this.onAutoFillSoKetGvcn,
     this.isFillingSoKet = false,
+    this.onToggleLockScreenTodo,
   });
 
   @override
@@ -103,6 +105,29 @@ class NotificationsScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
+          if (onToggleLockScreenTodo != null) ...[
+            Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: SwitchListTile(
+                dense: true,
+                contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                secondary: Icon(
+                  Icons.lock_clock_rounded,
+                  color: cs.primary,
+                ),
+                title: const Text(
+                  'Ghim việc cần làm ngoài màn hình khóa',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  'Tự cập nhật im lặng khi có việc mới, chạm để mở nhanh',
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                ),
+                value: bellSettings.lockScreenTodoPinned,
+                onChanged: onToggleLockScreenTodo,
+              ),
+            ),
+          ],
 
           if (!hasAnyAlert)
             Card(

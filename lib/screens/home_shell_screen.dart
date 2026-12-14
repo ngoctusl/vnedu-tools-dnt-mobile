@@ -236,6 +236,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
           unsignedAlerts: offlineData.unsignedAlerts,
         );
       }
+      LessonAlarmService.instance.syncLockScreenTodoNotification(
+        data: offlineData,
+        settings: bellSettings,
+        hasAccount: accounts.isNotEmpty,
+      );
     } catch (e) {
       debugPrint('Bootstrap alarm init warning: $e');
     }
@@ -340,6 +345,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         debugPrint('Reschedule daily reminder warning: $e');
       }
     }
+    try {
+      await LessonAlarmService.instance.syncLockScreenTodoNotification(
+        data: updated,
+        settings: _bellSettings,
+        hasAccount: _activeAccount != null,
+      );
+    } catch (e) {
+      debugPrint('Sync lockscreen todo warning: $e');
+    }
   }
 
   Future<void> _updateBellSettings(LessonBellSettings next) async {
@@ -361,6 +375,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       );
     } catch (e) {
       debugPrint('Reschedule bell settings warning: $e');
+    }
+    try {
+      await LessonAlarmService.instance.syncLockScreenTodoNotification(
+        data: _dashboardData,
+        settings: next,
+        hasAccount: _activeAccount != null,
+      );
+    } catch (e) {
+      debugPrint('Sync lockscreen todo on settings warning: $e');
     }
     if (mounted) {
       if (next.enabled) {
@@ -2337,6 +2360,23 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 });
               },
               onJumpToAccounts: () => setState(() => _currentTab = 4),
+              onToggleLockScreenTodo: (val) async {
+                final next = _bellSettings.copyWith(lockScreenTodoPinned: val);
+                if (mounted) {
+                  setState(() => _bellSettings = next);
+                }
+                await LessonAlarmService.instance.saveSettings(next);
+                await LessonAlarmService.instance.syncLockScreenTodoNotification(
+                  data: _dashboardData,
+                  settings: next,
+                  hasAccount: _activeAccount != null,
+                );
+                _showToast(
+                  val
+                      ? 'Đã bật ghim việc cần làm ngoài màn hình khóa'
+                      : 'Đã tắt ghim ngoài màn hình khóa',
+                );
+              },
               onJumpToKySoSdb: () => setState(() {
                 _previousNavTab = 2;
                 _currentTab = 8;
