@@ -3385,6 +3385,500 @@
     };
   }
 
+
+  // =========================================================================
+  // SỔ ĐIỂM DANH HỌC SINH (GVCN & GV ĐƯỢC PHÂN QUYỀN)
+  // =========================================================================
+  async function diemDanhFetchLops(origin, token, uid, year, khoi) {
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: String(year),
+      nam_hoc: String(year),
+      khoi: String(khoi || ''),
+      diemTruongId: '0',
+    });
+    const url = `${origin}/v5/?call=edu.so_diem_danh.getLopTheoQuyen&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    const txt = await resp.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    const arr = extractList(json);
+    return arr
+      .filter((x) => x && (x.id || x.lop_hoc_id))
+      .map((x) => ({
+        id: String(x.id || x.lop_hoc_id || ''),
+        khoi: String(x.khoi || khoi || ''),
+        ten: String(x.ten || x.ten_lop || '').trim(),
+        is2Buoi: String(x.lop_2buoi_ngay ?? x.is_2buoi ?? '0') === '1',
+        gvcn: String(x.full_name || x.ten_gvcn || '').trim(),
+      }));
+  }
+
+  async function diemDanhFetchMonths(origin, token, uid, year, khoi) {
+    const qs = new URLSearchParams({
+      call: 'app.edu.diem_danh.mam_non.diem_danh_mam_non.getThangPPCTForDiemDanh',
+      _dc: String(Date.now()),
+      my_user_id: String(uid || ''),
+      app_nam_hoc: String(year),
+      my_token: token,
+      khoi: String(khoi || ''),
+      page: '1',
+      start: '0',
+      limit: '25',
+    });
+    const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+      credentials: 'include',
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+    });
+    const txt = await resp.text();
+    let json = null;
+    try { json = JSON.parse(txt); } catch (_) {}
+    const arr = extractList(json);
+    return arr
+      .filter((x) => x && x.id)
+      .map((x) => ({
+        id: String(x.id).trim(),
+        label: String(x.value || x.ten || x.id).trim(),
+      }));
+  }
+
+  async function diemDanhInit() {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy mở tab vnEdu trước.' };
+    }
+
+    // 1. Lấy lớp chủ nhiệm của GV
+    let homeroom = null;
+    try {
+      const hrBody = new URLSearchParams({
+        my_token: token,
+        my_user_id: String(uid || ''),
+        app_nam_hoc: String(year),
+        nam_hoc: String(year),
+      });
+      const hrResp = await fetch(
+        `${origin}/v5/?call=edu.giao_vien.getLopChuNhiem&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: hrBody.toString(),
+        }
+      );
+      const hrJson = await hrResp.json();
+      const d = hrJson && hrJson.data && typeof hrJson.data === 'object' ? hrJson.data : null;
+      if (d && (d.lop_hoc_id || d.id)) {
+        homeroom = {
+          khoi: String(d.khoi || '').trim(),
+          lopId: String(d.lop_hoc_id || d.id || '').trim(),
+          is2Buoi: String(d.lop_2buoi_ngay ?? '0') === '1',
+        };
+      }
+    } catch (_) {}
+
+    // 2. Lấy danh sách khối học
+    let khois = [];
+    try {
+      const kQs = new URLSearchParams({
+        call: 'edu.khoi_hoc.getKhoiHoc',
+        _dc: String(Date.now()),
+        my_user_id: String(uid || ''),
+        app_nam_hoc: String(year),
+        my_token: token,
+        page: '1',
+        start: '0',
+        limit: '25',
+      });
+      const kResp = await fetch(`${origin}/v5/?${kQs.toString()}`, {
+        credentials: 'include',
+        headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      });
+      const kJson = await kResp.json();
+      khois = extractList(kJson)
+        .filter((x) => x && x.id)
+        .map((x) => ({
+          id: String(x.id).trim(),
+          ten: String(x.ten || `Khối ${x.id}`).trim(),
+        }));
+    } catch (_) {}
+
+    let selectedKhoi = (homeroom && homeroom.khoi) || (khois[0] && khois[0].id) || '';
+    let lops = [];
+    if (selectedKhoi) {
+      try {
+        lops = await diemDanhFetchLops(origin, token, uid, year, selectedKhoi);
+      } catch (_) {}
+    }
+    if (lops.length === 0 && khois.length > 0) {
+      for (const k of khois) {
+        if (k.id === selectedKhoi) continue;
+        try {
+          const tryLops = await diemDanhFetchLops(origin, token, uid, year, k.id);
+          if (tryLops.length > 0) {
+            selectedKhoi = k.id;
+            lops = tryLops;
+            break;
+          }
+        } catch (_) {}
+      }
+    }
+
+    let selectedLop = null;
+    if (homeroom && homeroom.lopId) {
+      selectedLop = lops.find((l) => l.id === homeroom.lopId) || null;
+    }
+    if (!selectedLop && lops.length > 0) {
+      selectedLop = lops[0];
+    }
+
+    let months = [];
+    if (selectedKhoi) {
+      try {
+        months = await diemDanhFetchMonths(origin, token, uid, year, selectedKhoi);
+      } catch (_) {}
+    }
+
+    // Chọn tháng hiện tại theo giờ VN (+7)
+    const nowVn = new Date(Date.now() + 7 * 3600 * 1000);
+    const curM = nowVn.getUTCMonth() + 1;
+    const curY = nowVn.getUTCFullYear();
+    const curMonthId = `${curM}-${curY}`;
+    let defaultMonth =
+      months.find((m) => m.id === curMonthId) ||
+      months.find((m) => m.id.startsWith(`${curM}-`)) ||
+      (months.length > 0 ? months[months.length - 1] : { id: curMonthId, label: `Tháng ${curM} - ${curY}` });
+
+    return {
+      ok: true,
+      year: String(year),
+      homeroom,
+      khois,
+      selectedKhoi,
+      lops,
+      selectedLop,
+      months,
+      defaultMonth,
+    };
+  }
+
+  async function diemDanhGetLops(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    const khoi = String(payload?.khoi || '').trim();
+    if (!khoi) return { ok: false, error: 'Thiếu mã khối.' };
+    const [lops, months] = await Promise.all([
+      diemDanhFetchLops(origin, token, uid, year, khoi),
+      diemDanhFetchMonths(origin, token, uid, year, khoi),
+    ]);
+    return { ok: true, khoi, lops, months };
+  }
+
+  async function diemDanhLoad(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    }
+    const khoi = String(payload?.khoi || '').trim();
+    const lopId = String(payload?.lopId || payload?.lop || '').trim();
+    const thang = String(payload?.thang || '').trim();
+    const tenThang = String(payload?.tenThang || payload?.ten_thang || thang).trim();
+    if (!lopId || !thang) {
+      return { ok: false, error: 'Thiếu thông tin lớp hoặc tháng điểm danh.' };
+    }
+
+    const winid =
+      'dnt' +
+      Math.random().toString(16).slice(2) +
+      Date.now().toString(16);
+
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: String(year),
+      winid,
+      nam_hoc: String(year),
+      lop: lopId,
+      thang,
+      ten_thang: tenThang,
+      khoi,
+    });
+
+    const url = `${origin}/v5/?load=edu.so_diem_danh.nhap&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    const html = await resp.text();
+    if (!resp.ok || !html || html.trim().length < 50) {
+      return { ok: false, error: `Không tải được sổ điểm danh (HTTP ${resp.status}).` };
+    }
+
+    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const form = doc.querySelector('form');
+    const getHidden = (name) => {
+      const el = (form || doc).querySelector(`input[name="${name}"]`);
+      return el ? String(el.getAttribute('value') || el.value || '').trim() : '';
+    };
+    const hiddenFields = {
+      iNamHoc: getHidden('iNamHoc') || String(year),
+      iLopId: getHidden('iLopId') || lopId,
+      iThang: getHidden('iThang') || (thang.split('-')[0] || ''),
+      iNam: getHidden('iNam') || (thang.split('-')[1] || String(year)),
+    };
+
+    const rawTextHeader = (doc.body?.textContent || '').replace(/\s+/g, ' ');
+    let gvcnName = '';
+    const mGvcn = rawTextHeader.match(/Giáo viên chủ nhiệm:\s*([^Q]+?)(?:Quyền hạn:|$)/i);
+    if (mGvcn) gvcnName = mGvcn[1].trim();
+    let quyenHan = '';
+    const mQuyen = rawTextHeader.match(/Quyền hạn:\s*([^\n]+?)(?:STT|Mã học sinh|$)/i);
+    if (mQuyen) quyenHan = mQuyen[1].trim();
+
+    const table = doc.querySelector('table.table') || doc.querySelector('table[id*="dvDiemDanh"]');
+    if (!table) {
+      return {
+        ok: false,
+        error: 'Không tìm thấy bảng điểm danh trong phản hồi từ vnEdu.',
+      };
+    }
+
+    // Parse header rows (days 1..31 & weekdays T2..CN)
+    const headRow = table.querySelector('tr.head');
+    const head1Row = table.querySelector('tr.head1');
+    const dayNumbers = [];
+    if (headRow) {
+      const tds = Array.from(headRow.querySelectorAll('td, th'));
+      for (const td of tds) {
+        const txt = (td.textContent || '').trim();
+        if (/^\d{1,2}$/.test(txt)) {
+          const n = parseInt(txt, 10);
+          if (n >= 1 && n <= 31) dayNumbers.push(n);
+        }
+      }
+    }
+    const weekdayMeta = [];
+    if (head1Row) {
+      const tds = Array.from(head1Row.querySelectorAll('td, th'));
+      for (const td of tds) {
+        const cb = td.querySelector('input.khoa-diem-danh-theo-ngay, input[type="checkbox"]');
+        const txt = (td.textContent || '').replace(/\s+/g, ' ').trim();
+        if (/^(T[2-7]|CN)$/i.test(txt)) {
+          weekdayMeta.push({
+            weekday: txt.toUpperCase(),
+            locked: cb ? Boolean(cb.checked || cb.hasAttribute('checked')) : false,
+            lockName: cb ? String(cb.getAttribute('name') || '') : '',
+          });
+        }
+      }
+    }
+
+    const daysMap = new Map();
+    dayNumbers.forEach((dNum, idx) => {
+      const wm = weekdayMeta[idx] || {};
+      const wd = wm.weekday || '';
+      daysMap.set(dNum, {
+        day: dNum,
+        weekday: wd,
+        editable: false,
+        locked: Boolean(wm.locked),
+        isToday: false,
+        isSat: wd === 'T7',
+        isSun: wd === 'CN',
+      });
+    });
+
+    // Parse student rows
+    const allRows = Array.from(table.querySelectorAll('tr'));
+    const students = [];
+    let anyEditableInput = false;
+
+    for (const tr of allRows) {
+      if (tr.classList.contains('head') || tr.classList.contains('head1')) continue;
+      const tds = Array.from(tr.children).filter((el) => el.tagName === 'TD');
+      if (tds.length < 5 + dayNumbers.length) continue;
+
+      const sttText = (tds[0].textContent || '').trim();
+      if (!/^\d+$/.test(sttText)) continue;
+
+      const stt = parseInt(sttText, 10);
+      const maHs = (tds[1].textContent || tr.getAttribute('id') || '').trim();
+      const hoDem = (tds[2].textContent || '').trim();
+      const ten = (tds[3].textContent || '').trim();
+      const hoTen = `${hoDem} ${ten}`.replace(/\s+/g, ' ').trim();
+      const ngaySinh = (tds[4].textContent || '').trim();
+
+      const cells = {};
+      let attId = '';
+
+      for (let i = 0; i < dayNumbers.length; i++) {
+        const dNum = dayNumbers[i];
+        const td = tds[5 + i];
+        if (!td) continue;
+        const title = String(td.getAttribute('title') || '').replace(/\s+/g, ' ').trim();
+        const styleStr = String(td.getAttribute('style') || '').toUpperCase();
+        const inp = td.querySelector('input.input_diem, input[name^="txt_"]');
+        const dayObj = daysMap.get(dNum);
+
+        if (dayObj) {
+          if (title.toLowerCase().includes('hôm nay') || styleStr.includes('#B0F7B4')) {
+            dayObj.isToday = true;
+          }
+          if (styleStr.includes('#F0FAAD')) dayObj.isSat = true;
+          if (styleStr.includes('#FAADB2')) dayObj.isSun = true;
+        }
+
+        if (inp) {
+          const fName = String(inp.getAttribute('name') || inp.getAttribute('id') || '').trim();
+          const aAttr = String(inp.getAttribute('a') || '').trim();
+          if (aAttr && !attId) attId = aAttr;
+          const val = String(inp.getAttribute('value') ?? inp.value ?? '').trim().toUpperCase();
+          const editable = !inp.disabled && !inp.readOnly;
+          if (editable) {
+            anyEditableInput = true;
+            if (dayObj) dayObj.editable = true;
+          }
+          cells[String(dNum)] = {
+            name: fName,
+            value: val,
+            editable,
+            title,
+          };
+        } else {
+          const rawVal = (td.textContent || '').replace(/\u00a0/g, '').trim().toUpperCase();
+          cells[String(dNum)] = {
+            name: '',
+            value: rawVal,
+            editable: false,
+            title,
+          };
+        }
+      }
+
+      const tailIdx = 5 + dayNumbers.length;
+      const parseNumCell = (idx) => {
+        if (idx >= tds.length) return 0;
+        const raw = (tds[idx].textContent || '').replace(/[^\d.]/g, '');
+        return raw ? Number(raw) : 0;
+      };
+
+      students.push({
+        stt,
+        maHs,
+        hoTen,
+        ngaySinh,
+        attId,
+        cells,
+        totalTs: parseNumCell(tailIdx),
+        totalP: parseNumCell(tailIdx + 1),
+        totalK: parseNumCell(tailIdx + 2),
+        totalBoTiet: parseNumCell(tailIdx + 3),
+      });
+    }
+
+    const days = Array.from(daysMap.values()).sort((a, b) => a.day - b.day);
+    const canEdit =
+      anyEditableInput ||
+      normVn(quyenHan).includes('co quyen nhap');
+
+    return {
+      ok: true,
+      gvcnName,
+      quyenHan,
+      canEdit,
+      hiddenFields,
+      days,
+      students,
+    };
+  }
+
+  async function diemDanhSave(payload) {
+    const origin = getOrigin();
+    const { token, uid, year } = await getAuthContext();
+    if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+
+    const hidden = (payload && payload.hiddenFields) || {};
+    const changes = (payload && payload.changes) || {};
+    const changeKeys = Object.keys(changes);
+    if (changeKeys.length === 0) {
+      return { ok: true, savedCount: 0, msg: 'Không có thay đổi nào cần lưu.' };
+    }
+
+    const body = new URLSearchParams({
+      my_token: token,
+      my_user_id: String(uid || ''),
+      app_nam_hoc: String(year),
+      iNamHoc: String(hidden.iNamHoc || year),
+      iLopId: String(hidden.iLopId || ''),
+      iThang: String(hidden.iThang || ''),
+      iNam: String(hidden.iNam || year),
+    });
+
+    for (const k of changeKeys) {
+      if (!k || !k.startsWith('txt_')) continue;
+      const val = String(changes[k] ?? '').trim().toUpperCase();
+      body.set(k, val);
+    }
+
+    const url = `${origin}/v5/?call=edu.so_diem_danh.save&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+    const resp = await fetch(url, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+        'X-Requested-With': 'XMLHttpRequest',
+      },
+      body: body.toString(),
+    });
+    const txt = (await resp.text()).trim();
+    if (!resp.ok) {
+      return { ok: false, error: `Lưu điểm danh thất bại (HTTP ${resp.status}).` };
+    }
+    if (!txt) {
+      return { ok: true, savedCount: changeKeys.length, msg: 'Đã lưu điểm danh lên vnEdu!' };
+    }
+    try {
+      const json = JSON.parse(txt);
+      if (json && (json.success === false || json.status === false || json.error)) {
+        return {
+          ok: false,
+          error: String(json.msg || json.message || json.error || 'vnEdu từ chối lưu điểm danh.'),
+        };
+      }
+      return {
+        ok: true,
+        savedCount: changeKeys.length,
+        msg: String(json?.msg || json?.message || 'Đã lưu điểm danh lên vnEdu!'),
+      };
+    } catch (_) {
+      const lower = normVn(txt);
+      if (lower.includes('loi') || lower.includes('error') || lower.includes('khong co quyen')) {
+        return { ok: false, error: txt.slice(0, 200) };
+      }
+      return { ok: true, savedCount: changeKeys.length, msg: 'Đã lưu điểm danh lên vnEdu!' };
+    }
+  }
+
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (!request || !request.action) return;
@@ -3649,6 +4143,35 @@
 
       if (request.action === 'MOBILE_GADT_QUICK_SUMMARY') {
         gadtQuickSummary()
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+
+      if (request.action === 'MOBILE_DIEM_DANH_INIT') {
+        diemDanhInit()
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_DIEM_DANH_GET_LOPS') {
+        diemDanhGetLops(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_DIEM_DANH_LOAD') {
+        diemDanhLoad(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_DIEM_DANH_SAVE') {
+        diemDanhSave(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

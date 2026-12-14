@@ -18,8 +18,10 @@ import '../services/face_recognition_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/offline_cache_service.dart';
 import 'accounts_screen.dart';
+import '../services/attendance_schedule_service.dart';
 import '../services/auto_activity_log_service.dart';
 import 'auto_log_screen.dart';
+import 'diem_danh_screen.dart';
 import 'giao_an_screen.dart';
 import 'khdh_lbg_screen.dart';
 import '../services/daily_reminder_service.dart';
@@ -47,6 +49,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   int _currentTab = 0;
   int _kySoOpenTrigger = 0;
   int _giaoAnOpenTrigger = 0;
+  int _diemDanhOpenTrigger = 0;
   int _previousNavTab = 0;
   int? _jumpWeekNum;
   int? _jumpThuNum;
@@ -66,6 +69,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   bool _hasAutoSyncedThisSession = false;
   DateTime? _lastBackPressedAt;
   Timer? _storageReloadDebounce;
+  Timer? _attendanceScheduleTimer;
   bool? _lastSyncedPanelDark;
   double? _lastSyncedPanelFontScale;
 
@@ -105,6 +109,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'color': Color(0xFF059669),
       'title': 'Ký số SĐB',
       'sub': 'SmartCA GVBM & GVCN',
+    },
+    {
+      'id': '__native_diem_danh',
+      'icon': Icons.fact_check_rounded,
+      'color': Color(0xFF0D9488),
+      'title': 'Điểm danh GVCN',
+      'sub': 'Điểm danh ngày & báo cáo',
     },
     {
       'id': 'soket',
@@ -181,6 +192,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   @override
   void initState() {
     super.initState();
+    _attendanceScheduleTimer = Timer.periodic(
+      const Duration(seconds: 60),
+      (_) => _checkAndRunDueAttendanceSchedules(),
+    );
     _bridge.onSwitchToVnEduTab = () {
       if (mounted) {
         setState(() => _currentTab = 0);
@@ -188,6 +203,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     };
     _bridge.onStorageUpdated = () {
       _storageReloadDebounce?.cancel();
+    _attendanceScheduleTimer?.cancel();
       _storageReloadDebounce = Timer(const Duration(milliseconds: 700), () {
         _reloadOfflineCache(rescheduleAlarms: false);
       });
@@ -513,11 +529,47 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         !_hasAutoSyncedThisSession &&
         (lower.contains('/v5') || lower.contains('giao-vien') || lower.contains('app.'))) {
       _hasAutoSyncedThisSession = true;
+      Future.delayed(const Duration(seconds: 5), () {
+        if (mounted) _checkAndRunDueAttendanceSchedules();
+      });
       Future.delayed(const Duration(seconds: 3), () {
         if (mounted && !_isSyncing) {
           _syncAllOfflineData(silent: true);
         }
       });
+    }
+  }
+
+  Future<void> _checkAndRunDueAttendanceSchedules() async {
+    if (!mounted || _bridge.pageController == null) return;
+    try {
+      final hasDue = await AttendanceScheduleService.hasDueEntries();
+      if (!hasDue) return;
+      final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
+      if (url.contains('user.vnedu.vn') || !url.contains('vnedu.vn')) return;
+      final res = await AttendanceScheduleService.processDueEntries(
+        onBridgeCall: (action, payload) async {
+          final resp = await _bridge.handleRuntimeMessage(
+            source: 'panel',
+            message: {'action': action, 'payload': payload},
+            onToast: _showToast,
+          );
+          if (resp is Map && resp['result'] is Map) {
+            return Map<String, dynamic>.from(resp['result'] as Map);
+          }
+          if (resp is Map) return Map<String, dynamic>.from(resp);
+          return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+        },
+      );
+      final submitted = (res['submittedCount'] as num?)?.toInt() ?? 0;
+      if (submitted > 0 && mounted) {
+        _showToast('Đã tự nhập điểm danh hẹn trước ($submitted HS) lên vnEdu!');
+        if (_currentTab == 13) {
+          setState(() => _diemDanhOpenTrigger++);
+        }
+      }
+    } catch (e) {
+      debugPrint('Attendance schedule check warning: $e');
     }
   }
 
@@ -1400,7 +1452,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   Future<void> _openAppFeature(String tabId, String title) async {
     if (tabId == '__native_khdh') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 6;
@@ -1409,7 +1461,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_kyso_sdth') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 8;
@@ -1419,7 +1471,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_daily_reminder') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 9;
@@ -1428,7 +1480,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_student_count') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 10;
@@ -1437,7 +1489,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_auto_log') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 11;
@@ -1447,7 +1499,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
     if (tabId == '__native_giao_an') {
       setState(() {
-        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12) {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
           _previousNavTab = _currentTab;
         }
         _currentTab = 12;
@@ -1455,8 +1507,18 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       });
       return;
     }
+    if (tabId == '__native_diem_danh') {
+      setState(() {
+        if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
+          _previousNavTab = _currentTab;
+        }
+        _currentTab = 13;
+        _diemDanhOpenTrigger++;
+      });
+      return;
+    }
     setState(() {
-      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12) {
+      if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) {
         _previousNavTab = _currentTab;
       }
       _activeFeatureTitle = title;
@@ -1629,7 +1691,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   }
 
   Future<bool> _handleBackGesture() async {
-    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12) {
+    if (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13) {
       setState(() => _currentTab = _previousNavTab);
       return false;
     }
@@ -1873,6 +1935,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         return 'Nhật ký tự động';
       case 12:
         return 'Quản lý Giáo án';
+      case 13:
+        return 'Điểm danh GVCN';
       default:
         return 'VnEdu Tools - DNT';
     }
@@ -1960,7 +2024,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       );
     }
 
-    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12;
+    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13;
 
     return Container(
       decoration: BoxDecoration(
@@ -2110,7 +2174,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       },
       child: Scaffold(
         appBar: AppBar(
-          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12)
+          leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
                   onPressed: () =>
@@ -2119,7 +2183,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               : null,
           title: Row(
             children: [
-              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12) ...[
+              if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13) ...[
                 Container(
                   width: 34,
                   height: 34,
@@ -2593,6 +2657,29 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             GiaoAnScreen(
               openTrigger: _giaoAnOpenTrigger,
               dashboardData: _dashboardData,
+              onBridgeCall: (action, payload) async {
+                if (_bridge.pageController == null) {
+                  return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
+                }
+                final resp = await _bridge.handleRuntimeMessage(
+                  source: 'panel',
+                  message: {'action': action, 'payload': payload},
+                  onToast: _showToast,
+                );
+                if (resp is Map && resp['result'] is Map) {
+                  return Map<String, dynamic>.from(resp['result'] as Map);
+                }
+                if (resp is Map) {
+                  return Map<String, dynamic>.from(resp);
+                }
+                return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+              },
+              onOpenVnEduWeb: _switchBackToVnEduTab,
+            ),
+
+            // 13: Điểm danh học sinh GVCN
+            DiemDanhScreen(
+              openTrigger: _diemDanhOpenTrigger,
               onBridgeCall: (action, payload) async {
                 if (_bridge.pageController == null) {
                   return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};

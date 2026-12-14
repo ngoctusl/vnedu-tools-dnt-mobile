@@ -1096,6 +1096,44 @@ class LessonAlarmService {
     }
   }
 
+  Future<void> showDiemDanhAutoSubmittedNotification({
+    required int submittedCount,
+    required String summary,
+  }) async {
+    if (submittedCount <= 0) return;
+    if (!_initialized) {
+      await initialize();
+    }
+    const androidDetails = AndroidNotificationDetails(
+      'dnt_diem_danh_auto_submit',
+      'Tự động nhập điểm danh GVCN',
+      channelDescription:
+          'Thông báo khi ứng dụng tự động nhập các mục điểm danh đã hẹn trước lên vnEdu',
+      importance: Importance.high,
+      priority: Priority.high,
+      visibility: NotificationVisibility.public,
+      autoCancel: true,
+    );
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+    );
+    try {
+      await _plugin.show(
+        8814,
+        '✅ Đã tự nhập điểm danh ($submittedCount HS)',
+        summary.isNotEmpty
+            ? summary
+            : 'Đã tự động đồng bộ điểm danh hẹn trước lên vnEdu.',
+        const NotificationDetails(android: androidDetails, iOS: iosDetails),
+        payload: 'diem_danh',
+      );
+    } catch (e) {
+      debugPrint('showDiemDanhAutoSubmittedNotification warning: $e');
+    }
+  }
+
   Future<void> showSoKetGvcnPendingNotification({
     required int thang,
     required String lopName,
