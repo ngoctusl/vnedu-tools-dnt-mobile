@@ -9850,27 +9850,44 @@ class IdPhotoStudioActivity : ComponentActivity() {
             val faces = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(src, 0)))
             if (faces.isNotEmpty()) {
                 val primary = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }!!
-                val lmL = primary.getLandmark(FaceLandmark.LEFT_EYE)?.position
-                val lmR = primary.getLandmark(FaceLandmark.RIGHT_EYE)?.position
-                val rotateDeg: Float = if (lmL != null && lmR != null && abs(lmR.x - lmL.x) > 4f) {
-                    val leftPt = if (lmL.x < lmR.x) lmL else lmR
-                    val rightPt = if (lmL.x < lmR.x) lmR else lmL
-                    val eyeAngle = Math.toDegrees(kotlin.math.atan2((rightPt.y - leftPt.y).toDouble(), (rightPt.x - leftPt.x).toDouble())).toFloat()
-                    -eyeAngle
-                } else {
-                    primary.headEulerAngleZ
+                fun measureFaceTilt(f: com.google.mlkit.vision.face.Face): Float {
+                    val lEye = f.getLandmark(FaceLandmark.LEFT_EYE)?.position
+                    val rEye = f.getLandmark(FaceLandmark.RIGHT_EYE)?.position
+                    return if (lEye != null && rEye != null && abs(rEye.x - lEye.x) > 4f) {
+                        val lp = if (lEye.x < rEye.x) lEye else rEye
+                        val rp = if (lEye.x < rEye.x) rEye else lEye
+                        Math.toDegrees(kotlin.math.atan2((rp.y - lp.y).toDouble(), (rp.x - lp.x).toDouble())).toFloat()
+                    } else {
+                        f.headEulerAngleZ
+                    }
                 }
-                val totalRot = (if (abs(rotateDeg) in 1.0f..30f) rotateDeg else 0f) + manualPhotoRotateDeg
+                val rawTilt = measureFaceTilt(primary)
+                var autoRot = if (abs(rawTilt) in 1.0f..35f) -rawTilt else 0f
+                val totalRot = autoRot + manualPhotoRotateDeg
                 if (abs(totalRot) >= 1.0f || flipHorizontal) {
                     val rotM = Matrix().apply {
                         if (flipHorizontal) postScale(-1f, 1f)
                         if (abs(totalRot) >= 1.0f) postRotate(totalRot)
                     }
-                    val straightened = Bitmap.createBitmap(src, 0, 0, src.width, src.height, rotM, true)
+                    var straightened = Bitmap.createBitmap(src, 0, 0, src.width, src.height, rotM, true)
+                    var faces2 = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(straightened, 0)))
+                    var p2 = faces2.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                    // Tự kiểm chứng sau khi xoay: nếu độ nghiêng không giảm mà lại tăng -> tự đảo chiều xoay!
+                    if (p2 != null && abs(autoRot) >= 3.0f && manualPhotoRotateDeg == 0f) {
+                        val remTilt = measureFaceTilt(p2)
+                        if (abs(remTilt) > abs(rawTilt) * 0.75f && abs(remTilt) > 4.0f) {
+                            autoRot = -autoRot
+                            val fixM = Matrix().apply {
+                                if (flipHorizontal) postScale(-1f, 1f)
+                                postRotate(autoRot)
+                            }
+                            straightened = Bitmap.createBitmap(src, 0, 0, src.width, src.height, fixM, true)
+                            faces2 = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(straightened, 0)))
+                            p2 = faces2.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                        }
+                    }
                     workingBmp = straightened
-                    val faces2 = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(straightened, 0)))
-                    val p2 = faces2.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
-                    if (p2 != null) bestFaceBox = RectF(p2.boundingBox)
+                    bestFaceBox = if (p2 != null) RectF(p2.boundingBox) else RectF(primary.boundingBox)
                 } else {
                     bestFaceBox = RectF(primary.boundingBox)
                 }
@@ -10103,17 +10120,13 @@ class IdPhotoStudioActivity : ComponentActivity() {
 
             val fNorm = faceRectNorm ?: RectF(0.30f, 0.22f, 0.70f, 0.56f)
             val fCxPx = fNorm.centerX() * w
+            val fCyPx = fNorm.centerY() * h
             val fWPx = fNorm.width() * w
             val fHPx = fNorm.height() * h
             val chinPx = fNorm.bottom * h
             val clipOldClothes = (uniformMode != UniformMode.NONE)
-            val neckHalfW = fWPx * 0.36f
-            val neckFeatherW = max(12f, fWPx * 0.14f)
-            val shoulderCutY = chinPx + fHPx * 0.06f
-            val shoulderFeatherH = max(14f, fHPx * 0.14f)
-            val neckMaxY = chinPx + fHPx * 0.36f
 
-            // Lấy mẫu màu da thật của học sinh (vùng má dưới / cằm) để tự lọc màu cổ áo cũ, khóa kéo, dây đeo lẫn vào cổ
+            // Lấy mẫu màu da thật vùng má dưới / cằm để dựng cổ tự nhiên 3D & tránh hở khe cổ áo
             var skinR = 196f
             var skinG = 152f
             var skinB = 128f
@@ -10135,7 +10148,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         val pr = Color.red(px)
                         val pg = Color.green(px)
                         val pb = Color.blue(px)
-                        if (pr > 65 && pr >= pg && pg >= (pb * 0.85f) && (pr - pb) in 8..105 && (pr - pg) < 68) {
+                        if (pr > 65 && pr >= pg && pg >= (pb * 0.82f) && (pr - pb) in 8..110 && (pr - pg) < 72) {
                             srSum += pr
                             sgSum += pg
                             sbSum += pb
@@ -10151,11 +10164,23 @@ class IdPhotoStudioActivity : ComponentActivity() {
                     skinB = (sbSum / sCnt).toFloat()
                 }
             }
-            val neckBaseR = skinR * 0.92f
-            val neckBaseG = skinG * 0.90f
+
+            // Thông số mặt nạ giải phẫu Đầu + Tóc + Hàm + Cổ (cắt sạch vai áo khoác & dây đeo nhô lên ngang má/cổ)
+            val headRx = fWPx * (if (detectedIsFemale) 0.94f else 0.82f)
+            val headRy = fHPx * 0.84f
+            val headCy = fCyPx - fHPx * 0.12f
+            val jawRx = fWPx * (if (detectedIsFemale) 0.68f else 0.54f)
+            val jawRy = fHPx * 0.56f
+            val jawCy = fCyPx + fHPx * 0.06f
+            val upperCutY = chinPx - fHPx * 0.20f
+            val upperFadeH = max(12f, fHPx * 0.20f)
+
+            val neckHalfW = fWPx * 0.34f
+            val neckTopY = chinPx - fHPx * 0.12f
+            val neckBotY = chinPx + fHPx * 0.52f
+            val neckBaseR = skinR * 0.94f
+            val neckBaseG = skinG * 0.91f
             val neckBaseB = skinB * 0.88f
-            val neckCleanStartY = chinPx + fHPx * 0.015f
-            val neckCleanFadeH = max(8f, fHPx * 0.055f)
 
             val scaleX = maskW.toFloat() / w.toFloat()
             val scaleY = maskH.toFloat() / h.toFloat()
@@ -10164,60 +10189,61 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 val rowOff = y * w
                 val mRowOff = my * maskW
                 val yf = y.toFloat()
-                val neckYFrac = ((yf - neckCleanStartY) / max(1f, neckMaxY - neckCleanStartY)).coerceIn(0f, 1f)
-                val chinFade = ((yf - neckCleanStartY) / neckCleanFadeH).coerceIn(0f, 1f)
-                val vertShade = 0.88f + 0.11f * neckYFrac
+                val upperW = ((upperCutY - yf) / upperFadeH).coerceIn(0f, 1f)
+                val neckYMask = (((yf - neckTopY) / 8f).coerceIn(0f, 1f)) * (((neckBotY - yf) / 8f).coerceIn(0f, 1f))
+                val yRat = ((yf - chinPx) / max(1f, fHPx * 0.32f)).coerceIn(0f, 1f)
+                val chinShadow = 0.82f + 0.17f * yRat
+                val hy = (yf - headCy) / max(1f, headRy)
+                val jy = (yf - jawCy) / max(1f, jawRy)
+
                 for (x in 0 until w) {
+                    val idx = rowOff + x
+                    val xf = x.toFloat()
+                    var bg = bgPixels[idx]
+
+                    // Lớp 2 (khi ghép áo): Dựng cổ thật tiệp màu da mặt chạy liền xuống dưới cổ áo
+                    if (clipOldClothes && neckYMask > 0.01f) {
+                        val dxNeck = abs(xf - fCxPx)
+                        val neckXMask = ((neckHalfW - dxNeck) / 6f).coerceIn(0f, 1f)
+                        val nAlpha = neckXMask * neckYMask
+                        if (nAlpha > 0.01f) {
+                            val xRat = (dxNeck / max(1f, neckHalfW)).coerceIn(0f, 1f)
+                            val shade = chinShadow * (1f - 0.13f * xRat * xRat)
+                            val nr = (neckBaseR * shade).coerceIn(0f, 255f)
+                            val ng = (neckBaseG * shade).coerceIn(0f, 255f)
+                            val nb = (neckBaseB * shade).coerceIn(0f, 255f)
+                            if (nAlpha >= 0.99f) {
+                                bg = Color.rgb(nr.roundToInt(), ng.roundToInt(), nb.roundToInt())
+                            } else {
+                                val invN = 1f - nAlpha
+                                bg = Color.rgb(
+                                    (nr * nAlpha + Color.red(bg) * invN).roundToInt(),
+                                    (ng * nAlpha + Color.green(bg) * invN).roundToInt(),
+                                    (nb * nAlpha + Color.blue(bg) * invN).roundToInt()
+                                )
+                            }
+                            bgPixels[idx] = bg
+                        }
+                    }
+
+                    // Lớp 3: Tách giữ nguyên Đầu + Tóc + Tai + Cằm thật đặt đè lên cổ
                     val mx = (x * scaleX).toInt().coerceIn(0, maskW - 1)
                     var a = mask[mRowOff + mx]
                     if (a <= 0.01f) continue
-                    val dxNeck = abs(x.toFloat() - fCxPx)
-                    if (clipOldClothes && yf > shoulderCutY) {
-                        val neckKeepX = (1f - ((dxNeck - neckHalfW) / neckFeatherW)).coerceIn(0f, 1f)
-                        val neckKeepY = (1f - ((yf - (neckMaxY - shoulderFeatherH)) / shoulderFeatherH)).coerceIn(0f, 1f)
-                        val hairSideKeep = (1f - ((yf - shoulderCutY) / shoulderFeatherH)).coerceIn(0f, 1f)
-                        val keepFactor = max(hairSideKeep, neckKeepX * neckKeepY)
-                        a *= keepFactor
+                    if (clipOldClothes) {
+                        val hx = (xf - fCxPx) / max(1f, headRx)
+                        val headEll = ((1.05f - kotlin.math.sqrt((hx * hx + hy * hy).toDouble()).toFloat()) * 9f).coerceIn(0f, 1f)
+                        val jx = (xf - fCxPx) / max(1f, jawRx)
+                        val jawEll = ((1.04f - kotlin.math.sqrt((jx * jx + jy * jy).toDouble()).toFloat()) * 10f).coerceIn(0f, 1f)
+                        val headKeep = max(headEll * upperW, jawEll)
+                        a *= headKeep
                         if (a <= 0.01f) continue
                     }
-                    val idx = rowOff + x
-                    var fg = fgPixels[idx]
-                    // Lọc & thay thế mượt các điểm ảnh vải áo cũ / dây đeo / khóa kéo lẫn trong khe cổ áo bằng màu da cổ tự nhiên
-                    if (clipOldClothes && yf > neckCleanStartY && yf <= neckMaxY && dxNeck <= neckHalfW * 1.15f) {
-                        val fr = Color.red(fg).toFloat()
-                        val fgC = Color.green(fg).toFloat()
-                        val fb = Color.blue(fg).toFloat()
-                        val xRatio = (dxNeck / max(1f, neckHalfW)).coerceIn(0f, 1f)
-                        val cylShade = vertShade * (1f - 0.10f * xRatio * xRatio)
-                        val tr = (neckBaseR * cylShade).coerceIn(0f, 255f)
-                        val tg = (neckBaseG * cylShade).coerceIn(0f, 255f)
-                        val tb = (neckBaseB * cylShade).coerceIn(0f, 255f)
-                        val dr = fr - tr
-                        val dg = fgC - tg
-                        val db = fb - tb
-                        val dist = kotlin.math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toFloat()
-                        val isSkinHue = (fr > fgC - 6f) && (fr > fb + 6f) && ((fr - fb) < 110f) && ((fr - fgC) < 72f)
-                        val rawRep = if (!isSkinHue) {
-                            ((dist - 16f) / 26f).coerceIn(0.70f, 1f)
-                        } else if (dist > 44f) {
-                            ((dist - 44f) / 36f).coerceIn(0f, 1f)
-                        } else {
-                            0f
-                        }
-                        val rep = rawRep * chinFade
-                        if (rep > 0.01f) {
-                            val invR = 1f - rep
-                            fg = Color.rgb(
-                                (fr * invR + tr * rep).roundToInt().coerceIn(0, 255),
-                                (fgC * invR + tg * rep).roundToInt().coerceIn(0, 255),
-                                (fb * invR + tb * rep).roundToInt().coerceIn(0, 255)
-                            )
-                        }
-                    }
+
+                    val fg = fgPixels[idx]
                     if (a >= 0.99f) {
                         bgPixels[idx] = fg
                     } else {
-                        val bg = bgPixels[idx]
                         val inv = 1f - a
                         val r = (Color.red(fg) * a + Color.red(bg) * inv).roundToInt()
                         val g = (Color.green(fg) * a + Color.green(bg) * inv).roundToInt()
@@ -10374,7 +10400,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
 
         // Căn tâm áo chuẩn ngay trục cổ/khuôn mặt, đặt cổ áo ôm sát dưới cằm, phủ kín chiều ngang & đáy khung ảnh thẻ
         val cx = faceCx + uniformXOffset * w
-        val collarTopY = chinY + faceH * 0.045f + uniformYOffset * h
+        val collarTopY = chinY + faceH * 0.025f + uniformYOffset * h
         val targetShirtW = max(w * 1.08f, faceW * 3.05f) * uniformScale
         val aspectH = targetShirtW * (uniformBmp.height.toFloat() / max(1f, uniformBmp.width.toFloat()))
         val targetShirtH = max(aspectH, (h + 10f) - collarTopY)

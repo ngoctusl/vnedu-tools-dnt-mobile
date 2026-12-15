@@ -1959,10 +1959,12 @@
 
     const weeksWithStatus = monthInfo.weeks.map((w) => {
       const isFilled = isSoKetWeekFilled(loaded.existingRows, w.weekInMonth);
-      return { ...w, isFilled };
+      const isCompletedLbg = Boolean(w.isEnded);
+      return { ...w, isFilled, isCompletedLbg };
     });
 
-    const missingEndedWeeks = weeksWithStatus.filter((w) => w.isEnded && !w.isFilled);
+    const completedWeeks = weeksWithStatus.filter((w) => w.isCompletedLbg);
+    const missingEndedWeeks = weeksWithStatus.filter((w) => w.isCompletedLbg && !w.isFilled);
     const filledWeekNums = weeksWithStatus.filter((w) => w.isFilled).map((w) => w.weekInMonth);
 
     return {
@@ -1974,9 +1976,11 @@
       fromLbg: monthInfo.fromLbg,
       totalWeeksInMonth: weeksWithStatus.length,
       weeks: weeksWithStatus,
+      completedWeekNums: completedWeeks.map((w) => w.weekInMonth),
       missingEndedWeeks,
       missingEndedWeekNums: missingEndedWeeks.map((w) => w.weekInMonth),
       filledWeekNums,
+      availableMonths: availableMonths || [],
       apiThang,
       maxFormWeek: loaded.maxFormWeek || 5,
       hasNoiDung: Boolean(loaded.noiDungHtml && loaded.noiDungHtml.trim().length > 0),
@@ -2033,7 +2037,7 @@
         .filter((n) => n >= 1 && n <= totalWeeks);
     } else if (payload.onlyEndedMissing === true) {
       targetWeeks = monthInfo.weeks
-        .filter((w) => w.isEnded && !isSoKetWeekFilled(loaded.existingRows, w.weekInMonth))
+        .filter((w) => w.isEnded && (!onlyEmpty || !isSoKetWeekFilled(loaded.existingRows, w.weekInMonth)))
         .map((w) => w.weekInMonth);
     } else {
       const tu = Math.max(1, Math.min(totalWeeks, parseInt(cfg.tuTuan, 10) || 1));
@@ -2111,20 +2115,18 @@
       .filter((x) => !isNaN(x))
       .sort((a, b) => a - b);
 
-    for (const m of mucIds) {
-      const row = nextRows[m];
-      const colKeys = Object.keys(row)
-        .filter((k) => k !== 'muc_id')
-        .sort((a, b) => {
-          const na = parseInt(a.replace(/\D/g, ''), 10) || 0;
-          const nb = parseInt(b.replace(/\D/g, ''), 10) || 0;
-          return na - nb;
-        });
-      const nonEmptyCols = colKeys.filter((ck) => row[ck] != null && String(row[ck]).trim() !== '');
-      if (nonEmptyCols.length === 0) continue;
+    const maxWeekCol = Math.max(
+      4,
+      Math.min(5, parseInt(loaded.maxFormWeek, 10) || parseInt(monthInfo.totalWeeksInMonth, 10) || 4)
+    );
+    const allMucIds = Array.from(new Set([...mucIds, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13])).sort((a, b) => a - b);
+    for (const m of allMucIds) {
+      const row = nextRows[m] || { muc_id: String(m) };
       form.append(`data[${m}][muc_id]`, String(row.muc_id || m));
-      for (const ck of nonEmptyCols) {
-        form.append(`data[${m}][${ck}]`, String(row[ck]).trim());
+      for (let w = 1; w <= maxWeekCol; w++) {
+        const ck = `tuan-${w}`;
+        const val = row[ck] != null ? String(row[ck]).trim() : '';
+        form.append(`data[${m}][${ck}]`, val);
       }
     }
 

@@ -944,6 +944,7 @@ document.addEventListener('DOMContentLoaded', () => {
             if (soKetThangEl && thangVal === 0 && r.thang) {
                 soKetThangEl.value = String(r.thang);
             }
+            syncSoKetMonthPills(r.thang || parseInt(soKetThangEl?.value || '0', 10));
             syncSoKetWeekSelectors(r.totalWeeksInMonth, r.missingEndedWeekNums || []);
             if (soKetLbgInfo) {
                 const weekBadges = (r.weeks || []).map(w => {
@@ -1018,7 +1019,12 @@ document.addEventListener('DOMContentLoaded', () => {
         const headerCols = [];
         for (let w = 1; w <= totalWeeks; w++) {
             const wm = weeksMeta.find(x => x.weekInMonth === w);
-            const sub = wm ? `<div class="sk-th-sub">T.${wm.tuanHoc}</div>` : '';
+            const stTag = wm
+                ? (wm.isCompletedLbg || wm.isEnded
+                    ? (wm.isFilled ? '<span class="sk-st-done" title="Đã xong LBG & đã điền">✓</span>' : '<span class="sk-st-miss" title="Đã xong LBG, chưa điền">!</span>')
+                    : (wm.isCurrent ? '<span class="sk-st-cur" title="Đang học">⏳</span>' : ''))
+                : '';
+            const sub = wm ? `<div class="sk-th-sub">T.${wm.tuanHoc} ${stTag}</div>` : '';
             headerCols.push(`<th>Tuần ${w}${sub}</th>`);
         }
 
@@ -1063,6 +1069,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 el.addEventListener('change', () => updateSoKetRowTotal(tr));
             });
         });
+        renderSoKetClearWeekChips(totalWeeks, weeksMeta);
     }
 
     function collectSoKetTableRows() {
@@ -1189,11 +1196,214 @@ document.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    const SOKET_MONTH_ORDER = [8, 9, 10, 11, 12, 1, 2, 3, 4, 5, 6];
+    const soKetPrevMonthBtn = document.getElementById('soKetPrevMonthBtn');
+    const soKetNextMonthBtn = document.getElementById('soKetNextMonthBtn');
+    const soKetMonthPills = document.getElementById('soKetMonthPills');
+    const soKetAutoCompletedBtn = document.getElementById('soKetAutoCompletedBtn');
+    const soKetToggleClearBtn = document.getElementById('soKetToggleClearBtn');
+    const soKetClearBar = document.getElementById('soKetClearBar');
+    const soKetClearWeekChips = document.getElementById('soKetClearWeekChips');
+    const soKetClearPickPendingBtn = document.getElementById('soKetClearPickPendingBtn');
+    const soKetClearPickAllBtn = document.getElementById('soKetClearPickAllBtn');
+    const soKetClearLocalBtn = document.getElementById('soKetClearLocalBtn');
+    const soKetClearSaveBtn = document.getElementById('soKetClearSaveBtn');
+
+    function syncSoKetMonthPills(activeMonth) {
+        const m = parseInt(activeMonth, 10) || 0;
+        if (!soKetMonthPills) return;
+        soKetMonthPills.querySelectorAll('.soket-month-pill').forEach((btn) => {
+            const bm = parseInt(btn.getAttribute('data-month') || '0', 10);
+            btn.classList.toggle('is-active', bm === m);
+        });
+    }
+
+    function selectSoKetMonth(m) {
+        const monthNum = parseInt(m, 10) || 0;
+        if (!monthNum) return;
+        if (soKetThangEl) soKetThangEl.value = String(monthNum);
+        syncSoKetMonthPills(monthNum);
+        refreshSoKetStatusFromApi(false);
+    }
+
+    if (soKetMonthPills) {
+        soKetMonthPills.querySelectorAll('.soket-month-pill').forEach((btn) => {
+            btn.addEventListener('click', () => {
+                const m = parseInt(btn.getAttribute('data-month') || '0', 10);
+                if (m) selectSoKetMonth(m);
+            });
+        });
+    }
+
+    const stepSoKetMonth = (delta) => {
+        const cur = parseInt(soKetThangEl?.value || '0', 10) || (soKetLastStatus?.thang || (new Date().getMonth() + 1));
+        const idx = SOKET_MONTH_ORDER.indexOf(cur);
+        const baseIdx = idx >= 0 ? idx : 0;
+        const nextIdx = (baseIdx + delta + SOKET_MONTH_ORDER.length) % SOKET_MONTH_ORDER.length;
+        selectSoKetMonth(SOKET_MONTH_ORDER[nextIdx]);
+    };
+    if (soKetPrevMonthBtn) soKetPrevMonthBtn.addEventListener('click', () => stepSoKetMonth(-1));
+    if (soKetNextMonthBtn) soKetNextMonthBtn.addEventListener('click', () => stepSoKetMonth(1));
+
+    function renderSoKetClearWeekChips(totalWeeks, weeksMeta = []) {
+        if (!soKetClearWeekChips) return;
+        const maxW = Math.max(1, Math.min(5, parseInt(totalWeeks, 10) || 4));
+        const chips = [];
+        for (let w = 1; w <= maxW; w++) {
+            const wm = (weeksMeta || []).find(x => x.weekInMonth === w);
+            const pending = wm && !(wm.isCompletedLbg || wm.isEnded);
+            const tag = wm ? ` (T.${wm.tuanHoc}${pending ? ' • chưa xong' : ''})` : '';
+            chips.push(`<button type="button" class="soket-clear-chip${pending ? ' is-selected' : ''}" data-clear-week="${w}" data-pending="${pending ? '1' : '0'}">Tuần ${w}${tag}</button>`);
+        }
+        soKetClearWeekChips.innerHTML = chips.join('');
+        soKetClearWeekChips.querySelectorAll('.soket-clear-chip').forEach((chip) => {
+            chip.addEventListener('click', () => chip.classList.toggle('is-selected'));
+        });
+    }
+
+    function getSelectedClearWeeks() {
+        if (!soKetClearWeekChips) return [];
+        return Array.from(soKetClearWeekChips.querySelectorAll('.soket-clear-chip.is-selected'))
+            .map(el => parseInt(el.getAttribute('data-clear-week') || '0', 10))
+            .filter(n => n >= 1 && n <= 5);
+    }
+
+    function clearSelectedWeeksInTable(weeksToClear) {
+        if (!soKetLiveTableWrap || !weeksToClear.length) return 0;
+        let clearedCells = 0;
+        weeksToClear.forEach((w) => {
+            soKetLiveTableWrap.querySelectorAll(`.sk-cell-input[data-week="${w}"]`).forEach((el) => {
+                if ((el.value || '').trim() !== '') clearedCells++;
+                el.value = '';
+            });
+        });
+        soKetLiveTableWrap.querySelectorAll('tbody tr').forEach(updateSoKetRowTotal);
+        return clearedCells;
+    }
+
+    if (soKetToggleClearBtn && soKetClearBar) {
+        soKetToggleClearBtn.addEventListener('click', () => {
+            const willShow = soKetClearBar.style.display === 'none' || !soKetClearBar.style.display;
+            soKetClearBar.style.display = willShow ? 'block' : 'none';
+            if (willShow && soKetClearWeekChips && !soKetClearWeekChips.children.length) {
+                renderSoKetClearWeekChips(soKetLastStatus?.totalWeeksInMonth || 4, soKetLastStatus?.weeks || []);
+            }
+        });
+    }
+
+    if (soKetClearPickAllBtn && soKetClearWeekChips) {
+        soKetClearPickAllBtn.addEventListener('click', () => {
+            const all = Array.from(soKetClearWeekChips.querySelectorAll('.soket-clear-chip'));
+            const allSel = all.every(el => el.classList.contains('is-selected'));
+            all.forEach(el => el.classList.toggle('is-selected', !allSel));
+        });
+    }
+
+    if (soKetClearPickPendingBtn && soKetClearWeekChips) {
+        soKetClearPickPendingBtn.addEventListener('click', () => {
+            soKetClearWeekChips.querySelectorAll('.soket-clear-chip').forEach((el) => {
+                el.classList.toggle('is-selected', el.getAttribute('data-pending') === '1');
+            });
+        });
+    }
+
+    if (soKetClearLocalBtn) {
+        soKetClearLocalBtn.addEventListener('click', () => {
+            const wks = getSelectedClearWeeks();
+            if (!wks.length) {
+                showToast('Hãy chọn ít nhất 1 tuần để xoá!', true);
+                return;
+            }
+            const cnt = clearSelectedWeeksInTable(wks);
+            const label = wks.map(w => `Tuần ${w}`).join(', ');
+            soKetStatus.textContent = `🧹 Đã xoá ${label} trên bảng (${cnt} ô). Bấm "💾 Lưu Kế hoạch & Sơ kết" để cập nhật lên vnEdu.`;
+            showToast(`Đã xoá ${label} trên bảng`);
+        });
+    }
+
+    if (soKetClearSaveBtn) {
+        soKetClearSaveBtn.addEventListener('click', () => {
+            if (!hasChromeRuntime) return;
+            const wks = getSelectedClearWeeks();
+            if (!wks.length) {
+                showToast('Hãy chọn ít nhất 1 tuần để xoá!', true);
+                return;
+            }
+            const label = wks.map(w => `Tuần ${w}`).join(', ');
+            const thangVal = parseInt(soKetThangEl?.value || '0', 10) || (soKetLastStatus?.thang || 0);
+            if (!confirm(`Xoá sạch dữ liệu bảng Sơ kết ${label} của Tháng ${thangVal} trên vnEdu?\n(Nội dung Kế hoạch tháng/tuần vẫn được giữ nguyên)`)) {
+                return;
+            }
+            clearSelectedWeeksInTable(wks);
+            const rows = collectSoKetTableRows();
+            const noiDungHtml = soKetNoiDungEditor ? soKetNoiDungEditor.innerHTML : '';
+            soKetClearSaveBtn.disabled = true;
+            soKetStatus.textContent = `🗑️ Đang xoá dữ liệu ${label} (Tháng ${thangVal}) trên vnEdu...`;
+            chrome.runtime.sendMessage({
+                action: 'MOBILE_SOKET_SAVE_FULL',
+                payload: { thang: thangVal, noiDungHtml, rows }
+            }, (response) => {
+                soKetClearSaveBtn.disabled = false;
+                const r = response?.result || response;
+                if (chrome.runtime.lastError || !r || !r.ok) {
+                    const err = chrome.runtime.lastError?.message || r?.error || 'Xoá dữ liệu tuần thất bại.';
+                    soKetStatus.textContent = '❌ ' + err;
+                    return;
+                }
+                if (soKetClearBar) soKetClearBar.style.display = 'none';
+                soKetStatus.textContent = `✅ Đã xoá dữ liệu ${label} (Tháng ${r.thang}${r.lopName ? ' • Lớp ' + r.lopName : ''}) lên vnEdu!`;
+                showToast(`Đã xoá ${label} (Tháng ${r.thang})`);
+                refreshSoKetStatusFromApi(true);
+            });
+        });
+    }
+
+    if (soKetAutoCompletedBtn) {
+        soKetAutoCompletedBtn.addEventListener('click', async () => {
+            if (!hasChromeRuntime) return;
+            await saveSoKetConfig();
+            const cfgNow = collectSoKetConfig();
+            const thangVal = parseInt(soKetThangEl?.value || '0', 10) || (soKetLastStatus?.thang || 0);
+            const onlyEmpty = soKetOnlyEmptyEl ? soKetOnlyEmptyEl.checked : true;
+            soKetAutoCompletedBtn.disabled = true;
+            soKetStatus.textContent = `⚡ Đang kiểm tra các tuần đã hoàn thiện (xong các môn theo LBG) của Tháng ${thangVal || 'hiện tại'}...`;
+            chrome.runtime.sendMessage({
+                action: 'MOBILE_SOKET_AUTO_FILL',
+                payload: {
+                    thang: thangVal,
+                    onlyEndedMissing: true,
+                    onlyEmpty,
+                    config: cfgNow
+                }
+            }, (response) => {
+                soKetAutoCompletedBtn.disabled = false;
+                const r = response?.result || response;
+                if (chrome.runtime.lastError || !r || !r.ok) {
+                    const errMsg = chrome.runtime.lastError?.message || r?.error || 'Không thể tự điền tuần đã hoàn thiện.';
+                    soKetStatus.textContent = '❌ ' + errMsg;
+                    return;
+                }
+                if (r.skipped) {
+                    soKetStatus.textContent = `ℹ️ Tháng ${r.thang}: Không có tuần đã hoàn thiện (xong LBG) nào cần điền thêm.`;
+                    showToast(`Không có tuần đã xong cần điền (Tháng ${r.thang})`);
+                    return;
+                }
+                const wks = (r.filledWeeks || []).map(w => `Tuần ${w}`).join(', ');
+                soKetStatus.textContent = `✅ Đã tự điền & lưu ${wks} (tuần đã hoàn thiện theo LBG • Tháng ${r.thang}${r.lopName ? ' • ' + r.lopName : ''})!`;
+                showToast(`Đã điền tuần xong LBG: ${wks}`);
+                refreshSoKetStatusFromApi(true);
+            });
+        });
+    }
+
     if (soKetCheckBtn) {
         soKetCheckBtn.addEventListener('click', () => refreshSoKetStatusFromApi(false));
     }
     if (soKetThangEl) {
-        soKetThangEl.addEventListener('change', () => refreshSoKetStatusFromApi(false));
+        soKetThangEl.addEventListener('change', () => {
+            syncSoKetMonthPills(soKetThangEl.value);
+            refreshSoKetStatusFromApi(false);
+        });
     }
     // Tự kiểm tra trạng thái khi mở panel
     setTimeout(() => refreshSoKetStatusFromApi(true), 900);
@@ -4867,7 +5077,7 @@ document.addEventListener('DOMContentLoaded', () => {
         activeOvertimeModalState = { type: 'personal', schoolRep: null, singleRep: rep, filename };
         const titleEl = document.getElementById('sdbOtModalTitle');
         if (titleEl) titleEl.textContent = '📊 Thống kê thừa giờ (SĐB cá nhân)';
-        const moneyText = sdbOtMoneyEl?.textContent?.trim() || '';
+        const moneyText = (typeof sdbResTotalMoney !== 'undefined' && sdbResTotalMoney ? sdbResTotalMoney.textContent : '')?.trim() || '';
         const moneyPart = moneyText && moneyText !== '—' ? ` • Tiền TG: ${moneyText}` : '';
         const metaText = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${rep.totalTeachingAndExtra} • Định mức: ${rep.totalQuota} • Thừa giờ: ${rep.totalOvertime}${moneyPart}`;
         const previewHtml = buildOvertimeHtmlTables(rep, false);
