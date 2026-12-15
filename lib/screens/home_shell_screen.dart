@@ -585,6 +585,229 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
   }
 
+  String? _currentTabSyncScope() {
+    switch (_currentTab) {
+      case 1:
+        return 'tkb';
+      case 2:
+        return 'notifications';
+      case 3:
+        return 'students';
+      case 6:
+        return 'lbg';
+      default:
+        return null;
+    }
+  }
+
+  String _syncScopeLabel(String scope) {
+    switch (scope) {
+      case 'tkb':
+        return 'Thời khóa biểu & SĐB';
+      case 'notifications':
+        return 'Thông báo & Cảnh báo';
+      case 'students':
+        return 'Danh sách học sinh';
+      case 'lbg':
+        return 'Lịch báo giảng';
+      default:
+        return 'dữ liệu';
+    }
+  }
+
+  Future<void> _syncFeatureData(String scope) async {
+    if (_isSyncing) return;
+    if (_bridge.pageController == null) {
+      _showToast('Trang vnEdu chưa sẵn sàng.');
+      return;
+    }
+
+    final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
+    if (url.contains('user.vnedu.vn') || !url.contains('vnedu.vn')) {
+      _showToast('Hãy đăng nhập vnEdu ở tab "vnEdu" trước khi đồng bộ.');
+      setState(() => _currentTab = 0);
+      return;
+    }
+
+    final label = _syncScopeLabel(scope);
+    setState(() {
+      _isSyncing = true;
+      _statusBanner = 'Đang đồng bộ nhanh $label...';
+    });
+
+    try {
+      Future<void> safeStep(Map<String, dynamic> msg, int timeoutSec) async {
+        try {
+          await _bridge
+              .handleRuntimeMessage(source: 'panel', message: msg)
+              .timeout(Duration(seconds: timeoutSec), onTimeout: () => null);
+        } catch (e) {
+          debugPrint('Quick sync [$scope] ${msg['action']} warning: $e');
+        }
+      }
+
+      await safeStep({'action': 'REFRESH_LOGIN_INFO'}, 10);
+
+      if (scope == 'tkb') {
+        await safeStep(
+            {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 18);
+        await safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 16);
+        await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 25);
+        await safeStep({
+          'action': 'FETCH_SDB_SIGNED',
+          'options': {'backgroundAuto': true},
+        }, 20);
+        await _offlineCache.markSyncedNow();
+        await _reloadOfflineCache(rescheduleAlarms: true);
+      } else if (scope == 'lbg') {
+        await safeStep(
+            {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 18);
+        await safeStep({
+          'action': 'FETCH_SDB_SIGNED',
+          'options': {'backgroundAuto': true},
+        }, 20);
+        await _offlineCache.markSyncedNow();
+        await _reloadOfflineCache(rescheduleAlarms: true);
+      } else if (scope == 'students') {
+        await safeStep({'action': 'REFRESH_STUDENTS'}, 20);
+        await _offlineCache.markSyncedNow();
+        await _reloadOfflineCache(rescheduleAlarms: false);
+      } else if (scope == 'notifications') {
+        await safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 16);
+        await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 25);
+        if (_bellSettings.autoSyncKySoSdbEnabled) {
+          try {
+            Future<List<Map<String, dynamic>>> fetchSdth(int role) async {
+              final resp = await _bridge
+                  .handleRuntimeMessage(
+                    source: 'panel',
+                    message: {
+                      'action': 'MOBILE_SDTH_LIST',
+                      'payload': {
+                        'role': role,
+                        'trangThaiKy': 1,
+                        'hocKy': 0,
+                        'objectType': '33',
+                        'capHoc': '2',
+                        'limit': '50',
+                      },
+                    },
+                  )
+                  .timeout(const Duration(seconds: 18), onTimeout: () => null);
+              final r = (resp is Map && resp['result'] is Map)
+                  ? Map<String, dynamic>.from(resp['result'] as Map)
+                  : (resp is Map ? Map<String, dynamic>.from(resp) : null);
+              if (r != null && r['ok'] == true && r['items'] is List) {
+                return (r['items'] as List)
+                    .whereType<Map>()
+                    .map((e) => Map<String, dynamic>.from(e))
+                    .toList();
+              }
+              return <Map<String, dynamic>>[];
+            }
+
+            final results = await Future.wait([
+              fetchSdth(1),
+              fetchSdth(2),
+              fetchSdth(3),
+            ]);
+            final gvbmItems = results[0];
+            final gvcnItems = results[1];
+            final bghItems = results[2];
+            int gvcnReadyCount = 0;
+            final names = <String>[];
+            for (final it in gvbmItems) {
+              final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+              if (n.isNotEmpty) names.add(n);
+            }
+            for (final it in gvcnItems) {
+              final soMon = (it['so_mon_ky'] ?? '').toString().trim();
+              final parts = soMon.split('/');
+              if (parts.length == 2) {
+                final a = int.tryParse(parts[0].trim()) ?? 0;
+                final b = int.tryParse(parts[1].trim()) ?? 0;
+                if (b > 0 && a >= b) {
+                  gvcnReadyCount++;
+                  final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+                  if (n.isNotEmpty && !names.contains(n)) names.add(n);
+                }
+              }
+            }
+            for (final it in bghItems) {
+              final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+              if (n.isNotEmpty && !names.contains(n)) names.add(n);
+            }
+            await _offlineCache.saveKySoSdbSummary(
+              gvbmPendingCount: gvbmItems.length,
+              gvcnReadyCount: gvcnReadyCount,
+              gvcnTotalCount: gvcnItems.length,
+              bghPendingCount: bghItems.length,
+              pendingNames: names,
+            );
+          } catch (e) {
+            debugPrint('Quick sync KySo warning: $e');
+          }
+        }
+        if (_bellSettings.soKetGvcnReminderEnabled) {
+          try {
+            final skResp = await _bridge
+                .handleRuntimeMessage(
+                  source: 'panel',
+                  message: {
+                    'action': 'MOBILE_SOKET_GET_STATUS',
+                    'payload': {'thang': 0},
+                  },
+                )
+                .timeout(const Duration(seconds: 18), onTimeout: () => null);
+            final sk = (skResp is Map && skResp['result'] is Map)
+                ? Map<String, dynamic>.from(skResp['result'] as Map)
+                : (skResp is Map ? Map<String, dynamic>.from(skResp) : null);
+            if (sk != null && sk['ok'] == true) {
+              final isGvcn = sk['isGvcn'] == true;
+              final thang = (sk['thang'] as num?)?.toInt() ?? 0;
+              final lopName = (sk['lopName'] ?? '').toString();
+              final totalW = (sk['totalWeeksInMonth'] as num?)?.toInt() ?? 0;
+              final rawMiss = isGvcn && sk['missingEndedWeeks'] is List
+                  ? (sk['missingEndedWeeks'] as List).whereType<Map>().toList()
+                  : <Map>[];
+              final missLabels = rawMiss.map((w) {
+                final wim = w['weekInMonth'] ?? '';
+                final th = w['tuanHoc'] ?? '';
+                final tn = (w['tuNgay'] ?? '').toString();
+                final dn = (w['denNgay'] ?? '').toString();
+                return 'Tuần $wim (T$th${tn.isNotEmpty && dn.isNotEmpty ? ': $tn–$dn' : ''})';
+              }).toList();
+              final missNums = rawMiss
+                  .map((w) => int.tryParse((w['weekInMonth'] ?? '').toString()) ?? 0)
+                  .where((n) => n > 0)
+                  .toList();
+              await _offlineCache.saveSoKetGvcnSummary(
+                thang: thang,
+                lopName: lopName,
+                totalWeeksInMonth: totalW,
+                missingWeekLabels: missLabels,
+                missingWeekNums: missNums,
+              );
+            }
+          } catch (e) {
+            debugPrint('Quick sync SoKet warning: $e');
+          }
+        }
+        await _offlineCache.markSyncedNow();
+        await _reloadOfflineCache(rescheduleAlarms: false);
+      }
+
+      _showToast('Đã đồng bộ nhanh $label!');
+    } finally {
+      if (mounted) {
+        setState(() {
+          _isSyncing = false;
+          _statusBanner = null;
+        });
+      }
+    }
+  }
+
   Future<void> _syncAllOfflineData({bool silent = false}) async {
     if (_isSyncing) return;
     if (silent) {
@@ -2372,10 +2595,56 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 ),
               ),
             // VnEdu Blue Compact Icon-Only Sync Button
+            if (_currentTabSyncScope() != null)
+              Padding(
+                padding: const EdgeInsets.only(right: 6),
+                child: Tooltip(
+                  message: 'Đồng bộ nhanh ${_syncScopeLabel(_currentTabSyncScope()!)}',
+                  child: Material(
+                    color: isDark
+                        ? const Color(0xFF059669).withValues(alpha: 0.25)
+                        : const Color(0xFFD1FAE5),
+                    shape: const CircleBorder(),
+                    child: InkWell(
+                      customBorder: const CircleBorder(),
+                      onTap: _isSyncing
+                          ? null
+                          : () {
+                              final sc = _currentTabSyncScope();
+                              if (sc != null) _syncFeatureData(sc);
+                            },
+                      child: SizedBox(
+                        width: 38,
+                        height: 38,
+                        child: Center(
+                          child: _isSyncing
+                              ? SizedBox(
+                                  width: 17,
+                                  height: 17,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.1,
+                                    color: isDark
+                                        ? const Color(0xFF34D399)
+                                        : const Color(0xFF059669),
+                                  ),
+                                )
+                              : Icon(
+                                  Icons.bolt_rounded,
+                                  color: isDark
+                                      ? const Color(0xFF34D399)
+                                      : const Color(0xFF059669),
+                                  size: 21,
+                                ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             Padding(
               padding: const EdgeInsets.only(right: 10),
               child: Tooltip(
-                message: 'Đồng bộ dữ liệu',
+                message: 'Đồng bộ toàn bộ dữ liệu',
                 child: Material(
                   color: isDark
                       ? const Color(0xFF0068B7).withValues(alpha: 0.25)
@@ -2489,7 +2758,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               initialWeekNum: _jumpWeekNum,
               initialThuNum: _jumpThuNum,
               resetToCurrentTick: _tkbResetTick,
-              onSyncOfflineData: () => _syncAllOfflineData(),
+              onSyncOfflineData: () => _syncFeatureData('tkb'),
               onSignSingleLesson: _signSingleLesson,
               onGetSingleLessonDetail: _getSingleLessonDetail,
               onDeleteSingleLesson: _deleteSingleLesson,
@@ -2503,7 +2772,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               bellSettings: _bellSettings,
               hasAccount: _activeAccount != null,
               isSyncing: _isSyncing,
-              onSyncOfflineData: () => _syncAllOfflineData(),
+              onSyncOfflineData: () => _syncFeatureData('notifications'),
               onJumpToTimetable: (tuan, thuNum) {
                 setState(() {
                   _jumpWeekNum = tuan > 0 ? tuan : null;
@@ -2551,7 +2820,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             StudentsSearchScreen(
               data: _dashboardData,
               bellSettings: _bellSettings,
-              onSyncStudents: () => _syncAllOfflineData(),
+              onSyncStudents: () => _syncFeatureData('students'),
               onSearchOnline: _searchStudentsOnline,
               onGetDetailOnline: _getStudentDetailOnline,
             ),
@@ -2630,7 +2899,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 await _offlineCache.removeCustomLbgWeek(wk);
                 await _reloadOfflineCache();
               },
-              onSyncLbgFromWeb: () => _syncAllOfflineData(),
+              onSyncLbgFromWeb: () => _syncFeatureData('lbg'),
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
