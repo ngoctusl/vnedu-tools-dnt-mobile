@@ -419,16 +419,22 @@ class FaceRecognitionService {
       } catch (_) {}
     }
 
-    Set<String> enabled = {'facenet_512'};
-    bool ensemble = true;
+    Set<String> enabled = downloaded.contains('arcface_mbf')
+        ? {'arcface_mbf'}
+        : {'facenet_512'};
+    bool ensemble = false;
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedList = prefs.getStringList(_enabledModelsPrefKey);
       if (savedList != null && savedList.isNotEmpty) {
         enabled = savedList.where((id) => downloaded.contains(id)).toSet();
       }
-      if (enabled.isEmpty) enabled = {'facenet_512'};
-      ensemble = prefs.getBool(_ensemblePrefKey) ?? true;
+      if (enabled.isEmpty) {
+        enabled = downloaded.contains('arcface_mbf')
+            ? {'arcface_mbf'}
+            : {'facenet_512'};
+      }
+      ensemble = prefs.getBool(_ensemblePrefKey) ?? false;
     } catch (_) {}
 
     final next = modelsNotifier.value.copyWith(

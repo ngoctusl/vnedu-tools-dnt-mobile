@@ -4333,8 +4333,14 @@ class FaceScanActivity : ComponentActivity() {
         embeddingsFilePath = studentsFilePath
         val rawFilter = (intent.getStringExtra("classFilter") ?: "").trim()
         startMode = (intent.getStringExtra("startMode") ?: "camera").trim()
-        ensembleMode = intent.getBooleanExtra("ensembleMode", true)
+        ensembleMode = intent.getBooleanExtra("ensembleMode", false)
         activeModels = parseActiveModels(intent.getStringExtra("modelsJson") ?: "")
+        sensitivityLevel = 1 // Mặc định Độ nhạy: Vừa
+        val arcfaceLight = allAvailableModels.firstOrNull { it.id == "arcface_mbf" }
+        if (arcfaceLight != null) {
+            ensembleMode = false
+            activeModels = listOf(arcfaceLight)
+        }
         allStudents = loadStudentEmbeddings(studentsFilePath, "")
         val hasInClass = rawFilter.isNotEmpty() && rawFilter != "ALL" &&
             allStudents.any { it.lop.equals(rawFilter, ignoreCase = true) }
@@ -4508,10 +4514,16 @@ class FaceScanActivity : ComponentActivity() {
         topContainer.addView(topBar)
 
         classToggleBtn = createPillButton("") {
-            toggleClassFilterScope()
+            showClassPickerDialog()
         }.apply {
-            visibility = if (defaultClassFilter.isNotEmpty()) View.VISIBLE else View.GONE
+            visibility = if (allStudents.isNotEmpty()) View.VISIBLE else View.GONE
             setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(190, 5, 122, 85))
+                cornerRadius = dp(18f).toFloat()
+                setStroke(dp(1f), Color.argb(210, 52, 211, 153))
+            }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -5842,25 +5854,79 @@ class FaceScanActivity : ComponentActivity() {
         if (::statusLabel.isInitialized) {
             statusLabel.text = "Nhận diện (${students.size}$filterTag)$modelTag"
         }
-        if (::classToggleBtn.isInitialized && defaultClassFilter.isNotEmpty()) {
-            classToggleBtn.text = if (classFilter.isNotEmpty()) {
-                "Lớp $classFilter (${students.size}) • Chạm xem toàn trường"
+        if (::classToggleBtn.isInitialized) {
+            classToggleBtn.visibility = if (allStudents.isNotEmpty()) View.VISIBLE else View.GONE
+            classToggleBtn.text = if (classFilter.isNotEmpty() && !classFilter.equals("ALL", ignoreCase = true)) {
+                "🏫 Lớp $classFilter (${students.size} HS) ▾"
             } else {
-                "Toàn trường (${allStudents.size}) • Chạm lọc Lớp $defaultClassFilter"
+                "🏫 Toàn trường (${allStudents.size} HS) ▾"
             }
         }
     }
 
-    private fun toggleClassFilterScope() {
-        if (defaultClassFilter.isEmpty()) return
-        classFilter = if (classFilter.isNotEmpty()) "" else defaultClassFilter
-        students = filterStudentsByClass(allStudents, classFilter)
-        synchronized(liveTracks) { liveTracks.clear() }
-        updateClassFilterLabels()
-        val bmp = frozenBitmap
-        if (isFrozen.get() && bmp != null) {
-            freezeAndAnalyzeBitmap(bmp, isFromGallery = false)
+    private fun compareClassNameNatural(a: String, b: String): Int {
+        val da = a.takeWhile { it.isDigit() }.toIntOrNull()
+        val db = b.takeWhile { it.isDigit() }.toIntOrNull()
+        if (da != null && db != null && da != db) return da.compareTo(db)
+        return a.compareTo(b, ignoreCase = true)
+    }
+
+    private fun showClassPickerDialog() {
+        if (allStudents.isEmpty()) {
+            Toast.makeText(this, "Chưa có dữ liệu khuôn mặt học sinh", Toast.LENGTH_SHORT).show()
+            return
         }
+        val countsByClass = LinkedHashMap<String, Int>()
+        val canonicalNames = HashMap<String, String>()
+        for (st in allStudents) {
+            val rawLop = st.lop.trim()
+            if (rawLop.isEmpty()) continue
+            val key = rawLop.lowercase()
+            val disp = canonicalNames.getOrPut(key) { rawLop }
+            countsByClass[disp] = (countsByClass[disp] ?: 0) + 1
+        }
+        val sortedClasses = countsByClass.keys.sortedWith { a, b -> compareClassNameNatural(a, b) }
+        val labels = mutableListOf<String>()
+        val values = mutableListOf<String>()
+
+        val isAll = classFilter.isEmpty() || classFilter.equals("ALL", ignoreCase = true)
+        labels.add((if (isAll) "✓ " else "   ") + "Toàn trường (${allStudents.size} HS)")
+        values.add("")
+        for (cls in sortedClasses) {
+            val isCur = !isAll && classFilter.equals(cls, ignoreCase = true)
+            val cnt = countsByClass[cls] ?: 0
+            labels.add((if (isCur) "✓ " else "   ") + "Lớp $cls ($cnt HS)")
+            values.add(cls)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Chọn lớp nhận diện")
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which in values.indices) {
+                    classFilter = values[which]
+                    students = filterStudentsByClass(allStudents, classFilter)
+                    synchronized(liveTracks) { liveTracks.clear() }
+                    updateClassFilterLabels()
+                    if (isFrozen.get()) {
+                        if (lastFrozenRawFaces.isNotEmpty()) {
+                            recomputeFrozenOverlay()
+                        } else {
+                            val bmp = frozenBitmap
+                            if (bmp != null && !bmp.isRecycled) {
+                                freezeAndAnalyzeBitmap(bmp, isFromGallery = false)
+                            }
+                        }
+                    }
+                    val msg = if (classFilter.isEmpty()) {
+                        "Đang nhận diện Toàn trường (${students.size} HS)"
+                    } else {
+                        "Đang lọc Lớp $classFilter (${students.size} HS)"
+                    }
+                    Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
     }
 
     private fun loadStudentEmbeddings(filePath: String, filterLop: String): List<StudentEntry> {

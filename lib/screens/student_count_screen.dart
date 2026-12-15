@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../services/background_permission_service.dart';
+import '../services/daily_reminder_service.dart';
+import '../services/extension_storage_service.dart';
 import '../services/offline_cache_service.dart';
 
 class _StudentCountRecord {
@@ -83,6 +85,10 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
   Map<String, int> _classRosters = {};
   List<String> _classNames = [];
   String _selectedClass = '';
+  String _homeroomClass = '';
+  String _cachedHomeroomClass = '';
+  String _lastSavedClass = '';
+  bool _userPickedClass = false;
   bool _isLaunching = false;
   List<_StudentCountRecord> _history = [];
 
@@ -142,14 +148,73 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
     _classRosters = rosters;
     _classNames = names;
 
-    if (_selectedClass.isEmpty && names.isNotEmpty) {
-      _selectedClass = names.first;
-      _rosterCtrl.text = '${rosters[_selectedClass] ?? 0}';
+    final rawHr = widget.data.soKetLopName.trim().isNotEmpty
+        ? widget.data.soKetLopName.trim()
+        : _cachedHomeroomClass.trim();
+    final matchedHr = _matchHomeroomClassName(rawHr, names);
+    _homeroomClass = matchedHr.isNotEmpty ? matchedHr : rawHr;
+
+    if (!_userPickedClass) {
+      if (matchedHr.isNotEmpty) {
+        _selectedClass = matchedHr;
+        _rosterCtrl.text = '${rosters[matchedHr] ?? 0}';
+      } else if (_lastSavedClass.isNotEmpty && rosters.containsKey(_lastSavedClass)) {
+        _selectedClass = _lastSavedClass;
+        _rosterCtrl.text = '${rosters[_lastSavedClass] ?? 0}';
+      } else if (_selectedClass.isEmpty && names.isNotEmpty) {
+        _selectedClass = names.first;
+        _rosterCtrl.text = '${rosters[_selectedClass] ?? 0}';
+      } else if (names.isEmpty && _homeroomClass.isNotEmpty && _customClassCtrl.text.trim().isEmpty) {
+        _customClassCtrl.text = _homeroomClass;
+      }
     } else if (_selectedClass.isNotEmpty && rosters.containsKey(_selectedClass)) {
       if (_rosterCtrl.text.trim().isEmpty) {
         _rosterCtrl.text = '${rosters[_selectedClass] ?? 0}';
       }
     }
+  }
+
+  String _normClassKey(String s) {
+    return s
+        .trim()
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^l[ơớởỡợo]p\s*', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s+'), '');
+  }
+
+  String _matchHomeroomClassName(String candidate, List<String> names) {
+    final cNorm = _normClassKey(candidate);
+    if (cNorm.isEmpty) return '';
+    for (final n in names) {
+      if (_normClassKey(n) == cNorm) return n;
+    }
+    return '';
+  }
+
+  String _extractHomeroomFromSchoolClasses(dynamic rawClasses, String teacherName) {
+    if (rawClasses is! List || teacherName.trim().isEmpty) return '';
+    final tNorm = teacherName.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    for (final item in rawClasses) {
+      if (item is! Map) continue;
+      final gv = (item['tenGvcn'] ??
+              item['ten_gvcn'] ??
+              item['gvcn_name'] ??
+              item['giao_vien_chu_nhiem'] ??
+              item['gvcn'] ??
+              '')
+          .toString()
+          .trim()
+          .toLowerCase()
+          .replaceAll(RegExp(r'\s+'), ' ');
+      if (gv.isEmpty) continue;
+      if (gv == tNorm || gv.contains(tNorm) || tNorm.contains(gv)) {
+        final lop = (item['tenLop'] ?? item['ten_lop'] ?? item['name'] ?? '')
+            .toString()
+            .trim();
+        if (lop.isNotEmpty) return lop;
+      }
+    }
+    return '';
   }
 
   int _compareClassName(String a, String b) {
@@ -182,14 +247,59 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
           }
         }
       }
+      String resolvedHr = widget.data.soKetLopName.trim();
+      if (resolvedHr.isEmpty) {
+        try {
+          final drSettings = await DailyReminderService.instance.loadSettings();
+          if (drSettings.homeroomClassOverride.trim().isNotEmpty) {
+            resolvedHr = drSettings.homeroomClassOverride.trim();
+          }
+        } catch (_) {}
+      }
+      if (resolvedHr.isEmpty) {
+        try {
+          final st = await ExtensionStorageService()
+              .getItems(['schoolClassesInfo', 'userInfo']);
+          final tName = widget.data.teacherName.trim().isNotEmpty
+              ? widget.data.teacherName.trim()
+              : (st['userInfo'] is Map
+                  ? ((st['userInfo'] as Map)['fullName'] ??
+                          (st['userInfo'] as Map)['tenGv'] ??
+                          '')
+                      .toString()
+                      .trim()
+                  : '');
+          resolvedHr = _extractHomeroomFromSchoolClasses(
+            st['schoolClassesInfo'],
+            tName,
+          );
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
         _history = parsed;
-        if (lastCls.isNotEmpty && _classRosters.containsKey(lastCls)) {
-          _selectedClass = lastCls;
-          _rosterCtrl.text = '${_classRosters[lastCls] ?? 0}';
-        } else if (lastCls.isNotEmpty && _classNames.isEmpty) {
-          _customClassCtrl.text = lastCls;
+        _lastSavedClass = lastCls;
+        if (resolvedHr.isNotEmpty) {
+          _cachedHomeroomClass = resolvedHr;
+        }
+        final effectiveHr = widget.data.soKetLopName.trim().isNotEmpty
+            ? widget.data.soKetLopName.trim()
+            : _cachedHomeroomClass.trim();
+        final matchedHr = _matchHomeroomClassName(effectiveHr, _classNames);
+        _homeroomClass = matchedHr.isNotEmpty ? matchedHr : effectiveHr;
+
+        if (!_userPickedClass) {
+          if (matchedHr.isNotEmpty) {
+            _selectedClass = matchedHr;
+            _rosterCtrl.text = '${_classRosters[matchedHr] ?? 0}';
+          } else if (lastCls.isNotEmpty && _classRosters.containsKey(lastCls)) {
+            _selectedClass = lastCls;
+            _rosterCtrl.text = '${_classRosters[lastCls] ?? 0}';
+          } else if (_homeroomClass.isNotEmpty && _classNames.isEmpty) {
+            _customClassCtrl.text = _homeroomClass;
+          } else if (lastCls.isNotEmpty && _classNames.isEmpty) {
+            _customClassCtrl.text = lastCls;
+          }
         }
       });
     } catch (_) {}
@@ -456,14 +566,22 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
                   ),
                   items: _classNames.map((cls) {
                     final total = _classRosters[cls] ?? 0;
+                    final isHr = _homeroomClass.isNotEmpty &&
+                        _normClassKey(cls) == _normClassKey(_homeroomClass);
+                    final cnTag = isHr ? ' ★ CN' : '';
                     return DropdownMenuItem<String>(
                       value: cls,
-                      child: Text(total > 0 ? 'Lớp $cls (Sỹ số: $total)' : 'Lớp $cls'),
+                      child: Text(
+                        total > 0
+                            ? 'Lớp $cls$cnTag (Sỹ số: $total)'
+                            : 'Lớp $cls$cnTag',
+                      ),
                     );
                   }).toList(),
                   onChanged: (val) {
                     if (val == null) return;
                     setState(() {
+                      _userPickedClass = true;
                       _selectedClass = val;
                       _rosterCtrl.text = '${_classRosters[val] ?? 0}';
                     });
