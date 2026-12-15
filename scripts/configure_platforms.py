@@ -453,6 +453,7 @@ import android.os.Handler
 import android.os.Looper
 import org.json.JSONObject
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {{
     private val channelName = "vnedu_tools_dnt/permissions"
@@ -1562,6 +1563,8 @@ import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -2871,7 +2874,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
         // Check time window
         val cal = Calendar.getInstance()
         val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
-        val afterLesson = cfg.optBoolean("autoSignAfterLesson", false)
+        val afterLesson = cfg.optBoolean("autoSignAfterLesson", true)
         if (afterLesson) {{
             if (nowMin < 7 * 60 || nowMin > 22 * 60) return Result.success()
         }} else {{
@@ -3801,7 +3804,9 @@ import androidx.camera.core.AspectRatio
 import androidx.activity.result.contract.ActivityResultContracts
 import android.view.ScaleGestureDetector
 import androidx.camera.core.Camera
+import androidx.camera.core.CameraInfo
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
@@ -3910,6 +3915,8 @@ class FaceScanActivity : ComponentActivity() {
 
     private var lastFrameMs: Long = 0L
     private var lensFacing: Int = CameraSelector.LENS_FACING_BACK
+    private var selectedCameraIndex: Int = 0
+    private lateinit var faceZoomBar: LinearLayout
     private var cameraProvider: ProcessCameraProvider? = null
     private var previewUseCase: Preview? = null
     private var analysisUseCase: ImageAnalysis? = null
@@ -4158,6 +4165,12 @@ class FaceScanActivity : ComponentActivity() {
         topContainer.addView(classToggleBtn)
         root.addView(topContainer)
 
+        faceZoomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6f), dp(4f), dp(6f), dp(6f))
+        }
+
         // Bottom container: hint + action buttons (Gallery & Capture/Resume)
         val bottomBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -4203,6 +4216,7 @@ class FaceScanActivity : ComponentActivity() {
             }
         }
         bottomBox.addView(studentChipScroll)
+        bottomBox.addView(faceZoomBar)
         bottomBox.addView(hintText)
 
         val btnRow = LinearLayout(this).apply {
@@ -4367,16 +4381,67 @@ class FaceScanActivity : ComponentActivity() {
         }
     }
 
+    private fun rebuildFaceZoomBar(sideCamCount: Int) {
+        val cam = boundCamera ?: return
+        val zs = cam.cameraInfo.zoomState.value
+        val minZ = zs?.minZoomRatio ?: 1.0f
+        val maxZ = min(zs?.maxZoomRatio ?: 4.0f, 8.0f)
+        faceZoomBar.removeAllViews()
+
+        val presets = mutableListOf<Float>()
+        if (minZ <= 0.85f) presets.add(((minZ * 10f).toInt() / 10f).coerceAtLeast(0.5f))
+        presets.add(1.0f)
+        if (maxZ >= 1.95f) presets.add(2.0f)
+        if (maxZ >= 2.95f) presets.add(3.0f)
+        if (maxZ >= 4.95f) presets.add(5.0f)
+
+        for (z in presets) {
+            val lbl = if (abs(z - z.toInt()) < 0.05f) "${z.toInt()}×" else String.format("%.1f×", z)
+            val active = abs(currentZoomRatio - z) < 0.18f
+            val pill = createPillButton(lbl) {
+                applyCameraZoom(z)
+            }.apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+                if (active) {
+                    setTextColor(Color.parseColor("#0B1120"))
+                    background = GradientDrawable().apply {
+                        setColor(Color.parseColor("#FBBF24"))
+                        cornerRadius = dp(14f).toFloat()
+                    }
+                }
+            }
+            faceZoomBar.addView(pill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(3f)
+                marginEnd = dp(3f)
+            })
+        }
+        if (sideCamCount > 1) {
+            val camBtn = createPillButton("📷 ${selectedCameraIndex + 1}/$sideCamCount") {
+                selectedCameraIndex = (selectedCameraIndex + 1) % sideCamCount
+                bindCameraUseCases()
+            }.apply {
+                setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+                setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            }
+            faceZoomBar.addView(camBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6f)
+            })
+        }
+    }
+
     private fun applyCameraZoom(targetZoom: Float) {
         val cam = boundCamera ?: return
         val zs = cam.cameraInfo.zoomState.value
         val minZ = zs?.minZoomRatio ?: 1.0f
-        val maxZ = min(zs?.maxZoomRatio ?: 4.0f, 5.0f)
+        val maxZ = min(zs?.maxZoomRatio ?: 4.0f, 8.0f)
         val clamped = targetZoom.coerceIn(minZ, maxZ)
         currentZoomRatio = clamped
         try { cam.cameraControl.setZoomRatio(clamped) } catch (_: Throwable) {}
         val label = if (abs(clamped - clamped.toInt()) < 0.08f) "${clamped.toInt()}x" else String.format("%.1fx", clamped)
         zoomBtn.text = label
+        val cnt = try { cameraProvider?.availableCameraInfos?.count { it.lensFacing == lensFacing } ?: 1 } catch (_: Throwable) { 1 }
+        rebuildFaceZoomBar(cnt)
     }
 
     private fun focusAtScreenPoint(x: Float, y: Float) {
@@ -5299,9 +5364,18 @@ class FaceScanActivity : ComponentActivity() {
     private fun bindCameraUseCases() {
         val provider = cameraProvider ?: return
         val displayRot = currentDisplayRotation()
-        val selector = CameraSelector.Builder()
-            .requireLensFacing(lensFacing)
-            .build()
+        val sideCams = provider.availableCameraInfos.filter { it.lensFacing == lensFacing }
+        val selector = if (sideCams.isNotEmpty()) {
+            val idx = selectedCameraIndex.coerceIn(0, sideCams.lastIndex)
+            selectedCameraIndex = idx
+            val targetCam = sideCams[idx]
+            CameraSelector.Builder().addCameraFilter { infos ->
+                val matched = infos.filter { it == targetCam }
+                if (matched.isNotEmpty()) matched else infos.take(1)
+            }.build()
+        } else {
+            CameraSelector.Builder().requireLensFacing(lensFacing).build()
+        }
 
         val preview = Preview.Builder()
             .setTargetAspectRatio(AspectRatio.RATIO_4_3)
@@ -6132,6 +6206,11 @@ import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import com.google.android.gms.tasks.Tasks
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.face.FaceDetection
+import com.google.mlkit.vision.face.FaceDetector
+import com.google.mlkit.vision.face.FaceDetectorOptions
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.FloatBuffer
@@ -6180,7 +6259,13 @@ class PersonCounterActivity : ComponentActivity() {
     private var imageCapture: ImageCapture? = null
     private var useFrontCamera: Boolean = false
     private var torchEnabled: Boolean = false
+    private var currentZoomRatio: Float = 1.0f
+    private var selectedCameraIndex: Int = 0
+    private lateinit var camZoomBar: LinearLayout
+    private lateinit var camZoomBadge: TextView
     private var currentZoomRatio: Float = 1f
+    private var selectedCameraIndex: Int = 0
+    private lateinit var pcZoomBar: LinearLayout
     private var cameraStarted: Boolean = false
 
     private var className: String = ""
@@ -6189,6 +6274,13 @@ class PersonCounterActivity : ComponentActivity() {
 
     private var ortEnv: OrtEnvironment? = null
     private var ortSession: OrtSession? = null
+    private val mlFaceDetector: FaceDetector by lazy {
+        val opts = FaceDetectorOptions.Builder()
+            .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
+            .setMinFaceSize(0.03f)
+            .build()
+        FaceDetection.getClient(opts)
+    }
     private var ortInputName: String = "images"
     private val modelReady = AtomicBoolean(false)
     private var modelLoadError: String? = null
@@ -6396,6 +6488,13 @@ class PersonCounterActivity : ComponentActivity() {
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
         }
 
+        pcZoomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(6f), dp(4f), dp(6f), dp(8f))
+        }
+        bottomBar.addView(pcZoomBar)
+
         val row1 = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
@@ -6503,7 +6602,19 @@ class PersonCounterActivity : ComponentActivity() {
                 cameraProvider = provider
                 provider.unbindAll()
 
-                val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                val wantedFacing = if (useFrontCamera) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                val sideCams = provider.availableCameraInfos.filter { it.lensFacing == wantedFacing }
+                val selector = if (sideCams.isNotEmpty()) {
+                    val idx = selectedCameraIndex.coerceIn(0, sideCams.lastIndex)
+                    selectedCameraIndex = idx
+                    val targetCam = sideCams[idx]
+                    CameraSelector.Builder().addCameraFilter { infos ->
+                        val matched = infos.filter { it == targetCam }
+                        if (matched.isNotEmpty()) matched else infos.take(1)
+                    }.build()
+                } else {
+                    if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                }
                 val preview = Preview.Builder()
                     .setTargetAspectRatio(AspectRatio.RATIO_4_3)
                     .build()
@@ -6527,6 +6638,7 @@ class PersonCounterActivity : ComponentActivity() {
 
                 boundCamera = provider.bindToLifecycle(this, selector, preview, capture, analysis)
                 currentZoomRatio = 1f
+                rebuildPcZoomBar(sideCams.size)
                 torchEnabled = false
                 torchBtn.text = "🔦 Đèn tắt"
                 cameraStarted = true
@@ -6544,12 +6656,58 @@ class PersonCounterActivity : ComponentActivity() {
         torchBtn.text = if (torchEnabled) "🔦 Đèn bật" else "🔦 Đèn tắt"
     }
 
+    private fun rebuildPcZoomBar(sideCamCount: Int) {
+        val cam = boundCamera ?: return
+        val zs = cam.cameraInfo.zoomState.value
+        val minZ = zs?.minZoomRatio ?: 1.0f
+        val maxZ = min(zs?.maxZoomRatio ?: 4.0f, 8.0f)
+        pcZoomBar.removeAllViews()
+
+        val presets = mutableListOf<Float>()
+        if (minZ <= 0.85f) presets.add(((minZ * 10f).toInt() / 10f).coerceAtLeast(0.5f))
+        presets.add(1.0f)
+        if (maxZ >= 1.95f) presets.add(2.0f)
+        if (maxZ >= 2.95f) presets.add(3.0f)
+        if (maxZ >= 4.95f) presets.add(5.0f)
+
+        for (z in presets) {
+            val lbl = if (kotlin.math.abs(z - z.toInt()) < 0.05f) "${z.toInt()}×" else String.format("%.1f×", z)
+            val active = kotlin.math.abs(currentZoomRatio - z) < 0.18f
+            val pill = makePillBtn(
+                lbl,
+                if (active) Color.argb(240, 251, 191, 36) else Color.argb(170, 30, 41, 59),
+                if (active) Color.argb(255, 253, 224, 71) else Color.argb(140, 148, 163, 184)
+            ) {
+                applyCameraZoom(z)
+            }.apply {
+                if (active) setTextColor(Color.parseColor("#0B1120"))
+                setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            }
+            pcZoomBar.addView(pill, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(3f)
+                marginEnd = dp(3f)
+            })
+        }
+        if (sideCamCount > 1) {
+            val camBtn = makePillBtn("📷 ${selectedCameraIndex + 1}/$sideCamCount", Color.argb(180, 14, 116, 144), Color.argb(200, 56, 189, 248)) {
+                selectedCameraIndex = (selectedCameraIndex + 1) % sideCamCount
+                startCamera()
+            }.apply { setPadding(dp(10f), dp(4f), dp(10f), dp(4f)) }
+            pcZoomBar.addView(camBtn, LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6f)
+            })
+        }
+    }
+
     private fun applyCameraZoom(targetRatio: Float) {
         val cam = boundCamera ?: return
         val zs = cam.cameraInfo.zoomState.value ?: return
-        val clamped = targetRatio.coerceIn(zs.minZoomRatio, min(zs.maxZoomRatio, 6f))
+        val clamped = targetRatio.coerceIn(zs.minZoomRatio, min(zs.maxZoomRatio, 8f))
         currentZoomRatio = clamped
         cam.cameraControl.setZoomRatio(clamped)
+        val wantedFacing = if (useFrontCamera) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+        val cnt = try { cameraProvider?.availableCameraInfos?.count { it.lensFacing == wantedFacing } ?: 1 } catch (_: Throwable) { 1 }
+        rebuildPcZoomBar(cnt)
     }
 
     private fun imageProxyToBitmap(imageProxy: ImageProxy): Bitmap? {
@@ -6815,7 +6973,31 @@ class PersonCounterActivity : ComponentActivity() {
                 }
             }
         }
+        // Kết hợp thêm ML Kit Face Detection để bắt chắc các gương mặt rõ ở bàn đầu/mép ảnh (kể cả khi chống cằm)
+        allHeads.addAll(detectFacesWithMlKit(bmp))
         return fuseHeadsAndPersons(allHeads, allPersons, w, h)
+    }
+
+    private fun detectFacesWithMlKit(bmp: Bitmap): List<PersonBox> {
+        return try {
+            val img = InputImage.fromBitmap(bmp, 0)
+            val faces = Tasks.await(mlFaceDetector.process(img), 3500, TimeUnit.MILLISECONDS)
+            val wF = bmp.width.toFloat()
+            val hF = bmp.height.toFloat()
+            faces.mapNotNull { face ->
+                val b = face.boundingBox
+                val bw = b.width().toFloat()
+                val bh = b.height().toFloat()
+                if (bw < 10f || bh < 10f) return@mapNotNull null
+                val l = (b.left - bw * 0.12f).coerceIn(0f, wF)
+                val t = (b.top - bh * 0.25f).coerceIn(0f, hF)
+                val r = (b.right + bw * 0.12f).coerceIn(0f, wF)
+                val bt = (b.bottom + bh * 0.08f).coerceIn(0f, hF)
+                PersonBox(l, t, r, bt, 0.82f)
+            }
+        } catch (_: Throwable) {
+            emptyList()
+        }
     }
 
     private fun detectPhdSingle(
@@ -7280,6 +7462,7 @@ class PersonCounterActivity : ComponentActivity() {
         isDestroyedFlag.set(true)
         super.onDestroy()
         try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
+        try { mlFaceDetector.close() } catch (_: Throwable) {}
         try { ortSession?.close() } catch (_: Throwable) {}
         try { frozenBitmap?.recycle() } catch (_: Throwable) {}
         aiExecutor.shutdownNow()
@@ -7428,11 +7611,36 @@ class PersonCounterActivity : ComponentActivity() {
             }
         }
 
+        private var hadMultiTouch = false
+        private var downX = 0f
+        private var downY = 0f
+        private var lastPinchEndMs = 0L
+
         override fun onTouchEvent(event: MotionEvent): Boolean {
             scaleDetector.onTouchEvent(event)
-            if (event.action == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    hadMultiTouch = false
+                    downX = event.x
+                    downY = event.y
+                }
+                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                    hadMultiTouch = true
+                    lastPinchEndMs = event.eventTime
+                }
+            }
+            if (scaleDetector.isInProgress) {
+                hadMultiTouch = true
+                lastPinchEndMs = event.eventTime
+            }
+            if (event.actionMasked == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
                 val tx = event.x
                 val ty = event.y
+                val movedSq = (tx - downX) * (tx - downX) + (ty - downY) * (ty - downY)
+                val maxTapSlop = dp(14f).toFloat()
+                if (hadMultiTouch || (event.eventTime - lastPinchEndMs < 350L) || movedSq > maxTapSlop * maxTapSlop) {
+                    return true
+                }
                 if (!isFrozen.get()) {
                     // Tap-to-focus in live camera
                     val cam = boundCamera
@@ -7490,10 +7698,12 @@ class PersonCounterActivity : ComponentActivity() {
                     updateCountBanner()
                     return true
                 }
-                // 3. Empty spot inside image -> add manual student (+1)
+                // 3. Empty spot inside image -> add manual student (+1) (tránh chạm nhầm sát mép dưới gần thanh nút)
+                val edgeGuard = dp(14f).toFloat()
                 val imgX = (tx - dx) / scale
                 val imgY = (ty - dy) / scale
-                if (imgX >= 0f && imgX <= srcW.toFloat() && imgY >= 0f && imgY <= srcH.toFloat()) {
+                if (ty > edgeGuard && ty < (height - edgeGuard) &&
+                    imgX >= 0f && imgX <= srcW.toFloat() && imgY >= 0f && imgY <= srcH.toFloat()) {
                     manualPoints.add(PointF(imgX, imgY))
                     undoStack.add("add")
                     updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
@@ -7780,6 +7990,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
         }
         val flipBtn = makePillButton("🔄", 0x44FFFFFF, Color.WHITE) {
             useFrontCamera = !useFrontCamera
+            selectedCameraIndex = 0
             torchEnabled = false
             startCamera()
         }
@@ -7803,6 +8014,50 @@ class IdPhotoStudioActivity : ComponentActivity() {
             statusPill,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
                 topMargin = dp(104)
+            }
+        )
+
+        // Pinch-to-zoom & tap-to-focus on PreviewView
+        val camScaleDetector = ScaleGestureDetector(this, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            override fun onScale(detector: ScaleGestureDetector): Boolean {
+                applyIdCameraZoom(currentZoomRatio * detector.scaleFactor)
+                return true
+            }
+        })
+        previewView.setOnTouchListener { _, ev ->
+            camScaleDetector.onTouchEvent(ev)
+            if (ev.action == MotionEvent.ACTION_UP && ev.pointerCount == 1 && !camScaleDetector.isInProgress) {
+                focusIdCameraAt(ev.x, ev.y)
+            }
+            true
+        }
+
+        // Phone-camera-style Zoom & Multi-Lens Selector Bar
+        val zoomBarWrap = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+        }
+        camZoomBadge = TextView(this).apply {
+            text = "1.0×"
+            setTextColor(0xFFFDE68A.toInt())
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(3), dp(10), dp(3))
+            background = roundedBg(0xAA0F172A.toInt(), 12)
+            visibility = View.GONE
+        }
+        camZoomBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            setPadding(dp(8), dp(5), dp(8), dp(5))
+            background = roundedBg(0xAA0F172A.toInt(), 22, 0x55FFFFFF, 1)
+        }
+        zoomBarWrap.addView(camZoomBadge, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply { bottomMargin = dp(5) })
+        zoomBarWrap.addView(camZoomBar)
+        cameraContainer.addView(
+            zoomBarWrap,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL).apply {
+                bottomMargin = dp(132)
             }
         )
 
@@ -8206,13 +8461,105 @@ class IdPhotoStudioActivity : ComponentActivity() {
                     .setTargetResolution(Size(1200, 1600))
                     .build()
                 imageCapture = capture
-                val selector = if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                val wantedFacing = if (useFrontCamera) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+                val sideCams = provider.availableCameraInfos.filter { it.lensFacing == wantedFacing }
+                val selector = if (sideCams.isNotEmpty()) {
+                    val idx = selectedCameraIndex.coerceIn(0, sideCams.lastIndex)
+                    selectedCameraIndex = idx
+                    val targetCam = sideCams[idx]
+                    CameraSelector.Builder().addCameraFilter { infos ->
+                        val matched = infos.filter { it == targetCam }
+                        if (matched.isNotEmpty()) matched else infos.take(1)
+                    }.build()
+                } else {
+                    if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
+                }
                 provider.unbindAll()
                 boundCamera = provider.bindToLifecycle(this, selector, preview, capture)
+                currentZoomRatio = 1.0f
+                rebuildIdZoomBar(sideCams.size)
             } catch (e: Throwable) {
                 Toast.makeText(this, "Không mở được camera: ${e.message}", Toast.LENGTH_SHORT).show()
             }
         }, ContextCompat.getMainExecutor(this))
+    }
+
+    private fun rebuildIdZoomBar(sideCamCount: Int) {
+        val cam = boundCamera ?: return
+        val zs = cam.cameraInfo.zoomState.value
+        val minZ = zs?.minZoomRatio ?: 1.0f
+        val maxZ = min(zs?.maxZoomRatio ?: 4.0f, 8.0f)
+        camZoomBar.removeAllViews()
+
+        val presets = mutableListOf<Float>()
+        if (minZ <= 0.85f) presets.add(((minZ * 10f).roundToInt() / 10f).coerceAtLeast(0.5f))
+        presets.add(1.0f)
+        if (maxZ >= 1.95f) presets.add(2.0f)
+        if (maxZ >= 2.95f) presets.add(3.0f)
+        if (maxZ >= 4.95f) presets.add(5.0f)
+
+        for (z in presets) {
+            val lbl = if (abs(z - z.toInt()) < 0.05f) "${z.toInt()}×" else String.format("%.1f×", z)
+            val active = abs(currentZoomRatio - z) < 0.18f
+            val pill = TextView(this).apply {
+                text = lbl
+                setTextColor(if (active) 0xFF0B1120.toInt() else Color.WHITE)
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = roundedBg(if (active) 0xFFFBBF24.toInt() else 0x00000000, 14)
+                setOnClickListener { applyIdCameraZoom(z) }
+            }
+            camZoomBar.addView(pill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(2)
+                marginEnd = dp(2)
+            })
+        }
+        if (sideCamCount > 1) {
+            val camPill = TextView(this).apply {
+                text = "📷 ${selectedCameraIndex + 1}/$sideCamCount"
+                setTextColor(0xFF38BDF8.toInt())
+                textSize = 11.5f
+                setTypeface(null, Typeface.BOLD)
+                gravity = Gravity.CENTER
+                setPadding(dp(10), dp(4), dp(10), dp(4))
+                background = roundedBg(0x4438BDF8, 14)
+                setOnClickListener {
+                    selectedCameraIndex = (selectedCameraIndex + 1) % sideCamCount
+                    startCamera()
+                }
+            }
+            camZoomBar.addView(camPill, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(6)
+            })
+        }
+    }
+
+    private fun applyIdCameraZoom(targetZoom: Float) {
+        val cam = boundCamera ?: return
+        val zs = cam.cameraInfo.zoomState.value
+        val minZ = zs?.minZoomRatio ?: 1.0f
+        val maxZ = min(zs?.maxZoomRatio ?: 4.0f, 8.0f)
+        val clamped = targetZoom.coerceIn(minZ, maxZ)
+        currentZoomRatio = clamped
+        try { cam.cameraControl.setZoomRatio(clamped) } catch (_: Throwable) {}
+        camZoomBadge.text = String.format("%.1f×", clamped)
+        camZoomBadge.visibility = if (abs(clamped - 1.0f) > 0.08f) View.VISIBLE else View.GONE
+        val wantedFacing = if (useFrontCamera) CameraSelector.LENS_FACING_FRONT else CameraSelector.LENS_FACING_BACK
+        val cnt = try { cameraProvider?.availableCameraInfos?.count { it.lensFacing == wantedFacing } ?: 1 } catch (_: Throwable) { 1 }
+        rebuildIdZoomBar(cnt)
+    }
+
+    private fun focusIdCameraAt(x: Float, y: Float) {
+        val cam = boundCamera ?: return
+        try {
+            val pt = previewView.meteringPointFactory.createPoint(x, y)
+            val act = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                .build()
+            cam.cameraControl.startFocusAndMetering(act)
+        } catch (_: Throwable) {}
     }
 
     private fun capturePhoto() {

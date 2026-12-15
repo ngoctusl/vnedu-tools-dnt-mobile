@@ -6162,7 +6162,13 @@
                         const lLop = String(l.lop || '').toUpperCase();
                         if (lops.length > 0 && !lops.includes(lLop)) return false;
                         const lm = normVnStr(l.mon);
-                        if (!(lm === mNorm || lm.includes(mNorm) || mNorm.includes(lm))) return false;
+                        const lpm = normVnStr(l.phanMon || '');
+                        const lFull = normVnStr(l.phanMon ? `${l.mon} ${l.phanMon}` : l.mon);
+                        const mClean = mNorm.replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+                        const monOk = (lm && (lm === mNorm || lm.includes(mNorm) || mNorm.includes(lm)))
+                            || (lpm && (lpm === mNorm || lpm.includes(mNorm) || mNorm.includes(lpm)))
+                            || (lFull && (lFull === mClean || lFull.includes(mClean) || mClean.includes(lFull)));
+                        if (!monOk) return false;
                         const lThu = l.thuNum || parseInt(String(l.thu || '').match(/\d/)?.[0] || '0', 10);
                         if (lThu !== thuNum) return false;
                         if (wantChieu || wantSang) {
@@ -6531,7 +6537,23 @@
         return start + periodMin;
     }
 
-    function isLessonFinishedByBell(ngayStr, buoi, tietStr, bellCfg) {
+    function extractPeriodNums(tietStr) {
+        const s = String(tietStr || '').trim();
+        if (!s || s === '—' || s === '-') return [];
+        // Ưu tiên bắt đúng số tiết sau T / Tiết / S / C (tránh bắt nhầm số trong tên lớp như "7A5:T1")
+        const tagged = [];
+        const re = /(?:ti[eế]t\s*|\b[TSC])([1-5])\b/gi;
+        let m;
+        while ((m = re.exec(s)) !== null) {
+            tagged.push(parseInt(m[1], 10));
+        }
+        if (tagged.length > 0) return tagged;
+        // Nếu chuỗi không có tên lớp (vd: "1", "2, 3"), lấy số 1..5
+        const cleaned = s.replace(/[0-9]{1,2}[A-Za-zÀ-ỹ]+[0-9]*\s*:/g, '');
+        return (cleaned.match(/\b[1-5]\b/g) || []).map(v => parseInt(v, 10));
+    }
+
+    function isLessonFinishedByBell(ngayStr, buoi, tietStr, bellCfg, anyPeriod = false) {
         const now = new Date();
         const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
         const dm = /(\d{1,2})\/(\d{1,2})(?:\/(\d{4}))?/.exec(String(ngayStr || '').trim());
@@ -6550,15 +6572,16 @@
         if (lessonDay > today) return false;
 
         // Cùng ngày hôm nay: chỉ coi là hoàn thành khi thời gian hiện tại >= giờ kết thúc tiết dạy
-        const nums = (String(tietStr || '').match(/\d+/g) || [])
-            .map(v => parseInt(v, 10))
-            .filter(v => v >= 1 && v <= 5);
-        const endTiet = nums.length ? Math.max(...nums) : 5;
+        const nums = extractPeriodNums(tietStr);
         const rawTietUpper = String(tietStr || '').trim().toUpperCase();
         const buoiNorm = String(buoi || '').trim()
             ? buoi
-            : (rawTietUpper.startsWith('S') ? '1' : '2');
-        const endMins = computePeriodEndMinutes(buoiNorm, endTiet, bellCfg);
+            : (rawTietUpper.startsWith('C') ? '2' : '1');
+        // Với dòng tổng hợp nhiều tiết (anyPeriod=true): chỉ cần tiết sớm nhất đã hết giờ (hoặc nếu không rõ số tiết thì tiết 1 của buổi đã hết giờ) để chạy runApiSignSdb lọc chính xác từng tiết LBG
+        const targetTiet = nums.length
+            ? (anyPeriod ? Math.min(...nums) : Math.max(...nums))
+            : (anyPeriod ? 1 : 5);
+        const endMins = computePeriodEndMinutes(buoiNorm, targetTiet, bellCfg);
         const nowMins = now.getHours() * 60 + now.getMinutes();
         return nowMins >= endMins;
     }
@@ -6570,10 +6593,10 @@
         const cfgSt = await new Promise(resolve => safeStorageGet(['savedConfig', 'mobileBellSettings'], resolve));
         if (!cfgSt.savedConfig || cfgSt.savedConfig.autoSignOnLoad !== true || isRunningApiSign) return;
 
-        // Luôn lọc chỉ lấy các tiết đã hoàn thành theo giờ dạy (không bao giờ ký trước các tiết chưa dạy)
+        // Luôn lọc chỉ lấy các tuần có ít nhất 1 tiết đã hoàn thành theo giờ dạy (runApiSignSdb sẽ tiếp tục lọc chính xác từng tiết LBG)
         const bellCfg = cfgSt.mobileBellSettings || null;
         const finishedItems = (uRes.items || []).filter(it =>
-            isLessonFinishedByBell(it.ngay, it.buoi, it.tiet, bellCfg)
+            isLessonFinishedByBell(it.ngay, it.buoi, it.tiet, bellCfg, true)
         );
         if (finishedItems.length === 0) {
             console.log('[VnEdu Tools] Tạm hoãn Ký tự động: chưa có tiết nào hoàn thành.');
@@ -6589,6 +6612,7 @@
         }
         if (totalSigned > 0) {
             await fetchUnsignedAlertsForRecentWeeks().catch(() => {});
+            await fetchSignedSdbFromVnEdu({ backgroundAuto: true }).catch(() => {});
         }
         return { ok: true, signed: totalSigned };
     }
