@@ -5398,13 +5398,13 @@ class FaceScanActivity : ComponentActivity() {
 
                 var matchedCnt = 0
                 for (f in lastOverlayFaces) {
-                    val r = f.rect
+                    val r = RectF(f.left, f.top, f.right, f.bottom)
                     val isC = f.isCertain && f.candidates.isNotEmpty()
                     if (isC) matchedCnt++
                     canvas.drawRoundRect(r, strokeW * 2f, strokeW * 2f, if (isC) certPaint else suspPaint)
                     val label = f.candidates.firstOrNull()?.let { c ->
                         val pct = (c.score * 100f).toInt().coerceIn(0, 99)
-                        if (isC) "${c.student.hoTen} ($pct%)" else "? ${c.student.hoTen} ($pct%)"
+                        if (isC) "${c.hoTen} ($pct%)" else "? ${c.hoTen} ($pct%)"
                     } ?: "?"
                     val tw = txtPaint.measureText(label)
                     val pad = textSz * 0.3f
