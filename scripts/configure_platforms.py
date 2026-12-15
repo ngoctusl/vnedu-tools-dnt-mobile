@@ -8093,7 +8093,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
             gravity = Gravity.CENTER
             setPadding(dp(14), dp(8), dp(14), dp(8))
             background = roundedBg(bgColor, 18)
-            setOnClickListener(onClick)
+            setOnClickListener { v -> onClick(v) }
         }
     }
 
@@ -8179,7 +8179,8 @@ class IdPhotoStudioActivity : ComponentActivity() {
         }
     }
 
-    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+    @Deprecated("Deprecated in Java")
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == REQ_CAMERA_PERM) {
             if (grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED) {
@@ -8479,7 +8480,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
             buf.rewind()
             val rawMask = FloatArray(mw * mh)
             for (i in rawMask.indices) {
-                val conf = buf.float
+                val conf = buf.getFloat()
                 // Soft-threshold around 0.45..0.72 for clean hair edges
                 rawMask[i] = ((conf - 0.38f) / 0.34f).coerceIn(0f, 1f)
             }
