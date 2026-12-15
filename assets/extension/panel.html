@@ -1531,12 +1531,21 @@
             <div class="student-modal-body" style="display:flex;flex-direction:column;gap:8px;padding:10px;overflow:hidden;">
                 <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
                     <span id="sdbOtModalMeta" style="font-size:12px;color:#475569;font-weight:600;"></span>
-                    <div style="display:flex;gap:6px;">
+                    <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
                         <button type="button" class="small-btn" id="sdbOtCopyBtn" title="Chia sẻ hình ảnh bảng Thống kê thừa giờ">📤 Chia sẻ</button>
                         <button type="button" class="small-btn" id="sdbOtExportExcelBtn" style="background:#047857;color:#fff;border-color:#047857;">📥 Xuất file Excel (.xlsx)</button>
                     </div>
                 </div>
-                <div id="sdbOtPreviewWrap" style="flex:1;overflow:auto;border:1px solid #cbd5e1;border-radius:6px;background:#fff;padding:6px;"></div>
+                <div class="ot-zoom-toolbar" id="sdbOtZoomBar" style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                    <span style="font-size:11.5px;color:#64748b;">🔍 Thu phóng (2 ngón hoặc nút):</span>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                        <button type="button" class="small-btn ot-zoom-btn" id="sdbOtZoomOutBtn" title="Thu nhỏ">−</button>
+                        <button type="button" class="small-btn ot-zoom-btn" id="sdbOtZoomPctBtn" title="Đặt lại 100%">100%</button>
+                        <button type="button" class="small-btn ot-zoom-btn" id="sdbOtZoomInBtn" title="Phóng to">+</button>
+                        <button type="button" class="small-btn ot-zoom-btn" id="sdbOtZoomFitBtn" title="Thu vừa chiều ngang màn hình">⊡ Vừa màn</button>
+                    </div>
+                </div>
+                <div id="sdbOtPreviewWrap" style="flex:1;overflow:auto;border:1px solid #cbd5e1;border-radius:6px;background:#fff;padding:6px;touch-action:pan-x pan-y;"></div>
             </div>
         </div>
     </div>

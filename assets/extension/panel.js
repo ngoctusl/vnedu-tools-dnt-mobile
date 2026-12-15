@@ -4762,6 +4762,101 @@ document.addEventListener('DOMContentLoaded', () => {
             `</table>`;
     }
 
+    // --- Bộ điều khiển thu phóng (Zoom) cho Modal Thống kê thừa giờ (dùng chung SĐB & Toàn trường) ---
+    let sdbOtCurrentZoom = 1.0;
+    const sdbOtZoomOutBtn = document.getElementById('sdbOtZoomOutBtn');
+    const sdbOtZoomPctBtn = document.getElementById('sdbOtZoomPctBtn');
+    const sdbOtZoomInBtn = document.getElementById('sdbOtZoomInBtn');
+    const sdbOtZoomFitBtn = document.getElementById('sdbOtZoomFitBtn');
+
+    function setOvertimeModalZoom(nextScale, anchorClientX = null, anchorClientY = null) {
+        if (!sdbOtPreviewWrap) return;
+        const stage = sdbOtPreviewWrap.querySelector('.ot-zoom-stage');
+        if (!stage) return;
+        const clamped = Math.max(0.30, Math.min(2.20, Math.round(nextScale * 100) / 100));
+        const prev = sdbOtCurrentZoom || 1.0;
+        if (anchorClientX != null && anchorClientY != null && prev > 0) {
+            const rect = sdbOtPreviewWrap.getBoundingClientRect();
+            const relX = anchorClientX - rect.left;
+            const relY = anchorClientY - rect.top;
+            const contentX = (sdbOtPreviewWrap.scrollLeft + relX) / prev;
+            const contentY = (sdbOtPreviewWrap.scrollTop + relY) / prev;
+            sdbOtCurrentZoom = clamped;
+            stage.style.zoom = String(clamped);
+            sdbOtPreviewWrap.scrollLeft = Math.max(0, contentX * clamped - relX);
+            sdbOtPreviewWrap.scrollTop = Math.max(0, contentY * clamped - relY);
+        } else {
+            sdbOtCurrentZoom = clamped;
+            stage.style.zoom = String(clamped);
+        }
+        if (sdbOtZoomPctBtn) sdbOtZoomPctBtn.textContent = `${Math.round(clamped * 100)}%`;
+    }
+
+    function fitOvertimeModalToWidth() {
+        if (!sdbOtPreviewWrap) return;
+        const stage = sdbOtPreviewWrap.querySelector('.ot-zoom-stage');
+        if (!stage) return;
+        const prev = sdbOtCurrentZoom || 1.0;
+        stage.style.zoom = '1';
+        const naturalW = stage.scrollWidth || stage.getBoundingClientRect().width || 0;
+        const availW = Math.max(200, sdbOtPreviewWrap.clientWidth - 14);
+        stage.style.zoom = String(prev);
+        if (naturalW > 0) {
+            const fit = Math.max(0.35, Math.min(1.0, availW / naturalW));
+            setOvertimeModalZoom(fit);
+            sdbOtPreviewWrap.scrollLeft = 0;
+        }
+    }
+
+    function renderOvertimeModalPreview(innerHtml) {
+        if (!sdbOtPreviewWrap) return;
+        sdbOtPreviewWrap.innerHTML = `<div class="ot-zoom-stage" style="display:inline-block;transform-origin:top left;">${innerHtml}</div>`;
+        sdbOtPreviewWrap.scrollLeft = 0;
+        sdbOtPreviewWrap.scrollTop = 0;
+        const defaultZoom = (window.innerWidth <= 540 || typeof window.__dntShareFile === 'function') ? 0.68 : 1.0;
+        sdbOtCurrentZoom = 1.0;
+        setOvertimeModalZoom(defaultZoom);
+    }
+
+    if (sdbOtZoomOutBtn) sdbOtZoomOutBtn.addEventListener('click', () => setOvertimeModalZoom(sdbOtCurrentZoom - 0.12));
+    if (sdbOtZoomInBtn) sdbOtZoomInBtn.addEventListener('click', () => setOvertimeModalZoom(sdbOtCurrentZoom + 0.12));
+    if (sdbOtZoomPctBtn) sdbOtZoomPctBtn.addEventListener('click', () => setOvertimeModalZoom(Math.abs(sdbOtCurrentZoom - 1.0) < 0.05 ? 0.68 : 1.0));
+    if (sdbOtZoomFitBtn) sdbOtZoomFitBtn.addEventListener('click', fitOvertimeModalToWidth);
+
+    if (sdbOtPreviewWrap) {
+        let otPinchDist0 = 0;
+        let otPinchScale0 = 1.0;
+        let otLastTapMs = 0;
+        const getTouchDist = (t1, t2) => Math.hypot(t2.clientX - t1.clientX, t2.clientY - t1.clientY);
+        sdbOtPreviewWrap.addEventListener('touchstart', (e) => {
+            if (e.touches.length === 2) {
+                otPinchDist0 = getTouchDist(e.touches[0], e.touches[1]);
+                otPinchScale0 = sdbOtCurrentZoom || 1.0;
+            } else if (e.touches.length === 1) {
+                const now = Date.now();
+                if (now - otLastTapMs < 280) {
+                    const t = e.touches[0];
+                    setOvertimeModalZoom(sdbOtCurrentZoom > 0.92 ? 0.65 : 1.15, t.clientX, t.clientY);
+                    otLastTapMs = 0;
+                } else {
+                    otLastTapMs = now;
+                }
+            }
+        }, { passive: true });
+        sdbOtPreviewWrap.addEventListener('touchmove', (e) => {
+            if (e.touches.length === 2 && otPinchDist0 > 10) {
+                e.preventDefault();
+                const d = getTouchDist(e.touches[0], e.touches[1]);
+                const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+                const midY = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+                setOvertimeModalZoom(otPinchScale0 * (d / otPinchDist0), midX, midY);
+            }
+        }, { passive: false });
+        sdbOtPreviewWrap.addEventListener('touchend', (e) => {
+            if (e.touches.length < 2) otPinchDist0 = 0;
+        }, { passive: true });
+    }
+
     function openSdbOvertimeModal() {
         const rep = buildOvertimeMatrixReport();
         if (!rep) {
@@ -4771,27 +4866,35 @@ document.addEventListener('DOMContentLoaded', () => {
         const filename = `Thong_ke_thua_gio_${rep.teacherName.replace(/\s+/g, '_')}.xlsx`;
         activeOvertimeModalState = { type: 'personal', schoolRep: null, singleRep: rep, filename };
         const titleEl = document.getElementById('sdbOtModalTitle');
-        if (titleEl) titleEl.textContent = '📊 Thống kê thừa giờ (Theo tuần & tháng)';
-        const metaText = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${rep.totalTeachingAndExtra} • Định mức: ${rep.totalQuota} • Thừa giờ: ${rep.totalOvertime}`;
+        if (titleEl) titleEl.textContent = '📊 Thống kê thừa giờ (SĐB cá nhân)';
+        const moneyText = sdbOtMoneyEl?.textContent?.trim() || '';
+        const moneyPart = moneyText && moneyText !== '—' ? ` • Tiền TG: ${moneyText}` : '';
+        const metaText = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${rep.totalTeachingAndExtra} • Định mức: ${rep.totalQuota} • Thừa giờ: ${rep.totalOvertime}${moneyPart}`;
         const previewHtml = buildOvertimeHtmlTables(rep, false);
         const excelCopyCss = `<style>table{border-collapse:collapse;}th,td{border:.5pt solid #000000;font-family:"Times New Roman",serif;font-size:12pt;vertical-align:middle;padding:4px 6px;}td.ot-spacer,th.ot-spacer{border-top:none !important;border-bottom:none !important;background:#ffffff !important;}td.ot-ghost{border:.5pt solid #d9d9d9 !important;background:#ffffff !important;}</style>`;
         const excelHtml = excelCopyCss + buildOvertimeHtmlTables(rep, true);
+        const isMobileApp = typeof window.__dntShareFile === 'function';
 
-        if (hasChromeRuntime) {
+        if (hasChromeRuntime && !isMobileApp) {
             chrome.runtime.sendMessage({
                 action: 'OPEN_OVERTIME_MODAL',
                 payload: { metaText, previewHtml, excelHtml, filename, reportData: { teacherName: rep.teacherName, homeroomLop: rep.homeroomLop, cnPerWeek: rep.cnPerWeek, knPerWeek: rep.knPerWeek, weekNums: rep.weekNums, monthGroups: rep.monthGroups, rows: rep.rows.map(r => ({ mon: r.mon, lop: r.lop, weekEntries: Array.from(r.weekCounts.entries()) })), weekTotalsEntries: Array.from(rep.weekTotals.entries()), totalTeachingAndExtra: rep.totalTeachingAndExtra, totalQuota: rep.totalQuota, totalOvertime: rep.totalOvertime, monthlySummary: rep.monthlySummary } }
             }, (resp) => {
                 if (!chrome.runtime.lastError && resp && resp.success) return;
-                // Fallback mở trong panel nếu không kết nối được tab vnEdu
                 if (sdbOtModalMeta) sdbOtModalMeta.textContent = metaText;
-                if (sdbOtPreviewWrap) sdbOtPreviewWrap.innerHTML = previewHtml;
-                if (sdbOvertimeModal) sdbOvertimeModal.style.display = 'flex';
+                renderOvertimeModalPreview(previewHtml);
+                if (sdbOvertimeModal) {
+                    sdbOvertimeModal.classList.remove('hidden');
+                    sdbOvertimeModal.style.display = 'flex';
+                }
             });
         } else {
             if (sdbOtModalMeta) sdbOtModalMeta.textContent = metaText;
-            if (sdbOtPreviewWrap) sdbOtPreviewWrap.innerHTML = previewHtml;
-            if (sdbOvertimeModal) sdbOvertimeModal.style.display = 'flex';
+            renderOvertimeModalPreview(previewHtml);
+            if (sdbOvertimeModal) {
+                sdbOvertimeModal.classList.remove('hidden');
+                sdbOvertimeModal.style.display = 'flex';
+            }
         }
     }
 
@@ -4812,7 +4915,15 @@ document.addEventListener('DOMContentLoaded', () => {
             const pngName = (activeOvertimeModalState?.filename || (rep ? `Thong_ke_thua_gio_${(rep.teacherName || 'GiaoVien').replace(/\s+/g, '_')}.xlsx` : 'Thong_ke_thua_gio.xlsx')).replace(/\.xlsx?$/i, '.png');
             if (typeof window.__dntShareFile === 'function' && window.VnEduExcelReader?.renderDomTableToPngBlob) {
                 try {
-                    const pngBlob = await window.VnEduExcelReader.renderDomTableToPngBlob(targetEl);
+                    const zoomStageEl = sdbOtPreviewWrap?.querySelector('.ot-zoom-stage');
+                    const prevZoomStr = zoomStageEl ? zoomStageEl.style.zoom : '';
+                    if (zoomStageEl) zoomStageEl.style.zoom = '1';
+                    let pngBlob = null;
+                    try {
+                        pngBlob = await window.VnEduExcelReader.renderDomTableToPngBlob(targetEl);
+                    } finally {
+                        if (zoomStageEl) zoomStageEl.style.zoom = prevZoomStr;
+                    }
                     if (pngBlob) {
                         const ok = await window.__dntShareFile(pngBlob, pngName, 'image/png');
                         if (ok) {
@@ -7251,7 +7362,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const totalMoney = schoolRep.summaryRows.reduce((s, r) => s + Math.round(r.totalMoney || 0), 0);
             if (titleEl) titleEl.textContent = '📊 Thống kê thừa giờ toàn trường';
             if (metaEl) metaEl.textContent = `${schoolRep.subtitle} • Tổng tiền TG: ${fmtMoneyShort(totalMoney)}`;
-            if (wrapEl) wrapEl.innerHTML = buildFullSchoolOvertimeHtml(schoolRep);
+            renderOvertimeModalPreview(buildFullSchoolOvertimeHtml(schoolRep));
             if (modalEl) {
                 modalEl.classList.remove('hidden');
                 modalEl.style.display = 'flex';
@@ -7540,7 +7651,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const modalEl = document.getElementById('sdbOvertimeModal');
                 if (titleEl) titleEl.textContent = `📊 Thống kê thừa giờ — ${rep.teacherName}`;
                 if (metaEl) metaEl.textContent = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${fmtNum(rep.totalTeachingAndExtra)} • Định mức: ${fmtNum(rep.totalQuota)} • Thừa/Thiếu: ${rep.totalOvertime > 0 ? '+' : ''}${fmtNum(rep.totalOvertime)} tiết • Tiền TG: ${fmtMoneyShort(stat.totalMoney)}`;
-                if (wrapEl) wrapEl.innerHTML = buildOvertimeHtmlTables(rep, false);
+                renderOvertimeModalPreview(buildOvertimeHtmlTables(rep, false));
                 if (modalEl) {
                     modalEl.classList.remove('hidden');
                     modalEl.style.display = 'flex';

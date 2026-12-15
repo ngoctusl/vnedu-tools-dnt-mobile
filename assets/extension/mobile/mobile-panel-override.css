@@ -3179,3 +3179,32 @@ body.dnt-dark .school-ot-me-name {
   color: #ffffff;
   vertical-align: middle;
 }
+
+/* === Thống kê thừa giờ Modal (SĐB & Toàn trường): bảng gọn chuẩn + thu phóng mượt === */
+#sdbOtPreviewWrap table {
+  display: table !important;
+  width: auto !important;
+  overflow: visible !important;
+  border-collapse: collapse !important;
+  font-size: 12px !important;
+  border-radius: 0 !important;
+}
+#sdbOtPreviewWrap th,
+#sdbOtPreviewWrap td {
+  padding: 4px 7px !important;
+  white-space: nowrap !important;
+  line-height: 1.3 !important;
+}
+.ot-zoom-toolbar {
+  padding: 4px 2px;
+}
+.ot-zoom-btn {
+  min-width: 30px !important;
+  padding: 4px 8px !important;
+  font-size: 12px !important;
+  font-weight: 700 !important;
+  border-radius: 8px !important;
+}
+body.dnt-dark-mode .ot-zoom-toolbar span {
+  color: #94a3b8 !important;
+}

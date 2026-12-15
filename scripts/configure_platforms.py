@@ -8726,7 +8726,11 @@ class IdPhotoStudioActivity : ComponentActivity() {
 
     private enum class UniformMode(val label: String, val assetFile: String) {
         NONE("Không đổi", ""),
-        WHITE_SCARF("Sơ mi + Khăn quàng", "white_shirt_scarf.png"),
+        AUTO("✨ Tự động", ""),
+        WHITE_SCARF("Sơ mi nam + Khăn quàng", "white_shirt_scarf.png"),
+        GIRL_LOTUS_SCARF("Cổ sen nữ + Khăn quàng", "girl_lotus_scarf.png"),
+        SHIRT_SCARF_GILE("Sơ mi + Gile + Khăn quàng", "shirt_scarf_gile.png"),
+        BLUE_SCARF("Sơ mi xanh + Khăn quàng", "blue_shirt_scarf.png"),
         WHITE_SHIRT_BOY("Sơ mi trắng nam", "white_shirt_boy.png"),
         WHITE_SHIRT_GIRL("Sơ mi cổ sen nữ", "white_shirt_girl.png"),
         POLO_NAVY("Polo đồng phục", "polo_white_navy.png"),
@@ -8779,7 +8783,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
 
     // User studio parameters
     private var ratioMode: RatioMode = RatioMode.R3X4
-    private var bgMode: BgMode = BgMode.STUDIO_BLUE
+    private var bgMode: BgMode = BgMode.LIGHT_BLUE
     private var uniformMode: UniformMode = UniformMode.NONE
     private var autoEnhanceEnabled: Boolean = true
     private var manualBrightness: Float = 0f // -40..+40
@@ -8791,6 +8795,15 @@ class IdPhotoStudioActivity : ComponentActivity() {
     private var uniformRotationDeg: Float = 0f // -25..+25
     private val uniformBitmapCache = HashMap<String, Bitmap>()
     private var lastTouchRenderMs: Long = 0L
+    private var detectedIsFemale: Boolean = false
+    private var autoUniformIndex: Int = 0
+    private var autoSaveGallery: Boolean = false
+    private var skinSmoothEnabled: Boolean = false
+    private var gridGuideEnabled: Boolean = true
+    private var countdownSec: Int = 0
+    private var manualPhotoRotateDeg: Float = 0f
+    private var flipHorizontal: Boolean = false
+    private var countdownRunning: Boolean = false
 
     private val ratioButtons = mutableMapOf<RatioMode, TextView>()
     private val bgButtons = mutableMapOf<BgMode, TextView>()
@@ -8804,6 +8817,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
         studentName = intent.getStringExtra("studentName") ?: ""
         className = intent.getStringExtra("className") ?: ""
         startMode = intent.getStringExtra("startMode") ?: "camera"
+        loadStudioPrefs()
 
         val faceOpts = FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
@@ -8933,7 +8947,40 @@ class IdPhotoStudioActivity : ComponentActivity() {
         cameraContainer.addView(
             statusPill,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
-                topMargin = dp(104)
+                topMargin = dp(96)
+            }
+        )
+
+        // Thanh tùy chọn chụp hàng loạt trên Camera (Hẹn giờ + Lưới căn mắt)
+        val camOptRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+        }
+        val timerBtn = makeSmallNudge(if (countdownSec == 0) "⏱ Hẹn giờ: Tắt" else "⏱ ${countdownSec}s") {}
+        timerBtn.setOnClickListener {
+            countdownSec = when (countdownSec) {
+                0 -> 2
+                2 -> 3
+                else -> 0
+            }
+            timerBtn.text = if (countdownSec == 0) "⏱ Hẹn giờ: Tắt" else "⏱ ${countdownSec}s"
+            saveStudioPrefs()
+        }
+        val gridBtn = makeSmallNudge(if (gridGuideEnabled) "📐 Lưới: Bật" else "📐 Lưới: Tắt") {}
+        gridBtn.setOnClickListener {
+            gridGuideEnabled = !gridGuideEnabled
+            gridBtn.text = if (gridGuideEnabled) "📐 Lưới: Bật" else "📐 Lưới: Tắt"
+            guideOverlay.setShowGrid(gridGuideEnabled)
+            saveStudioPrefs()
+        }
+        guideOverlay.setShowGrid(gridGuideEnabled)
+        guideOverlay.setAspect(ratioMode.w.toFloat() / ratioMode.h.toFloat())
+        camOptRow.addView(timerBtn)
+        camOptRow.addView(gridBtn)
+        cameraContainer.addView(
+            camOptRow,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
+                topMargin = dp(136)
             }
         )
 
@@ -8993,7 +9040,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
         }
         val shutterOuter = FrameLayout(this).apply {
             background = roundedBg(Color.WHITE, 40, 0xFF38BDF8.toInt(), 3)
-            setOnClickListener { capturePhoto() }
+            setOnClickListener { triggerCaptureWithTimer() }
         }
         val shutterInner = View(this).apply {
             background = roundedBg(0xFF0EA5E9.toInt(), 32)
@@ -9002,7 +9049,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
             shutterInner,
             FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER)
         )
-        val ratioCycleBtn = makePillButton("3×4", 0xFF1E293B.toInt(), 0xFF38BDF8.toInt()) {
+        val ratioCycleBtn = makePillButton(ratioMode.label, 0xFF1E293B.toInt(), 0xFF38BDF8.toInt()) {
             ratioMode = when (ratioMode) {
                 RatioMode.R3X4 -> RatioMode.R4X6
                 RatioMode.R4X6 -> RatioMode.R2X3
@@ -9010,6 +9057,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
             }
             guideOverlay.setAspect(ratioMode.w.toFloat() / ratioMode.h.toFloat())
             (it as? TextView)?.text = ratioMode.label
+            saveStudioPrefs()
         }
 
         camBottomBar.addView(galleryBtn, LinearLayout.LayoutParams(0, dp(44), 1f))
@@ -9199,6 +9247,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
         for (bm in BgMode.values()) {
             val btn = makeChipButton(bm.label) {
                 bgMode = bm
+                saveStudioPrefs()
                 refreshChipStates()
                 renderCompositeAsync()
             }
@@ -9214,9 +9263,26 @@ class IdPhotoStudioActivity : ComponentActivity() {
         val uniRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         for (um in UniformMode.values()) {
             val btn = makeChipButton(um.label) {
+                if (um == UniformMode.AUTO) {
+                    if (uniformMode == UniformMode.AUTO) {
+                        autoUniformIndex++
+                    } else {
+                        autoUniformIndex = 0
+                    }
+                }
                 uniformMode = um
+                uniformXOffset = 0f
+                uniformYOffset = 0f
+                uniformScale = 1.0f
+                uniformRotationDeg = 0f
+                saveStudioPrefs()
                 refreshChipStates()
                 uniformAdjustRow.visibility = if (um == UniformMode.NONE) View.GONE else View.VISIBLE
+                if (um == UniformMode.AUTO) {
+                    val eff = resolveEffectiveUniform()
+                    val gLabel = if (detectedIsFemale) "Nữ" else "Nam"
+                    Toast.makeText(this, "✨ Tự động ($gLabel): ${eff.label} (bấm lại để đổi mẫu)", Toast.LENGTH_SHORT).show()
+                }
                 renderCompositeAsync()
             }
             uniformButtons[um] = btn
@@ -9230,7 +9296,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, 0)
-            visibility = View.GONE
+            visibility = if (uniformMode == UniformMode.NONE) View.GONE else View.VISIBLE
         }
         uniformAdjustRow.addView(TextView(this).apply {
             text = "Chỉnh áo:"
@@ -9284,6 +9350,66 @@ class IdPhotoStudioActivity : ComponentActivity() {
         }
         enhanceRow.addView(enhanceSwitch)
         controlsCol.addView(enhanceRow)
+
+        // Tinh chỉnh nhanh ảnh gốc (Lật ngang, Xoay nhẹ đầu/vai)
+        val photoToolRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(6))
+        }
+        photoToolRow.addView(TextView(this).apply {
+            text = "Ảnh gốc:"
+            setTextColor(0xFF94A3B8.toInt())
+            textSize = 12f
+            setPadding(0, 0, dp(8), 0)
+        })
+        photoToolRow.addView(makeSmallNudge("⇄ Lật") {
+            flipHorizontal = !flipHorizontal
+            reprocessWithNewCrop()
+        })
+        photoToolRow.addView(makeSmallNudge("⟲ -2°") {
+            manualPhotoRotateDeg = (manualPhotoRotateDeg - 2f).coerceIn(-16f, 16f)
+            reprocessWithNewCrop()
+        })
+        photoToolRow.addView(makeSmallNudge("⟳ +2°") {
+            manualPhotoRotateDeg = (manualPhotoRotateDeg + 2f).coerceIn(-16f, 16f)
+            reprocessWithNewCrop()
+        })
+        photoToolRow.addView(makeSmallNudge("↺ Chuẩn") {
+            manualPhotoRotateDeg = 0f
+            flipHorizontal = false
+            manualBrightness = 0f
+            manualContrast = 1.0f
+            cropZoom = 1.0f
+            uniformXOffset = 0f
+            uniformYOffset = 0f
+            uniformScale = 1.0f
+            uniformRotationDeg = 0f
+            reprocessWithNewCrop()
+        })
+        controlsCol.addView(photoToolRow)
+
+        val batchRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(2), 0, dp(6))
+        }
+        val smoothBtn = makeSmallNudge(if (skinSmoothEnabled) "✨ Mịn da: Bật" else "✨ Mịn da: Tắt") {}
+        smoothBtn.setOnClickListener {
+            skinSmoothEnabled = !skinSmoothEnabled
+            smoothBtn.text = if (skinSmoothEnabled) "✨ Mịn da: Bật" else "✨ Mịn da: Tắt"
+            saveStudioPrefs()
+            renderCompositeAsync()
+        }
+        val autoSaveBtn = makeSmallNudge(if (autoSaveGallery) "💾 Tự lưu máy: Bật" else "💾 Tự lưu máy: Tắt") {}
+        autoSaveBtn.setOnClickListener {
+            autoSaveGallery = !autoSaveGallery
+            autoSaveBtn.text = if (autoSaveGallery) "💾 Tự lưu máy: Bật" else "💾 Tự lưu máy: Tắt"
+            saveStudioPrefs()
+        }
+        batchRow.addView(smoothBtn)
+        batchRow.addView(autoSaveBtn)
+        controlsCol.addView(batchRow)
 
         controlsCol.addView(makeSliderRow("Độ sáng", 50) { progress ->
             manualBrightness = (progress - 50) * 0.9f
@@ -9724,9 +9850,22 @@ class IdPhotoStudioActivity : ComponentActivity() {
             val faces = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(src, 0)))
             if (faces.isNotEmpty()) {
                 val primary = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }!!
-                val roll = primary.headEulerAngleZ
-                if (abs(roll) in 1.5f..15f) {
-                    val rotM = Matrix().apply { postRotate(-roll) }
+                val lmL = primary.getLandmark(FaceLandmark.LEFT_EYE)?.position
+                val lmR = primary.getLandmark(FaceLandmark.RIGHT_EYE)?.position
+                val rotateDeg: Float = if (lmL != null && lmR != null && abs(lmR.x - lmL.x) > 4f) {
+                    val leftPt = if (lmL.x < lmR.x) lmL else lmR
+                    val rightPt = if (lmL.x < lmR.x) lmR else lmL
+                    val eyeAngle = Math.toDegrees(kotlin.math.atan2((rightPt.y - leftPt.y).toDouble(), (rightPt.x - leftPt.x).toDouble())).toFloat()
+                    -eyeAngle
+                } else {
+                    primary.headEulerAngleZ
+                }
+                val totalRot = (if (abs(rotateDeg) in 1.0f..30f) rotateDeg else 0f) + manualPhotoRotateDeg
+                if (abs(totalRot) >= 1.0f || flipHorizontal) {
+                    val rotM = Matrix().apply {
+                        if (flipHorizontal) postScale(-1f, 1f)
+                        if (abs(totalRot) >= 1.0f) postRotate(totalRot)
+                    }
                     val straightened = Bitmap.createBitmap(src, 0, 0, src.width, src.height, rotM, true)
                     workingBmp = straightened
                     val faces2 = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(straightened, 0)))
@@ -9735,6 +9874,10 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 } else {
                     bestFaceBox = RectF(primary.boundingBox)
                 }
+                uniformXOffset = 0f
+                uniformYOffset = 0f
+                uniformScale = 1.0f
+                uniformRotationDeg = 0f
             }
         } catch (_: Throwable) {}
 
@@ -9855,6 +9998,8 @@ class IdPhotoStudioActivity : ComponentActivity() {
             personMaskAlpha = null
         }
 
+        detectedIsFemale = predictIsFemale()
+        autoUniformIndex = 0
         val finalBmp = composeFinalBitmap()
         renderedResultBitmap = finalBmp
         runOnUiThread {
@@ -9929,6 +10074,9 @@ class IdPhotoStudioActivity : ComponentActivity() {
         }
         epPaint.colorFilter = ColorMatrixColorFilter(cm)
         epCanvas.drawBitmap(person, 0f, 0f, epPaint)
+        if (skinSmoothEnabled && faceRectNorm != null) {
+            applyGentleSkinSmooth(enhancedPerson, faceRectNorm!!)
+        }
 
         // Step 2: Background replacement using ML Kit segmentation mask
         val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
@@ -9953,21 +10101,122 @@ class IdPhotoStudioActivity : ComponentActivity() {
             out.getPixels(bgPixels, 0, w, 0, 0, w, h)
             enhancedPerson.getPixels(fgPixels, 0, w, 0, 0, w, h)
 
+            val fNorm = faceRectNorm ?: RectF(0.30f, 0.22f, 0.70f, 0.56f)
+            val fCxPx = fNorm.centerX() * w
+            val fWPx = fNorm.width() * w
+            val fHPx = fNorm.height() * h
+            val chinPx = fNorm.bottom * h
+            val clipOldClothes = (uniformMode != UniformMode.NONE)
+            val neckHalfW = fWPx * 0.36f
+            val neckFeatherW = max(12f, fWPx * 0.14f)
+            val shoulderCutY = chinPx + fHPx * 0.06f
+            val shoulderFeatherH = max(14f, fHPx * 0.14f)
+            val neckMaxY = chinPx + fHPx * 0.36f
+
+            // Lấy mẫu màu da thật của học sinh (vùng má dưới / cằm) để tự lọc màu cổ áo cũ, khóa kéo, dây đeo lẫn vào cổ
+            var skinR = 196f
+            var skinG = 152f
+            var skinB = 128f
+            if (clipOldClothes) {
+                val sx0 = (fCxPx - fWPx * 0.24f).roundToInt().coerceIn(0, w - 1)
+                val sx1 = (fCxPx + fWPx * 0.24f).roundToInt().coerceIn(sx0 + 1, w)
+                val sy0 = (chinPx - fHPx * 0.34f).roundToInt().coerceIn(0, h - 1)
+                val sy1 = (chinPx - fHPx * 0.08f).roundToInt().coerceIn(sy0 + 1, h)
+                var srSum = 0.0
+                var sgSum = 0.0
+                var sbSum = 0.0
+                var sCnt = 0
+                var sy = sy0
+                while (sy < sy1) {
+                    val rOff = sy * w
+                    var sx = sx0
+                    while (sx < sx1) {
+                        val px = fgPixels[rOff + sx]
+                        val pr = Color.red(px)
+                        val pg = Color.green(px)
+                        val pb = Color.blue(px)
+                        if (pr > 65 && pr >= pg && pg >= (pb * 0.85f) && (pr - pb) in 8..105 && (pr - pg) < 68) {
+                            srSum += pr
+                            sgSum += pg
+                            sbSum += pb
+                            sCnt++
+                        }
+                        sx += 2
+                    }
+                    sy += 2
+                }
+                if (sCnt >= 20) {
+                    skinR = (srSum / sCnt).toFloat()
+                    skinG = (sgSum / sCnt).toFloat()
+                    skinB = (sbSum / sCnt).toFloat()
+                }
+            }
+            val neckBaseR = skinR * 0.92f
+            val neckBaseG = skinG * 0.90f
+            val neckBaseB = skinB * 0.88f
+            val neckCleanStartY = chinPx + fHPx * 0.015f
+            val neckCleanFadeH = max(8f, fHPx * 0.055f)
+
             val scaleX = maskW.toFloat() / w.toFloat()
             val scaleY = maskH.toFloat() / h.toFloat()
             for (y in 0 until h) {
                 val my = (y * scaleY).toInt().coerceIn(0, maskH - 1)
                 val rowOff = y * w
                 val mRowOff = my * maskW
+                val yf = y.toFloat()
+                val neckYFrac = ((yf - neckCleanStartY) / max(1f, neckMaxY - neckCleanStartY)).coerceIn(0f, 1f)
+                val chinFade = ((yf - neckCleanStartY) / neckCleanFadeH).coerceIn(0f, 1f)
+                val vertShade = 0.88f + 0.11f * neckYFrac
                 for (x in 0 until w) {
                     val mx = (x * scaleX).toInt().coerceIn(0, maskW - 1)
-                    val a = mask[mRowOff + mx]
+                    var a = mask[mRowOff + mx]
                     if (a <= 0.01f) continue
+                    val dxNeck = abs(x.toFloat() - fCxPx)
+                    if (clipOldClothes && yf > shoulderCutY) {
+                        val neckKeepX = (1f - ((dxNeck - neckHalfW) / neckFeatherW)).coerceIn(0f, 1f)
+                        val neckKeepY = (1f - ((yf - (neckMaxY - shoulderFeatherH)) / shoulderFeatherH)).coerceIn(0f, 1f)
+                        val hairSideKeep = (1f - ((yf - shoulderCutY) / shoulderFeatherH)).coerceIn(0f, 1f)
+                        val keepFactor = max(hairSideKeep, neckKeepX * neckKeepY)
+                        a *= keepFactor
+                        if (a <= 0.01f) continue
+                    }
                     val idx = rowOff + x
+                    var fg = fgPixels[idx]
+                    // Lọc & thay thế mượt các điểm ảnh vải áo cũ / dây đeo / khóa kéo lẫn trong khe cổ áo bằng màu da cổ tự nhiên
+                    if (clipOldClothes && yf > neckCleanStartY && yf <= neckMaxY && dxNeck <= neckHalfW * 1.15f) {
+                        val fr = Color.red(fg).toFloat()
+                        val fgC = Color.green(fg).toFloat()
+                        val fb = Color.blue(fg).toFloat()
+                        val xRatio = (dxNeck / max(1f, neckHalfW)).coerceIn(0f, 1f)
+                        val cylShade = vertShade * (1f - 0.10f * xRatio * xRatio)
+                        val tr = (neckBaseR * cylShade).coerceIn(0f, 255f)
+                        val tg = (neckBaseG * cylShade).coerceIn(0f, 255f)
+                        val tb = (neckBaseB * cylShade).coerceIn(0f, 255f)
+                        val dr = fr - tr
+                        val dg = fgC - tg
+                        val db = fb - tb
+                        val dist = kotlin.math.sqrt((dr * dr + dg * dg + db * db).toDouble()).toFloat()
+                        val isSkinHue = (fr > fgC - 6f) && (fr > fb + 6f) && ((fr - fb) < 110f) && ((fr - fgC) < 72f)
+                        val rawRep = if (!isSkinHue) {
+                            ((dist - 16f) / 26f).coerceIn(0.70f, 1f)
+                        } else if (dist > 44f) {
+                            ((dist - 44f) / 36f).coerceIn(0f, 1f)
+                        } else {
+                            0f
+                        }
+                        val rep = rawRep * chinFade
+                        if (rep > 0.01f) {
+                            val invR = 1f - rep
+                            fg = Color.rgb(
+                                (fr * invR + tr * rep).roundToInt().coerceIn(0, 255),
+                                (fgC * invR + tg * rep).roundToInt().coerceIn(0, 255),
+                                (fb * invR + tb * rep).roundToInt().coerceIn(0, 255)
+                            )
+                        }
+                    }
                     if (a >= 0.99f) {
-                        bgPixels[idx] = fgPixels[idx]
+                        bgPixels[idx] = fg
                     } else {
-                        val fg = fgPixels[idx]
                         val bg = bgPixels[idx]
                         val inv = 1f - a
                         val r = (Color.red(fg) * a + Color.red(bg) * inv).roundToInt()
@@ -10028,62 +10277,245 @@ class IdPhotoStudioActivity : ComponentActivity() {
         return Pair(measuredCx, measuredW)
     }
 
+    private fun predictIsFemale(): Boolean {
+        val raw = studentName.trim().lowercase(java.util.Locale.ROOT)
+        if (raw.isNotEmpty()) {
+            val parts = raw.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            if (parts.size >= 2) {
+                val middle = parts.subList(1, parts.size - 1)
+                if (middle.any { it == "thị" || it == "thi" }) return true
+                val maleMiddles = setOf(
+                    "văn", "van", "đức", "duc", "quang", "đình", "dinh", "hữu", "huu",
+                    "mạnh", "manh", "tuấn", "tuan", "tiến", "tien", "duy", "công", "cong",
+                    "trung", "đăng", "dang", "bá", "ba", "viết", "viet", "trọng", "trong",
+                    "quốc", "quoc", "thế", "the", "xuân", "xuan", "hoàng", "hoang", "minh"
+                )
+                if (middle.any { it in maleMiddles }) return false
+                val femaleMiddles = setOf(
+                    "thu", "thảo", "thao", "phương", "phuong", "hồng", "hong", "kim",
+                    "thùy", "thuy", "thuỳ", "diệu", "dieu", "mỹ", "my", "kiều", "kieu",
+                    "như", "nhu", "tuyết", "tuyet", "nguyệt", "nguyet", "hoài", "hoai"
+                )
+                if (middle.any { it in femaleMiddles }) return true
+            }
+            val given = parts.lastOrNull() ?: ""
+            val femaleGiven = setOf(
+                "mai", "lan", "linh", "yến", "yen", "trang", "hương", "huong", "huyền", "huyen",
+                "thảo", "thao", "như", "nhu", "tuyết", "tuyet", "trúc", "truc", "diệu", "dieu",
+                "quỳnh", "quynh", "mỹ", "my", "kiều", "kieu", "thùy", "thuỳ", "nguyệt", "nguyet",
+                "oanh", "trinh", "nhi", "ngân", "ngan", "nga", "hạnh", "hanh", "liên", "lien",
+                "hoa", "hiền", "hien", "nhung", "vy", "trâm", "tram", "thư", "thu", "phượng",
+                "phuong", "hằng", "hang", "ngọc", "ngoc", "dung", "nhàn", "nhan", "ly", "chi",
+                "vân", "van", "hà", "ha", "nhã", "nha"
+            )
+            if (given in femaleGiven) return true
+            val maleGiven = setOf(
+                "hùng", "hung", "dũng", "dung", "cường", "cuong", "tuấn", "tuan", "hải", "hai",
+                "nam", "sơn", "son", "tùng", "tung", "quân", "quan", "đạt", "dat", "huy",
+                "long", "phong", "thắng", "thang", "khang", "khôi", "khoi", "kiên", "kien",
+                "tài", "tai", "toàn", "toan", "thành", "thanh", "trung", "hiếu", "hieu",
+                "nghĩa", "nghia", "bình", "binh", "đức", "duc", "vũ", "vu", "tiến", "tien",
+                "duy", "lâm", "lam", "thịnh", "thinh", "hưng", "hung", "nhật", "nhat",
+                "hoàng", "hoang", "mạnh", "manh", "phúc", "phuc", "tuấn", "việt", "viet"
+            )
+            if (given in maleGiven) return false
+        }
+        // Fallback: phân tích độ phủ tóc dài hai bên cổ từ ML Kit Segmentation Mask
+        val mask = personMaskAlpha
+        val face = faceRectNorm
+        if (mask != null && maskW > 0 && maskH > 0 && face != null) {
+            val fCx = face.centerX() * maskW
+            val fW = face.width() * maskW
+            val y0 = ((face.centerY()) * maskH).roundToInt().coerceIn(0, maskH - 1)
+            val y1 = ((face.bottom + face.height() * 0.14f) * maskH).roundToInt().coerceIn(y0 + 1, maskH)
+            var sum = 0f
+            var cnt = 0
+            for (y in y0 until y1) {
+                val rOff = y * maskW
+                val lx0 = (fCx - fW * 0.88f).roundToInt().coerceIn(0, maskW - 1)
+                val lx1 = (fCx - fW * 0.50f).roundToInt().coerceIn(lx0, maskW - 1)
+                for (x in lx0..lx1) { sum += mask[rOff + x]; cnt++ }
+                val rx0 = (fCx + fW * 0.50f).roundToInt().coerceIn(0, maskW - 1)
+                val rx1 = (fCx + fW * 0.88f).roundToInt().coerceIn(rx0, maskW - 1)
+                for (x in rx0..rx1) { sum += mask[rOff + x]; cnt++ }
+            }
+            if (cnt > 0 && (sum / cnt) > 0.44f) return true
+        }
+        return false
+    }
+
+    private fun resolveEffectiveUniform(): UniformMode {
+        if (uniformMode != UniformMode.AUTO) return uniformMode
+        val presets = if (detectedIsFemale) {
+            listOf(
+                UniformMode.GIRL_LOTUS_SCARF,
+                UniformMode.SHIRT_SCARF_GILE,
+                UniformMode.BLUE_SCARF,
+                UniformMode.WHITE_SHIRT_GIRL
+            )
+        } else {
+            listOf(
+                UniformMode.WHITE_SCARF,
+                UniformMode.SHIRT_SCARF_GILE,
+                UniformMode.BLUE_SCARF,
+                UniformMode.WHITE_SHIRT_BOY
+            )
+        }
+        return presets[autoUniformIndex % presets.size]
+    }
+
     private fun drawStudentUniform(canvas: Canvas, w: Float, h: Float, face: RectF) {
-        val uniformBmp = loadUniformBitmap(uniformMode.assetFile) ?: return
+        val effMode = resolveEffectiveUniform()
+        val uniformBmp = loadUniformBitmap(effMode.assetFile) ?: return
         val faceCx = face.centerX() * w
         val faceW = face.width() * w
         val faceH = face.height() * h
         val chinY = face.bottom * h
 
-        // Tự động đo vai thực tế từ ML Kit Segmentation Mask để áo ôm khít vai & che trọn áo cũ không cần chỉnh tay
-        val (maskShoulderCx, maskShoulderW) = measureMaskShoulders(face, w, h)
-        val autoCx = faceCx * 0.65f + maskShoulderCx * 0.35f
-        val targetShirtW = max(faceW * 2.68f, maskShoulderW * 1.16f) * uniformScale
-        val targetShirtH = targetShirtW * (uniformBmp.height.toFloat() / max(1f, uniformBmp.width.toFloat()))
-
-        val cx = autoCx + uniformXOffset * w
-        // Trong ảnh chuẩn 512x512 của mẫu áo, mép trên cổ áo nằm tại ~4.7% chiều cao, đỉnh hõm cổ tại ~15%
-        val collarTopY = chinY + faceH * 0.015f + uniformYOffset * h
+        // Căn tâm áo chuẩn ngay trục cổ/khuôn mặt, đặt cổ áo ôm sát dưới cằm, phủ kín chiều ngang & đáy khung ảnh thẻ
+        val cx = faceCx + uniformXOffset * w
+        val collarTopY = chinY + faceH * 0.045f + uniformYOffset * h
+        val targetShirtW = max(w * 1.08f, faceW * 3.05f) * uniformScale
+        val aspectH = targetShirtW * (uniformBmp.height.toFloat() / max(1f, uniformBmp.width.toFloat()))
+        val targetShirtH = max(aspectH, (h + 10f) - collarTopY)
 
         canvas.save()
         if (abs(uniformRotationDeg) > 0.1f) {
             canvas.rotate(uniformRotationDeg, cx, collarTopY + targetShirtH * 0.12f)
         }
 
-        // Bóng đổ mềm tự nhiên dưới cằm lên vùng cổ áo
-        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                cx, collarTopY + faceH * 0.06f, faceW * 0.55f,
-                Color.argb(46, 0, 0, 0), Color.TRANSPARENT,
-                Shader.TileMode.CLAMP
-            )
-        }
-
         val dstRect = RectF(
             cx - targetShirtW / 2f,
-            collarTopY - targetShirtH * 0.045f,
+            collarTopY,
             cx + targetShirtW / 2f,
-            collarTopY + targetShirtH * 0.955f
+            collarTopY + targetShirtH
         )
 
         val shirtPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        // Đồng bộ nhẹ độ sáng với ảnh chụp thực tế để áo hòa nhập tự nhiên
-        if (abs(manualBrightness) > 1f) {
-            val b = manualBrightness * 0.45f
+        // Giữ màu áo sáng chuẩn studio, chỉ nâng nhẹ khi người dùng tăng sáng (không làm xám/tối áo)
+        val extraBright = ((if (autoEnhanceEnabled) detectedAutoOffset * 0.20f else 0f) + manualBrightness * 0.35f).coerceIn(0f, 16f)
+        if (extraBright > 1.5f) {
             shirtPaint.colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-                1f, 0f, 0f, 0f, b,
-                0f, 1f, 0f, 0f, b,
-                0f, 0f, 1f, 0f, b,
+                1f, 0f, 0f, 0f, extraBright,
+                0f, 1f, 0f, 0f, extraBright,
+                0f, 0f, 1f, 0f, extraBright,
                 0f, 0f, 0f, 1f, 0f
             )))
         }
         canvas.drawBitmap(uniformBmp, null, dstRect, shirtPaint)
-        canvas.drawOval(
-            RectF(cx - faceW * 0.42f, collarTopY - faceH * 0.02f, cx + faceW * 0.42f, collarTopY + faceH * 0.16f),
-            shadowPaint
-        )
         canvas.restore()
     }
+    private fun loadStudioPrefs() {
+        try {
+            val sp = getSharedPreferences("vnedu_id_photo_prefs", Context.MODE_PRIVATE)
+            ratioMode = RatioMode.values().firstOrNull { it.name == sp.getString("ratioMode", "") } ?: RatioMode.R3X4
+            bgMode = BgMode.values().firstOrNull { it.name == sp.getString("bgMode", "") } ?: BgMode.LIGHT_BLUE
+            uniformMode = UniformMode.values().firstOrNull { it.name == sp.getString("uniformMode", "") } ?: UniformMode.NONE
+            autoEnhanceEnabled = sp.getBoolean("autoEnhance", true)
+            skinSmoothEnabled = sp.getBoolean("skinSmooth", false)
+            autoSaveGallery = sp.getBoolean("autoSaveGallery", false)
+            gridGuideEnabled = sp.getBoolean("gridGuide", true)
+            countdownSec = sp.getInt("countdownSec", 0).coerceIn(0, 3)
+            useFrontCamera = sp.getBoolean("useFrontCamera", false)
+        } catch (_: Throwable) {}
+    }
+
+    private fun saveStudioPrefs() {
+        try {
+            getSharedPreferences("vnedu_id_photo_prefs", Context.MODE_PRIVATE).edit()
+                .putString("ratioMode", ratioMode.name)
+                .putString("bgMode", bgMode.name)
+                .putString("uniformMode", uniformMode.name)
+                .putBoolean("autoEnhance", autoEnhanceEnabled)
+                .putBoolean("skinSmooth", skinSmoothEnabled)
+                .putBoolean("autoSaveGallery", autoSaveGallery)
+                .putBoolean("gridGuide", gridGuideEnabled)
+                .putInt("countdownSec", countdownSec)
+                .putBoolean("useFrontCamera", useFrontCamera)
+                .apply()
+        } catch (_: Throwable) {}
+    }
+
+    private fun triggerCaptureWithTimer() {
+        if (countdownRunning) return
+        if (countdownSec <= 0) {
+            capturePhoto()
+            return
+        }
+        countdownRunning = true
+        var remain = countdownSec
+        val tick = object : Runnable {
+            override fun run() {
+                if (isFinishing || isDestroyed) {
+                    countdownRunning = false
+                    return
+                }
+                if (remain <= 0) {
+                    countdownRunning = false
+                    statusPill.text = "Đang chụp..."
+                    capturePhoto()
+                } else {
+                    statusPill.text = "⏱ Chuẩn bị chụp sau ${remain}s..."
+                    remain--
+                    statusPill.postDelayed(this, 1000L)
+                }
+            }
+        }
+        tick.run()
+    }
+
+    private fun applyGentleSkinSmooth(bmp: Bitmap, faceNorm: RectF) {
+        val w = bmp.width
+        val h = bmp.height
+        val x0 = (faceNorm.left * w).roundToInt().coerceIn(2, w - 3)
+        val x1 = (faceNorm.right * w).roundToInt().coerceIn(x0 + 1, w - 2)
+        val y0 = (faceNorm.top * h).roundToInt().coerceIn(2, h - 3)
+        val y1 = (faceNorm.bottom * h).roundToInt().coerceIn(y0 + 1, h - 2)
+        val rw = x1 - x0
+        val rh = y1 - y0
+        if (rw < 8 || rh < 8) return
+        val pixels = IntArray(rw * rh)
+        bmp.getPixels(pixels, 0, rw, x0, y0, rw, rh)
+        val out = pixels.clone()
+        // Edge-preserving bilateral-like 5x5 skin blur: chỉ làm mịn vùng da phẳng, giữ nguyên nét mắt/mày/môi
+        for (y in 2 until rh - 2) {
+            val rowOff = y * rw
+            for (x in 2 until rw - 2) {
+                val c = pixels[rowOff + x]
+                val cr = Color.red(c)
+                val cg = Color.green(c)
+                val cb = Color.blue(c)
+                if (!(cr > 65 && cr > cg - 4 && cr > cb + 8 && (cr - cb) < 110)) continue
+                var sr = 0
+                var sg = 0
+                var sb = 0
+                var cnt = 0
+                for (dy in -2..2 step 2) {
+                    val nrOff = (y + dy) * rw
+                    for (dx in -2..2 step 2) {
+                        val nc = pixels[nrOff + x + dx]
+                        val nr = Color.red(nc)
+                        val ng = Color.green(nc)
+                        val nb = Color.blue(nc)
+                        if (abs(nr - cr) + abs(ng - cg) + abs(nb - cb) < 42) {
+                            sr += nr
+                            sg += ng
+                            sb += nb
+                            cnt++
+                        }
+                    }
+                }
+                if (cnt >= 3) {
+                    val br = (cr * 0.45f + (sr / cnt) * 0.55f).roundToInt().coerceIn(0, 255)
+                    val bg = (cg * 0.45f + (sg / cnt) * 0.55f).roundToInt().coerceIn(0, 255)
+                    val bb = (cb * 0.45f + (sb / cnt) * 0.55f).roundToInt().coerceIn(0, 255)
+                    out[rowOff + x] = Color.rgb(br, bg, bb)
+                }
+            }
+        }
+        bmp.setPixels(out, 0, rw, x0, y0, rw, rh)
+    }
+
     private fun setEditorBusy(busy: Boolean, msg: String) {
         editorProgress.visibility = if (busy) View.VISIBLE else View.GONE
         editorStatusText.text = msg
@@ -10093,13 +10525,15 @@ class IdPhotoStudioActivity : ComponentActivity() {
     private fun saveCurrentToGallery() {
         val bmp = renderedResultBitmap ?: return
         try {
-            val cleanName = studentName.replace(Regex("[^A-Za-z0-9_-]+"), "_").trim('_').ifEmpty { "HocSinh" }
-            val fileName = "AnhThe_${cleanName}_${System.currentTimeMillis() % 100000}.jpg"
+            val cleanName = studentName.replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").trim('_').ifEmpty { "HocSinh" }
+            val cleanClass = className.replace(Regex("[^A-Za-z0-9_-]+"), "_").trim('_')
+            val subFolder = if (cleanClass.isNotEmpty()) "/VnEdu_AnhThe/$cleanClass" else "/VnEdu_AnhThe"
+            val fileName = "${cleanName}_${System.currentTimeMillis() % 10000}.jpg"
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val values = ContentValues().apply {
                     put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
                     put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
-                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/VnEdu_AnhThe")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + subFolder)
                     put(MediaStore.Images.Media.IS_PENDING, 1)
                 }
                 val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
@@ -10131,6 +10565,9 @@ class IdPhotoStudioActivity : ComponentActivity() {
 
     private fun confirmAndReturn() {
         val bmp = renderedResultBitmap ?: return
+        if (autoSaveGallery && !savedToGallery) {
+            saveCurrentToGallery()
+        }
         try {
             val outFile = File(cacheDir, "id_photo_result.jpg")
             FileOutputStream(outFile).use { out ->
@@ -10151,6 +10588,16 @@ class IdPhotoStudioActivity : ComponentActivity() {
 
     private class IdGuideOverlayView(ctx: Context) : View(ctx) {
         private var aspect: Float = 3f / 4f
+        private var showGrid: Boolean = true
+        private val gridPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = 0x5538BDF8
+            style = Paint.Style.STROKE
+            strokeWidth = 2f
+        }
+        fun setShowGrid(show: Boolean) {
+            showGrid = show
+            invalidate()
+        }
         private val dimPaint = Paint().apply { color = 0x88000000.toInt() }
         private val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = 0xFF38BDF8.toInt()
@@ -10208,6 +10655,13 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 quadTo(rect.centerX(), rect.top + boxH * 0.62f, rect.right - adjW * 0.08f, rect.bottom - boxH * 0.04f)
             }
             canvas.drawPath(shPath, guidePaint)
+
+            if (showGrid) {
+                // Trục dọc căn giữa mặt & đường ngang căn tầm mắt chuẩn ảnh thẻ (38% từ đỉnh khung)
+                canvas.drawLine(rect.centerX(), rect.top + 8f, rect.centerX(), rect.bottom - 8f, gridPaint)
+                val eyeLineY = rect.top + boxH * 0.38f
+                canvas.drawLine(rect.left + 8f, eyeLineY, rect.right - 8f, eyeLineY, gridPaint)
+            }
         }
     }
 }
