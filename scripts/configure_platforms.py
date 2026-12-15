@@ -4127,8 +4127,11 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import android.util.Size
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -4170,6 +4173,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.abs
@@ -4238,6 +4245,15 @@ class FaceScanActivity : ComponentActivity() {
     private lateinit var flipBtn: TextView
     private lateinit var zoomBtn: TextView
     private lateinit var compactModeBtn: TextView
+    private lateinit var sensitivityBtn: TextView
+    private lateinit var toolBtn: TextView
+    private lateinit var savePhotoBtn: TextView
+    private lateinit var torchBtn: TextView
+    private var torchEnabled: Boolean = false
+    private var sensitivityLevel: Int = 1 // 0=Thấp (chặt), 1=Vừa (chuẩn), 2=Cao (nhạy)
+    private var allAvailableModels: List<ActiveModelConfig> = listOf(
+        ActiveModelConfig("facenet_512", "FaceNet-512", "", 0.25f)
+    )
     private var currentZoomRatio: Float = 1.0f
     private var boundCamera: Camera? = null
     private var imageCaptureUseCase: ImageCapture? = null
@@ -4503,7 +4519,65 @@ class FaceScanActivity : ComponentActivity() {
                 topMargin = dp(6f)
             }
         }
+        val toolRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(6f)
+            }
+        }
+
+        sensitivityBtn = createPillButton(sensitivityLabel()) {
+            sensitivityLevel = (sensitivityLevel + 1) % 3
+            sensitivityBtn.text = sensitivityLabel()
+            synchronized(liveTracks) { liveTracks.clear() }
+            if (isFrozen.get()) {
+                recomputeFrozenOverlay()
+            }
+            val desc = when (sensitivityLevel) {
+                0 -> "Độ nhạy Thấp (chặt, ít nhầm)"
+                2 -> "Độ nhạy Cao (bắt tốt mặt xa/nghiêng)"
+                else -> "Độ nhạy Vừa (cân bằng)"
+            }
+            Toast.makeText(this, desc, Toast.LENGTH_SHORT).show()
+        }.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(190, 14, 116, 144))
+                cornerRadius = dp(18f).toFloat()
+                setStroke(dp(1f), Color.argb(200, 56, 189, 248))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6f) }
+        }
+
+        toolBtn = createPillButton(currentToolLabel()) {
+            showModelPickerDialog()
+        }.apply {
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
+            setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(190, 79, 70, 229))
+                cornerRadius = dp(18f).toFloat()
+                setStroke(dp(1f), Color.argb(200, 165, 180, 252))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        }
+
+        toolRow.addView(sensitivityBtn)
+        toolRow.addView(toolBtn)
+
         updateClassFilterLabels()
+        topContainer.addView(toolRow)
         topContainer.addView(classToggleBtn)
         root.addView(topContainer)
 
@@ -4590,8 +4664,29 @@ class FaceScanActivity : ComponentActivity() {
             }
         }
 
+        torchBtn = createActionButton("🔦 Đèn", Color.argb(195, 30, 41, 59), Color.argb(140, 148, 163, 184)) {
+            torchEnabled = !torchEnabled
+            try { boundCamera?.cameraControl?.enableTorch(torchEnabled) } catch (_: Throwable) {}
+            torchBtn.text = if (torchEnabled) "🔦 Bật" else "🔦 Đèn"
+        }.apply {
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(8f)
+            }
+        }
+
+        savePhotoBtn = createActionButton("💾 Lưu ảnh", Color.argb(215, 14, 116, 144), Color.argb(200, 103, 232, 249)) {
+            saveAnnotatedFacePhoto()
+        }.apply {
+            visibility = View.GONE
+            layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT).apply {
+                marginStart = dp(8f)
+            }
+        }
+
         btnRow.addView(galleryBtn)
         btnRow.addView(captureToggleBtn)
+        btnRow.addView(torchBtn)
+        btnRow.addView(savePhotoBtn)
         bottomBox.addView(btnRow)
         root.addView(bottomBox)
 
@@ -4869,8 +4964,11 @@ class FaceScanActivity : ComponentActivity() {
         frozenImageView.setImageBitmap(null)
         frozenImageView.visibility = View.GONE
         previewView.visibility = View.VISIBLE
+        overlayView.resetPhotoTransform()
         flipBtn.visibility = View.VISIBLE
         zoomBtn.visibility = View.VISIBLE
+        torchBtn.visibility = View.VISIBLE
+        savePhotoBtn.visibility = View.GONE
         try { frozenBitmap?.recycle() } catch (_: Throwable) {}
         frozenBitmap = null
         userCompactOverride = null
@@ -5162,7 +5260,8 @@ class FaceScanActivity : ComponentActivity() {
     }
 
     private fun parseActiveModels(modelsJson: String): List<ActiveModelConfig> {
-        val out = mutableListOf<ActiveModelConfig>()
+        val all = mutableListOf<ActiveModelConfig>()
+        val enabled = mutableListOf<ActiveModelConfig>()
         try {
             if (modelsJson.isNotBlank()) {
                 val arr = JSONArray(modelsJson)
@@ -5172,21 +5271,190 @@ class FaceScanActivity : ComponentActivity() {
                     val name = obj.optString("name", id).trim()
                     val path = obj.optString("path", "").trim()
                     val weight = obj.optDouble("weight", 0.35).toFloat().coerceIn(0.1f, 1.0f)
+                    val isEn = obj.optBoolean("enabled", true)
                     if (id.isNotEmpty()) {
                         if (id == "facenet_512" || (path.isNotEmpty() && File(path).exists())) {
-                            out.add(ActiveModelConfig(id, name, path, weight))
+                            val cfg = ActiveModelConfig(id, name, path, weight)
+                            all.add(cfg)
+                            if (isEn) enabled.add(cfg)
                         }
                     }
                 }
             }
         } catch (_: Throwable) {}
-        if (out.isEmpty()) {
-            out.add(ActiveModelConfig("facenet_512", "FaceNet-512", "", 0.25f))
+        if (all.isEmpty()) {
+            all.add(ActiveModelConfig("facenet_512", "FaceNet-512", "", 0.25f))
         }
-        return if (!ensembleMode && out.size > 1) {
-            listOf(out.maxByOrNull { it.weight } ?: out.first())
+        allAvailableModels = all.toList()
+        val chosen = if (enabled.isNotEmpty()) enabled else all
+        return if (!ensembleMode && chosen.size > 1) {
+            listOf(chosen.maxByOrNull { it.weight } ?: chosen.first())
         } else {
-            out
+            chosen
+        }
+    }
+
+    private fun sensitivityLabel(): String = when (sensitivityLevel) {
+        0 -> "Nhạy: Thấp"
+        2 -> "Nhạy: Cao"
+        else -> "Nhạy: Vừa"
+    }
+
+    private fun sensitivityThresholdDelta(): Float = when (sensitivityLevel) {
+        0 -> 0.04f   // Chặt hơn -> ít nhận nhầm
+        2 -> -0.05f  // Nhạy hơn -> bắt tốt mặt xa/nghiêng
+        else -> 0.0f
+    }
+
+    private fun currentToolLabel(): String {
+        return if (activeModels.size > 1 && ensembleMode) {
+            "🤖 Kết hợp (${activeModels.size})"
+        } else {
+            "🤖 ${activeModels.firstOrNull()?.name ?: "FaceNet-512"}"
+        }
+    }
+
+    private fun showModelPickerDialog() {
+        val labels = mutableListOf<String>()
+        val actions = mutableListOf<() -> Unit>()
+        if (allAvailableModels.size > 1) {
+            val isEns = ensembleMode && activeModels.size > 1
+            labels.add((if (isEns) "✓ " else "   ") + "Kết hợp tất cả (${allAvailableModels.size} mô hình — chuẩn nhất)")
+            actions.add {
+                ensembleMode = true
+                activeModels = allAvailableModels.toList()
+            }
+        }
+        for (m in allAvailableModels) {
+            val isCur = (!ensembleMode || activeModels.size == 1) && activeModels.firstOrNull()?.id == m.id
+            labels.add((if (isCur) "✓ " else "   ") + m.name)
+            actions.add {
+                ensembleMode = false
+                activeModels = listOf(m)
+            }
+        }
+        val title = if (allAvailableModels.size > 1) {
+            "Chọn Tool nhận diện AI"
+        } else {
+            "Tool nhận diện AI (cài thêm ở Quản lý AI)"
+        }
+        AlertDialog.Builder(this)
+            .setTitle(title)
+            .setItems(labels.toTypedArray()) { _, which ->
+                if (which in actions.indices) {
+                    actions[which].invoke()
+                    synchronized(liveTracks) { liveTracks.clear() }
+                    toolBtn.text = currentToolLabel()
+                    updateClassFilterLabels()
+                    val bmp = frozenBitmap
+                    if (isFrozen.get() && bmp != null && !bmp.isRecycled) {
+                        freezeAndAnalyzeBitmap(bmp, isFromGallery = true)
+                    }
+                }
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun recomputeFrozenOverlay() {
+        if (!isFrozen.get() || lastFrozenRawFaces.isEmpty()) return
+        val (results, certainCnt, suspectCnt) = buildOverlayFacesForVecs(lastFrozenRawFaces, lastFrozenFaceVecs)
+        applyOverlayAndChips(results, lastFrozenImgW, lastFrozenImgH, true)
+        hintText.text = when {
+            certainCnt > 0 && suspectCnt > 0 -> "${sensitivityLabel()} • Chắc chắn $certainCnt, nghi ngờ $suspectCnt • 2 ngón zoom, chạm tên xem hồ sơ"
+            certainCnt > 0 -> "${sensitivityLabel()} • Nhận diện $certainCnt/${results.size} HS • 2 ngón zoom, chạm tên xem hồ sơ"
+            suspectCnt > 0 -> "${sensitivityLabel()} • Nghi ngờ $suspectCnt HS • 2 ngón zoom, chạm khung vàng xác nhận"
+            else -> "${sensitivityLabel()} • Chưa khớp HS nào • Thử tăng độ nhạy hoặc đổi Tool"
+        }
+    }
+
+    private fun saveAnnotatedFacePhoto() {
+        val bmp = frozenBitmap ?: return
+        if (bmp.isRecycled) return
+        savePhotoBtn.isEnabled = false
+        savePhotoBtn.text = "⏳ Đang lưu..."
+        cameraExecutor.execute {
+            try {
+                val outBmp = bmp.copy(Bitmap.Config.ARGB_8888, true)
+                val canvas = Canvas(outBmp)
+                val w = outBmp.width.toFloat()
+                val h = outBmp.height.toFloat()
+                val baseUnit = min(w, h)
+                val strokeW = (baseUnit * 0.004f).coerceIn(2f, 8f)
+                val textSz = (baseUnit * 0.026f).coerceIn(18f, 44f)
+
+                val certPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(16, 185, 129); style = Paint.Style.STROKE; strokeWidth = strokeW
+                }
+                val suspPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(245, 158, 11); style = Paint.Style.STROKE; strokeWidth = strokeW
+                }
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(190, 15, 23, 42); style = Paint.Style.FILL
+                }
+                val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE; textSize = textSz; typeface = Typeface.DEFAULT_BOLD
+                }
+
+                var matchedCnt = 0
+                for (f in lastOverlayFaces) {
+                    val r = f.rect
+                    val isC = f.isCertain && f.candidates.isNotEmpty()
+                    if (isC) matchedCnt++
+                    canvas.drawRoundRect(r, strokeW * 2f, strokeW * 2f, if (isC) certPaint else suspPaint)
+                    val label = f.candidates.firstOrNull()?.let { c ->
+                        val pct = (c.score * 100f).toInt().coerceIn(0, 99)
+                        if (isC) "${c.student.hoTen} ($pct%)" else "? ${c.student.hoTen} ($pct%)"
+                    } ?: "?"
+                    val tw = txtPaint.measureText(label)
+                    val pad = textSz * 0.3f
+                    val bx = r.centerX() - (tw / 2f + pad)
+                    val by = (r.top - textSz - pad * 2f).coerceAtLeast(textSz * 2.2f)
+                    val bRect = RectF(bx.coerceIn(4f, max(4f, w - tw - pad * 2f - 4f)), by, (bx + tw + pad * 2f).coerceAtMost(w - 4f), by + textSz + pad * 1.4f)
+                    canvas.drawRoundRect(bRect, pad, pad, bgPaint)
+                    canvas.drawText(label, bRect.left + pad, bRect.bottom - pad * 0.6f, txtPaint)
+                }
+
+                // Header bar
+                val bannerH = (baseUnit * 0.055f).coerceIn(42f, 90f)
+                val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(195, 15, 23, 42) }
+                canvas.drawRect(0f, 0f, w, bannerH, bannerPaint)
+                val hTxtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE; textSize = bannerH * 0.45f; typeface = Typeface.DEFAULT_BOLD
+                }
+                val timeStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
+                val clsStr = if (classFilter.isNotEmpty() && classFilter != "ALL") "Lớp $classFilter • " else ""
+                canvas.drawText("${clsStr}Nhận diện: $matchedCnt / ${lastOverlayFaces.size} HS • $timeStr", bannerH * 0.35f, bannerH * 0.66f, hTxtPaint)
+
+                val fileName = "VnEdu_NhanDien_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())}.jpg"
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    val cv = ContentValues().apply {
+                        put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                        put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                        put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + "/VnEdu_Tools_DNT")
+                    }
+                    val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
+                    if (uri != null) {
+                        contentResolver.openOutputStream(uri)?.use { out -> outBmp.compress(Bitmap.CompressFormat.JPEG, 92, out) }
+                    }
+                } else {
+                    val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "VnEdu_Tools_DNT")
+                    if (!dir.exists()) dir.mkdirs()
+                    FileOutputStream(File(dir, fileName)).use { out -> outBmp.compress(Bitmap.CompressFormat.JPEG, 92, out) }
+                }
+                outBmp.recycle()
+                runOnUiThread {
+                    savePhotoBtn.isEnabled = true
+                    savePhotoBtn.text = "💾 Lưu ảnh"
+                    Toast.makeText(this, "✅ Đã lưu ảnh nhận diện vào Pictures/VnEdu_Tools_DNT", Toast.LENGTH_LONG).show()
+                }
+            } catch (e: Throwable) {
+                runOnUiThread {
+                    savePhotoBtn.isEnabled = true
+                    savePhotoBtn.text = "💾 Lưu ảnh"
+                    Toast.makeText(this, "❌ Lưu ảnh lỗi: ${e.message}", Toast.LENGTH_LONG).show()
+                }
+            }
         }
     }
 
@@ -5213,12 +5481,16 @@ class FaceScanActivity : ComponentActivity() {
     }
 
     private fun calibrateScore(modelId: String, rawSim: Float): Float {
-        val (suspect, certain, strong) = when (modelId) {
+        val delta = sensitivityThresholdDelta()
+        val (baseSus, baseCer, baseStr) = when (modelId) {
             "facenet_512" -> Triple(0.56f, 0.67f, 0.78f)
             "arcface_mbf" -> Triple(0.36f, 0.48f, 0.62f)
             "adaface_ir50" -> Triple(0.26f, 0.38f, 0.52f)
             else -> Triple(0.28f, 0.40f, 0.54f)
         }
+        val suspect = (baseSus + delta).coerceIn(0.15f, 0.80f)
+        val certain = (baseCer + delta).coerceIn(suspect + 0.06f, 0.88f)
+        val strong = (baseStr + delta).coerceIn(certain + 0.06f, 0.95f)
         return when {
             rawSim <= 0f -> 0f
             rawSim < suspect -> (rawSim / suspect) * 0.48f
@@ -5443,8 +5715,11 @@ class FaceScanActivity : ComponentActivity() {
             frozenImageView.scaleType = ImageView.ScaleType.FIT_CENTER
             frozenImageView.setImageBitmap(bmp)
             frozenImageView.visibility = View.VISIBLE
+            overlayView.resetPhotoTransform()
             flipBtn.visibility = View.GONE
             zoomBtn.visibility = View.GONE
+            torchBtn.visibility = View.GONE
+            savePhotoBtn.visibility = View.VISIBLE
             userCompactOverride = null
             applyOverlayAndChips(emptyList(), imgW, imgH, true)
             if (oldFrozen != null && oldFrozen != bmp) {
@@ -5475,7 +5750,7 @@ class FaceScanActivity : ComponentActivity() {
         det.process(inputImg)
             .addOnSuccessListener(cameraExecutor) { rawFaces ->
                 if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@addOnSuccessListener
-                val limited = rawFaces.sortedByDescending { it.boundingBox.width() * it.boundingBox.height() }.take(15)
+                val limited = rawFaces.sortedByDescending { it.boundingBox.width() * it.boundingBox.height() }.take(45)
                 val faceVecsList = List(limited.size) { LinkedHashMap<String, FloatArray>() }
                 lastFrozenRawFaces = limited
                 lastFrozenFaceVecs = faceVecsList
@@ -5978,10 +6253,112 @@ class FaceScanActivity : ComponentActivity() {
             style = Paint.Style.STROKE
             strokeWidth = dp(2f).toFloat()
         }
+        private var photoZoom = 1f
+        private var photoPanX = 0f
+        private var photoPanY = 0f
+        private var hadMultiTouch = false
+        private var lastTouchX = 0f
+        private var lastTouchY = 0f
+        private var activePointerId = MotionEvent.INVALID_POINTER_ID
+        private var lastPinchEndMs = 0L
+
+        fun resetPhotoTransform() {
+            photoZoom = 1f
+            photoPanX = 0f
+            photoPanY = 0f
+            applyFrozenImageTransform()
+            invalidate()
+        }
+
+        private fun clampPhotoPan() {
+            val vw = width.toFloat()
+            val vh = height.toFloat()
+            if (vw <= 0f || vh <= 0f || photoZoom <= 1.01f) {
+                photoZoom = 1f
+                photoPanX = 0f
+                photoPanY = 0f
+                return
+            }
+            val baseScale = min(vw / srcW.toFloat(), vh / srcH.toFloat())
+            val scaledW = srcW * baseScale * photoZoom
+            val scaledH = srcH * baseScale * photoZoom
+            val maxPanX = max(0f, (scaledW - vw) / 2f + dp(40f))
+            val maxPanY = max(0f, (scaledH - vh) / 2f + dp(72f))
+            photoPanX = photoPanX.coerceIn(-maxPanX, maxPanX)
+            photoPanY = photoPanY.coerceIn(-maxPanY, maxPanY)
+        }
+
+        private fun applyFrozenImageTransform() {
+            val vw = frozenImageView.width.toFloat().let { if (it > 0f) it else width.toFloat() }
+            val vh = frozenImageView.height.toFloat().let { if (it > 0f) it else height.toFloat() }
+            if (vw > 0f && vh > 0f) {
+                frozenImageView.pivotX = vw / 2f
+                frozenImageView.pivotY = vh / 2f
+            }
+            frozenImageView.scaleX = photoZoom
+            frozenImageView.scaleY = photoZoom
+            frozenImageView.translationX = photoPanX
+            frozenImageView.translationY = photoPanY
+        }
+
+        private fun zoomPhotoAround(targetZoom: Float, focusX: Float, focusY: Float) {
+            val vw = width.toFloat()
+            val vh = height.toFloat()
+            if (vw <= 0f || vh <= 0f) return
+            val oldZ = photoZoom
+            val newZ = targetZoom.coerceIn(1f, 6f)
+            if (newZ <= 1.01f) {
+                photoZoom = 1f
+                photoPanX = 0f
+                photoPanY = 0f
+            } else {
+                val ratio = newZ / oldZ
+                photoPanX = (focusX - vw / 2f) * (1f - ratio) + photoPanX * ratio
+                photoPanY = (focusY - vh / 2f) * (1f - ratio) + photoPanY * ratio
+                photoZoom = newZ
+                clampPhotoPan()
+            }
+            applyFrozenImageTransform()
+            invalidate()
+        }
+
         private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 if (!isFrozen.get()) {
                     applyCameraZoom(currentZoomRatio * detector.scaleFactor)
+                } else {
+                    zoomPhotoAround(photoZoom * detector.scaleFactor, detector.focusX, detector.focusY)
+                }
+                return true
+            }
+        })
+
+        private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!isFrozen.get()) return false
+                if (photoZoom > 1.25f) {
+                    resetPhotoTransform()
+                } else {
+                    zoomPhotoAround(2.8f, e.x, e.y)
+                }
+                return true
+            }
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (hadMultiTouch || scaleDetector.isInProgress || (e.eventTime - lastPinchEndMs < 350L)) return false
+                val x = e.x
+                val y = e.y
+                for (t in hitTargets) {
+                    if (t.rect.contains(x, y)) {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        onStudentTapped(t.isCertain, t.candidates, t.faceIndex)
+                        return true
+                    }
+                }
+                if (!isFrozen.get()) {
+                    focusAtScreenPoint(x, y)
                 }
                 return true
             }
@@ -6210,13 +6587,25 @@ class FaceScanActivity : ComponentActivity() {
 
             val vw = width.toFloat()
             val vh = height.toFloat()
-            val scale = if (isFitCenter) {
+            val baseScale = if (isFitCenter) {
                 min(vw / srcW.toFloat(), vh / srcH.toFloat())
             } else {
                 max(vw / srcW.toFloat(), vh / srcH.toFloat())
             }
-            val dx = (vw - srcW * scale) / 2f
-            val dy = (vh - srcH * scale) / 2f
+            val baseDx = (vw - srcW * baseScale) / 2f
+            val baseDy = (vh - srcH * baseScale) / 2f
+            val scale: Float
+            val dx: Float
+            val dy: Float
+            if (isFrozen.get() && (photoZoom != 1f || photoPanX != 0f || photoPanY != 0f)) {
+                scale = baseScale * photoZoom
+                dx = vw / 2f + (baseDx - vw / 2f) * photoZoom + photoPanX
+                dy = vh / 2f + (baseDy - vh / 2f) * photoZoom + photoPanY
+            } else {
+                scale = baseScale
+                dx = baseDx
+                dy = baseDy
+            }
 
             val multiCrowd = faces.size >= 3
             nameTextPaint.textSize = TypedValue.applyDimension(
@@ -6473,17 +6862,57 @@ class FaceScanActivity : ComponentActivity() {
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             scaleDetector.onTouchEvent(event)
-            if (event.action == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
-                val x = event.x
-                val y = event.y
-                for (t in hitTargets) {
-                    if (t.rect.contains(x, y)) {
-                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
-                        onStudentTapped(t.isCertain, t.candidates, t.faceIndex)
-                        return true
+            gestureDetector.onTouchEvent(event)
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    hadMultiTouch = false
+                    activePointerId = event.getPointerId(0)
+                    lastTouchX = event.x
+                    lastTouchY = event.y
+                }
+                MotionEvent.ACTION_POINTER_DOWN -> {
+                    hadMultiTouch = true
+                    lastPinchEndMs = event.eventTime
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (isFrozen.get() && !scaleDetector.isInProgress && event.pointerCount == 1 && photoZoom > 1.01f) {
+                        val idx = event.findPointerIndex(activePointerId)
+                        if (idx >= 0) {
+                            val nx = event.getX(idx)
+                            val ny = event.getY(idx)
+                            if (event.eventTime - lastPinchEndMs >= 120L) {
+                                photoPanX += (nx - lastTouchX)
+                                photoPanY += (ny - lastTouchY)
+                                clampPhotoPan()
+                                applyFrozenImageTransform()
+                                invalidate()
+                            }
+                            lastTouchX = nx
+                            lastTouchY = ny
+                        }
                     }
                 }
-                focusAtScreenPoint(x, y)
+                MotionEvent.ACTION_POINTER_UP -> {
+                    hadMultiTouch = true
+                    lastPinchEndMs = event.eventTime
+                    val upIdx = event.actionIndex
+                    val upId = event.getPointerId(upIdx)
+                    if (upId == activePointerId) {
+                        val newIdx = if (upIdx == 0) 1 else 0
+                        if (newIdx < event.pointerCount) {
+                            activePointerId = event.getPointerId(newIdx)
+                            lastTouchX = event.getX(newIdx)
+                            lastTouchY = event.getY(newIdx)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
+                }
+            }
+            if (scaleDetector.isInProgress) {
+                hadMultiTouch = true
+                lastPinchEndMs = event.eventTime
             }
             return true
         }
@@ -8295,12 +8724,15 @@ class IdPhotoStudioActivity : ComponentActivity() {
         RED("Đỏ", 0xFFD32F2F.toInt(), 0xFFB71C1C.toInt())
     }
 
-    private enum class UniformMode(val label: String) {
-        NONE("Không đổi"),
-        WHITE_SCARF("Sơ mi + Khăn quàng"),
-        WHITE_SHIRT("Sơ mi trắng"),
-        SHIRT_TIE("Sơ mi + Cà vạt"),
-        VEST("Vest học sinh")
+    private enum class UniformMode(val label: String, val assetFile: String) {
+        NONE("Không đổi", ""),
+        WHITE_SCARF("Sơ mi + Khăn quàng", "white_shirt_scarf.png"),
+        WHITE_SHIRT_BOY("Sơ mi trắng nam", "white_shirt_boy.png"),
+        WHITE_SHIRT_GIRL("Sơ mi cổ sen nữ", "white_shirt_girl.png"),
+        POLO_NAVY("Polo đồng phục", "polo_white_navy.png"),
+        GILE_NAVY("Sơ mi + Gile len", "gile_navy_shirt.png"),
+        SHIRT_TIE("Sơ mi + Cà vạt", "white_shirt_tie.png"),
+        VEST("Vest học sinh", "navy_vest_shirt.png")
     }
 
     private var studentName: String = ""
@@ -8353,8 +8785,12 @@ class IdPhotoStudioActivity : ComponentActivity() {
     private var manualBrightness: Float = 0f // -40..+40
     private var manualContrast: Float = 1.0f // 0.75..1.35
     private var cropZoom: Float = 1.0f       // 0.85..1.35
-    private var uniformYOffset: Float = 0f   // -0.15..+0.15
-    private var uniformScale: Float = 1.0f   // 0.80..1.25
+    private var uniformXOffset: Float = 0f   // -0.25..+0.25
+    private var uniformYOffset: Float = 0f   // -0.20..+0.20
+    private var uniformScale: Float = 1.0f   // 0.65..1.65
+    private var uniformRotationDeg: Float = 0f // -25..+25
+    private val uniformBitmapCache = HashMap<String, Bitmap>()
+    private var lastTouchRenderMs: Long = 0L
 
     private val ratioButtons = mutableMapOf<RatioMode, TextView>()
     private val bgButtons = mutableMapOf<BgMode, TextView>()
@@ -8628,10 +9064,81 @@ class IdPhotoStudioActivity : ComponentActivity() {
             setBackgroundColor(0xFF060B16.toInt())
             setPadding(dp(16), dp(12), dp(16), dp(12))
         }
+        var uPrevX = 0f
+        var uPrevY = 0f
+        var uPrevSpan = 0f
+        var uPrevAngle = 0f
+        var uMultiTouch = false
         resultImageView = ImageView(this).apply {
             scaleType = ImageView.ScaleType.FIT_CENTER
             background = roundedBg(0xFF111827.toInt(), 12, 0xFF334155.toInt(), 1)
             setPadding(dp(3), dp(3), dp(3), dp(3))
+            setOnTouchListener { v, ev ->
+                if (uniformMode == UniformMode.NONE) return@setOnTouchListener false
+                v.parent?.requestDisallowInterceptTouchEvent(true)
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        uMultiTouch = false
+                        uPrevX = ev.x
+                        uPrevY = ev.y
+                    }
+                    MotionEvent.ACTION_POINTER_DOWN -> {
+                        if (ev.pointerCount >= 2) {
+                            uMultiTouch = true
+                            val dx = ev.getX(1) - ev.getX(0)
+                            val dy = ev.getY(1) - ev.getY(0)
+                            uPrevSpan = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(10f)
+                            uPrevAngle = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                        }
+                    }
+                    MotionEvent.ACTION_MOVE -> {
+                        var changed = false
+                        if (ev.pointerCount >= 2) {
+                            uMultiTouch = true
+                            val dx = ev.getX(1) - ev.getX(0)
+                            val dy = ev.getY(1) - ev.getY(0)
+                            val span = kotlin.math.hypot(dx.toDouble(), dy.toDouble()).toFloat().coerceAtLeast(10f)
+                            val angle = Math.toDegrees(kotlin.math.atan2(dy.toDouble(), dx.toDouble())).toFloat()
+                            if (uPrevSpan > 10f) {
+                                val ratio = (span / uPrevSpan).coerceIn(0.85f, 1.18f)
+                                uniformScale = (uniformScale * ratio).coerceIn(0.65f, 1.65f)
+                                var dAng = angle - uPrevAngle
+                                if (dAng > 180f) dAng -= 360f
+                                if (dAng < -180f) dAng += 360f
+                                if (abs(dAng) < 30f) {
+                                    uniformRotationDeg = (uniformRotationDeg + dAng).coerceIn(-25f, 25f)
+                                }
+                                changed = true
+                            }
+                            uPrevSpan = span
+                            uPrevAngle = angle
+                        } else if (!uMultiTouch && ev.pointerCount == 1) {
+                            val vw = max(1f, v.width.toFloat())
+                            val vh = max(1f, v.height.toFloat())
+                            val moveX = (ev.x - uPrevX) / vw
+                            val moveY = (ev.y - uPrevY) / vh
+                            uniformXOffset = (uniformXOffset + moveX * 1.15f).coerceIn(-0.25f, 0.25f)
+                            uniformYOffset = (uniformYOffset + moveY * 1.15f).coerceIn(-0.20f, 0.20f)
+                            uPrevX = ev.x
+                            uPrevY = ev.y
+                            changed = true
+                        }
+                        if (changed) {
+                            val now = System.currentTimeMillis()
+                            if (now - lastTouchRenderMs >= 45L) {
+                                lastTouchRenderMs = now
+                                renderCompositeAsync()
+                            }
+                        }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        uMultiTouch = false
+                        uPrevSpan = 0f
+                        renderCompositeAsync()
+                    }
+                }
+                true
+            }
         }
         editorProgress = ProgressBar(this).apply {
             visibility = View.GONE
@@ -8731,20 +9238,27 @@ class IdPhotoStudioActivity : ComponentActivity() {
             textSize = 12f
             setPadding(0, 0, dp(8), 0)
         })
-        uniformAdjustRow.addView(makeSmallNudge("↑ Lên") {
-            uniformYOffset = max(-0.15f, uniformYOffset - 0.018f)
+        uniformAdjustRow.addView(makeSmallNudge("↺ Tự căn") {
+            uniformXOffset = 0f
+            uniformYOffset = 0f
+            uniformScale = 1.0f
+            uniformRotationDeg = 0f
             renderCompositeAsync()
         })
-        uniformAdjustRow.addView(makeSmallNudge("↓ Xuống") {
-            uniformYOffset = min(0.15f, uniformYOffset + 0.018f)
+        uniformAdjustRow.addView(makeSmallNudge("⟲ -2°") {
+            uniformRotationDeg = max(-25f, uniformRotationDeg - 2f)
+            renderCompositeAsync()
+        })
+        uniformAdjustRow.addView(makeSmallNudge("⟳ +2°") {
+            uniformRotationDeg = min(25f, uniformRotationDeg + 2f)
             renderCompositeAsync()
         })
         uniformAdjustRow.addView(makeSmallNudge("− Nhỏ") {
-            uniformScale = max(0.78f, uniformScale - 0.05f)
+            uniformScale = max(0.65f, uniformScale - 0.05f)
             renderCompositeAsync()
         })
         uniformAdjustRow.addView(makeSmallNudge("+ To") {
-            uniformScale = min(1.30f, uniformScale + 0.05f)
+            uniformScale = min(1.65f, uniformScale + 0.05f)
             renderCompositeAsync()
         })
         controlsCol.addView(uniformAdjustRow)
@@ -9475,216 +9989,101 @@ class IdPhotoStudioActivity : ComponentActivity() {
         return out
     }
 
+    private fun loadUniformBitmap(assetFile: String): Bitmap? {
+        if (assetFile.isEmpty()) return null
+        uniformBitmapCache[assetFile]?.let { if (!it.isRecycled) return it }
+        return try {
+            assets.open("flutter_assets/assets/id_photo_uniforms/$assetFile").use { stream ->
+                val bmp = BitmapFactory.decodeStream(stream)
+                if (bmp != null) uniformBitmapCache[assetFile] = bmp
+                bmp
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun measureMaskShoulders(face: RectF, w: Float, h: Float): Pair<Float, Float> {
+        val mask = personMaskAlpha
+        val fallbackCx = face.centerX() * w
+        val fallbackW = face.width() * w * 2.55f
+        if (mask == null || maskW <= 0 || maskH <= 0) return Pair(fallbackCx, fallbackW)
+        val probeYNorm = (face.bottom + face.height() * 0.42f).coerceIn(0.55f, 0.92f)
+        val my = (probeYNorm * maskH).toInt().coerceIn(0, maskH - 1)
+        var leftX = -1
+        var rightX = -1
+        val rowOff = my * maskW
+        for (x in 0 until maskW) {
+            if (mask[rowOff + x] > 0.45f) {
+                if (leftX < 0) leftX = x
+                rightX = x
+            }
+        }
+        if (leftX < 0 || rightX <= leftX) return Pair(fallbackCx, fallbackW)
+        val sx = w / maskW.toFloat()
+        val mLeft = leftX * sx
+        val mRight = rightX * sx
+        val measuredW = (mRight - mLeft).coerceIn(face.width() * w * 1.9f, w * 1.15f)
+        val measuredCx = ((mLeft + mRight) / 2f).coerceIn(fallbackCx - face.width() * w * 0.25f, fallbackCx + face.width() * w * 0.25f)
+        return Pair(measuredCx, measuredW)
+    }
+
     private fun drawStudentUniform(canvas: Canvas, w: Float, h: Float, face: RectF) {
-        val cx = face.centerX() * w
+        val uniformBmp = loadUniformBitmap(uniformMode.assetFile) ?: return
+        val faceCx = face.centerX() * w
         val faceW = face.width() * w
+        val faceH = face.height() * h
         val chinY = face.bottom * h
-        val neckY = chinY + faceW * 0.14f + uniformYOffset * h
-        val shoulderW = faceW * 2.48f * uniformScale
-        val neckHalfW = faceW * 0.34f * uniformScale
-        val shoulderDropY = neckY + faceW * 0.42f * uniformScale
+
+        // Tự động đo vai thực tế từ ML Kit Segmentation Mask để áo ôm khít vai & che trọn áo cũ không cần chỉnh tay
+        val (maskShoulderCx, maskShoulderW) = measureMaskShoulders(face, w, h)
+        val autoCx = faceCx * 0.65f + maskShoulderCx * 0.35f
+        val targetShirtW = max(faceW * 2.68f, maskShoulderW * 1.16f) * uniformScale
+        val targetShirtH = targetShirtW * (uniformBmp.height.toFloat() / max(1f, uniformBmp.width.toFloat()))
+
+        val cx = autoCx + uniformXOffset * w
+        // Trong ảnh chuẩn 512x512 của mẫu áo, mép trên cổ áo nằm tại ~4.7% chiều cao, đỉnh hõm cổ tại ~15%
+        val collarTopY = chinY + faceH * 0.015f + uniformYOffset * h
 
         canvas.save()
-
-        // 1. Base white shirt body (covers shoulders and chest smoothly)
-        val shirtPath = Path().apply {
-            moveTo(cx - neckHalfW * 1.15f, neckY)
-            cubicTo(
-                cx - shoulderW * 0.32f, neckY + faceW * 0.08f,
-                cx - shoulderW * 0.48f, shoulderDropY * 0.98f,
-                cx - shoulderW * 0.54f, h + 10f
-            )
-            lineTo(cx + shoulderW * 0.54f, h + 10f)
-            cubicTo(
-                cx + shoulderW * 0.48f, shoulderDropY * 0.98f,
-                cx + shoulderW * 0.32f, neckY + faceW * 0.08f,
-                cx + neckHalfW * 1.15f, neckY
-            )
-            // V-opening under neck so natural neck skin stays visible
-            lineTo(cx, neckY + faceW * 0.46f * uniformScale)
-            close()
+        if (abs(uniformRotationDeg) > 0.1f) {
+            canvas.rotate(uniformRotationDeg, cx, collarTopY + targetShirtH * 0.12f)
         }
 
-        val shirtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(
-                cx - shoulderW * 0.5f, neckY,
-                cx + shoulderW * 0.5f, h,
-                intArrayOf(0xFFF8FAFC.toInt(), 0xFFFFFFFF.toInt(), 0xFFE2E8F0.toInt()),
-                floatArrayOf(0f, 0.55f, 1f),
+        // Bóng đổ mềm tự nhiên dưới cằm lên vùng cổ áo
+        val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, collarTopY + faceH * 0.06f, faceW * 0.55f,
+                Color.argb(46, 0, 0, 0), Color.TRANSPARENT,
                 Shader.TileMode.CLAMP
             )
         }
-        canvas.drawPath(shirtPath, shirtPaint)
 
-        // Subtle shoulder crease shading
-        val creasePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0x2264748B
-            style = Paint.Style.STROKE
-            strokeWidth = max(2f, w * 0.005f)
+        val dstRect = RectF(
+            cx - targetShirtW / 2f,
+            collarTopY - targetShirtH * 0.045f,
+            cx + targetShirtW / 2f,
+            collarTopY + targetShirtH * 0.955f
+        )
+
+        val shirtPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        // Đồng bộ nhẹ độ sáng với ảnh chụp thực tế để áo hòa nhập tự nhiên
+        if (abs(manualBrightness) > 1f) {
+            val b = manualBrightness * 0.45f
+            shirtPaint.colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
+                1f, 0f, 0f, 0f, b,
+                0f, 1f, 0f, 0f, b,
+                0f, 0f, 1f, 0f, b,
+                0f, 0f, 0f, 1f, 0f
+            )))
         }
-        canvas.drawLine(cx, neckY + faceW * 0.45f * uniformScale, cx, h, creasePaint)
-
-        // Shirt buttons (when not covered by scarf/tie)
-        if (uniformMode == UniformMode.WHITE_SHIRT) {
-            val btnPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFCBD5E1.toInt() }
-            val btnStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = 0xFF94A3B8.toInt()
-                style = Paint.Style.STROKE
-                strokeWidth = 1.5f
-            }
-            for (i in 1..3) {
-                val by = neckY + faceW * (0.48f + i * 0.25f) * uniformScale
-                if (by < h - 10f) {
-                    canvas.drawCircle(cx, by, faceW * 0.032f, btnPaint)
-                    canvas.drawCircle(cx, by, faceW * 0.032f, btnStroke)
-                }
-            }
-        }
-
-        // 2. Crisp white shirt collar (left & right lapels)
-        val collarFill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = LinearGradient(cx, neckY, cx, neckY + faceW * 0.5f, 0xFFFFFFFF.toInt(), 0xFFE2E8F0.toInt(), Shader.TileMode.CLAMP)
-        }
-        val collarBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFFCBD5E1.toInt()
-            style = Paint.Style.STROKE
-            strokeWidth = max(1.8f, w * 0.004f)
-        }
-        val leftCollar = Path().apply {
-            moveTo(cx - neckHalfW * 1.15f, neckY - faceW * 0.05f)
-            lineTo(cx - neckHalfW * 1.65f, neckY + faceW * 0.30f * uniformScale)
-            lineTo(cx - faceW * 0.03f, neckY + faceW * 0.48f * uniformScale)
-            lineTo(cx, neckY + faceW * 0.34f * uniformScale)
-            close()
-        }
-        val rightCollar = Path().apply {
-            moveTo(cx + neckHalfW * 1.15f, neckY - faceW * 0.05f)
-            lineTo(cx + neckHalfW * 1.65f, neckY + faceW * 0.30f * uniformScale)
-            lineTo(cx + faceW * 0.03f, neckY + faceW * 0.48f * uniformScale)
-            lineTo(cx, neckY + faceW * 0.34f * uniformScale)
-            close()
-        }
-        canvas.drawPath(leftCollar, collarFill)
-        canvas.drawPath(leftCollar, collarBorder)
-        canvas.drawPath(rightCollar, collarFill)
-        canvas.drawPath(rightCollar, collarBorder)
-
-        // 3. Variant details: Red Scarf / Necktie / Vest Blazer
-        when (uniformMode) {
-            UniformMode.WHITE_SCARF -> {
-                val scarfGrad = LinearGradient(
-                    cx - neckHalfW * 2f, neckY,
-                    cx + neckHalfW * 2f, h,
-                    intArrayOf(0xFFE53935.toInt(), 0xFFC62828.toInt(), 0xFFB71C1C.toInt()),
-                    floatArrayOf(0f, 0.55f, 1f),
-                    Shader.TileMode.CLAMP
-                )
-                val scarfPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { shader = scarfGrad }
-                val scarfShadow = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = 0x447F1D1D
-                    style = Paint.Style.STROKE
-                    strokeWidth = max(2f, w * 0.005f)
-                }
-                // Scarf wrap around collar
-                val wrapPath = Path().apply {
-                    moveTo(cx - neckHalfW * 1.50f, neckY + faceW * 0.08f * uniformScale)
-                    quadTo(cx - neckHalfW * 1.35f, neckY + faceW * 0.34f * uniformScale, cx - faceW * 0.08f, neckY + faceW * 0.48f * uniformScale)
-                    lineTo(cx + faceW * 0.08f, neckY + faceW * 0.48f * uniformScale)
-                    quadTo(cx + neckHalfW * 1.35f, neckY + faceW * 0.34f * uniformScale, cx + neckHalfW * 1.50f, neckY + faceW * 0.08f * uniformScale)
-                    lineTo(cx + neckHalfW * 1.12f, neckY + faceW * 0.02f * uniformScale)
-                    quadTo(cx, neckY + faceW * 0.42f * uniformScale, cx - neckHalfW * 1.12f, neckY + faceW * 0.02f * uniformScale)
-                    close()
-                }
-                canvas.drawPath(wrapPath, scarfPaint)
-                canvas.drawPath(wrapPath, scarfShadow)
-
-                // Flowing scarf tails
-                val tailL = Path().apply {
-                    moveTo(cx - faceW * 0.09f, neckY + faceW * 0.46f * uniformScale)
-                    lineTo(cx - faceW * 0.30f * uniformScale, h + 10f)
-                    lineTo(cx - faceW * 0.01f, h + 10f)
-                    lineTo(cx + faceW * 0.02f, neckY + faceW * 0.50f * uniformScale)
-                    close()
-                }
-                val tailR = Path().apply {
-                    moveTo(cx + faceW * 0.09f, neckY + faceW * 0.46f * uniformScale)
-                    lineTo(cx + faceW * 0.30f * uniformScale, h + 10f)
-                    lineTo(cx + faceW * 0.01f, h + 10f)
-                    lineTo(cx - faceW * 0.02f, neckY + faceW * 0.50f * uniformScale)
-                    close()
-                }
-                canvas.drawPath(tailL, scarfPaint)
-                canvas.drawPath(tailR, scarfPaint)
-                canvas.drawPath(tailL, scarfShadow)
-                canvas.drawPath(tailR, scarfShadow)
-
-                // Scarf knot
-                val knotRect = RectF(
-                    cx - faceW * 0.12f * uniformScale,
-                    neckY + faceW * 0.36f * uniformScale,
-                    cx + faceW * 0.12f * uniformScale,
-                    neckY + faceW * 0.56f * uniformScale
-                )
-                canvas.drawRoundRect(knotRect, faceW * 0.05f, faceW * 0.05f, scarfPaint)
-                canvas.drawRoundRect(knotRect, faceW * 0.05f, faceW * 0.05f, scarfShadow)
-            }
-            UniformMode.SHIRT_TIE, UniformMode.VEST -> {
-                val tiePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = LinearGradient(cx, neckY, cx, h, 0xFF1E3A8A.toInt(), 0xFF0F172A.toInt(), Shader.TileMode.CLAMP)
-                }
-                val tieKnot = Path().apply {
-                    moveTo(cx - faceW * 0.10f * uniformScale, neckY + faceW * 0.34f * uniformScale)
-                    lineTo(cx + faceW * 0.10f * uniformScale, neckY + faceW * 0.34f * uniformScale)
-                    lineTo(cx + faceW * 0.06f * uniformScale, neckY + faceW * 0.52f * uniformScale)
-                    lineTo(cx - faceW * 0.06f * uniformScale, neckY + faceW * 0.52f * uniformScale)
-                    close()
-                }
-                val tieBody = Path().apply {
-                    moveTo(cx - faceW * 0.06f * uniformScale, neckY + faceW * 0.50f * uniformScale)
-                    lineTo(cx + faceW * 0.06f * uniformScale, neckY + faceW * 0.50f * uniformScale)
-                    lineTo(cx + faceW * 0.13f * uniformScale, h + 10f)
-                    lineTo(cx - faceW * 0.13f * uniformScale, h + 10f)
-                    close()
-                }
-                canvas.drawPath(tieBody, tiePaint)
-                canvas.drawPath(tieKnot, tiePaint)
-
-                if (uniformMode == UniformMode.VEST) {
-                    val blazerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        shader = LinearGradient(cx - shoulderW * 0.5f, neckY, cx + shoulderW * 0.5f, h, 0xFF1E293B.toInt(), 0xFF0F172A.toInt(), Shader.TileMode.CLAMP)
-                    }
-                    val leftJacket = Path().apply {
-                        moveTo(cx - neckHalfW * 1.25f, neckY - faceW * 0.03f)
-                        cubicTo(
-                            cx - shoulderW * 0.34f, neckY + faceW * 0.08f,
-                            cx - shoulderW * 0.50f, shoulderDropY,
-                            cx - shoulderW * 0.56f, h + 10f
-                        )
-                        lineTo(cx - faceW * 0.06f * uniformScale, h + 10f)
-                        lineTo(cx - neckHalfW * 1.05f, neckY + faceW * 0.25f * uniformScale)
-                        close()
-                    }
-                    val rightJacket = Path().apply {
-                        moveTo(cx + neckHalfW * 1.25f, neckY - faceW * 0.03f)
-                        cubicTo(
-                            cx + shoulderW * 0.34f, neckY + faceW * 0.08f,
-                            cx + shoulderW * 0.50f, shoulderDropY,
-                            cx + shoulderW * 0.56f, h + 10f
-                        )
-                        lineTo(cx + faceW * 0.06f * uniformScale, h + 10f)
-                        lineTo(cx + neckHalfW * 1.05f, neckY + faceW * 0.25f * uniformScale)
-                        close()
-                    }
-                    canvas.drawPath(leftJacket, blazerPaint)
-                    canvas.drawPath(rightJacket, blazerPaint)
-                }
-            }
-            else -> {}
-        }
-
+        canvas.drawBitmap(uniformBmp, null, dstRect, shirtPaint)
+        canvas.drawOval(
+            RectF(cx - faceW * 0.42f, collarTopY - faceH * 0.02f, cx + faceW * 0.42f, collarTopY + faceH * 0.16f),
+            shadowPaint
+        )
         canvas.restore()
     }
-
     private fun setEditorBusy(busy: Boolean, msg: String) {
         editorProgress.visibility = if (busy) View.VISIBLE else View.GONE
         editorStatusText.text = msg

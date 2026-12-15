@@ -615,13 +615,14 @@ class FaceRecognitionService {
     final st = await refreshModelsState();
     final out = <Map<String, dynamic>>[];
     for (final m in modelCatalog) {
-      if (!st.enabledIds.contains(m.id)) continue;
+      final isEn = st.enabledIds.contains(m.id);
       if (m.builtIn) {
         out.add({
           'id': m.id,
           'name': m.shortName,
           'path': '',
           'weight': m.weight,
+          'enabled': isEn,
         });
       } else {
         final f = await _getModelFile(m.id);
@@ -631,6 +632,7 @@ class FaceRecognitionService {
             'name': m.shortName,
             'path': f.path,
             'weight': m.weight,
+            'enabled': isEn,
           });
         }
       }

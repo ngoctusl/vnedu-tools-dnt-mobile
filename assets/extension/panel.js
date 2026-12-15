@@ -3715,8 +3715,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const sdbPcThamNien = document.getElementById('sdbPcThamNien');
     const sdbPcChucVu = document.getElementById('sdbPcChucVu');
     const sdbPcKhuVuc = document.getElementById('sdbPcKhuVuc');
+    const sdbPcVuotKhung = document.getElementById('sdbPcVuotKhung');
     const sdbPcUuDai = document.getElementById('sdbPcUuDai');
+    const sdbPcThuHut = document.getElementById('sdbPcThuHut');
     const sdbPcKhac = document.getElementById('sdbPcKhac');
+    const sdbCap200Chk = document.getElementById('sdbCap200Chk');
+    const sdbSyncFromSchoolOtBtn = document.getElementById('sdbSyncFromSchoolOtBtn');
     const sdbTyLeThuaGio = document.getElementById('sdbTyLeThuaGio');
     const sdbResOtPctLbl = document.getElementById('sdbResOtPctLbl');
     const sdbHeSoDisplay = document.getElementById('sdbHeSoDisplay');
@@ -3938,32 +3942,40 @@ document.addEventListener('DOMContentLoaded', () => {
         const heSo = getCurrentSalaryHeSo();
         const luongCoSo = Math.max(0, parseFloat(sdbLuongCoSo?.value) || 2530000);
         const pcTnPct = Math.max(0, parseFloat(sdbPcThamNien?.value) || 0);
+        const pcVkPct = Math.max(0, parseFloat(sdbPcVuotKhung?.value) || 0);
         const pcCv = Math.max(0, parseFloat(sdbPcChucVu?.value) || 0);
         const pcKv = Math.max(0, parseFloat(sdbPcKhuVuc?.value) || 0);
         const pcUdPct = Math.max(0, parseFloat(sdbPcUuDai?.value) || 0);
+        const pcThPct = Math.max(0, parseFloat(sdbPcThuHut?.value) || 0);
         const pcKhac = Math.max(0, parseFloat(sdbPcKhac?.value) || 0);
         const tyLeThuaPct = Math.max(1, parseFloat(sdbTyLeThuaGio?.value) || 150);
         const tyLeThuaMul = tyLeThuaPct / 100;
+        const cap200 = sdbCap200Chk ? sdbCap200Chk.checked : true;
 
         if (sdbHeSoDisplay) sdbHeSoDisplay.textContent = `HS: ${heSo.toFixed(2)}`;
         if (sdbResOtPctLbl) sdbResOtPctLbl.textContent = String(tyLeThuaPct);
 
-        // Theo TT 21/2025/TT-BGDĐT & giải đáp Bộ GD&ĐT (02/2026):
-        // PC thâm niên + PC ưu đãi/thu hút tính trên (HSL + PC CV); PC khu vực & PC khác cộng trực tiếp theo hệ số
-        const tongHeSoThang = (heSo + pcCv) * (1 + (pcTnPct + pcUdPct) / 100) + pcKv + pcKhac;
+        // Chuẩn hóa 100% theo Điều 5 TT 21/2025/TT-BGDĐT (đồng nhất với tab Thừa giờ toàn trường):
+        // Tổng HS tháng = (HSL + PC CV + HSL * VK%) * (1 + TN% + PC ưu đãi% + PC thu hút%) + PC khu vực + PC khác
+        const baseHsForPct = heSo + pcCv + heSo * (pcVkPct / 100);
+        const tongHeSoThang = baseHsForPct * (1 + (pcTnPct + pcUdPct + pcThPct) / 100) + pcKv + pcKhac;
         const tongLuong12Thang = tongHeSoThang * luongCoSo * 12;
         const tien1TietChuan = tongLuong12Thang / (dinhMuc * 52);
         const tien1TietThem = tien1TietChuan * tyLeThuaMul;
 
-        const dinhMucThuc = Math.max(0, (dinhMuc - kiemNhiem) * soTuan);
-        const chenhLech = signedCount - dinhMucThuc;
+        const extraTotal = kiemNhiem * soTuan;
+        const totalWithExtra = signedCount + extraTotal;
+        const dinhMucGoc = dinhMuc * soTuan;
+        const dinhMucThuc = Math.max(0, dinhMucGoc - extraTotal);
+        const chenhLech = totalWithExtra - dinhMucGoc;
         const soTietThua = Math.max(0, chenhLech);
         const maxCapSdb = Math.max(1, parseInt(window.__dntActiveMaxCapPeriods, 10) || 200);
-        const soTietThanhToan = Math.min(soTietThua, maxCapSdb);
+        const soTietThanhToan = cap200 ? Math.min(soTietThua, maxCapSdb) : soTietThua;
         const tongTien = soTietThanhToan * tien1TietThem;
 
-        sdbResSigned.textContent = scope.projectedAddedCount > 0 ? `${signedCount} (+${scope.projectedAddedCount} T${scope.projectedWeek})` : String(signedCount);
-        sdbResQuota.textContent = Number.isInteger(dinhMucThuc) ? String(dinhMucThuc) : dinhMucThuc.toFixed(1);
+        const signedBaseStr = scope.projectedAddedCount > 0 ? `${signedCount} (+${scope.projectedAddedCount} T${scope.projectedWeek})` : String(signedCount);
+        sdbResSigned.textContent = extraTotal > 0 ? `${signedBaseStr} + ${Number.isInteger(extraTotal) ? extraTotal : extraTotal.toFixed(1)} CN/KN` : signedBaseStr;
+        sdbResQuota.textContent = Number.isInteger(dinhMucGoc) ? String(dinhMucGoc) : dinhMucGoc.toFixed(1);
         if (chenhLech > 0) {
             sdbResOvertime.textContent = `+${Number.isInteger(chenhLech) ? chenhLech : chenhLech.toFixed(1)}`;
             sdbResOvertime.style.color = '#047857';
@@ -3978,7 +3990,7 @@ document.addEventListener('DOMContentLoaded', () => {
         sdbResUnitOt.textContent = fmtVnd(tien1TietThem);
         sdbResTotalMoney.textContent = fmtVnd(tongTien);
 
-        const hsFormulaStr = `(${heSo.toFixed(2)} + ${pcCv.toFixed(2)}) × (1 + ${pcTnPct}% + ${pcUdPct}%) + ${pcKv.toFixed(2)} + ${pcKhac.toFixed(2)} = ${tongHeSoThang.toFixed(4)}`;
+        const hsFormulaStr = `(${heSo.toFixed(2)} + ${pcCv.toFixed(2)} + ${heSo.toFixed(2)}×${pcVkPct}%) × (1 + ${pcTnPct}% + ${pcUdPct}% + ${pcThPct}%) + ${pcKv.toFixed(2)} + ${pcKhac.toFixed(2)} = ${tongHeSoThang.toFixed(4)}`;
         const luong12Str = `${tongHeSoThang.toFixed(4)} × ${fmtVnd(luongCoSo)} × 12 = ${fmtVnd(tongLuong12Thang)}`;
         const stdTip =
             `Công thức 1 tiết chuẩn (TT 21/2025/TT-BGDĐT):
@@ -4026,7 +4038,7 @@ document.addEventListener('DOMContentLoaded', () => {
         applyTip(sdbResTotalMoney, totalTip);
 
         if (sdbResCapWarn) {
-            if (soTietThua > 200) {
+            if (cap200 && soTietThua > maxCapSdb) {
                 sdbResCapWarn.style.display = 'inline';
                 sdbResCapWarn.textContent = '(Trần 200 tiết/năm theo TT 21/2025)';
             } else {
@@ -4036,6 +4048,54 @@ document.addEventListener('DOMContentLoaded', () => {
     }
 
     const sdbRefreshBaseSalaryBtn = document.getElementById('sdbRefreshBaseSalaryBtn');
+
+    function syncSdbOvertimeFromSchoolConfig(silent = false) {
+        if (!hasChromeStorage) return;
+        chrome.storage.local.get(['schoolOvertimeConfig'], (st) => {
+            const sc = st?.schoolOvertimeConfig;
+            if (!sc || typeof sc !== 'object') {
+                if (!silent) showToast('⚠️ Chưa có cấu hình bên tab Thừa giờ toàn trường.', true);
+                return;
+            }
+            if (sdbLuongCoSo && Number(sc.baseSalary) > 0) sdbLuongCoSo.value = String(sc.baseSalary);
+            if (sdbDinhMuc && Number(sc.defaultQuota) > 0) sdbDinhMuc.value = String(sc.defaultQuota);
+            if (sdbTyLeThuaGio && Number(sc.ratePct) > 0) sdbTyLeThuaGio.value = String(sc.ratePct);
+            if (sdbPcKhuVuc && sc.commonPcKv !== undefined) sdbPcKhuVuc.value = String(sc.commonPcKv);
+            if (sdbPcUuDai && sc.commonPcUd !== undefined) sdbPcUuDai.value = String(sc.commonPcUd);
+            if (sdbPcThuHut && sc.commonPcTh !== undefined) sdbPcThuHut.value = String(sc.commonPcTh);
+            if (sdbCap200Chk && sc.cap200 !== undefined) sdbCap200Chk.checked = sc.cap200 !== false;
+
+            // Khớp luôn hồ sơ cá nhân của GV đang đăng nhập từ danh sách giáo viên toàn trường
+            const myName = (cachedSdbData?.teacherName || tenGiaoVienInput?.value || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+            if (myName && sc.teachers && typeof sc.teachers === 'object') {
+                const matchEntry = Object.values(sc.teachers).find(t => {
+                    const tn = String(t?.name || '').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+                    return tn && (tn === myName || tn.includes(myName) || myName.includes(tn));
+                });
+                if (matchEntry) {
+                    if (sdbDinhMuc && Number(matchEntry.quota) > 0) sdbDinhMuc.value = String(matchEntry.quota);
+                    if (sdbKiemNhiem && (matchEntry.cn !== undefined || matchEntry.kn !== undefined)) {
+                        sdbKiemNhiem.value = String((Number(matchEntry.cn) || 0) + (Number(matchEntry.kn) || 0));
+                    }
+                    if (sdbPcThamNien && matchEntry.pcTn !== undefined) sdbPcThamNien.value = String(matchEntry.pcTn);
+                    if (sdbPcVuotKhung && matchEntry.pcVk !== undefined) sdbPcVuotKhung.value = String(matchEntry.pcVk);
+                    if (sdbPcChucVu && matchEntry.pcCv !== undefined) sdbPcChucVu.value = String(matchEntry.pcCv);
+                    if (sdbPcKhac && matchEntry.pcKhac !== undefined) sdbPcKhac.value = String(matchEntry.pcKhac);
+                }
+            }
+            recalculateSdbOvertime();
+            if (!silent) showToast('✅ Đã đồng bộ phụ cấp & định mức từ Thừa giờ toàn trường!');
+        });
+    }
+
+    [sdbPcVuotKhung, sdbPcThuHut, sdbCap200Chk].forEach(el => {
+        if (el) el.addEventListener('change', recalculateSdbOvertime);
+        if (el && el.type === 'number') el.addEventListener('input', recalculateSdbOvertime);
+    });
+    if (sdbSyncFromSchoolOtBtn) {
+        sdbSyncFromSchoolOtBtn.addEventListener('click', () => syncSdbOvertimeFromSchoolConfig(false));
+    }
+    setTimeout(() => syncSdbOvertimeFromSchoolConfig(true), 800);
 
     function syncBaseSalaryOnline(force = false) {
         if (!sdbLuongCoSo || typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;

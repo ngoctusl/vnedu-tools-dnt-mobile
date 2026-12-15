@@ -846,8 +846,16 @@
                             <input type="number" id="sdbPcKhuVuc" step="0.1" min="0" max="1" value="0" title="Hệ số phụ cấp khu vực (tính vào lương dạy thêm giờ theo TT 21/2025 &amp; giải đáp Bộ GD&amp;ĐT 02/2026; tự đồng bộ với mức chung toàn trường)" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
                         </div>
                         <div class="form-group" style="margin:0;min-width:0;">
-                            <label for="sdbPcUuDai" style="font-size:12px;white-space:nowrap;">PC ưu đãi/TH (%)</label>
-                            <input type="number" id="sdbPcUuDai" step="5" min="0" max="150" value="0" title="Tổng % PC ưu đãi nghề + PC thu hút/đặc biệt nếu đang hưởng (tính trên HSL + PC CV theo TT 21/2025 &amp; Bộ GD&amp;ĐT 02/2026)" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
+                            <label for="sdbPcVuotKhung" style="font-size:12px;white-space:nowrap;">PC vượt khung (%)</label>
+                            <input type="number" id="sdbPcVuotKhung" step="1" min="0" max="50" value="0" title="Phụ cấp thâm niên vượt khung (%) theo Điều 5 TT 21/2025 (đồng bộ với Thừa giờ toàn trường)" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="sdbPcUuDai" style="font-size:12px;white-space:nowrap;">PC ưu đãi (%)</label>
+                            <input type="number" id="sdbPcUuDai" step="5" min="0" max="100" value="0" title="Phụ cấp ưu đãi nghề (%) theo TT 21/2025 &amp; Bộ GD&amp;ĐT 02/2026" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="sdbPcThuHut" style="font-size:12px;white-space:nowrap;">PC thu hút (%)</label>
+                            <input type="number" id="sdbPcThuHut" step="5" min="0" max="100" value="0" title="Phụ cấp thu hút / vùng đặc biệt khó khăn (%) theo NĐ 76/2019 &amp; TT 21/2025" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
                         </div>
                         <div class="form-group" style="margin:0;min-width:0;">
                             <label for="sdbPcKhac" style="font-size:12px;white-space:nowrap;">PC khác (HS)</label>
@@ -856,6 +864,13 @@
                         <div class="form-group" style="margin:0;min-width:0;">
                             <label for="sdbTyLeThuaGio" style="font-size:12px;white-space:nowrap;">Tỷ lệ TG (%)</label>
                             <input type="number" id="sdbTyLeThuaGio" title="Tỷ lệ thanh toán 1 tiết dạy thêm so với 1 tiết chuẩn (mặc định 150% theo TT 21/2025/TT-BGDĐT)" step="10" min="50" max="300" value="150" style="width:100%;min-width:0;padding:5px 6px;font-size:13px;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;display:flex;flex-direction:column;justify-content:flex-end;gap:4px;">
+                            <label style="display:inline-flex;align-items:center;gap:4px;font-size:11.5px;margin:0;cursor:pointer;white-space:nowrap;" title="Áp trần thanh toán tối đa 200 tiết/năm theo TT 21/2025">
+                                <input type="checkbox" id="sdbCap200Chk" checked style="margin:0;">
+                                <span>Trần 200t</span>
+                            </label>
+                            <button type="button" id="sdbSyncFromSchoolOtBtn" class="btn-secondary" style="padding:4px 6px;font-size:11px;line-height:1.2;white-space:nowrap;" title="Lấy tự động lương cơ sở, phụ cấp chung &amp; hồ sơ cá nhân từ tab Thừa giờ toàn trường">⚡ Lấy từ TG trường</button>
                         </div>
                     </div>
                 </div>
