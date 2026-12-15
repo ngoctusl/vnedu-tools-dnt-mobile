@@ -10280,7 +10280,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
     private fun predictIsFemale(): Boolean {
         val raw = studentName.trim().lowercase(java.util.Locale.ROOT)
         if (raw.isNotEmpty()) {
-            val parts = raw.split(Regex("\\s+")).filter { it.isNotEmpty() }
+            val parts = raw.split(' ').map { it.trim() }.filter { it.isNotEmpty() }
             if (parts.size >= 2) {
                 val middle = parts.subList(1, parts.size - 1)
                 if (middle.any { it == "thị" || it == "thi" }) return true
@@ -10525,7 +10525,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
     private fun saveCurrentToGallery() {
         val bmp = renderedResultBitmap ?: return
         try {
-            val cleanName = studentName.replace(Regex("[^\\p{L}\\p{N}_-]+"), "_").trim('_').ifEmpty { "HocSinh" }
+            val cleanName = studentName.map { if (it.isLetterOrDigit() || it == '_' || it == '-') it else '_' }.joinToString("").trim('_').ifEmpty { "HocSinh" }
             val cleanClass = className.replace(Regex("[^A-Za-z0-9_-]+"), "_").trim('_')
             val subFolder = if (cleanClass.isNotEmpty()) "/VnEdu_AnhThe/$cleanClass" else "/VnEdu_AnhThe"
             val fileName = "${cleanName}_${System.currentTimeMillis() % 10000}.jpg"
