@@ -6259,10 +6259,6 @@ class PersonCounterActivity : ComponentActivity() {
     private var imageCapture: ImageCapture? = null
     private var useFrontCamera: Boolean = false
     private var torchEnabled: Boolean = false
-    private var currentZoomRatio: Float = 1.0f
-    private var selectedCameraIndex: Int = 0
-    private lateinit var camZoomBar: LinearLayout
-    private lateinit var camZoomBadge: TextView
     private var currentZoomRatio: Float = 1f
     private var selectedCameraIndex: Int = 0
     private lateinit var pcZoomBar: LinearLayout
@@ -7753,6 +7749,8 @@ import android.provider.MediaStore
 import android.util.Size
 import android.util.TypedValue
 import android.view.Gravity
+import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
@@ -7768,6 +7766,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
@@ -7790,6 +7789,7 @@ import java.io.FileOutputStream
 import java.nio.ByteBuffer
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -7840,6 +7840,10 @@ class IdPhotoStudioActivity : ComponentActivity() {
     private lateinit var editorStatusText: TextView
 
     private var cameraProvider: ProcessCameraProvider? = null
+    private var currentZoomRatio: Float = 1.0f
+    private var selectedCameraIndex: Int = 0
+    private lateinit var camZoomBar: LinearLayout
+    private lateinit var camZoomBadge: TextView
     private var imageCapture: ImageCapture? = null
     private var boundCamera: Camera? = null
     private var useFrontCamera: Boolean = false
