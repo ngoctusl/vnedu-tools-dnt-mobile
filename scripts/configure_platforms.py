@@ -1597,8 +1597,12 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
+import java.io.File
+import java.io.RandomAccessFile
 import kotlin.math.log10
+import kotlin.math.tanh
 import android.media.MediaPlayer
 import android.media.RingtoneManager
 import android.os.Build
