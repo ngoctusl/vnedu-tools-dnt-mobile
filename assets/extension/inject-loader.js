@@ -5536,7 +5536,10 @@
                 // Nếu thống kê phát hiện còn tiết bỏ sót (<= hôm nay), tự động ký lại tối đa 3 lần
                 for (let retryRound = 1; retryRound <= 3; retryRound++) {
                     if (await isStopped()) break;
-                    const missingList = Array.isArray(finalStatsRes?.myItems) ? finalStatsRes.myItems : [];
+                    const rawMissingList = Array.isArray(finalStatsRes?.myItems) ? finalStatsRes.myItems : [];
+                    const missingList = isSilentAuto
+                        ? rawMissingList.filter(m => isLessonFinishedByBell(m.ngay, m.buoi, m.tiet, activeBellCfg, true))
+                        : rawMissingList;
                     if (missingList.length === 0) break;
 
                     const missTotal = missingList.reduce((s, x) => s + (Number(x.soTiet) || 1), 0);
@@ -5575,9 +5578,19 @@
                                 const lLop = String(ls.lop || '').toUpperCase();
                                 if (missLops.length > 0 && !missLops.includes(lLop)) return false;
                                 const lm = normVnStr(ls.mon || '');
-                                if (!(lm === missMonNorm || lm.includes(missMonNorm) || missMonNorm.includes(lm))) return false;
+                                const lpm = normVnStr(ls.phanMon || '');
+                                const lFull = normVnStr(ls.phanMon ? `${ls.mon} ${ls.phanMon}` : (ls.mon || ''));
+                                const mClean = missMonNorm.replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+                                const monOk = (lm && (lm === missMonNorm || lm.includes(missMonNorm) || missMonNorm.includes(lm)))
+                                    || (lpm && (lpm === missMonNorm || lpm.includes(missMonNorm) || missMonNorm.includes(lpm)))
+                                    || (lFull && (lFull === mClean || lFull.includes(mClean) || mClean.includes(lFull)));
+                                if (!monOk) return false;
                                 const lThu = ls.thuNum || parseInt(String(ls.thu || '').match(/\d/)?.[0] || '0', 10);
-                                return lThu === miss.thuNum;
+                                if (lThu !== miss.thuNum) return false;
+                                if (isSilentAuto && !isLessonFinishedByBell(ls.ngayFull || ls.ngay || miss.ngay, ls.buoi || ls.buoiCode || missBuoiCode, ls.tietTkb, activeBellCfg, false)) {
+                                    return false;
+                                }
+                                return true;
                             });
                             const sameB = arr.filter(ls => {
                                 const b = normVnStr(ls.buoi || ls.buoiCode || '');
@@ -5659,6 +5672,7 @@
                                     if (await isStopped()) break;
                                     const ngay = miss.ngay || '';
                                     if (!ngay) continue;
+                                    if (isSilentAuto && !isLessonFinishedByBell(ngay, missBuoiCode, uRow.tiet, activeBellCfg, false)) continue;
                                     const ktVal = genKtMieng(lopUp);
                                     const nxVal = pickComment(cfg.nhanXet, 'Lớp chú ý');
                                     const body = new URLSearchParams({
@@ -5729,6 +5743,7 @@
                             const tiet = tietM ? tietM[0] : '1';
                             const ngay = ls.ngayFull || miss.ngay || '';
                             if (!ngay) continue;
+                            if (isSilentAuto && !isLessonFinishedByBell(ngay, ls.buoi || ls.buoiCode || missBuoiCode, tiet, activeBellCfg, false)) continue;
 
                             if (ls.__rowIdx !== undefined) liveModal.updateRow(ls.__rowIdx, `🔄 Đang ký lại (${retryRound}/3)...`, '#b45309', '#fef3c7', miss.buoi);
                             const ktVal = genKtMieng(lopUp);
