@@ -802,7 +802,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       if (mounted) {
         setState(() {
           _isSyncing = false;
-          _statusBanner = null;
+          _statusBanner = _dashboardData.lastSyncedAt.isNotEmpty
+              ? 'Đã đồng bộ ${_dashboardData.lastSyncedAt}'
+              : 'Sẵn sàng';
         });
       }
     }

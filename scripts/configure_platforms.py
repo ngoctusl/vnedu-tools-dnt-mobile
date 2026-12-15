@@ -1602,6 +1602,7 @@ import android.media.audiofx.LoudnessEnhancer
 import java.io.File
 import java.io.RandomAccessFile
 import kotlin.math.log10
+import kotlin.math.abs
 import kotlin.math.tanh
 import android.media.MediaPlayer
 import android.media.RingtoneManager
@@ -1717,22 +1718,21 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
 
         fun computeBoostDb(percent: Int): Float {{
             if (percent <= 100) return 0f
-            // 100% -> 0 dB, 200% -> +8 dB, 300% -> +14 dB, 400% -> +19 dB, 500% -> +24 dB
+            // Mức tăng dải an toàn kiểu ViPER (100% -> 0 dB, 500% -> +9 dB clean gain, phần lớn độ to đến từ MBC + Presence EQ)
             val norm = ((percent - 100).toFloat() / 400f).coerceIn(0f, 1f)
-            return (norm * 24f).coerceIn(0f, 24f)
+            return (norm * 9f).coerceIn(0f, 9f)
         }}
 
         fun computeBoostGainMb(percent: Int): Int {{
             if (percent <= 100) return 0
-            // 100% -> 0 mB, 200% -> 800 mB, 300% -> 1400 mB, 400% -> 1900 mB, 500% -> 2400 mB
-            return (computeBoostDb(percent) * 100f).toInt().coerceIn(0, 2400)
+            return (computeBoostDb(percent) * 100f).toInt().coerceIn(0, 900)
         }}
 
         fun boostWavFileInPlace(wavFile: File, rawPercent: Int): Boolean {{
             val pct = rawPercent.coerceIn(100, 500)
             if (pct <= 100 || !wavFile.exists() || wavFile.length() < 44L) return false
-            // Software PCM boost + tanh soft-clipping brickwall limiter (100% -> 1.0x, 200% -> 2.4x, 300% -> 3.8x, 500% -> 6.6x)
-            val gain = 1.0 + ((pct - 100).toDouble() / 100.0) * 1.4
+            // Chuỗi 4 tầng kiểu ViPER/Mastering: High-Pass 220Hz + Presence + RMS Compressor mượt + Soft Limiter -0.8 dBFS (to rõ, không vỡ tiếng)
+            val scale = ((pct - 100).toDouble() / 400.0).coerceIn(0.0, 1.0)
             return try {{
                 RandomAccessFile(wavFile, "rw").use {{ raf ->
                     val len = raf.length()
@@ -1740,7 +1740,11 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     val hdr = ByteArray(minOf(len.toInt(), 512))
                     raf.seek(0)
                     raf.readFully(hdr)
-                    // Find "data" chunk offset
+                    // Đọc sampleRate từ header WAV (offset 24..27)
+                    val sampleRate = ((hdr[24].toInt() and 0xFF) or
+                        ((hdr[25].toInt() and 0xFF) shl 8) or
+                        ((hdr[26].toInt() and 0xFF) shl 16) or
+                        ((hdr[27].toInt() and 0xFF) shl 24)).coerceIn(8000, 48000)
                     var dataOffset = -1
                     var dataSize = 0
                     var pos = 12
@@ -1770,15 +1774,58 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     val buf = ByteArray(totalBytes)
                     raf.seek(dataOffset.toLong())
                     raf.readFully(buf)
+
+                    // Tham số lọc High-Pass ~220Hz & Compressor Attack/Release mượt
+                    val hpAlpha = (1.0 / (1.0 + (2.0 * Math.PI * 220.0 / sampleRate.toDouble()))).coerceIn(0.80, 0.98)
+                    val attackCoeff = (1.0 - Math.exp(-1.0 / (sampleRate * 0.005))).coerceIn(0.001, 0.5)
+                    val releaseCoeff = (1.0 - Math.exp(-1.0 / (sampleRate * 0.065))).coerceIn(0.0005, 0.2)
+                    val compThresh = 0.22 - 0.10 * scale      // 0.22 -> 0.12
+                    val compRatio = 2.5 + 3.0 * scale         // 2.5:1 -> 5.5:1
+                    val makeupGain = 1.0 + 2.6 * scale        // 1.0x -> 3.6x (nâng đều thân giọng, không đẩy méo)
+                    val presenceMix = 0.22 * scale            // nhấn nhẹ vùng 2-4 kHz cho rõ lời
+
+                    var prevIn = 0.0
+                    var prevHp = 0.0
+                    var prevPre = 0.0
+                    var env = 0.0
                     var i = 0
                     while (i + 1 < buf.size) {{
                         val lo = buf[i].toInt() and 0xFF
                         val hi = buf[i + 1].toInt()
-                        val sample = ((hi shl 8) or lo).toShort().toInt()
-                        val norm = sample.toDouble() / 32768.0
-                        val boosted = (tanh(norm * gain) * 32200.0).toInt().coerceIn(-32767, 32767)
-                        buf[i] = (boosted and 0xFF).toByte()
-                        buf[i + 1] = ((boosted shr 8) and 0xFF).toByte()
+                        val x = ((hi shl 8) or lo).toShort().toDouble() / 32768.0
+
+                        // 1. High-Pass 220Hz: cắt trầm gây rè màng loa điện thoại
+                        val hp = hpAlpha * (prevHp + x - prevIn)
+                        prevIn = x
+                        prevHp = hp
+
+                        // 2. Presence Emphasis nhẹ: tăng độ rõ vùng nhạy tai người
+                        val pres = hp + presenceMix * (hp - prevPre)
+                        prevPre = hp
+
+                        // 3. Envelope-following Smooth Compressor (tăng độ lớn trung bình RMS, giữ sóng tròn)
+                        val level = abs(pres)
+                        env += (if (level > env) attackCoeff else releaseCoeff) * (level - env)
+                        var compGain = 1.0
+                        if (env > compThresh && env > 1e-6) {{
+                            val over = env / compThresh
+                            val compressed = Math.pow(over, 1.0 / compRatio) * compThresh
+                            compGain = compressed / env
+                        }}
+                        val y = pres * compGain * makeupGain
+
+                        // 4. True-Peak Transparent Limiter ở -0.8 dBFS (tuyến tính hoàn toàn tới 0.80, chỉ bo tròn cực đỉnh)
+                        val ay = abs(y)
+                        val limited = if (ay <= 0.80) {{
+                            y
+                        }} else {{
+                            val sgn = if (y >= 0.0) 1.0 else -1.0
+                            sgn * (0.80 + 0.11 * tanh((ay - 0.80) / 0.11))
+                        }}
+
+                        val outSample = (limited * 32767.0).toInt().coerceIn(-32767, 32767)
+                        buf[i] = (outSample and 0xFF).toByte()
+                        buf[i + 1] = ((outSample shr 8) and 0xFF).toByte()
                         i += 2
                     }}
                     raf.seek(dataOffset.toLong())
@@ -1834,47 +1881,74 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
 
         fun attachMediaPlayerBoost(mp: MediaPlayer, rawPercent: Int) {{
             val pct = rawPercent.coerceIn(0, 500)
+            if (pct <= 100) {{
+                synchronized(volumeLock) {{ releaseMediaEnhancerLocked() }}
+                return
+            }}
+            val scale = ((pct - 100).toFloat() / 400f).coerceIn(0f, 1f)
             val gainMb = computeBoostGainMb(pct)
-            val extraDb = computeBoostDb(pct)
             synchronized(volumeLock) {{
                 releaseMediaEnhancerLocked()
-                if (gainMb > 0) {{
-                    val sid = try {{ mp.audioSessionId }} catch (_: Throwable) {{ 0 }}
-                    if (sid > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {{
-                        try {{
-                            val dpCfg = DynamicsProcessing.Config.Builder(
-                                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
-                                1,
-                                false, 0,
-                                false, 0,
-                                false, 0,
-                                true
-                            ).build()
-                            val dpFx = DynamicsProcessing(0, sid, dpCfg)
-                            dpFx.setInputGainAllChannelsTo(extraDb)
-                            val limiter = DynamicsProcessing.Limiter(
-                                true,
-                                true,
-                                0,
-                                1.0f,
-                                45.0f,
-                                12.0f,
-                                -1.0f,
-                                (extraDb * 0.25f).coerceAtMost(6.0f)
-                            )
-                            dpFx.setLimiterAllChannelsTo(limiter)
-                            dpFx.enabled = true
-                            activeMediaDynamics = dpFx
-                        }} catch (_: Throwable) {{}}
-                    }}
-                    if (sid > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {{
-                        try {{
-                            val enh = LoudnessEnhancer(sid)
-                            enh.setTargetGain(gainMb)
-                            enh.enabled = true
-                            activeMediaBoost = enh
-                        }} catch (_: Throwable) {{}}
-                    }}
+                val sid = try {{ mp.audioSessionId }} catch (_: Throwable) {{ 0 }}
+                if (sid > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {{
+                    try {{
+                        // Chuỗi 4 tầng ViPER-style: PreEQ (5 băng) -> Multi-Band Compressor (3 băng) -> Master Limiter (-1 dBFS)
+                        val dpCfg = DynamicsProcessing.Config.Builder(
+                            DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                            1,
+                            true, 5,   // PreEQ: cắt trầm 200Hz + đẩy Presence 1.8k-3.5kHz
+                            true, 3,   // MBC: nén đa băng tần kiểu FET Compressor
+                            false, 0,
+                            true       // Master Limiter chặn trần -1 dBFS chống vỡ tiếng
+                        ).build()
+                        val dpFx = DynamicsProcessing(0, sid, dpCfg)
+                        dpFx.setInputGainAllChannelsTo(4.0f * scale)
+
+                        // Tầng 1 & 2: PreEQ (High-Pass + Presence EQ)
+                        val preEq = DynamicsProcessing.Eq(true, true, 5)
+                        preEq.setBand(0, DynamicsProcessing.EqBand(true, 200f, -12.0f * scale))
+                        preEq.setBand(1, DynamicsProcessing.EqBand(true, 500f, -1.5f * scale))
+                        preEq.setBand(2, DynamicsProcessing.EqBand(true, 1800f, 3.5f * scale))
+                        preEq.setBand(3, DynamicsProcessing.EqBand(true, 3500f, 5.5f * scale))
+                        preEq.setBand(4, DynamicsProcessing.EqBand(true, 8000f, 2.0f * scale))
+                        dpFx.setPreEqAllChannelsTo(preEq)
+
+                        // Tầng 3: Multi-Band Compressor (3 băng tần: Trầm / Trung-Giọng / Cao)
+                        val mbc = DynamicsProcessing.Mbc(true, true, 3)
+                        mbc.setBand(0, DynamicsProcessing.MbcBand(
+                            true, 350f, 5.0f, 80.0f, 4.0f, -18.0f, 6.0f, -75.0f, 1.0f, 0.0f, 1.0f * scale
+                        ))
+                        mbc.setBand(1, DynamicsProcessing.MbcBand(
+                            true, 3500f, 3.0f, 65.0f, 3.5f + 2.5f * scale, -22.0f - 6.0f * scale, 8.0f, -75.0f, 1.0f, 4.0f * scale, 8.0f * scale
+                        ))
+                        mbc.setBand(2, DynamicsProcessing.MbcBand(
+                            true, 16000f, 2.0f, 50.0f, 4.0f, -20.0f - 4.0f * scale, 6.0f, -75.0f, 1.0f, 2.0f * scale, 5.0f * scale
+                        ))
+                        dpFx.setMbcAllChannelsTo(mbc)
+
+                        // Tầng 4: Master Limiter chặn trần -1.0 dBFS (tuyệt đối không chạm 0 dBFS gây rè)
+                        val limiter = DynamicsProcessing.Limiter(
+                            true,
+                            true,
+                            0,
+                            1.0f,
+                            55.0f,
+                            20.0f,
+                            -1.0f,
+                            3.0f * scale
+                        )
+                        dpFx.setLimiterAllChannelsTo(limiter)
+                        dpFx.enabled = true
+                        activeMediaDynamics = dpFx
+                    }} catch (_: Throwable) {{}}
+                }}
+                if (sid > 0 && gainMb > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {{
+                    try {{
+                        val enh = LoudnessEnhancer(sid)
+                        enh.setTargetGain(gainMb)
+                        enh.enabled = true
+                        activeMediaBoost = enh
+                    }} catch (_: Throwable) {{}}
                 }}
             }}
         }}
