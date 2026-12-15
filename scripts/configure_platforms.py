@@ -4415,11 +4415,11 @@ class FaceScanActivity : ComponentActivity() {
         }
         root.addView(overlayView)
 
-        // Top control container (topBar + optional class filter toggle pill)
+        // Top control container: gọn 1 hàng duy nhất [✕] [Nhạy | AI | Lớp] [⇄] hơi mờ
         val topContainer = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(dp(12f), dp(36f), dp(12f), dp(8f))
+            setPadding(dp(8f), dp(34f), dp(8f), dp(4f))
             layoutParams = FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.WRAP_CONTENT,
@@ -4429,41 +4429,35 @@ class FaceScanActivity : ComponentActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
+            alpha = 0.78f
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             )
         }
 
-        val closeBtn = createPillButton("✕ Đóng") {
+        val closeBtn = createPillButton("✕") {
             setResult(Activity.RESULT_CANCELED)
             finish()
-        }
-
-        val filterTag = if (classFilter.isNotEmpty() && classFilter != "ALL") " • Lớp $classFilter" else ""
-        statusLabel = TextView(this).apply {
-            val modelTag = if (activeModels.size > 1 && ensembleMode) {
-                " • ${activeModels.size} mô hình"
-            } else {
-                " • ${activeModels.first().name}"
-            }
-            text = "Nhận diện (${students.size}$filterTag)$modelTag"
-            setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
-            typeface = Typeface.DEFAULT_BOLD
-            gravity = Gravity.CENTER
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+        }.apply {
+            contentDescription = "Đóng"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(0, 0, 0, 0)
             background = GradientDrawable().apply {
-                setColor(Color.argb(175, 15, 23, 42))
-                cornerRadius = dp(20f).toFloat()
+                setColor(Color.argb(120, 15, 23, 42))
+                cornerRadius = dp(18f).toFloat()
+                setStroke(dp(1f), Color.argb(130, 255, 255, 255))
             }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
-                marginStart = dp(8f)
-                marginEnd = dp(8f)
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
+                marginEnd = dp(5f)
             }
         }
 
-        flipBtn = createPillButton("⇄ Đổi cam") {
+        // Giữ khởi tạo statusLabel & zoomBtn (không gắn vào topBar để thanh trên gọn 1 hàng)
+        statusLabel = TextView(this)
+        zoomBtn = TextView(this)
+
+        flipBtn = createPillButton("⇄") {
             if (isFrozen.get()) {
                 resumeLiveCamera()
                 return@createPillButton
@@ -4474,6 +4468,18 @@ class FaceScanActivity : ComponentActivity() {
                 CameraSelector.LENS_FACING_BACK
             }
             bindCameraUseCases()
+        }.apply {
+            contentDescription = "Đổi camera"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            setPadding(0, 0, 0, 0)
+            background = GradientDrawable().apply {
+                setColor(Color.argb(120, 15, 23, 42))
+                cornerRadius = dp(18f).toFloat()
+                setStroke(dp(1f), Color.argb(130, 255, 255, 255))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
+                marginStart = dp(5f)
+            }
         }
 
         compactModeBtn = createPillButton("# Gọn số") {
@@ -4482,64 +4488,29 @@ class FaceScanActivity : ComponentActivity() {
             applyOverlayAndChips(lastOverlayFaces, lastOverlayImgW, lastOverlayImgH, lastOverlayFitCenter)
         }.apply {
             visibility = View.GONE
+            alpha = 0.78f
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                marginEnd = dp(6f)
+                topMargin = dp(4f)
             }
         }
 
-        zoomBtn = createPillButton("1x") {
-            val nextZ = when {
-                currentZoomRatio < 1.5f -> 2.0f
-                currentZoomRatio < 2.5f -> 3.0f
-                else -> 1.0f
-            }
-            applyCameraZoom(nextZ)
-        }.apply {
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                marginEnd = dp(6f)
-            }
-        }
-
-        topBar.addView(closeBtn)
-        topBar.addView(statusLabel)
-        topBar.addView(compactModeBtn)
-        topBar.addView(zoomBtn)
-        topBar.addView(flipBtn)
-        topContainer.addView(topBar)
-
-        classToggleBtn = createPillButton("") {
-            showClassPickerDialog()
-        }.apply {
-            visibility = if (allStudents.isNotEmpty()) View.VISIBLE else View.GONE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
-            background = GradientDrawable().apply {
-                setColor(Color.argb(190, 5, 122, 85))
-                cornerRadius = dp(18f).toFloat()
-                setStroke(dp(1f), Color.argb(210, 52, 211, 153))
-            }
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(6f)
-            }
+        val centerScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            isFillViewport = true
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
         }
         val toolRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER
-            layoutParams = LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply {
-                topMargin = dp(6f)
-            }
+            layoutParams = FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT
+            )
         }
 
         sensitivityBtn = createPillButton(sensitivityLabel()) {
@@ -4556,28 +4527,48 @@ class FaceScanActivity : ComponentActivity() {
             }
             Toast.makeText(this, desc, Toast.LENGTH_SHORT).show()
         }.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 1
+            setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
             background = GradientDrawable().apply {
-                setColor(Color.argb(190, 14, 116, 144))
-                cornerRadius = dp(18f).toFloat()
-                setStroke(dp(1f), Color.argb(200, 56, 189, 248))
+                setColor(Color.argb(120, 14, 116, 144))
+                cornerRadius = dp(16f).toFloat()
+                setStroke(dp(1f), Color.argb(140, 56, 189, 248))
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(6f) }
+            ).apply { marginEnd = dp(4f) }
         }
 
         toolBtn = createPillButton(currentToolLabel()) {
             showModelPickerDialog()
         }.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12f)
-            setPadding(dp(11f), dp(6f), dp(11f), dp(6f))
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 1
+            setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
             background = GradientDrawable().apply {
-                setColor(Color.argb(190, 79, 70, 229))
-                cornerRadius = dp(18f).toFloat()
-                setStroke(dp(1f), Color.argb(200, 165, 180, 252))
+                setColor(Color.argb(120, 79, 70, 229))
+                cornerRadius = dp(16f).toFloat()
+                setStroke(dp(1f), Color.argb(140, 165, 180, 252))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(4f) }
+        }
+
+        classToggleBtn = createPillButton("") {
+            showClassPickerDialog()
+        }.apply {
+            visibility = if (allStudents.isNotEmpty()) View.VISIBLE else View.GONE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            maxLines = 1
+            setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(120, 5, 122, 85))
+                cornerRadius = dp(16f).toFloat()
+                setStroke(dp(1f), Color.argb(145, 52, 211, 153))
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -4587,10 +4578,16 @@ class FaceScanActivity : ComponentActivity() {
 
         toolRow.addView(sensitivityBtn)
         toolRow.addView(toolBtn)
+        toolRow.addView(classToggleBtn)
+        centerScroll.addView(toolRow)
+
+        topBar.addView(closeBtn)
+        topBar.addView(centerScroll)
+        topBar.addView(flipBtn)
 
         updateClassFilterLabels()
-        topContainer.addView(toolRow)
-        topContainer.addView(classToggleBtn)
+        topContainer.addView(topBar)
+        topContainer.addView(compactModeBtn)
         root.addView(topContainer)
 
         faceZoomBar = LinearLayout(this).apply {
@@ -5857,9 +5854,9 @@ class FaceScanActivity : ComponentActivity() {
         if (::classToggleBtn.isInitialized) {
             classToggleBtn.visibility = if (allStudents.isNotEmpty()) View.VISIBLE else View.GONE
             classToggleBtn.text = if (classFilter.isNotEmpty() && !classFilter.equals("ALL", ignoreCase = true)) {
-                "🏫 Lớp $classFilter (${students.size} HS) ▾"
+                "🏫 $classFilter ▾"
             } else {
-                "🏫 Toàn trường (${allStudents.size} HS) ▾"
+                "🏫 Toàn trường ▾"
             }
         }
     }
