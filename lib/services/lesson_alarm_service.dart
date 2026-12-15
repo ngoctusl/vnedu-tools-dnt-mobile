@@ -539,6 +539,14 @@ class LessonAlarmService {
   Future<void> speakVietnamese(String text) async {
     if (text.trim().isEmpty) return;
     if (_currentSettings.alarmVolumePercent <= 0) return;
+    if (BackgroundPermissionService.instance.isAndroid &&
+        _currentSettings.alarmVolumePercent > 100) {
+      final ok = await BackgroundPermissionService.instance.speakBoostedVietnamese(
+        text: text,
+        percent: _currentSettings.alarmVolumePercent,
+      );
+      if (ok) return;
+    }
     await initialize();
     try {
       await BackgroundPermissionService.instance.setMaxAlarmVolume(

@@ -428,8 +428,12 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.media.MediaPlayer
+import android.media.audiofx.DynamicsProcessing
 import android.media.audiofx.LoudnessEnhancer
+import java.io.File
+import java.io.RandomAccessFile
 import kotlin.math.log10
+import kotlin.math.tanh
 import android.media.RingtoneManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
@@ -695,6 +699,20 @@ class MainActivity : FlutterActivity() {{
                         try {{
                             VnEduAlarmReceiver.restoreOriginalVolume(applicationContext)
                             result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "speakBoostedVietnamese" -> {{
+                        try {{
+                            val txt = call.argument<String>("text") ?: ""
+                            val pct = (call.argument<Number>("percent")?.toInt() ?: 100).coerceIn(0, 500)
+                            if (txt.isBlank() || pct <= 0) {{
+                                result.success(false)
+                            }} else {{
+                                VnEduAlarmReceiver.speakOneShotBoosted(applicationContext, txt, pct)
+                                result.success(true)
+                            }}
                         }} catch (_: Exception) {{
                             result.success(false)
                         }}
@@ -1685,12 +1703,87 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         @Volatile
         private var activeMediaBoost: LoudnessEnhancer? = null
         @Volatile
+        private var activeMediaDynamics: DynamicsProcessing? = null
+        @Volatile
         private var activeGlobalBoost: LoudnessEnhancer? = null
+        @Volatile
+        private var activeTtsMediaPlayer: MediaPlayer? = null
+        @Volatile
+        private var activeTtsWavFile: File? = null
+
+        fun computeBoostDb(percent: Int): Float {{
+            if (percent <= 100) return 0f
+            // 100% -> 0 dB, 200% -> +8 dB, 300% -> +14 dB, 400% -> +19 dB, 500% -> +24 dB
+            val norm = ((percent - 100).toFloat() / 400f).coerceIn(0f, 1f)
+            return (norm * 24f).coerceIn(0f, 24f)
+        }}
 
         fun computeBoostGainMb(percent: Int): Int {{
             if (percent <= 100) return 0
-            // 100% -> 0 dB, 200% -> +6 dB, 300% -> +9.5 dB, 400% -> +12 dB, 500% -> +14 dB
-            return (2000.0 * log10(percent.toDouble() / 100.0)).toInt().coerceIn(0, 1400)
+            // 100% -> 0 mB, 200% -> 800 mB, 300% -> 1400 mB, 400% -> 1900 mB, 500% -> 2400 mB
+            return (computeBoostDb(percent) * 100f).toInt().coerceIn(0, 2400)
+        }}
+
+        fun boostWavFileInPlace(wavFile: File, rawPercent: Int): Boolean {{
+            val pct = rawPercent.coerceIn(100, 500)
+            if (pct <= 100 || !wavFile.exists() || wavFile.length() < 44L) return false
+            // Software PCM boost + tanh soft-clipping brickwall limiter (100% -> 1.0x, 200% -> 2.4x, 300% -> 3.8x, 500% -> 6.6x)
+            val gain = 1.0 + ((pct - 100).toDouble() / 100.0) * 1.4
+            return try {{
+                RandomAccessFile(wavFile, "rw").use {{ raf ->
+                    val len = raf.length()
+                    if (len < 44L) return false
+                    val hdr = ByteArray(minOf(len.toInt(), 512))
+                    raf.seek(0)
+                    raf.readFully(hdr)
+                    // Find "data" chunk offset
+                    var dataOffset = -1
+                    var dataSize = 0
+                    var pos = 12
+                    while (pos + 8 <= hdr.size) {{
+                        val isData = hdr[pos] == 'd'.code.toByte() &&
+                            hdr[pos + 1] == 'a'.code.toByte() &&
+                            hdr[pos + 2] == 't'.code.toByte() &&
+                            hdr[pos + 3] == 'a'.code.toByte()
+                        val sz = (hdr[pos + 4].toInt() and 0xFF) or
+                            ((hdr[pos + 5].toInt() and 0xFF) shl 8) or
+                            ((hdr[pos + 6].toInt() and 0xFF) shl 16) or
+                            ((hdr[pos + 7].toInt() and 0xFF) shl 24)
+                        if (isData) {{
+                            dataOffset = pos + 8
+                            dataSize = sz
+                            break
+                        }}
+                        pos += 8 + (if (sz > 0) sz else 0)
+                        if (sz <= 0) break
+                    }}
+                    if (dataOffset < 0) {{
+                        dataOffset = 44
+                        dataSize = (len - 44L).toInt()
+                    }}
+                    val totalBytes = minOf(dataSize.toLong(), len - dataOffset.toLong()).toInt()
+                    if (totalBytes <= 2) return false
+                    val buf = ByteArray(totalBytes)
+                    raf.seek(dataOffset.toLong())
+                    raf.readFully(buf)
+                    var i = 0
+                    while (i + 1 < buf.size) {{
+                        val lo = buf[i].toInt() and 0xFF
+                        val hi = buf[i + 1].toInt()
+                        val sample = ((hi shl 8) or lo).toShort().toInt()
+                        val norm = sample.toDouble() / 32768.0
+                        val boosted = (tanh(norm * gain) * 32200.0).toInt().coerceIn(-32767, 32767)
+                        buf[i] = (boosted and 0xFF).toByte()
+                        buf[i + 1] = ((boosted shr 8) and 0xFF).toByte()
+                        i += 2
+                    }}
+                    raf.seek(dataOffset.toLong())
+                    raf.write(buf)
+                }}
+                true
+            }} catch (_: Throwable) {{
+                false
+            }}
         }}
 
         fun applyVolumeWithBackup(appCtx: Context, rawPercent: Int, includeMusic: Boolean = false) {{
@@ -1738,20 +1831,133 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         fun attachMediaPlayerBoost(mp: MediaPlayer, rawPercent: Int) {{
             val pct = rawPercent.coerceIn(0, 500)
             val gainMb = computeBoostGainMb(pct)
+            val extraDb = computeBoostDb(pct)
             synchronized(volumeLock) {{
                 releaseMediaEnhancerLocked()
-                if (gainMb > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {{
-                    try {{
-                        val enh = LoudnessEnhancer(mp.audioSessionId)
-                        enh.setTargetGain(gainMb)
-                        enh.enabled = true
-                        activeMediaBoost = enh
-                    }} catch (_: Throwable) {{}}
+                if (gainMb > 0) {{
+                    val sid = try {{ mp.audioSessionId }} catch (_: Throwable) {{ 0 }}
+                    if (sid > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {{
+                        try {{
+                            val dpCfg = DynamicsProcessing.Config.Builder(
+                                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                                1,
+                                false, 0,
+                                false, 0,
+                                false, 0,
+                                true
+                            ).build()
+                            val dpFx = DynamicsProcessing(0, sid, dpCfg)
+                            dpFx.setInputGainAllChannelsTo(extraDb)
+                            val limiter = DynamicsProcessing.Limiter(
+                                true,
+                                true,
+                                0,
+                                1.0f,
+                                45.0f,
+                                12.0f,
+                                -1.0f,
+                                (extraDb * 0.25f).coerceAtMost(6.0f)
+                            )
+                            dpFx.setLimiterAllChannelsTo(limiter)
+                            dpFx.enabled = true
+                            activeMediaDynamics = dpFx
+                        }} catch (_: Throwable) {{}}
+                    }}
+                    if (sid > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.KITKAT) {{
+                        try {{
+                            val enh = LoudnessEnhancer(sid)
+                            enh.setTargetGain(gainMb)
+                            enh.enabled = true
+                            activeMediaBoost = enh
+                        }} catch (_: Throwable) {{}}
+                    }}
+                }}
+            }}
+        }}
+
+        fun speakOneShotBoosted(appCtx: Context, rawText: String, rawPercent: Int) {{
+            val pct = rawPercent.coerceIn(0, 500)
+            if (rawText.isBlank() || pct <= 0) return
+            val ctx = appCtx.applicationContext
+            applyVolumeWithBackup(ctx, pct, includeMusic = false)
+            val spoken = normalizeVietnameseClassNamesForTts(rawText)
+            val wavFile = File(ctx.cacheDir, "dnt_tts_sample_${{System.currentTimeMillis()}}.wav")
+            val ttsHolder = arrayOfNulls<TextToSpeech>(1)
+            val uttId = "dnt_sample_${{System.currentTimeMillis()}}"
+            ttsHolder[0] = TextToSpeech(ctx) {{ status ->
+                val tts = ttsHolder[0]
+                if (status != TextToSpeech.SUCCESS || tts == null) {{
+                    restoreOriginalVolume(ctx)
+                    return@TextToSpeech
+                }}
+                try {{
+                    tts.language = Locale("vi", "VN")
+                    tts.setSpeechRate(0.95f)
+                    tts.setOnUtteranceProgressListener(object : UtteranceProgressListener() {{
+                        override fun onStart(utteranceId: String?) {{}}
+                        override fun onDone(utteranceId: String?) {{
+                            try {{ tts.shutdown() }} catch (_: Throwable) {{}}
+                            boostWavFileInPlace(wavFile, pct)
+                            Handler(Looper.getMainLooper()).post {{
+                                try {{
+                                    try {{ activeTtsMediaPlayer?.stop(); activeTtsMediaPlayer?.release(); activeTtsMediaPlayer = null }} catch (_: Throwable) {{}}
+                                    try {{ activeTtsWavFile?.delete() }} catch (_: Throwable) {{}}
+                                    val mp = MediaPlayer()
+                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
+                                        mp.setAudioAttributes(
+                                            AudioAttributes.Builder()
+                                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                                .build()
+                                        )
+                                    }} else {{
+                                        @Suppress("DEPRECATION")
+                                        mp.setAudioStreamType(AudioManager.STREAM_ALARM)
+                                    }}
+                                    mp.setDataSource(wavFile.absolutePath)
+                                    mp.setVolume(1.0f, 1.0f)
+                                    mp.prepare()
+                                    mp.setOnCompletionListener {{
+                                        try {{ mp.release() }} catch (_: Throwable) {{}}
+                                        if (activeTtsMediaPlayer === mp) activeTtsMediaPlayer = null
+                                        try {{ wavFile.delete() }} catch (_: Throwable) {{}}
+                                        restoreOriginalVolume(ctx)
+                                    }}
+                                    mp.start()
+                                    attachMediaPlayerBoost(mp, pct)
+                                    activeTtsMediaPlayer = mp
+                                    activeTtsWavFile = wavFile
+                                }} catch (_: Throwable) {{
+                                    try {{ wavFile.delete() }} catch (_: Throwable) {{}}
+                                    restoreOriginalVolume(ctx)
+                                }}
+                            }}
+                        }}
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {{
+                            try {{ tts.shutdown() }} catch (_: Throwable) {{}}
+                            try {{ wavFile.delete() }} catch (_: Throwable) {{}}
+                            restoreOriginalVolume(ctx)
+                        }}
+                    }})
+                    val params = Bundle()
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
+                        tts.synthesizeToFile(spoken, params, wavFile, uttId)
+                    }} else {{
+                        tts.shutdown()
+                        restoreOriginalVolume(ctx)
+                    }}
+                }} catch (_: Throwable) {{
+                    try {{ tts.shutdown() }} catch (_: Throwable) {{}}
+                    restoreOriginalVolume(ctx)
                 }}
             }}
         }}
 
         private fun releaseMediaEnhancerLocked() {{
+            try {{ activeMediaDynamics?.enabled = false }} catch (_: Throwable) {{}}
+            try {{ activeMediaDynamics?.release() }} catch (_: Throwable) {{}}
+            activeMediaDynamics = null
             try {{ activeMediaBoost?.enabled = false }} catch (_: Throwable) {{}}
             try {{ activeMediaBoost?.release() }} catch (_: Throwable) {{}}
             activeMediaBoost = null
@@ -1807,6 +2013,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                 activeLoopStopper = null
             }} catch (_: Throwable) {{}}
             try {{ activeMediaPlayer?.stop(); activeMediaPlayer?.release(); activeMediaPlayer = null }} catch (_: Throwable) {{}}
+            try {{ activeTtsMediaPlayer?.stop(); activeTtsMediaPlayer?.release(); activeTtsMediaPlayer = null }} catch (_: Throwable) {{}}
+            try {{ activeTtsWavFile?.delete(); activeTtsWavFile = null }} catch (_: Throwable) {{}}
             try {{ activeRingtone?.stop(); activeRingtone = null }} catch (_: Throwable) {{}}
             try {{ activeTts?.stop(); activeTts?.shutdown(); activeTts = null }} catch (_: Throwable) {{}}
             try {{
@@ -2497,7 +2705,6 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         mp.isLooping = requireAck
                         mp.setVolume(1.0f, 1.0f)
                         mp.prepare()
-                        attachMediaPlayerBoost(mp, volumePercent)
                         if (!requireAck) {{
                             mp.setOnCompletionListener {{
                                 try {{
@@ -2510,6 +2717,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                             }}
                         }}
                         mp.start()
+                        attachMediaPlayerBoost(mp, volumePercent)
                         activeMediaPlayer = mp
                         startedWithMp = true
                         val loopH = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
@@ -2779,17 +2987,74 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                             }}
                         }})
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
-                            tts?.setAudioAttributes(
-                                AudioAttributes.Builder()
-                                    .setUsage(AudioAttributes.USAGE_ALARM)
-                                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                    .build()
-                            )
-                            val params = Bundle().apply {{
-                                putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
-                                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                            val spokenMain = normalizeVietnameseClassNamesForTts(adjustedVoiceText)
+                            if (volumePercent > 100) {{
+                                val wavFile = File(appCtx.cacheDir, "dnt_alarm_tts_${{id}}_${{System.currentTimeMillis()}}.wav")
+                                val synthId = "${{uttId}}_wav"
+                                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {{
+                                    override fun onStart(utteranceId: String?) {{}}
+                                    override fun onDone(utteranceId: String?) {{
+                                        try {{ tts?.shutdown() }} catch (_: Throwable) {{}}
+                                        if (activeTts === tts) activeTts = null
+                                        boostWavFileInPlace(wavFile, volumePercent)
+                                        Handler(Looper.getMainLooper()).post {{
+                                            fun playBoostedWavOnce() {{
+                                                if (!wavFile.exists()) {{ finishAll(); return }}
+                                                try {{
+                                                    try {{ activeTtsMediaPlayer?.stop(); activeTtsMediaPlayer?.release(); activeTtsMediaPlayer = null }} catch (_: Throwable) {{}}
+                                                    val mp = MediaPlayer()
+                                                    mp.setAudioAttributes(
+                                                        AudioAttributes.Builder()
+                                                            .setUsage(AudioAttributes.USAGE_ALARM)
+                                                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                                            .build()
+                                                    )
+                                                    mp.setDataSource(wavFile.absolutePath)
+                                                    mp.setVolume(1.0f, 1.0f)
+                                                    mp.prepare()
+                                                    mp.setOnCompletionListener {{
+                                                        try {{ mp.release() }} catch (_: Throwable) {{}}
+                                                        if (activeTtsMediaPlayer === mp) activeTtsMediaPlayer = null
+                                                        if (requireAck && activeTtsWavFile != null) {{
+                                                            val h = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
+                                                            h.postDelayed({{ playBoostedWavOnce() }}, 4_500L)
+                                                        }} else {{
+                                                            try {{ wavFile.delete() }} catch (_: Throwable) {{}}
+                                                            if (activeTtsWavFile === wavFile) activeTtsWavFile = null
+                                                            finishAll()
+                                                        }}
+                                                    }}
+                                                    mp.start()
+                                                    attachMediaPlayerBoost(mp, volumePercent)
+                                                    activeTtsMediaPlayer = mp
+                                                    activeTtsWavFile = wavFile
+                                                }} catch (_: Throwable) {{
+                                                    finishAll()
+                                                }}
+                                            }}
+                                            playBoostedWavOnce()
+                                        }}
+                                    }}
+                                    @Deprecated("Deprecated in Java")
+                                    override fun onError(utteranceId: String?) {{
+                                        try {{ wavFile.delete() }} catch (_: Throwable) {{}}
+                                        Handler(Looper.getMainLooper()).post {{ finishAll() }}
+                                    }}
+                                }})
+                                tts?.synthesizeToFile(spokenMain, Bundle(), wavFile, synthId)
+                            }} else {{
+                                tts?.setAudioAttributes(
+                                    AudioAttributes.Builder()
+                                        .setUsage(AudioAttributes.USAGE_ALARM)
+                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                        .build()
+                                )
+                                val params = Bundle().apply {{
+                                    putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
+                                    putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
+                                }}
+                                tts?.speak(spokenMain, TextToSpeech.QUEUE_FLUSH, params, uttId)
                             }}
-                            tts?.speak(normalizeVietnameseClassNamesForTts(adjustedVoiceText), TextToSpeech.QUEUE_FLUSH, params, uttId)
                         }} else {{
                             finishAll()
                         }}

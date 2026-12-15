@@ -209,6 +209,22 @@ class BackgroundPermissionService {
     } catch (_) {}
   }
 
+  Future<bool> speakBoostedVietnamese({
+    required String text,
+    required int percent,
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('speakBoostedVietnamese', {
+        'text': text,
+        'percent': percent.clamp(0, 500),
+      });
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<String> getDefaultAlarmSoundUri() async {
     if (!Platform.isAndroid) return 'content://settings/system/alarm_alert';
     try {
