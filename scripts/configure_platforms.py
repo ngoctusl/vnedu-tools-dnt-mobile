@@ -6524,7 +6524,9 @@ import android.os.Looper
 import android.provider.MediaStore
 import android.util.Size
 import android.util.TypedValue
+import android.view.GestureDetector
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.ScaleGestureDetector
 import android.view.View
@@ -7200,15 +7202,17 @@ class PersonCounterActivity : ComponentActivity() {
         isFrozen.set(true)
         frozenBitmap?.let { if (!it.isRecycled && it !== bmp) it.recycle() }
         frozenBitmap = bmp
+        overlayView.resetPhotoTransform()
         frozenImageView.setImageBitmap(bmp)
         frozenImageView.visibility = View.VISIBLE
         previewView.visibility = View.INVISIBLE
         captureBtn.text = "🔄 Quét lại"
-        hintTextView.text = "Chạm vào khung xanh để bớt (-1) • Chạm chỗ trống để cộng (+1)"
+        hintTextView.text = "2 ngón/chạm đúp để zoom • Kéo để soi ảnh • Giữ lì để xóa (-1) hoặc thêm (+1)"
     }
 
     private fun resumeLiveCamera() {
         isFrozen.set(false)
+        overlayView.resetPhotoTransform()
         frozenImageView.visibility = View.GONE
         previewView.visibility = View.VISIBLE
         captureBtn.text = "📷 Chụp đếm"
@@ -7240,7 +7244,7 @@ class PersonCounterActivity : ComponentActivity() {
                 currentImgH = bh
                 overlayView.updateState(detectedBoxes, removedIndices, manualPoints, bw, bh, true)
                 updateCountBanner()
-                hintTextView.text = "Chạm số/khung để bớt (-1) • Chạm vị trí HS bị khuất để cộng (+1)"
+                hintTextView.text = "2 ngón/chạm đúp để zoom • Kéo để soi ảnh • Giữ lì để xóa (-1) hoặc thêm (+1)"
             }
         }
     }
@@ -7845,10 +7849,176 @@ class PersonCounterActivity : ComponentActivity() {
             textAlign = Paint.Align.CENTER
         }
 
+        private var photoZoom = 1f
+        private var photoPanX = 0f
+        private var photoPanY = 0f
+
+        fun resetPhotoTransform() {
+            photoZoom = 1f
+            photoPanX = 0f
+            photoPanY = 0f
+            applyFrozenImageTransform()
+            invalidate()
+        }
+
+        private fun clampPhotoPan() {
+            val vw = width.toFloat()
+            val vh = height.toFloat()
+            if (vw <= 0f || vh <= 0f || photoZoom <= 1.01f) {
+                photoZoom = 1f
+                photoPanX = 0f
+                photoPanY = 0f
+                return
+            }
+            val baseScale = min(vw / srcW.toFloat(), vh / srcH.toFloat())
+            val scaledW = srcW * baseScale * photoZoom
+            val scaledH = srcH * baseScale * photoZoom
+            val maxPanX = max(0f, (scaledW - vw) / 2f + dp(40f))
+            val maxPanY = max(0f, (scaledH - vh) / 2f + dp(72f))
+            photoPanX = photoPanX.coerceIn(-maxPanX, maxPanX)
+            photoPanY = photoPanY.coerceIn(-maxPanY, maxPanY)
+        }
+
+        private fun applyFrozenImageTransform() {
+            val vw = frozenImageView.width.toFloat().let { if (it > 0f) it else width.toFloat() }
+            val vh = frozenImageView.height.toFloat().let { if (it > 0f) it else height.toFloat() }
+            if (vw > 0f && vh > 0f) {
+                frozenImageView.pivotX = vw / 2f
+                frozenImageView.pivotY = vh / 2f
+            }
+            frozenImageView.scaleX = photoZoom
+            frozenImageView.scaleY = photoZoom
+            frozenImageView.translationX = photoPanX
+            frozenImageView.translationY = photoPanY
+        }
+
+        private fun zoomPhotoAround(targetZoom: Float, focusX: Float, focusY: Float) {
+            val vw = width.toFloat()
+            val vh = height.toFloat()
+            if (vw <= 0f || vh <= 0f) return
+            val oldZ = photoZoom
+            val newZ = targetZoom.coerceIn(1f, 6f)
+            if (newZ <= 1.01f) {
+                photoZoom = 1f
+                photoPanX = 0f
+                photoPanY = 0f
+            } else {
+                val ratio = newZ / oldZ
+                photoPanX = (focusX - vw / 2f) * (1f - ratio) + photoPanX * ratio
+                photoPanY = (focusY - vh / 2f) * (1f - ratio) + photoPanY * ratio
+                photoZoom = newZ
+                clampPhotoPan()
+            }
+            applyFrozenImageTransform()
+            invalidate()
+        }
+
         private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
-                if (!isFrozen.get()) applyCameraZoom(currentZoomRatio * detector.scaleFactor)
+                if (!isFrozen.get()) {
+                    applyCameraZoom(currentZoomRatio * detector.scaleFactor)
+                } else {
+                    zoomPhotoAround(photoZoom * detector.scaleFactor, detector.focusX, detector.focusY)
+                }
                 return true
+            }
+        })
+
+        private fun performLongPressToggle(tx: Float, ty: Float) {
+            if (!isFrozen.get() || scaleDetector.isInProgress) return
+            val (scale, dx, dy) = computeTransform()
+            val hitR = dp(22f).toFloat()
+            // 1. Giữ lì vào điểm thêm tay -> xóa (-1)
+            for (mi in manualPoints.indices.reversed()) {
+                val mx = manualPoints[mi].x * scale + dx
+                val my = manualPoints[mi].y * scale + dy
+                if ((tx - mx) * (tx - mx) + (ty - my) * (ty - my) <= hitR * hitR) {
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    manualPoints.removeAt(mi)
+                    updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
+                    updateCountBanner()
+                    return
+                }
+            }
+            // 2. Giữ lì vào số đánh dấu AI -> xóa (-1)
+            for ((idx, cx, cy) in renderedBoxDots) {
+                if (removedIndices.contains(idx)) continue
+                if ((tx - cx) * (tx - cx) + (ty - cy) * (ty - cy) <= hitR * hitR) {
+                    performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                    removedIndices.add(idx)
+                    undoStack.add("rem:$idx")
+                    updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
+                    updateCountBanner()
+                    return
+                }
+            }
+            // 2b. Giữ lì vào trong khung AI -> xóa (-1)
+            var bestIdx = -1
+            var bestArea = Float.MAX_VALUE
+            for (i in detectedBoxes.indices) {
+                if (removedIndices.contains(i)) continue
+                val b = detectedBoxes[i]
+                val rect = RectF(b.left * scale + dx, b.top * scale + dy, b.right * scale + dx, b.bottom * scale + dy)
+                if (rect.contains(tx, ty)) {
+                    val area = rect.width() * rect.height()
+                    if (area < bestArea) {
+                        bestArea = area
+                        bestIdx = i
+                    }
+                }
+            }
+            if (bestIdx >= 0) {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                removedIndices.add(bestIdx)
+                undoStack.add("rem:$bestIdx")
+                updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
+                updateCountBanner()
+                return
+            }
+            // 3. Giữ lì vào vị trí học sinh chưa được đánh dấu -> thêm (+1)
+            val edgeGuard = dp(10f).toFloat()
+            val imgX = (tx - dx) / scale
+            val imgY = (ty - dy) / scale
+            if (ty > edgeGuard && ty < (height - edgeGuard) &&
+                imgX >= 0f && imgX <= srcW.toFloat() && imgY >= 0f && imgY <= srcH.toFloat()) {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                manualPoints.add(PointF(imgX, imgY))
+                undoStack.add("add")
+                updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
+                updateCountBanner()
+            }
+        }
+
+        private val gestureDetector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: MotionEvent): Boolean = true
+
+            override fun onDoubleTap(e: MotionEvent): Boolean {
+                if (!isFrozen.get()) return false
+                if (photoZoom > 1.25f) {
+                    resetPhotoTransform()
+                } else {
+                    zoomPhotoAround(2.8f, e.x, e.y)
+                }
+                return true
+            }
+
+            override fun onLongPress(e: MotionEvent) {
+                if (!isFrozen.get() || hadMultiTouch || scaleDetector.isInProgress) return
+                if (e.eventTime - lastPinchEndMs < 400L) return
+                performLongPressToggle(e.x, e.y)
+            }
+
+            override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (!isFrozen.get()) {
+                    val cam = boundCamera
+                    if (cam != null) {
+                        val pt = previewView.meteringPointFactory.createPoint(e.x, e.y)
+                        val action = FocusMeteringAction.Builder(pt).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
+                        cam.cameraControl.startFocusAndMetering(action)
+                    }
+                    return true
+                }
+                return false
             }
         })
 
@@ -7872,14 +8042,20 @@ class PersonCounterActivity : ComponentActivity() {
         private fun computeTransform(): Triple<Float, Float, Float> {
             val vw = width.toFloat()
             val vh = height.toFloat()
-            val scale = if (isFitCenter) {
+            val baseScale = if (isFitCenter) {
                 min(vw / srcW.toFloat(), vh / srcH.toFloat())
             } else {
                 max(vw / srcW.toFloat(), vh / srcH.toFloat())
             }
-            val dx = (vw - srcW * scale) / 2f
-            val dy = (vh - srcH * scale) / 2f
-            return Triple(scale, dx, dy)
+            val baseDx = (vw - srcW * baseScale) / 2f
+            val baseDy = (vh - srcH * baseScale) / 2f
+            if (isFrozen.get() && (photoZoom != 1f || photoPanX != 0f || photoPanY != 0f)) {
+                val effScale = baseScale * photoZoom
+                val effDx = vw / 2f + (baseDx - vw / 2f) * photoZoom + photoPanX
+                val effDy = vh / 2f + (baseDy - vh / 2f) * photoZoom + photoPanY
+                return Triple(effScale, effDx, effDy)
+            }
+            return Triple(baseScale, baseDx, baseDy)
         }
 
         override fun onDraw(canvas: Canvas) {
@@ -7950,104 +8126,66 @@ class PersonCounterActivity : ComponentActivity() {
         }
 
         private var hadMultiTouch = false
-        private var downX = 0f
-        private var downY = 0f
+        private var lastTouchX = 0f
+        private var lastTouchY = 0f
+        private var activePointerId = MotionEvent.INVALID_POINTER_ID
         private var lastPinchEndMs = 0L
 
         override fun onTouchEvent(event: MotionEvent): Boolean {
             scaleDetector.onTouchEvent(event)
+            gestureDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
                     hadMultiTouch = false
-                    downX = event.x
-                    downY = event.y
+                    activePointerId = event.getPointerId(0)
+                    lastTouchX = event.x
+                    lastTouchY = event.y
                 }
-                MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_POINTER_UP -> {
+                MotionEvent.ACTION_POINTER_DOWN -> {
                     hadMultiTouch = true
                     lastPinchEndMs = event.eventTime
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    if (isFrozen.get() && !scaleDetector.isInProgress && event.pointerCount == 1 && photoZoom > 1.01f) {
+                        val idx = event.findPointerIndex(activePointerId)
+                        if (idx >= 0) {
+                            val nx = event.getX(idx)
+                            val ny = event.getY(idx)
+                            val moveDx = nx - lastTouchX
+                            val moveDy = ny - lastTouchY
+                            if (event.eventTime - lastPinchEndMs >= 120L) {
+                                photoPanX += moveDx
+                                photoPanY += moveDy
+                                clampPhotoPan()
+                                applyFrozenImageTransform()
+                                invalidate()
+                            }
+                            lastTouchX = nx
+                            lastTouchY = ny
+                        }
+                    }
+                }
+                MotionEvent.ACTION_POINTER_UP -> {
+                    hadMultiTouch = true
+                    lastPinchEndMs = event.eventTime
+                    val upIdx = event.actionIndex
+                    val upId = event.getPointerId(upIdx)
+                    if (upId == activePointerId) {
+                        val newIdx = if (upIdx == 0) 1 else 0
+                        if (newIdx < event.pointerCount) {
+                            activePointerId = event.getPointerId(newIdx)
+                            lastTouchX = event.getX(newIdx)
+                            lastTouchY = event.getY(newIdx)
+                        }
+                    }
+                }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                    activePointerId = MotionEvent.INVALID_POINTER_ID
                 }
             }
             if (scaleDetector.isInProgress) {
                 hadMultiTouch = true
                 lastPinchEndMs = event.eventTime
-            }
-            if (event.actionMasked == MotionEvent.ACTION_UP && !scaleDetector.isInProgress) {
-                val tx = event.x
-                val ty = event.y
-                val movedSq = (tx - downX) * (tx - downX) + (ty - downY) * (ty - downY)
-                val maxTapSlop = dp(14f).toFloat()
-                if (hadMultiTouch || (event.eventTime - lastPinchEndMs < 350L) || movedSq > maxTapSlop * maxTapSlop) {
-                    return true
-                }
-                if (!isFrozen.get()) {
-                    // Tap-to-focus in live camera
-                    val cam = boundCamera
-                    if (cam != null) {
-                        val pt = previewView.meteringPointFactory.createPoint(tx, ty)
-                        val action = FocusMeteringAction.Builder(pt).setAutoCancelDuration(3, TimeUnit.SECONDS).build()
-                        cam.cameraControl.startFocusAndMetering(action)
-                    }
-                    return true
-                }
-                // Frozen photo mode: tap existing dot/box to remove (-1), or tap empty spot to add (+1)
-                val (scale, dx, dy) = computeTransform()
-                val hitR = dp(20f).toFloat()
-                // 1. Check manual points first
-                for (mi in manualPoints.indices.reversed()) {
-                    val mx = manualPoints[mi].x * scale + dx
-                    val my = manualPoints[mi].y * scale + dy
-                    if ((tx - mx) * (tx - mx) + (ty - my) * (ty - my) <= hitR * hitR) {
-                        manualPoints.removeAt(mi)
-                        updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
-                        updateCountBanner()
-                        return true
-                    }
-                }
-                // 2. Check rendered AI badge dots first (most precise when boxes overlap)
-                for ((idx, cx, cy) in renderedBoxDots) {
-                    if (removedIndices.contains(idx)) continue
-                    if ((tx - cx) * (tx - cx) + (ty - cy) * (ty - cy) <= hitR * hitR) {
-                        removedIndices.add(idx)
-                        undoStack.add("rem:$idx")
-                        updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
-                        updateCountBanner()
-                        return true
-                    }
-                }
-                // 2b. Fallback: check AI box interior (prefer smallest containing box)
-                var bestIdx = -1
-                var bestArea = Float.MAX_VALUE
-                for (i in detectedBoxes.indices) {
-                    if (removedIndices.contains(i)) continue
-                    val b = detectedBoxes[i]
-                    val rect = RectF(b.left * scale + dx, b.top * scale + dy, b.right * scale + dx, b.bottom * scale + dy)
-                    if (rect.contains(tx, ty)) {
-                        val area = rect.width() * rect.height()
-                        if (area < bestArea) {
-                            bestArea = area
-                            bestIdx = i
-                        }
-                    }
-                }
-                if (bestIdx >= 0) {
-                    removedIndices.add(bestIdx)
-                    undoStack.add("rem:$bestIdx")
-                    updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
-                    updateCountBanner()
-                    return true
-                }
-                // 3. Empty spot inside image -> add manual student (+1) (tránh chạm nhầm sát mép dưới gần thanh nút)
-                val edgeGuard = dp(14f).toFloat()
-                val imgX = (tx - dx) / scale
-                val imgY = (ty - dy) / scale
-                if (ty > edgeGuard && ty < (height - edgeGuard) &&
-                    imgX >= 0f && imgX <= srcW.toFloat() && imgY >= 0f && imgY <= srcH.toFloat()) {
-                    manualPoints.add(PointF(imgX, imgY))
-                    undoStack.add("add")
-                    updateState(detectedBoxes, removedIndices, manualPoints, srcW, srcH, true)
-                    updateCountBanner()
-                }
-                return true
             }
             return true
         }

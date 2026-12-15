@@ -5314,9 +5314,10 @@ document.addEventListener('DOMContentLoaded', () => {
                     dtWeekSelect.appendChild(opt);
                 }
             }
-            const targetW = prevW && Array.from(dtWeekSelect.options).some(o => o.value === prevW)
+            const curWStr = String(meta.currentWeek || 1);
+            const targetW = (prevW && Number(prevW) >= Number(curWStr) && Array.from(dtWeekSelect.options).some(o => o.value === prevW))
                 ? prevW
-                : String(meta.currentWeek || 1);
+                : curWStr;
             if (Array.from(dtWeekSelect.options).some(o => o.value === targetW)) {
                 dtWeekSelect.value = targetW;
             }
@@ -5725,12 +5726,16 @@ document.addEventListener('DOMContentLoaded', () => {
         btn.addEventListener('click', () => {
             if (!dtInitLoaded && hasChromeStorage) {
                 chrome.storage.local.get(['dayThayMeta'], (st) => {
-                    if (st.dayThayMeta && st.dayThayMeta.ok && Array.isArray(st.dayThayMeta.teachers) && st.dayThayMeta.teachers.length > 0) {
-                        dtInitLoaded = true;
-                        applyDayThayMeta(st.dayThayMeta);
-                    } else {
-                        loadDayThayInit(false);
+                    const cached = st.dayThayMeta;
+                    const isDegraded = !cached || !cached.ok || Boolean(cached.fallbackNote) || !Array.isArray(cached.groups) || cached.groups.length <= 1;
+                    if (cached && cached.ok && Array.isArray(cached.teachers) && cached.teachers.length > 0) {
+                        applyDayThayMeta(cached);
+                        if (!isDegraded) {
+                            dtInitLoaded = true;
+                            return;
+                        }
                     }
+                    loadDayThayInit(true);
                 });
             }
         });

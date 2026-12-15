@@ -1551,6 +1551,10 @@
     }
 
     async function fetchDayThayInitFromVnEdu(options = {}) {
+        try {
+            window.postMessage({ type: 'VNEDU_REFRESH_LOGIN_INFO' }, '*');
+            await new Promise(r => setTimeout(r, 350));
+        } catch (_) {}
         const st = await new Promise(resolve => safeStorageGet(['loginInfo', 'schoolClassesInfo', 'lbgKhdhData', 'dayThayMeta'], resolve));
         const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
         const token = info?.myToken || '';
@@ -1782,6 +1786,50 @@
             }
         }
 
+        // Nếu BƯỚC 1 trả rỗng (hết phiên tạm thời hoặc tài khoản bị giới hạn API DS GV toàn trường):
+        // Kiểm tra xem có cache dayThayMeta đầy đủ trước đó không; nếu không mới fallback sang GVCN TRƯỚC bước quét Tổ chuyên môn
+        let fallbackNote = '';
+        if (teacherMap.size === 0) {
+            const prevMeta = st.dayThayMeta;
+            const prevHealthy = prevMeta && prevMeta.ok && !prevMeta.fallbackNote &&
+                Array.isArray(prevMeta.teachers) && prevMeta.teachers.length > 0 &&
+                Array.isArray(prevMeta.groups) && prevMeta.groups.length > 1;
+            if (prevHealthy && !options.forceRefresh) {
+                for (const t of prevMeta.teachers) {
+                    addTeacher({
+                        id: t.id,
+                        ho_ten: t.name,
+                        to_chuyen_mon_id: t.toId || '',
+                        ten_to: t.toName || '',
+                        ten_mon: t.mon || ''
+                    });
+                    const mapped = teacherMap.get(String(t.id));
+                    if (mapped) {
+                        if (t.altId) mapped.altId = t.altId;
+                        if (Array.isArray(t.toIds)) mapped.toIds = t.toIds;
+                        if (Array.isArray(t.toNames)) mapped.toNames = t.toNames;
+                        if (t.isPrincipal) mapped.isPrincipal = true;
+                        if (t.isSchoolAccount) mapped.isSchoolAccount = true;
+                    }
+                }
+                for (const g of prevMeta.groups) {
+                    addGroup(g.id || '', g.name || '');
+                }
+            } else {
+                for (const cls of allCls) {
+                    if (cls.gvcnId && cls.tenGvcn) {
+                        addTeacher({ id: cls.gvcnId, ho_ten: cls.tenGvcn });
+                    }
+                }
+                if (info?.giaoVienId && info?.hoTen) {
+                    addTeacher({ id: info.giaoVienId, ho_ten: info.hoTen, to_chuyen_mon_id: info.toChuyenMonId || '', ten_to: info.toChuyenMonTen || '' });
+                }
+                if (teacherMap.size > 0) {
+                    fallbackNote = 'Chỉ lấy được danh sách GV chủ nhiệm (tài khoản bị giới hạn API DS giáo viên toàn trường).';
+                }
+            }
+        }
+
         // BƯỚC 2: Lấy danh sách tên các Tổ bộ môn của trường (listToBoMonByTruong)
         const groupById = new Map();
         const registerGroupIdName = (idRaw, nameRaw) => {
@@ -1960,20 +2008,7 @@
             });
         }
 
-        let fallbackNote = '';
-        if (teacherMap.size === 0) {
-            for (const cls of allCls) {
-                if (cls.gvcnId && cls.tenGvcn) {
-                    addTeacher({ id: cls.gvcnId, ho_ten: cls.tenGvcn });
-                }
-            }
-            if (info?.giaoVienId && info?.hoTen) {
-                addTeacher({ id: info.giaoVienId, ho_ten: info.hoTen, to_chuyen_mon_id: info.toChuyenMonId || '', ten_to: info.toChuyenMonTen || '' });
-            }
-            if (teacherMap.size > 0) {
-                fallbackNote = 'Chỉ lấy được danh sách GV chủ nhiệm (tài khoản bị giới hạn API DS giáo viên toàn trường).';
-            }
-        }
+
 
         const teachers = Array.from(teacherMap.values()).sort((a, b) => {
             const lastA = a.name.split(/\s+/).pop() || a.name;
@@ -1996,7 +2031,12 @@
             fallbackNote,
             updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false })
         };
-        safeStorageSet({ dayThayMeta: payload });
+        // Không ghi đè cache đầy đủ bằng dữ liệu fallback bị thiếu tổ/GV
+        const existingGood = st.dayThayMeta && st.dayThayMeta.ok && !st.dayThayMeta.fallbackNote &&
+            Array.isArray(st.dayThayMeta.teachers) && st.dayThayMeta.teachers.length > teachers.length;
+        if (!fallbackNote || !existingGood) {
+            safeStorageSet({ dayThayMeta: payload });
+        }
         return payload;
     }
 
