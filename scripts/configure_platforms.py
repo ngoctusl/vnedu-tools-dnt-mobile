@@ -7163,6 +7163,9 @@ import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.Manifest
 import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
+import android.view.Surface
 import android.content.Context
 import android.content.ContentValues
 import android.widget.Toast

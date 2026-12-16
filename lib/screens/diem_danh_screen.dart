@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/student_avatar_cache.dart';
 import 'package:flutter/services.dart';
 import '../services/attendance_schedule_service.dart';
 import '../services/auto_activity_log_service.dart';
