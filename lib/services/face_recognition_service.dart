@@ -834,6 +834,25 @@ class FaceRecognitionService {
     );
   }
 
+  /// Xoá ảnh đại diện cục bộ và dữ liệu nhận diện khuôn mặt của 1 học sinh khỏi máy.
+  Future<bool> deleteStudentFace(String hoTen, String lop) async {
+    final cleanName = hoTen.trim();
+    final cleanLop = lop.trim();
+    if (cleanName.isEmpty) return false;
+    final key = makeKey(cleanName, cleanLop);
+    await StudentAvatarCache.instance.deleteAvatar(cleanName, cleanLop);
+    try {
+      final store = await loadAll();
+      final removed = store.remove(key) != null;
+      if (removed) {
+        await saveAll(store);
+      }
+      return removed;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<void> clearAll() async {
     stopBackgroundAutoSync();
     _memStore = {};

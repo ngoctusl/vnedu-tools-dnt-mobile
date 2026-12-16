@@ -4306,7 +4306,7 @@
     }
   }
 
-  function _hsBuildSaveFormData(raw, health, edits, year, newImageId) {
+  function _hsBuildSaveFormData(raw, health, edits, year, newImageId, clearPhoto = false) {
     const r = Object.assign({}, raw || {});
     const h = Object.assign({}, health || {});
     const e = Object.assign({}, edits || {});
@@ -4323,10 +4323,12 @@
       return String(fallback);
     };
 
-    const imgId = newImageId ? String(newImageId) : pick('image_id', '0');
-    const imgUrl = newImageId
-      ? `/v5/file/download/${newImageId}.html`
-      : (imgId && imgId !== '0' ? `/v5/file/download/${imgId}.html` : pick('image_url', ''));
+    const imgId = clearPhoto ? '0' : (newImageId ? String(newImageId) : pick('image_id', '0'));
+    const imgUrl = clearPhoto
+      ? ''
+      : (newImageId
+          ? `/v5/file/download/${newImageId}.html`
+          : (imgId && imgId !== '0' ? `/v5/file/download/${imgId}.html` : pick('image_url', '')));
 
     const hsId = pick('id', pick('hoc_sinh_id', ''));
     const ngaySinh = _hsFormatDateDdMmYyyy(e.ngay_sinh !== undefined ? e.ngay_sinh : (r.ngay_sinh_text || r.ngay_sinh));
@@ -4455,8 +4457,9 @@
     const health = payload?.health || {};
     const edits = payload?.edits || {};
     const newImageId = _hsCleanStr(payload?.newImageId);
+    const clearPhoto = payload?.clearPhoto === true;
 
-    const fd = _hsBuildSaveFormData(raw, health, edits, year, newImageId);
+    const fd = _hsBuildSaveFormData(raw, health, edits, year, newImageId, clearPhoto);
     const url = `${origin}/v5/?call=edu.hoc_sinh.save&my_user_id=${encodeURIComponent(uid || '')}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
     const resp = await fetch(url, {
       method: 'POST',
@@ -4505,6 +4508,27 @@
       file_id: up.file_id,
       image_url: up.image_url,
       msg: 'Đã cập nhật ảnh thẻ học sinh lên vnEdu!',
+    };
+  }
+
+  async function hsDeletePhoto(payload) {
+    const raw = payload?.raw || {};
+    const hsId = _hsCleanStr(payload?.hsId || raw.id || raw.hoc_sinh_id);
+    if (!hsId) return { ok: false, error: 'Thiếu mã học sinh để xoá ảnh.' };
+
+    const extra = await hsGetStudentExtra({ hsId });
+    const saveRes = await hsSaveStudent({
+      raw,
+      health: extra?.health || {},
+      edits: {},
+      newImageId: '',
+      clearPhoto: true,
+    });
+    if (!saveRes.ok) return saveRes;
+
+    return {
+      ok: true,
+      msg: 'Đã xoá ảnh học sinh trên vnEdu!',
     };
   }
 
@@ -4851,6 +4875,13 @@
 
       if (request.action === 'MOBILE_HS_QUICK_UPDATE_PHOTO') {
         hsQuickUpdatePhoto(request.payload || {})
+          .then((res) => sendResponse(res))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_HS_DELETE_PHOTO') {
+        hsDeletePhoto(request.payload || {})
           .then((res) => sendResponse(res))
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

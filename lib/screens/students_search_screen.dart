@@ -280,6 +280,61 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                             fontWeight: FontWeight.w700,
                           ),
                         ),
+                        const SizedBox(height: 14),
+                        FilledButton.tonalIcon(
+                          onPressed: () async {
+                            final confirmed = await showDialog<bool>(
+                              context: dCtx,
+                              builder: (cCtx) => AlertDialog(
+                                title: const Text('Xoá ảnh học sinh?'),
+                                content: Text(
+                                  'Xoá ảnh đại diện & dữ liệu nhận diện khuôn mặt trên máy của $hoTen${lop.isNotEmpty ? " (Lớp $lop)" : ""}?
+
+(Nếu muốn xoá hẳn ảnh sai trên hệ thống vnEdu, hãy vào mục Lớp & Ảnh.)',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(cCtx, false),
+                                    child: const Text('Huỷ'),
+                                  ),
+                                  FilledButton(
+                                    style: FilledButton.styleFrom(
+                                      backgroundColor: const Color(0xFFDC2626),
+                                    ),
+                                    onPressed: () => Navigator.pop(cCtx, true),
+                                    child: const Text('Xoá ảnh'),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirmed != true) return;
+                            await FaceRecognitionService.instance
+                                .deleteStudentFace(hoTen, lop);
+                            if (dCtx.mounted) Navigator.pop(dCtx);
+                            if (mounted) {
+                              final store =
+                                  await FaceRecognitionService.instance.loadAll();
+                              if (mounted) {
+                                setState(() => _indexedFaceCount = store.length);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                        'Đã xoá ảnh của $hoTen khỏi máy & dữ liệu nhận diện.'),
+                                  ),
+                                );
+                              }
+                            }
+                          },
+                          icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                          label: const Text('Xoá ảnh trên máy'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor:
+                                const Color(0xFFDC2626).withValues(alpha: 0.28),
+                            foregroundColor: const Color(0xFFFCA5A5),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 10),
+                          ),
+                        ),
                       ],
                     ),
                   ),

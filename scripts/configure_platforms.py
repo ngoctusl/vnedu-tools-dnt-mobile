@@ -4290,6 +4290,8 @@ class FaceScanActivity : ComponentActivity() {
     private var lastFrozenRawFaces: List<DetectedFaceRef> = emptyList()
     private var isManualLandscape: Boolean = false
     private lateinit var topContainerRef: LinearLayout
+    private lateinit var bottomContainerRef: LinearLayout
+    private var isUiHidden: Boolean = false
     private var lastFrozenFaceVecs: List<MutableMap<String, FloatArray>> = emptyList()
     private var lastFrozenImgW: Int = 1
     private var lastFrozenImgH: Int = 1
@@ -4728,6 +4730,7 @@ class FaceScanActivity : ComponentActivity() {
         btnRow.addView(torchBtn)
         btnRow.addView(savePhotoBtn)
         bottomBox.addView(btnRow)
+        bottomContainerRef = bottomBox
         root.addView(bottomBox)
 
         setContentView(root)
@@ -4997,7 +5000,30 @@ class FaceScanActivity : ComponentActivity() {
         })
     }
 
+    private fun setUiChromeHidden(hidden: Boolean) {
+        if (isUiHidden == hidden) return
+        isUiHidden = hidden
+        val views = listOf(topContainerRef, bottomContainerRef)
+        for (v in views) {
+            v.animate().cancel()
+            if (hidden) {
+                v.animate()
+                    .alpha(0f)
+                    .setDuration(160L)
+                    .withEndAction { if (isUiHidden) v.visibility = View.GONE }
+                    .start()
+            } else {
+                v.visibility = View.VISIBLE
+                v.animate()
+                    .alpha(1f)
+                    .setDuration(160L)
+                    .start()
+            }
+        }
+    }
+
     private fun resumeLiveCamera() {
+        setUiChromeHidden(false)
         freezeEpoch.incrementAndGet()
         isFrozen.set(false)
         captureRequested.set(false)
@@ -6820,6 +6846,10 @@ class FaceScanActivity : ComponentActivity() {
                 if (hadMultiTouch || scaleDetector.isInProgress || (e.eventTime - lastPinchEndMs < 350L)) return false
                 val x = e.x
                 val y = e.y
+                if (isFrozen.get() && isUiHidden) {
+                    setUiChromeHidden(false)
+                    return true
+                }
                 for (t in hitTargets) {
                     if (t.rect.contains(x, y)) {
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -6827,7 +6857,9 @@ class FaceScanActivity : ComponentActivity() {
                         return true
                     }
                 }
-                if (!isFrozen.get()) {
+                if (isFrozen.get()) {
+                    setUiChromeHidden(true)
+                } else {
                     focusAtScreenPoint(x, y)
                 }
                 return true
@@ -7508,6 +7540,7 @@ class PersonCounterActivity : ComponentActivity() {
     private var isManualLandscape: Boolean = false
     private lateinit var topBarContainer: LinearLayout
     private lateinit var bottomBarContainer: LinearLayout
+    private var isUiHidden: Boolean = false
     private var useFrontCamera: Boolean = false
     private var torchEnabled: Boolean = false
     private var currentZoomRatio: Float = 1f
@@ -8168,6 +8201,28 @@ class PersonCounterActivity : ComponentActivity() {
         }
     }
 
+    private fun setUiChromeHidden(hidden: Boolean) {
+        if (isUiHidden == hidden) return
+        isUiHidden = hidden
+        val views = listOf(topBarContainer, bottomBarContainer)
+        for (v in views) {
+            v.animate().cancel()
+            if (hidden) {
+                v.animate()
+                    .alpha(0f)
+                    .setDuration(160L)
+                    .withEndAction { if (isUiHidden) v.visibility = View.GONE }
+                    .start()
+            } else {
+                v.visibility = View.VISIBLE
+                v.animate()
+                    .alpha(1f)
+                    .setDuration(160L)
+                    .start()
+            }
+        }
+    }
+
     private fun enterFrozenMode(bmp: Bitmap) {
         isFrozen.set(true)
         frozenBitmap?.let { if (!it.isRecycled && it !== bmp) it.recycle() }
@@ -8177,10 +8232,11 @@ class PersonCounterActivity : ComponentActivity() {
         frozenImageView.visibility = View.VISIBLE
         previewView.visibility = View.INVISIBLE
         captureBtn.text = "🔄 Quét lại"
-        hintTextView.text = "2 ngón/chạm đúp để zoom • Kéo để soi ảnh • Giữ lì để xóa (-1) hoặc thêm (+1)"
+        hintTextView.text = "Chạm ảnh ẩn/hiện nút • 2 ngón/chạm đúp zoom • Giữ lì để xóa (-1) hoặc thêm (+1)"
     }
 
     private fun resumeLiveCamera() {
+        setUiChromeHidden(false)
         isFrozen.set(false)
         overlayView.resetPhotoTransform()
         frozenImageView.visibility = View.GONE
@@ -8979,6 +9035,7 @@ class PersonCounterActivity : ComponentActivity() {
             }
 
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
+                if (hadMultiTouch || scaleDetector.isInProgress || (e.eventTime - lastPinchEndMs < 350L)) return false
                 if (!isFrozen.get()) {
                     val cam = boundCamera
                     if (cam != null) {
@@ -8988,7 +9045,8 @@ class PersonCounterActivity : ComponentActivity() {
                     }
                     return true
                 }
-                return false
+                setUiChromeHidden(!isUiHidden)
+                return true
             }
         })
 

@@ -496,7 +496,23 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
                   ),
                 ],
               ),
-              const SizedBox(height: 8),
+              if (student.hasPhoto || _photoCache.containsKey(student.id)) ...[
+                const SizedBox(height: 8),
+                OutlinedButton.icon(
+                  onPressed: () {
+                    Navigator.pop(ctx);
+                    _confirmAndDeleteStudentPhoto(student);
+                  },
+                  icon: const Icon(Icons.delete_outline_rounded, size: 18),
+                  label: const Text('Xoá ảnh thẻ trên vnEdu'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: const Color(0xFFEF4444),
+                    side: const BorderSide(color: Color(0xFFEF4444)),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 6),
               TextButton.icon(
                 onPressed: () {
                   Navigator.pop(ctx);
@@ -510,6 +526,62 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
         ),
       ),
     );
+  }
+
+  Future<void> _confirmAndDeleteStudentPhoto(_HsStudentItem student) async {
+    final clsName = _currentClass?.ten ?? '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (cCtx) => AlertDialog(
+        title: const Text('Xoá ảnh thẻ trên vnEdu?'),
+        content: Text(
+          'Bạn chắc chắn muốn xoá ảnh thẻ của ${student.hoTen} trên hệ thống vnEdu và trên máy?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(cCtx, false),
+            child: const Text('Huỷ'),
+          ),
+          FilledButton(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFDC2626),
+            ),
+            onPressed: () => Navigator.pop(cCtx, true),
+            child: const Text('Xoá ảnh'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+
+    setState(() => _uploadingIds.add(student.id));
+    try {
+      final res = await widget.onBridgeCall('MOBILE_HS_DELETE_PHOTO', {
+        'hsId': student.id,
+        'raw': student.raw,
+      });
+      if (!mounted) return;
+      setState(() => _uploadingIds.remove(student.id));
+      if (res['ok'] == true) {
+        _photoCache.remove(student.id);
+        await FaceRecognitionService.instance
+            .deleteStudentFace(student.hoTen, clsName);
+        _showSnack(
+          'Đã xoá ảnh thẻ của ${student.hoTen} trên vnEdu & máy!',
+          isError: false,
+        );
+        await _loadStudents(_selectedLopId);
+      } else {
+        _showSnack(
+          '${res['error'] ?? 'Không xoá được ảnh trên vnEdu.'}',
+          isError: true,
+        );
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _uploadingIds.remove(student.id));
+      _showSnack('Lỗi xoá ảnh: $e', isError: true);
+    }
   }
 
   Future<void> _openEditStudentSheet(_HsStudentItem student) async {
