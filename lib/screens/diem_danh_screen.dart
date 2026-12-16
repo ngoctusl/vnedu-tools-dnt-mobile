@@ -148,6 +148,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
   @override
   void initState() {
     super.initState();
+    StudentAvatarCache.instance.ensureLoaded();
     _loadScheduleState();
     if (widget.openTrigger > 0) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _initData());
@@ -1523,18 +1524,49 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
                 const SizedBox(height: 12),
                 Row(
                   children: [
-                    CircleAvatar(
-                      radius: 18,
-                      backgroundColor:
-                          const Color(0xFF0068B7).withValues(alpha: 0.16),
-                      child: Text(
-                        '${student.stt}',
-                        style: const TextStyle(
-                          fontWeight: FontWeight.w800,
-                          color: Color(0xFF0068B7),
+                    Builder(builder: (_) {
+                      final avFile = StudentAvatarCache.instance.getCachedFile(
+                        student.hoTen,
+                        _currentLop?.ten ?? '',
+                      );
+                      if (avFile != null) {
+                        return ClipOval(
+                          child: Image.file(
+                            avFile,
+                            width: 38,
+                            height: 38,
+                            fit: BoxFit.cover,
+                            alignment: const Alignment(0, -0.25),
+                            cacheWidth: 120,
+                            cacheHeight: 120,
+                            errorBuilder: (_, __, ___) => CircleAvatar(
+                              radius: 18,
+                              backgroundColor: const Color(0xFF0068B7)
+                                  .withValues(alpha: 0.16),
+                              child: Text(
+                                '${student.stt}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0068B7),
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      }
+                      return CircleAvatar(
+                        radius: 18,
+                        backgroundColor:
+                            const Color(0xFF0068B7).withValues(alpha: 0.16),
+                        child: Text(
+                          '${student.stt}',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0068B7),
+                          ),
                         ),
-                      ),
-                    ),
+                      );
+                    }),
                     const SizedBox(width: 10),
                     Expanded(
                       child: Column(

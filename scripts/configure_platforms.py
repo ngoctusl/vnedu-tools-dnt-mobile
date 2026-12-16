@@ -163,8 +163,8 @@ def configure_android():
                 '        <activity\n'
                 '            android:name=".FaceScanActivity"\n'
                 '            android:exported="false"\n'
-                '            android:screenOrientation="fullSensor"\n'
-                '            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"\n'
+                '            android:screenOrientation="portrait"\n'
+                '            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"\n'
                 '            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />\n'
                 '    </application>'
             )
@@ -174,8 +174,8 @@ def configure_android():
                 '        <activity\n'
                 '            android:name=".PersonCounterActivity"\n'
                 '            android:exported="false"\n'
-                '            android:screenOrientation="fullSensor"\n'
-                '            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"\n'
+                '            android:screenOrientation="portrait"\n'
+                '            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"\n'
                 '            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />\n'
                 '    </application>'
             )
@@ -1582,7 +1582,10 @@ import android.graphics.drawable.GradientDrawable
 import android.provider.Settings
 import android.view.Gravity
 import android.view.MotionEvent
+import android.content.pm.ActivityInfo
+import android.content.res.Configuration
 import android.view.ScaleGestureDetector
+import android.view.Surface
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -4143,8 +4146,10 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
+import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.Surface
+import com.google.android.gms.tasks.Tasks
 import androidx.activity.ComponentActivity
 import androidx.camera.core.AspectRatio
 import androidx.activity.result.contract.ActivityResultContracts
@@ -4281,7 +4286,10 @@ class FaceScanActivity : ComponentActivity() {
     private var cameraStarted: Boolean = false
     private var frozenBitmap: Bitmap? = null
     private var embeddingsFilePath: String = ""
-    private var lastFrozenRawFaces: List<Face> = emptyList()
+    private data class DetectedFaceRef(val box: Rect, val face: Face)
+    private var lastFrozenRawFaces: List<DetectedFaceRef> = emptyList()
+    private var isManualLandscape: Boolean = false
+    private lateinit var topContainerRef: LinearLayout
     private var lastFrozenFaceVecs: List<MutableMap<String, FloatArray>> = emptyList()
     private var lastFrozenImgW: Int = 1
     private var lastFrozenImgH: Int = 1
@@ -4426,6 +4434,7 @@ class FaceScanActivity : ComponentActivity() {
                 Gravity.TOP
             )
         }
+        topContainerRef = topContainer
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -4581,8 +4590,30 @@ class FaceScanActivity : ComponentActivity() {
         toolRow.addView(classToggleBtn)
         centerScroll.addView(toolRow)
 
+        val rotateBtn = createPillButton("⟳") {
+            isManualLandscape = !isManualLandscape
+            requestedOrientation = if (isManualLandscape) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }.apply {
+            contentDescription = "Xoay màn hình"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(0, 0, 0, 0)
+            background = GradientDrawable().apply {
+                setColor(Color.argb(120, 15, 23, 42))
+                cornerRadius = dp(18f).toFloat()
+                setStroke(dp(1f), Color.argb(130, 255, 255, 255))
+            }
+            layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f)).apply {
+                marginStart = dp(4f)
+            }
+        }
+
         topBar.addView(closeBtn)
         topBar.addView(centerScroll)
+        topBar.addView(rotateBtn)
         topBar.addView(flipBtn)
 
         updateClassFilterLabels()
@@ -5194,7 +5225,7 @@ class FaceScanActivity : ComponentActivity() {
         val bmp = frozenBitmap ?: return
         val emb = embedder ?: return
         if (faceIdx !in lastFrozenRawFaces.indices || faceIdx !in lastFrozenFaceVecs.indices) return
-        val rawFace = lastFrozenRawFaces[faceIdx]
+        val rawFaceRef = lastFrozenRawFaces[faceIdx]
         val vecsMap = lastFrozenFaceVecs[faceIdx]
         val specs = activeModelSpecs()
         hintText.text = "Đang lưu mẫu khuôn mặt thật cho $hoTen..."
@@ -5202,7 +5233,7 @@ class FaceScanActivity : ComponentActivity() {
         cameraExecutor.execute {
             for (spec in specs) {
                 if (!vecsMap.containsKey(spec.id)) {
-                    val v = emb.extractSingleModelEmbedding(bmp, rawFace, spec, useFlipTta = true)
+                    val v = extractEmbeddingWithSilentZoom(emb, bmp, rawFaceRef.box, rawFaceRef.face, spec, true, accurateDetector ?: fastDetector)
                     if (v != null) vecsMap[spec.id] = v
                 }
             }
@@ -5671,15 +5702,146 @@ class FaceScanActivity : ComponentActivity() {
         return mergedMap
     }
 
+    private fun computeRectIoU(a: Rect, b: Rect): Float {
+        val interL = max(a.left, b.left)
+        val interT = max(a.top, b.top)
+        val interR = min(a.right, b.right)
+        val interB = min(a.bottom, b.bottom)
+        val iw = (interR - interL).coerceAtLeast(0)
+        val ih = (interB - interT).coerceAtLeast(0)
+        val inter = iw * ih
+        if (inter <= 0) return 0f
+        val areaA = (a.width().coerceAtLeast(1) * a.height().coerceAtLeast(1))
+        val areaB = (b.width().coerceAtLeast(1) * b.height().coerceAtLeast(1))
+        return inter.toFloat() / (areaA + areaB - inter).coerceAtLeast(1).toFloat()
+    }
+
+    /**
+     * Tự động zoom ngầm cục bộ 2x-3x cho khuôn mặt nhỏ/xa:
+     * Cắt vùng quanh mặt từ ảnh gốc độ phân giải cao, phóng to bicubic và định vị lại 5 điểm mốc
+     * để ArcFace căn chỉnh chuẩn 112x112 sắc nét như khi người dùng zoom camera sát vào.
+     */
+    private fun extractEmbeddingWithSilentZoom(
+        emb: FaceEmbedder,
+        fullBmp: Bitmap,
+        faceBox: Rect,
+        fallbackFace: Face,
+        spec: FaceEmbedder.ModelSpec,
+        useFlipTta: Boolean,
+        det: FaceDetector?
+    ): FloatArray? {
+        val minDim = min(faceBox.width(), faceBox.height())
+        if (det == null || minDim >= 120 || minDim < 14) {
+            return emb.extractSingleModelEmbedding(fullBmp, fallbackFace, spec, useFlipTta = useFlipTta)
+        }
+        var cropBmp: Bitmap? = null
+        var zoomedBmp: Bitmap? = null
+        try {
+            val padX = (faceBox.width() * 0.72f).toInt().coerceAtLeast(24)
+            val padY = (faceBox.height() * 0.72f).toInt().coerceAtLeast(24)
+            val left = (faceBox.left - padX).coerceAtLeast(0)
+            val top = (faceBox.top - padY).coerceAtLeast(0)
+            val right = (faceBox.right + padX).coerceAtMost(fullBmp.width)
+            val bottom = (faceBox.bottom + padY).coerceAtMost(fullBmp.height)
+            val cw = right - left
+            val ch = bottom - top
+            if (cw < 24 || ch < 24) {
+                return emb.extractSingleModelEmbedding(fullBmp, fallbackFace, spec, useFlipTta = useFlipTta)
+            }
+            cropBmp = Bitmap.createBitmap(fullBmp, left, top, cw, ch)
+            val scale = (210f / minDim.toFloat()).coerceIn(1.5f, 3.2f)
+            val zw = (cw * scale).toInt().coerceIn(cw, 640)
+            val zh = (ch * scale).toInt().coerceIn(ch, 640)
+            zoomedBmp = Bitmap.createScaledBitmap(cropBmp, zw, zh, true)
+            val reFaces = Tasks.await(det.process(InputImage.fromBitmap(zoomedBmp, 0)), 900, TimeUnit.MILLISECONDS)
+            val cx = zw * 0.5f
+            val cy = zh * 0.5f
+            val bestZoomFace = reFaces.minByOrNull { f ->
+                val dx = f.boundingBox.exactCenterX() - cx
+                val dy = f.boundingBox.exactCenterY() - cy
+                dx * dx + dy * dy
+            }
+            if (bestZoomFace != null) {
+                val vec = emb.extractSingleModelEmbedding(zoomedBmp, bestZoomFace, spec, useFlipTta = useFlipTta)
+                if (vec != null) return vec
+            }
+        } catch (_: Throwable) {
+        } finally {
+            try { if (zoomedBmp != null && zoomedBmp != cropBmp) zoomedBmp.recycle() } catch (_: Throwable) {}
+            try { cropBmp?.recycle() } catch (_: Throwable) {}
+        }
+        return emb.extractSingleModelEmbedding(fullBmp, fallbackFace, spec, useFlipTta = useFlipTta)
+    }
+
+    /**
+     * Quét đa tầng kết hợp tự động zoom ngầm 4 góc chồng lấn (~1.8x) cho ảnh chụp/ảnh thư viện
+     * để bắt thêm học sinh ngồi bàn cuối bị bỏ sót ở khung hình rộng 1x.
+     */
+    private fun detectFacesWithSilentZoom(bmp: Bitmap, det: FaceDetector): List<DetectedFaceRef> {
+        val merged = mutableListOf<DetectedFaceRef>()
+        try {
+            val fullFaces = Tasks.await(det.process(InputImage.fromBitmap(bmp, 0)), 4000, TimeUnit.MILLISECONDS)
+            for (f in fullFaces) {
+                merged.add(DetectedFaceRef(Rect(f.boundingBox), f))
+            }
+        } catch (_: Throwable) {}
+
+        val w = bmp.width
+        val h = bmp.height
+        if (w >= 820 && h >= 620) {
+            val tileW = (w * 0.58f).toInt().coerceAtLeast(320)
+            val tileH = (h * 0.58f).toInt().coerceAtLeast(320)
+            val xs = listOf(0, (w - tileW).coerceAtLeast(0))
+            val ys = listOf(0, (h - tileH).coerceAtLeast(0))
+            for (ty in ys) {
+                for (tx in xs) {
+                    var tileBmp: Bitmap? = null
+                    var upBmp: Bitmap? = null
+                    try {
+                        tileBmp = Bitmap.createBitmap(bmp, tx, ty, tileW, tileH)
+                        val shortSide = min(tileW, tileH)
+                        val upScale = if (shortSide < 900) (900f / shortSide.toFloat()).coerceAtMost(2.0f) else 1.0f
+                        val workBmp = if (upScale > 1.08f) {
+                            upBmp = Bitmap.createScaledBitmap(tileBmp, (tileW * upScale).toInt(), (tileH * upScale).toInt(), true)
+                            upBmp
+                        } else {
+                            tileBmp
+                        }
+                        val tileFaces = Tasks.await(det.process(InputImage.fromBitmap(workBmp, 0)), 2500, TimeUnit.MILLISECONDS)
+                        for (tf in tileFaces) {
+                            val tb = tf.boundingBox
+                            val mapped = Rect(
+                                (tx + tb.left / upScale).toInt().coerceIn(0, w),
+                                (ty + tb.top / upScale).toInt().coerceIn(0, h),
+                                (tx + tb.right / upScale).toInt().coerceIn(0, w),
+                                (ty + tb.bottom / upScale).toInt().coerceIn(0, h)
+                            )
+                            if (mapped.width() < 16 || mapped.height() < 16) continue
+                            val dup = merged.any { computeRectIoU(it.box, mapped) > 0.34f }
+                            if (!dup) {
+                                merged.add(DetectedFaceRef(mapped, tf))
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { upBmp?.recycle() } catch (_: Throwable) {}
+                        try { tileBmp?.recycle() } catch (_: Throwable) {}
+                    }
+                }
+            }
+        }
+        return merged.sortedByDescending { it.box.width() * it.box.height() }.take(45)
+    }
+
     private fun buildOverlayFacesForVecs(
-        faces: List<Face>,
+        faces: List<DetectedFaceRef>,
         faceVecsList: List<MutableMap<String, FloatArray>>
     ): Triple<List<OverlayFace>, Int, Int> {
         val results = mutableListOf<OverlayFace>()
         var certainCount = 0
         var suspectCount = 0
         for (i in faces.indices) {
-            val box = faces[i].boundingBox
+            val box = faces[i].box
             val vecs = faceVecsList[i]
             var isCertain = false
             var cands: List<CandidateMatch> = emptyList()
@@ -5755,22 +5917,23 @@ class FaceScanActivity : ComponentActivity() {
             emptyList()
         }
 
-        val inputImg = InputImage.fromBitmap(bmp, 0)
-        det.process(inputImg)
-            .addOnSuccessListener(cameraExecutor) { rawFaces ->
-                if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@addOnSuccessListener
-                val limited = rawFaces.sortedByDescending { it.boundingBox.width() * it.boundingBox.height() }.take(45)
+        cameraExecutor.execute {
+            try {
+                if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
+                val limited = detectFacesWithSilentZoom(bmp, det)
+                if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
                 val faceVecsList = List(limited.size) { LinkedHashMap<String, FloatArray>() }
                 lastFrozenRawFaces = limited
                 lastFrozenFaceVecs = faceVecsList
                 lastFrozenImgW = imgW
                 lastFrozenImgH = imgH
 
-                // Pha 1: chạy 1 mô hình nhanh nhất để hiện kết quả ngay lập tức
+                // Pha 1: tự động zoom ngầm cục bộ cho từng mặt nhỏ/xa để ArcFace nhận diện chuẩn nhất
                 if (students.isNotEmpty()) {
                     for (i in limited.indices) {
-                        if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@addOnSuccessListener
-                        val vec = emb.extractSingleModelEmbedding(bmp, limited[i], primarySpec, useFlipTta = true)
+                        if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
+                        val ref = limited[i]
+                        val vec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, primarySpec, true, det)
                         if (vec != null) {
                             faceVecsList[i][primary.id] = vec
                         }
@@ -5797,16 +5960,17 @@ class FaceScanActivity : ComponentActivity() {
                 // Pha 2: chạy rời từng mô hình nặng hơn ở nền và cập nhật dần lên màn hình
                 if (extraModels.isNotEmpty() && limited.isNotEmpty() && students.isNotEmpty()) {
                     for ((mIdx, extra) in extraModels.withIndex()) {
-                        if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@addOnSuccessListener
+                        if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
                         val spec = FaceEmbedder.ModelSpec(extra.id, extra.filePath)
                         for (i in limited.indices) {
-                            if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@addOnSuccessListener
-                            val vec = emb.extractSingleModelEmbedding(bmp, limited[i], spec, useFlipTta = true)
+                            if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
+                            val ref = limited[i]
+                            val vec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, spec, true, det)
                             if (vec != null) {
                                 faceVecsList[i][extra.id] = vec
                             }
                         }
-                        if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@addOnSuccessListener
+                        if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
                         val (refinedResults, rCertain, rSuspect) = buildOverlayFacesForVecs(limited, faceVecsList)
                         val isLast = (mIdx == extraModels.lastIndex)
                         runOnUiThread {
@@ -5825,14 +5989,14 @@ class FaceScanActivity : ComponentActivity() {
                         }
                     }
                 }
-            }
-            .addOnFailureListener {
+            } catch (_: Throwable) {
                 runOnUiThread {
                     if (freezeEpoch.get() == myEpoch && isFrozen.get()) {
                         hintText.text = "Không thể phân tích ảnh này"
                     }
                 }
             }
+        }
     }
 
     private fun filterStudentsByClass(source: List<StudentEntry>, filterLop: String): List<StudentEntry> {
@@ -6028,10 +6192,14 @@ class FaceScanActivity : ComponentActivity() {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        val isLand = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (::topContainerRef.isInitialized) {
+            topContainerRef.setPadding(dp(8f), dp(if (isLand) 10f else 34f), dp(8f), dp(4f))
+        }
         val rot = currentDisplayRotation()
         try { previewUseCase?.targetRotation = rot } catch (_: Throwable) {}
         try { analysisUseCase?.targetRotation = rot } catch (_: Throwable) {}
-        liveTracks.clear()
+        synchronized(liveTracks) { liveTracks.clear() }
         try { imageCaptureUseCase?.targetRotation = rot } catch (_: Throwable) {}
         if (!isFrozen.get()) {
             applyOverlayAndChips(emptyList(), 1, 1, true)
@@ -6149,7 +6317,7 @@ class FaceScanActivity : ComponentActivity() {
                 val frameNow = System.currentTimeMillis()
                 for (face in limited) {
                     val box = face.boundingBox
-                    val tooSmall = min(box.width(), box.height()) < 28
+                    val tooSmall = min(box.width(), box.height()) < 18
                     val tooTurned = abs(face.headEulerAngleY) > 36f || abs(face.headEulerAngleZ) > 35f
                     if (tooTurned) {
                         continue
@@ -6176,11 +6344,14 @@ class FaceScanActivity : ComponentActivity() {
                     if (students.isNotEmpty()) {
                         val fastModel = fastPrimaryModel()
                         val fastSpec = FaceEmbedder.ModelSpec(fastModel.id, fastModel.filePath)
-                        val fastVec = emb.extractSingleModelEmbedding(
+                        val fastVec = extractEmbeddingWithSilentZoom(
+                            emb,
                             uprightBmp,
+                            box,
                             face,
                             fastSpec,
-                            useFlipTta = false
+                            false,
+                            fastDetector
                         )
                         if (fastVec != null) {
                             val rawVecs = mapOf(fastModel.id to fastVec)
@@ -7092,7 +7263,12 @@ class PersonCounterActivity : ComponentActivity() {
 
     private var cameraProvider: ProcessCameraProvider? = null
     private var boundCamera: Camera? = null
+    private var previewUseCase: Preview? = null
+    private var analysisUseCase: ImageAnalysis? = null
     private var imageCapture: ImageCapture? = null
+    private var isManualLandscape: Boolean = false
+    private lateinit var topBarContainer: LinearLayout
+    private lateinit var bottomBarContainer: LinearLayout
     private var useFrontCamera: Boolean = false
     private var torchEnabled: Boolean = false
     private var currentZoomRatio: Float = 1f
@@ -7233,6 +7409,7 @@ class PersonCounterActivity : ComponentActivity() {
             setBackgroundColor(Color.argb(140, 15, 23, 42))
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP)
         }
+        topBarContainer = topBar
 
         val topRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -7268,6 +7445,21 @@ class PersonCounterActivity : ComponentActivity() {
             }
         }
         topRow.addView(sensitivityBtn)
+        val rotateBtn = makePillBtn("⟳", Color.argb(150, 30, 41, 59), Color.argb(140, 148, 163, 184)) {
+            isManualLandscape = !isManualLandscape
+            requestedOrientation = if (isManualLandscape) {
+                ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
+            } else {
+                ActivityInfo.SCREEN_ORIENTATION_PORTRAIT
+            }
+        }.apply {
+            contentDescription = "Xoay màn hình"
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            setPadding(0, 0, 0, 0)
+        }
+        topRow.addView(rotateBtn, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
+            leftMargin = dp(6f)
+        })
         topBar.addView(topRow)
 
         val statRow = LinearLayout(this).apply {
@@ -7319,6 +7511,7 @@ class PersonCounterActivity : ComponentActivity() {
             setBackgroundColor(Color.argb(165, 15, 23, 42))
             layoutParams = FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM)
         }
+        bottomBarContainer = bottomBar
 
         pcZoomBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -7425,6 +7618,46 @@ class PersonCounterActivity : ComponentActivity() {
         }
     }
 
+    @Suppress("DEPRECATION")
+    private fun currentDisplayRotation(): Int {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                display?.rotation ?: Surface.ROTATION_0
+            } else {
+                windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_0
+            }
+        } catch (_: Throwable) {
+            Surface.ROTATION_0
+        }
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val isLand = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE
+        if (::topBarContainer.isInitialized) {
+            topBarContainer.setPadding(dp(10f), dp(if (isLand) 8f else 36f), dp(10f), dp(if (isLand) 6f else 10f))
+        }
+        if (::bottomBarContainer.isInitialized) {
+            bottomBarContainer.setPadding(dp(10f), dp(if (isLand) 6f else 10f), dp(10f), dp(if (isLand) 8f else 24f))
+        }
+        if (::hintTextView.isInitialized) {
+            hintTextView.visibility = if (isLand) View.GONE else View.VISIBLE
+        }
+        val rot = currentDisplayRotation()
+        try { previewUseCase?.targetRotation = rot } catch (_: Throwable) {}
+        try { imageCapture?.targetRotation = rot } catch (_: Throwable) {}
+        try { analysisUseCase?.targetRotation = rot } catch (_: Throwable) {}
+        if (!isFrozen.get() && cameraStarted) {
+            mainHandler.postDelayed({
+                if (!isDestroyedFlag.get() && !isFrozen.get()) {
+                    startCamera()
+                }
+            }, 140L)
+        } else if (::overlayView.isInitialized) {
+            overlayView.post { overlayView.invalidate() }
+        }
+    }
+
     private fun startCamera() {
         val future = ProcessCameraProvider.getInstance(this)
         future.addListener({
@@ -7447,22 +7680,28 @@ class PersonCounterActivity : ComponentActivity() {
                 } else {
                     if (useFrontCamera) CameraSelector.DEFAULT_FRONT_CAMERA else CameraSelector.DEFAULT_BACK_CAMERA
                 }
+                val displayRot = currentDisplayRotation()
                 val preview = Preview.Builder()
                     .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .setTargetRotation(displayRot)
                     .build()
                     .also { it.setSurfaceProvider(previewView.surfaceProvider) }
+                previewUseCase = preview
 
                 val capture = ImageCapture.Builder()
                     .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
                     .setTargetAspectRatio(AspectRatio.RATIO_4_3)
+                    .setTargetRotation(displayRot)
                     .build()
                 imageCapture = capture
 
                 val analysis = ImageAnalysis.Builder()
                     .setTargetResolution(Size(1280, 960))
+                    .setTargetRotation(displayRot)
                     .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
                     .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
                     .build()
+                analysisUseCase = analysis
 
                 analysis.setAnalyzer(aiExecutor) { imageProxy ->
                     processLiveFrame(imageProxy)
@@ -9404,14 +9643,28 @@ class IdPhotoStudioActivity : ComponentActivity() {
             textSize = 13f
             setTypeface(null, Typeface.BOLD)
         }, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f))
-        val enhanceSwitch = Switch(this).apply {
-            isChecked = autoEnhanceEnabled
-            setOnCheckedChangeListener { _, checked ->
-                autoEnhanceEnabled = checked
+        lateinit var enhanceBtn: TextView
+        fun styleEnhanceBtn() {
+            enhanceBtn.text = if (autoEnhanceEnabled) "✓ Bật" else "Tắt"
+            enhanceBtn.setTextColor(if (autoEnhanceEnabled) Color.WHITE else 0xFF94A3B8.toInt())
+            enhanceBtn.background = GradientDrawable().apply {
+                cornerRadius = dp(14).toFloat()
+                setColor(if (autoEnhanceEnabled) 0xFF0284C7.toInt() else 0xFF1E293B.toInt())
+                setStroke(dp(1), if (autoEnhanceEnabled) 0xFF38BDF8.toInt() else 0xFF475569.toInt())
+            }
+        }
+        enhanceBtn = TextView(this).apply {
+            textSize = 12f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            setOnClickListener {
+                autoEnhanceEnabled = !autoEnhanceEnabled
+                styleEnhanceBtn()
                 renderCompositeAsync()
             }
         }
-        enhanceRow.addView(enhanceSwitch)
+        styleEnhanceBtn()
+        enhanceRow.addView(enhanceBtn)
         controlsCol.addView(enhanceRow)
 
         // Tinh chỉnh nhanh ảnh gốc (Lật ngang, Xoay nhẹ đầu/vai)
@@ -10228,22 +10481,23 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 }
             }
 
-            // Thông số mặt nạ giải phẫu Đầu + Tóc + Hàm + Cổ (cắt sạch vai áo khoác & dây đeo nhô lên ngang má/cổ)
-            val headRx = fWPx * (if (detectedIsFemale) 0.94f else 0.82f)
-            val headRy = fHPx * 0.84f
+            // Thông số mặt nạ giải phẫu Đầu + Tóc + Hàm + Cổ thật (giữ trọn da cổ tự nhiên, không hằn vệt cắt dọc)
+            val headRx = fWPx * (if (detectedIsFemale) 0.96f else 0.85f)
+            val headRy = fHPx * 0.86f
             val headCy = fCyPx - fHPx * 0.12f
-            val jawRx = fWPx * (if (detectedIsFemale) 0.68f else 0.54f)
-            val jawRy = fHPx * 0.56f
+            val jawRx = fWPx * (if (detectedIsFemale) 0.72f else 0.60f)
+            val jawRy = fHPx * 0.60f
             val jawCy = fCyPx + fHPx * 0.06f
-            val upperCutY = chinPx - fHPx * 0.20f
-            val upperFadeH = max(12f, fHPx * 0.20f)
+            val upperCutY = chinPx - fHPx * 0.16f
+            val upperFadeH = max(14f, fHPx * 0.22f)
 
-            val neckHalfW = fWPx * 0.34f
-            val neckTopY = chinPx - fHPx * 0.12f
-            val neckBotY = chinPx + fHPx * 0.52f
-            val neckBaseR = skinR * 0.94f
-            val neckBaseG = skinG * 0.91f
-            val neckBaseB = skinB * 0.88f
+            val neckTopW = fWPx * 0.30f
+            val neckBotW = fWPx * 0.36f
+            val neckTopY = chinPx - fHPx * 0.14f
+            val neckBotY = chinPx + fHPx * 0.42f
+            val neckBaseR = skinR * 0.95f
+            val neckBaseG = skinG * 0.92f
+            val neckBaseB = skinB * 0.89f
 
             val scaleX = maskW.toFloat() / w.toFloat()
             val scaleY = maskH.toFloat() / h.toFloat()
@@ -10253,9 +10507,10 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 val mRowOff = my * maskW
                 val yf = y.toFloat()
                 val upperW = ((upperCutY - yf) / upperFadeH).coerceIn(0f, 1f)
-                val neckYMask = (((yf - neckTopY) / 8f).coerceIn(0f, 1f)) * (((neckBotY - yf) / 8f).coerceIn(0f, 1f))
-                val yRat = ((yf - chinPx) / max(1f, fHPx * 0.32f)).coerceIn(0f, 1f)
-                val chinShadow = 0.82f + 0.17f * yRat
+                val neckYMask = (((yf - neckTopY) / 10f).coerceIn(0f, 1f)) * (((neckBotY - yf) / 10f).coerceIn(0f, 1f))
+                val yRat = ((yf - chinPx) / max(1f, fHPx * 0.28f)).coerceIn(0f, 1f)
+                val curNeckHalfW = neckTopW + (neckBotW - neckTopW) * yRat
+                val chinShadow = 0.86f + 0.13f * yRat
                 val hy = (yf - headCy) / max(1f, headRy)
                 val jy = (yf - jawCy) / max(1f, jawRy)
 
@@ -10264,14 +10519,14 @@ class IdPhotoStudioActivity : ComponentActivity() {
                     val xf = x.toFloat()
                     var bg = bgPixels[idx]
 
-                    // Lớp 2 (khi ghép áo): Dựng cổ thật tiệp màu da mặt chạy liền xuống dưới cổ áo
+                    // Lớp 2 (khi ghép áo): Đệm cổ giải phẫu thon nhẹ + làm mềm biên 12px lấp khe cổ áo
                     if (clipOldClothes && neckYMask > 0.01f) {
                         val dxNeck = abs(xf - fCxPx)
-                        val neckXMask = ((neckHalfW - dxNeck) / 6f).coerceIn(0f, 1f)
+                        val neckXMask = ((curNeckHalfW - dxNeck) / 12f).coerceIn(0f, 1f)
                         val nAlpha = neckXMask * neckYMask
                         if (nAlpha > 0.01f) {
-                            val xRat = (dxNeck / max(1f, neckHalfW)).coerceIn(0f, 1f)
-                            val shade = chinShadow * (1f - 0.13f * xRat * xRat)
+                            val xRat = (dxNeck / max(1f, curNeckHalfW)).coerceIn(0f, 1f)
+                            val shade = chinShadow * (1f - 0.11f * xRat * xRat)
                             val nr = (neckBaseR * shade).coerceIn(0f, 255f)
                             val ng = (neckBaseG * shade).coerceIn(0f, 255f)
                             val nb = (neckBaseB * shade).coerceIn(0f, 255f)
@@ -10289,16 +10544,33 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         }
                     }
 
-                    // Lớp 3: Tách giữ nguyên Đầu + Tóc + Tai + Cằm thật đặt đè lên cổ
+                    // Lớp 3: Tách giữ nguyên Đầu + Tóc + Tai + Cằm + Da cổ thật đặt mượt lên trên
                     val mx = (x * scaleX).toInt().coerceIn(0, maskW - 1)
                     var a = mask[mRowOff + mx]
                     if (a <= 0.01f) continue
                     if (clipOldClothes) {
                         val hx = (xf - fCxPx) / max(1f, headRx)
-                        val headEll = ((1.05f - kotlin.math.sqrt((hx * hx + hy * hy).toDouble()).toFloat()) * 9f).coerceIn(0f, 1f)
+                        val headEll = ((1.06f - kotlin.math.sqrt((hx * hx + hy * hy).toDouble()).toFloat()) * 8f).coerceIn(0f, 1f)
                         val jx = (xf - fCxPx) / max(1f, jawRx)
-                        val jawEll = ((1.04f - kotlin.math.sqrt((jx * jx + jy * jy).toDouble()).toFloat()) * 10f).coerceIn(0f, 1f)
-                        val headKeep = max(headEll * upperW, jawEll)
+                        val jawEll = ((1.06f - kotlin.math.sqrt((jx * jx + jy * jy).toDouble()).toFloat()) * 8f).coerceIn(0f, 1f)
+                        var headKeep = max(headEll * upperW, jawEll)
+                        // Giữ luôn vùng da cổ thật bên trong hành lang cổ (lọc bỏ áo khoác/áo cũ khác màu da)
+                        if (neckYMask > 0.05f && headKeep < 0.99f) {
+                            val dxReal = abs(xf - fCxPx)
+                            val realNeckCorridor = ((curNeckHalfW * 1.06f - dxReal) / 10f).coerceIn(0f, 1f) * neckYMask
+                            if (realNeckCorridor > 0.05f) {
+                                val fpx = fgPixels[idx]
+                                val pr = Color.red(fpx).toFloat()
+                                val pg = Color.green(fpx).toFloat()
+                                val pb = Color.blue(fpx).toFloat()
+                                val skinDist = abs(pr - skinR) * 0.45f + abs(pg - skinG) * 0.35f + abs(pb - skinB) * 0.25f
+                                val isSkinTone = pr > 60f && pr >= pg * 0.92f && pg >= pb * 0.80f && skinDist < 58f
+                                if (isSkinTone) {
+                                    val skinWeight = ((58f - skinDist) / 24f).coerceIn(0f, 1f)
+                                    headKeep = max(headKeep, realNeckCorridor * skinWeight)
+                                }
+                            }
+                        }
                         a *= headKeep
                         if (a <= 0.01f) continue
                     }
@@ -10461,12 +10733,14 @@ class IdPhotoStudioActivity : ComponentActivity() {
         val faceH = face.height() * h
         val chinY = face.bottom * h
 
-        // Căn tâm áo chuẩn ngay trục cổ/khuôn mặt, đặt cổ áo ôm sát dưới cằm, phủ kín chiều ngang & đáy khung ảnh thẻ
+        // Căn tâm áo chuẩn trục cổ/mặt, nâng cổ áo ôm sát gọn dưới cằm (tránh dài cổ) và giữ đúng tỉ lệ vai áo
         val cx = faceCx + uniformXOffset * w
-        val collarTopY = chinY + faceH * 0.025f + uniformYOffset * h
-        val targetShirtW = max(w * 1.08f, faceW * 3.05f) * uniformScale
-        val aspectH = targetShirtW * (uniformBmp.height.toFloat() / max(1f, uniformBmp.width.toFloat()))
-        val targetShirtH = max(aspectH, (h + 10f) - collarTopY)
+        val collarTopY = chinY - faceH * 0.085f + uniformYOffset * h
+        val baseW = max(w * 1.12f, faceW * 3.15f) * uniformScale
+        val bmpAspect = uniformBmp.height.toFloat() / max(1f, uniformBmp.width.toFloat())
+        val minH = (h + 10f) - collarTopY
+        val targetShirtH = max(baseW * bmpAspect, minH)
+        val targetShirtW = max(baseW, targetShirtH / max(0.2f, bmpAspect))
 
         canvas.save()
         if (abs(uniformRotationDeg) > 0.1f) {

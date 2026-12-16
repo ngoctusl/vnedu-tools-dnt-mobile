@@ -3,6 +3,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/background_permission_service.dart';
+import '../services/student_avatar_cache.dart';
 
 class _HsClassItem {
   final String id;
@@ -354,6 +355,11 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
         final bytes = _decodeDataUrl(b64);
         if (bytes != null) {
           _photoCache[student.id] = bytes;
+          StudentAvatarCache.instance.saveAvatarBytes(
+            hoTen: student.hoTen,
+            lop: clsName,
+            bytes: bytes,
+          );
         }
         _showSnack(
           'Đã cập nhật ảnh thẻ cho ${student.hoTen} lên vnEdu!',
@@ -1304,6 +1310,13 @@ class _StudentEditSheetState extends State<_StudentEditSheet> {
       if (up['ok'] == true && '${up['file_id'] ?? ''}'.isNotEmpty) {
         final bytes = base64Decode(b64);
         widget.onPhotoUpdated(bytes);
+        StudentAvatarCache.instance.saveAvatarBytes(
+          hoTen: _hoTenCtrl.text.trim().isEmpty
+              ? widget.student.hoTen
+              : _hoTenCtrl.text.trim(),
+          lop: widget.className,
+          bytes: bytes,
+        );
         setState(() {
           _photoBytes = bytes;
           _newUploadedImageId = '${up['file_id']}';

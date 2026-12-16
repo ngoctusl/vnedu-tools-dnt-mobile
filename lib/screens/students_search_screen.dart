@@ -8,6 +8,7 @@ import '../services/background_permission_service.dart';
 import '../services/face_recognition_service.dart';
 import '../services/lesson_alarm_service.dart';
 import '../services/offline_cache_service.dart';
+import '../services/student_avatar_cache.dart';
 
 class StudentsSearchScreen extends StatefulWidget {
   final OfflineDashboardData data;
@@ -47,10 +48,106 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   }
 
   Future<void> _refreshFaceCount() async {
+    await StudentAvatarCache.instance.ensureLoaded();
     final map = await FaceRecognitionService.instance.loadAll();
     if (mounted) {
       setState(() => _indexedFaceCount = map.length);
     }
+    // Tự động tải bổ sung avatar cục bộ cho các học sinh đã đồng bộ nhận diện từ trước
+    if (map.isNotEmpty) {
+      final backfillItems = map.values
+          .where((e) => e.photoUrl.startsWith('http'))
+          .map((e) => <String, String>{
+                'hoTen': e.hoTen,
+                'lop': e.lop,
+                'photoUrl': e.photoUrl,
+              })
+          .toList();
+      if (backfillItems.isNotEmpty) {
+        StudentAvatarCache.instance.backfillFromPhotoUrls(backfillItems);
+      }
+    }
+  }
+
+  Widget _buildStudentLeadingAvatar({
+    required ColorScheme cs,
+    required bool isDark,
+    required String hoTen,
+    required String lop,
+    required bool hasFace,
+  }) {
+    final avatarFile = StudentAvatarCache.instance.getCachedFile(hoTen, lop);
+    final Widget fallbackCircle = CircleAvatar(
+      radius: 21,
+      backgroundColor: cs.primary.withValues(alpha: 0.1),
+      foregroundColor: cs.primary,
+      child: Text(
+        lop.isNotEmpty ? lop : 'HS',
+        style: const TextStyle(
+          fontSize: 12,
+          fontWeight: FontWeight.w700,
+        ),
+      ),
+    );
+    final Widget baseAvatar = avatarFile != null
+        ? Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              border: Border.all(
+                color: hasFace
+                    ? (isDark
+                        ? const Color(0xFF10B981).withValues(alpha: 0.75)
+                        : const Color(0xFF059669).withValues(alpha: 0.65))
+                    : cs.outlineVariant.withValues(alpha: 0.5),
+                width: 1.5,
+              ),
+            ),
+            child: ClipOval(
+              child: Image.file(
+                avatarFile,
+                width: 42,
+                height: 42,
+                fit: BoxFit.cover,
+                alignment: const Alignment(0, -0.25),
+                cacheWidth: 144,
+                cacheHeight: 144,
+                errorBuilder: (_, __, ___) => fallbackCircle,
+              ),
+            ),
+          )
+        : fallbackCircle;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        baseAvatar,
+        if (hasFace)
+          Positioned(
+            right: -2,
+            bottom: -2,
+            child: Container(
+              padding: const EdgeInsets.all(1.5),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF10B981)
+                    : const Color(0xFF059669),
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: isDark ? const Color(0xFF1E293B) : Colors.white,
+                  width: 1.5,
+                ),
+              ),
+              child: const Icon(
+                Icons.check_rounded,
+                size: 10,
+                color: Colors.white,
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   String _detectCurrentTeachingClass() {
@@ -489,15 +586,17 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                             return Card(
                               margin: const EdgeInsets.only(bottom: 6),
                               child: ListTile(
-                                leading: CircleAvatar(
-                                  backgroundColor:
-                                      cs.primary.withValues(alpha: 0.1),
-                                  foregroundColor: cs.primary,
-                                  child: Text(
-                                    lop.isNotEmpty ? lop : 'HS',
-                                    style: const TextStyle(
-                                        fontSize: 12,
-                                        fontWeight: FontWeight.w700),
+                                leading: ValueListenableBuilder<int>(
+                                  valueListenable: StudentAvatarCache
+                                      .instance.versionNotifier,
+                                  builder: (c, _, __) =>
+                                      _buildStudentLeadingAvatar(
+                                    cs: cs,
+                                    isDark: Theme.of(c).brightness ==
+                                        Brightness.dark,
+                                    hoTen: name,
+                                    lop: lop,
+                                    hasFace: false,
                                   ),
                                 ),
                                 title: Text(
@@ -546,7 +645,10 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                           builder: (ctx, bgState, _) {
                             final isDark =
                                 Theme.of(ctx).brightness == Brightness.dark;
-                            return ListView.builder(
+                            return ValueListenableBuilder<int>(
+                              valueListenable: StudentAvatarCache
+                                  .instance.versionNotifier,
+                              builder: (ctx2, _, __) => ListView.builder(
                               padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
                               itemCount: offlineResults.length,
                               itemBuilder: (ctx, idx) {
@@ -570,47 +672,12 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                                       hoTen: st.hoTen,
                                       lop: st.lop,
                                     ),
-                                    leading: Stack(
-                                      clipBehavior: Clip.none,
-                                      children: [
-                                        CircleAvatar(
-                                          backgroundColor:
-                                              cs.primary.withValues(alpha: 0.1),
-                                          foregroundColor: cs.primary,
-                                          child: Text(
-                                            st.lop,
-                                            style: const TextStyle(
-                                              fontSize: 12,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                        ),
-                                        if (hasFace)
-                                          Positioned(
-                                            right: -2,
-                                            bottom: -2,
-                                            child: Container(
-                                              padding: const EdgeInsets.all(1.5),
-                                              decoration: BoxDecoration(
-                                                color: isDark
-                                                    ? const Color(0xFF10B981)
-                                                    : const Color(0xFF059669),
-                                                shape: BoxShape.circle,
-                                                border: Border.all(
-                                                  color: isDark
-                                                      ? const Color(0xFF1E293B)
-                                                      : Colors.white,
-                                                  width: 1.5,
-                                                ),
-                                              ),
-                                              child: const Icon(
-                                                Icons.check_rounded,
-                                                size: 10,
-                                                color: Colors.white,
-                                              ),
-                                            ),
-                                          ),
-                                      ],
+                                    leading: _buildStudentLeadingAvatar(
+                                      cs: cs,
+                                      isDark: isDark,
+                                      hoTen: st.hoTen,
+                                      lop: st.lop,
+                                      hasFace: hasFace,
                                     ),
                                     title: Text(
                                       st.hoTen,
@@ -676,6 +743,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                               ),
                             );
                               },
+                            ),
                             );
                           },
                         )),
@@ -769,8 +837,26 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
       _info = Map<String, dynamic>.from(widget.initialItem!);
       _loading = false;
     }
+    _preloadCachedAvatar();
     _loadExtraPref();
     _loadDetail();
+  }
+
+  Future<void> _preloadCachedAvatar() async {
+    try {
+      await StudentAvatarCache.instance.ensureLoaded();
+      final f = StudentAvatarCache.instance.getCachedFile(widget.hoTen, widget.lop);
+      if (f != null && await f.exists()) {
+        final bytes = await f.readAsBytes();
+        if (mounted && bytes.length > 200 && _photoBytes == null) {
+          setState(() {
+            _photoBytes = bytes;
+            _loadingPhoto = false;
+            _photoLoadFailed = false;
+          });
+        }
+      }
+    } catch (_) {}
   }
 
   Future<void> _loadExtraPref() async {
@@ -861,7 +947,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
         _photoLoadFailed = false;
         _photoBytes = (decodedBytes != null && decodedBytes.length > 200)
             ? decodedBytes
-            : null;
+            : _photoBytes;
         _photoUrl = _isValidRemotePhotoUrl(rawPhotoUrl) ? rawPhotoUrl : '';
         if (detailRes['info'] is Map) {
           _info = {

@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'background_permission_service.dart';
 import 'offline_cache_service.dart';
+import 'student_avatar_cache.dart';
 
 class FaceModelInfo {
   final String id;
@@ -811,6 +812,7 @@ class FaceRecognitionService {
         await f.delete();
       }
       await _cleanupLegacyStore();
+      await StudentAvatarCache.instance.clearAll();
     } catch (_) {}
     bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
       isRunning: false,
@@ -992,6 +994,13 @@ class FaceRecognitionService {
     final photoBytes = await _extractPhotoBytesFromDetail(detailRes);
     if (photoBytes == null) return null;
 
+    // Lưu luôn ảnh đại diện học sinh vào bộ nhớ máy để hiển thị tức thì & offline
+    await StudentAvatarCache.instance.saveAvatarBytes(
+      hoTen: st.hoTen,
+      lop: st.lop,
+      bytes: photoBytes,
+    );
+
     final specs = await _getNativeExtractSpecs();
     final embsMap = await BackgroundPermissionService.instance
         .extractFaceEmbeddingsMulti(photoBytes, specs);
@@ -1029,12 +1038,20 @@ class FaceRecognitionService {
     final photoBytes = await _extractPhotoBytesFromDetail(detailRes);
     if (photoBytes == null) {
       // Học sinh thực tế không có ảnh -> xóa ngay nếu trước đây bị lưu nhầm
+      await StudentAvatarCache.instance.deleteAvatar(cleanName, cleanLop);
       final store = await loadAll();
       if (store.remove(key) != null) {
         await saveAll(store);
       }
       return;
     }
+
+    // Luôn lưu/cập nhật ảnh đại diện cục bộ ngay khi mở hồ sơ
+    await StudentAvatarCache.instance.saveAvatarBytes(
+      hoTen: cleanName,
+      lop: cleanLop,
+      bytes: photoBytes,
+    );
 
     final photoSig = _isValidPhotoUrl(rawUrl)
         ? rawUrl
