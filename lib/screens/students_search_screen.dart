@@ -794,10 +794,12 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
   String? _error;
   Map<String, dynamic> _info = {};
   Uint8List? _photoBytes;
-  static const String _showExtraPrefKey = 'dnt_student_profile_show_extra_v1';
+  File? _cachedAvatarFile;
   String _photoUrl = '';
   bool _photoLoadFailed = false;
   bool _showExtraInfo = false;
+  List<Widget>? _cachedPrimaryRows;
+  List<Widget>? _cachedExtraRows;
 
   bool _isValidRemotePhotoUrl(String url) {
     final u = url.trim().toLowerCase();
@@ -825,10 +827,9 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
 
   bool get _hasRealPhoto =>
       !_photoLoadFailed &&
-      !_loading &&
-      !_loadingPhoto &&
-      ((_photoBytes != null && _photoBytes!.length > 200) ||
-          _isValidRemotePhotoUrl(_photoUrl));
+      ((_cachedAvatarFile != null) ||
+          (_photoBytes != null && _photoBytes!.length > 200) ||
+          (!_loading && !_loadingPhoto && _isValidRemotePhotoUrl(_photoUrl)));
 
   void _markPhotoFailed() {
     if (_photoLoadFailed || !mounted) return;
@@ -845,49 +846,53 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
   @override
   void initState() {
     super.initState();
+    // Luôn tự ẩn thông tin phụ mỗi lần mở hồ sơ
+    _showExtraInfo = false;
     if (widget.initialItem != null) {
       _info = Map<String, dynamic>.from(widget.initialItem!);
       _loading = false;
     }
-    _preloadCachedAvatar();
-    _loadExtraPref();
+    // Lấy ảnh avatar đã lưu trên máy tức thì (đồng bộ, không gây giật lag lúc mở bảng)
+    final cached = StudentAvatarCache.instance.getCachedFile(widget.hoTen, widget.lop);
+    if (cached != null) {
+      _cachedAvatarFile = cached;
+      _loadingPhoto = false;
+    }
     _loadDetail();
   }
 
-  Future<void> _preloadCachedAvatar() async {
-    try {
-      await StudentAvatarCache.instance.ensureLoaded();
-      final f = StudentAvatarCache.instance.getCachedFile(widget.hoTen, widget.lop);
-      if (f != null && await f.exists()) {
-        final bytes = await f.readAsBytes();
-        if (mounted && bytes.length > 200 && _photoBytes == null) {
-          setState(() {
-            _photoBytes = bytes;
-            _loadingPhoto = false;
-            _photoLoadFailed = false;
-          });
-        }
-      }
-    } catch (_) {}
+  void _invalidateCachedRows() {
+    _cachedPrimaryRows = null;
+    _cachedExtraRows = null;
   }
 
-  Future<void> _loadExtraPref() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      final saved = prefs.getBool(_showExtraPrefKey) ?? false;
-      if (mounted && saved != _showExtraInfo) {
-        setState(() => _showExtraInfo = saved);
-      }
-    } catch (_) {}
+  void _toggleExtraInfo() {
+    setState(() => _showExtraInfo = !_showExtraInfo);
   }
 
-  Future<void> _toggleExtraInfo() async {
-    final next = !_showExtraInfo;
-    setState(() => _showExtraInfo = next);
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setBool(_showExtraPrefKey, next);
-    } catch (_) {}
+  /// Chuẩn hóa ngày sinh về dd/MM/yyyy và loại bỏ hoàn toàn phần giờ sinh (nếu có).
+  String _formatDateVn(String raw) {
+    var s = raw.trim();
+    if (s.isEmpty || s.toLowerCase() == 'null') return '';
+    // Cắt phần giờ kiểu ISO (T00:00:00...) hoặc khoảng trắng kèm giờ (00:00:00 / 12:30)
+    s = s.replaceFirst(RegExp(r'[T\s]+\d{1,2}:\d{2}(:\d{2})?.*$'), '').trim();
+    // Dạng YYYY-MM-DD hoặc YYYY/MM/DD
+    final iso = RegExp(r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$').firstMatch(s);
+    if (iso != null) {
+      final y = iso.group(1)!;
+      final m = iso.group(2)!.padLeft(2, '0');
+      final d = iso.group(3)!.padLeft(2, '0');
+      return '$d/$m/$y';
+    }
+    // Dạng D/M/YYYY hoặc D-M-YYYY
+    final dmy = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$').firstMatch(s);
+    if (dmy != null) {
+      final d = dmy.group(1)!.padLeft(2, '0');
+      final m = dmy.group(2)!.padLeft(2, '0');
+      final y = dmy.group(3)!;
+      return '$d/$m/$y';
+    }
+    return s;
   }
 
   Future<void> _loadDetail() async {
@@ -932,8 +937,9 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     if (mounted) {
       setState(() {
         _info = Map<String, dynamic>.from(target!);
+        _invalidateCachedRows();
         _loading = false;
-        _loadingPhoto = true;
+        _loadingPhoto = _cachedAvatarFile == null;
       });
     }
 
@@ -948,24 +954,28 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
         } catch (_) {}
       }
       final rawPhotoUrl = (detailRes['photoUrl'] ?? '').toString().trim();
-      FaceRecognitionService.instance.syncSingleFromDetailIfChanged(
-        hoTen: widget.hoTen,
-        lop: widget.lop,
-        detailRes: detailRes,
-      );
+      // Trì hoãn nhẹ 900ms để không tranh chấp CPU/GPU với hiệu ứng mở bảng hồ sơ
+      Future.delayed(const Duration(milliseconds: 900), () {
+        FaceRecognitionService.instance.syncSingleFromDetailIfChanged(
+          hoTen: widget.hoTen,
+          lop: widget.lop,
+          detailRes: detailRes,
+        );
+      });
       setState(() {
         _loading = false;
         _loadingPhoto = false;
         _photoLoadFailed = false;
-        _photoBytes = (decodedBytes != null && decodedBytes.length > 200)
-            ? decodedBytes
-            : _photoBytes;
+        if (decodedBytes != null && decodedBytes.length > 200) {
+          _photoBytes = decodedBytes;
+        }
         _photoUrl = _isValidRemotePhotoUrl(rawPhotoUrl) ? rawPhotoUrl : '';
         if (detailRes['info'] is Map) {
           _info = {
             ..._info,
             ...Map<String, dynamic>.from(detailRes['info'] as Map),
           };
+          _invalidateCachedRows();
         }
         _htrl = detailRes['htrl'] is List ? detailRes['htrl'] as List : [];
         _khenThuong = detailRes['khenThuong'] is List
@@ -1142,6 +1152,10 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
   };
 
   static const Set<String> _hiddenTechnicalKeys = {
+    'gio_sinh',
+    'thoi_gian_sinh',
+    'birth_time',
+    'gio_ngay_sinh',
     'anh',
     'anh_dai_dien',
     'avatar',
@@ -1426,30 +1440,73 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
         'ma_dinh_danh',
       ],
     );
-    addRow(primaryRows, 'Ngày sinh', dob,
-        keys: ['ngay_sinh', 'birthday', 'dob']);
+    addRow(primaryRows, 'Ngày sinh', _formatDateVn(dob),
+        keys: ['ngay_sinh', 'birthday', 'dob', 'gio_sinh']);
     addRow(primaryRows, 'Giới tính', gender,
         keys: ['gioi_tinh', 'ten_gioi_tinh', 'sex', 'gender']);
     addRow(primaryRows, 'Dân tộc', ethnic, keys: ['dan_toc', 'ten_dan_toc']);
-    addRow(primaryRows, 'Điện thoại', phone, copyable: true, keys: [
+    addRow(primaryRows, 'SĐT liên lạc', phone, copyable: true, keys: [
+      'so_dien_thoai_lien_lac',
+      'sdt_lien_lac',
+      'dien_thoai_lien_lac',
+      'so_dt_lien_lac',
+      'dt_lien_lac',
+      'so_dien_thoai_lien_he',
+      'sdt_lien_he',
+      'dien_thoai_lien_he',
+      'so_dt_lien_he',
+      'dt_lien_he',
+      'dien_thoai_gia_dinh',
+      'so_dien_thoai_gia_dinh',
+      'dien_thoai_phu_huynh',
+      'sdt_phu_huynh',
       'dien_thoai',
       'sdt',
       'mobile',
+      'phone',
       'so_dien_thoai',
-      'so_dien_thoai_lien_he',
     ]);
     addRow(primaryRows, 'Địa chỉ', address,
         keys: ['dia_chi', 'cho_o_hien_nay', 'cho_o_hien_tai']);
-    addRow(primaryRows, 'Họ tên bố', father,
-        keys: ['ho_ten_bo', 'ho_ten_cha', 'ten_bo']);
+    addRow(primaryRows, 'Họ tên bố', father, keys: [
+      'ho_ten_bo',
+      'ho_ten_cha',
+      'ten_bo',
+      'ten_cha',
+      'hoten_bo',
+      'hoten_cha',
+      'bo_ho_ten',
+      'cha_ho_ten',
+      'father_name',
+    ]);
     addRow(
       primaryRows,
       'SĐT bố',
-      widget.pickField(_info, ['dien_thoai_bo', 'sdt_bo', 'phone_bo']),
+      widget.pickField(_info, [
+        'dien_thoai_bo',
+        'dien_thoai_cha',
+        'sdt_bo',
+        'sdt_cha',
+        'phone_bo',
+        'phone_cha',
+      ]),
       copyable: true,
-      keys: ['dien_thoai_bo', 'sdt_bo', 'phone_bo'],
+      keys: [
+        'dien_thoai_bo',
+        'dien_thoai_cha',
+        'sdt_bo',
+        'sdt_cha',
+        'phone_bo',
+        'phone_cha',
+      ],
     );
-    addRow(primaryRows, 'Họ tên mẹ', mother, keys: ['ho_ten_me', 'ten_me']);
+    addRow(primaryRows, 'Họ tên mẹ', mother, keys: [
+      'ho_ten_me',
+      'ten_me',
+      'hoten_me',
+      'me_ho_ten',
+      'mother_name',
+    ]);
     addRow(
       primaryRows,
       'SĐT mẹ',
@@ -1507,18 +1564,35 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final dob = widget.pickField(_info, ['ngay_sinh', 'birthday', 'dob']);
+    final dob = _formatDateVn(
+        widget.pickField(_info, ['ngay_sinh', 'birthday', 'dob']));
     final gender = _formatGender(
         widget.pickField(_info, ['gioi_tinh', 'ten_gioi_tinh', 'sex', 'gender']));
     final ethnic = widget.pickField(_info, ['dan_toc', 'ten_dan_toc']);
     final phone = widget.pickField(_info, [
+      'so_dien_thoai_lien_lac',
+      'sdt_lien_lac',
+      'dien_thoai_lien_lac',
+      'so_dt_lien_lac',
+      'dt_lien_lac',
+      'so_dien_thoai_lien_he',
+      'sdt_lien_he',
+      'dien_thoai_lien_he',
+      'so_dt_lien_he',
+      'dt_lien_he',
+      'dien_thoai_gia_dinh',
+      'so_dien_thoai_gia_dinh',
+      'dien_thoai_phu_huynh',
+      'sdt_phu_huynh',
       'dien_thoai',
       'sdt',
       'mobile',
+      'phone',
       'so_dien_thoai',
-      'so_dien_thoai_lien_he',
       'dien_thoai_bo',
+      'dien_thoai_cha',
       'sdt_bo',
+      'sdt_cha',
       'phone_bo',
       'dien_thoai_me',
       'sdt_me',
@@ -1526,8 +1600,24 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
     ]);
     final address = widget.pickField(_info,
         ['dia_chi', 'cho_o_hien_nay', 'cho_o_hien_tai', 'ho_khau', 'noi_sinh']);
-    final father = widget.pickField(_info, ['ho_ten_bo', 'ho_ten_cha', 'ten_bo']);
-    final mother = widget.pickField(_info, ['ho_ten_me', 'ten_me']);
+    final father = widget.pickField(_info, [
+      'ho_ten_bo',
+      'ho_ten_cha',
+      'ten_bo',
+      'ten_cha',
+      'hoten_bo',
+      'hoten_cha',
+      'bo_ho_ten',
+      'cha_ho_ten',
+      'father_name',
+    ]);
+    final mother = widget.pickField(_info, [
+      'ho_ten_me',
+      'ten_me',
+      'hoten_me',
+      'me_ho_ten',
+      'mother_name',
+    ]);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
@@ -1557,113 +1647,200 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                             context: context,
                             barrierDismissible: true,
                             barrierLabel: 'Đóng ảnh',
-                            barrierColor: Colors.black,
-                            pageBuilder: (dCtx, _, __) => Scaffold(
-                              backgroundColor: Colors.black,
-                              body: Stack(
-                                fit: StackFit.expand,
-                                children: [
-                                  InteractiveViewer(
-                                    minScale: 1.0,
-                                    maxScale: 5.0,
-                                    child: SizedBox.expand(
-                                      child: _photoBytes != null
-                                          ? Image.memory(
-                                              _photoBytes!,
-                                              fit: BoxFit.contain,
-                                              width: double.infinity,
-                                              height: double.infinity,
-                                            )
-                                          : Image.network(
-                                              _photoUrl,
-                                              fit: BoxFit.contain,
-                                              width: double.infinity,
-                                              height: double.infinity,
-                                            ),
-                                    ),
-                                  ),
-                                  Positioned(
-                                    top: 0,
-                                    right: 0,
-                                    child: SafeArea(
-                                      child: Padding(
-                                        padding: const EdgeInsets.all(12),
-                                        child: CircleAvatar(
-                                          backgroundColor: Colors.black54,
-                                          radius: 22,
-                                          child: IconButton(
-                                            icon: const Icon(
-                                              Icons.close_rounded,
-                                              color: Colors.white,
-                                              size: 24,
-                                            ),
-                                            onPressed: () => Navigator.pop(dCtx),
+                            barrierColor: Colors.black.withValues(alpha: 0.84),
+                            transitionDuration: const Duration(milliseconds: 180),
+                            pageBuilder: (dCtx, _, __) {
+                              final screenW = MediaQuery.of(dCtx).size.width;
+                              final circleSize = (screenW * 0.82).clamp(240.0, 380.0);
+                              final Widget zoomedImg = _photoBytes != null
+                                  ? Image.memory(
+                                      _photoBytes!,
+                                      fit: BoxFit.cover,
+                                      alignment: const Alignment(0, -0.2),
+                                      width: circleSize,
+                                      height: circleSize,
+                                      gaplessPlayback: true,
+                                    )
+                                  : (_cachedAvatarFile != null
+                                      ? Image.file(
+                                          _cachedAvatarFile!,
+                                          fit: BoxFit.cover,
+                                          alignment: const Alignment(0, -0.2),
+                                          width: circleSize,
+                                          height: circleSize,
+                                          gaplessPlayback: true,
+                                        )
+                                      : Image.network(
+                                          _photoUrl,
+                                          fit: BoxFit.cover,
+                                          alignment: const Alignment(0, -0.2),
+                                          width: circleSize,
+                                          height: circleSize,
+                                        ));
+                              return GestureDetector(
+                                onTap: () => Navigator.pop(dCtx),
+                                behavior: HitTestBehavior.opaque,
+                                child: Scaffold(
+                                  backgroundColor: Colors.transparent,
+                                  body: Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      Center(
+                                        child: GestureDetector(
+                                          onTap: () {},
+                                          child: Column(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Container(
+                                                width: circleSize,
+                                                height: circleSize,
+                                                decoration: BoxDecoration(
+                                                  shape: BoxShape.circle,
+                                                  border: Border.all(
+                                                    color: Colors.white.withValues(alpha: 0.85),
+                                                    width: 3,
+                                                  ),
+                                                  boxShadow: [
+                                                    BoxShadow(
+                                                      color: Colors.black.withValues(alpha: 0.5),
+                                                      blurRadius: 24,
+                                                      spreadRadius: 2,
+                                                    ),
+                                                  ],
+                                                ),
+                                                child: ClipOval(
+                                                  child: InteractiveViewer(
+                                                    minScale: 1.0,
+                                                    maxScale: 4.0,
+                                                    child: zoomedImg,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(height: 16),
+                                              Text(
+                                                '${widget.hoTen} • Lớp ${widget.lop}',
+                                                style: const TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 15,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ),
-                                    ),
+                                      Positioned(
+                                        top: 0,
+                                        right: 0,
+                                        child: SafeArea(
+                                          child: Padding(
+                                            padding: const EdgeInsets.all(14),
+                                            child: CircleAvatar(
+                                              backgroundColor: Colors.black54,
+                                              radius: 22,
+                                              child: IconButton(
+                                                icon: const Icon(
+                                                  Icons.close_rounded,
+                                                  color: Colors.white,
+                                                  size: 24,
+                                                ),
+                                                onPressed: () => Navigator.pop(dCtx),
+                                              ),
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                ],
-                              ),
-                            ),
+                                ),
+                              );
+                            },
                           );
                         }
                       : null,
-                  child: Container(
-                    width: 66,
-                    height: 66,
-                    decoration: BoxDecoration(
-                      color: cs.primary.withValues(alpha: 0.12),
-                      borderRadius: BorderRadius.circular(16),
-                      border: Border.all(
-                        color: cs.primary.withValues(alpha: 0.25),
-                        width: 1.2,
+                  child: RepaintBoundary(
+                    child: Container(
+                      width: 66,
+                      height: 66,
+                      decoration: BoxDecoration(
+                        color: cs.primary.withValues(alpha: 0.12),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                          color: cs.primary.withValues(alpha: 0.35),
+                          width: 1.5,
+                        ),
                       ),
+                      clipBehavior: Clip.antiAlias,
+                      child: (_loadingPhoto && _cachedAvatarFile == null && _photoBytes == null)
+                          ? const Center(
+                              child: SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              ),
+                            )
+                          : (_photoBytes != null && !_photoLoadFailed)
+                              ? Image.memory(
+                                  _photoBytes!,
+                                  fit: BoxFit.cover,
+                                  alignment: const Alignment(0, -0.2),
+                                  width: 66,
+                                  height: 66,
+                                  cacheWidth: 200,
+                                  cacheHeight: 200,
+                                  gaplessPlayback: true,
+                                  errorBuilder: (_, __, ___) {
+                                    _markPhotoFailed();
+                                    return Icon(
+                                      Icons.person_rounded,
+                                      size: 34,
+                                      color: cs.primary,
+                                    );
+                                  },
+                                )
+                              : (_cachedAvatarFile != null && !_photoLoadFailed)
+                                  ? Image.file(
+                                      _cachedAvatarFile!,
+                                      fit: BoxFit.cover,
+                                      alignment: const Alignment(0, -0.2),
+                                      width: 66,
+                                      height: 66,
+                                      cacheWidth: 200,
+                                      cacheHeight: 200,
+                                      gaplessPlayback: true,
+                                      errorBuilder: (_, __, ___) {
+                                        _markPhotoFailed();
+                                        return Icon(
+                                          Icons.person_rounded,
+                                          size: 34,
+                                          color: cs.primary,
+                                        );
+                                      },
+                                    )
+                                  : (_isValidRemotePhotoUrl(_photoUrl) && !_photoLoadFailed
+                                      ? Image.network(
+                                          _photoUrl,
+                                          fit: BoxFit.cover,
+                                          alignment: const Alignment(0, -0.2),
+                                          width: 66,
+                                          height: 66,
+                                          cacheWidth: 200,
+                                          cacheHeight: 200,
+                                          errorBuilder: (_, __, ___) {
+                                            _markPhotoFailed();
+                                            return Icon(
+                                              Icons.person_rounded,
+                                              size: 34,
+                                              color: cs.primary,
+                                            );
+                                          },
+                                        )
+                                      : Icon(
+                                          Icons.person_rounded,
+                                          size: 34,
+                                          color: cs.primary,
+                                        )),
                     ),
-                    clipBehavior: Clip.antiAlias,
-                    child: (_loading || _loadingPhoto)
-                        ? const Center(
-                            child: SizedBox(
-                              width: 22,
-                              height: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            ),
-                          )
-                        : (_photoBytes != null && !_photoLoadFailed)
-                            ? Image.memory(
-                                _photoBytes!,
-                                fit: BoxFit.cover,
-                                width: 66,
-                                height: 66,
-                                errorBuilder: (_, __, ___) {
-                                  _markPhotoFailed();
-                                  return Icon(
-                                    Icons.person_rounded,
-                                    size: 34,
-                                    color: cs.primary,
-                                  );
-                                },
-                              )
-                            : (_isValidRemotePhotoUrl(_photoUrl) && !_photoLoadFailed
-                                ? Image.network(
-                                    _photoUrl,
-                                    fit: BoxFit.cover,
-                                    width: 66,
-                                    height: 66,
-                                    errorBuilder: (_, __, ___) {
-                                      _markPhotoFailed();
-                                      return Icon(
-                                        Icons.person_rounded,
-                                        size: 34,
-                                        color: cs.primary,
-                                      );
-                                    },
-                                  )
-                                : Icon(
-                                    Icons.person_rounded,
-                                    size: 34,
-                                    color: cs.primary,
-                                  )),
                   ),
                 ),
                 const SizedBox(width: 12),
@@ -1721,46 +1898,126 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                 ),
               )
             else ...(() {
-              final split = _buildSplitInfoRows(
-                dob: dob,
-                gender: gender,
-                ethnic: ethnic,
-                phone: phone,
-                address: address,
-                father: father,
-                mother: mother,
-              );
-              final extraCount =
-                  split.extra.length + (_htrl.isNotEmpty ? 1 : 0);
-              final showExtraNow = _showExtraInfo ||
-                  (split.primary.isEmpty &&
-                      _khenThuong.isEmpty &&
-                      _kyLuat.isEmpty);
+              if (_cachedPrimaryRows == null || _cachedExtraRows == null) {
+                final split = _buildSplitInfoRows(
+                  dob: dob,
+                  gender: gender,
+                  ethnic: ethnic,
+                  phone: phone,
+                  address: address,
+                  father: father,
+                  mother: mother,
+                );
+                _cachedPrimaryRows = split.primary;
+                _cachedExtraRows = split.extra;
+              }
+              final primaryRows = _cachedPrimaryRows!;
+              final extraRows = _cachedExtraRows!;
+              final extraCount = extraRows.length;
+              // Luôn ẩn thông tin phụ theo _showExtraInfo (mặc định false mỗi lần mở)
+              final showExtraNow = _showExtraInfo;
               return <Widget>[
-                ...split.primary,
-                if (_khenThuong.isNotEmpty) ...[
+                ...primaryRows,
+                if (_htrl.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Text(
-                    'Khen thưởng (${_khenThuong.length})',
-                    style: TextStyle(
+                    'Quá trình học tập (${_htrl.length})',
+                    style: const TextStyle(
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w700,
-                      color: isDark
-                          ? Colors.green.shade300
-                          : Colors.green.shade700,
                     ),
                   ),
                   const SizedBox(height: 4),
-                  ..._khenThuong.map((e) => Padding(
+                  ..._htrl.map((e) => Padding(
                         padding: const EdgeInsets.only(bottom: 4),
-                        child: Text('• ${_summarizeRecord(e)}',
-                            style: const TextStyle(fontSize: 12.5)),
+                        child: Text(
+                          '• ${_summarizeRecord(e)}',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
                       )),
+                ],
+                if (_khenThuong.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text(
+                        'Khen thưởng (${_khenThuong.length})',
+                        style: TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                          color: isDark
+                              ? Colors.green.shade300
+                              : Colors.green.shade700,
+                        ),
+                      ),
+                      const Spacer(),
+                      Text(
+                        'Vuốt ngang →',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: cs.onSurfaceVariant.withValues(alpha: 0.75),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    physics: const BouncingScrollPhysics(),
+                    child: Row(
+                      children: [
+                        for (int i = 0; i < _khenThuong.length; i++) ...[
+                          if (i > 0) const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 6),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? const Color(0xFF064E3B).withValues(alpha: 0.55)
+                                  : const Color(0xFFECFDF5),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: isDark
+                                    ? const Color(0xFF34D399).withValues(alpha: 0.35)
+                                    : const Color(0xFF10B981).withValues(alpha: 0.35),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.emoji_events_rounded,
+                                  size: 14,
+                                  color: isDark
+                                      ? const Color(0xFF34D399)
+                                      : const Color(0xFF059669),
+                                ),
+                                const SizedBox(width: 6),
+                                Text(
+                                  _summarizeRecord(_khenThuong[i]),
+                                  maxLines: 1,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: isDark
+                                        ? const Color(0xFFD1FAE5)
+                                        : const Color(0xFF065F46),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
                 ],
                 if (_kyLuat.isNotEmpty) ...[
                   const SizedBox(height: 10),
                   Text(
                     'Kỷ luật (${_kyLuat.length})',
                     style: TextStyle(
+                      fontSize: 13.5,
                       fontWeight: FontWeight.w700,
                       color: isDark ? Colors.red.shade300 : Colors.red.shade700,
                     ),
@@ -1829,20 +2086,7 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                   ),
                   if (showExtraNow) ...[
                     const SizedBox(height: 8),
-                    ...split.extra,
-                    if (_htrl.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Text(
-                        'Quá trình học tập (${_htrl.length})',
-                        style: const TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      const SizedBox(height: 4),
-                      ..._htrl.map((e) => Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text('• ${_summarizeRecord(e)}',
-                                style: const TextStyle(fontSize: 12.5)),
-                          )),
-                    ],
+                    ...extraRows,
                   ],
                 ],
               ];
