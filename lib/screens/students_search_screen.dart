@@ -33,6 +33,20 @@ class StudentsSearchScreen extends StatefulWidget {
   State<StudentsSearchScreen> createState() => _StudentsSearchScreenState();
 }
 
+class _IndexedStudent {
+  final StudentEntry student;
+  final String normName;
+  final String normClass;
+  final String key;
+
+  const _IndexedStudent({
+    required this.student,
+    required this.normName,
+    required this.normClass,
+    required this.key,
+  });
+}
+
 class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
   String _selectedClass = 'ALL';
@@ -43,10 +57,41 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   int _indexedFaceCount = 0;
   String? _sharingStudentKey;
 
+  List<_IndexedStudent> _indexedStudents = const [];
+  List<String> _cachedClasses = const [];
+
   @override
   void initState() {
     super.initState();
+    _rebuildStudentIndex();
     _refreshFaceCount();
+  }
+
+  @override
+  void didUpdateWidget(covariant StudentsSearchScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.data.students, widget.data.students)) {
+      _rebuildStudentIndex();
+    }
+  }
+
+  void _rebuildStudentIndex() {
+    final classSet = <String>{};
+    final out = <_IndexedStudent>[];
+    for (final s in widget.data.students) {
+      classSet.add(s.lop);
+      final n = OfflineCacheService.normalizeVn(s.hoTen).trim();
+      final c = OfflineCacheService.normalizeVn(s.lop).trim();
+      out.add(_IndexedStudent(
+        student: s,
+        normName: n,
+        normClass: c,
+        key: '$n|$c',
+      ));
+    }
+    final sortedClasses = classSet.toList()..sort();
+    _indexedStudents = out;
+    _cachedClasses = sortedClasses;
   }
 
   Future<void> _refreshFaceCount() async {
@@ -77,8 +122,11 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
     required String hoTen,
     required String lop,
     required bool hasFace,
+    String? precomputedKey,
   }) {
-    final avatarFile = StudentAvatarCache.instance.getCachedFile(hoTen, lop);
+    final avatarFile = precomputedKey != null
+        ? StudentAvatarCache.instance.getCachedFileByKey(precomputedKey)
+        : StudentAvatarCache.instance.getCachedFile(hoTen, lop);
     final Widget fallbackCircle = CircleAvatar(
       radius: 21,
       backgroundColor: cs.primary.withValues(alpha: 0.1),
@@ -719,16 +767,16 @@ Future<void> _openStudentProfileSheet({
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final classes = widget.data.students.map((s) => s.lop).toSet().toList()
-      ..sort();
+    final classes = _cachedClasses;
 
-    final normQuery = OfflineCacheService.normalizeVn(_query);
-    final offlineResults = widget.data.students.where((s) {
-      if (_selectedClass != 'ALL' && s.lop != _selectedClass) return false;
+    final normQuery = OfflineCacheService.normalizeVn(_query).trim();
+    final offlineResults = _indexedStudents.where((item) {
+      if (_selectedClass != 'ALL' && item.student.lop != _selectedClass) {
+        return false;
+      }
       if (normQuery.isEmpty) return true;
-      final normName = OfflineCacheService.normalizeVn(s.hoTen);
-      final normClass = OfflineCacheService.normalizeVn(s.lop);
-      return normName.contains(normQuery) || normClass.contains(normQuery);
+      return item.normName.contains(normQuery) ||
+          item.normClass.contains(normQuery);
     }).toList();
 
     return Column(
@@ -1064,15 +1112,14 @@ Future<void> _openStudentProfileSheet({
                                 onRefresh: widget.onSyncStudents,
                                 child: ListView.builder(
                                   physics: const AlwaysScrollableScrollPhysics(),
+                                  cacheExtent: 450,
                               padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
                               itemCount: offlineResults.length,
                               itemBuilder: (ctx, idx) {
-                                final st = offlineResults[idx];
+                                final indexed = offlineResults[idx];
+                                final st = indexed.student;
                                 final hasFace = Platform.isAndroid &&
-                                    bgState.indexedKeys.contains(
-                                      FaceRecognitionService.makeKey(
-                                          st.hoTen, st.lop),
-                                    );
+                                    bgState.indexedKeys.contains(indexed.key);
                                 final badgeColor = isDark
                                     ? const Color(0xFF34D399)
                                     : const Color(0xFF047857);
@@ -1080,7 +1127,8 @@ Future<void> _openStudentProfileSheet({
                                     ? const Color(0xFF064E3B)
                                         .withValues(alpha: 0.7)
                                     : const Color(0xFFD1FAE5);
-                                return Card(
+                                return RepaintBoundary(
+                                  child: Card(
                                   margin: const EdgeInsets.only(bottom: 6),
                                   child: ListTile(
                                     onTap: () => _openStudentProfileSheet(
@@ -1093,6 +1141,7 @@ Future<void> _openStudentProfileSheet({
                                       hoTen: st.hoTen,
                                       lop: st.lop,
                                       hasFace: hasFace,
+                                      precomputedKey: indexed.key,
                                     ),
                                     title: Text(
                                       st.hoTen,
@@ -1140,9 +1189,7 @@ Future<void> _openStudentProfileSheet({
                                     ),
                                 trailing: IconButton(
                                   tooltip: 'Chia sẻ thông tin & ảnh học sinh',
-                                  icon: _sharingStudentKey ==
-                                          StudentAvatarCache.makeKey(
-                                              st.hoTen, st.lop)
+                                  icon: _sharingStudentKey == indexed.key
                                       ? const SizedBox(
                                           width: 18,
                                           height: 18,
@@ -1159,6 +1206,7 @@ Future<void> _openStudentProfileSheet({
                                           ),
                                 ),
                               ),
+                            ),
                             );
                               },
                             ),

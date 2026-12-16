@@ -252,6 +252,10 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
           list.add(_HsStudentItem.fromMap(Map<String, dynamic>.from(r)));
         }
       }
+      // Giải phóng bộ đệm RAM của lớp cũ (ảnh đã lưu trên đĩa ở StudentAvatarCache)
+      if (_photoCache.length > 60) {
+        _photoCache.clear();
+      }
       setState(() {
         _students = list;
         _loadingStudents = false;
@@ -306,6 +310,7 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
                   hoTen: st.hoTen,
                   lop: clsName,
                   bytes: bytes,
+                  notify: false,
                 );
                 toIndexFaces.add({
                   'hoTen': st.hoTen,
@@ -315,25 +320,19 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
               }
             }
           }
-          if (updated && mounted) setState(() {});
+          if (updated) {
+            StudentAvatarCache.instance.notifyChanged();
+            if (mounted) setState(() {});
+          }
         }
       } catch (_) {}
     }
 
-    // Tự động trích xuất bổ sung vector khuôn mặt ngầm cho các em có ảnh ở Lớp & Ảnh nhưng chưa có trong mục nhận diện
+    // Tự động trích xuất bổ sung vector khuôn mặt ngầm theo lô (chỉ ghi JSON 1 lần, trễ 1.2s để không lag lúc mở lớp)
     if (toIndexFaces.isNotEmpty) {
-      Future<void>(() async {
-        for (final item in toIndexFaces) {
-          final indexed =
-              await FaceRecognitionService.instance.indexSingleFromBytesIfMissing(
-            hoTen: item['hoTen'] as String,
-            lop: item['lop'] as String,
-            photoBytes: item['bytes'] as Uint8List,
-          );
-          if (indexed) {
-            await Future.delayed(const Duration(milliseconds: 120));
-          }
-        }
+      Future<void>.delayed(const Duration(milliseconds: 1200), () {
+        FaceRecognitionService.instance
+            .indexBatchFromBytesIfMissing(toIndexFaces);
       });
     }
   }
@@ -1565,7 +1564,7 @@ class _StudentEditSheetState extends State<_StudentEditSheet> {
                   child: _uploadingPhoto
                       ? const Center(child: CircularProgressIndicator())
                       : (_photoBytes != null
-                          ? Image.memory(_photoBytes!, fit: BoxFit.cover)
+                          ? Image.memory(_photoBytes!, fit: BoxFit.cover, cacheWidth: 320, gaplessPlayback: true)
                           : const Icon(
                               Icons.person_rounded,
                               size: 36,

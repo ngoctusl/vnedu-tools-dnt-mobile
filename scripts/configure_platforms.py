@@ -5053,7 +5053,7 @@ class FaceScanActivity : ComponentActivity() {
             contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, optsBounds) }
             val maxDim = max(optsBounds.outWidth, optsBounds.outHeight)
             var sample = 1
-            while (maxDim / sample > 1600) sample *= 2
+            while (maxDim / sample > 2400) sample *= 2
 
             val opts = BitmapFactory.Options().apply { inSampleSize = sample }
             val raw = contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
@@ -5415,56 +5415,292 @@ class FaceScanActivity : ComponentActivity() {
         savePhotoBtn.text = "⏳ Đang lưu..."
         cameraExecutor.execute {
             try {
-                val outBmp = bmp.copy(Bitmap.Config.ARGB_8888, true)
+                val srcW = bmp.width
+                val srcH = bmp.height
+                // Đảm bảo ảnh xuất đủ sắc nét (tối thiểu 1920px cạnh dài) để chữ và số không bị vỡ/mờ
+                val longEdge = max(srcW, srcH)
+                val scale = if (longEdge < 1920) (1920f / longEdge.toFloat()).coerceAtMost(2.5f) else 1f
+                val photoW = (srcW * scale).toInt().coerceAtLeast(srcW)
+                val photoH = (srcH * scale).toInt().coerceAtLeast(srcH)
+                val baseUnit = min(photoW, photoH).toFloat()
+
+                val faces = lastOverlayFaces.toList()
+                val certFaces = faces.filter { it.isCertain && it.candidates.isNotEmpty() }
+                val suspFaces = faces.filter { !it.isCertain && it.candidates.isNotEmpty() }
+                val unkFaces = faces.filter { it.candidates.isEmpty() }
+
+                // Nhóm đông (> 5 HS): dùng số thứ tự gọn trên ảnh + bảng chú thích sắc nét ở dưới (0% đè chữ/đè mặt)
+                val useLegendLayout = faces.size > 5
+                // Sắp xếp danh sách có tên: chắc chắn trước, nghi ngờ sau; trong mỗi nhóm từ trái sang phải
+                val namedOrdered = ArrayList<OverlayFace>(certFaces.size + suspFaces.size).apply {
+                    addAll(certFaces.sortedWith(compareBy<OverlayFace> { (it.top / max(1f, srcH * 0.15f)).toInt() }.thenBy { it.left }))
+                    addAll(suspFaces.sortedWith(compareBy<OverlayFace> { (it.top / max(1f, srcH * 0.15f)).toInt() }.thenBy { it.left }))
+                }
+
+                val headerH = (baseUnit * 0.058f).coerceIn(56f, 92f).toInt()
+                val legendCols = if (photoW >= 1500) 3 else 2
+                val legendTitleSz = (baseUnit * 0.022f).coerceIn(22f, 34f)
+                val legendRowSz = (baseUnit * 0.020f).coerceIn(20f, 30f)
+                val legendRowH = (legendRowSz * 1.95f).toInt()
+                val legendPad = (photoW * 0.024f).toInt().coerceIn(24, 52)
+                val legendRows = if (useLegendLayout && namedOrdered.isNotEmpty()) {
+                    (namedOrdered.size + legendCols - 1) / legendCols
+                } else 0
+                val footerH = if (useLegendLayout) {
+                    val keyH = (legendTitleSz * 2.1f).toInt()
+                    val bodyH = if (legendRows > 0) legendRows * legendRowH + legendPad else (legendRowSz * 2.2f).toInt()
+                    keyH + bodyH + legendPad
+                } else 0
+
+                val outBmp = Bitmap.createBitmap(photoW, headerH + photoH + footerH, Bitmap.Config.ARGB_8888)
                 val canvas = Canvas(outBmp)
-                val w = outBmp.width.toFloat()
-                val h = outBmp.height.toFloat()
-                val baseUnit = min(w, h)
-                val strokeW = (baseUnit * 0.004f).coerceIn(2f, 8f)
-                val textSz = (baseUnit * 0.026f).coerceIn(18f, 44f)
+                canvas.drawColor(Color.rgb(15, 23, 42))
 
-                val certPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.rgb(16, 185, 129); style = Paint.Style.STROKE; strokeWidth = strokeW
+                // 1. Vẽ thanh tiêu đề tách biệt phía trên (không che đầu ảnh)
+                val hTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.WHITE
+                    textSize = headerH * 0.42f
+                    typeface = Typeface.DEFAULT_BOLD
                 }
-                val suspPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.rgb(245, 158, 11); style = Paint.Style.STROKE; strokeWidth = strokeW
-                }
-                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(190, 15, 23, 42); style = Paint.Style.FILL
-                }
-                val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE; textSize = textSz; typeface = Typeface.DEFAULT_BOLD
-                }
-
-                var matchedCnt = 0
-                for (f in lastOverlayFaces) {
-                    val r = RectF(f.left, f.top, f.right, f.bottom)
-                    val isC = f.isCertain && f.candidates.isNotEmpty()
-                    if (isC) matchedCnt++
-                    canvas.drawRoundRect(r, strokeW * 2f, strokeW * 2f, if (isC) certPaint else suspPaint)
-                    val label = f.candidates.firstOrNull()?.let { c ->
-                        val pct = (c.score * 100f).toInt().coerceIn(0, 99)
-                        if (isC) "${c.hoTen} ($pct%)" else "? ${c.hoTen} ($pct%)"
-                    } ?: "?"
-                    val tw = txtPaint.measureText(label)
-                    val pad = textSz * 0.3f
-                    val bx = r.centerX() - (tw / 2f + pad)
-                    val by = (r.top - textSz - pad * 2f).coerceAtLeast(textSz * 2.2f)
-                    val bRect = RectF(bx.coerceIn(4f, max(4f, w - tw - pad * 2f - 4f)), by, (bx + tw + pad * 2f).coerceAtMost(w - 4f), by + textSz + pad * 1.4f)
-                    canvas.drawRoundRect(bRect, pad, pad, bgPaint)
-                    canvas.drawText(label, bRect.left + pad, bRect.bottom - pad * 0.6f, txtPaint)
-                }
-
-                // Header bar
-                val bannerH = (baseUnit * 0.055f).coerceIn(42f, 90f)
-                val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(195, 15, 23, 42) }
-                canvas.drawRect(0f, 0f, w, bannerH, bannerPaint)
-                val hTxtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE; textSize = bannerH * 0.45f; typeface = Typeface.DEFAULT_BOLD
+                val hSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(148, 163, 184)
+                    textSize = headerH * 0.36f
+                    typeface = Typeface.DEFAULT
+                    textAlign = Paint.Align.RIGHT
                 }
                 val timeStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
                 val clsStr = if (classFilter.isNotEmpty() && classFilter != "ALL") "Lớp $classFilter • " else ""
-                canvas.drawText("${clsStr}Nhận diện: $matchedCnt / ${lastOverlayFaces.size} HS • $timeStr", bannerH * 0.35f, bannerH * 0.66f, hTxtPaint)
+                val summaryStr = "${clsStr}Chắc chắn: ${certFaces.size} • Nghi ngờ: ${suspFaces.size} • Tổng: ${faces.size} HS"
+                val hFm = hTitlePaint.fontMetrics
+                val hBaseY = headerH * 0.5f - (hFm.ascent + hFm.descent) * 0.5f
+                canvas.drawText(summaryStr, legendPad.toFloat(), hBaseY, hTitlePaint)
+                canvas.drawText(timeStr, (photoW - legendPad).toFloat(), hBaseY, hSubPaint)
+
+                // 2. Vẽ ảnh gốc sắc nét ngay dưới header
+                val photoDst = RectF(0f, headerH.toFloat(), photoW.toFloat(), (headerH + photoH).toFloat())
+                val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+                canvas.drawBitmap(bmp, null, photoDst, bmpPaint)
+
+                val strokeW = (baseUnit * 0.0032f).coerceIn(2.5f, 6.5f)
+                val certStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(16, 185, 129); style = Paint.Style.STROKE; strokeWidth = strokeW
+                }
+                val suspStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.rgb(245, 158, 11); style = Paint.Style.STROKE; strokeWidth = strokeW
+                }
+                val unkStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = Color.argb(165, 203, 213, 225); style = Paint.Style.STROKE; strokeWidth = (strokeW * 0.72f).coerceAtLeast(1.8f)
+                }
+
+                if (useLegendLayout) {
+                    // Vẽ khung mảnh cho các mặt chưa rõ trước (KHÔNG vẽ nhãn "?" to che mặt)
+                    for (f in unkFaces) {
+                        val r = RectF(f.left * scale, headerH + f.top * scale, f.right * scale, headerH + f.bottom * scale)
+                        canvas.drawRoundRect(r, strokeW * 1.6f, strokeW * 1.6f, unkStroke)
+                    }
+
+                    // Vẽ khung + huy hiệu số tròn nhỏ gọn (1, 2, 3...) ở góc trên-trái khung mặt
+                    val badgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.rgb(15, 23, 42); style = Paint.Style.STROKE; strokeWidth = (strokeW * 0.85f).coerceAtLeast(2f)
+                    }
+                    val badgeFillCert = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.rgb(5, 150, 105); style = Paint.Style.FILL
+                    }
+                    val badgeFillSusp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.rgb(217, 119, 6); style = Paint.Style.FILL
+                    }
+                    val badgeNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+                    }
+                    val placedBadges = ArrayList<RectF>()
+
+                    for (idx in namedOrdered.indices) {
+                        val f = namedOrdered[idx]
+                        val isC = f.isCertain && f.candidates.isNotEmpty()
+                        val r = RectF(f.left * scale, headerH + f.top * scale, f.right * scale, headerH + f.bottom * scale)
+                        canvas.drawRoundRect(r, strokeW * 1.8f, strokeW * 1.8f, if (isC) certStroke else suspStroke)
+
+                        val numStr = "${idx + 1}"
+                        val radius = min(max(r.width(), r.height()) * 0.24f, baseUnit * 0.017f).coerceIn(13f, 24f)
+                        var cx = (r.left + radius * 0.55f).coerceIn(radius + 4f, photoW - radius - 4f)
+                        var cy = (r.top - radius * 0.35f).coerceIn(headerH + radius + 4f, headerH + photoH - radius - 4f)
+                        // Né nhẹ nếu trùng huy hiệu khác
+                        for (attempt in 0 until 4) {
+                            val candRect = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
+                            if (placedBadges.none { RectF.intersects(it, candRect) }) break
+                            when (attempt) {
+                                0 -> cx = (r.right - radius * 0.55f).coerceIn(radius + 4f, photoW - radius - 4f)
+                                1 -> cy = (r.bottom + radius * 0.45f).coerceIn(headerH + radius + 4f, headerH + photoH - radius - 4f)
+                                2 -> cx = (r.left + radius * 0.55f).coerceIn(radius + 4f, photoW - radius - 4f)
+                                else -> cy = (r.top - radius * 1.6f).coerceIn(headerH + radius + 4f, headerH + photoH - radius - 4f)
+                            }
+                        }
+                        placedBadges.add(RectF(cx - radius, cy - radius, cx + radius, cy + radius))
+                        canvas.drawCircle(cx, cy, radius, if (isC) badgeFillCert else badgeFillSusp)
+                        canvas.drawCircle(cx, cy, radius, badgeBorderPaint)
+                        badgeNumPaint.textSize = if (numStr.length >= 2) radius * 1.05f else radius * 1.22f
+                        val nFm = badgeNumPaint.fontMetrics
+                        val nBaseY = cy - (nFm.ascent + nFm.descent) * 0.5f
+                        canvas.drawText(numStr, cx, nBaseY, badgeNumPaint)
+                    }
+
+                    // 3. Vẽ bảng chú thích đa cột sắc nét phía dưới ảnh
+                    val footerTop = (headerH + photoH).toFloat()
+                    val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.rgb(51, 65, 85); strokeWidth = 2f
+                    }
+                    canvas.drawLine(0f, footerTop, photoW.toFloat(), footerTop, divPaint)
+
+                    val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.rgb(203, 213, 225); textSize = legendTitleSz * 0.84f; typeface = Typeface.DEFAULT_BOLD
+                    }
+                    val kFm = keyPaint.fontMetrics
+                    val keyY = footerTop + legendTitleSz * 1.15f - (kFm.ascent + kFm.descent) * 0.5f
+                    val dotR = legendTitleSz * 0.28f
+                    var kx = legendPad.toFloat()
+                    canvas.drawCircle(kx + dotR, footerTop + legendTitleSz * 1.15f, dotR, badgeFillCert)
+                    kx += dotR * 2.8f
+                    val t1 = "Xanh: Chắc chắn (${certFaces.size})    "
+                    canvas.drawText(t1, kx, keyY, keyPaint)
+                    kx += keyPaint.measureText(t1)
+                    canvas.drawCircle(kx + dotR, footerTop + legendTitleSz * 1.15f, dotR, badgeFillSusp)
+                    kx += dotR * 2.8f
+                    val t2 = "Vàng: Nghi ngờ (${suspFaces.size})    "
+                    canvas.drawText(t2, kx, keyY, keyPaint)
+                    kx += keyPaint.measureText(t2)
+                    val t3 = "Khung xám: Chưa rõ (${unkFaces.size})"
+                    canvas.drawText(t3, kx, keyY, Paint(keyPaint).apply { color = Color.rgb(148, 163, 184) })
+
+                    val listTop = footerTop + (legendTitleSz * 2.15f)
+                    if (namedOrdered.isEmpty()) {
+                        val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.rgb(148, 163, 184); textSize = legendRowSz; typeface = Typeface.DEFAULT
+                        }
+                        canvas.drawText("Chưa khớp học sinh nào trong khung hình.", legendPad.toFloat(), listTop + legendRowSz, emptyPaint)
+                    } else {
+                        val colGap = (legendPad * 0.8f)
+                        val colW = (photoW - legendPad * 2 - colGap * (legendCols - 1)) / legendCols.toFloat()
+                        val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.WHITE; textSize = legendRowSz; typeface = Typeface.DEFAULT_BOLD
+                        }
+                        val pctCertPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.rgb(52, 211, 153); textSize = legendRowSz * 0.90f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.RIGHT
+                        }
+                        val pctSuspPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.rgb(251, 191, 36); textSize = legendRowSz * 0.90f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.RIGHT
+                        }
+                        val rowBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.rgb(30, 41, 59); style = Paint.Style.FILL
+                        }
+                        val rowNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
+                        }
+
+                        for (idx in namedOrdered.indices) {
+                            val f = namedOrdered[idx]
+                            val cand = f.candidates.firstOrNull() ?: continue
+                            val isC = f.isCertain
+                            val pct = (cand.score * 100f).toInt().coerceIn(0, 99)
+                            val col = idx % legendCols
+                            val row = idx / legendCols
+                            val cellL = legendPad + col * (colW + colGap)
+                            val cellT = listTop + row * legendRowH
+                            val cellR = cellL + colW
+                            val cellB = cellT + legendRowH - 8f
+                            canvas.drawRoundRect(RectF(cellL, cellT, cellR, cellB), 10f, 10f, rowBgPaint)
+
+                            val cy = (cellT + cellB) * 0.5f
+                            val bRad = (legendRowSz * 0.62f).coerceIn(13f, 20f)
+                            val bx = cellL + 12f + bRad
+                            canvas.drawCircle(bx, cy, bRad, if (isC) badgeFillCert else badgeFillSusp)
+                            val numStr = "${idx + 1}"
+                            rowNumPaint.textSize = if (numStr.length >= 2) bRad * 1.05f else bRad * 1.2f
+                            val rf = rowNumPaint.fontMetrics
+                            canvas.drawText(numStr, bx, cy - (rf.ascent + rf.descent) * 0.5f, rowNumPaint)
+
+                            val pctText = if (isC) "$pct%" else "? $pct%"
+                            val pPaint = if (isC) pctCertPaint else pctSuspPaint
+                            val pf = pPaint.fontMetrics
+                            canvas.drawText(pctText, cellR - 12f, cy - (pf.ascent + pf.descent) * 0.5f, pPaint)
+
+                            val pctW = pPaint.measureText(pctText) + 18f
+                            val textStartX = bx + bRad + 12f
+                            val maxNameW = (cellR - pctW - textStartX).coerceAtLeast(40f)
+                            var dispName = cand.hoTen
+                            if (namePaint.measureText(dispName) > maxNameW) {
+                                while (dispName.length > 3 && namePaint.measureText("$dispName…") > maxNameW) {
+                                    dispName = dispName.dropLast(1)
+                                }
+                                dispName = "$dispName…"
+                            }
+                            val nf = namePaint.fontMetrics
+                            canvas.drawText(dispName, textStartX, cy - (nf.ascent + nf.descent) * 0.5f, namePaint)
+                        }
+                    }
+                } else {
+                    // Nhóm nhỏ (<= 5 HS): vẽ tên trực tiếp có né chồng lấn thông minh
+                    val textSz = (baseUnit * 0.022f).coerceIn(18f, 36f)
+                    val pad = textSz * 0.34f
+                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(215, 15, 23, 42); style = Paint.Style.FILL
+                    }
+                    val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.WHITE; textSize = textSz; typeface = Typeface.DEFAULT_BOLD
+                    }
+                    val linkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.argb(185, 226, 232, 240); strokeWidth = 2f
+                    }
+                    val faceRects = faces.map {
+                        RectF(it.left * scale, headerH + it.top * scale, it.right * scale, headerH + it.bottom * scale)
+                    }
+                    val placedLabels = ArrayList<RectF>()
+
+                    for (i in faces.indices) {
+                        val f = faces[i]
+                        val r = faceRects[i]
+                        val isC = f.isCertain && f.candidates.isNotEmpty()
+                        val isU = f.candidates.isEmpty()
+                        canvas.drawRoundRect(r, strokeW * 2f, strokeW * 2f, when {
+                            isC -> certStroke
+                            isU -> unkStroke
+                            else -> suspStroke
+                        })
+                        val cand = f.candidates.firstOrNull() ?: continue
+                        val pct = (cand.score * 100f).toInt().coerceIn(0, 99)
+                        val label = if (isC) "${cand.hoTen} ($pct%)" else "? ${cand.hoTen} ($pct%)"
+                        val tw = txtPaint.measureText(label)
+                        val lw = tw + pad * 2.2f
+                        val lh = textSz + pad * 1.6f
+
+                        val candidatesPos = listOf(
+                            RectF((r.centerX() - lw / 2f).coerceIn(6f, max(6f, photoW - lw - 6f)), (r.top - lh - 8f).coerceAtLeast(headerH + 6f), 0f, 0f),
+                            RectF((r.centerX() - lw / 2f).coerceIn(6f, max(6f, photoW - lw - 6f)), (r.bottom + 8f).coerceAtMost(headerH + photoH - lh - 6f), 0f, 0f),
+                            RectF((r.centerX() - lw / 2f).coerceIn(6f, max(6f, photoW - lw - 6f)), (r.top - lh * 2.2f - 10f).coerceAtLeast(headerH + 6f), 0f, 0f),
+                            RectF((r.centerX() - lw / 2f).coerceIn(6f, max(6f, photoW - lw - 6f)), (r.bottom + lh + 12f).coerceAtMost(headerH + photoH - lh - 6f), 0f, 0f),
+                        ).map { RectF(it.left, it.top, (it.left + lw).coerceAtMost(photoW - 6f), it.top + lh) }
+
+                        var chosen = candidatesPos.first()
+                        for (cp in candidatesPos) {
+                            val hitLabel = placedLabels.any { RectF.intersects(it, cp) }
+                            val hitOtherFace = faceRects.indices.any { j -> j != i && RectF.intersects(faceRects[j], cp) }
+                            if (!hitLabel && !hitOtherFace) {
+                                chosen = cp
+                                break
+                            }
+                        }
+                        placedLabels.add(chosen)
+                        if (chosen.bottom < r.top - 14f) {
+                            canvas.drawLine(r.centerX(), r.top, chosen.centerX(), chosen.bottom, linkPaint)
+                        } else if (chosen.top > r.bottom + 14f) {
+                            canvas.drawLine(r.centerX(), r.bottom, chosen.centerX(), chosen.top, linkPaint)
+                        }
+                        canvas.drawRoundRect(chosen, pad * 0.9f, pad * 0.9f, bgPaint)
+                        canvas.drawRoundRect(chosen, pad * 0.9f, pad * 0.9f, if (isC) certStroke else suspStroke)
+                        val tf = txtPaint.fontMetrics
+                        val ty = chosen.centerY() - (tf.ascent + tf.descent) * 0.5f
+                        canvas.drawText(label, chosen.left + pad * 1.1f, ty, txtPaint)
+                    }
+                }
 
                 val fileName = "VnEdu_NhanDien_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())}.jpg"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -5475,12 +5711,12 @@ class FaceScanActivity : ComponentActivity() {
                     }
                     val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv)
                     if (uri != null) {
-                        contentResolver.openOutputStream(uri)?.use { out -> outBmp.compress(Bitmap.CompressFormat.JPEG, 92, out) }
+                        contentResolver.openOutputStream(uri)?.use { out -> outBmp.compress(Bitmap.CompressFormat.JPEG, 95, out) }
                     }
                 } else {
                     val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "VnEdu_Tools_DNT")
                     if (!dir.exists()) dir.mkdirs()
-                    FileOutputStream(File(dir, fileName)).use { out -> outBmp.compress(Bitmap.CompressFormat.JPEG, 92, out) }
+                    FileOutputStream(File(dir, fileName)).use { out -> outBmp.compress(Bitmap.CompressFormat.JPEG, 95, out) }
                 }
                 outBmp.recycle()
                 runOnUiThread {

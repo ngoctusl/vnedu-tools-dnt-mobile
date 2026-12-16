@@ -732,12 +732,35 @@ class FaceRecognitionService {
     return {};
   }
 
-  Future<Map<String, FaceEmbeddingEntry>> loadAll() async {
+  Map<String, FaceEmbeddingEntry>? _memStore;
+  Map<String, int>? _memNoPhotoMap;
+  bool _legacyCleaned = false;
+
+  Future<Map<String, FaceEmbeddingEntry>> loadAll({bool forceReload = false}) async {
+    if (!forceReload && _memStore != null) {
+      return Map<String, FaceEmbeddingEntry>.from(_memStore!);
+    }
     try {
-      await _cleanupLegacyStore();
+      if (!_legacyCleaned) {
+        _legacyCleaned = true;
+        await _cleanupLegacyStore();
+      }
       final decoded = await _readRawStore();
+      final rawNoPhoto = decoded['noPhotoCheckedAt'];
+      final parsedNoPhoto = <String, int>{};
+      if (rawNoPhoto is Map) {
+        for (final e in rawNoPhoto.entries) {
+          final ts = e.value is int
+              ? e.value as int
+              : int.tryParse('${e.value}') ?? 0;
+          if (ts > 0) parsedNoPhoto[e.key.toString()] = ts;
+        }
+      }
+      _memNoPhotoMap = parsedNoPhoto;
+
       final items = decoded['items'];
       if (items is! List) {
+        _memStore = {};
         bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
           indexedCount: 0,
           indexedKeys: const {},
@@ -755,22 +778,26 @@ class FaceRecognitionService {
         }
       }
       final purgedCount = _purgePlaceholderAndDuplicateEntries(map);
+      _memStore = Map<String, FaceEmbeddingEntry>.from(map);
       if (purgedCount > 0) {
         try {
-          await saveAll(map);
+          await saveAll(map, noPhotoCheckedAt: parsedNoPhoto);
         } catch (_) {}
       }
       bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
         indexedCount: map.length,
         indexedKeys: Set<String>.unmodifiable(map.keys),
       );
-      return map;
+      return Map<String, FaceEmbeddingEntry>.from(map);
     } catch (_) {
       return {};
     }
   }
 
   Future<Map<String, int>> _loadNoPhotoMap() async {
+    if (_memNoPhotoMap != null) {
+      return Map<String, int>.from(_memNoPhotoMap!);
+    }
     final decoded = await _readRawStore();
     final raw = decoded['noPhotoCheckedAt'];
     final out = <String, int>{};
@@ -782,6 +809,7 @@ class FaceRecognitionService {
         if (ts > 0) out[e.key.toString()] = ts;
       }
     }
+    _memNoPhotoMap = Map<String, int>.from(out);
     return out;
   }
 
@@ -791,6 +819,8 @@ class FaceRecognitionService {
   }) async {
     final f = await _getStoreFile();
     final existingNoPhoto = noPhotoCheckedAt ?? await _loadNoPhotoMap();
+    _memStore = Map<String, FaceEmbeddingEntry>.from(map);
+    _memNoPhotoMap = Map<String, int>.from(existingNoPhoto);
     final payload = {
       'version': 3,
       'updatedAt': DateTime.now().toIso8601String(),
@@ -806,6 +836,8 @@ class FaceRecognitionService {
 
   Future<void> clearAll() async {
     stopBackgroundAutoSync();
+    _memStore = {};
+    _memNoPhotoMap = {};
     try {
       final f = await _getStoreFile();
       if (await f.exists()) {
@@ -1070,6 +1102,80 @@ class FaceRecognitionService {
       return true;
     } catch (_) {
       return false;
+    }
+  }
+
+  /// Trích xuất bổ sung theo lô các em chưa có vector (chỉ đọc/ghi JSON 1 lần duy nhất,
+  /// tránh lag UI khi mở Lớp & Ảnh).
+  Future<int> indexBatchFromBytesIfMissing(
+    List<Map<String, dynamic>> items,
+  ) async {
+    if (!Platform.isAndroid || items.isEmpty) return 0;
+    try {
+      final store = await loadAll();
+      final specs = await _getNativeExtractSpecs();
+      final activeIds = specs
+          .map((e) => e['id'] ?? '')
+          .where((e) => e.isNotEmpty)
+          .toList();
+
+      final pending = <Map<String, dynamic>>[];
+      for (final item in items) {
+        final cleanName = '${item['hoTen'] ?? ''}'.trim();
+        final cleanLop = '${item['lop'] ?? ''}'.trim();
+        final bytes = item['bytes'];
+        if (cleanName.isEmpty || bytes is! Uint8List || bytes.length < 500) {
+          continue;
+        }
+        final key = makeKey(cleanName, cleanLop);
+        final existing = store[key];
+        if (existing != null &&
+            activeIds.every((id) => existing.effectiveEmbs.containsKey(id))) {
+          continue;
+        }
+        pending.add({
+          'key': key,
+          'hoTen': cleanName,
+          'lop': cleanLop,
+          'bytes': bytes,
+          'existing': existing,
+        });
+      }
+      if (pending.isEmpty) return 0;
+
+      final noPhotoMap = await _loadNoPhotoMap();
+      int added = 0;
+      for (final p in pending) {
+        final bytes = p['bytes'] as Uint8List;
+        final key = p['key'] as String;
+        final existing = p['existing'] as FaceEmbeddingEntry?;
+        try {
+          final embsMap = await BackgroundPermissionService.instance
+              .extractFaceEmbeddingsMulti(bytes, specs);
+          if (embsMap != null && embsMap.isNotEmpty) {
+            final primaryEmb = embsMap['facenet_512'] ?? embsMap.values.first;
+            store[key] = FaceEmbeddingEntry(
+              key: key,
+              hoTen: p['hoTen'] as String,
+              lop: p['lop'] as String,
+              emb: primaryEmb,
+              embs: embsMap,
+              extraEmbs: existing?.extraEmbs ?? const {},
+              photoUrl: 'bytes:${bytes.length}',
+            );
+            noPhotoMap.remove(key);
+            added++;
+          }
+        } catch (_) {}
+        // Nghỉ ngắn giữa mỗi em để UI luôn mượt 60fps
+        await Future.delayed(const Duration(milliseconds: 260));
+      }
+      if (added > 0) {
+        await saveAll(store, noPhotoCheckedAt: noPhotoMap);
+      }
+      return added;
+    } catch (_) {
+      return 0;
     }
   }
 

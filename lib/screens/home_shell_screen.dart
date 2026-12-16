@@ -58,7 +58,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   int _tkbResetTick = 0;
   String _activeFeatureTitle = 'Chức năng';
 
-  double _webProgress = 0;
+  final ValueNotifier<double> _webProgressNotifier = ValueNotifier<double>(0.0);
   String _statusBanner = 'Đang kết nối vnEdu...';
   bool _initialized = false;
   bool _isSyncing = false;
@@ -2641,19 +2641,22 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
           ],
           bottom: PreferredSize(
-            preferredSize: Size.fromHeight(
-                _currentTab == 0 && _webProgress > 0 && _webProgress < 1
-                    ? 3
-                    : 1),
-            child: _currentTab == 0 && _webProgress > 0 && _webProgress < 1
-                ? LinearProgressIndicator(
-                    value: _webProgress,
+            preferredSize: const Size.fromHeight(3),
+            child: ValueListenableBuilder<double>(
+              valueListenable: _webProgressNotifier,
+              builder: (_, progress, __) {
+                if (_currentTab == 0 && progress > 0 && progress < 1) {
+                  return LinearProgressIndicator(
+                    value: progress,
                     minHeight: 3,
                     backgroundColor: const Color(0xFFE2E8F0),
                     valueColor: const AlwaysStoppedAnimation<Color>(
                         Color(0xFF2563EB)),
-                  )
-                : const Divider(height: 1, color: Color(0xFFE2E8F0)),
+                  );
+                }
+                return const Divider(height: 1, color: Color(0xFFE2E8F0));
+              },
+            ),
           ),
         ),
         body: IndexedStack(
@@ -2688,7 +2691,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 );
               },
               onProgressChanged: (controller, progress) {
-                if (mounted) setState(() => _webProgress = progress / 100.0);
+                if (mounted) _webProgressNotifier.value = progress / 100.0;
               },
               onLoadStop: (controller, url) async {
                 final urlStr = url?.toString() ?? '';

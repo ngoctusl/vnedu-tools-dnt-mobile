@@ -25,6 +25,22 @@ class StudentAvatarCache {
 
   /// Tăng mỗi khi có ảnh mới được lưu/cập nhật/xóa để các danh sách tự refresh.
   final ValueNotifier<int> versionNotifier = ValueNotifier<int>(0);
+  Timer? _notifyDebounce;
+
+  /// Gom nhiều lần cập nhật ảnh liên tiếp thành 1 lần refresh UI (tránh giật lag).
+  void notifyChanged({bool immediate = false}) {
+    if (immediate) {
+      _notifyDebounce?.cancel();
+      _notifyDebounce = null;
+      versionNotifier.value++;
+      return;
+    }
+    _notifyDebounce?.cancel();
+    _notifyDebounce = Timer(const Duration(milliseconds: 250), () {
+      _notifyDebounce = null;
+      versionNotifier.value++;
+    });
+  }
 
   static String makeKey(String hoTen, String lop) {
     final n = OfflineCacheService.normalizeVn(hoTen).trim();
@@ -122,7 +138,7 @@ class StudentAvatarCache {
       final fn = _fileNameForKey(key);
       final file = File('${dir.path}/$fn');
       final tmp = File('${dir.path}/$fn.tmp');
-      await tmp.writeAsBytes(bytes, flush: true);
+      await tmp.writeAsBytes(bytes);
       if (await file.exists()) {
         try {
           await file.delete();
@@ -134,7 +150,7 @@ class StudentAvatarCache {
         await FileImage(file).evict();
       } catch (_) {}
       if (notify) {
-        versionNotifier.value++;
+        notifyChanged();
       }
       return file;
     } catch (_) {
@@ -221,8 +237,8 @@ class StudentAvatarCache {
               );
               if (f != null) {
                 saved++;
-                if (saved % 8 == 0) {
-                  versionNotifier.value++;
+                if (saved % 12 == 0) {
+                  notifyChanged();
                 }
               }
             }
@@ -232,7 +248,7 @@ class StudentAvatarCache {
 
       await Future.wait(List.generate(workers, (_) => runWorker()));
       if (saved > 0) {
-        versionNotifier.value++;
+        notifyChanged(immediate: true);
       }
     } finally {
       _backfillRunning = false;
