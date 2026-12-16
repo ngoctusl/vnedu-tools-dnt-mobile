@@ -1064,7 +1064,7 @@ class FaceRecognitionService {
         extraEmbs: forceReplace ? const {} : (existing?.extraEmbs ?? const {}),
         photoUrl: 'bytes:${photoBytes.length}',
       );
-      final noPhotoMap = await _loadNoPhotoCheckedMap();
+      final noPhotoMap = await _loadNoPhotoMap();
       noPhotoMap.remove(key);
       await saveAll(store, noPhotoCheckedAt: noPhotoMap);
       return true;
