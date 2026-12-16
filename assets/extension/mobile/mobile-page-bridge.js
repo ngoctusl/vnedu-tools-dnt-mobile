@@ -3952,6 +3952,232 @@
     };
   }
 
+
+  // =========================================================================
+  // SỔ ĐIỂM GIÁO VIÊN — ĐỌC & ĐẨY ĐIỂM / NHẬN XÉT TRÊN TRANG NHẬP ĐIỂM VNEDU
+  // =========================================================================
+  function sdgvNormName(str) {
+    return String(str || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+
+  function sdgvCollectDocs() {
+    const docs = [];
+    const visited = new Set();
+    function walk(win) {
+      try {
+        if (!win || !win.document || visited.has(win.document)) return;
+        visited.add(win.document);
+        docs.push(win.document);
+        const frames = win.frames || [];
+        for (let i = 0; i < frames.length; i++) {
+          try { walk(frames[i]); } catch (_) {}
+        }
+      } catch (_) {}
+    }
+    walk(window);
+    return docs;
+  }
+
+  function sdgvFindGradebookRows() {
+    const docs = sdgvCollectDocs();
+    let best = null;
+    for (const doc of docs) {
+      const tables = Array.from(doc.querySelectorAll('table'));
+      for (const tbl of tables) {
+        const rows = Array.from(tbl.querySelectorAll('tr'));
+        if (rows.length < 3) continue;
+        const parsedRows = [];
+        for (const tr of rows) {
+          const inputs = Array.from(tr.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea, select'));
+          if (inputs.length < 2) continue;
+          const cells = Array.from(tr.querySelectorAll('td'));
+          let hoTen = '';
+          for (const td of cells) {
+            if (td.querySelector('input, textarea, select')) continue;
+            const txt = (td.innerText || td.textContent || '').replace(/\s+/g, ' ').trim();
+            if (txt.length >= 5 && txt.includes(' ') && !/^\d+([.,/-]\d+)*$/.test(txt)) {
+              hoTen = txt;
+              break;
+            }
+          }
+          if (!hoTen) continue;
+          parsedRows.push({ tr, hoTen, normName: sdgvNormName(hoTen), inputs });
+        }
+        if (parsedRows.length >= 2 && (!best || parsedRows.length > best.rows.length)) {
+          best = { doc, tbl, rows: parsedRows };
+        }
+      }
+    }
+    return best;
+  }
+
+  function sdgvClassifyInputs(inputs) {
+    const tx = [];
+    let gk = null;
+    let ck = null;
+    let nx = null;
+    const unknown = [];
+    for (const el of inputs) {
+      if (el.disabled || el.readOnly) continue;
+      const tag = (el.tagName || '').toLowerCase();
+      const meta = (
+        (el.name || '') + ' ' +
+        (el.id || '') + ' ' +
+        (el.className || '') + ' ' +
+        (el.getAttribute('data-col') || '') + ' ' +
+        (el.getAttribute('placeholder') || '') + ' ' +
+        (el.getAttribute('title') || '')
+      ).toLowerCase();
+      if (tag === 'textarea' || /nhan.?xet|nx\b|comment|dg\b/.test(meta)) {
+        if (!nx) nx = el;
+      } else if (/cuoi.?ky|ck\b|diem_ck|ddgck|thi\b/.test(meta)) {
+        if (!ck) ck = el;
+      } else if (/giua.?ky|gk\b|diem_gk|ddggk/.test(meta)) {
+        if (!gk) gk = el;
+      } else if (/thuong.?xuyen|tx\b|mieng|15p|diem_tx|ddgtx|hs1/.test(meta)) {
+        tx.push(el);
+      } else {
+        unknown.push(el);
+      }
+    }
+    // Heuristic fallback when vnEdu grid uses positional columns without semantic names
+    if (tx.length === 0 && !gk && !ck && unknown.length >= 2) {
+      const last = unknown[unknown.length - 1];
+      if (!nx && last && ((last.maxLength && last.maxLength > 20) || (last.offsetWidth && last.offsetWidth > 120))) {
+        nx = unknown.pop();
+      }
+      if (unknown.length >= 3) {
+        ck = unknown.pop();
+        gk = unknown.pop();
+        while (unknown.length > 0 && tx.length < 4) tx.push(unknown.shift());
+      } else {
+        while (unknown.length > 0 && tx.length < 4) tx.push(unknown.shift());
+      }
+    }
+    return { tx: tx.slice(0, 4), gk, ck, nx };
+  }
+
+  function sdgvSetInputValue(el, val) {
+    if (!el || val === undefined || val === null) return false;
+    const strVal = String(val).trim();
+    if (!strVal) return false;
+    const prev = String(el.value || '').trim();
+    if (prev === strVal) return false;
+    const proto = el.tagName.toLowerCase() === 'textarea'
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+    const desc = Object.getOwnPropertyDescriptor(proto, 'value');
+    if (desc && desc.set) desc.set.call(el, strVal);
+    else el.value = strVal;
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+    el.dispatchEvent(new Event('change', { bubbles: true }));
+    el.dispatchEvent(new Event('blur', { bubbles: true }));
+    return true;
+  }
+
+  async function soDiemGvFetch(payload) {
+    const found = sdgvFindGradebookRows();
+    if (!found || !found.rows.length) {
+      return {
+        ok: false,
+        needOpenPage: true,
+        error: 'Chưa phát hiện bảng Nhập điểm đang mở trên tab vnEdu. Thầy/cô hãy mở đúng lớp & môn trong mục Quản lý học tập -> Nhập điểm trên tab vnEdu rồi quay lại bấm Tải điểm.',
+      };
+    }
+    const students = [];
+    for (const r of found.rows) {
+      const cols = sdgvClassifyInputs(r.inputs);
+      const txVals = cols.tx.map((el) => String(el.value || '').trim());
+      while (txVals.length < 4) txVals.push('');
+      students.push({
+        hoTen: r.hoTen,
+        tx: txVals,
+        gk: cols.gk ? String(cols.gk.value || '').trim() : '',
+        ck: cols.ck ? String(cols.ck.value || '').trim() : '',
+        nhanXet: cols.nx ? String(cols.nx.value || '').trim() : '',
+      });
+    }
+    return {
+      ok: true,
+      count: students.length,
+      students,
+    };
+  }
+
+  async function soDiemGvUpload(payload) {
+    const found = sdgvFindGradebookRows();
+    if (!found || !found.rows.length) {
+      return {
+        ok: false,
+        needOpenPage: true,
+        error: 'Chưa phát hiện bảng Nhập điểm đang mở trên tab vnEdu. Hãy mở đúng bảng điểm lớp & môn trên tab vnEdu trước khi đẩy điểm.',
+      };
+    }
+    const items = Array.isArray(payload?.students) ? payload.students : [];
+    const byName = new Map();
+    for (const it of items) {
+      const key = sdgvNormName(it?.hoTen || '');
+      if (key) byName.set(key, it);
+    }
+    let matchedCount = 0;
+    let updatedCells = 0;
+    const unmatchedNames = [];
+
+    for (const r of found.rows) {
+      const item = byName.get(r.normName);
+      if (!item) continue;
+      matchedCount++;
+      const cols = sdgvClassifyInputs(r.inputs);
+      const txArr = Array.isArray(item.tx) ? item.tx : [];
+      for (let i = 0; i < cols.tx.length && i < txArr.length; i++) {
+        if (sdgvSetInputValue(cols.tx[i], txArr[i])) updatedCells++;
+      }
+      if (cols.gk && item.gk !== undefined && sdgvSetInputValue(cols.gk, item.gk)) {
+        updatedCells++;
+      }
+      if (cols.ck && item.ck !== undefined && sdgvSetInputValue(cols.ck, item.ck)) {
+        updatedCells++;
+      }
+      if (cols.nx && item.nhanXet !== undefined && sdgvSetInputValue(cols.nx, item.nhanXet)) {
+        updatedCells++;
+      }
+    }
+
+    const foundNames = new Set(found.rows.map((r) => r.normName));
+    for (const it of items) {
+      const k = sdgvNormName(it?.hoTen || '');
+      if (k && !foundNames.has(k)) unmatchedNames.push(it.hoTen);
+    }
+
+    let savedClicked = false;
+    if (payload?.autoSave && matchedCount > 0) {
+      const btns = Array.from(found.doc.querySelectorAll('button, input[type="button"], input[type="submit"], a.x-btn'));
+      const saveBtn = btns.find((b) => {
+        const t = (b.innerText || b.value || b.textContent || '').trim().toLowerCase();
+        return t === 'lưu' || t === 'lưu lại' || t === 'cập nhật' || t.startsWith('lưu điểm');
+      });
+      if (saveBtn) {
+        saveBtn.click();
+        savedClicked = true;
+      }
+    }
+
+    return {
+      ok: true,
+      matchedCount,
+      updatedCells,
+      unmatchedNames: unmatchedNames.slice(0, 15),
+      savedClicked,
+    };
+  }
+
   async function diemDanhSave(payload) {
     const origin = getOrigin();
     const { token, uid, year } = await getAuthContext();
@@ -4883,6 +5109,20 @@
       if (request.action === 'MOBILE_HS_DELETE_PHOTO') {
         hsDeletePhoto(request.payload || {})
           .then((res) => sendResponse(res))
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SODIEM_GV_FETCH') {
+        soDiemGvFetch(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_SODIEM_GV_UPLOAD') {
+        soDiemGvUpload(request.payload || {})
+          .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;
       }

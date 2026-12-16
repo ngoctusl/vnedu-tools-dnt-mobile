@@ -1,0 +1,1214 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:http/http.dart' as http;
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'offline_cache_service.dart';
+
+class GradeStudentRow {
+  String hoTen;
+  List<String> tx; // tối đa 4 cột ĐĐGtx
+  String gk;
+  String ck;
+  String nhanXet;
+  String ghiChuTam;
+  String aiDetail;
+
+  GradeStudentRow({
+    required this.hoTen,
+    List<String>? tx,
+    this.gk = '',
+    this.ck = '',
+    this.nhanXet = '',
+    this.ghiChuTam = '',
+    this.aiDetail = '',
+  }) : tx = List<String>.from(tx ?? const ['', '', '', '']) {
+    while (this.tx.length < 4) {
+      this.tx.add('');
+    }
+    if (this.tx.length > 4) {
+      this.tx = this.tx.sublist(0, 4);
+    }
+  }
+
+  static double? parseScore(String raw) {
+    final s = raw.trim().replaceAll(',', '.');
+    if (s.isEmpty) return null;
+    final v = double.tryParse(s);
+    if (v == null || v < 0 || v > 10) return null;
+    return v;
+  }
+
+  /// Tính ĐTBmhk theo Thông tư 22/2021/TT-BGDĐT:
+  /// (Tổng ĐĐGtx + 2 * ĐĐGgk + 3 * ĐĐGck) / (số ĐĐGtx + trọng số đã nhập)
+  double? computeDtb() {
+    double sum = 0;
+    int weight = 0;
+    for (final s in tx) {
+      final v = parseScore(s);
+      if (v != null) {
+        sum += v;
+        weight += 1;
+      }
+    }
+    final vGk = parseScore(gk);
+    if (vGk != null) {
+      sum += vGk * 2;
+      weight += 2;
+    }
+    final vCk = parseScore(ck);
+    if (vCk != null) {
+      sum += vCk * 3;
+      weight += 3;
+    }
+    if (weight == 0) return null;
+    return double.parse((sum / weight).toStringAsFixed(1));
+  }
+
+  /// Xếp loại cho môn nhận xét (Đ / CĐ)
+  String computeCommentRating() {
+    final all = [...tx, gk, ck]
+        .map((e) => e.trim().toUpperCase())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (all.isEmpty) return '';
+    if (all.any((e) => e == 'CĐ' || e == 'CD' || e == 'KĐ' || e == 'CHƯA ĐẠT')) {
+      return 'CĐ';
+    }
+    return 'Đ';
+  }
+
+  int countFilledCells() {
+    int c = 0;
+    for (final s in tx) {
+      if (s.trim().isNotEmpty) c++;
+    }
+    if (gk.trim().isNotEmpty) c++;
+    if (ck.trim().isNotEmpty) c++;
+    if (nhanXet.trim().isNotEmpty) c++;
+    return c;
+  }
+
+  String get givenName {
+    final parts = hoTen.trim().split(RegExp(r'\s+'));
+    return parts.isNotEmpty ? parts.last : hoTen.trim();
+  }
+
+  Map<String, dynamic> toJson() => {
+        'hoTen': hoTen,
+        'tx': tx,
+        'gk': gk,
+        'ck': ck,
+        'nhanXet': nhanXet,
+        'ghiChuTam': ghiChuTam,
+        'aiDetail': aiDetail,
+      };
+
+  factory GradeStudentRow.fromJson(Map<String, dynamic> m) {
+    final txRaw = m['tx'];
+    final txList = txRaw is List
+        ? txRaw.map((e) => (e ?? '').toString()).toList()
+        : <String>['', '', '', ''];
+    return GradeStudentRow(
+      hoTen: (m['hoTen'] ?? '').toString(),
+      tx: txList,
+      gk: (m['gk'] ?? '').toString(),
+      ck: (m['ck'] ?? '').toString(),
+      nhanXet: (m['nhanXet'] ?? '').toString(),
+      ghiChuTam: (m['ghiChuTam'] ?? '').toString(),
+      aiDetail: (m['aiDetail'] ?? '').toString(),
+    );
+  }
+}
+
+class GradebookSheet {
+  final String className;
+  final String subjectName;
+  final String semester; // 'HK1' | 'HK2'
+  bool isCommentOnly;
+  List<GradeStudentRow> rows;
+  String updatedAt;
+  String lastSyncedAt;
+  String rubricText;
+  String rubricFileName;
+  String rubricFileMime;
+  String rubricFileBase64;
+  String omrAnswerKey;
+  int omrQuestionCount;
+
+  GradebookSheet({
+    required this.className,
+    required this.subjectName,
+    required this.semester,
+    this.isCommentOnly = false,
+    List<GradeStudentRow>? rows,
+    this.updatedAt = '',
+    this.lastSyncedAt = '',
+    this.rubricText = '',
+    this.rubricFileName = '',
+    this.rubricFileMime = '',
+    this.rubricFileBase64 = '',
+    this.omrAnswerKey = '',
+    this.omrQuestionCount = 20,
+  }) : rows = rows ?? <GradeStudentRow>[];
+
+  String get storageKey =>
+      '${className.trim()}_${subjectName.trim()}_${semester.trim()}';
+
+  bool get hasRubric =>
+      rubricText.trim().isNotEmpty || rubricFileBase64.trim().isNotEmpty;
+
+  int get totalFilledCells =>
+      rows.fold<int>(0, (acc, r) => acc + r.countFilledCells());
+
+  Map<String, dynamic> toJson() => {
+        'className': className,
+        'subjectName': subjectName,
+        'semester': semester,
+        'isCommentOnly': isCommentOnly,
+        'rows': rows.map((r) => r.toJson()).toList(),
+        'updatedAt': updatedAt,
+        'lastSyncedAt': lastSyncedAt,
+        'rubricText': rubricText,
+        'rubricFileName': rubricFileName,
+        'rubricFileMime': rubricFileMime,
+        'rubricFileBase64': rubricFileBase64,
+        'omrAnswerKey': omrAnswerKey,
+        'omrQuestionCount': omrQuestionCount,
+      };
+
+  factory GradebookSheet.fromJson(Map<String, dynamic> m) {
+    final rawRows = m['rows'];
+    final parsedRows = rawRows is List
+        ? rawRows
+            .whereType<Map>()
+            .map((e) => GradeStudentRow.fromJson(Map<String, dynamic>.from(e)))
+            .toList()
+        : <GradeStudentRow>[];
+    return GradebookSheet(
+      className: (m['className'] ?? '').toString(),
+      subjectName: (m['subjectName'] ?? '').toString(),
+      semester: (m['semester'] ?? 'HK1').toString(),
+      isCommentOnly: m['isCommentOnly'] == true,
+      rows: parsedRows,
+      updatedAt: (m['updatedAt'] ?? '').toString(),
+      lastSyncedAt: (m['lastSyncedAt'] ?? '').toString(),
+      rubricText: (m['rubricText'] ?? '').toString(),
+      rubricFileName: (m['rubricFileName'] ?? '').toString(),
+      rubricFileMime: (m['rubricFileMime'] ?? '').toString(),
+      rubricFileBase64: (m['rubricFileBase64'] ?? '').toString(),
+      omrAnswerKey: (m['omrAnswerKey'] ?? '').toString(),
+      omrQuestionCount: ((m['omrQuestionCount'] as num?)?.toInt() == 40) ? 40 : 20,
+    );
+  }
+}
+
+class SubjectCommentRule {
+  String xuatSac; // >= 8.5
+  String kha; // 6.5 - 8.4
+  String dat; // 5.0 - 6.4
+  String chuaDat; // < 5.0
+  String monDat; // Đ
+  String monChuaDat; // CĐ
+
+  SubjectCommentRule({
+    required this.xuatSac,
+    required this.kha,
+    required this.dat,
+    required this.chuaDat,
+    required this.monDat,
+    required this.monChuaDat,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'xuatSac': xuatSac,
+        'kha': kha,
+        'dat': dat,
+        'chuaDat': chuaDat,
+        'monDat': monDat,
+        'monChuaDat': monChuaDat,
+      };
+
+  factory SubjectCommentRule.fromJson(Map<String, dynamic> m) =>
+      SubjectCommentRule(
+        xuatSac: (m['xuatSac'] ?? '').toString(),
+        kha: (m['kha'] ?? '').toString(),
+        dat: (m['dat'] ?? '').toString(),
+        chuaDat: (m['chuaDat'] ?? '').toString(),
+        monDat: (m['monDat'] ?? '').toString(),
+        monChuaDat: (m['monChuaDat'] ?? '').toString(),
+      );
+}
+
+class AiQuestionScore {
+  final String cau;
+  final String diemDat;
+  final String diemToiDa;
+  final String nhanXet;
+
+  const AiQuestionScore({
+    required this.cau,
+    required this.diemDat,
+    required this.diemToiDa,
+    required this.nhanXet,
+  });
+}
+
+class AiGradingResult {
+  final double? totalScore;
+  final double maxScore;
+  final List<AiQuestionScore> questions;
+  final String nhanXetNgan;
+  final String loiSaiChinh;
+  final String modelUsed;
+  final String recognizedText;
+  final double avgConfidence;
+
+  const AiGradingResult({
+    required this.totalScore,
+    this.maxScore = 10.0,
+    required this.questions,
+    required this.nhanXetNgan,
+    required this.loiSaiChinh,
+    this.modelUsed = '',
+    this.recognizedText = '',
+    this.avgConfidence = 1.0,
+  });
+}
+
+class TeacherGradebookService {
+  TeacherGradebookService._();
+  static final TeacherGradebookService instance = TeacherGradebookService._();
+
+  static const String _sheetsPrefix = 'teacher_gradebook_sheet_v1_';
+  static const String _rulesPrefix = 'teacher_gradebook_rule_v1_';
+  static const String _apiKeyPref = 'teacher_gradebook_gemini_api_key';
+
+  static const List<String> defaultSubjects = [
+    'Tin học',
+    'Toán',
+    'Ngữ văn',
+    'Tiếng Anh',
+    'Khoa học tự nhiên',
+    'Lịch sử và Địa lí',
+    'GDCD',
+    'Công nghệ',
+    'Giáo dục thể chất',
+    'Nghệ thuật',
+    'HĐTN, HN',
+    'Nội dung GDĐP',
+  ];
+
+  static bool isDefaultCommentOnlySubject(String subject) {
+    final s = subject.toLowerCase();
+    return s.contains('thể chất') ||
+        s.contains('nghệ thuật') ||
+        s.contains('hđtn') ||
+        s.contains('gdđp') ||
+        s.contains('âm nhạc') ||
+        s.contains('mĩ thuật') ||
+        s.contains('mỹ thuật');
+  }
+
+  static SubjectCommentRule defaultRuleForSubject(String subject) {
+    final s = subject.toLowerCase();
+    if (s.contains('tin học')) {
+      return SubjectCommentRule(
+        xuatSac:
+            'Nắm vững kiến thức Tin học, thực hành nhanh và chính xác; Tư duy logic tốt, hoàn thành xuất sắc bài thực hành trên máy; Chủ động sáng tạo, vận dụng tốt kỹ năng Tin học vào bài làm.',
+        kha:
+            'Hiểu bài tốt, thao tác thực hành khá thành thạo; Có ý thức học tập tốt, bài thực hành đạt chất lượng khá; Nắm được kiến thức trọng tâm, cần rèn thêm tốc độ xử lý bài tập.',
+        dat:
+            'Nắm được kiến thức cơ bản, hoàn thành yêu cầu thực hành tối thiểu; Có cố gắng trong giờ học, cần luyện tập thêm các thao tác cơ bản; Đạt yêu cầu môn học, cần chú ý nghe giảng và ôn bài đều hơn.',
+        chuaDat:
+            'Chưa nắm chắc kiến thức cơ bản, thao tác thực hành còn lúng túng; Cần tăng cường ôn tập lý thuyết và thực hành thêm với sự hướng dẫn của giáo viên.',
+        monDat:
+            'Hoàn thành tốt nội dung học tập, tích cực thực hành; Đạt yêu cầu môn học, có ý thức hợp tác trong giờ học.',
+        monChuaDat:
+            'Chưa hoàn thành yêu cầu bài học, cần chú ý hơn trong giờ thực hành.',
+      );
+    }
+    if (s.contains('toán')) {
+      return SubjectCommentRule(
+        xuatSac:
+            'Tư duy Toán học sắc bén, trình bày bài giải chặt chẽ, chính xác; Nắm vững kiến thức và vận dụng linh hoạt vào bài toán nâng cao.',
+        kha:
+            'Hiểu bài khá tốt, tính toán cẩn thận và trình bày rõ ràng; Nắm chắc dạng bài cơ bản, cần rèn thêm bài tập vận dụng cao.',
+        dat:
+            'Nắm được kiến thức cơ bản, giải được các bài tập ở mức độ nhận biết; Cần rèn thêm kỹ năng tính toán và trình bày lời giải cẩn thận hơn.',
+        chuaDat:
+            'Hổng kiến thức cơ bản, kỹ năng tính toán còn nhiều sai sót; Cần ôn lại công thức trọng tâm và làm thêm bài tập cơ bản.',
+        monDat: 'Hoàn thành yêu cầu học tập môn Toán.',
+        monChuaDat: 'Chưa hoàn thành yêu cầu học tập, cần cố gắng nhiều hơn.',
+      );
+    }
+    if (s.contains('văn')) {
+      return SubjectCommentRule(
+        xuatSac:
+            'Cảm thụ văn học sâu sắc, diễn đạt mạch lạc, giàu cảm xúc; Bài viết sáng tạo, lập luận chặt chẽ, chữ viết sạch đẹp.',
+        kha:
+            'Nắm tốt nội dung tác phẩm, diễn đạt tương đối trôi chảy; Biết cách lập luận và trình bày bài viết rõ ràng, mạch lạc.',
+        dat:
+            'Hiểu được nội dung cơ bản của bài học, bài viết đủ ý chính; Cần rèn thêm cách dùng từ, diễn đạt và mở rộng vốn từ.',
+        chuaDat:
+            'Kỹ năng đọc hiểu và viết đoạn văn còn hạn chế; Cần đọc kỹ văn bản và luyện viết câu đúng ngữ pháp hơn.',
+        monDat: 'Hoàn thành nhiệm vụ học tập, có tiến bộ trong diễn đạt.',
+        monChuaDat: 'Cần rèn luyện thêm kỹ năng đọc hiểu và viết bài.',
+      );
+    }
+    if (s.contains('anh')) {
+      return SubjectCommentRule(
+        xuatSac:
+            'Vốn từ vựng và ngữ pháp tốt, kỹ năng nghe nói đọc viết đồng đều; Tích cực giao tiếp tiếng Anh, đạt kết quả xuất sắc.',
+        kha:
+            'Nắm khá chắc ngữ pháp cơ bản, phát âm tương đối rõ ràng; Hoàn thành tốt bài tập, cần luyện thêm kỹ năng nghe và nói.',
+        dat:
+            'Nắm được từ vựng và cấu trúc câu cơ bản; Cần chăm chỉ học từ mới và luyện đọc thêm ở nhà.',
+        chuaDat:
+            'Vốn từ vựng và ngữ pháp còn yếu, chưa tự tin làm bài; Cần ôn tập lại các cấu trúc cơ bản hằng ngày.',
+        monDat: 'Hoàn thành yêu cầu học tập môn Tiếng Anh.',
+        monChuaDat: 'Cần ôn tập thêm từ vựng và mẫu câu cơ bản.',
+      );
+    }
+    return SubjectCommentRule(
+      xuatSac:
+          'Nắm vững kiến thức, vận dụng linh hoạt và hoàn thành xuất sắc nhiệm vụ học tập; Chăm chỉ, tích cực phát biểu và đạt kết quả rất tốt.',
+      kha:
+          'Hiểu bài khá tốt, có ý thức tự giác và hoàn thành tốt các bài kiểm tra; Tiếp thu bài nhanh, cần phát huy thêm tinh thần chủ động.',
+      dat:
+          'Nắm được kiến thức cơ bản, hoàn thành yêu cầu môn học; Có cố gắng trong học tập, cần ôn bài đều đặn hơn để nâng cao kết quả.',
+      chuaDat:
+          'Chưa nắm chắc kiến thức trọng tâm, kết quả kiểm tra còn thấp; Cần tập trung nghe giảng và ôn tập thêm các nội dung cơ bản.',
+      monDat:
+          'Tích cực tham gia hoạt động học tập, hoàn thành tốt yêu cầu môn học; Có ý thức rèn luyện tốt, đạt yêu cầu chương trình.',
+      monChuaDat:
+          'Chưa tích cực tham gia hoạt động, cần cố gắng hoàn thành nhiệm vụ học tập.',
+    );
+  }
+
+  Future<GradebookSheet> loadSheet({
+    required String className,
+    required String subjectName,
+    required String semester,
+    required List<StudentEntry> cachedStudents,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key =
+        '$_sheetsPrefix${className.trim()}_${subjectName.trim()}_${semester.trim()}';
+    final raw = prefs.getString(key);
+    if (raw != null && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final sheet =
+              GradebookSheet.fromJson(Map<String, dynamic>.from(decoded));
+          if (sheet.rows.isEmpty && cachedStudents.isNotEmpty) {
+            sheet.rows = cachedStudents
+                .map((s) => GradeStudentRow(hoTen: s.hoTen))
+                .toList();
+          }
+          return sheet;
+        }
+      } catch (_) {}
+    }
+    return GradebookSheet(
+      className: className.trim(),
+      subjectName: subjectName.trim(),
+      semester: semester.trim(),
+      isCommentOnly: isDefaultCommentOnlySubject(subjectName),
+      rows: cachedStudents
+          .map((s) => GradeStudentRow(hoTen: s.hoTen))
+          .toList(),
+    );
+  }
+
+  Future<void> saveSheet(GradebookSheet sheet) async {
+    sheet.updatedAt = _nowLabel();
+    final prefs = await SharedPreferences.getInstance();
+    final key = '$_sheetsPrefix${sheet.storageKey}';
+    await prefs.setString(key, jsonEncode(sheet.toJson()));
+  }
+
+  Future<SubjectCommentRule> loadRule(String subjectName) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = '$_rulesPrefix${subjectName.trim()}';
+    final raw = prefs.getString(key);
+    if (raw != null && raw.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          return SubjectCommentRule.fromJson(
+              Map<String, dynamic>.from(decoded));
+        }
+      } catch (_) {}
+    }
+    return defaultRuleForSubject(subjectName);
+  }
+
+  Future<void> saveRule(String subjectName, SubjectCommentRule rule) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = '$_rulesPrefix${subjectName.trim()}';
+    await prefs.setString(key, jsonEncode(rule.toJson()));
+  }
+
+  String generateCommentForRow({
+    required GradeStudentRow row,
+    required SubjectCommentRule rule,
+    required bool isCommentOnly,
+    required int rowIndex,
+  }) {
+    String pool = '';
+    String dtbStr = '';
+    if (isCommentOnly) {
+      final rating = row.computeCommentRating();
+      if (rating.isEmpty) return '';
+      pool = rating == 'CĐ' ? rule.monChuaDat : rule.monDat;
+      dtbStr = rating;
+    } else {
+      final dtb = row.computeDtb();
+      if (dtb == null) return '';
+      dtbStr = dtb.toStringAsFixed(1);
+      if (dtb >= 8.5) {
+        pool = rule.xuatSac;
+      } else if (dtb >= 6.5) {
+        pool = rule.kha;
+      } else if (dtb >= 5.0) {
+        pool = rule.dat;
+      } else {
+        pool = rule.chuaDat;
+      }
+    }
+    final variants = pool
+        .split(';')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (variants.isEmpty) return '';
+    final chosen = variants[rowIndex % variants.length];
+    return chosen
+        .replaceAll('{ten}', row.givenName)
+        .replaceAll('{ho_ten}', row.hoTen.trim())
+        .replaceAll('{dtb}', dtbStr);
+  }
+
+  Future<String> getGeminiApiKey() async {
+    final prefs = await SharedPreferences.getInstance();
+    return (prefs.getString(_apiKeyPref) ?? '').trim();
+  }
+
+  Future<void> saveGeminiApiKey(String key) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_apiKeyPref, key.trim());
+  }
+
+  /// Chấm bài làm học sinh từ ảnh bài làm + file/nội dung Đáp án & Biểu điểm bằng Gemini Vision API.
+  Future<AiGradingResult> gradeStudentExamWithGemini({
+    required String apiKey,
+    required String studentName,
+    required String subjectName,
+    required String rubricText,
+    required String rubricFileBase64,
+    required String rubricFileMime,
+    required String examImageBase64,
+    required String examImageMime,
+  }) async {
+    final cleanKey = apiKey.trim();
+    if (cleanKey.isEmpty) {
+      throw Exception('Chưa nhập Gemini API Key trong mục Đáp án & AI chấm.');
+    }
+    if (examImageBase64.trim().isEmpty) {
+      throw Exception('Chưa có ảnh bài làm học sinh.');
+    }
+
+    final prompt = '''
+Bạn là trợ lý chấm bài kiểm tra chuyên nghiệp cho giáo viên Việt Nam (môn $subjectName).
+Học sinh: $studentName.
+
+NHIỆM VỤ:
+Đối chiếu ảnh bài làm của học sinh với ĐÁP ÁN & BIỂU ĐIỂM được cung cấp dưới đây.
+Chấm điểm cẩn thận từng câu/ý theo đúng biểu điểm, ghi rõ lý do trừ điểm nếu sai hoặc thiếu ý.
+
+${rubricText.trim().isNotEmpty ? '=== ĐÁP ÁN & BIỂU ĐIỂM ===\n${rubricText.trim()}\n' : '(Đáp án & biểu điểm nằm trong tệp đính kèm đầu tiên.)'}
+
+CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON) theo đúng cấu trúc:
+{
+  "totalScore": 8.5,
+  "maxScore": 10.0,
+  "questions": [
+    {"cau": "Câu 1", "diemDat": "2.0", "diemToiDa": "2.0", "nhanXet": "Làm đúng hoàn toàn"}
+  ],
+  "loiSaiChinh": "Tóm tắt ngắn các lỗi sai chính nếu có (hoặc 'Không có lỗi đáng kể')",
+  "nhanXetNgan": "1 câu nhận xét ngắn gọn, lịch sự (dưới 25 từ) để giáo viên nhập vào sổ điểm vnEdu"
+}
+''';
+
+    final parts = <Map<String, dynamic>>[
+      {'text': prompt},
+    ];
+    if (rubricFileBase64.trim().isNotEmpty && rubricFileMime.trim().isNotEmpty) {
+      parts.add({
+        'inline_data': {
+          'mime_type': rubricFileMime.trim(),
+          'data': rubricFileBase64.trim(),
+        }
+      });
+    }
+    parts.add({
+      'inline_data': {
+        'mime_type':
+            examImageMime.trim().isNotEmpty ? examImageMime.trim() : 'image/jpeg',
+        'data': examImageBase64.trim(),
+      }
+    });
+
+    final body = jsonEncode({
+      'contents': [
+        {'parts': parts}
+      ],
+      'generationConfig': {
+        'temperature': 0.1,
+        'responseMimeType': 'application/json',
+      },
+    });
+
+    const models = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+    String? lastError;
+    for (final model in models) {
+      final url = Uri.parse(
+        'https://generativelanguage.googleapis.com/v1beta/models/$model:generateContent?key=${Uri.encodeQueryComponent(cleanKey)}',
+      );
+      try {
+        final resp = await http
+            .post(
+              url,
+              headers: {'Content-Type': 'application/json'},
+              body: body,
+            )
+            .timeout(const Duration(seconds: 60));
+        if (resp.statusCode != 200) {
+          lastError = 'HTTP ${resp.statusCode} ($model): ${_shortErr(resp.body)}';
+          continue;
+        }
+        final decoded = jsonDecode(resp.body);
+        final candidates = decoded['candidates'];
+        if (candidates is! List || candidates.isEmpty) {
+          lastError = 'AI không trả về kết quả ($model).';
+          continue;
+        }
+        final textOut =
+            (candidates[0]['content']?['parts']?[0]?['text'] ?? '').toString();
+        final parsed = _parseGradingJson(textOut, model);
+        if (parsed != null) return parsed;
+        lastError = 'Không đọc được JSON kết quả chấm từ $model.';
+      } catch (e) {
+        lastError = e.toString();
+      }
+    }
+    throw Exception(lastError ?? 'Không gọi được Gemini API.');
+  }
+
+  AiGradingResult? _parseGradingJson(String raw, String model) {
+    var cleaned = raw.trim();
+    if (cleaned.startsWith('```')) {
+      cleaned = cleaned.replaceFirst(RegExp(r'^```[a-zA-Z]*\s*'), '');
+      cleaned = cleaned.replaceFirst(RegExp(r'\s*```$'), '');
+    }
+    final start = cleaned.indexOf('{');
+    final end = cleaned.lastIndexOf('}');
+    if (start < 0 || end <= start) return null;
+    try {
+      final map = jsonDecode(cleaned.substring(start, end + 1));
+      if (map is! Map) return null;
+      final totalRaw = map['totalScore'];
+      final totalScore = totalRaw is num
+          ? double.parse(totalRaw.toDouble().toStringAsFixed(2))
+          : double.tryParse((totalRaw ?? '').toString().replaceAll(',', '.'));
+      final maxRaw = map['maxScore'];
+      final maxScore = maxRaw is num ? maxRaw.toDouble() : 10.0;
+      final qList = <AiQuestionScore>[];
+      if (map['questions'] is List) {
+        for (final item in (map['questions'] as List)) {
+          if (item is Map) {
+            qList.add(AiQuestionScore(
+              cau: (item['cau'] ?? '').toString(),
+              diemDat: (item['diemDat'] ?? '').toString(),
+              diemToiDa: (item['diemToiDa'] ?? '').toString(),
+              nhanXet: (item['nhanXet'] ?? '').toString(),
+            ));
+          }
+        }
+      }
+      return AiGradingResult(
+        totalScore: totalScore,
+        maxScore: maxScore,
+        questions: qList,
+        nhanXetNgan: (map['nhanXetNgan'] ?? '').toString().trim(),
+        loiSaiChinh: (map['loiSaiChinh'] ?? '').toString().trim(),
+        modelUsed: model,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<String> exportExcelAndShare(GradebookSheet sheet) async {
+    final buf = StringBuffer();
+    buf.writeln('<html xmlns:o="urn:schemas-microsoft-com:office:office" '
+        'xmlns:x="urn:schemas-microsoft-com:office:excel" '
+        'xmlns="http://www.w3.org/TR/REC-html40">');
+    buf.writeln('<head><meta charset="utf-8"><style>'
+        'table{border-collapse:collapse;font-family:Times New Roman,serif;font-size:12pt;}'
+        'th,td{border:1px solid #334155;padding:4px 8px;}'
+        'th{background:#E2E8F0;font-weight:bold;text-align:center;}'
+        '.num{text-align:center;mso-number-format:"0\\.0";}'
+        '</style></head><body>');
+    buf.writeln('<h3>SỔ ĐIỂM GIÁO VIÊN — LỚP ${_escHtml(sheet.className)} — '
+        'MÔN ${_escHtml(sheet.subjectName)} (${_escHtml(sheet.semester)})</h3>');
+    buf.writeln('<table><thead><tr>'
+        '<th>STT</th><th>Họ và tên</th>'
+        '<th>ĐĐGtx 1</th><th>ĐĐGtx 2</th><th>ĐĐGtx 3</th><th>ĐĐGtx 4</th>'
+        '<th>ĐĐGgk</th><th>ĐĐGck</th>'
+        '<th>${sheet.isCommentOnly ? 'KQ' : 'ĐTBmhk'}</th>'
+        '<th>Nhận xét</th><th>Ghi chú tạm</th>'
+        '</tr></thead><tbody>');
+    for (int i = 0; i < sheet.rows.length; i++) {
+      final r = sheet.rows[i];
+      final summary = sheet.isCommentOnly
+          ? r.computeCommentRating()
+          : (r.computeDtb()?.toStringAsFixed(1) ?? '');
+      buf.writeln('<tr>'
+          '<td style="text-align:center">${i + 1}</td>'
+          '<td>${_escHtml(r.hoTen)}</td>'
+          '<td class="num">${_escHtml(r.tx[0])}</td>'
+          '<td class="num">${_escHtml(r.tx[1])}</td>'
+          '<td class="num">${_escHtml(r.tx[2])}</td>'
+          '<td class="num">${_escHtml(r.tx[3])}</td>'
+          '<td class="num">${_escHtml(r.gk)}</td>'
+          '<td class="num">${_escHtml(r.ck)}</td>'
+          '<td class="num" style="font-weight:bold">${_escHtml(summary)}</td>'
+          '<td>${_escHtml(r.nhanXet)}</td>'
+          '<td>${_escHtml(r.ghiChuTam)}</td>'
+          '</tr>');
+    }
+    buf.writeln('</tbody></table></body></html>');
+
+    final dir = await getTemporaryDirectory();
+    final safeName =
+        'SoDiem_${sheet.className}_${sheet.subjectName}_${sheet.semester}'
+            .replaceAll(RegExp(r'[^\w\-]+'), '_');
+    final file = File('${dir.path}/$safeName.xls');
+    await file.writeAsString(buf.toString(), encoding: utf8);
+    await Share.shareXFiles(
+      [XFile(file.path)],
+      subject:
+          'Sổ điểm ${sheet.className} - ${sheet.subjectName} (${sheet.semester})',
+    );
+    return file.path;
+  }
+
+  // =========================================================================
+  // CHẤM ĐIỂM TỰ LUẬN & HỖN HỢP 100% OFFLINE (KHÔNG CẦN API ONLINE)
+  // =========================================================================
+  static String stripVietnameseAccents(String input) {
+    const srcChars =
+        'àáảãạăằắẳẵặâầấẩẫậèéẻẽẹêềếểễệìíỉĩịòóỏõọôồốổỗộơờớởỡợùúủũụưừứửữựỳýỷỹỵđ'
+        'ÀÁẢÃẠĂẰẮẲẴẶÂẦẤẨẪẬÈÉẺẼẸÊỀẾỂỄỆÌÍỈĨỊÒÓỎÕỌÔỒỐỔỖỘƠỜỚỞỠỢÙÚỦŨỤƯỪỨỬỮỰỲÝỶỸỴĐ';
+    const dstChars =
+        'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd'
+        'AAAAAAAAAAAAAAAAAEEEEEEEEEEEIIIIIOOOOOOOOOOOOOOOOOUUUUUUUUUUUYYYYYD';
+    final buf = StringBuffer();
+    for (int i = 0; i < input.length; i++) {
+      final ch = input[i];
+      final idx = srcChars.indexOf(ch);
+      buf.write(idx >= 0 ? dstChars[idx] : ch);
+    }
+    return buf.toString().toLowerCase();
+  }
+
+  /// Bảng cặp ký tự dễ viết nhầm / nhận diện nhầm trên chữ viết tay học sinh (chi phí 0.35 thay vì 1.0).
+  static const Set<String> _confusablePairs = {
+    'lt', 'tl', 'li', 'il', 'l1', '1l', 'i1', '1i', 'nm', 'mn', 'nu', 'un',
+    'nh', 'hn', 'ao', 'oa', 'ae', 'ea', 'o0', '0o', 'ce', 'ec', 'rn', 'nr',
+    'vu', 'uv', 'gq', 'qg', 'gy', 'yg', 'db', 'bd', 'pb', 'bp', 's5', '5s',
+    'z2', '2z', 'b6', '6b', 'q9', '9q', 'tf', 'ft', 'kh', 'hk', 'xv', 'vx',
+    '=-', '-=', ':;', ';:', ':-', '-:',
+  };
+
+  static double _weightedEditDist(String a, String b) {
+    if (a == b) return 0.0;
+    if (a.isEmpty) return b.length.toDouble();
+    if (b.isEmpty) return a.length.toDouble();
+    var prev = List<double>.generate(b.length + 1, (j) => j.toDouble());
+    for (int i = 1; i <= a.length; i++) {
+      final curr = List<double>.filled(b.length + 1, 0.0);
+      curr[0] = i.toDouble();
+      final ca = a[i - 1];
+      for (int j = 1; j <= b.length; j++) {
+        final cb = b[j - 1];
+        final double cost;
+        if (ca == cb) {
+          cost = 0.0;
+        } else if (_confusablePairs.contains('$ca$cb')) {
+          cost = 0.35;
+        } else {
+          cost = 1.0;
+        }
+        final del = prev[j] + 1.0;
+        final ins = curr[j - 1] + 1.0;
+        final sub = prev[j - 1] + cost;
+        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      }
+      prev = curr;
+    }
+    return prev[b.length];
+  }
+
+  static int _levenshtein(String a, String b) {
+    if (a == b) return 0;
+    if (a.isEmpty) return b.length;
+    if (b.isEmpty) return a.length;
+    var prev = List<int>.generate(b.length + 1, (j) => j);
+    for (int i = 1; i <= a.length; i++) {
+      final curr = List<int>.filled(b.length + 1, 0);
+      curr[0] = i;
+      for (int j = 1; j <= b.length; j++) {
+        final cost = a.codeUnitAt(i - 1) == b.codeUnitAt(j - 1) ? 0 : 1;
+        final del = prev[j] + 1;
+        final ins = curr[j - 1] + 1;
+        final sub = prev[j - 1] + cost;
+        curr[j] = del < ins ? (del < sub ? del : sub) : (ins < sub ? ins : sub);
+      }
+      prev = curr;
+    }
+    return prev[b.length];
+  }
+
+  /// Chấm bài từ văn bản OCR chữ viết tay Việt so khớp với Biểu điểm 100% Offline.
+  /// Định dạng biểu điểm linh hoạt:
+  ///   Câu 1 (3đ): tập hợp, máy tính, kết nối
+  ///   Câu 2 (3đ): =SUM(A1:A5)
+  ///   Câu 3 (4đ): bàn phím; chuột; đầu vào; thông tin
+  AiGradingResult gradeOcrTextOffline({
+    required String ocrText,
+    required String rubricText,
+    required double avgConfidence,
+    required int elapsedMs,
+  }) {
+    final parsedItems = _parseRubricLines(rubricText);
+    if (parsedItems.isEmpty) {
+      return AiGradingResult(
+        totalScore: null,
+        maxScore: 10.0,
+        questions: const [],
+        nhanXetNgan: 'Đã đọc xong chữ viết tay Offline — chưa có biểu điểm để chấm tự động.',
+        loiSaiChinh: 'Hãy nhập biểu điểm dạng "Câu 1 (3đ): ý 1, ý 2" để chấm tự động.',
+        modelUsed: 'VietOCR Vi Offline (${elapsedMs}ms)',
+        recognizedText: ocrText,
+        avgConfidence: avgConfidence,
+      );
+    }
+
+    // Tách bài làm theo "Câu N" / "Bài N"
+    final segRegex = RegExp(r'(?:câu|cau|bài|bai)\s*(\d+)', caseSensitive: false);
+    final matches = segRegex.allMatches(ocrText).toList();
+    final segments = <String, String>{};
+    for (int i = 0; i < matches.length; i++) {
+      final qnum = matches[i].group(1) ?? '';
+      final start = matches[i].start;
+      final end = (i + 1 < matches.length) ? matches[i + 1].start : ocrText.length;
+      if (qnum.isNotEmpty) {
+        segments[qnum] = '${segments[qnum] ?? ''} ${ocrText.substring(start, end)}';
+      }
+    }
+
+    double total = 0.0;
+    double maxTotal = 0.0;
+    final qScores = <AiQuestionScore>[];
+    final weakNotes = <String>[];
+
+    for (int i = 0; i < parsedItems.length; i++) {
+      final item = parsedItems[i];
+      final qNumStr = item['num'] as String;
+      final qLabel = item['cau'] as String;
+      final maxPts = item['max'] as double;
+      final isFormula = item['isFormula'] as bool;
+      final rawAnswer = item['answer'] as String;
+      maxTotal += maxPts;
+
+      final qText = segments[qNumStr] ?? ocrText;
+      final qNorm = stripVietnameseAccents(qText);
+      double pts = 0.0;
+      String note = '';
+
+      if (isFormula) {
+        String normFormula(String s) {
+          var t = stripVietnameseAccents(s).replaceAll(' ', '');
+          t = t.replaceFirst(RegExp(r'^[=\-~]+'), '=');
+          t = t.replaceAllMapped(
+              RegExp(r'([a-z]\d+)[:;\-]([a-z]\d+)'), (m) => '${m[1]}:${m[2]}');
+          return t;
+        }
+
+        final fTarget = normFormula(rawAnswer);
+        final qClean = qNorm.replaceAllMapped(
+            RegExp(r'([a-z]\d+)\s*[:;\-]\s*([a-z]\d+)'), (m) => '${m[1]}:${m[2]}');
+        final qCompact = qClean.replaceAll(RegExp(r'\s+'), '');
+
+        final coreFn = RegExp(r'[a-z]{2,}')
+            .allMatches(fTarget)
+            .map((m) => m.group(0)!)
+            .toList();
+        final coreRng = RegExp(r'[a-z]\d+:[a-z]\d+|\d+(?:[.,]\d+)?')
+            .allMatches(fTarget)
+            .map((m) => m.group(0)!.replaceAll(',', '.'))
+            .toList();
+        final qCompactDot = qCompact.replaceAll(',', '.');
+
+        final qFnFix = qCompactDot
+            .replaceAllMapped(RegExp(r'5(?=[a-z]{2,})'), (_) => 's')
+            .replaceAllMapped(RegExp(r'0(?=[a-z]{2,})'), (_) => 'o');
+        final qTokens = RegExp(r'[a-z0-9]{2,}')
+            .allMatches(qCompactDot)
+            .map((m) => m.group(0)!)
+            .toList();
+        final fnOk = coreFn.isEmpty ||
+            coreFn.every((fn) =>
+                qFnFix.contains(fn) ||
+                qTokens.any((tok) => _weightedEditDist(tok, fn) <= 0.8));
+        final rngOk = coreRng.isEmpty || coreRng.every((r) => qCompactDot.contains(r));
+
+        if (fnOk && rngOk && (coreFn.isNotEmpty || coreRng.isNotEmpty)) {
+          pts = maxPts;
+          note = 'Đúng công thức/đáp số ($rawAnswer)';
+        } else if (fnOk && coreFn.isNotEmpty) {
+          pts = ((maxPts * 0.5 * 4).round()) / 4.0;
+          note = 'Đúng tên hàm/phần chính, sai hoặc thiếu tham số';
+          weakNotes.add('$qLabel thiếu/sai tham số');
+        } else {
+          pts = 0.0;
+          note = 'Chưa khớp đáp án "$rawAnswer"';
+          weakNotes.add('$qLabel chưa đúng');
+        }
+      } else {
+        final kws = item['keywords'] as List<String>;
+        final words = RegExp(r'[a-z0-9]+')
+            .allMatches(qNorm)
+            .map((m) => m.group(0)!)
+            .toList();
+        final wordsJoined = words.join(' ');
+        int hits = 0;
+        final missingKws = <String>[];
+
+        for (final kw in kws) {
+          final kwNorm = stripVietnameseAccents(kw);
+          final kwWords = RegExp(r'[a-z0-9]+')
+              .allMatches(kwNorm)
+              .map((m) => m.group(0)!)
+              .toList();
+          if (kwWords.isEmpty) continue;
+          final kwJoin = kwWords.join(' ');
+          bool found = wordsJoined.contains(kwJoin);
+          if (!found) {
+            final L = kwWords.length;
+            final double thresh = (kwJoin.length * 0.28).clamp(1.0, 3.5);
+            for (int wi = 0; wi + L <= words.length; wi++) {
+              final cand = words.sublist(wi, wi + L).join(' ');
+              if (_weightedEditDist(cand, kwJoin) <= thresh) {
+                found = true;
+                break;
+              }
+            }
+          }
+          if (found) {
+            hits++;
+          } else {
+            missingKws.add(kw);
+          }
+        }
+        final ratio = kws.isEmpty ? 0.0 : hits / kws.length;
+        pts = ((maxPts * ratio * 4).round()) / 4.0;
+        if (missingKws.isEmpty) {
+          note = 'Đủ $hits/${kws.length} ý chính';
+        } else {
+          note = 'Đủ $hits/${kws.length} ý (thiếu: ${missingKws.take(2).join(', ')})';
+          weakNotes.add('$qLabel thiếu ý');
+        }
+      }
+
+      total += pts;
+      qScores.add(AiQuestionScore(
+        cau: qLabel,
+        diemDat: _fmtNum(pts),
+        diemToiDa: _fmtNum(maxPts),
+        nhanXet: note,
+      ));
+    }
+
+    final finalScore = double.parse(total.toStringAsFixed(2));
+    final lowConfWarn = avgConfidence < 0.68
+        ? '⚠️ Chữ viết hơi khó đọc (${(avgConfidence * 100).round()}%) — GV nên xem lại. '
+        : '';
+    final loiSai = weakNotes.isEmpty
+        ? '${lowConfWarn}Bài làm khớp đầy đủ các ý trọng tâm.'
+        : '$lowConfWarn${weakNotes.join('; ')}.';
+
+    String nx = 'Hoàn thành bài kiểm tra.';
+    final pct = maxTotal > 0 ? finalScore / maxTotal : 0.0;
+    if (pct >= 0.85) {
+      nx = 'Nắm vững kiến thức, trình bày đủ các ý trọng tâm.';
+    } else if (pct >= 0.65) {
+      nx = 'Hiểu bài khá tốt, cần bổ sung đầy đủ hơn một số chi tiết.';
+    } else if (pct >= 0.5) {
+      nx = 'Đạt mức cơ bản, cần ôn kỹ lại các ý còn thiếu.';
+    } else {
+      nx = 'Chưa nắm chắc kiến thức trọng tâm, cần ôn tập thêm.';
+    }
+
+    return AiGradingResult(
+      totalScore: finalScore,
+      maxScore: maxTotal > 0 ? maxTotal : 10.0,
+      questions: qScores,
+      nhanXetNgan: nx,
+      loiSaiChinh: loiSai,
+      modelUsed: 'VietOCR Vi Offline (${(elapsedMs / 1000.0).toStringAsFixed(1)}s)',
+      recognizedText: ocrText,
+      avgConfidence: avgConfidence,
+    );
+  }
+
+  List<Map<String, dynamic>> _parseRubricLines(String rubricText) {
+    final lines = rubricText
+        .split('\n')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (lines.isEmpty) return [];
+    final items = <Map<String, dynamic>>[];
+    final lineRe = RegExp(
+      r'^(?:câu|cau|bài|bai)\s*(\d+)\s*(?:\(([0-9.,]+)\s*(?:đ|d|điểm|diem)?\))?\s*[:\-]\s*(.+)$',
+      caseSensitive: false,
+    );
+    const stopWords = {
+      'la', 'cua', 'va', 'cac', 'nhung', 'duoc', 'trong', 'cho', 'voi', 'mot',
+      'nhu', 'khi', 'de', 'co', 'khong', 'thi', 'tu', 'den', 've', 'theo', 'tren',
+    };
+
+    for (final ln in lines) {
+      final m = lineRe.firstMatch(ln);
+      if (m == null) continue;
+      final numStr = m.group(1)!;
+      final ptsStr = (m.group(2) ?? '').replaceAll(',', '.');
+      final maxPts = double.tryParse(ptsStr) ?? 0.0;
+      final ans = (m.group(3) ?? '').trim();
+      final isFormula = ans.startsWith('=') ||
+          RegExp(r'^[0-9.,+\-*/=^()\s]+(?:cm|m|kg|g|%|độ)?$', caseSensitive: false)
+              .hasMatch(ans);
+      List<String> kws = [];
+      if (!isFormula) {
+        final parts = ans
+            .split(RegExp(r'[,;|]'))
+            .map((e) => e.trim())
+            .where((e) => e.length >= 2)
+            .toList();
+        if (parts.length >= 2) {
+          kws = parts;
+        } else {
+          // Tự trích các cụm từ khóa nội dung nếu GV viết 1 câu liền
+          final rawWords = ans.split(RegExp(r'\s+')).where((w) {
+            final wn = stripVietnameseAccents(w).replaceAll(RegExp(r'[^a-z0-9]'), '');
+            return wn.length >= 2 && !stopWords.contains(wn);
+          }).toList();
+          kws = rawWords.take(8).toList();
+        }
+      }
+      items.add({
+        'num': numStr,
+        'cau': 'Câu $numStr',
+        'max': maxPts,
+        'isFormula': isFormula,
+        'answer': ans,
+        'keywords': kws,
+      });
+    }
+
+    // Nếu GV không ghi điểm từng câu, tự chia đều thang 10
+    if (items.isNotEmpty && items.every((e) => (e['max'] as double) <= 0)) {
+      final each = double.parse((10.0 / items.length).toStringAsFixed(2));
+      for (final it in items) {
+        it['max'] = each;
+      }
+    } else {
+      for (final it in items) {
+        if ((it['max'] as double) <= 0) it['max'] = 1.0;
+      }
+    }
+    return items;
+  }
+
+  /// Phân tích đáp án trắc nghiệm (VD: "1A 2B 3C 4D" hoặc "ABCDABCD...")
+  static List<String> parseOmrKey(String rawKey, int numQuestions) {
+    final upper = rawKey.toUpperCase();
+    final map = <int, String>{};
+    final pairRe = RegExp(r'(\d+)\s*[\.\:\-\)]?\s*([ABCD])');
+    for (final m in pairRe.allMatches(upper)) {
+      final q = int.tryParse(m.group(1) ?? '');
+      final a = m.group(2) ?? '';
+      if (q != null && q >= 1 && q <= numQuestions) {
+        map[q] = a;
+      }
+    }
+    if (map.isNotEmpty) {
+      return List<String>.generate(numQuestions, (i) => map[i + 1] ?? '');
+    }
+    final letters = RegExp(r'[ABCD]')
+        .allMatches(upper)
+        .map((m) => m.group(0)!)
+        .toList();
+    return List<String>.generate(
+      numQuestions,
+      (i) => i < letters.length ? letters[i] : '',
+    );
+  }
+
+  /// Chấm điểm phiếu trắc nghiệm OMR 100% Offline
+  AiGradingResult gradeOmrOffline({
+    required List<String> detectedAnswers,
+    required String answerKeyRaw,
+    required int numQuestions,
+    required List<int> lowConfQuestions,
+    required int elapsedMs,
+  }) {
+    final key = parseOmrKey(answerKeyRaw, numQuestions);
+    int correct = 0;
+    int validTotal = 0;
+    final wrongList = <String>[];
+    final qScores = <AiQuestionScore>[];
+
+    for (int i = 0; i < numQuestions; i++) {
+      final gt = i < key.length ? key[i] : '';
+      final det = i < detectedAnswers.length ? detectedAnswers[i] : '';
+      if (gt.isEmpty) continue;
+      validTotal++;
+      final ok = det == gt;
+      if (ok) {
+        correct++;
+      } else {
+        wrongList.add('C${i + 1}:${det.isEmpty ? 'trống' : det}≠$gt');
+      }
+      qScores.add(AiQuestionScore(
+        cau: 'Câu ${i + 1}',
+        diemDat: ok ? 'Đúng' : (det.isEmpty ? 'Trống' : det),
+        diemToiDa: gt,
+        nhanXet: ok ? 'Khớp đáp án $gt' : 'HS tô ${det.isEmpty ? '(bỏ trống)' : det} — Đáp án $gt',
+      ));
+    }
+
+    final score = validTotal > 0
+        ? double.parse((10.0 * correct / validTotal).toStringAsFixed(2))
+        : 0.0;
+    final warn = lowConfQuestions.isNotEmpty
+        ? '⚠️ Câu tô mờ/2 đáp án: ${lowConfQuestions.join(', ')}. '
+        : '';
+    return AiGradingResult(
+      totalScore: score,
+      maxScore: 10.0,
+      questions: qScores,
+      nhanXetNgan: 'Đúng $correct/$validTotal câu trắc nghiệm.',
+      loiSaiChinh: wrongList.isEmpty
+          ? '${warn}Làm đúng toàn bộ $correct/$validTotal câu.'
+          : '${warn}Sai ${wrongList.length} câu: ${wrongList.take(10).join(', ')}',
+      modelUsed: 'OMR Offline (${elapsedMs}ms)',
+      recognizedText:
+          'Kết quả tô: ${List.generate(detectedAnswers.length, (i) => '${i + 1}${detectedAnswers[i].isEmpty ? '-' : detectedAnswers[i]}').join(' ')}',
+      avgConfidence: lowConfQuestions.isEmpty ? 0.99 : 0.78,
+    );
+  }
+
+  /// Xuất file HTML in Phiếu Trả Lời Trắc Nghiệm chuẩn 4 góc đen (20 hoặc 40 câu)
+  /// Tọa độ SVG khớp 100% với OfflineOmrScanner.kt (khung chuẩn 800x1000).
+  Future<String> exportPrintableOmrSheetAndShare({
+    required int numQuestions,
+    required String className,
+    required String subjectName,
+  }) async {
+    final qCount = numQuestions == 40 ? 40 : 20;
+    final perCol = qCount ~/ 2;
+    final startY = qCount == 40 ? 170.0 : 195.0;
+    final stepY = qCount == 40 ? 37.5 : 72.0;
+    final rCircle = qCount == 40 ? 13 : 17;
+    final opts = ['A', 'B', 'C', 'D'];
+
+    final svgBubbles = StringBuffer();
+    for (int q = 0; q < qCount; q++) {
+      final col = q ~/ perCol;
+      final row = q % perCol;
+      final baseX = 145.0 + col * 345.0;
+      final by = startY + row * stepY;
+      svgBubbles.writeln(
+        '<text x="${(baseX - 42).toStringAsFixed(1)}" y="${(by + 5).toStringAsFixed(1)}" font-size="${qCount == 40 ? 13 : 16}" font-weight="bold" fill="#0f172a">${q + 1}.</text>',
+      );
+      for (int opt = 0; opt < 4; opt++) {
+        final bx = baseX + opt * 62.0;
+        svgBubbles.writeln(
+          '<circle cx="${bx.toStringAsFixed(1)}" cy="${by.toStringAsFixed(1)}" r="$rCircle" fill="#fff" stroke="#1e293b" stroke-width="2"/>'
+          '<text x="${bx.toStringAsFixed(1)}" y="${(by + 5).toStringAsFixed(1)}" text-anchor="middle" font-size="${qCount == 40 ? 11 : 14}" fill="#475569">${opts[opt]}</text>',
+        );
+      }
+    }
+
+    final html = '''<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8">
+<title>Phiếu Trắc Nghiệm $qCount câu - $className - $subjectName</title>
+<style>
+  @page { size: A4 portrait; margin: 8mm; }
+  body { font-family: Arial, sans-serif; margin: 0; padding: 10px; text-align: center; }
+  .sheet { width: 100%; max-width: 760px; margin: 0 auto; border: 1px solid #cbd5e1; }
+  .tip { font-size: 12px; color: #475569; margin-bottom: 6px; }
+  @media print { .tip { display: none; } .sheet { border: none; } }
+</style></head><body>
+<div class="tip">Mở bằng trình duyệt → In (Ctrl+P / In PDF). Giữ nguyên 4 ô vuông đen ở 4 góc để app quét chấm Offline chính xác 100%.</div>
+<svg class="sheet" viewBox="0 0 800 1000" xmlns="http://www.w3.org/2000/svg">
+  <rect x="0" y="0" width="800" height="1000" fill="#ffffff"/>
+  <!-- 4 ô vuông đen định vị góc (tâm tại 74,74 ; 726,74 ; 726,926 ; 74,926) -->
+  <rect x="55" y="55" width="38" height="38" fill="#000000"/>
+  <rect x="707" y="55" width="38" height="38" fill="#000000"/>
+  <rect x="707" y="907" width="38" height="38" fill="#000000"/>
+  <rect x="55" y="907" width="38" height="38" fill="#000000"/>
+  <text x="400" y="76" text-anchor="middle" font-size="20" font-weight="bold" fill="#0f172a">PHIẾU TRẢ LỜI TRẮC NGHIỆM ($qCount CÂU)</text>
+  <text x="400" y="102" text-anchor="middle" font-size="14" fill="#334155">Môn: ${_escHtml(subjectName)}   •   Lớp: ${_escHtml(className)}   •   Họ tên HS: ________________________</text>
+  <text x="400" y="126" text-anchor="middle" font-size="12" fill="#64748b">Hướng dẫn: Tô kín tròn bằng bút chì đen hoặc bút bi đậm. Không tẩy bẩn vào 4 ô vuông đen ở 4 góc.</text>
+  <line x1="100" y1="142" x2="700" y2="142" stroke="#cbd5e1" stroke-width="1.5"/>
+  $svgBubbles
+</svg>
+</body></html>''';
+
+    final dir = await getTemporaryDirectory();
+    final file = File('${dir.path}/Phieu_OMR_${qCount}cau_${className.replaceAll(RegExp(r'[^\w]+'), '_')}.html');
+    await file.writeAsString(html, encoding: utf8);
+    await Share.shareXFiles(
+      [XFile(file.path)],
+      subject: 'Phiếu trắc nghiệm OMR $qCount câu - $className - $subjectName',
+    );
+    return file.path;
+  }
+
+  static String _fmtNum(double v) =>
+      v == v.roundToDouble() ? v.toInt().toString() : v.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+
+  static String _escHtml(String s) => s
+      .replaceAll('&', '&amp;')
+      .replaceAll('<', '&lt;')
+      .replaceAll('>', '&gt;');
+
+  static String _shortErr(String body) {
+    final s = body.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return s.length > 140 ? '${s.substring(0, 140)}...' : s;
+  }
+
+  static String _nowLabel() {
+    final now = DateTime.now();
+    String two(int n) => n.toString().padLeft(2, '0');
+    return '${two(now.hour)}:${two(now.minute)} ${two(now.day)}/${two(now.month)}/${now.year}';
+  }
+}

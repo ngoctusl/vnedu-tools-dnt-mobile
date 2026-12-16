@@ -1,0 +1,2414 @@
+import 'dart:convert';
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import '../services/background_permission_service.dart';
+import '../services/offline_cache_service.dart';
+import '../services/teacher_gradebook_service.dart';
+
+class SoDiemGvScreen extends StatefulWidget {
+  final int openTrigger;
+  final OfflineDashboardData dashboardData;
+  final Future<Map<String, dynamic>> Function(
+    String action,
+    Map<String, dynamic> payload,
+  ) onBridgeCall;
+  final VoidCallback onOpenVnEduWeb;
+
+  const SoDiemGvScreen({
+    super.key,
+    required this.openTrigger,
+    required this.dashboardData,
+    required this.onBridgeCall,
+    required this.onOpenVnEduWeb,
+  });
+
+  @override
+  State<SoDiemGvScreen> createState() => _SoDiemGvScreenState();
+}
+
+class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
+  final _svc = TeacherGradebookService.instance;
+  final _bg = BackgroundPermissionService.instance;
+
+  List<String> _classes = [];
+  String _selectedClass = '';
+  String _selectedSubject = TeacherGradebookService.defaultSubjects.first;
+  String _selectedSemester = 'HK1';
+  String _aiTargetCol = 'tx1'; // tx1..tx4, gk, ck
+  String _searchQuery = '';
+
+  GradebookSheet? _sheet;
+  SubjectCommentRule? _rule;
+  bool _loading = true;
+  bool _syncing = false;
+  bool _offlineHwReady = false;
+  double _offlineHwSizeMb = 0.0;
+  bool _downloadingOcr = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _initData();
+  }
+
+  @override
+  void didUpdateWidget(covariant SoDiemGvScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.openTrigger != widget.openTrigger ||
+        oldWidget.dashboardData.students.length !=
+            widget.dashboardData.students.length) {
+      _refreshClassList();
+      _refreshOfflineOcrStatus();
+    }
+  }
+
+  Future<void> _initData() async {
+    _refreshOfflineOcrStatus();
+    _refreshClassList(loadFirst: true);
+  }
+
+  Future<void> _refreshOfflineOcrStatus() async {
+    final st = await _bg.getOfflineOcrStatus();
+    if (!mounted) return;
+    setState(() {
+      _offlineHwReady = st['hwReady'] == true;
+      _offlineHwSizeMb = (st['hwSizeMb'] as num?)?.toDouble() ?? 0.0;
+    });
+  }
+
+  void _refreshClassList({bool loadFirst = false}) {
+    final classSet = <String>{};
+    for (final s in widget.dashboardData.students) {
+      if (s.lop.trim().isNotEmpty) classSet.add(s.lop.trim());
+    }
+    for (final l in widget.dashboardData.lessons) {
+      if (l.lop.trim().isNotEmpty) classSet.add(l.lop.trim());
+    }
+    final sorted = classSet.toList()..sort();
+    if (sorted.isEmpty) sorted.add('6A1');
+    if (_selectedClass.isEmpty || !sorted.contains(_selectedClass)) {
+      _selectedClass = sorted.first;
+    }
+    _classes = sorted;
+    if (loadFirst || _sheet == null) {
+      _loadCurrentSheet();
+    } else if (mounted) {
+      setState(() {});
+    }
+  }
+
+  List<StudentEntry> _cachedStudentsForClass(String className) {
+    return widget.dashboardData.students
+        .where((s) => s.lop.trim() == className.trim())
+        .toList();
+  }
+
+  Future<void> _loadCurrentSheet() async {
+    if (mounted) setState(() => _loading = true);
+    final sheet = await _svc.loadSheet(
+      className: _selectedClass,
+      subjectName: _selectedSubject,
+      semester: _selectedSemester,
+      cachedStudents: _cachedStudentsForClass(_selectedClass),
+    );
+    final rule = await _svc.loadRule(_selectedSubject);
+    if (!mounted) return;
+    setState(() {
+      _sheet = sheet;
+      _rule = rule;
+      _loading = false;
+    });
+  }
+
+  Future<void> _persistSheet() async {
+    final s = _sheet;
+    if (s == null) return;
+    await _svc.saveSheet(s);
+    if (mounted) setState(() {});
+  }
+
+  void _toast(String msg, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor:
+            isError ? const Color(0xFFDC2626) : const Color(0xFF0F766E),
+        behavior: SnackBarBehavior.floating,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  // =========================================================================
+  // LỚP BẢO VỆ 2 TẦNG BẮT BUỘC: XÁC NHẬN + XÁC THỰC KHÓA MÀN HÌNH
+  // Áp dụng cho CẢ "Tải điểm từ vnEdu về" VÀ "Đẩy điểm & nhận xét lên vnEdu"
+  // =========================================================================
+  Future<bool> _confirmAndVerifyLock({
+    required bool isUpload,
+    required String actionTitle,
+    required String detailWarning,
+  }) async {
+    final sheet = _sheet;
+    if (sheet == null) return false;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) {
+        final accent =
+            isUpload ? const Color(0xFFD97706) : const Color(0xFF0284C7);
+        return AlertDialog(
+          shape:
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+          title: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.14),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  isUpload
+                      ? Icons.cloud_upload_rounded
+                      : Icons.cloud_download_rounded,
+                  color: accent,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  actionTitle,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _infoRow('Lớp / Môn:', '${sheet.className} — ${sheet.subjectName}'),
+              _infoRow('Học kỳ:', sheet.semester),
+              _infoRow(
+                'Dữ liệu hiện có:',
+                '${sheet.rows.length} học sinh (${sheet.totalFilledCells} ô đã nhập)',
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: 0.08),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: accent.withValues(alpha: 0.3)),
+                ),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(Icons.lock_outline_rounded, size: 18, color: accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        '$detailWarning\n\nBước tiếp theo sẽ yêu cầu xác thực khóa màn hình (vân tay / khuôn mặt / PIN) để đảm bảo an toàn.',
+                        style: const TextStyle(fontSize: 12.5, height: 1.35),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: accent),
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.fingerprint_rounded, size: 18),
+              label: const Text('Xác nhận & mở khóa'),
+            ),
+          ],
+        );
+      },
+    );
+
+    if (confirmed != true) return false;
+
+    final authRes = await _bg.authenticateDeviceStrict(
+      title: actionTitle,
+      reason: isUpload
+          ? 'Xác thực khóa màn hình để ĐẨY điểm lớp ${sheet.className} (${sheet.subjectName}) lên vnEdu'
+          : 'Xác thực khóa màn hình để TẢI điểm lớp ${sheet.className} (${sheet.subjectName}) từ vnEdu',
+    );
+
+    if (authRes['ok'] == true) return true;
+
+    if (authRes['noLockScreen'] == true) {
+      if (!mounted) return false;
+      final ctrl = TextEditingController();
+      final fallbackOk = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Row(
+            children: [
+              Icon(Icons.shield_outlined, color: Color(0xFFDC2626)),
+              SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Máy chưa cài khóa màn hình',
+                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Điện thoại hiện chưa đặt mật khẩu / vân tay khóa màn hình. Để an toàn, hãy đặt khóa màn hình hoặc gõ chính xác "XAC NHAN" bên dưới để tiếp tục.',
+                style: TextStyle(fontSize: 13),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                textCapitalization: TextCapitalization.characters,
+                decoration: const InputDecoration(
+                  labelText: 'Gõ XAC NHAN để tiếp tục',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () {
+                _bg.openSecuritySettings();
+                Navigator.pop(ctx, false);
+              },
+              child: const Text('Cài khóa màn hình'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () {
+                final ok = ctrl.text.trim().toUpperCase() == 'XAC NHAN';
+                Navigator.pop(ctx, ok);
+              },
+              child: const Text('Tiếp tục'),
+            ),
+          ],
+        ),
+      );
+      if (fallbackOk == true) return true;
+      _toast('Đã hủy — chưa hoàn tất xác thực bảo mật.', isError: true);
+      return false;
+    }
+
+    _toast('Đã hủy — xác thực khóa màn hình không thành công.', isError: true);
+    return false;
+  }
+
+  Widget _infoRow(String label, String val) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 112,
+            child: Text(
+              label,
+              style: const TextStyle(fontSize: 12.5, color: Color(0xFF64748B)),
+            ),
+          ),
+          Expanded(
+            child: Text(
+              val,
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // =========================================================================
+  // ĐỒNG BỘ VNEDU (TẢI VỀ & ĐẨY LÊN — BẮT BUỘC XÁC NHẬN + KHÓA MÀN HÌNH)
+  // =========================================================================
+  Future<void> _handleDownloadFromVnEdu() async {
+    if (_syncing || _sheet == null) return;
+    final okGate = await _confirmAndVerifyLock(
+      isUpload: false,
+      actionTitle: 'Tải điểm từ vnEdu về',
+      detailWarning:
+          'Điểm đang mở trên trang Nhập điểm của tab vnEdu sẽ được tải về và cập nhật vào sổ điểm tạm trên máy.',
+    );
+    if (!okGate) return;
+
+    setState(() => _syncing = true);
+    try {
+      final res = await widget.onBridgeCall('MOBILE_SODIEM_GV_FETCH', {
+        'className': _sheet!.className,
+        'subjectName': _sheet!.subjectName,
+        'semester': _sheet!.semester,
+      });
+      if (res['ok'] != true) {
+        final err = (res['error'] ?? 'Không tải được bảng điểm từ vnEdu.').toString();
+        if (res['needOpenPage'] == true && mounted) {
+          await _showNeedOpenVnEduDialog(err);
+        } else {
+          _toast(err, isError: true);
+        }
+        return;
+      }
+      final list = res['students'];
+      if (list is List && list.isNotEmpty) {
+        final oldNotes = <String, String>{};
+        final oldAi = <String, String>{};
+        for (final r in _sheet!.rows) {
+          oldNotes[r.hoTen.trim().toLowerCase()] = r.ghiChuTam;
+          oldAi[r.hoTen.trim().toLowerCase()] = r.aiDetail;
+        }
+        final newRows = <GradeStudentRow>[];
+        for (final item in list) {
+          if (item is Map) {
+            final name = (item['hoTen'] ?? '').toString().trim();
+            if (name.isEmpty) continue;
+            final txRaw = item['tx'] is List
+                ? (item['tx'] as List).map((e) => (e ?? '').toString()).toList()
+                : <String>['', '', '', ''];
+            newRows.add(GradeStudentRow(
+              hoTen: name,
+              tx: txRaw,
+              gk: (item['gk'] ?? '').toString(),
+              ck: (item['ck'] ?? '').toString(),
+              nhanXet: (item['nhanXet'] ?? '').toString(),
+              ghiChuTam: oldNotes[name.toLowerCase()] ?? '',
+              aiDetail: oldAi[name.toLowerCase()] ?? '',
+            ));
+          }
+        }
+        _sheet!.rows = newRows;
+        _sheet!.lastSyncedAt = 'Tải về thành công (${newRows.length} HS)';
+        await _persistSheet();
+        _toast('Đã tải thành công bảng điểm ${newRows.length} học sinh từ vnEdu!');
+      } else {
+        _toast('Bảng điểm vnEdu không có dữ liệu học sinh.', isError: true);
+      }
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _handleUploadToVnEdu() async {
+    if (_syncing || _sheet == null) return;
+    if (_sheet!.totalFilledCells == 0) {
+      _toast('Sổ điểm hiện chưa có điểm hoặc nhận xét nào để đẩy lên.', isError: true);
+      return;
+    }
+
+    final okGate = await _confirmAndVerifyLock(
+      isUpload: true,
+      actionTitle: 'Đẩy điểm & nhận xét lên vnEdu',
+      detailWarning:
+          'Các ô điểm và nhận xét đã nhập sẽ được điền trực tiếp vào trang Nhập điểm đang mở trên tab vnEdu.',
+    );
+    if (!okGate) return;
+
+    setState(() => _syncing = true);
+    try {
+      final res = await widget.onBridgeCall('MOBILE_SODIEM_GV_UPLOAD', {
+        'className': _sheet!.className,
+        'subjectName': _sheet!.subjectName,
+        'semester': _sheet!.semester,
+        'autoSave': false,
+        'students': _sheet!.rows.map((r) => r.toJson()).toList(),
+      });
+      if (res['ok'] != true) {
+        final err = (res['error'] ?? 'Không đẩy được điểm lên vnEdu.').toString();
+        if (res['needOpenPage'] == true && mounted) {
+          await _showNeedOpenVnEduDialog(err);
+        } else {
+          _toast(err, isError: true);
+        }
+        return;
+      }
+      final matched = (res['matchedCount'] as num?)?.toInt() ?? 0;
+      final cells = (res['updatedCells'] as num?)?.toInt() ?? 0;
+      _sheet!.lastSyncedAt = 'Đã điền $cells ô ($matched HS) lên vnEdu';
+      await _persistSheet();
+      _toast('Đã điền $cells ô điểm/nhận xét cho $matched HS lên tab vnEdu! Hãy sang tab vnEdu kiểm tra và bấm Lưu.');
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _showNeedOpenVnEduDialog(String msg) async {
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Mở trang Nhập điểm trên vnEdu',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        content: Text(msg, style: const TextStyle(fontSize: 13.5)),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Đóng'),
+          ),
+          FilledButton.icon(
+            onPressed: () {
+              Navigator.pop(ctx);
+              widget.onOpenVnEduWeb();
+            },
+            icon: const Icon(Icons.open_in_browser_rounded, size: 18),
+            label: const Text('Mở tab vnEdu'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // =========================================================================
+  // TỰ ĐỘNG NHẬN XÉT THEO KHOẢNG ĐIỂM & SỬA MẪU THEO MÔN
+  // =========================================================================
+  Future<void> _applyAutoComments() async {
+    final sheet = _sheet;
+    final rule = _rule;
+    if (sheet == null || rule == null) return;
+
+    final mode = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Tự động nhận xét — ${sheet.subjectName}',
+            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        content: const Text(
+          'Hệ thống sẽ tự chọn mẫu nhận xét theo khoảng ĐTBmhk (hoặc Đ/CĐ) và xoay vòng các câu cách nhau bởi dấu chấm phẩy (;) để không bị trùng lặp.',
+          style: TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Hủy'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, 'empty_only'),
+            child: const Text('Chỉ điền ô trống'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'all'),
+            child: const Text('Ghi đè tất cả'),
+          ),
+        ],
+      ),
+    );
+    if (mode == null) return;
+
+    int updated = 0;
+    for (int i = 0; i < sheet.rows.length; i++) {
+      final row = sheet.rows[i];
+      if (mode == 'empty_only' && row.nhanXet.trim().isNotEmpty) continue;
+      final comment = _svc.generateCommentForRow(
+        row: row,
+        rule: rule,
+        isCommentOnly: sheet.isCommentOnly,
+        rowIndex: i,
+      );
+      if (comment.isNotEmpty) {
+        row.nhanXet = comment;
+        updated++;
+      }
+    }
+    await _persistSheet();
+    _toast(updated > 0
+        ? 'Đã tạo nhận xét tự động cho $updated học sinh!'
+        : 'Chưa có học sinh nào đủ điểm để tạo nhận xét.');
+  }
+
+  Future<void> _openCommentRuleEditor() async {
+    final rule = _rule;
+    if (rule == null) return;
+    final cXs = TextEditingController(text: rule.xuatSac);
+    final cKha = TextEditingController(text: rule.kha);
+    final cDat = TextEditingController(text: rule.dat);
+    final cCd = TextEditingController(text: rule.chuaDat);
+    final cMonDat = TextEditingController(text: rule.monDat);
+    final cMonCd = TextEditingController(text: rule.monChuaDat);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => Padding(
+        padding: EdgeInsets.only(
+          left: 16,
+          right: 16,
+          top: 16,
+          bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+        ),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Mẫu nhận xét theo khoảng điểm ($_selectedSubject)',
+                      style: const TextStyle(
+                          fontSize: 15.5, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      final def = TeacherGradebookService.defaultRuleForSubject(
+                          _selectedSubject);
+                      cXs.text = def.xuatSac;
+                      cKha.text = def.kha;
+                      cDat.text = def.dat;
+                      cCd.text = def.chuaDat;
+                      cMonDat.text = def.monDat;
+                      cMonCd.text = def.monChuaDat;
+                    },
+                    child: const Text('Mặc định'),
+                  ),
+                ],
+              ),
+              const Text(
+                'Ngăn cách nhiều câu bằng dấu chấm phẩy (;) để xoay vòng tự nhiên. Hỗ trợ biến {ten} và {dtb}.',
+                style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 10),
+              _ruleField('Mức Xuất sắc / Tốt (8.5 – 10)', cXs),
+              _ruleField('Mức Khá (6.5 – 8.4)', cKha),
+              _ruleField('Mức Đạt (5.0 – 6.4)', cDat),
+              _ruleField('Mức Chưa đạt (< 5.0)', cCd),
+              _ruleField('Môn nhận xét — Đạt (Đ)', cMonDat),
+              _ruleField('Môn nhận xét — Chưa đạt (CĐ)', cMonCd),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: () async {
+                    final newRule = SubjectCommentRule(
+                      xuatSac: cXs.text.trim(),
+                      kha: cKha.text.trim(),
+                      dat: cDat.text.trim(),
+                      chuaDat: cCd.text.trim(),
+                      monDat: cMonDat.text.trim(),
+                      monChuaDat: cMonCd.text.trim(),
+                    );
+                    await _svc.saveRule(_selectedSubject, newRule);
+                    if (mounted) setState(() => _rule = newRule);
+                    if (ctx.mounted) Navigator.pop(ctx);
+                    _toast('Đã lưu bộ mẫu nhận xét môn $_selectedSubject!');
+                  },
+                  icon: const Icon(Icons.save_rounded, size: 18),
+                  label: const Text('Lưu mẫu nhận xét'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _ruleField(String label, TextEditingController ctrl) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: TextField(
+        controller: ctrl,
+        maxLines: 2,
+        style: const TextStyle(fontSize: 13),
+        decoration: InputDecoration(
+          labelText: label,
+          border: const OutlineInputBorder(),
+          isDense: true,
+        ),
+      ),
+    );
+  }
+
+  // =========================================================================
+  // QUẢN LÝ ĐÁP ÁN, BIỂU ĐIỂM & AI OFFLINE (KHÔNG CẦN API ONLINE)
+  // =========================================================================
+  Future<void> _openOfflineRubricManager() async {
+    final sheet = _sheet;
+    if (sheet == null) return;
+    await _refreshOfflineOcrStatus();
+    if (!mounted) return;
+
+    final rubricCtrl = TextEditingController(text: sheet.rubricText);
+    final omrKeyCtrl = TextEditingController(text: sheet.omrAnswerKey);
+    int omrCount = sheet.omrQuestionCount;
+    String targetCol = _aiTargetCol;
+    bool hwReady = _offlineHwReady;
+    double hwSizeMb = _offlineHwSizeMb;
+    bool downloading = _downloadingOcr;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 16,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Row(
+                  children: [
+                    Icon(Icons.offline_bolt_rounded, color: Color(0xFF7C3AED)),
+                    SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'AI Chấm bài 100% Offline & Đáp án',
+                        style: TextStyle(
+                            fontSize: 16, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                // Trạng thái bộ AI chữ viết tay Việt Offline
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: hwReady
+                        ? const Color(0xFFECFDF5)
+                        : const Color(0xFFF5F3FF),
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      color: hwReady
+                          ? const Color(0xFF10B981)
+                          : const Color(0xFF8B5CF6),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(
+                            hwReady
+                                ? Icons.check_circle_rounded
+                                : Icons.download_for_offline_rounded,
+                            size: 18,
+                            color: hwReady
+                                ? const Color(0xFF059669)
+                                : const Color(0xFF6D28D9),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              hwReady
+                                  ? 'AI Chữ viết tay Việt Offline đã sẵn sàng (${hwSizeMb.toStringAsFixed(1)} MB)'
+                                  : 'AI Chữ viết tay Việt Offline (VietOCR Vi — CER 5.1%)',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        hwReady
+                            ? 'Chạy trực tiếp trên máy (PP-OCRv5 Det + VietOCR Handwriting ONNX). Không cần mạng, không cần API Key.'
+                            : 'Tải 1 lần duy nhất (~73 MB) để nhận diện chữ viết tay tiếng Việt 100% offline. Chấm trắc nghiệm OMR chạy sẵn không cần tải.',
+                        style: const TextStyle(
+                            fontSize: 11.5, color: Color(0xFF475569)),
+                      ),
+                      const SizedBox(height: 8),
+                      if (downloading)
+                        const Row(
+                          children: [
+                            SizedBox(
+                                width: 16,
+                                height: 16,
+                                child:
+                                    CircularProgressIndicator(strokeWidth: 2)),
+                            SizedBox(width: 8),
+                            Text('Đang tải mô hình VietOCR Vi (~73 MB)...',
+                                style: TextStyle(fontSize: 12)),
+                          ],
+                        )
+                      else if (!hwReady)
+                        SizedBox(
+                          width: double.infinity,
+                          child: FilledButton.icon(
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF7C3AED),
+                            ),
+                            onPressed: () async {
+                              setModalState(() => downloading = true);
+                              _downloadingOcr = true;
+                              final r = await _bg.downloadOfflineOcrModels();
+                              _downloadingOcr = false;
+                              await _refreshOfflineOcrStatus();
+                              setModalState(() {
+                                downloading = false;
+                                hwReady = _offlineHwReady;
+                                hwSizeMb = _offlineHwSizeMb;
+                              });
+                              if (r['ok'] == true) {
+                                _toast('Đã tải xong AI chữ viết tay Việt Offline!');
+                              } else {
+                                _toast(
+                                  (r['error'] ?? 'Lỗi tải mô hình Offline.')
+                                      .toString(),
+                                  isError: true,
+                                );
+                              }
+                            },
+                            icon: const Icon(Icons.download_rounded, size: 17),
+                            label: const Text('Tải mô hình chữ viết tay Offline (73 MB)'),
+                          ),
+                        )
+                      else
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton.icon(
+                            onPressed: () async {
+                              await _bg.deleteOfflineOcrModels();
+                              await _refreshOfflineOcrStatus();
+                              setModalState(() {
+                                hwReady = _offlineHwReady;
+                                hwSizeMb = _offlineHwSizeMb;
+                              });
+                              _toast('Đã xóa tệp mô hình chữ viết tay để giải phóng bộ nhớ.');
+                            },
+                            icon: const Icon(Icons.delete_outline_rounded,
+                                size: 16, color: Color(0xFFDC2626)),
+                            label: const Text('Xóa để giải phóng 73 MB',
+                                style: TextStyle(
+                                    fontSize: 12, color: Color(0xFFDC2626))),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    const Text('Cột điểm lưu vào:',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w600)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: targetCol,
+                        isDense: true,
+                        decoration: const InputDecoration(
+                          border: OutlineInputBorder(),
+                          contentPadding:
+                              EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 'tx1', child: Text('ĐĐGtx 1')),
+                          DropdownMenuItem(value: 'tx2', child: Text('ĐĐGtx 2')),
+                          DropdownMenuItem(value: 'tx3', child: Text('ĐĐGtx 3')),
+                          DropdownMenuItem(value: 'tx4', child: Text('ĐĐGtx 4')),
+                          DropdownMenuItem(value: 'gk', child: Text('ĐĐGgk (×2)')),
+                          DropdownMenuItem(value: 'ck', child: Text('ĐĐGck (×3)')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setModalState(() => targetCol = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                // Phần 1: Biểu điểm Tự luận (chữ viết tay)
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '1. Biểu điểm Tự luận (Chấm chữ viết tay Offline)',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final picked = await _bg.pickRubricFile();
+                        if (picked != null &&
+                            picked['ok'] == true &&
+                            (picked['text'] ?? '').toString().isNotEmpty) {
+                          setModalState(() =>
+                              rubricCtrl.text = picked['text'].toString());
+                        } else if (picked != null && picked['ok'] != true) {
+                          _toast(
+                              (picked['error'] ?? 'Chọn tệp .txt/.md/.csv')
+                                  .toString(),
+                              isError: true);
+                        }
+                      },
+                      icon: const Icon(Icons.upload_file_rounded, size: 16),
+                      label: const Text('Nạp file TXT'),
+                    ),
+                  ],
+                ),
+                TextField(
+                  controller: rubricCtrl,
+                  maxLines: 4,
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: const InputDecoration(
+                    hintText:
+                        'Mỗi câu 1 dòng, VD:\nCâu 1 (3đ): tập hợp, máy tính, kết nối\nCâu 2 (3đ): =SUM(A1:A5)\nCâu 3 (4đ): bàn phím, chuột, đầu vào',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                // Phần 2: Đáp án Trắc nghiệm OMR
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        '2. Đáp án Trắc nghiệm OMR (Chấm tức thì < 0.5s)',
+                        style: TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        try {
+                          await _svc.exportPrintableOmrSheetAndShare(
+                            numQuestions: omrCount,
+                            className: sheet.className,
+                            subjectName: sheet.subjectName,
+                          );
+                        } catch (e) {
+                          _toast('Lỗi xuất phiếu OMR: $e', isError: true);
+                        }
+                      },
+                      icon: const Icon(Icons.print_rounded, size: 16),
+                      label: const Text('In phiếu mẫu'),
+                    ),
+                  ],
+                ),
+                Row(
+                  children: [
+                    ChoiceChip(
+                      label: const Text('20 câu'),
+                      selected: omrCount == 20,
+                      onSelected: (_) => setModalState(() => omrCount = 20),
+                    ),
+                    const SizedBox(width: 8),
+                    ChoiceChip(
+                      label: const Text('40 câu'),
+                      selected: omrCount == 40,
+                      onSelected: (_) => setModalState(() => omrCount = 40),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                TextField(
+                  controller: omrKeyCtrl,
+                  maxLines: 2,
+                  textCapitalization: TextCapitalization.characters,
+                  style: const TextStyle(fontSize: 12.5),
+                  decoration: const InputDecoration(
+                    hintText: 'Nhập chuỗi đáp án VD: ABCDABCD... hoặc 1A 2B 3C 4D...',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      sheet.rubricText = rubricCtrl.text.trim();
+                      sheet.omrAnswerKey = omrKeyCtrl.text.trim().toUpperCase();
+                      sheet.omrQuestionCount = omrCount;
+                      _aiTargetCol = targetCol;
+                      await _persistSheet();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      _toast('Đã lưu Đáp án & cấu hình chấm Offline!');
+                    },
+                    icon: const Icon(Icons.check_rounded, size: 18),
+                    label: const Text('Lưu cấu hình chấm Offline'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  // =========================================================================
+  // CHẤM BÀI 100% OFFLINE: TỰ LUẬN NHIỀU TRANG (1–6 TRANG) HOẶC OMR TRẮC NGHIỆM
+  // =========================================================================
+  Future<void> _startOfflineGradingForStudent(int index) async {
+    final sheet = _sheet;
+    if (sheet == null || index < 0 || index >= sheet.rows.length) return;
+    final row = sheet.rows[index];
+
+    final mode = await showModalBottomSheet<String>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Chấm bài Offline: ${row.hoTen}',
+                style:
+                    const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Lưu vào cột ${_colLabel(_aiTargetCol)} • Không dùng API online',
+                style: const TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFEDE9FE),
+                  child: Icon(Icons.edit_note_rounded, color: Color(0xFF6D28D9)),
+                ),
+                title: const Text('Chấm Tự luận chữ viết tay Offline (1–6 trang)'),
+                subtitle: Text(_offlineHwReady
+                    ? 'AI VietOCR Vi đã sẵn sàng — chụp nhiều mặt giấy rồi chấm gộp'
+                    : 'Chưa tải mô hình chữ viết tay (~73 MB) — bấm để tải 1 lần'),
+                onTap: () => Navigator.pop(ctx, 'handwriting'),
+              ),
+              ListTile(
+                leading: const CircleAvatar(
+                  backgroundColor: Color(0xFFD1FAE5),
+                  child: Icon(Icons.grid_on_rounded, color: Color(0xFF047857)),
+                ),
+                title: Text(
+                    'Chấm Phiếu Trắc nghiệm Offline OMR (${sheet.omrQuestionCount} câu)'),
+                subtitle: const Text(
+                    'Quét phiếu tô 4 góc đen siêu nhanh < 0.5 giây, chính xác 99%+'),
+                onTap: () => Navigator.pop(ctx, 'omr'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (mode == 'handwriting') {
+      await _openMultiPageHandwritingCapture(index);
+    } else if (mode == 'omr') {
+      await _gradeOmrForStudent(index);
+    }
+  }
+
+  /// Chụp / chọn 1–6 trang bài làm tự luận rồi chạy OCR chữ viết tay Việt 100% Offline
+  Future<void> _openMultiPageHandwritingCapture(int index) async {
+    final sheet = _sheet;
+    if (sheet == null || index < 0 || index >= sheet.rows.length) return;
+    final row = sheet.rows[index];
+
+    if (!_offlineHwReady) {
+      _toast('Vui lòng tải mô hình chữ viết tay Việt Offline (~73 MB) trước.',
+          isError: true);
+      await _openOfflineRubricManager();
+      return;
+    }
+
+    final pagesB64 = <String>[];
+    final pagesBytes = <Uint8List>[];
+
+    final shouldGrade = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          Future<void> addPage(String source) async {
+            if (pagesB64.length >= 6) {
+              _toast('Tối đa 6 trang mỗi bài làm.', isError: true);
+              return;
+            }
+            final img = await _bg.pickExamImage(source: source);
+            if (img == null ||
+                img['ok'] != true ||
+                (img['base64'] ?? '').toString().isEmpty) {
+              return;
+            }
+            final b64 = img['base64'].toString();
+            setModalState(() {
+              pagesB64.add(b64);
+              pagesBytes.add(base64Decode(b64));
+            });
+          }
+
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Chụp bài làm: ${row.hoTen} (${pagesB64.length}/6 trang)',
+                    style: const TextStyle(
+                        fontSize: 15.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  const Text(
+                    'Bài nhiều tờ chỉ cần lật trang rồi bấm "+ Chụp trang" để thêm Trang 2, Trang 3... AI sẽ đọc liền mạch tất cả các trang.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
+                  ),
+                  const SizedBox(height: 12),
+                  if (pagesBytes.isNotEmpty)
+                    SizedBox(
+                      height: 108,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: pagesBytes.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 8),
+                        itemBuilder: (_, i) => Stack(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(10),
+                              child: Image.memory(
+                                pagesBytes[i],
+                                width: 82,
+                                height: 108,
+                                fit: BoxFit.cover,
+                              ),
+                            ),
+                            Positioned(
+                              left: 4,
+                              bottom: 4,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.black87,
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  'T${i + 1}',
+                                  style: const TextStyle(
+                                      color: Colors.white,
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                            ),
+                            Positioned(
+                              right: 2,
+                              top: 2,
+                              child: InkWell(
+                                onTap: () => setModalState(() {
+                                  pagesB64.removeAt(i);
+                                  pagesBytes.removeAt(i);
+                                }),
+                                child: const CircleAvatar(
+                                  radius: 11,
+                                  backgroundColor: Color(0xFFDC2626),
+                                  child: Icon(Icons.close,
+                                      size: 14, color: Colors.white),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  if (pagesBytes.isNotEmpty) const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => addPage('camera'),
+                          icon: const Icon(Icons.camera_alt_rounded, size: 18),
+                          label: Text(pagesB64.isEmpty
+                              ? 'Chụp Trang 1'
+                              : '+ Chụp Trang ${pagesB64.length + 1}'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () => addPage('gallery'),
+                          icon:
+                              const Icon(Icons.photo_library_rounded, size: 18),
+                          label: const Text('Thư viện'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF7C3AED)),
+                      onPressed: pagesB64.isEmpty
+                          ? null
+                          : () => Navigator.pop(ctx, true),
+                      icon: const Icon(Icons.offline_bolt_rounded, size: 18),
+                      label: Text(
+                          'Đọc & Chấm Offline (${pagesB64.length} trang)'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (shouldGrade != true || pagesB64.isEmpty || !mounted) return;
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        content: Row(
+          children: [
+            const CircularProgressIndicator(),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Text(
+                'AI Offline đang đọc chữ viết tay (${pagesB64.length} trang) và so khớp biểu điểm...',
+                style: const TextStyle(fontSize: 13.5),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    final ocrRes = await _bg.runOfflineHandwritingOcr(pagesB64);
+    if (mounted) Navigator.of(context, rootNavigator: true).pop();
+
+    if (ocrRes['ok'] != true) {
+      _toast(
+        (ocrRes['error'] ?? 'Không nhận diện được chữ viết tay Offline.')
+            .toString(),
+        isError: true,
+      );
+      return;
+    }
+
+    final fullText = (ocrRes['fullText'] ?? '').toString();
+    final avgConf = (ocrRes['avgConfidence'] as num?)?.toDouble() ?? 0.0;
+    final elapsedMs = (ocrRes['elapsedMs'] as num?)?.toInt() ?? 0;
+
+    final graded = _svc.gradeOcrTextOffline(
+      ocrText: fullText,
+      rubricText: sheet.rubricText,
+      avgConfidence: avgConf,
+      elapsedMs: elapsedMs,
+    );
+
+    if (!mounted) return;
+    final nextStudent = await _showGradingResultSheet(index, row, graded);
+    if (nextStudent == true && index + 1 < sheet.rows.length && mounted) {
+      await _openMultiPageHandwritingCapture(index + 1);
+    }
+  }
+
+  /// Chấm phiếu trắc nghiệm OMR 100% Offline
+  Future<void> _gradeOmrForStudent(int index) async {
+    final sheet = _sheet;
+    if (sheet == null || index < 0 || index >= sheet.rows.length) return;
+    final row = sheet.rows[index];
+
+    if (sheet.omrAnswerKey.trim().isEmpty) {
+      _toast('Vui lòng nhập Đáp án Trắc nghiệm OMR trong mục Đáp án & AI Offline trước.',
+          isError: true);
+      await _openOfflineRubricManager();
+      return;
+    }
+
+    final source = await showModalBottomSheet<String>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Quét phiếu OMR (${sheet.omrQuestionCount} câu): ${row.hoTen}',
+                  style: const TextStyle(
+                      fontSize: 15.5, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              ListTile(
+                leading: const Icon(Icons.camera_alt_rounded,
+                    color: Color(0xFF047857)),
+                title: const Text('Chụp phiếu trắc nghiệm'),
+                subtitle: const Text('Chụp thẳng, thấy rõ 4 ô vuông đen ở 4 góc'),
+                onTap: () => Navigator.pop(ctx, 'camera'),
+              ),
+              ListTile(
+                leading: const Icon(Icons.photo_library_rounded,
+                    color: Color(0xFF0284C7)),
+                title: const Text('Chọn ảnh phiếu từ thư viện'),
+                onTap: () => Navigator.pop(ctx, 'gallery'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (source == null) return;
+
+    final img = await _bg.pickExamImage(source: source);
+    if (img == null ||
+        img['ok'] != true ||
+        (img['base64'] ?? '').toString().isEmpty) {
+      return;
+    }
+
+    final omrRes = await _bg.runOfflineOmrScan(
+      imageBase64: img['base64'].toString(),
+      numQuestions: sheet.omrQuestionCount,
+    );
+    if (omrRes['ok'] != true) {
+      _toast((omrRes['error'] ?? 'Không quét được phiếu OMR.').toString(),
+          isError: true);
+      return;
+    }
+
+    final detected = (omrRes['answers'] is List)
+        ? (omrRes['answers'] as List).map((e) => (e ?? '').toString()).toList()
+        : <String>[];
+    final lowConf = (omrRes['lowConfQuestions'] is List)
+        ? (omrRes['lowConfQuestions'] as List)
+            .map((e) => (e as num?)?.toInt() ?? 0)
+            .where((e) => e > 0)
+            .toList()
+        : <int>[];
+    final elapsedMs = (omrRes['elapsedMs'] as num?)?.toInt() ?? 0;
+
+    final graded = _svc.gradeOmrOffline(
+      detectedAnswers: detected,
+      answerKeyRaw: sheet.omrAnswerKey,
+      numQuestions: sheet.omrQuestionCount,
+      lowConfQuestions: lowConf,
+      elapsedMs: elapsedMs,
+    );
+
+    if (!mounted) return;
+    final nextStudent = await _showGradingResultSheet(index, row, graded);
+    if (nextStudent == true && index + 1 < sheet.rows.length && mounted) {
+      await _gradeOmrForStudent(index + 1);
+    }
+  }
+
+  /// Trả về true nếu GV bấm "Lưu & Chấm em tiếp theo"
+  Future<bool?> _showGradingResultSheet(
+    int studentIndex,
+    GradeStudentRow row,
+    AiGradingResult res,
+  ) async {
+    final sheet = _sheet;
+    final hasNext = sheet != null && studentIndex + 1 < sheet.rows.length;
+    final scoreCtrl = TextEditingController(
+      text: res.totalScore != null ? _formatCleanNum(res.totalScore!) : '',
+    );
+    final nxCtrl = TextEditingController(text: res.nhanXetNgan);
+    String targetCol = _aiTargetCol;
+    bool overwriteNx = true;
+    bool showOcrText = false;
+
+    return showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 16,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Icon(Icons.offline_bolt_rounded,
+                        color: Color(0xFF7C3AED)),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Kết quả: ${row.hoTen}',
+                            style: const TextStyle(
+                                fontSize: 15.5, fontWeight: FontWeight.w700),
+                          ),
+                          Text(
+                            '${res.modelUsed} • Độ tin cậy ${(res.avgConfidence * 100).round()}%',
+                            style: const TextStyle(
+                                fontSize: 11.5, color: Color(0xFF64748B)),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEDE9FE),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Text(
+                        '${res.totalScore != null ? _formatCleanNum(res.totalScore!) : '?'} / ${_formatCleanNum(res.maxScore)}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF5B21B6),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (res.loiSaiChinh.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      res.loiSaiChinh,
+                      style: const TextStyle(
+                          fontSize: 12.5, color: Color(0xFF92400E)),
+                    ),
+                  ),
+                ],
+                if (res.recognizedText.isNotEmpty) ...[
+                  const SizedBox(height: 6),
+                  InkWell(
+                    onTap: () =>
+                        setModalState(() => showOcrText = !showOcrText),
+                    child: Row(
+                      children: [
+                        Icon(
+                          showOcrText
+                              ? Icons.expand_less_rounded
+                              : Icons.expand_more_rounded,
+                          size: 18,
+                          color: const Color(0xFF0284C7),
+                        ),
+                        const SizedBox(width: 4),
+                        Text(
+                          showOcrText
+                              ? 'Ẩn nội dung chữ viết tay AI đã đọc'
+                              : 'Xem toàn bộ chữ viết tay AI đã đọc',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF0284C7),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (showOcrText)
+                    Container(
+                      width: double.infinity,
+                      margin: const EdgeInsets.only(top: 6),
+                      padding: const EdgeInsets.all(10),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFCBD5E1)),
+                      ),
+                      child: SelectableText(
+                        res.recognizedText,
+                        style: const TextStyle(
+                            fontSize: 12,
+                            color: Color(0xFF0F172A),
+                            height: 1.4),
+                      ),
+                    ),
+                ],
+                if (res.questions.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  const Text('Chi tiết từng câu:',
+                      style:
+                          TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 6),
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 190),
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: res.questions.length,
+                      itemBuilder: (_, qi) {
+                        final q = res.questions[qi];
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 5),
+                          padding: const EdgeInsets.all(7),
+                          decoration: BoxDecoration(
+                            border:
+                                Border.all(color: const Color(0xFFE2E8F0)),
+                            borderRadius: BorderRadius.circular(8),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFE0F2FE),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  '${q.cau}: ${q.diemDat}/${q.diemToiDa}',
+                                  style: const TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF0369A1)),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Text(q.nhanXet,
+                                    style: const TextStyle(fontSize: 12)),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: scoreCtrl,
+                        keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true),
+                        decoration: const InputDecoration(
+                          labelText: 'Điểm chốt (có thể sửa)',
+                          border: OutlineInputBorder(),
+                          isDense: true,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: DropdownButtonFormField<String>(
+                        value: targetCol,
+                        isDense: true,
+                        decoration: const InputDecoration(
+                          labelText: 'Lưu vào cột',
+                          border: OutlineInputBorder(),
+                        ),
+                        items: const [
+                          DropdownMenuItem(value: 'tx1', child: Text('ĐĐGtx 1')),
+                          DropdownMenuItem(value: 'tx2', child: Text('ĐĐGtx 2')),
+                          DropdownMenuItem(value: 'tx3', child: Text('ĐĐGtx 3')),
+                          DropdownMenuItem(value: 'tx4', child: Text('ĐĐGtx 4')),
+                          DropdownMenuItem(value: 'gk', child: Text('ĐĐGgk')),
+                          DropdownMenuItem(value: 'ck', child: Text('ĐĐGck')),
+                        ],
+                        onChanged: (v) {
+                          if (v != null) setModalState(() => targetCol = v);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: nxCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(
+                    labelText: 'Nhận xét gợi ý',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                CheckboxListTile(
+                  contentPadding: EdgeInsets.zero,
+                  dense: true,
+                  value: overwriteNx,
+                  onChanged: (v) =>
+                      setModalState(() => overwriteNx = v == true),
+                  title: const Text('Điền kèm nhận xét vào sổ điểm',
+                      style: TextStyle(fontSize: 13)),
+                ),
+                const SizedBox(height: 6),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          final val =
+                              scoreCtrl.text.trim().replaceAll(',', '.');
+                          _setRowColumnValue(row, targetCol, val);
+                          if (overwriteNx && nxCtrl.text.trim().isNotEmpty) {
+                            row.nhanXet = nxCtrl.text.trim();
+                          }
+                          row.aiDetail =
+                              '${res.modelUsed}: $val đ — ${res.loiSaiChinh}';
+                          _aiTargetCol = targetCol;
+                          await _persistSheet();
+                          if (ctx.mounted) Navigator.pop(ctx, false);
+                          _toast(
+                              'Đã lưu $val đ vào ${_colLabel(targetCol)} cho ${row.hoTen}!');
+                        },
+                        icon: const Icon(Icons.save_alt_rounded, size: 17),
+                        label: const Text('Lưu điểm'),
+                      ),
+                    ),
+                    if (hasNext) ...[
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: () async {
+                            final val =
+                                scoreCtrl.text.trim().replaceAll(',', '.');
+                            _setRowColumnValue(row, targetCol, val);
+                            if (overwriteNx && nxCtrl.text.trim().isNotEmpty) {
+                              row.nhanXet = nxCtrl.text.trim();
+                            }
+                            row.aiDetail =
+                                '${res.modelUsed}: $val đ — ${res.loiSaiChinh}';
+                            _aiTargetCol = targetCol;
+                            await _persistSheet();
+                            if (ctx.mounted) Navigator.pop(ctx, true);
+                          },
+                          icon:
+                              const Icon(Icons.skip_next_rounded, size: 18),
+                          label: const Text('Lưu & Em tiếp'),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _setRowColumnValue(GradeStudentRow row, String col, String val) {
+    switch (col) {
+      case 'tx1':
+        row.tx[0] = val;
+        break;
+      case 'tx2':
+        row.tx[1] = val;
+        break;
+      case 'tx3':
+        row.tx[2] = val;
+        break;
+      case 'tx4':
+        row.tx[3] = val;
+        break;
+      case 'gk':
+        row.gk = val;
+        break;
+      case 'ck':
+        row.ck = val;
+        break;
+    }
+  }
+
+  String _getRowColumnValue(GradeStudentRow row, String col) {
+    switch (col) {
+      case 'tx1':
+        return row.tx[0];
+      case 'tx2':
+        return row.tx[1];
+      case 'tx3':
+        return row.tx[2];
+      case 'tx4':
+        return row.tx[3];
+      case 'gk':
+        return row.gk;
+      case 'ck':
+        return row.ck;
+      default:
+        return '';
+    }
+  }
+
+  String _colLabel(String col) {
+    switch (col) {
+      case 'tx1':
+        return 'TX1';
+      case 'tx2':
+        return 'TX2';
+      case 'tx3':
+        return 'TX3';
+      case 'tx4':
+        return 'TX4';
+      case 'gk':
+        return 'GK';
+      case 'ck':
+        return 'CK';
+      default:
+        return col.toUpperCase();
+    }
+  }
+
+  String _formatCleanNum(double v) {
+    if (v == v.roundToDouble()) return v.toInt().toString();
+    return v.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
+  }
+
+  // =========================================================================
+  // SỬA ĐIỂM NHANH TỪNG HỌC SINH (BÀN PHÍM CHẠM NHANH)
+  // =========================================================================
+  Future<void> _openQuickGradeEditor(int index) async {
+    final sheet = _sheet;
+    if (sheet == null || index < 0 || index >= sheet.rows.length) return;
+    final row = sheet.rows[index];
+
+    String activeCol = 'tx1';
+    final valCtrl = TextEditingController(text: _getRowColumnValue(row, activeCol));
+    final nxCtrl = TextEditingController(text: row.nhanXet);
+    final noteCtrl = TextEditingController(text: row.ghiChuTam);
+
+    const scorePresets = ['10', '9.5', '9', '8.5', '8', '7.5', '7', '6.5', '6', '5', '4'];
+    const commentPresets = ['Đ', 'CĐ'];
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          void selectCol(String col) {
+            setModalState(() {
+              activeCol = col;
+              valCtrl.text = _getRowColumnValue(row, col);
+            });
+          }
+
+          void setVal(String v) {
+            setModalState(() {
+              _setRowColumnValue(row, activeCol, v);
+              valCtrl.text = v;
+            });
+          }
+
+          final dtbText = sheet.isCommentOnly
+              ? (row.computeCommentRating().isEmpty ? '—' : row.computeCommentRating())
+              : (row.computeDtb()?.toStringAsFixed(1) ?? '—');
+
+          return Padding(
+            padding: EdgeInsets.only(
+              left: 16,
+              right: 16,
+              top: 14,
+              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '${index + 1}. ${row.hoTen}',
+                          style: const TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      Chip(
+                        label: Text(
+                          sheet.isCommentOnly ? 'KQ: $dtbText' : 'ĐTB: $dtbText',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].map((c) {
+                      final selected = activeCol == c;
+                      final v = _getRowColumnValue(row, c);
+                      return ChoiceChip(
+                        label: Text(
+                          '${_colLabel(c)}${v.isNotEmpty ? ': $v' : ''}',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontWeight:
+                                selected ? FontWeight.w700 : FontWeight.w500,
+                          ),
+                        ),
+                        selected: selected,
+                        onSelected: (_) => selectCol(c),
+                      );
+                    }).toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: valCtrl,
+                          keyboardType: sheet.isCommentOnly
+                              ? TextInputType.text
+                              : const TextInputType.numberWithOptions(
+                                  decimal: true),
+                          decoration: InputDecoration(
+                            labelText: 'Giá trị cột ${_colLabel(activeCol)}',
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          onChanged: (v) {
+                            setModalState(() {
+                              _setRowColumnValue(
+                                  row, activeCol, v.trim().replaceAll(',', '.'));
+                            });
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      OutlinedButton(
+                        onPressed: () => setVal(''),
+                        child: const Text('Xóa ô'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: (sheet.isCommentOnly ? commentPresets : scorePresets)
+                        .map((p) => ActionChip(
+                              label: Text(p,
+                                  style: const TextStyle(
+                                      fontWeight: FontWeight.w600)),
+                              onPressed: () => setVal(p),
+                            ))
+                        .toList(),
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      const Text('Nhận xét:',
+                          style: TextStyle(
+                              fontSize: 13, fontWeight: FontWeight.w600)),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: () {
+                          if (_rule == null) return;
+                          final s = _svc.generateCommentForRow(
+                            row: row,
+                            rule: _rule!,
+                            isCommentOnly: sheet.isCommentOnly,
+                            rowIndex: index,
+                          );
+                          if (s.isNotEmpty) {
+                            setModalState(() => nxCtrl.text = s);
+                          }
+                        },
+                        icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                        label: const Text('Gợi ý theo điểm'),
+                      ),
+                    ],
+                  ),
+                  TextField(
+                    controller: nxCtrl,
+                    maxLines: 2,
+                    decoration: const InputDecoration(
+                      hintText: 'Nhập nhận xét học sinh...',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  TextField(
+                    controller: noteCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Ghi chú tạm (chỉ lưu trên máy, không đẩy lên vnEdu)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                  ),
+                  if (row.aiDetail.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      row.aiDetail,
+                      style: const TextStyle(
+                          fontSize: 11.5, color: Color(0xFF6D28D9)),
+                    ),
+                  ],
+                  const SizedBox(height: 12),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        row.nhanXet = nxCtrl.text.trim();
+                        row.ghiChuTam = noteCtrl.text.trim();
+                        await _persistSheet();
+                        if (ctx.mounted) Navigator.pop(ctx);
+                      },
+                      icon: const Icon(Icons.check_rounded, size: 18),
+                      label: const Text('Lưu thay đổi'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _addStudentDialog() async {
+    final sheet = _sheet;
+    if (sheet == null) return;
+    final ctrl = TextEditingController();
+    final name = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Thêm học sinh vào sổ tạm',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Họ và tên học sinh',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, ctrl.text.trim()),
+            child: const Text('Thêm'),
+          ),
+        ],
+      ),
+    );
+    if (name != null && name.isNotEmpty) {
+      sheet.rows.add(GradeStudentRow(hoTen: name));
+      await _persistSheet();
+    }
+  }
+
+  Future<void> _handleExportExcel() async {
+    final sheet = _sheet;
+    if (sheet == null || sheet.rows.isEmpty) {
+      _toast('Chưa có dữ liệu học sinh để xuất Excel.', isError: true);
+      return;
+    }
+    try {
+      await _svc.exportExcelAndShare(sheet);
+    } catch (e) {
+      _toast('Lỗi xuất Excel: $e', isError: true);
+    }
+  }
+
+  Color _dtbColor(double? dtb, String rating) {
+    if (rating == 'Đ') return const Color(0xFF059669);
+    if (rating == 'CĐ') return const Color(0xFFDC2626);
+    if (dtb == null) return const Color(0xFF64748B);
+    if (dtb >= 8.5) return const Color(0xFF059669);
+    if (dtb >= 6.5) return const Color(0xFF0284C7);
+    if (dtb >= 5.0) return const Color(0xFFD97706);
+    return const Color(0xFFDC2626);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final sheet = _sheet;
+    final allRows = sheet?.rows ?? const <GradeStudentRow>[];
+    final q = _searchQuery.trim().toLowerCase();
+    final filtered = <int>[];
+    for (int i = 0; i < allRows.length; i++) {
+      if (q.isEmpty || allRows[i].hoTen.toLowerCase().contains(q)) {
+        filtered.add(i);
+      }
+    }
+
+    return Column(
+      children: [
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+          color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    flex: 3,
+                    child: DropdownButtonFormField<String>(
+                      value: _classes.contains(_selectedClass)
+                          ? _selectedClass
+                          : null,
+                      isDense: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Lớp',
+                        border: OutlineInputBorder(),
+                        contentPadding:
+                            EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      items: _classes
+                          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null && v != _selectedClass) {
+                          _selectedClass = v;
+                          _loadCurrentSheet();
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 5,
+                    child: DropdownButtonFormField<String>(
+                      value: TeacherGradebookService.defaultSubjects
+                              .contains(_selectedSubject)
+                          ? _selectedSubject
+                          : TeacherGradebookService.defaultSubjects.first,
+                      isDense: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Môn học',
+                        border: OutlineInputBorder(),
+                        contentPadding:
+                            EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      ),
+                      items: TeacherGradebookService.defaultSubjects
+                          .map((m) => DropdownMenuItem(
+                                value: m,
+                                child: Text(m, overflow: TextOverflow.ellipsis),
+                              ))
+                          .toList(),
+                      onChanged: (v) {
+                        if (v != null && v != _selectedSubject) {
+                          _selectedSubject = v;
+                          _loadCurrentSheet();
+                        }
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    flex: 3,
+                    child: DropdownButtonFormField<String>(
+                      value: _selectedSemester,
+                      isDense: true,
+                      decoration: const InputDecoration(
+                        labelText: 'HK',
+                        border: OutlineInputBorder(),
+                        contentPadding:
+                            EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      ),
+                      items: const [
+                        DropdownMenuItem(value: 'HK1', child: Text('HK1')),
+                        DropdownMenuItem(value: 'HK2', child: Text('HK2')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null && v != _selectedSemester) {
+                          _selectedSemester = v;
+                          _loadCurrentSheet();
+                        }
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    _actionPill(
+                      icon: Icons.cloud_download_rounded,
+                      label: 'Tải từ vnEdu 🔒',
+                      color: const Color(0xFF0284C7),
+                      onTap: _syncing ? null : _handleDownloadFromVnEdu,
+                    ),
+                    const SizedBox(width: 6),
+                    _actionPill(
+                      icon: Icons.cloud_upload_rounded,
+                      label: 'Đẩy lên vnEdu 🔒',
+                      color: const Color(0xFFD97706),
+                      onTap: _syncing ? null : _handleUploadToVnEdu,
+                    ),
+                    const SizedBox(width: 6),
+                    _actionPill(
+                      icon: Icons.offline_bolt_rounded,
+                      label: _offlineHwReady
+                          ? 'AI Offline ✓'
+                          : 'Đáp án & AI Offline',
+                      color: const Color(0xFF7C3AED),
+                      onTap: _openOfflineRubricManager,
+                    ),
+                    const SizedBox(width: 6),
+                    _actionPill(
+                      icon: Icons.auto_fix_high_rounded,
+                      label: 'Tự động NX',
+                      color: const Color(0xFF059669),
+                      onTap: _applyAutoComments,
+                    ),
+                    const SizedBox(width: 6),
+                    _actionPill(
+                      icon: Icons.tune_rounded,
+                      label: 'Mẫu NX',
+                      color: const Color(0xFF475569),
+                      onTap: _openCommentRuleEditor,
+                    ),
+                    const SizedBox(width: 6),
+                    _actionPill(
+                      icon: Icons.table_view_rounded,
+                      label: 'Xuất Excel',
+                      color: const Color(0xFF0F766E),
+                      onTap: _handleExportExcel,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  Expanded(
+                    child: SizedBox(
+                      height: 36,
+                      child: TextField(
+                        onChanged: (v) => setState(() => _searchQuery = v),
+                        style: const TextStyle(fontSize: 13),
+                        decoration: InputDecoration(
+                          hintText: 'Tìm học sinh (${allRows.length} HS)...',
+                          prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                          contentPadding:
+                              const EdgeInsets.symmetric(horizontal: 10),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  if (sheet != null)
+                    FilterChip(
+                      label: Text(
+                        sheet.isCommentOnly ? 'Môn Đ/CĐ' : 'Tính điểm',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      selected: sheet.isCommentOnly,
+                      onSelected: (v) async {
+                        sheet.isCommentOnly = v;
+                        await _persistSheet();
+                      },
+                    ),
+                  IconButton(
+                    tooltip: 'Thêm học sinh',
+                    onPressed: _addStudentDialog,
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 20),
+                  ),
+                ],
+              ),
+              if (sheet != null && sheet.lastSyncedAt.isNotEmpty)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      'Trạng thái đồng bộ: ${sheet.lastSyncedAt}',
+                      style: const TextStyle(
+                          fontSize: 11, color: Color(0xFF64748B)),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (_syncing) const LinearProgressIndicator(minHeight: 2.5),
+        Expanded(
+          child: _loading
+              ? const Center(child: CircularProgressIndicator())
+              : filtered.isEmpty
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(Icons.assignment_outlined,
+                                size: 48, color: Color(0xFF94A3B8)),
+                            const SizedBox(height: 10),
+                            const Text(
+                              'Chưa có danh sách học sinh cho lớp này.\nBấm "Tải từ vnEdu 🔒" hoặc dấu "+" để thêm học sinh.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(color: Color(0xFF64748B)),
+                            ),
+                            const SizedBox(height: 12),
+                            OutlinedButton.icon(
+                              onPressed: _addStudentDialog,
+                              icon: const Icon(Icons.person_add_rounded),
+                              label: const Text('Thêm học sinh thủ công'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
+                  : ListView.builder(
+                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 20),
+                      itemCount: filtered.length,
+                      itemBuilder: (ctx, i) {
+                        final idx = filtered[i];
+                        final row = allRows[idx];
+                        final dtb =
+                            sheet!.isCommentOnly ? null : row.computeDtb();
+                        final rating = sheet.isCommentOnly
+                            ? row.computeCommentRating()
+                            : '';
+                        final dtbLabel = sheet.isCommentOnly
+                            ? (rating.isEmpty ? '—' : rating)
+                            : (dtb?.toStringAsFixed(1) ?? '—');
+                        final badgeColor = _dtbColor(dtb, rating);
+
+                        return Card(
+                          margin: const EdgeInsets.only(bottom: 8),
+                          elevation: 0.6,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                            side: BorderSide(
+                              color: isDark
+                                  ? const Color(0xFF1E293B)
+                                  : const Color(0xFFE2E8F0),
+                            ),
+                          ),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => _openQuickGradeEditor(idx),
+                            child: Padding(
+                              padding: const EdgeInsets.all(10),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      CircleAvatar(
+                                        radius: 13,
+                                        backgroundColor:
+                                            badgeColor.withValues(alpha: 0.14),
+                                        child: Text(
+                                          '${idx + 1}',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w700,
+                                            color: badgeColor,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          row.hoTen,
+                                          style: const TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 8, vertical: 3),
+                                        decoration: BoxDecoration(
+                                          color: badgeColor.withValues(alpha: 0.14),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          dtbLabel,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: badgeColor,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: 'Chấm bài 100% Offline',
+                                        onPressed: () =>
+                                            _startOfflineGradingForStudent(idx),
+                                        icon: const Icon(
+                                          Icons.document_scanner_rounded,
+                                          size: 20,
+                                          color: Color(0xFF7C3AED),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 6),
+                                  Wrap(
+                                    spacing: 5,
+                                    runSpacing: 4,
+                                    children: [
+                                      _scoreChip('TX1', row.tx[0]),
+                                      _scoreChip('TX2', row.tx[1]),
+                                      _scoreChip('TX3', row.tx[2]),
+                                      _scoreChip('TX4', row.tx[3]),
+                                      _scoreChip('GK', row.gk, highlight: true),
+                                      _scoreChip('CK', row.ck, highlight: true),
+                                    ],
+                                  ),
+                                  if (row.nhanXet.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      'NX: ${row.nhanXet}',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: Color(0xFF475569),
+                                      ),
+                                    ),
+                                  ],
+                                  if (row.ghiChuTam.isNotEmpty) ...[
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      'Ghi chú tạm: ${row.ghiChuTam}',
+                                      style: const TextStyle(
+                                        fontSize: 11.5,
+                                        fontStyle: FontStyle.italic,
+                                        color: Color(0xFFD97706),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+        ),
+      ],
+    );
+  }
+
+  Widget _actionPill({
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback? onTap,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(18),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.12),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: color.withValues(alpha: 0.35)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: 15, color: color),
+            const SizedBox(width: 5),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+                color: color,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _scoreChip(String label, String val, {bool highlight = false}) {
+    final hasVal = val.trim().isNotEmpty;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: hasVal
+            ? (highlight
+                ? const Color(0xFFDBEAFE)
+                : const Color(0xFFF1F5F9))
+            : Colors.transparent,
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(
+          color: hasVal ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0),
+        ),
+      ),
+      child: Text(
+        '$label: ${hasVal ? val : '-'}',
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: hasVal ? FontWeight.w700 : FontWeight.w400,
+          color: hasVal
+              ? (highlight
+                  ? const Color(0xFF1D4ED8)
+                  : const Color(0xFF0F172A))
+              : const Color(0xFF94A3B8),
+        ),
+      ),
+    );
+  }
+}

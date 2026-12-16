@@ -342,6 +342,151 @@ class BackgroundPermissionService {
     }
   }
 
+  /// Xác thực khóa màn hình NGHIÊM NGẶT (vân tay / khuôn mặt / PIN / mẫu hình).
+  /// Trả về:
+  /// - {'ok': true} nếu xác thực thành công
+  /// - {'ok': false, 'noLockScreen': true} nếu máy CHƯA cài khóa màn hình
+  /// - {'ok': false, 'cancelled': true} nếu người dùng hủy hoặc sai mật khẩu
+  Future<Map<String, dynamic>> authenticateDeviceStrict({
+    String title = 'Xác thực khóa màn hình',
+    String reason = 'Xác minh danh tính để đồng bộ điểm vnEdu',
+  }) async {
+    if (!Platform.isAndroid) return {'ok': true};
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'authenticateDeviceStrict',
+        {'title': title, 'reason': reason},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return {'ok': false, 'cancelled': true};
+  }
+
+  Future<bool> openSecuritySettings() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>('openSecuritySettings');
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Chụp ảnh hoặc chọn ảnh bài làm học sinh (JPEG nén <= 1600px, base64).
+  Future<Map<String, dynamic>?> pickExamImage({
+    String source = 'gallery', // 'camera' | 'gallery'
+  }) async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'pickExamImage',
+        {'source': source},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
+  /// Chọn tệp đáp án & biểu điểm (.txt, .md, .csv, .pdf, hoặc ảnh).
+  /// Kiểm tra trạng thái bộ AI nhận diện chữ viết tay tiếng Việt Offline (PP-OCRv5 Det + VietOCR Vi).
+  Future<Map<String, dynamic>> getOfflineOcrStatus() async {
+    if (!Platform.isAndroid) {
+      return {'detReady': false, 'hwReady': false, 'hwSizeMb': 0.0};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'getOfflineOcrStatus',
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'detReady': false, 'hwReady': false, 'error': e.toString()};
+    }
+    return {'detReady': false, 'hwReady': false, 'hwSizeMb': 0.0};
+  }
+
+  /// Tải 1 lần mô hình VietOCR chữ viết tay tiếng Việt (encoder + decoder fp16, ~73 MB) để chạy 100% offline.
+  Future<Map<String, dynamic>> downloadOfflineOcrModels() async {
+    if (!Platform.isAndroid) {
+      return {'ok': false, 'error': 'Chỉ hỗ trợ trên Android'};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'downloadOfflineOcrModels',
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return {'ok': false, 'error': 'Không tải được mô hình Offline.'};
+  }
+
+  Future<bool> deleteOfflineOcrModels() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'deleteOfflineOcrModels',
+      );
+      return res?['ok'] == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Chạy OCR chữ viết tay tiếng Việt 100% Offline trên 1-6 trang ảnh bài làm (base64).
+  Future<Map<String, dynamic>> runOfflineHandwritingOcr(
+    List<String> imagesBase64,
+  ) async {
+    if (!Platform.isAndroid || imagesBase64.isEmpty) {
+      return {'ok': false, 'error': 'Chưa có ảnh bài làm.'};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'runOfflineHandwritingOcr',
+        {'imagesBase64': imagesBase64},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return {'ok': false, 'error': 'Lỗi nhận diện chữ viết tay Offline.'};
+  }
+
+  /// Quét phiếu tô trắc nghiệm 20 hoặc 40 câu 100% Offline (< 0.2s, không cần mạng).
+  Future<Map<String, dynamic>> runOfflineOmrScan({
+    required String imageBase64,
+    int numQuestions = 20,
+  }) async {
+    if (!Platform.isAndroid || imageBase64.trim().isEmpty) {
+      return {'ok': false, 'error': 'Chưa có ảnh phiếu trắc nghiệm.'};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'runOfflineOmrScan',
+        {'imageBase64': imageBase64, 'numQuestions': numQuestions},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return {'ok': false, 'error': 'Lỗi quét phiếu OMR Offline.'};
+  }
+
+  Future<Map<String, dynamic>?> pickRubricFile() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res =
+          await _channel.invokeMapMethod<String, dynamic>('pickRubricFile');
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
   Future<bool> authenticateDevice({
     String title = 'Xác minh mở khóa điện thoại',
     String reason = 'Xác minh danh tính để xem lại mật khẩu vnEdu',

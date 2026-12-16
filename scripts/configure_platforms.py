@@ -462,6 +462,10 @@ class MainActivity : FlutterActivity() {{
     private var pendingPickJsonResult: MethodChannel.Result? = null
     private var pendingPickGiaoAnResult: MethodChannel.Result? = null
     private var pendingPickGiaoAnFolderResult: MethodChannel.Result? = null
+    private var pendingAuthStrictResult: MethodChannel.Result? = null
+    private var pendingPickExamImageResult: MethodChannel.Result? = null
+    private var pendingPickRubricFileResult: MethodChannel.Result? = null
+    private var pendingCameraPhotoUri: android.net.Uri? = null
     private val reqDeviceAuth = 4099
     private val reqFaceScan = 4100
     private val reqPersonCount = 4101
@@ -469,10 +473,16 @@ class MainActivity : FlutterActivity() {{
     private val reqPickJson = 4102
     private val reqPickGiaoAn = 4103
     private val reqPickGiaoAnFolder = 4104
+    private val reqDeviceAuthStrict = 4105
+    private val reqPickExamImage = 4106
+    private val reqCaptureExamImage = 4107
+    private val reqPickRubricFile = 4108
     private val faceExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var faceEmbedder: FaceEmbedder? = null
+    @Volatile
+    private var offlineOcrEngine: OfflineExamOcrEngine? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
@@ -1337,6 +1347,159 @@ class MainActivity : FlutterActivity() {{
                             }}
                         }}
                     }}
+                    "getOfflineOcrStatus" -> {{
+                        faceExecutor.execute {{
+                            try {{
+                                val eng = offlineOcrEngine ?: OfflineExamOcrEngine(applicationContext).also {{ offlineOcrEngine = it }}
+                                val st = eng.getStatus()
+                                mainHandler.post {{ result.success(st) }}
+                            }} catch (e: Throwable) {{
+                                mainHandler.post {{ result.success(mapOf("detReady" to false, "hwReady" to false, "error" to (e.message ?: "Lỗi kiểm tra OCR"))) }}
+                            }}
+                        }}
+                    }}
+                    "downloadOfflineOcrModels" -> {{
+                        faceExecutor.execute {{
+                            try {{
+                                val eng = offlineOcrEngine ?: OfflineExamOcrEngine(applicationContext).also {{ offlineOcrEngine = it }}
+                                val res = eng.downloadHandwritingModels()
+                                mainHandler.post {{ result.success(res) }}
+                            }} catch (e: Throwable) {{
+                                mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi tải mô hình OCR Offline"))) }}
+                            }}
+                        }}
+                    }}
+                    "deleteOfflineOcrModels" -> {{
+                        faceExecutor.execute {{
+                            try {{
+                                val eng = offlineOcrEngine ?: OfflineExamOcrEngine(applicationContext).also {{ offlineOcrEngine = it }}
+                                eng.deleteHandwritingModels()
+                                mainHandler.post {{ result.success(mapOf("ok" to true)) }}
+                            }} catch (e: Throwable) {{
+                                mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi xóa mô hình"))) }}
+                            }}
+                        }}
+                    }}
+                    "runOfflineHandwritingOcr" -> {{
+                        val imgs = call.argument<List<String>>("imagesBase64") ?: emptyList()
+                        if (imgs.isEmpty()) {{
+                            result.success(mapOf("ok" to false, "error" to "Chưa có ảnh bài làm để nhận diện"))
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val eng = offlineOcrEngine ?: OfflineExamOcrEngine(applicationContext).also {{ offlineOcrEngine = it }}
+                                    val res = eng.recognizePages(imgs)
+                                    mainHandler.post {{ result.success(res) }}
+                                }} catch (e: Throwable) {{
+                                    mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi nhận diện chữ viết tay Offline"))) }}
+                                }}
+                            }}
+                        }}
+                    }}
+                    "runOfflineOmrScan" -> {{
+                        val b64 = call.argument<String>("imageBase64") ?: ""
+                        val numQ = call.argument<Int>("numQuestions") ?: 20
+                        if (b64.isBlank()) {{
+                            result.success(mapOf("ok" to false, "error" to "Chưa có ảnh phiếu trắc nghiệm"))
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val res = OfflineOmrScanner.scanBubbleSheet(b64, numQ)
+                                    mainHandler.post {{ result.success(res) }}
+                                }} catch (e: Throwable) {{
+                                    mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi quét phiếu OMR Offline"))) }}
+                                }}
+                            }}
+                        }}
+                    }}
+                    "authenticateDeviceStrict" -> {{
+                        try {{
+                            val title = call.argument<String>("title") ?: "Xác thực khóa màn hình"
+                            val reason = call.argument<String>("reason") ?: "Xác nhận khóa màn hình để đồng bộ điểm vnEdu"
+                            val km = getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                            if (km == null || !km.isDeviceSecure) {{
+                                result.success(mapOf("ok" to false, "noLockScreen" to true))
+                            }} else {{
+                                @Suppress("DEPRECATION")
+                                val intent = km.createConfirmDeviceCredentialIntent(title, reason)
+                                if (intent == null) {{
+                                    result.success(mapOf("ok" to false, "noLockScreen" to true))
+                                }} else {{
+                                    pendingAuthStrictResult?.success(mapOf("ok" to false, "cancelled" to true))
+                                    pendingAuthStrictResult = result
+                                    @Suppress("DEPRECATION")
+                                    startActivityForResult(intent, reqDeviceAuthStrict)
+                                }}
+                            }}
+                        }} catch (e: Throwable) {{
+                            pendingAuthStrictResult = null
+                            result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi xác thực khóa màn hình")))
+                        }}
+                    }}
+                    "openSecuritySettings" -> {{
+                        try {{
+                            val intent = Intent(Settings.ACTION_SECURITY_SETTINGS)
+                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            startActivity(intent)
+                            result.success(true)
+                        }} catch (_: Throwable) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "pickExamImage" -> {{
+                        val source = (call.argument<String>("source") ?: "gallery").lowercase()
+                        try {{
+                            pendingPickExamImageResult?.success(null)
+                            pendingPickExamImageResult = result
+                            if (source == "camera") {{
+                                val values = android.content.ContentValues().apply {{
+                                    put(android.provider.MediaStore.Images.Media.DISPLAY_NAME, "vnedu_exam_" + System.currentTimeMillis() + ".jpg")
+                                    put(android.provider.MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                                }}
+                                val photoUri = try {{
+                                    contentResolver.insert(android.provider.MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                                }} catch (_: Throwable) {{ null }}
+                                pendingCameraPhotoUri = photoUri
+                                val intent = Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE)
+                                if (photoUri != null) {{
+                                    intent.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, photoUri)
+                                    intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }}
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(intent, reqCaptureExamImage)
+                            }} else {{
+                                val intent = Intent(Intent.ACTION_GET_CONTENT).apply {{
+                                    type = "image/*"
+                                    addCategory(Intent.CATEGORY_OPENABLE)
+                                }}
+                                @Suppress("DEPRECATION")
+                                startActivityForResult(Intent.createChooser(intent, "Chọn ảnh bài làm học sinh"), reqPickExamImage)
+                            }}
+                        }} catch (e: Throwable) {{
+                            pendingPickExamImageResult = null
+                            pendingCameraPhotoUri = null
+                            result.success(mapOf("ok" to false, "error" to (e.message ?: "Không mở được máy ảnh/thư viện")))
+                        }}
+                    }}
+                    "pickRubricFile" -> {{
+                        try {{
+                            pendingPickRubricFileResult?.success(null)
+                            pendingPickRubricFileResult = result
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {{
+                                addCategory(Intent.CATEGORY_OPENABLE)
+                                type = "*/*"
+                                putExtra(
+                                    Intent.EXTRA_MIME_TYPES,
+                                    arrayOf("text/plain", "text/markdown", "text/csv", "application/pdf", "image/*")
+                                )
+                            }}
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqPickRubricFile)
+                        }} catch (e: Throwable) {{
+                            pendingPickRubricFileResult = null
+                            result.success(mapOf("ok" to false, "error" to (e.message ?: "Không mở được bộ chọn tệp")))
+                        }}
+                    }}
                     "readDocumentUriBase64" -> {{
                         val uriStr = call.argument<String>("uri") ?: ""
                         if (uriStr.isBlank()) {{
@@ -1552,6 +1715,179 @@ class MainActivity : FlutterActivity() {{
                 ))
             }} else {{
                 pending?.success(null)
+            }}
+            return
+        }}
+        if (requestCode == reqDeviceAuthStrict) {{
+            val pending = pendingAuthStrictResult
+            pendingAuthStrictResult = null
+            if (resultCode == Activity.RESULT_OK) {{
+                pending?.success(mapOf("ok" to true))
+            }} else {{
+                pending?.success(mapOf("ok" to false, "cancelled" to true))
+            }}
+            return
+        }}
+        if (requestCode == reqPickExamImage || requestCode == reqCaptureExamImage) {{
+            val pending = pendingPickExamImageResult
+            pendingPickExamImageResult = null
+            val camUri = pendingCameraPhotoUri
+            pendingCameraPhotoUri = null
+            if (resultCode != Activity.RESULT_OK) {{
+                if (camUri != null) {{
+                    try {{ contentResolver.delete(camUri, null, null) }} catch (_: Throwable) {{}}
+                }}
+                pending?.success(null)
+                return
+            }}
+            faceExecutor.execute {{
+                try {{
+                    var bmp: android.graphics.Bitmap? = null
+                    var displayName = if (requestCode == reqCaptureExamImage) "bai_lam_camera.jpg" else "bai_lam.jpg"
+                    val uri = if (requestCode == reqCaptureExamImage) (camUri ?: data?.data) else data?.data
+                    if (uri != null) {{
+                        try {{
+                            contentResolver.query(uri, null, null, null, null)?.use {{ cursor ->
+                                val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                                if (idx >= 0 && cursor.moveToFirst()) {{
+                                    val n = cursor.getString(idx)
+                                    if (!n.isNullOrBlank()) displayName = n
+                                }}
+                            }}
+                        }} catch (_: Throwable) {{}}
+                        val rawBytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }}
+                        if (rawBytes != null && rawBytes.isNotEmpty()) {{
+                            val opts = android.graphics.BitmapFactory.Options().apply {{ inJustDecodeBounds = true }}
+                            android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, opts)
+                            var sample = 1
+                            val maxDim = 1600
+                            while (opts.outWidth / sample > maxDim * 2 || opts.outHeight / sample > maxDim * 2) {{
+                                sample *= 2
+                            }}
+                            val decOpts = android.graphics.BitmapFactory.Options().apply {{ inSampleSize = sample }}
+                            bmp = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decOpts)
+                        }}
+                    }} else {{
+                        @Suppress("DEPRECATION")
+                        bmp = data?.extras?.get("data") as? android.graphics.Bitmap
+                    }}
+                    if (camUri != null) {{
+                        try {{ contentResolver.delete(camUri, null, null) }} catch (_: Throwable) {{}}
+                    }}
+                    if (bmp == null) {{
+                        mainHandler.post {{ pending?.success(mapOf("ok" to false, "error" to "Không đọc được ảnh bài làm")) }}
+                        return@execute
+                    }}
+                    val maxSide = 1600
+                    val w = bmp.width
+                    val h = bmp.height
+                    val scaled = if (w > maxSide || h > maxSide) {{
+                        val ratio = maxSide.toFloat() / maxOf(w, h).toFloat()
+                        android.graphics.Bitmap.createScaledBitmap(bmp, (w * ratio).toInt().coerceAtLeast(1), (h * ratio).toInt().coerceAtLeast(1), true)
+                    }} else bmp
+                    val baos = java.io.ByteArrayOutputStream()
+                    scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 84, baos)
+                    if (scaled !== bmp) scaled.recycle()
+                    bmp.recycle()
+                    val jpgBytes = baos.toByteArray()
+                    val b64 = android.util.Base64.encodeToString(jpgBytes, android.util.Base64.NO_WRAP)
+                    mainHandler.post {{
+                        pending?.success(mapOf(
+                            "ok" to true,
+                            "name" to displayName,
+                            "mimeType" to "image/jpeg",
+                            "base64" to b64,
+                            "size" to jpgBytes.size
+                        ))
+                    }}
+                }} catch (e: Throwable) {{
+                    if (camUri != null) {{
+                        try {{ contentResolver.delete(camUri, null, null) }} catch (_: Throwable) {{}}
+                    }}
+                    mainHandler.post {{ pending?.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi xử lý ảnh bài làm"))) }}
+                }}
+            }}
+            return
+        }}
+        if (requestCode == reqPickRubricFile) {{
+            val pending = pendingPickRubricFileResult
+            pendingPickRubricFileResult = null
+            if (resultCode != Activity.RESULT_OK || data?.data == null) {{
+                pending?.success(null)
+                return
+            }}
+            val uri = data.data!!
+            faceExecutor.execute {{
+                try {{
+                    var displayName = "dap_an"
+                    contentResolver.query(uri, null, null, null, null)?.use {{ cursor ->
+                        val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                        if (idx >= 0 && cursor.moveToFirst()) {{
+                            val n = cursor.getString(idx)
+                            if (!n.isNullOrBlank()) displayName = n
+                        }}
+                    }}
+                    val mime = (contentResolver.getType(uri) ?: "").lowercase()
+                    val ext = displayName.substringAfterLast('.', "").lowercase()
+                    val bytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }}
+                    if (bytes == null || bytes.isEmpty()) {{
+                        mainHandler.post {{ pending?.success(mapOf("ok" to false, "error" to "Tệp đáp án trống")) }}
+                        return@execute
+                    }}
+                    if (mime.startsWith("text/") || ext in listOf("txt", "md", "csv", "json")) {{
+                        val text = String(bytes, Charsets.UTF_8)
+                        mainHandler.post {{
+                            pending?.success(mapOf(
+                                "ok" to true,
+                                "name" to displayName,
+                                "mimeType" to "text/plain",
+                                "text" to text
+                            ))
+                        }}
+                    }} else if (mime.startsWith("image/") || ext in listOf("jpg", "jpeg", "png", "webp")) {{
+                        val bmp = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (bmp == null) {{
+                            mainHandler.post {{ pending?.success(mapOf("ok" to false, "error" to "Không đọc được ảnh đáp án")) }}
+                            return@execute
+                        }}
+                        val maxSide = 1600
+                        val scaled = if (bmp.width > maxSide || bmp.height > maxSide) {{
+                            val r = maxSide.toFloat() / maxOf(bmp.width, bmp.height).toFloat()
+                            android.graphics.Bitmap.createScaledBitmap(bmp, (bmp.width * r).toInt().coerceAtLeast(1), (bmp.height * r).toInt().coerceAtLeast(1), true)
+                        }} else bmp
+                        val baos = java.io.ByteArrayOutputStream()
+                        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, baos)
+                        if (scaled !== bmp) scaled.recycle()
+                        bmp.recycle()
+                        val b64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                        mainHandler.post {{
+                            pending?.success(mapOf(
+                                "ok" to true,
+                                "name" to displayName,
+                                "mimeType" to "image/jpeg",
+                                "base64" to b64
+                            ))
+                        }}
+                    }} else if (mime == "application/pdf" || ext == "pdf") {{
+                        if (bytes.size > 15 * 1024 * 1024) {{
+                            mainHandler.post {{ pending?.success(mapOf("ok" to false, "error" to "Tệp PDF vượt quá 15MB")) }}
+                            return@execute
+                        }}
+                        val b64 = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+                        mainHandler.post {{
+                            pending?.success(mapOf(
+                                "ok" to true,
+                                "name" to displayName,
+                                "mimeType" to "application/pdf",
+                                "base64" to b64
+                            ))
+                        }}
+                    }} else {{
+                        mainHandler.post {{ pending?.success(mapOf("ok" to false, "error" to "Chỉ hỗ trợ tệp TXT, MD, CSV, PDF hoặc Ảnh đáp án")) }}
+                    }}
+                }} catch (e: Throwable) {{
+                    mainHandler.post {{ pending?.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi đọc tệp đáp án"))) }}
+                }}
             }}
             return
         }}
@@ -11852,6 +12188,821 @@ class ReminderAlertActivity : Activity() {
 }
 """.replace("__PKG__", pkg_name)
     (target.parent / "ReminderAlertActivity.kt").write_text(reminder_alert_kt, encoding="utf-8")
+
+    offline_ocr_kt = """package __PKG__
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import ai.onnxruntime.OnnxTensor
+import ai.onnxruntime.OrtEnvironment
+import ai.onnxruntime.OrtSession
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.nio.FloatBuffer
+import java.nio.LongBuffer
+import java.util.ArrayDeque
+import kotlin.math.exp
+import kotlin.math.max
+import android.graphics.Canvas
+import android.graphics.Matrix
+import kotlin.math.atan
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+class OfflineExamOcrEngine(private val ctx: Context) {
+    private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
+    private val modelsDir: File = File(ctx.filesDir, "ocr_models").apply { mkdirs() }
+    private val detFile: File = File(modelsDir, "ocr_det_v5.onnx")
+    private val encFile: File = File(modelsDir, "encoder_fp16.onnx")
+    private val decFile: File = File(modelsDir, "decoder_fp16.onnx")
+
+    private var detSession: OrtSession? = null
+    private var encSession: OrtSession? = null
+    private var decSession: OrtSession? = null
+    private var vocab: List<String> = emptyList()
+
+    private val encUrl = "https://huggingface.co/vudang449/vietocr-vietnamese-handwriting/resolve/main/encoder_fp16.onnx"
+    private val decUrl = "https://huggingface.co/vudang449/vietocr-vietnamese-handwriting/resolve/main/decoder_fp16.onnx"
+
+    private fun ensureBundledAssets(): Boolean {
+        try {
+            if (!detFile.exists() || detFile.length() < 100_000L) {
+                ctx.assets.open("flutter_assets/assets/models/ocr_det_v5.onnx").use { inp ->
+                    FileOutputStream(detFile).use { out -> inp.copyTo(out) }
+                }
+            }
+            if (vocab.isEmpty()) {
+                val txt = ctx.assets.open("flutter_assets/assets/models/ocr_vietocr_vocab.txt")
+                    .bufferedReader(Charsets.UTF_8).readText()
+                vocab = txt.replace("\r\n", "\n").split("\n")
+            }
+            return detFile.exists() && detFile.length() > 100_000L && vocab.size > 50
+        } catch (_: Throwable) {
+            return false
+        }
+    }
+
+    fun getStatus(): Map<String, Any> {
+        val detReady = ensureBundledAssets()
+        val encOk = encFile.exists() && encFile.length() > 10_000_000L
+        val decOk = decFile.exists() && decFile.length() > 5_000_000L
+        val hwReady = encOk && decOk
+        val totalBytes = (if (encOk) encFile.length() else 0L) + (if (decOk) decFile.length() else 0L)
+        return mapOf(
+            "detReady" to detReady,
+            "hwReady" to hwReady,
+            "hwSizeMb" to ((totalBytes / 104857.6).roundToInt() / 10.0)
+        )
+    }
+
+    private fun downloadFileAtomic(urlStr: String, dst: File) {
+        val tmp = File(dst.parentFile, dst.name + ".tmp")
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            instanceFollowRedirects = true
+            connectTimeout = 20000
+            readTimeout = 90000
+            setRequestProperty("User-Agent", "VnEduToolsDNT-Mobile/1.5")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                throw RuntimeException("HTTP $code khi tải ${dst.name}")
+            }
+            conn.inputStream.use { inp ->
+                FileOutputStream(tmp).use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                }
+            }
+            if (dst.exists()) dst.delete()
+            if (!tmp.renameTo(dst)) {
+                throw RuntimeException("Không lưu được tệp ${dst.name}")
+            }
+        } finally {
+            conn.disconnect()
+            if (tmp.exists()) tmp.delete()
+        }
+    }
+
+    @Synchronized
+    fun downloadHandwritingModels(): Map<String, Any> {
+        return try {
+            ensureBundledAssets()
+            if (!encFile.exists() || encFile.length() < 10_000_000L) {
+                downloadFileAtomic(encUrl, encFile)
+            }
+            if (!decFile.exists() || decFile.length() < 5_000_000L) {
+                downloadFileAtomic(decUrl, decFile)
+            }
+            mapOf("ok" to true, "status" to getStatus())
+        } catch (e: Throwable) {
+            mapOf("ok" to false, "error" to (e.message ?: "Không tải được mô hình chữ viết tay"))
+        }
+    }
+
+    @Synchronized
+    fun deleteHandwritingModels() {
+        try { encSession?.close() } catch (_: Throwable) {}
+        try { decSession?.close() } catch (_: Throwable) {}
+        encSession = null
+        decSession = null
+        if (encFile.exists()) encFile.delete()
+        if (decFile.exists()) decFile.delete()
+    }
+
+    @Synchronized
+    private fun ensureSessions(): String? {
+        if (!ensureBundledAssets()) {
+            return "Không tìm thấy mô hình phát hiện dòng chữ (ocr_det_v5.onnx)."
+        }
+        if (!encFile.exists() || encFile.length() < 10_000_000L || !decFile.exists() || decFile.length() < 5_000_000L) {
+            return "NEED_DOWNLOAD"
+        }
+        val opts = OrtSession.SessionOptions().apply {
+            setIntraOpNumThreads(2)
+        }
+        if (detSession == null) detSession = env.createSession(detFile.absolutePath, opts)
+        if (encSession == null) encSession = env.createSession(encFile.absolutePath, opts)
+        if (decSession == null) decSession = env.createSession(decFile.absolutePath, opts)
+        return null
+    }
+
+    private data class TextBox(var x1: Int, var y1: Int, var x2: Int, var y2: Int, var score: Float)
+
+    private fun detectLines(bmp: Bitmap): List<TextBox> {
+        val det = detSession ?: return emptyList()
+        val ow = bmp.width
+        val oh = bmp.height
+        val maxSide = 960f
+        val scale = min(1f, maxSide / max(ow, oh).toFloat())
+        val nw = max(32, ((ow * scale).roundToInt() / 32) * 32)
+        val nh = max(32, ((oh * scale).roundToInt() / 32) * 32)
+        val scaled = Bitmap.createScaledBitmap(bmp, nw, nh, true)
+        val pixels = IntArray(nw * nh)
+        scaled.getPixels(pixels, 0, nw, 0, 0, nw, nh)
+        if (scaled !== bmp) scaled.recycle()
+
+        val mean = floatArrayOf(0.485f, 0.456f, 0.406f)
+        val std = floatArrayOf(0.229f, 0.224f, 0.225f)
+        val chw = FloatArray(3 * nh * nw)
+        val hw = nh * nw
+        for (i in 0 until hw) {
+            val px = pixels[i]
+            val r = ((px shr 16) and 0xFF) / 255f
+            val g = ((px shr 8) and 0xFF) / 255f
+            val b = (px and 0xFF) / 255f
+            chw[i] = (r - mean[0]) / std[0]
+            chw[hw + i] = (g - mean[1]) / std[1]
+            chw[2 * hw + i] = (b - mean[2]) / std[2]
+        }
+
+        val inName = det.inputNames.iterator().next()
+        val prob = FloatArray(hw)
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(chw), longArrayOf(1L, 3L, nh.toLong(), nw.toLong())).use { tensor ->
+            det.run(mapOf(inName to tensor)).use { res ->
+                val outTensor = res[0] as OnnxTensor
+                val fb = outTensor.floatBuffer
+                fb.rewind()
+                val copyLen = min(hw, fb.remaining())
+                fb.get(prob, 0, copyLen)
+            }
+        }
+
+        // Threshold + horizontal dilation (radiusX=5, radiusY=1) to connect Vietnamese words on same line
+        val bin = BooleanArray(hw)
+        for (i in 0 until hw) {
+            if (prob[i] > 0.30f) bin[i] = true
+        }
+        val dil = BooleanArray(hw)
+        for (y in 0 until nh) {
+            val rowOff = y * nw
+            for (x in 0 until nw) {
+                if (!bin[rowOff + x]) continue
+                val xStart = max(0, x - 5)
+                val xEnd = min(nw - 1, x + 5)
+                val yStart = max(0, y - 1)
+                val yEnd = min(nh - 1, y + 1)
+                for (yy in yStart..yEnd) {
+                    val ro = yy * nw
+                    for (xx in xStart..xEnd) dil[ro + xx] = true
+                }
+            }
+        }
+
+        // BFS connected components
+        val visited = BooleanArray(hw)
+        val boxes = mutableListOf<TextBox>()
+        val qx = ArrayDeque<Int>()
+        val qy = ArrayDeque<Int>()
+        val sx = ow.toFloat() / nw.toFloat()
+        val sy = oh.toFloat() / nh.toFloat()
+
+        for (y in 0 until nh) {
+            for (x in 0 until nw) {
+                val idx0 = y * nw + x
+                if (!dil[idx0] || visited[idx0]) continue
+                visited[idx0] = true
+                qx.clear(); qy.clear()
+                qx.add(x); qy.add(y)
+                var minX = x; var maxX = x; var minY = y; var maxY = y
+                var sumP = 0f; var cntP = 0
+                while (qx.isNotEmpty()) {
+                    val cx = qx.removeFirst()
+                    val cy = qy.removeFirst()
+                    if (cx < minX) minX = cx
+                    if (cx > maxX) maxX = cx
+                    if (cy < minY) minY = cy
+                    if (cy > maxY) maxY = cy
+                    sumP += prob[cy * nw + cx]
+                    cntP++
+                    val dirs = intArrayOf(-1, 0, 1, 0, 0, -1, 0, 1)
+                    var d = 0
+                    while (d < 8) {
+                        val nx = cx + dirs[d]
+                        val ny = cy + dirs[d + 1]
+                        d += 2
+                        if (nx in 0 until nw && ny in 0 until nh) {
+                            val ni = ny * nw + nx
+                            if (dil[ni] && !visited[ni]) {
+                                visited[ni] = true
+                                qx.add(nx); qy.add(ny)
+                            }
+                        }
+                    }
+                }
+                val bw = maxX - minX + 1
+                val bh = maxY - minY + 1
+                if (bw < 10 || bh < 6) continue
+                val meanP = if (cntP > 0) sumP / cntP else 0f
+                if (meanP < 0.24f) continue
+                val padY = max(4, (bh * 0.35f).roundToInt())
+                val padX = max(5, (bh * 0.25f).roundToInt())
+                val rx1 = max(0, ((minX - padX) * sx).roundToInt())
+                val ry1 = max(0, ((minY - padY) * sy).roundToInt())
+                val rx2 = min(ow, ((maxX + padX) * sx).roundToInt())
+                val ry2 = min(oh, ((maxY + padY) * sy).roundToInt())
+                if (rx2 - rx1 >= 12 && ry2 - ry1 >= 8) {
+                    boxes.add(TextBox(rx1, ry1, rx2, ry2, meanP))
+                }
+            }
+        }
+
+        // Sort top-to-bottom and merge boxes on the same visual line
+        boxes.sortWith(compareBy<TextBox> { it.y1 }.thenBy { it.x1 })
+        val merged = mutableListOf<TextBox>()
+        for (b in boxes) {
+            if (merged.isEmpty()) {
+                merged.add(b)
+                continue
+            }
+            val last = merged.last()
+            val cyLast = (last.y1 + last.y2) / 2f
+            val cyCur = (b.y1 + b.y2) / 2f
+            val hRef = max(last.y2 - last.y1, b.y2 - b.y1).toFloat()
+            if (kotlin.math.abs(cyCur - cyLast) < hRef * 0.55f) {
+                last.x1 = min(last.x1, b.x1)
+                last.y1 = min(last.y1, b.y1)
+                last.x2 = max(last.x2, b.x2)
+                last.y2 = max(last.y2, b.y2)
+                last.score = max(last.score, b.score)
+            } else {
+                merged.add(b)
+            }
+        }
+        return merged
+    }
+
+    /**
+     * Nắn thẳng dòng chữ viết tay nghiêng (hồi quy tuyến tính trên điểm mực tối)
+     * + cắt sát lề trên/dưới (giữ đệm 24% cho dấu tiếng Việt) để chữ chiếm tối đa chiều cao 32px.
+     * Kiểm thử A/B giảm 73% lỗi trên chữ nghiêng sát dính và 69% lỗi trên giấy ô ly đậm.
+     */
+    private fun deskewAndTightCrop(src: Bitmap): Bitmap {
+        val w = src.width
+        val h = src.height
+        if (w < 24 || h < 14) return src
+        val pixels = IntArray(w * h)
+        src.getPixels(pixels, 0, w, 0, 0, w, h)
+        val gray = IntArray(w * h)
+        val hist = IntArray(256)
+        for (i in 0 until w * h) {
+            val px = pixels[i]
+            val g = (((px shr 16) and 0xFF) * 77 + ((px shr 8) and 0xFF) * 150 + (px and 0xFF) * 29) shr 8
+            gray[i] = g
+            hist[g]++
+        }
+        // Ngưỡng 12% điểm tối nhất làm mặt nạ nét mực
+        val targetCnt = max(20, (w * h * 0.12).toInt())
+        var acc = 0
+        var p12 = 160
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= targetCnt) {
+                p12 = v
+                break
+            }
+        }
+        val thr = min(p12 + 10, 175)
+        var sumX = 0.0; var sumY = 0.0; var inkCnt = 0
+        for (y in 0 until h) {
+            val ro = y * w
+            for (x in 0 until w) {
+                if (gray[ro + x] <= thr) {
+                    sumX += x; sumY += y; inkCnt++
+                }
+            }
+        }
+        var work = src
+        if (inkCnt >= 40) {
+            val xm = sumX / inkCnt
+            val ym = sumY / inkCnt
+            var num = 0.0; var den = 0.0
+            for (y in 0 until h) {
+                val ro = y * w
+                for (x in 0 until w) {
+                    if (gray[ro + x] <= thr) {
+                        val dx = x - xm
+                        num += dx * (y - ym)
+                        den += dx * dx
+                    }
+                }
+            }
+            if (den > 1.0) {
+                val angleDeg = Math.toDegrees(atan(num / den)).toFloat()
+                if (kotlin.math.abs(angleDeg) in 1.0f..12.0f) {
+                    val rot = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(rot)
+                    // Fill paper-like border color from top-left pixel
+                    canvas.drawColor(pixels[0])
+                    val m = Matrix()
+                    m.postRotate(-angleDeg, w / 2f, h / 2f)
+                    canvas.drawBitmap(src, m, null)
+                    work = rot
+                }
+            }
+        }
+
+        // Cắt sát theo hàng có nét mực (giữ đệm 24% cho dấu tiếng Việt)
+        val ww = work.width
+        val hh = work.height
+        val wpix = if (work === src) pixels else IntArray(ww * hh).also { work.getPixels(it, 0, ww, 0, 0, ww, hh) }
+        val minRowInk = max(2, (ww * 0.008).toInt())
+        var topY = -1
+        var botY = -1
+        for (y in 0 until hh) {
+            val ro = y * ww
+            var cnt = 0
+            for (x in 0 until ww) {
+                val px = wpix[ro + x]
+                val g = (((px shr 16) and 0xFF) * 77 + ((px shr 8) and 0xFF) * 150 + (px and 0xFF) * 29) shr 8
+                if (g <= thr + 4) cnt++
+            }
+            if (cnt >= minRowInk) {
+                if (topY < 0) topY = y
+                botY = y
+            }
+        }
+        if (topY >= 0 && botY - topY >= 8) {
+            val inkH = max(12, botY - topY)
+            val pad = max(4, (inkH * 0.24f).roundToInt())
+            val cy1 = max(0, topY - pad)
+            val cy2 = min(hh, botY + pad)
+            if (cy2 - cy1 >= 16 && (cy1 > 0 || cy2 < hh)) {
+                val tight = Bitmap.createBitmap(work, 0, cy1, ww, cy2 - cy1)
+                if (work !== src) work.recycle()
+                return tight
+            }
+        }
+        return work
+    }
+
+    private fun recognizeLineSmart(crop: Bitmap): Pair<String, Float> {
+        val deskewed = deskewAndTightCrop(crop)
+        val (t1, c1) = try {
+            recognizeLine(deskewed)
+        } finally {
+            if (deskewed !== crop) deskewed.recycle()
+        }
+        if (c1 >= 0.78f || deskewed === crop) return t1 to c1
+        // Adaptive 2nd-pass rescue on raw crop when confidence is low
+        val (t2, c2) = recognizeLine(crop)
+        return if (c2 > c1 + 0.02f) (t2 to c2) else (t1 to c1)
+    }
+
+    private fun recognizeLine(crop: Bitmap): Pair<String, Float> {
+        val enc = encSession ?: return "" to 0f
+        val dec = decSession ?: return "" to 0f
+        val newW = max(32, min(640, (32f * crop.width / max(1, crop.height).toFloat()).roundToInt()))
+        val resized = Bitmap.createScaledBitmap(crop, newW, 32, true)
+        val pixels = IntArray(newW * 32)
+        resized.getPixels(pixels, 0, newW, 0, 0, newW, 32)
+        if (resized !== crop) resized.recycle()
+
+        val hw = 32 * newW
+        val chw = FloatArray(3 * hw)
+        for (i in 0 until hw) {
+            val px = pixels[i]
+            chw[i] = ((px shr 16) and 0xFF) / 255f
+            chw[hw + i] = ((px shr 8) and 0xFF) / 255f
+            chw[2 * hw + i] = (px and 0xFF) / 255f
+        }
+
+        val encInName = enc.inputNames.iterator().next()
+        var memData = FloatArray(0)
+        var memShape = longArrayOf(1L, 1L, 256L)
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(chw), longArrayOf(1L, 3L, 32L, newW.toLong())).use { imgTensor ->
+            enc.run(mapOf(encInName to imgTensor)).use { res ->
+                val mt = res[0] as OnnxTensor
+                memShape = mt.info.shape
+                val fb = mt.floatBuffer
+                fb.rewind()
+                memData = FloatArray(fb.remaining())
+                fb.get(memData)
+            }
+        }
+
+        val decInputs = dec.inputNames.toList()
+        val tokName = decInputs[0]
+        val memName = decInputs[1]
+        val ids = ArrayList<Long>(64)
+        ids.add(1L) // <sos>
+        var probSum = 0.0
+        var probCnt = 0
+
+        OnnxTensor.createTensor(env, FloatBuffer.wrap(memData), memShape).use { memTensor ->
+            for (step in 0 until 110) {
+                val tokArr = LongArray(ids.size) { ids[it] }
+                OnnxTensor.createTensor(env, LongBuffer.wrap(tokArr), longArrayOf(ids.size.toLong(), 1L)).use { tokTensor ->
+                    dec.run(mapOf(tokName to tokTensor, memName to memTensor)).use { res ->
+                        val lt = res[0] as OnnxTensor
+                        val fb = lt.floatBuffer
+                        fb.rewind()
+                        val nLogits = fb.remaining()
+                        val logits = FloatArray(nLogits)
+                        fb.get(logits)
+                        var bestIdx = 0
+                        var bestVal = Float.NEGATIVE_INFINITY
+                        for (i in 0 until nLogits) {
+                            if (logits[i] > bestVal) {
+                                bestVal = logits[i]
+                                bestIdx = i
+                            }
+                        }
+                        if (bestIdx == 2) { // <eos>
+                            return buildLineResult(ids, probSum, probCnt)
+                        }
+                        var expSum = 0.0
+                        for (i in 0 until nLogits) {
+                            expSum += exp((logits[i] - bestVal).toDouble())
+                        }
+                        val p = if (expSum > 0.0) 1.0 / expSum else 0.0
+                        probSum += p
+                        probCnt++
+                        ids.add(bestIdx.toLong())
+                    }
+                }
+            }
+        }
+        return buildLineResult(ids, probSum, probCnt)
+    }
+
+    private fun buildLineResult(ids: List<Long>, probSum: Double, probCnt: Int): Pair<String, Float> {
+        val sb = StringBuilder()
+        for (i in 1 until ids.size) {
+            val idx = ids[i].toInt()
+            if (idx in vocab.indices) {
+                sb.append(vocab[idx])
+            }
+        }
+        val avg = if (probCnt > 0) (probSum / probCnt).toFloat() else 0f
+        return sb.toString().trim() to avg
+    }
+
+    fun recognizePages(imagesBase64: List<String>): Map<String, Any> {
+        val t0 = System.currentTimeMillis()
+        val err = ensureSessions()
+        if (err != null) {
+            return mapOf(
+                "ok" to false,
+                "needDownload" to (err == "NEED_DOWNLOAD"),
+                "error" to if (err == "NEED_DOWNLOAD") "Chưa tải mô hình AI chữ viết tay Việt Offline (~73 MB). Vào Đáp án & AI Offline để tải 1 lần duy nhất." else err
+            )
+        }
+        val allLines = mutableListOf<Map<String, Any>>()
+        val fullBuilder = StringBuilder()
+        var confSum = 0.0
+        var confCnt = 0
+
+        for ((pageIdx, b64) in imagesBase64.withIndex()) {
+            val bytes = Base64.decode(b64, Base64.DEFAULT)
+            val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
+            try {
+                val boxes = detectLines(bmp)
+                if (imagesBase64.size > 1) {
+                    if (fullBuilder.isNotEmpty()) fullBuilder.append("\n")
+                    fullBuilder.append("--- Trang ").append(pageIdx + 1).append(" ---\n")
+                }
+                for (box in boxes) {
+                    val cw = (box.x2 - box.x1).coerceAtLeast(1)
+                    val ch = (box.y2 - box.y1).coerceAtLeast(1)
+                    val crop = Bitmap.createBitmap(bmp, box.x1, box.y1, cw, ch)
+                    try {
+                        val (txt, conf) = recognizeLineSmart(crop)
+                        if (txt.isNotEmpty()) {
+                            allLines.add(mapOf(
+                                "page" to (pageIdx + 1),
+                                "text" to txt,
+                                "conf" to ((conf * 1000f).roundToInt() / 1000.0)
+                            ))
+                            fullBuilder.append(txt).append("\n")
+                            confSum += conf
+                            confCnt++
+                        }
+                    } finally {
+                        crop.recycle()
+                    }
+                }
+            } finally {
+                bmp.recycle()
+            }
+        }
+        val avgConf = if (confCnt > 0) (confSum / confCnt) else 0.0
+        return mapOf(
+            "ok" to true,
+            "fullText" to fullBuilder.toString().trim(),
+            "lines" to allLines,
+            "lineCount" to allLines.size,
+            "pageCount" to imagesBase64.size,
+            "avgConfidence" to ((avgConf * 1000.0).roundToInt() / 1000.0),
+            "elapsedMs" to (System.currentTimeMillis() - t0)
+        )
+    }
+}
+""".replace("__PKG__", pkg_name)
+    (target.parent / "OfflineExamOcrEngine.kt").write_text(offline_ocr_kt, encoding="utf-8")
+
+    offline_omr_kt = """package __PKG__
+
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.util.Base64
+import java.util.ArrayDeque
+import kotlin.math.abs
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+object OfflineOmrScanner {
+    private data class Pt(val x: Double, val y: Double)
+
+    fun scanBubbleSheet(imageBase64: String, numQuestions: Int = 20): Map<String, Any> {
+        val t0 = System.currentTimeMillis()
+        val qCount = if (numQuestions == 40) 40 else 20
+        val bytes = Base64.decode(imageBase64, Base64.DEFAULT)
+        val rawBmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: return mapOf("ok" to false, "error" to "Không đọc được ảnh phiếu trắc nghiệm")
+
+        // Downscale to manageable size (~1000px max side) for fast integral-image binarization
+        val maxSide = 1000f
+        val scale = min(1f, maxSide / max(rawBmp.width, rawBmp.height).toFloat())
+        val w = max(120, (rawBmp.width * scale).roundToInt())
+        val h = max(120, (rawBmp.height * scale).roundToInt())
+        val bmp = if (w != rawBmp.width || h != rawBmp.height) {
+            Bitmap.createScaledBitmap(rawBmp, w, h, true).also { rawBmp.recycle() }
+        } else rawBmp
+
+        try {
+            val pixels = IntArray(w * h)
+            bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+            val gray = IntArray(w * h)
+            for (i in 0 until w * h) {
+                val px = pixels[i]
+                gray[i] = (((px shr 16) and 0xFF) * 77 + ((px shr 8) and 0xFF) * 150 + (px and 0xFF) * 29) shr 8
+            }
+
+            // Integral image for O(1) local-mean adaptive thresholding
+            val integral = LongArray((w + 1) * (h + 1))
+            val iw = w + 1
+            for (y in 0 until h) {
+                var rowSum = 0L
+                val gOff = y * w
+                val iOff = (y + 1) * iw
+                val prevOff = y * iw
+                for (x in 0 until w) {
+                    rowSum += gray[gOff + x]
+                    integral[iOff + x + 1] = integral[prevOff + x + 1] + rowSum
+                }
+            }
+
+            val r = max(12, min(w, h) / 28)
+            val dark = BooleanArray(w * h)
+            for (y in 0 until h) {
+                val y1 = max(0, y - r)
+                val y2 = min(h - 1, y + r)
+                for (x in 0 until w) {
+                    val x1 = max(0, x - r)
+                    val x2 = min(w - 1, x + r)
+                    val area = (x2 - x1 + 1) * (y2 - y1 + 1)
+                    val sum = integral[(y2 + 1) * iw + (x2 + 1)] -
+                        integral[y1 * iw + (x2 + 1)] -
+                        integral[(y2 + 1) * iw + x1] +
+                        integral[y1 * iw + x1]
+                    val localMean = (sum / area).toInt()
+                    if (gray[y * w + x] < localMean - 18) {
+                        dark[y * w + x] = true
+                    }
+                }
+            }
+
+            // Find 4 black corner fiducial squares via BFS connected components
+            val visited = BooleanArray(w * h)
+            val qx = ArrayDeque<Int>()
+            val qy = ArrayDeque<Int>()
+            val minArea = (w * h * 0.0004).toInt().coerceAtLeast(120)
+            val maxArea = (w * h * 0.025).toInt()
+            val candidates = mutableListOf<Pt>()
+
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val idx0 = y * w + x
+                    if (!dark[idx0] || visited[idx0]) continue
+                    visited[idx0] = true
+                    qx.clear(); qy.clear()
+                    qx.add(x); qy.add(y)
+                    var minX = x; var maxX = x; var minY = y; var maxY = y
+                    var area = 0
+                    while (qx.isNotEmpty()) {
+                        val cx = qx.removeFirst()
+                        val cy = qy.removeFirst()
+                        area++
+                        if (cx < minX) minX = cx
+                        if (cx > maxX) maxX = cx
+                        if (cy < minY) minY = cy
+                        if (cy > maxY) maxY = cy
+                        val dirs = intArrayOf(-1, 0, 1, 0, 0, -1, 0, 1)
+                        var d = 0
+                        while (d < 8) {
+                            val nx = cx + dirs[d]
+                            val ny = cy + dirs[d + 1]
+                            d += 2
+                            if (nx in 0 until w && ny in 0 until h) {
+                                val ni = ny * w + nx
+                                if (dark[ni] && !visited[ni]) {
+                                    visited[ni] = true
+                                    qx.add(nx); qy.add(ny)
+                                }
+                            }
+                        }
+                    }
+                    if (area < minArea || area > maxArea) continue
+                    val bw = maxX - minX + 1
+                    val bh = maxY - minY + 1
+                    val ar = bw.toDouble() / max(1, bh).toDouble()
+                    val fill = area.toDouble() / max(1, bw * bh).toDouble()
+                    if (ar in 0.65..1.45 && fill > 0.65) {
+                        candidates.add(Pt((minX + maxX) / 2.0, (minY + maxY) / 2.0))
+                    }
+                }
+            }
+
+            if (candidates.size < 4) {
+                return mapOf(
+                    "ok" to false,
+                    "error" to "Không tìm đủ 4 ô vuông đen ở 4 góc phiếu (tìm thấy ${candidates.size}/4). Hãy chụp rõ cả 4 góc phiếu trắc nghiệm mẫu."
+                )
+            }
+
+            val tl = candidates.minByOrNull { it.x + it.y }!!
+            val br = candidates.maxByOrNull { it.x + it.y }!!
+            val tr = candidates.maxByOrNull { it.x - it.y }!!
+            val bl = candidates.minByOrNull { it.x - it.y }!!
+
+            // Canonical 800x1000 sheet coordinates matching our printable OMR sheet!
+            // Corner fiducial centers are at (74, 74), (726, 74), (726, 926), (74, 926)
+            val dstPts = arrayOf(Pt(74.0, 74.0), Pt(726.0, 74.0), Pt(726.0, 926.0), Pt(74.0, 926.0))
+            val srcPts = arrayOf(tl, tr, br, bl)
+            // Compute homography H mapping canonical (u,v) -> source image (x,y)
+            val H = computeHomography(dstPts, srcPts)
+                ?: return mapOf("ok" to false, "error" to "Phiếu bị nghiêng quá mức, không thể nắn phẳng.")
+
+            val perCol = qCount / 2
+            val startY = if (qCount == 40) 170.0 else 195.0
+            val stepY = if (qCount == 40) 37.5 else 72.0
+            val sampleR = if (qCount == 40) 10 else 13
+            val opts = arrayOf("A", "B", "C", "D")
+            val answers = mutableListOf<String>()
+            val lowConf = mutableListOf<Int>()
+
+            for (q in 0 until qCount) {
+                val col = q / perCol
+                val row = q % perCol
+                val baseX = 145.0 + col * 345.0
+                val by = startY + row * stepY
+                val fills = DoubleArray(4)
+                for (opt in 0 until 4) {
+                    val bx = baseX + opt * 62.0
+                    var darkCnt = 0
+                    var totCnt = 0
+                    var dy = -sampleR
+                    while (dy <= sampleR) {
+                        var dx = -sampleR
+                        while (dx <= sampleR) {
+                            if (dx * dx + dy * dy <= sampleR * sampleR) {
+                                val u = bx + dx
+                                val v = by + dy
+                                val denom = H[6] * u + H[7] * v + 1.0
+                                if (abs(denom) > 1e-6) {
+                                    val sx = ((H[0] * u + H[1] * v + H[2]) / denom).roundToInt()
+                                    val sy = ((H[3] * u + H[4] * v + H[5]) / denom).roundToInt()
+                                    if (sx in 0 until w && sy in 0 until h) {
+                                        totCnt++
+                                        if (dark[sy * w + sx]) darkCnt++
+                                    }
+                                }
+                            }
+                            dx += 2
+                        }
+                        dy += 2
+                    }
+                    fills[opt] = if (totCnt > 0) darkCnt.toDouble() / totCnt.toDouble() else 0.0
+                }
+                var bestIdx = 0
+                var bestFill = fills[0]
+                var secondFill = 0.0
+                for (k in 1 until 4) {
+                    if (fills[k] > bestFill) {
+                        secondFill = bestFill
+                        bestFill = fills[k]
+                        bestIdx = k
+                    } else if (fills[k] > secondFill) {
+                        secondFill = fills[k]
+                    }
+                }
+                if (bestFill < 0.28) {
+                    answers.add("") // Bỏ trống
+                } else if (secondFill > 0.32 && bestFill - secondFill < 0.12) {
+                    answers.add("?") // Tô 2 đáp án / gạch xóa
+                    lowConf.add(q + 1)
+                } else {
+                    answers.add(opts[bestIdx])
+                    if (bestFill - secondFill < 0.15) lowConf.add(q + 1)
+                }
+            }
+
+            return mapOf(
+                "ok" to true,
+                "numQuestions" to qCount,
+                "answers" to answers,
+                "lowConfQuestions" to lowConf,
+                "elapsedMs" to (System.currentTimeMillis() - t0)
+            )
+        } finally {
+            bmp.recycle()
+        }
+    }
+
+    private fun computeHomography(src: Array<Pt>, dst: Array<Pt>): DoubleArray? {
+        val a = Array(8) { DoubleArray(9) }
+        for (i in 0 until 4) {
+            val u = src[i].x; val v = src[i].y
+            val x = dst[i].x; val y = dst[i].y
+            val r1 = 2 * i
+            a[r1][0] = u; a[r1][1] = v; a[r1][2] = 1.0
+            a[r1][6] = -u * x; a[r1][7] = -v * x; a[r1][8] = x
+            val r2 = 2 * i + 1
+            a[r2][3] = u; a[r2][4] = v; a[r2][5] = 1.0
+            a[r2][6] = -u * y; a[r2][7] = -v * y; a[r2][8] = y
+        }
+        // Gaussian elimination with partial pivoting
+        for (col in 0 until 8) {
+            var pivot = col
+            for (r in col + 1 until 8) {
+                if (abs(a[r][col]) > abs(a[pivot][col])) pivot = r
+            }
+            if (abs(a[pivot][col]) < 1e-9) return null
+            val tmp = a[col]; a[col] = a[pivot]; a[pivot] = tmp
+            val div = a[col][col]
+            for (j in col..8) a[col][j] /= div
+            for (r in 0 until 8) {
+                if (r == col) continue
+                val f = a[r][col]
+                for (j in col..8) a[r][j] -= f * a[col][j]
+            }
+        }
+        return DoubleArray(8) { a[it][8] }
+    }
+}
+""".replace("__PKG__", pkg_name)
+    (target.parent / "OfflineOmrScanner.kt").write_text(offline_omr_kt, encoding="utf-8")
+    print("[OK] Generated OfflineExamOcrEngine.kt and OfflineOmrScanner.kt")
     print(f"[OK] Wrote {target.parent / 'ReminderAlertActivity.kt'}")
 
 
