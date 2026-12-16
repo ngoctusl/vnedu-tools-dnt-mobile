@@ -232,14 +232,11 @@
                                 else if (isMale) prof.gt = 'Nam';
                                 const dt = cleanField(item.dan_toc ?? item.ten_dan_toc);
                                 if (dt) prof.dt = dt;
-                                const dc = joinUnique([
-                                    item.dia_chi,
-                                    item.dia_chi2,
-                                    item.cho_o_hien_nay,
-                                    item.cho_o_hien_tai,
-                                    item.ho_khau,
-                                    item.noi_sinh
-                                ], ' • ');
+                                const dc = cleanField(item.dia_chi) ||
+                                    cleanField(item.cho_o_hien_nay) ||
+                                    cleanField(item.cho_o_hien_tai) ||
+                                    cleanField(item.ho_khau) ||
+                                    cleanField(item.dia_chi2);
                                 if (dc) prof.dc = dc;
                                 const ma = cleanField(item.ma_hoc_sinh ?? item.ma_hs ?? item.student_code);
                                 if (ma) prof.ma = ma;

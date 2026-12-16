@@ -212,7 +212,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
       shortLabel: 'Địa chỉ',
       label: 'Địa chỉ / Bản',
       icon: Icons.location_on_outlined,
-      hint: 'Chọn bản bên dưới hoặc nhập địa chỉ...'
+      hint: 'Nhập tên bản, thôn, xã, địa chỉ...'
     ),
     (
       id: 'phone',
@@ -717,7 +717,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   }
 
   List<({String label, String query, int count})> _buildQuickFilterOptions() {
-    if (!const {'gender', 'boarding', 'ethnic', 'dob', 'address', 'className'}
+    if (!const {'gender', 'boarding', 'ethnic', 'dob'}
         .contains(_searchScope)) {
       return const [];
     }

@@ -720,10 +720,10 @@
               ].filter(Boolean).join(' '));
               const fName = normVn(fullName);
               const fClass = normVn(tenLop);
-              const fAddr = normVn([
-                item.dia_chi, item.dia_chi2, item.cho_o_hien_nay,
-                item.cho_o_hien_tai, item.ho_khau, item.noi_sinh,
-              ].filter(Boolean).join(' '));
+              const fAddr = normVn(
+                item.dia_chi || item.cho_o_hien_nay || item.cho_o_hien_tai ||
+                item.ho_khau || item.dia_chi2 || ''
+              );
               const fPhone = normVn([
                 item.sll_mobile, item.so_dien_thoai_lien_lac, item.sdt_lien_lac,
                 item.dien_thoai_lien_lac, item.dien_thoai_gia_dinh, item.dien_thoai_phu_huynh,
