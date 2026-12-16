@@ -288,9 +288,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                               builder: (cCtx) => AlertDialog(
                                 title: const Text('Xoá ảnh học sinh?'),
                                 content: Text(
-                                  'Xoá ảnh đại diện & dữ liệu nhận diện khuôn mặt trên máy của $hoTen${lop.isNotEmpty ? " (Lớp $lop)" : ""}?
-
-(Nếu muốn xoá hẳn ảnh sai trên hệ thống vnEdu, hãy vào mục Lớp & Ảnh.)',
+                                  'Xoá ảnh đại diện & dữ liệu nhận diện khuôn mặt trên máy của $hoTen${lop.isNotEmpty ? " (Lớp $lop)" : ""}?\n\n(Nếu muốn xoá hẳn ảnh sai trên hệ thống vnEdu, hãy vào mục Lớp & Ảnh.)',
                                 ),
                                 actions: [
                                   TextButton(
