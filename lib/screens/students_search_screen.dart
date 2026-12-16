@@ -17,6 +17,11 @@ class StudentsSearchScreen extends StatefulWidget {
   final Future<void> Function() onSyncStudents;
   final Future<Map<String, dynamic>> Function(String pattern, {String? lop})
       onSearchOnline;
+  final Future<Map<String, dynamic>> Function(
+    String pattern, {
+    String? lop,
+    String? searchField,
+  })? onSearchOnlineScoped;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
       onGetDetailOnline;
 
@@ -26,6 +31,7 @@ class StudentsSearchScreen extends StatefulWidget {
     this.bellSettings = const LessonBellSettings(),
     required this.onSyncStudents,
     required this.onSearchOnline,
+    this.onSearchOnlineScoped,
     required this.onGetDetailOnline,
   });
 
@@ -37,19 +43,230 @@ class _IndexedStudent {
   final StudentEntry student;
   final String normName;
   final String normClass;
+  final String normAddress;
+  final String normPhone;
+  final String normDob;
+  final String normParents;
+  final String normCode;
+  final String normEthnic;
+  final String normGender;
+  final String normBoarding;
+  final String normSearchAll;
   final String key;
 
   const _IndexedStudent({
     required this.student,
     required this.normName,
     required this.normClass,
+    required this.normAddress,
+    required this.normPhone,
+    required this.normDob,
+    required this.normParents,
+    required this.normCode,
+    required this.normEthnic,
+    required this.normGender,
+    required this.normBoarding,
+    required this.normSearchAll,
     required this.key,
   });
+
+  bool matchesTokens(List<String> tokens, {String scope = 'all'}) {
+    if (tokens.isEmpty) return true;
+    switch (scope) {
+      case 'name':
+        return tokens.every((t) => normName.contains(t));
+      case 'className':
+        return tokens.every((t) => normClass.contains(t));
+      case 'address':
+        return tokens.every((t) => normAddress.contains(t));
+      case 'phone':
+        return tokens.every((t) => normPhone.contains(t));
+      case 'dob':
+        return tokens.every((t) => normDob.contains(t));
+      case 'parents':
+        return tokens.every((t) => normParents.contains(t));
+      case 'code':
+        return tokens.every((t) => normCode.contains(t));
+      case 'ethnic':
+        return tokens.every((t) => normEthnic.contains(t));
+      case 'gender':
+        return tokens.every((t) => normGender.contains(t));
+      case 'boarding':
+        if (tokens.any((t) => t == 'khong' || t == 'ngoai' || t == '0')) {
+          return !student.isBoarding;
+        }
+        return student.isBoarding;
+      case 'all':
+      default:
+        return tokens.every((t) => normSearchAll.contains(t));
+    }
+  }
+
+  /// Trả về thông tin khớp (địa chỉ / SĐT / ngày sinh / phụ huynh / mã...) để hiện ngay dưới tên HS
+  String matchedDetailHint(List<String> tokens, {String scope = 'all'}) {
+    if (tokens.isEmpty) return '';
+    if (scope == 'address') {
+      return student.diaChi.isNotEmpty ? '📍 ${student.diaChi}' : '';
+    }
+    if (scope == 'phone') {
+      return student.sdt.isNotEmpty ? '📞 ${student.sdt}' : '';
+    }
+    if (scope == 'dob') {
+      return student.ngaySinh.isNotEmpty ? '🎂 ${student.ngaySinh}' : '';
+    }
+    if (scope == 'parents') {
+      final pList = <String>[];
+      if (student.hoTenBo.isNotEmpty) pList.add('Bố: ${student.hoTenBo}');
+      if (student.hoTenMe.isNotEmpty) pList.add('Mẹ: ${student.hoTenMe}');
+      if (student.nguoiGiamHo.isNotEmpty) {
+        pList.add('GH: ${student.nguoiGiamHo}');
+      }
+      return pList.isNotEmpty ? '👨‍👩‍👧 ${pList.join(' • ')}' : '';
+    }
+    if (scope == 'code') {
+      final codeStr = [
+        if (student.maHs.isNotEmpty) 'Mã: ${student.maHs}',
+        if (student.cccd.isNotEmpty) 'CCCD: ${student.cccd}',
+      ].join(' • ');
+      return codeStr.isNotEmpty ? '🪪 $codeStr' : '';
+    }
+    if (scope == 'ethnic') {
+      return student.danToc.isNotEmpty ? 'Dân tộc: ${student.danToc}' : '';
+    }
+    if (scope == 'gender') {
+      return student.gioiTinh;
+    }
+    if (scope == 'boarding') {
+      return student.isBoarding ? 'Bán trú' : 'Ngoại trú';
+    }
+    final nonNameTokens = tokens
+        .where((t) => !normName.contains(t) && !normClass.contains(t))
+        .toList();
+    if (nonNameTokens.isEmpty) return '';
+    final parts = <String>[];
+    if (student.diaChi.isNotEmpty &&
+        nonNameTokens.any((t) => normAddress.contains(t))) {
+      parts.add('📍 ${student.diaChi}');
+    }
+    if (student.sdt.isNotEmpty &&
+        nonNameTokens.any((t) => normPhone.contains(t))) {
+      parts.add('📞 ${student.sdt}');
+    }
+    if (student.ngaySinh.isNotEmpty &&
+        nonNameTokens.any((t) => normDob.contains(t))) {
+      parts.add('🎂 ${student.ngaySinh}');
+    }
+    if (nonNameTokens.any((t) => normParents.contains(t))) {
+      final pList = <String>[];
+      if (student.hoTenBo.isNotEmpty) pList.add('Bố: ${student.hoTenBo}');
+      if (student.hoTenMe.isNotEmpty) pList.add('Mẹ: ${student.hoTenMe}');
+      if (student.nguoiGiamHo.isNotEmpty) {
+        pList.add('GH: ${student.nguoiGiamHo}');
+      }
+      if (pList.isNotEmpty) parts.add('👨‍👩‍👧 ${pList.join(' • ')}');
+    }
+    if (nonNameTokens.any((t) => normCode.contains(t))) {
+      final codeStr = [
+        if (student.maHs.isNotEmpty) 'Mã: ${student.maHs}',
+        if (student.cccd.isNotEmpty) 'CCCD: ${student.cccd}',
+      ].join(' • ');
+      if (codeStr.isNotEmpty) parts.add('🪪 $codeStr');
+    }
+    if (student.danToc.isNotEmpty &&
+        nonNameTokens.any((t) => normEthnic.contains(t))) {
+      parts.add('Dân tộc: ${student.danToc}');
+    }
+    if (student.gioiTinh.isNotEmpty &&
+        nonNameTokens.any((t) => normGender.contains(t))) {
+      parts.add(student.gioiTinh);
+    }
+    if (student.isBoarding &&
+        nonNameTokens.any((t) => normBoarding.contains(t))) {
+      parts.add('Bán trú');
+    }
+    return parts.join(' • ');
+  }
 }
 
 class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   final TextEditingController _searchCtrl = TextEditingController();
+  static const List<
+      ({String id, String shortLabel, String label, IconData icon, String hint})>
+      _searchScopes = [
+    (
+      id: 'all',
+      shortLabel: 'Tất cả',
+      label: 'Tất cả thông tin',
+      icon: Icons.manage_search_rounded,
+      hint: 'Tên, bản/địa chỉ, SĐT, ngày sinh...'
+    ),
+    (
+      id: 'name',
+      shortLabel: 'Họ tên',
+      label: 'Họ và tên',
+      icon: Icons.person_outline_rounded,
+      hint: 'Nhập họ và tên học sinh...'
+    ),
+    (
+      id: 'address',
+      shortLabel: 'Địa chỉ',
+      label: 'Địa chỉ / Bản',
+      icon: Icons.location_on_outlined,
+      hint: 'Chọn bản bên dưới hoặc nhập địa chỉ...'
+    ),
+    (
+      id: 'phone',
+      shortLabel: 'SĐT',
+      label: 'Số điện thoại',
+      icon: Icons.phone_outlined,
+      hint: 'Nhập SĐT học sinh hoặc phụ huynh...'
+    ),
+    (
+      id: 'dob',
+      shortLabel: 'Ngày sinh',
+      label: 'Ngày / Năm sinh',
+      icon: Icons.cake_outlined,
+      hint: 'Chọn năm sinh hoặc nhập dd/mm/yyyy...'
+    ),
+    (
+      id: 'parents',
+      shortLabel: 'Phụ huynh',
+      label: 'Phụ huynh / Giám hộ',
+      icon: Icons.family_restroom_rounded,
+      hint: 'Nhập tên bố, mẹ hoặc giám hộ...'
+    ),
+    (
+      id: 'code',
+      shortLabel: 'Mã/CCCD',
+      label: 'Mã HS / CCCD',
+      icon: Icons.badge_outlined,
+      hint: 'Nhập mã học sinh hoặc số CCCD...'
+    ),
+    (
+      id: 'ethnic',
+      shortLabel: 'Dân tộc',
+      label: 'Dân tộc',
+      icon: Icons.groups_outlined,
+      hint: 'Chọn dân tộc bên dưới hoặc nhập...'
+    ),
+    (
+      id: 'gender',
+      shortLabel: 'Giới tính',
+      label: 'Giới tính',
+      icon: Icons.wc_rounded,
+      hint: 'Chọn Nam / Nữ bên dưới...'
+    ),
+    (
+      id: 'boarding',
+      shortLabel: 'Bán trú',
+      label: 'Bán trú / Ngoại trú',
+      icon: Icons.home_work_outlined,
+      hint: 'Chọn Bán trú / Ngoại trú bên dưới...'
+    ),
+  ];
+
   String _selectedClass = 'ALL';
+  String _searchScope = 'all';
   String _query = '';
   bool _searchingOnline = false;
   List<Map<String, dynamic>> _onlineResults = [];
@@ -59,6 +276,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
 
   List<_IndexedStudent> _indexedStudents = const [];
   List<String> _cachedClasses = const [];
+  bool _hasExtendedProfileCache = false;
 
   @override
   void initState() {
@@ -78,20 +296,56 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   void _rebuildStudentIndex() {
     final classSet = <String>{};
     final out = <_IndexedStudent>[];
+    var hasExt = false;
     for (final s in widget.data.students) {
       classSet.add(s.lop);
+      if (s.hasExtendedInfo) hasExt = true;
       final n = OfflineCacheService.normalizeVn(s.hoTen).trim();
       final c = OfflineCacheService.normalizeVn(s.lop).trim();
+      final addr = OfflineCacheService.normalizeVn(s.diaChi).trim();
+      final phone = OfflineCacheService.normalizeVn(s.sdt).trim();
+      final dob = OfflineCacheService.normalizeVn(s.ngaySinh).trim();
+      final parents = OfflineCacheService.normalizeVn(
+        '${s.hoTenBo} ${s.hoTenMe} ${s.nguoiGiamHo}',
+      ).trim();
+      final code = OfflineCacheService.normalizeVn(
+        '${s.maHs} ${s.cccd}',
+      ).trim();
+      final ethnic = OfflineCacheService.normalizeVn(s.danToc).trim();
+      final gender = OfflineCacheService.normalizeVn(s.gioiTinh).trim();
+      final boarding = s.isBoarding ? 'ban tru' : '';
+      final all = [
+        n,
+        c,
+        addr,
+        phone,
+        dob,
+        parents,
+        code,
+        ethnic,
+        gender,
+        boarding,
+      ].where((e) => e.isNotEmpty).join(' ');
       out.add(_IndexedStudent(
         student: s,
         normName: n,
         normClass: c,
+        normAddress: addr,
+        normPhone: phone,
+        normDob: dob,
+        normParents: parents,
+        normCode: code,
+        normEthnic: ethnic,
+        normGender: gender,
+        normBoarding: boarding,
+        normSearchAll: all,
         key: '$n|$c',
       ));
     }
     final sortedClasses = classSet.toList()..sort();
     _indexedStudents = out;
     _cachedClasses = sortedClasses;
+    _hasExtendedProfileCache = hasExt;
   }
 
   Future<void> _refreshFaceCount() async {
@@ -434,7 +688,16 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
       _searchingOnline = true;
       _showingOnline = true;
     });
-    final res = await widget.onSearchOnline(q);
+    final res = widget.onSearchOnlineScoped != null
+        ? await widget.onSearchOnlineScoped!(
+            q,
+            lop: _selectedClass != 'ALL' ? _selectedClass : null,
+            searchField: _searchScope,
+          )
+        : await widget.onSearchOnline(
+            q,
+            lop: _selectedClass != 'ALL' ? _selectedClass : null,
+          );
     if (!mounted) return;
     setState(() {
       _searchingOnline = false;
@@ -451,6 +714,122 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
         SnackBar(content: Text(res['error'].toString())),
       );
     }
+  }
+
+  List<({String label, String query, int count})> _buildQuickFilterOptions() {
+    if (!const {'gender', 'boarding', 'ethnic', 'dob', 'address', 'className'}
+        .contains(_searchScope)) {
+      return const [];
+    }
+    final pool = _selectedClass == 'ALL'
+        ? _indexedStudents
+        : _indexedStudents.where((e) => e.student.lop == _selectedClass);
+
+    if (_searchScope == 'gender') {
+      int nam = 0, nu = 0;
+      for (final item in pool) {
+        if (item.normGender == 'nam') {
+          nam++;
+        } else if (item.normGender == 'nu') {
+          nu++;
+        }
+      }
+      return [
+        if (nam > 0) (label: 'Nam', query: 'Nam', count: nam),
+        if (nu > 0) (label: 'Nữ', query: 'Nữ', count: nu),
+      ];
+    }
+
+    if (_searchScope == 'boarding') {
+      int bt = 0, nt = 0;
+      for (final item in pool) {
+        if (item.student.isBoarding) {
+          bt++;
+        } else {
+          nt++;
+        }
+      }
+      return [
+        (label: 'Bán trú', query: 'Bán trú', count: bt),
+        (label: 'Ngoại trú', query: 'Không', count: nt),
+      ];
+    }
+
+    if (_searchScope == 'ethnic') {
+      final counts = <String, ({String display, int count})>{};
+      for (final item in pool) {
+        final raw = item.student.danToc.trim();
+        final norm = item.normEthnic;
+        if (raw.isEmpty || norm.isEmpty) continue;
+        final prev = counts[norm];
+        counts[norm] = (display: prev?.display ?? raw, count: (prev?.count ?? 0) + 1);
+      }
+      final list = counts.values.toList()
+        ..sort((a, b) => b.count.compareTo(a.count));
+      return list
+          .map((e) => (label: e.display, query: e.display, count: e.count))
+          .toList();
+    }
+
+    if (_searchScope == 'dob') {
+      final counts = <String, int>{};
+      final yearRe = RegExp(r'\b(19\d{2}|20\d{2})\b');
+      for (final item in pool) {
+        final m = yearRe.firstMatch(item.student.ngaySinh);
+        if (m == null) continue;
+        final y = m.group(1)!;
+        counts[y] = (counts[y] ?? 0) + 1;
+      }
+      final years = counts.keys.toList()..sort();
+      return years
+          .map((y) => (label: y, query: y, count: counts[y]!))
+          .toList();
+    }
+
+    if (_searchScope == 'address') {
+      final counts = <String, ({String display, int count})>{};
+      for (final item in pool) {
+        final rawAddr = item.student.diaChi.trim();
+        if (rawAddr.isEmpty) continue;
+        final parts = rawAddr
+            .split(RegExp(r'[•,;]+'))
+            .map((p) => p.trim())
+            .where((p) => p.length >= 2)
+            .toList();
+        final seenInStudent = <String>{};
+        for (final p in parts) {
+          final norm = OfflineCacheService.normalizeVn(p).trim();
+          if (norm.length < 2 || seenInStudent.contains(norm)) continue;
+          seenInStudent.add(norm);
+          final prev = counts[norm];
+          counts[norm] = (
+            display: prev?.display ?? p,
+            count: (prev?.count ?? 0) + 1,
+          );
+        }
+      }
+      final list = counts.values.where((e) => e.count >= 2).toList()
+        ..sort((a, b) => b.count.compareTo(a.count));
+      return list
+          .take(15)
+          .map((e) => (label: e.display, query: e.display, count: e.count))
+          .toList();
+    }
+
+    if (_searchScope == 'className') {
+      final counts = <String, int>{};
+      for (final item in _indexedStudents) {
+        final c = item.student.lop.trim();
+        if (c.isEmpty) continue;
+        counts[c] = (counts[c] ?? 0) + 1;
+      }
+      final cls = counts.keys.toList()..sort();
+      return cls
+          .map((c) => (label: c, query: c, count: counts[c]!))
+          .toList();
+    }
+
+    return const [];
   }
 
   String _pickField(Map<String, dynamic> m, List<String> keys) {
@@ -770,13 +1149,20 @@ Future<void> _openStudentProfileSheet({
     final classes = _cachedClasses;
 
     final normQuery = OfflineCacheService.normalizeVn(_query).trim();
+    final queryTokens = normQuery.isEmpty
+        ? const <String>[]
+        : normQuery.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+    final currentScopeMeta = _searchScopes.firstWhere(
+      (s) => s.id == _searchScope,
+      orElse: () => _searchScopes.first,
+    );
+    final quickOptions = _buildQuickFilterOptions();
     final offlineResults = _indexedStudents.where((item) {
       if (_selectedClass != 'ALL' && item.student.lop != _selectedClass) {
         return false;
       }
-      if (normQuery.isEmpty) return true;
-      return item.normName.contains(normQuery) ||
-          item.normClass.contains(normQuery);
+      if (queryTokens.isEmpty) return true;
+      return item.matchesTokens(queryTokens, scope: _searchScope);
     }).toList();
 
     return Column(
@@ -786,33 +1172,164 @@ Future<void> _openStudentProfileSheet({
           child: Row(
             children: [
               Expanded(
-                child: TextField(
-                  controller: _searchCtrl,
-                  textInputAction: TextInputAction.search,
-                  onSubmitted: (_) => _runOnlineSearch(),
-                  onChanged: (v) {
-                    setState(() {
-                      _query = v;
-                      if (v.trim().isEmpty) _showingOnline = false;
-                    });
-                  },
-                  decoration: InputDecoration(
-                    hintText: 'Tìm tên học sinh hoặc lớp...',
-                    prefixIcon: const Icon(Icons.search_rounded),
-                    suffixIcon: _query.isNotEmpty
-                        ? IconButton(
-                            icon: const Icon(Icons.clear_rounded),
-                            onPressed: () {
-                              _searchCtrl.clear();
-                              setState(() {
-                                _query = '';
-                                _showingOnline = false;
-                                _onlineResults = [];
-                              });
-                            },
-                          )
-                        : null,
-                    isDense: true,
+                child: Container(
+                  height: 44,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).brightness == Brightness.dark
+                        ? const Color(0xFF0F172A)
+                        : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                    borderRadius: BorderRadius.circular(14),
+                    border: Border.all(
+                      color: _searchScope != 'all'
+                          ? cs.primary.withValues(alpha: 0.75)
+                          : cs.outlineVariant.withValues(alpha: 0.6),
+                      width: _searchScope != 'all' ? 1.4 : 1.0,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      PopupMenuButton<String>(
+                        tooltip: 'Chọn mục tìm kiếm',
+                        initialValue: _searchScope,
+                        onSelected: (val) {
+                          if (val == _searchScope) return;
+                          _searchCtrl.clear();
+                          setState(() {
+                            _searchScope = val;
+                            _query = '';
+                            _showingOnline = false;
+                            _onlineResults = [];
+                          });
+                        },
+                        itemBuilder: (ctx) => _searchScopes
+                            .map(
+                              (s) => PopupMenuItem<String>(
+                                value: s.id,
+                                height: 42,
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      s.icon,
+                                      size: 18,
+                                      color: s.id == _searchScope
+                                          ? cs.primary
+                                          : cs.onSurfaceVariant,
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
+                                        s.label,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: s.id == _searchScope
+                                              ? FontWeight.w700
+                                              : FontWeight.w500,
+                                          color: s.id == _searchScope
+                                              ? cs.primary
+                                              : null,
+                                        ),
+                                      ),
+                                    ),
+                                    if (s.id == _searchScope)
+                                      Icon(Icons.check_rounded,
+                                          size: 16, color: cs.primary),
+                                  ],
+                                ),
+                              ),
+                            )
+                            .toList(),
+                        child: Container(
+                          height: 36,
+                          margin: const EdgeInsets.only(left: 4),
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                          decoration: BoxDecoration(
+                            color: _searchScope != 'all'
+                                ? cs.primary.withValues(alpha: 0.14)
+                                : cs.surfaceContainerHighest
+                                    .withValues(alpha: 0.65),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                currentScopeMeta.icon,
+                                size: 15,
+                                color: _searchScope != 'all'
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
+                              ),
+                              const SizedBox(width: 4),
+                              Text(
+                                currentScopeMeta.shortLabel,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: _searchScope != 'all'
+                                      ? cs.primary
+                                      : cs.onSurface,
+                                ),
+                              ),
+                              Icon(
+                                Icons.arrow_drop_down_rounded,
+                                size: 18,
+                                color: _searchScope != 'all'
+                                    ? cs.primary
+                                    : cs.onSurfaceVariant,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      Expanded(
+                        child: TextField(
+                          controller: _searchCtrl,
+                          textInputAction: TextInputAction.search,
+                          onSubmitted: (_) => _runOnlineSearch(),
+                          onChanged: (v) {
+                            setState(() {
+                              _query = v;
+                              if (v.trim().isEmpty) _showingOnline = false;
+                            });
+                          },
+                          style: const TextStyle(fontSize: 13.5),
+                          decoration: InputDecoration(
+                            hintText: currentScopeMeta.hint,
+                            hintStyle: TextStyle(
+                              fontSize: 12.5,
+                              color: cs.onSurfaceVariant.withValues(alpha: 0.75),
+                            ),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 10,
+                            ),
+                            suffixIcon: _query.isNotEmpty
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear_rounded,
+                                        size: 18),
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 32,
+                                      minHeight: 32,
+                                    ),
+                                    onPressed: () {
+                                      _searchCtrl.clear();
+                                      setState(() {
+                                        _query = '';
+                                        _showingOnline = false;
+                                        _onlineResults = [];
+                                      });
+                                    },
+                                  )
+                                : null,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ),
@@ -820,8 +1337,11 @@ Future<void> _openStudentProfileSheet({
               FilledButton(
                 onPressed: _searchingOnline ? null : _runOnlineSearch,
                 style: FilledButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 12, vertical: 12),
+                  minimumSize: const Size(0, 44),
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                 ),
                 child: _searchingOnline
                     ? const SizedBox(
@@ -830,12 +1350,17 @@ Future<void> _openStudentProfileSheet({
                         child: CircularProgressIndicator(
                             strokeWidth: 2, color: Colors.white),
                       )
-                    : const Text('Tìm vnEdu'),
+                    : const Text('vnEdu',
+                        style: TextStyle(fontWeight: FontWeight.w700)),
               ),
               const SizedBox(width: 4),
               IconButton.filledTonal(
                 tooltip: 'Đồng bộ nhanh DS học sinh',
                 style: IconButton.styleFrom(
+                  minimumSize: const Size(42, 44),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
                   backgroundColor: Theme.of(context).brightness == Brightness.dark
                       ? const Color(0xFF059669).withValues(alpha: 0.25)
                       : const Color(0xFFD1FAE5),
@@ -844,11 +1369,48 @@ Future<void> _openStudentProfileSheet({
                       : const Color(0xFF059669),
                 ),
                 onPressed: widget.onSyncStudents,
-                icon: const Icon(Icons.bolt_rounded),
+                icon: const Icon(Icons.bolt_rounded, size: 20),
               ),
             ],
           ),
         ),
+
+        if (!_showingOnline && quickOptions.isNotEmpty)
+          SizedBox(
+            height: 36,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+              itemCount: quickOptions.length,
+              separatorBuilder: (_, __) => const SizedBox(width: 6),
+              itemBuilder: (ctx, i) {
+                final opt = quickOptions[i];
+                final isSelected = OfflineCacheService.normalizeVn(_query)
+                        .trim() ==
+                    OfflineCacheService.normalizeVn(opt.query).trim();
+                return FilterChip(
+                  selected: isSelected,
+                  visualDensity: VisualDensity.compact,
+                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  label: Text(
+                    '${opt.label} (${opt.count})',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  onSelected: (_) {
+                    final next = isSelected ? '' : opt.query;
+                    _searchCtrl.text = next;
+                    _searchCtrl.selection = TextSelection.collapsed(
+                      offset: next.length,
+                    );
+                    setState(() {
+                      _query = next;
+                      _showingOnline = false;
+                    });
+                  },
+                );
+              },
+            ),
+          ),
 
         if (Platform.isAndroid)
           ValueListenableBuilder<FaceBgSyncState>(
@@ -939,7 +1501,9 @@ Future<void> _openStudentProfileSheet({
                   padding: const EdgeInsets.only(right: 6),
                   child: ChoiceChip(
                     selected: _selectedClass == 'ALL',
-                    label: Text('Tất cả (${widget.data.students.length})'),
+                    label: Text(_query.trim().isNotEmpty
+                        ? 'Khớp (${offlineResults.length}/${widget.data.students.length})'
+                        : 'Tất cả (${widget.data.students.length})'),
                     onSelected: (_) => setState(() => _selectedClass = 'ALL'),
                   ),
                 ),
@@ -1024,8 +1588,20 @@ Future<void> _openStudentProfileSheet({
                                 m, ['full_name', 'ho_ten', 'ten', 'name']);
                             final lop = _pickField(
                                 m, ['ten_lop', 'lop', 'class_name', 'lop_hoc']);
-                            final dob = _pickField(
-                                m, ['ngay_sinh', 'birthday', 'dob']);
+                            final dob = _formatDateVnQuick(_pickField(
+                                m, ['ngay_sinh_text', 'ngay_sinh', 'birthday', 'dob']));
+                            final addr = _pickField(m, [
+                              'dia_chi',
+                              'dia_chi2',
+                              'cho_o_hien_nay',
+                              'ho_khau',
+                            ]);
+                            final sdt = _pickField(m, [
+                              'sll_mobile',
+                              'so_dien_thoai_lien_lac',
+                              'dien_thoai',
+                              'sdt',
+                            ]);
                             return Card(
                               margin: const EdgeInsets.only(bottom: 6),
                               child: ListTile(
@@ -1047,10 +1623,27 @@ Future<void> _openStudentProfileSheet({
                                   style: const TextStyle(
                                       fontWeight: FontWeight.w700),
                                 ),
-                                subtitle: Text(
-                                  'Lớp ${lop.isNotEmpty ? lop : "—"}'
-                                  '${dob.isNotEmpty ? " • NS: $dob" : ""}',
-                                  style: const TextStyle(fontSize: 12),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Lớp ${lop.isNotEmpty ? lop : "—"}'
+                                      '${dob.isNotEmpty ? " • NS: $dob" : ""}'
+                                      '${sdt.isNotEmpty ? " • $sdt" : ""}',
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
+                                    if (addr.isNotEmpty)
+                                      Text(
+                                        '📍 $addr',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                                 trailing: IconButton(
                                   tooltip: 'Chia sẻ thông tin & ảnh học sinh',
@@ -1094,9 +1687,56 @@ Future<void> _openStudentProfileSheet({
                     )
                   : offlineResults.isEmpty
                       ? Center(
-                          child: Text(
-                            'Không tìm thấy học sinh phù hợp với "$_query".',
-                            style: TextStyle(color: cs.onSurfaceVariant),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 24),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  'Không tìm thấy học sinh phù hợp với "$_query".',
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(color: cs.onSurfaceVariant),
+                                ),
+                                if (!_hasExtendedProfileCache &&
+                                    _query.trim().isNotEmpty) ...[
+                                  const SizedBox(height: 10),
+                                  Text(
+                                    'Dữ liệu offline cũ chỉ mới lưu Họ tên & Lớp. Hãy bấm Đồng bộ (⚡) 1 lần để tải thêm Địa chỉ, SĐT, Ngày sinh, Phụ huynh cho tìm kiếm offline.',
+                                    textAlign: TextAlign.center,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      color: cs.onSurfaceVariant
+                                          .withValues(alpha: 0.85),
+                                    ),
+                                  ),
+                                ],
+                                if (_query.trim().length >= 2) ...[
+                                  const SizedBox(height: 12),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 8,
+                                    alignment: WrapAlignment.center,
+                                    children: [
+                                      if (!_hasExtendedProfileCache)
+                                        FilledButton.tonalIcon(
+                                          onPressed: widget.onSyncStudents,
+                                          icon: const Icon(Icons.bolt_rounded,
+                                              size: 16),
+                                          label: const Text('Đồng bộ ngay'),
+                                        ),
+                                      OutlinedButton.icon(
+                                        onPressed: _searchingOnline
+                                            ? null
+                                            : _runOnlineSearch,
+                                        icon: const Icon(Icons.search_rounded,
+                                            size: 16),
+                                        label: const Text('Tìm trên vnEdu'),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ],
+                            ),
                           ),
                         )
                       : ValueListenableBuilder<FaceBgSyncState>(
@@ -1148,44 +1788,98 @@ Future<void> _openStudentProfileSheet({
                                       style: const TextStyle(
                                           fontWeight: FontWeight.w700),
                                     ),
-                                    subtitle: Row(
-                                      children: [
-                                        Text(
-                                          'Lớp ${st.lop}',
-                                          style: const TextStyle(fontSize: 12),
-                                        ),
-                                        if (hasFace) ...[
-                                          const SizedBox(width: 8),
-                                          Container(
-                                            padding: const EdgeInsets.symmetric(
-                                                horizontal: 6, vertical: 1.5),
-                                            decoration: BoxDecoration(
-                                              color: badgeBg,
-                                              borderRadius:
-                                                  BorderRadius.circular(6),
-                                            ),
-                                            child: Row(
-                                              mainAxisSize: MainAxisSize.min,
+                                    subtitle: Builder(
+                                      builder: (_) {
+                                        final matchedHint =
+                                            indexed.matchedDetailHint(
+                                          queryTokens,
+                                          scope: _searchScope,
+                                        );
+                                        final secondaryMeta = matchedHint.isNotEmpty
+                                            ? matchedHint
+                                            : (st.diaChi.isNotEmpty
+                                                ? '📍 ${st.diaChi}'
+                                                : '');
+                                        return Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Row(
                                               children: [
-                                                Icon(
-                                                  Icons.face_retouching_natural_rounded,
-                                                  size: 11,
-                                                  color: badgeColor,
-                                                ),
-                                                const SizedBox(width: 3),
-                                                Text(
-                                                  'Đã có ảnh',
-                                                  style: TextStyle(
-                                                    fontSize: 10.5,
-                                                    fontWeight: FontWeight.w700,
-                                                    color: badgeColor,
+                                                Flexible(
+                                                  child: Text(
+                                                    'Lớp ${st.lop}'
+                                                    '${st.ngaySinh.isNotEmpty ? " • ${st.ngaySinh}" : ""}',
+                                                    overflow:
+                                                        TextOverflow.ellipsis,
+                                                    style: const TextStyle(
+                                                        fontSize: 12),
                                                   ),
                                                 ),
+                                                if (hasFace) ...[
+                                                  const SizedBox(width: 8),
+                                                  Container(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 1.5),
+                                                    decoration: BoxDecoration(
+                                                      color: badgeBg,
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              6),
+                                                    ),
+                                                    child: Row(
+                                                      mainAxisSize:
+                                                          MainAxisSize.min,
+                                                      children: [
+                                                        Icon(
+                                                          Icons
+                                                              .face_retouching_natural_rounded,
+                                                          size: 11,
+                                                          color: badgeColor,
+                                                        ),
+                                                        const SizedBox(width: 3),
+                                                        Text(
+                                                          'Đã có ảnh',
+                                                          style: TextStyle(
+                                                            fontSize: 10.5,
+                                                            fontWeight:
+                                                                FontWeight.w700,
+                                                            color: badgeColor,
+                                                          ),
+                                                        ),
+                                                      ],
+                                                    ),
+                                                  ),
+                                                ],
                                               ],
                                             ),
-                                          ),
-                                        ],
-                                      ],
+                                            if (secondaryMeta.isNotEmpty)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                    top: 2),
+                                                child: Text(
+                                                  secondaryMeta,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight:
+                                                        matchedHint.isNotEmpty
+                                                            ? FontWeight.w600
+                                                            : FontWeight.normal,
+                                                    color: matchedHint.isNotEmpty
+                                                        ? cs.primary
+                                                        : cs.onSurfaceVariant,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        );
+                                      },
                                     ),
                                 trailing: IconButton(
                                   tooltip: 'Chia sẻ thông tin & ảnh học sinh',

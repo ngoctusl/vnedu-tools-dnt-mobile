@@ -144,6 +144,17 @@ class StudentEntry {
   final int classTotal;
   final int classFemale;
   final int classBoarding;
+  final String ngaySinh;
+  final String gioiTinh;
+  final String danToc;
+  final String diaChi;
+  final String maHs;
+  final String cccd;
+  final String sdt;
+  final String hoTenBo;
+  final String hoTenMe;
+  final String nguoiGiamHo;
+  final bool isBoarding;
 
   const StudentEntry({
     required this.hoTen,
@@ -151,7 +162,31 @@ class StudentEntry {
     this.classTotal = 0,
     this.classFemale = 0,
     this.classBoarding = 0,
+    this.ngaySinh = '',
+    this.gioiTinh = '',
+    this.danToc = '',
+    this.diaChi = '',
+    this.maHs = '',
+    this.cccd = '',
+    this.sdt = '',
+    this.hoTenBo = '',
+    this.hoTenMe = '',
+    this.nguoiGiamHo = '',
+    this.isBoarding = false,
   });
+
+  bool get hasExtendedInfo =>
+      ngaySinh.isNotEmpty ||
+      gioiTinh.isNotEmpty ||
+      danToc.isNotEmpty ||
+      diaChi.isNotEmpty ||
+      maHs.isNotEmpty ||
+      cccd.isNotEmpty ||
+      sdt.isNotEmpty ||
+      hoTenBo.isNotEmpty ||
+      hoTenMe.isNotEmpty ||
+      nguoiGiamHo.isNotEmpty ||
+      isBoarding;
 }
 
 class LocalLbgEdit {
@@ -296,6 +331,7 @@ class OfflineCacheService {
       'lbgApprovalStatus',
       'unsignedAlertsData',
       'savedStudentsByClass',
+      'savedStudentProfilesByClass',
       'studentClassStats',
       'studentsMeta',
       'savedConfig',
@@ -534,6 +570,7 @@ class OfflineCacheService {
 
     // Students
     final rawStudents = data['savedStudentsByClass'];
+    final rawStudentProfiles = data['savedStudentProfilesByClass'];
     final rawStats = data['studentClassStats'];
     final studentsMeta = data['studentsMeta'] is Map
         ? Map<String, dynamic>.from(data['studentsMeta'] as Map)
@@ -550,20 +587,56 @@ class OfflineCacheService {
       }
     }
 
+    final profileLookup = <String, Map<String, Map<String, dynamic>>>{};
+    if (rawStudentProfiles is Map) {
+      for (final e in rawStudentProfiles.entries) {
+        final lop = e.key.toString();
+        final byName = <String, Map<String, dynamic>>{};
+        if (e.value is List) {
+          for (final item in (e.value as List)) {
+            if (item is Map) {
+              final m = Map<String, dynamic>.from(item);
+              final nameKey = normalizeVn((m['n'] ?? m['hoTen'] ?? '').toString()).trim();
+              if (nameKey.isNotEmpty) {
+                byName[nameKey] = m;
+              }
+            }
+          }
+        }
+        profileLookup[lop] = byName;
+      }
+    }
+
     final students = <StudentEntry>[];
     if (rawStudents is Map) {
       for (final e in rawStudents.entries) {
         final lop = e.key.toString();
         final st = classStats[lop] ?? const {};
         final list = e.value is List ? (e.value as List) : const [];
+        final clsProf = profileLookup[lop] ?? const <String, Map<String, dynamic>>{};
         for (final name in list) {
+          final hoTenStr = name.toString();
+          final prof = clsProf[normalizeVn(hoTenStr).trim()];
+          final btVal = prof?['bt'];
+          final isBoarding = btVal == 1 || btVal == true || btVal == '1';
           students.add(
             StudentEntry(
-              hoTen: name.toString(),
+              hoTen: hoTenStr,
               lop: lop,
               classTotal: (st['total'] as num?)?.toInt() ?? list.length,
               classFemale: (st['female'] as num?)?.toInt() ?? 0,
               classBoarding: (st['boarding'] as num?)?.toInt() ?? 0,
+              ngaySinh: (prof?['ns'] ?? '').toString().trim(),
+              gioiTinh: (prof?['gt'] ?? '').toString().trim(),
+              danToc: (prof?['dt'] ?? '').toString().trim(),
+              diaChi: (prof?['dc'] ?? '').toString().trim(),
+              maHs: (prof?['ma'] ?? '').toString().trim(),
+              cccd: (prof?['cccd'] ?? '').toString().trim(),
+              sdt: (prof?['sdt'] ?? '').toString().trim(),
+              hoTenBo: (prof?['bo'] ?? '').toString().trim(),
+              hoTenMe: (prof?['me'] ?? '').toString().trim(),
+              nguoiGiamHo: (prof?['gh'] ?? '').toString().trim(),
+              isBoarding: isBoarding,
             ),
           );
         }

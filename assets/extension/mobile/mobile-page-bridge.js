@@ -553,7 +553,8 @@
     };
   }
 
-  async function searchStudentsOnline(pattern, lopHint) {
+  async function searchStudentsOnline(pattern, lopHint, fieldHint) {
+    const searchField = String(fieldHint || 'all').trim() || 'all';
     const origin = getOrigin();
     const { info, token, uid, year, classes } = await getAuthContext();
     if (!token) {
@@ -570,7 +571,8 @@
     const siteId = String(info.truongId || window.phpviet_site_id || '').trim();
     let rows = [];
 
-    // 1. Try vnEdu edu.hoc_sinh.search (supports aRoot / data / rows / result)
+    // 1. Try vnEdu edu.hoc_sinh.search (supports aRoot / data / rows / result) — only for all/name/code
+    if (searchField === 'all' || searchField === 'name' || searchField === 'code') {
     try {
       const qs = new URLSearchParams({
         call: 'edu.hoc_sinh.search',
@@ -598,6 +600,7 @@
         } catch (_) {}
       }
     } catch (_) {}
+    }
 
     // 2. Fallback: query edu.hoc_sinh.getHocSinh directly by class (proven working API on vnEdu v5)
     if (rows.length === 0 && classes.length > 0) {
@@ -656,10 +659,114 @@
               )
                 .replace(/\s+/g, ' ')
                 .trim();
-              if (
-                normVn(fullName).includes(qNorm) ||
-                normVn(tenLop).includes(qNorm)
-              ) {
+              const gtRaw = normVn(item.gioi_tinh || item.ten_gioi_tinh || item.sex || item.gender || '');
+              const gtText = (gtRaw === '0' || gtRaw === 'nu' || gtRaw === 'female' || gtRaw === 'f')
+                ? 'nu'
+                : ((gtRaw === '1' || gtRaw === 'nam' || gtRaw === 'male' || gtRaw === 'm') ? 'nam' : gtRaw);
+              const btRaw = normVn(item.ban_tru || item.is_ban_tru || item.hs_ban_tru || item.loai_cu_tru_text || '');
+              const btText = (btRaw && btRaw !== '0' && btRaw !== 'false' && btRaw !== 'khong' && btRaw !== 'ngoai tru')
+                ? `${btRaw} ban tru`
+                : btRaw;
+              const searchable = normVn([
+                fullName,
+                tenLop,
+                item.ma_hoc_sinh,
+                item.ma_hs,
+                item.student_code,
+                item.ngay_sinh_text,
+                item.ngay_sinh,
+                item.birthday,
+                item.dob,
+                gtText,
+                item.dan_toc,
+                item.ten_dan_toc,
+                item.so_dinh_danh_ca_nhan,
+                item.so_dinh_danh,
+                item.ma_dinh_danh,
+                item.citizen_id,
+                item.cccd,
+                item.so_cmnd,
+                item.cmt,
+                item.sll_mobile,
+                item.so_dien_thoai_lien_lac,
+                item.sdt_lien_lac,
+                item.dien_thoai_lien_lac,
+                item.dien_thoai_gia_dinh,
+                item.dien_thoai_phu_huynh,
+                item.dien_thoai,
+                item.sdt,
+                item.so_dien_thoai,
+                item.dia_chi,
+                item.dia_chi2,
+                item.cho_o_hien_nay,
+                item.cho_o_hien_tai,
+                item.ho_khau,
+                item.noi_sinh,
+                item.ho_ten_bo,
+                item.ho_ten_cha,
+                item.ten_bo,
+                item.ten_cha,
+                item.dien_thoai_bo,
+                item.dien_thoai_cha,
+                item.sdt_bo,
+                item.ho_ten_me,
+                item.ten_me,
+                item.dien_thoai_me,
+                item.sdt_me,
+                item.ho_ten_nguoi_giam_ho,
+                item.nguoi_giam_ho,
+                item.dien_thoai_nguoi_giam_ho,
+                btText,
+              ].filter(Boolean).join(' '));
+              const fName = normVn(fullName);
+              const fClass = normVn(tenLop);
+              const fAddr = normVn([
+                item.dia_chi, item.dia_chi2, item.cho_o_hien_nay,
+                item.cho_o_hien_tai, item.ho_khau, item.noi_sinh,
+              ].filter(Boolean).join(' '));
+              const fPhone = normVn([
+                item.sll_mobile, item.so_dien_thoai_lien_lac, item.sdt_lien_lac,
+                item.dien_thoai_lien_lac, item.dien_thoai_gia_dinh, item.dien_thoai_phu_huynh,
+                item.dien_thoai, item.sdt, item.so_dien_thoai,
+                item.dien_thoai_bo, item.dien_thoai_cha, item.sdt_bo,
+                item.dien_thoai_me, item.sdt_me, item.dien_thoai_nguoi_giam_ho,
+              ].filter(Boolean).join(' '));
+              const fDob = normVn([
+                item.ngay_sinh_text, item.ngay_sinh, item.birthday, item.dob,
+              ].filter(Boolean).join(' '));
+              const fParents = normVn([
+                item.ho_ten_bo, item.ho_ten_cha, item.ten_bo, item.ten_cha,
+                item.ho_ten_me, item.ten_me,
+                item.ho_ten_nguoi_giam_ho, item.nguoi_giam_ho,
+              ].filter(Boolean).join(' '));
+              const fCode = normVn([
+                item.ma_hoc_sinh, item.ma_hs, item.student_code,
+                item.so_dinh_danh_ca_nhan, item.so_dinh_danh, item.ma_dinh_danh,
+                item.citizen_id, item.cccd, item.so_cmnd, item.cmt,
+              ].filter(Boolean).join(' '));
+              const fEthnic = normVn([item.dan_toc, item.ten_dan_toc].filter(Boolean).join(' '));
+              const isBoardingFlag = Boolean(btRaw && btRaw !== '0' && btRaw !== 'false' && btRaw !== 'khong' && btRaw !== 'ngoai tru');
+
+              const qTokens = qNorm.split(/\s+/).filter(Boolean);
+              let matched = false;
+              if (qTokens.length > 0) {
+                if (searchField === 'name') matched = qTokens.every((tk) => fName.includes(tk));
+                else if (searchField === 'className') matched = qTokens.every((tk) => fClass.includes(tk));
+                else if (searchField === 'address') matched = qTokens.every((tk) => fAddr.includes(tk));
+                else if (searchField === 'phone') matched = qTokens.every((tk) => fPhone.includes(tk));
+                else if (searchField === 'dob') matched = qTokens.every((tk) => fDob.includes(tk));
+                else if (searchField === 'parents') matched = qTokens.every((tk) => fParents.includes(tk));
+                else if (searchField === 'code') matched = qTokens.every((tk) => fCode.includes(tk));
+                else if (searchField === 'ethnic') matched = qTokens.every((tk) => fEthnic.includes(tk));
+                else if (searchField === 'gender') matched = qTokens.every((tk) => gtText.includes(tk));
+                else if (searchField === 'boarding') {
+                  if (qTokens.some((tk) => tk === 'khong' || tk === 'ngoai' || tk === '0')) matched = !isBoardingFlag;
+                  else matched = isBoardingFlag;
+                } else {
+                  matched = qTokens.every((tk) => searchable.includes(tk));
+                }
+              }
+              if (matched) {
                 found.push(
                   Object.assign({}, item, {
                     full_name: fullName,
@@ -674,7 +781,7 @@
         }
       });
       await Promise.all(workers);
-      rows = found.slice(0, 40);
+      rows = found.slice(0, 60);
     }
 
     return { ok: true, items: rows };
@@ -4789,7 +4896,9 @@
           (request.payload && request.payload.pattern) || request.pattern || '';
         const lopHint =
           (request.payload && request.payload.lop) || request.lop || '';
-        searchStudentsOnline(pattern, lopHint)
+        const fieldHint =
+          (request.payload && request.payload.field) || request.field || 'all';
+        searchStudentsOnline(pattern, lopHint, fieldHint)
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

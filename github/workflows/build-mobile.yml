@@ -1,0 +1,195 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [ main, master ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  get-version:
+    name: Read App Version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.ver.outputs.version }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Extract version from pubspec.yaml
+        id: ver
+        run: |
+          VER=$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:\s*([^+[:space:]]+).*/\1/')
+          echo "version=$VER" >> "$GITHUB_OUTPUT"
+          echo "Detected version: v$VER"
+
+  build-android:
+    name: Build Android (.apk)
+    needs: [ get-version ]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('**/pubspec.lock', '**/pubspec.yaml') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate platform files
+        run: flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=android,ios .
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Configure Android & sync version
+        run: python3 scripts/configure_platforms.py
+
+      - name: Generate app icons
+        run: dart run flutter_launcher_icons
+
+      - name: Build Android Release APK
+        run: |
+          for attempt in 1 2 3; do
+            echo "Build attempt $attempt/3..."
+            if flutter build apk --release; then
+              exit 0
+            fi
+            echo "Build failed, waiting 15s before retry..."
+            sleep 15
+          done
+          exit 1
+
+      - name: Rename APK with version
+        run: cp build/app/outputs/flutter-apk/app-release.apk "VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk"
+
+      - name: Upload Android APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android-APK
+          path: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk
+
+  build-ios:
+    if: false # Tam thoi tat build iOS IPA theo yeu cau; bat lai khi can
+    name: Build iOS (.ipa unsigned)
+    needs: [ get-version ]
+    runs-on: macos-latest
+    continue-on-error: true
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Generate platform files
+        run: flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=android,ios .
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Configure iOS & sync version
+        run: python3 scripts/configure_platforms.py
+
+      - name: Generate app icons
+        run: dart run flutter_launcher_icons
+
+      - name: Build iOS Release (no-codesign)
+        run: flutter build ios --release --no-codesign
+
+      - name: Package Unsigned IPA with version
+        run: |
+          mkdir -p Payload
+          cp -r build/ios/iphoneos/Runner.app Payload/Runner.app
+          zip -r "VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa" Payload
+          rm -rf Payload
+
+      - name: Upload iOS IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-IPA
+          path: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-Unsigned.ipa
+
+  release:
+    name: Publish Direct APK Release
+    needs: [ get-version, build-android ]
+    if: needs.build-android.result == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download Android APK
+        uses: actions/download-artifact@v4
+        with:
+          name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android-APK
+
+      - name: Download iOS IPA (if built)
+        if: needs.build-ios.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-iOS-IPA
+
+      - name: Prepare release file list
+        id: files
+        run: |
+          VER="${{ needs.get-version.outputs.version }}"
+          LIST="VnEduToolsDNT-v${VER}-Android.apk"
+          if [ -f "VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa" ]; then
+            LIST="${LIST}"$'\n'"VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa"
+            echo "has_ios=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has_ios=false" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "list<<EOF"
+            echo "$LIST"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Publish GitHub Release (direct .apk & .ipa, no zip)
+        id: gh_release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.get-version.outputs.version }}
+          name: VnEdu Tools - DNT Mobile v${{ needs.get-version.outputs.version }}
+          make_latest: true
+          body: |
+            ### Tải trực tiếp file cài đặt (không nén ZIP):
+            - **Android:** `VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk`
+            - **iOS:** *(Tạm ngừng xuất IPA)*
+          files: ${{ steps.files.outputs.list }}
+
+      - name: Print Direct Download Links to Actions Summary
+        run: |
+          VER="${{ needs.get-version.outputs.version }}"
+          BASE="${{ github.server_url }}/${{ github.repository }}/releases/download/v${VER}"
+          {
+            echo "## Tải trực tiếp file cài đặt v${VER} (KHÔNG nén ZIP)"
+            echo "- **Android (.apk):** [VnEduToolsDNT-v${VER}-Android.apk](${BASE}/VnEduToolsDNT-v${VER}-Android.apk)"
+            if [ "${{ steps.files.outputs.has_ios }}" = "true" ]; then
+              echo "- **iOS (.ipa):** [VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa](${BASE}/VnEduToolsDNT-v${VER}-iOS-Unsigned.ipa)"
+            else
+              echo "- **iOS (.ipa):** *(Tạm bỏ qua do máy chủ macOS của GitHub đang quá tải)*"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"

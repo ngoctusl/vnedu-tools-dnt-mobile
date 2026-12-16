@@ -124,7 +124,35 @@
 
                 const map = {};
                 const stats = {};
+                const profiles = {};
                 const normVal = (v) => String(v ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
+                const cleanField = (v) => {
+                    const s = String(v ?? '').replace(/\s+/g, ' ').trim();
+                    return (!s || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined' || s === '-') ? '' : s;
+                };
+                const formatDob = (v) => {
+                    let s = cleanField(v);
+                    if (!s) return '';
+                    s = s.replace(/[T\s]+\d{1,2}:\d{2}(:\d{2})?.*$/, '').trim();
+                    const iso = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+                    if (iso) return `${iso[3].padStart(2, '0')}/${iso[2].padStart(2, '0')}/${iso[1]}`;
+                    const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+                    if (dmy) return `${dmy[1].padStart(2, '0')}/${dmy[2].padStart(2, '0')}/${dmy[3]}`;
+                    return s;
+                };
+                const joinUnique = (vals, sep = ' | ') => {
+                    const out = [];
+                    const seenV = new Set();
+                    for (const raw of vals) {
+                        const s = cleanField(raw);
+                        if (!s) continue;
+                        const k = normVal(s);
+                        if (!k || seenV.has(k)) continue;
+                        seenV.add(k);
+                        out.push(s);
+                    }
+                    return out.join(sep);
+                };
                 const isTruthy = (v) => {
                     if (v === true || v === 1) return true;
                     const n = normVal(v);
@@ -158,6 +186,7 @@
                             if (!Array.isArray(list) || list.length === 0) continue;
 
                             const names = [];
+                            const clsProfiles = [];
                             const st = { total: 0, female: 0, boarding: 0, boardingFemale: 0, disabled: 0, poor: 0, nearPoor: 0 };
                             const seen = new Set();
 
@@ -194,16 +223,65 @@
                                 if (isDisabled) st.disabled++;
                                 if (isPoor) st.poor++;
                                 if (isNearPoor) st.nearPoor++;
+
+                                const isMale = !isFemale && (gtNorm === 'nam' || gtNorm === 'male' || gtNorm === '1' || gtNorm === 'm');
+                                const prof = { n: ten };
+                                const ns = formatDob(item.ngay_sinh_text ?? item.ngay_sinh ?? item.birthday ?? item.dob);
+                                if (ns) prof.ns = ns;
+                                if (isFemale) prof.gt = 'Nữ';
+                                else if (isMale) prof.gt = 'Nam';
+                                const dt = cleanField(item.dan_toc ?? item.ten_dan_toc);
+                                if (dt) prof.dt = dt;
+                                const dc = joinUnique([
+                                    item.dia_chi,
+                                    item.dia_chi2,
+                                    item.cho_o_hien_nay,
+                                    item.cho_o_hien_tai,
+                                    item.ho_khau,
+                                    item.noi_sinh
+                                ], ' • ');
+                                if (dc) prof.dc = dc;
+                                const ma = cleanField(item.ma_hoc_sinh ?? item.ma_hs ?? item.student_code);
+                                if (ma) prof.ma = ma;
+                                const cccd = cleanField(item.so_dinh_danh_ca_nhan ?? item.so_dinh_danh ?? item.ma_dinh_danh ?? item.citizen_id ?? item.cccd ?? item.so_cmnd ?? item.cmt);
+                                if (cccd) prof.cccd = cccd;
+                                const sdt = joinUnique([
+                                    item.sll_mobile,
+                                    item.so_dien_thoai_lien_lac,
+                                    item.sdt_lien_lac,
+                                    item.dien_thoai_lien_lac,
+                                    item.dien_thoai_gia_dinh,
+                                    item.dien_thoai_phu_huynh,
+                                    item.dien_thoai,
+                                    item.sdt,
+                                    item.so_dien_thoai,
+                                    item.dien_thoai_bo,
+                                    item.dien_thoai_cha,
+                                    item.sdt_bo,
+                                    item.dien_thoai_me,
+                                    item.sdt_me,
+                                    item.dien_thoai_nguoi_giam_ho
+                                ], ' / ');
+                                if (sdt) prof.sdt = sdt;
+                                const bo = cleanField(item.ho_ten_bo ?? item.ho_ten_cha ?? item.ten_bo ?? item.ten_cha ?? item.hoten_bo ?? item.hoten_cha);
+                                if (bo) prof.bo = bo;
+                                const me = cleanField(item.ho_ten_me ?? item.ten_me ?? item.hoten_me);
+                                if (me) prof.me = me;
+                                const gh = cleanField(item.ho_ten_nguoi_giam_ho ?? item.nguoi_giam_ho ?? item.ten_nguoi_giam_ho);
+                                if (gh) prof.gh = gh;
+                                if (isBoarding) prof.bt = 1;
+                                clsProfiles.push(prof);
                             }
                             if (names.length > 0) {
                                 map[lopUp] = names;
                                 stats[lopUp] = st;
+                                profiles[lopUp] = clsProfiles;
                             }
                         } catch (_) {}
                     }
                 });
                 await Promise.all(workers);
-                return { map, stats };
+                return { map, stats, profiles };
             }
 
             let sourceUsed = 'edu.hoc_sinh.getHocSinh';
@@ -225,6 +303,7 @@
             }
             const parsedMap = parsedDetails.map;
             const studentClassStats = parsedDetails.stats || {};
+            const savedStudentProfilesByClass = parsedDetails.profiles || null;
             const classCount = Object.keys(parsedMap).length;
             const totalHs = Object.values(parsedMap).reduce((s, arr) => s + arr.length, 0);
             if (classCount === 0 || totalHs === 0) {
@@ -243,6 +322,7 @@
             if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
                 await new Promise(resolve => safeStorageSet({
                     savedStudentsByClass: parsedMap,
+                    ...(savedStudentProfilesByClass ? { savedStudentProfilesByClass } : {}),
                     studentClassStats,
                     studentsMeta: meta,
                     studentsLoading: false

@@ -1340,6 +1340,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   Future<Map<String, dynamic>> _searchStudentsOnline(
     String pattern, {
     String? lop,
+    String? searchField,
   }) async {
     if (_bridge.pageController == null) {
       return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
@@ -1351,6 +1352,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         'payload': {
           'pattern': pattern,
           if (lop != null && lop.isNotEmpty) 'lop': lop,
+          if (searchField != null && searchField.isNotEmpty)
+            'field': searchField,
         },
       },
       onToast: _showToast,
@@ -2802,6 +2805,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               bellSettings: _bellSettings,
               onSyncStudents: () => _syncFeatureData('students'),
               onSearchOnline: _searchStudentsOnline,
+              onSearchOnlineScoped: _searchStudentsOnline,
               onGetDetailOnline: _getStudentDetailOnline,
             ),
 
