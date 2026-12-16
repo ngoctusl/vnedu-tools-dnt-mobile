@@ -1022,6 +1022,57 @@ class FaceRecognitionService {
     );
   }
 
+  /// Trích xuất bổ sung vector khuôn mặt từ byte ảnh đã có sẵn (từ Lớp & Ảnh hoặc ảnh thẻ mới chụp)
+  /// mà không tải mạng lại; bỏ qua ngay nếu học sinh đã có vector (trừ khi forceReplace = true).
+  Future<bool> indexSingleFromBytesIfMissing({
+    required String hoTen,
+    required String lop,
+    required Uint8List photoBytes,
+    bool forceReplace = false,
+  }) async {
+    if (!Platform.isAndroid || photoBytes.length < 500) return false;
+    final cleanName = hoTen.trim();
+    final cleanLop = lop.trim();
+    if (cleanName.isEmpty) return false;
+
+    final key = makeKey(cleanName, cleanLop);
+    try {
+      final store = await loadAll();
+      final existing = store[key];
+      final specs = await _getNativeExtractSpecs();
+      final activeIds = specs
+          .map((e) => e['id'] ?? '')
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (!forceReplace &&
+          existing != null &&
+          activeIds.every((id) => existing.effectiveEmbs.containsKey(id))) {
+        return false;
+      }
+
+      final embsMap = await BackgroundPermissionService.instance
+          .extractFaceEmbeddingsMulti(photoBytes, specs);
+      if (embsMap == null || embsMap.isEmpty) return false;
+
+      final primaryEmb = embsMap['facenet_512'] ?? embsMap.values.first;
+      store[key] = FaceEmbeddingEntry(
+        key: key,
+        hoTen: cleanName,
+        lop: cleanLop,
+        emb: primaryEmb,
+        embs: embsMap,
+        extraEmbs: forceReplace ? const {} : (existing?.extraEmbs ?? const {}),
+        photoUrl: 'bytes:${photoBytes.length}',
+      );
+      final noPhotoMap = await _loadNoPhotoCheckedMap();
+      noPhotoMap.remove(key);
+      await saveAll(store, noPhotoCheckedAt: noPhotoMap);
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Tự động cập nhật dữ liệu nhận diện cho 1 học sinh khi mở hồ sơ mà phát hiện ảnh trên vnEdu mới/khác ảnh đã lưu.
   Future<void> syncSingleFromDetailIfChanged({
     required String hoTen,

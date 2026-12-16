@@ -10484,20 +10484,21 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 }
             }
 
-            // Thông số mặt nạ giải phẫu Đầu + Tóc + Hàm + Cổ thật (giữ trọn da cổ tự nhiên, không hằn vệt cắt dọc)
-            val headRx = fWPx * (if (detectedIsFemale) 0.96f else 0.85f)
-            val headRy = fHPx * 0.86f
+            // Thông số mặt nạ giải phẫu Đầu + Tóc + Hàm + Cổ thật (loại sạch khẩu trang/khăn/cổ áo cũ dưới cằm & lấp kín khe 2 bên cổ áo)
+            val headRx = fWPx * (if (detectedIsFemale) 0.94f else 0.78f)
+            val headRy = fHPx * 0.85f
             val headCy = fCyPx - fHPx * 0.12f
-            val jawRx = fWPx * (if (detectedIsFemale) 0.72f else 0.60f)
-            val jawRy = fHPx * 0.60f
-            val jawCy = fCyPx + fHPx * 0.06f
-            val upperCutY = chinPx - fHPx * 0.16f
-            val upperFadeH = max(14f, fHPx * 0.22f)
+            val jawRx = fWPx * (if (detectedIsFemale) 0.68f else 0.56f)
+            val jawRy = fHPx * 0.49f
+            val jawCy = fCyPx + fHPx * 0.01f
+            val upperCutY = chinPx - fHPx * 0.24f
+            val upperFadeH = max(12f, fHPx * 0.18f)
 
-            val neckTopW = fWPx * 0.30f
-            val neckBotW = fWPx * 0.36f
+            val neckTopW = fWPx * 0.33f
+            val neckBotW = fWPx * 0.52f
             val neckTopY = chinPx - fHPx * 0.14f
-            val neckBotY = chinPx + fHPx * 0.42f
+            val neckBotY = chinPx + fHPx * 0.50f
+            val collarStartY = chinPx - fHPx * 0.06f + uniformYOffset * h
             val neckBaseR = skinR * 0.95f
             val neckBaseG = skinG * 0.92f
             val neckBaseB = skinB * 0.89f
@@ -10511,8 +10512,11 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 val yf = y.toFloat()
                 val upperW = ((upperCutY - yf) / upperFadeH).coerceIn(0f, 1f)
                 val neckYMask = (((yf - neckTopY) / 10f).coerceIn(0f, 1f)) * (((neckBotY - yf) / 10f).coerceIn(0f, 1f))
-                val yRat = ((yf - chinPx) / max(1f, fHPx * 0.28f)).coerceIn(0f, 1f)
-                val curNeckHalfW = neckTopW + (neckBotW - neckTopW) * yRat
+                val yRat = ((yf - chinPx) / max(1f, fHPx * 0.26f)).coerceIn(0f, 1f)
+                // Phía trên cổ áo giữ cổ thon tự nhiên, vào trong cổ áo loe rộng ẩn sau lá cổ trắng để không bao giờ hở khe nền xanh
+                val flareRat = ((yf - collarStartY) / max(1f, fHPx * 0.22f)).coerceIn(0f, 1f)
+                val curNeckHalfW = neckTopW + (neckBotW - neckTopW) * flareRat
+                val realNeckHalfW = fWPx * (0.33f + 0.05f * yRat)
                 val chinShadow = 0.86f + 0.13f * yRat
                 val hy = (yf - headCy) / max(1f, headRy)
                 val jy = (yf - jawCy) / max(1f, jawRy)
@@ -10522,7 +10526,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
                     val xf = x.toFloat()
                     var bg = bgPixels[idx]
 
-                    // Lớp 2 (khi ghép áo): Đệm cổ giải phẫu thon nhẹ + làm mềm biên 12px lấp khe cổ áo
+                    // Lớp 2 (khi ghép áo): Đệm cổ giải phẫu lấp kín 100% khe cổ áo (không hở nền xanh)
                     if (clipOldClothes && neckYMask > 0.01f) {
                         val dxNeck = abs(xf - fCxPx)
                         val neckXMask = ((curNeckHalfW - dxNeck) / 12f).coerceIn(0f, 1f)
@@ -10547,31 +10551,38 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         }
                     }
 
-                    // Lớp 3: Tách giữ nguyên Đầu + Tóc + Tai + Cằm + Da cổ thật đặt mượt lên trên
+                    // Lớp 3: Tách giữ nguyên Đầu + Tóc + Tai + Cằm + Da cổ thật (lọc sạch khẩu trang/khăn/áo khoác dưới cằm)
                     val mx = (x * scaleX).toInt().coerceIn(0, maskW - 1)
                     var a = mask[mRowOff + mx]
                     if (a <= 0.01f) continue
                     if (clipOldClothes) {
                         val hx = (xf - fCxPx) / max(1f, headRx)
-                        val headEll = ((1.06f - kotlin.math.sqrt((hx * hx + hy * hy).toDouble()).toFloat()) * 8f).coerceIn(0f, 1f)
+                        val headEll = ((1.05f - kotlin.math.sqrt((hx * hx + hy * hy).toDouble()).toFloat()) * 8f).coerceIn(0f, 1f)
                         val jx = (xf - fCxPx) / max(1f, jawRx)
-                        val jawEll = ((1.06f - kotlin.math.sqrt((jx * jx + jy * jy).toDouble()).toFloat()) * 8f).coerceIn(0f, 1f)
+                        val jawEll = ((1.04f - kotlin.math.sqrt((jx * jx + jy * jy).toDouble()).toFloat()) * 9f).coerceIn(0f, 1f)
                         var headKeep = max(headEll * upperW, jawEll)
-                        // Giữ luôn vùng da cổ thật bên trong hành lang cổ (lọc bỏ áo khoác/áo cũ khác màu da)
-                        if (neckYMask > 0.05f && headKeep < 0.99f) {
+
+                        val fpx = fgPixels[idx]
+                        val pr = Color.red(fpx).toFloat()
+                        val pg = Color.green(fpx).toFloat()
+                        val pb = Color.blue(fpx).toFloat()
+                        val skinDist = abs(pr - skinR) * 0.45f + abs(pg - skinG) * 0.35f + abs(pb - skinB) * 0.25f
+                        val isStrictSkin = pr > 68f && pr > pg + 6f && pg > pb + 2f && pr > pb + 12f && skinDist < 44f
+
+                        // Dưới vùng cằm (y > chinPx - 0.06*fHPx): chỉ giữ điểm ảnh màu da thật, cắt bỏ khẩu trang/khăn/cổ áo cũ
+                        if (yf > chinPx - fHPx * 0.06f) {
+                            val underChinRat = ((yf - (chinPx - fHPx * 0.06f)) / max(1f, fHPx * 0.08f)).coerceIn(0f, 1f)
+                            val skinKeep = if (isStrictSkin) ((44f - skinDist) / 18f).coerceIn(0f, 1f) else 0f
+                            headKeep *= (1f - underChinRat) + underChinRat * skinKeep
+                        }
+
+                        // Giữ da cổ thật bên trong hành lang cổ hẹp (chỉ giữ màu da chuẩn, loại bỏ hoàn toàn vải áo cũ)
+                        if (neckYMask > 0.05f && headKeep < 0.99f && isStrictSkin) {
                             val dxReal = abs(xf - fCxPx)
-                            val realNeckCorridor = ((curNeckHalfW * 1.06f - dxReal) / 10f).coerceIn(0f, 1f) * neckYMask
+                            val realNeckCorridor = ((realNeckHalfW - dxReal) / 10f).coerceIn(0f, 1f) * neckYMask
                             if (realNeckCorridor > 0.05f) {
-                                val fpx = fgPixels[idx]
-                                val pr = Color.red(fpx).toFloat()
-                                val pg = Color.green(fpx).toFloat()
-                                val pb = Color.blue(fpx).toFloat()
-                                val skinDist = abs(pr - skinR) * 0.45f + abs(pg - skinG) * 0.35f + abs(pb - skinB) * 0.25f
-                                val isSkinTone = pr > 60f && pr >= pg * 0.92f && pg >= pb * 0.80f && skinDist < 58f
-                                if (isSkinTone) {
-                                    val skinWeight = ((58f - skinDist) / 24f).coerceIn(0f, 1f)
-                                    headKeep = max(headKeep, realNeckCorridor * skinWeight)
-                                }
+                                val skinWeight = ((44f - skinDist) / 18f).coerceIn(0f, 1f)
+                                headKeep = max(headKeep, realNeckCorridor * skinWeight)
                             }
                         }
                         a *= headKeep

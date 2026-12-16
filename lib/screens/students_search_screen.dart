@@ -3,6 +3,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/background_permission_service.dart';
 import '../services/face_recognition_service.dart';
@@ -40,6 +41,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   List<Map<String, dynamic>> _onlineResults = [];
   bool _showingOnline = false;
   int _indexedFaceCount = 0;
+  String? _sharingStudentKey;
 
   @override
   void initState() {
@@ -113,13 +115,14 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                 alignment: const Alignment(0, -0.25),
                 cacheWidth: 144,
                 cacheHeight: 144,
+                gaplessPlayback: true,
                 errorBuilder: (_, __, ___) => fallbackCircle,
               ),
             ),
           )
         : fallbackCircle;
 
-    return Stack(
+    final Widget stack = Stack(
       clipBehavior: Clip.none,
       children: [
         baseAvatar,
@@ -147,6 +150,118 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
             ),
           ),
       ],
+    );
+
+    if (avatarFile == null) return stack;
+    return GestureDetector(
+      onTap: () => _showCircularAvatarZoom(
+        avatarFile: avatarFile,
+        hoTen: hoTen,
+        lop: lop,
+      ),
+      child: stack,
+    );
+  }
+
+  void _showCircularAvatarZoom({
+    required File avatarFile,
+    required String hoTen,
+    required String lop,
+  }) {
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Đóng ảnh đại diện',
+      barrierColor: Colors.black.withValues(alpha: 0.82),
+      transitionDuration: const Duration(milliseconds: 180),
+      pageBuilder: (dCtx, _, __) {
+        final screenW = MediaQuery.of(dCtx).size.width;
+        final circleSize = (screenW * 0.80).clamp(240.0, 380.0);
+        return GestureDetector(
+          onTap: () => Navigator.pop(dCtx),
+          behavior: HitTestBehavior.opaque,
+          child: Scaffold(
+            backgroundColor: Colors.transparent,
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                Center(
+                  child: GestureDetector(
+                    onTap: () {},
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: circleSize,
+                          height: circleSize,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: Colors.white.withValues(alpha: 0.85),
+                              width: 3,
+                            ),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.5),
+                                blurRadius: 24,
+                                spreadRadius: 2,
+                              ),
+                            ],
+                          ),
+                          child: ClipOval(
+                            child: InteractiveViewer(
+                              minScale: 1.0,
+                              maxScale: 4.0,
+                              child: Image.file(
+                                avatarFile,
+                                fit: BoxFit.cover,
+                                alignment: const Alignment(0, -0.2),
+                                width: circleSize,
+                                height: circleSize,
+                                gaplessPlayback: true,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                        Text(
+                          lop.isNotEmpty ? '$hoTen • Lớp $lop' : hoTen,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 0,
+                  right: 0,
+                  child: SafeArea(
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: CircleAvatar(
+                        backgroundColor: Colors.black54,
+                        radius: 22,
+                        child: IconButton(
+                          icon: const Icon(
+                            Icons.close_rounded,
+                            color: Colors.white,
+                            size: 24,
+                          ),
+                          onPressed: () => Navigator.pop(dCtx),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 
@@ -300,7 +415,279 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
     return '';
   }
 
-  Future<void> _openStudentProfileSheet({
+    String _formatDateVnQuick(String raw) {
+    var s = raw.trim();
+    if (s.isEmpty || s.toLowerCase() == 'null') return '';
+    s = s.replaceFirst(RegExp(r'[T\s]+\d{1,2}:\d{2}(:\d{2})?.*$'), '').trim();
+    final iso = RegExp(r'^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$').firstMatch(s);
+    if (iso != null) {
+      return '${iso.group(3)!.padLeft(2, '0')}/${iso.group(2)!.padLeft(2, '0')}/${iso.group(1)!}';
+    }
+    final dmy = RegExp(r'^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$').firstMatch(s);
+    if (dmy != null) {
+      return '${dmy.group(1)!.padLeft(2, '0')}/${dmy.group(2)!.padLeft(2, '0')}/${dmy.group(3)!}';
+    }
+    return s;
+  }
+
+  String _formatGenderQuick(String raw) {
+    final g = raw.trim().toLowerCase();
+    if (g == '1' || g == 'nam' || g == 'male') return 'Nam';
+    if (g == '0' || g == 'nu' || g == 'nữ' || g == 'female') return 'Nữ';
+    return raw.trim();
+  }
+
+  String _summarizeRecQuick(dynamic rec) {
+    if (rec is! Map) return rec.toString();
+    final m = Map<String, dynamic>.from(rec);
+    final parts = <String>[];
+    for (final k in [
+      'nam_hoc',
+      'ten_lop',
+      'lop',
+      'hoc_luc',
+      'hanh_kiem',
+      'xep_loai',
+      'danh_hieu',
+      'noi_dung',
+      'hinh_thuc',
+      'ly_do',
+      'ngay',
+      'ghi_chu',
+    ]) {
+      final v = m[k]?.toString().trim() ?? '';
+      if (v.isNotEmpty && v != 'null') parts.add(v);
+    }
+    return parts.isNotEmpty
+        ? parts.join(' • ')
+        : m.values
+            .where((v) => v != null && v.toString().trim().isNotEmpty)
+            .take(3)
+            .join(' • ');
+  }
+
+  Future<void> _shareStudentProfile({
+    required String hoTen,
+    required String lop,
+    Map<String, dynamic>? rawOnlineItem,
+  }) async {
+    final key = StudentAvatarCache.makeKey(hoTen, lop);
+    if (_sharingStudentKey != null) return;
+    setState(() => _sharingStudentKey = key);
+
+    try {
+      await StudentAvatarCache.instance.ensureLoaded();
+      Map<String, dynamic> info =
+          rawOnlineItem != null ? Map<String, dynamic>.from(rawOnlineItem) : {};
+      List<dynamic> htrl = [];
+      List<dynamic> khenThuong = [];
+      List<dynamic> kyLuat = [];
+      File? photoFile = StudentAvatarCache.instance.getCachedFile(hoTen, lop);
+
+      // Thử tải hồ sơ đầy đủ từ vnEdu (nếu đang có mạng/đăng nhập)
+      try {
+        Map<String, dynamic>? target = rawOnlineItem;
+        if (target == null) {
+          final sRes = await widget.onSearchOnline(hoTen, lop: lop);
+          if (sRes['ok'] == true && sRes['items'] is List) {
+            final list = (sRes['items'] as List).whereType<Map>().toList();
+            if (list.isNotEmpty) {
+              final lopClean = lop.trim().toLowerCase();
+              final exact = list.where((e) =>
+                  (e['ten_lop'] ?? e['lop'] ?? '')
+                      .toString()
+                      .trim()
+                      .toLowerCase() ==
+                  lopClean);
+              target = Map<String, dynamic>.from(
+                  exact.isNotEmpty ? exact.first : list.first);
+            }
+          }
+        }
+        if (target != null) {
+          info = {...info, ...target};
+          final detailRes = await widget.onGetDetailOnline(target);
+          if (detailRes['ok'] == true) {
+            if (detailRes['info'] is Map) {
+              info = {
+                ...info,
+                ...Map<String, dynamic>.from(detailRes['info'] as Map),
+              };
+            }
+            if (detailRes['htrl'] is List) htrl = detailRes['htrl'] as List;
+            if (detailRes['khenThuong'] is List) {
+              khenThuong = detailRes['khenThuong'] as List;
+            }
+            if (detailRes['kyLuat'] is List) {
+              kyLuat = detailRes['kyLuat'] as List;
+            }
+            final rawDataUri =
+                (detailRes['photoDataUri'] ?? '').toString().trim();
+            if (rawDataUri.startsWith('data:image/') &&
+                rawDataUri.contains(',')) {
+              try {
+                final bytes = base64Decode(rawDataUri.split(',').last.trim());
+                if (bytes.length > 200) {
+                  final saved = await StudentAvatarCache.instance
+                      .saveAvatarBytes(hoTen: hoTen, lop: lop, bytes: bytes);
+                  if (saved != null) photoFile = saved;
+                }
+              } catch (_) {}
+            }
+          }
+        }
+      } catch (_) {}
+
+      final lines = <String>[
+        'HỒ SƠ HỌC SINH',
+        '• Họ tên: $hoTen',
+        if (lop.isNotEmpty) '• Lớp: $lop',
+      ];
+      void addLine(String label, String val) {
+        final v = val.trim();
+        if (v.isNotEmpty && v.toLowerCase() != 'null') {
+          lines.add('• $label: $v');
+        }
+      }
+
+      addLine('Mã học sinh',
+          _pickField(info, ['ma_hoc_sinh', 'ma_hs', 'student_code']));
+      addLine(
+          'CCCD / Số định danh',
+          _pickField(info, [
+            'so_dinh_danh_ca_nhan',
+            'so_dinh_danh',
+            'cccd',
+            'so_cmnd',
+            'cmnd',
+            'cmt',
+            'ma_dinh_danh',
+          ]));
+      addLine(
+          'Ngày sinh',
+          _formatDateVnQuick(
+              _pickField(info, ['ngay_sinh', 'birthday', 'dob'])));
+      addLine(
+          'Giới tính',
+          _formatGenderQuick(
+              _pickField(info, ['gioi_tinh', 'ten_gioi_tinh', 'sex', 'gender'])));
+      addLine('Dân tộc', _pickField(info, ['dan_toc', 'ten_dan_toc']));
+      addLine(
+          'SĐT liên lạc',
+          _pickField(info, [
+            'so_dien_thoai_lien_lac',
+            'sdt_lien_lac',
+            'dien_thoai_lien_lac',
+            'so_dien_thoai_lien_he',
+            'sdt_lien_he',
+            'dien_thoai_lien_he',
+            'dien_thoai_gia_dinh',
+            'dien_thoai_phu_huynh',
+            'dien_thoai',
+            'sdt',
+            'mobile',
+            'phone',
+            'so_dien_thoai',
+          ]));
+      addLine(
+          'Địa chỉ',
+          _pickField(info, [
+            'dia_chi',
+            'cho_o_hien_nay',
+            'cho_o_hien_tai',
+            'ho_khau',
+            'noi_sinh',
+          ]));
+      addLine(
+          'Họ tên bố',
+          _pickField(info, [
+            'ho_ten_bo',
+            'ho_ten_cha',
+            'ten_bo',
+            'ten_cha',
+            'hoten_bo',
+            'hoten_cha',
+          ]));
+      addLine(
+          'SĐT bố',
+          _pickField(info, [
+            'dien_thoai_bo',
+            'dien_thoai_cha',
+            'sdt_bo',
+            'sdt_cha',
+            'phone_bo',
+          ]));
+      addLine(
+          'Họ tên mẹ',
+          _pickField(info, ['ho_ten_me', 'ten_me', 'hoten_me']));
+      addLine('SĐT mẹ',
+          _pickField(info, ['dien_thoai_me', 'sdt_me', 'phone_me']));
+      addLine(
+          'Người giám hộ',
+          _pickField(info, [
+            'ho_ten_nguoi_giam_ho',
+            'nguoi_giam_ho',
+            'ten_nguoi_giam_ho',
+          ]));
+      addLine(
+          'SĐT người giám hộ',
+          _pickField(info, [
+            'dien_thoai_nguoi_giam_ho',
+            'sdt_nguoi_giam_ho',
+            'phone_nguoi_giam_ho',
+          ]));
+
+      if (htrl.isNotEmpty) {
+        lines.add('');
+        lines.add('Quá trình học tập (${htrl.length}):');
+        for (final e in htrl) {
+          lines.add('- ${_summarizeRecQuick(e)}');
+        }
+      }
+      if (khenThuong.isNotEmpty) {
+        lines.add('');
+        lines.add('Khen thưởng (${khenThuong.length}):');
+        for (final e in khenThuong) {
+          lines.add('- ${_summarizeRecQuick(e)}');
+        }
+      }
+      if (kyLuat.isNotEmpty) {
+        lines.add('');
+        lines.add('Kỷ luật (${kyLuat.length}):');
+        for (final e in kyLuat) {
+          lines.add('- ${_summarizeRecQuick(e)}');
+        }
+      }
+
+      final shareText = lines.join('\n');
+      final subject =
+          lop.isNotEmpty ? 'Hồ sơ học sinh $hoTen ($lop)' : 'Hồ sơ học sinh $hoTen';
+
+      if (photoFile != null && await photoFile.exists()) {
+        final safeName =
+            '${OfflineCacheService.normalizeVn(hoTen).replaceAll(RegExp(r'[^a-z0-9]+'), '_')}.jpg';
+        await Share.shareXFiles(
+          [XFile(photoFile.path, mimeType: 'image/jpeg', name: safeName)],
+          text: shareText,
+          subject: subject,
+        );
+      } else {
+        await Share.share(shareText, subject: subject);
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Không chia sẻ được hồ sơ: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _sharingStudentKey = null);
+      }
+    }
+  }
+
+Future<void> _openStudentProfileSheet({
     required String hoTen,
     required String lop,
     Map<String, dynamic>? rawOnlineItem,
@@ -617,9 +1004,26 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                                   '${dob.isNotEmpty ? " • NS: $dob" : ""}',
                                   style: const TextStyle(fontSize: 12),
                                 ),
-                                trailing: const Icon(
-                                    Icons.badge_outlined,
-                                    size: 20),
+                                trailing: IconButton(
+                                  tooltip: 'Chia sẻ thông tin & ảnh học sinh',
+                                  icon: _sharingStudentKey ==
+                                          StudentAvatarCache.makeKey(name, lop)
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2),
+                                        )
+                                      : const Icon(Icons.share_rounded,
+                                          size: 19),
+                                  onPressed: _sharingStudentKey != null
+                                      ? null
+                                      : () => _shareStudentProfile(
+                                            hoTen: name,
+                                            lop: lop,
+                                            rawOnlineItem: m,
+                                          ),
+                                ),
                                 onTap: () => _openStudentProfileSheet(
                                   hoTen: name,
                                   lop: lop,
@@ -735,21 +1139,24 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                                       ],
                                     ),
                                 trailing: IconButton(
-                                  tooltip: 'Sao chép tên & lớp',
-                                  icon:
-                                      const Icon(Icons.copy_rounded, size: 18),
-                                  onPressed: () {
-                                    Clipboard.setData(
-                                      ClipboardData(
-                                          text: '${st.hoTen} (${st.lop})'),
-                                    );
-                                    ScaffoldMessenger.of(context).showSnackBar(
-                                      SnackBar(
-                                        content: Text(
-                                            'Đã sao chép: ${st.hoTen} (${st.lop})'),
-                                      ),
-                                    );
-                                  },
+                                  tooltip: 'Chia sẻ thông tin & ảnh học sinh',
+                                  icon: _sharingStudentKey ==
+                                          StudentAvatarCache.makeKey(
+                                              st.hoTen, st.lop)
+                                      ? const SizedBox(
+                                          width: 18,
+                                          height: 18,
+                                          child: CircularProgressIndicator(
+                                              strokeWidth: 2),
+                                        )
+                                      : const Icon(Icons.share_rounded,
+                                          size: 19),
+                                  onPressed: _sharingStudentKey != null
+                                      ? null
+                                      : () => _shareStudentProfile(
+                                            hoTen: st.hoTen,
+                                            lop: st.lop,
+                                          ),
                                 ),
                               ),
                             );
@@ -1647,114 +2054,64 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                             context: context,
                             barrierDismissible: true,
                             barrierLabel: 'Đóng ảnh',
-                            barrierColor: Colors.black.withValues(alpha: 0.84),
-                            transitionDuration: const Duration(milliseconds: 180),
-                            pageBuilder: (dCtx, _, __) {
-                              final screenW = MediaQuery.of(dCtx).size.width;
-                              final circleSize = (screenW * 0.82).clamp(240.0, 380.0);
-                              final Widget zoomedImg = _photoBytes != null
-                                  ? Image.memory(
-                                      _photoBytes!,
-                                      fit: BoxFit.cover,
-                                      alignment: const Alignment(0, -0.2),
-                                      width: circleSize,
-                                      height: circleSize,
-                                      gaplessPlayback: true,
-                                    )
-                                  : (_cachedAvatarFile != null
-                                      ? Image.file(
-                                          _cachedAvatarFile!,
-                                          fit: BoxFit.cover,
-                                          alignment: const Alignment(0, -0.2),
-                                          width: circleSize,
-                                          height: circleSize,
-                                          gaplessPlayback: true,
-                                        )
-                                      : Image.network(
-                                          _photoUrl,
-                                          fit: BoxFit.cover,
-                                          alignment: const Alignment(0, -0.2),
-                                          width: circleSize,
-                                          height: circleSize,
-                                        ));
-                              return GestureDetector(
-                                onTap: () => Navigator.pop(dCtx),
-                                behavior: HitTestBehavior.opaque,
-                                child: Scaffold(
-                                  backgroundColor: Colors.transparent,
-                                  body: Stack(
-                                    fit: StackFit.expand,
-                                    children: [
-                                      Center(
-                                        child: GestureDetector(
-                                          onTap: () {},
-                                          child: Column(
-                                            mainAxisSize: MainAxisSize.min,
-                                            children: [
-                                              Container(
-                                                width: circleSize,
-                                                height: circleSize,
-                                                decoration: BoxDecoration(
-                                                  shape: BoxShape.circle,
-                                                  border: Border.all(
-                                                    color: Colors.white.withValues(alpha: 0.85),
-                                                    width: 3,
-                                                  ),
-                                                  boxShadow: [
-                                                    BoxShadow(
-                                                      color: Colors.black.withValues(alpha: 0.5),
-                                                      blurRadius: 24,
-                                                      spreadRadius: 2,
-                                                    ),
-                                                  ],
-                                                ),
-                                                child: ClipOval(
-                                                  child: InteractiveViewer(
-                                                    minScale: 1.0,
-                                                    maxScale: 4.0,
-                                                    child: zoomedImg,
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(height: 16),
-                                              Text(
-                                                '${widget.hoTen} • Lớp ${widget.lop}',
-                                                style: const TextStyle(
-                                                  color: Colors.white,
-                                                  fontSize: 15,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                      ),
-                                      Positioned(
-                                        top: 0,
-                                        right: 0,
-                                        child: SafeArea(
-                                          child: Padding(
-                                            padding: const EdgeInsets.all(14),
-                                            child: CircleAvatar(
-                                              backgroundColor: Colors.black54,
-                                              radius: 22,
-                                              child: IconButton(
-                                                icon: const Icon(
-                                                  Icons.close_rounded,
-                                                  color: Colors.white,
-                                                  size: 24,
-                                                ),
-                                                onPressed: () => Navigator.pop(dCtx),
-                                              ),
-                                            ),
-                                          ),
-                                        ),
-                                      ),
-                                    ],
+                            barrierColor: Colors.black,
+                            pageBuilder: (dCtx, _, __) => Scaffold(
+                              backgroundColor: Colors.black,
+                              body: Stack(
+                                fit: StackFit.expand,
+                                children: [
+                                  InteractiveViewer(
+                                    minScale: 1.0,
+                                    maxScale: 5.0,
+                                    child: SizedBox.expand(
+                                      child: _photoBytes != null
+                                          ? Image.memory(
+                                              _photoBytes!,
+                                              fit: BoxFit.contain,
+                                              width: double.infinity,
+                                              height: double.infinity,
+                                              gaplessPlayback: true,
+                                            )
+                                          : (_cachedAvatarFile != null
+                                              ? Image.file(
+                                                  _cachedAvatarFile!,
+                                                  fit: BoxFit.contain,
+                                                  width: double.infinity,
+                                                  height: double.infinity,
+                                                  gaplessPlayback: true,
+                                                )
+                                              : Image.network(
+                                                  _photoUrl,
+                                                  fit: BoxFit.contain,
+                                                  width: double.infinity,
+                                                  height: double.infinity,
+                                                )),
+                                    ),
                                   ),
-                                ),
-                              );
-                            },
+                                  Positioned(
+                                    top: 0,
+                                    right: 0,
+                                    child: SafeArea(
+                                      child: Padding(
+                                        padding: const EdgeInsets.all(12),
+                                        child: CircleAvatar(
+                                          backgroundColor: Colors.black54,
+                                          radius: 22,
+                                          child: IconButton(
+                                            icon: const Icon(
+                                              Icons.close_rounded,
+                                              color: Colors.white,
+                                              size: 24,
+                                            ),
+                                            onPressed: () => Navigator.pop(dCtx),
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
                           );
                         }
                       : null,
@@ -1764,10 +2121,10 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                       height: 66,
                       decoration: BoxDecoration(
                         color: cs.primary.withValues(alpha: 0.12),
-                        shape: BoxShape.circle,
+                        borderRadius: BorderRadius.circular(16),
                         border: Border.all(
-                          color: cs.primary.withValues(alpha: 0.35),
-                          width: 1.5,
+                          color: cs.primary.withValues(alpha: 0.25),
+                          width: 1.2,
                         ),
                       ),
                       clipBehavior: Clip.antiAlias,
@@ -1783,7 +2140,6 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                               ? Image.memory(
                                   _photoBytes!,
                                   fit: BoxFit.cover,
-                                  alignment: const Alignment(0, -0.2),
                                   width: 66,
                                   height: 66,
                                   cacheWidth: 200,
@@ -1802,7 +2158,6 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                                   ? Image.file(
                                       _cachedAvatarFile!,
                                       fit: BoxFit.cover,
-                                      alignment: const Alignment(0, -0.2),
                                       width: 66,
                                       height: 66,
                                       cacheWidth: 200,
@@ -1821,7 +2176,6 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
                                       ? Image.network(
                                           _photoUrl,
                                           fit: BoxFit.cover,
-                                          alignment: const Alignment(0, -0.2),
                                           width: 66,
                                           height: 66,
                                           cacheWidth: 200,

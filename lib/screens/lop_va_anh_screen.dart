@@ -1,8 +1,10 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/background_permission_service.dart';
+import '../services/face_recognition_service.dart';
 import '../services/student_avatar_cache.dart';
 
 class _HsClassItem {
@@ -142,6 +144,7 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
   @override
   void initState() {
     super.initState();
+    StudentAvatarCache.instance.ensureLoaded();
     _initLoad();
   }
 
@@ -264,6 +267,10 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
   }
 
   Future<void> _prefetchThumbnails(List<_HsStudentItem> list) async {
+    final clsName = _currentClass?.ten ?? '';
+    final byId = <String, _HsStudentItem>{for (final s in list) s.id: s};
+    final toIndexFaces = <Map<String, dynamic>>[];
+
     final pending = <Map<String, String>>[];
     for (final s in list) {
       if (s.hasPhoto &&
@@ -287,16 +294,47 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
         if (res['ok'] == true && res['thumbs'] is Map) {
           final thumbs = Map<String, dynamic>.from(res['thumbs'] as Map);
           bool updated = false;
-          thumbs.forEach((id, dataUrl) {
-            final bytes = _decodeDataUrl('$dataUrl');
+          for (final entry in thumbs.entries) {
+            final id = entry.key;
+            final bytes = _decodeDataUrl('${entry.value}');
             if (bytes != null && bytes.isNotEmpty) {
               _photoCache[id] = bytes;
               updated = true;
+              final st = byId[id];
+              if (st != null && clsName.isNotEmpty) {
+                StudentAvatarCache.instance.saveAvatarBytes(
+                  hoTen: st.hoTen,
+                  lop: clsName,
+                  bytes: bytes,
+                );
+                toIndexFaces.add({
+                  'hoTen': st.hoTen,
+                  'lop': clsName,
+                  'bytes': bytes,
+                });
+              }
             }
-          });
+          }
           if (updated && mounted) setState(() {});
         }
       } catch (_) {}
+    }
+
+    // Tự động trích xuất bổ sung vector khuôn mặt ngầm cho các em có ảnh ở Lớp & Ảnh nhưng chưa có trong mục nhận diện
+    if (toIndexFaces.isNotEmpty) {
+      Future<void>(() async {
+        for (final item in toIndexFaces) {
+          final indexed =
+              await FaceRecognitionService.instance.indexSingleFromBytesIfMissing(
+            hoTen: item['hoTen'] as String,
+            lop: item['lop'] as String,
+            photoBytes: item['bytes'] as Uint8List,
+          );
+          if (indexed) {
+            await Future.delayed(const Duration(milliseconds: 120));
+          }
+        }
+      });
     }
   }
 
@@ -359,6 +397,12 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
             hoTen: student.hoTen,
             lop: clsName,
             bytes: bytes,
+          );
+          FaceRecognitionService.instance.indexSingleFromBytesIfMissing(
+            hoTen: student.hoTen,
+            lop: clsName,
+            photoBytes: bytes,
+            forceReplace: true,
           );
         }
         _showSnack(
@@ -817,6 +861,10 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
 
   Widget _buildAvatar(_HsStudentItem s, {double width = 50, double height = 66}) {
     final cached = _photoCache[s.id];
+    final diskFile = (cached == null && s.hasPhoto)
+        ? StudentAvatarCache.instance
+            .getCachedFile(s.hoTen, _currentClass?.ten ?? '')
+        : null;
     final uploading = _uploadingIds.contains(s.id);
     return Stack(
       children: [
@@ -837,8 +885,20 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
           ),
           clipBehavior: Clip.antiAlias,
           child: cached != null
-              ? Image.memory(cached, fit: BoxFit.cover)
-              : Column(
+              ? Image.memory(
+                  cached,
+                  fit: BoxFit.cover,
+                  cacheWidth: 160,
+                  gaplessPlayback: true,
+                )
+              : (diskFile != null
+                  ? Image.file(
+                      diskFile,
+                      fit: BoxFit.cover,
+                      cacheWidth: 160,
+                      gaplessPlayback: true,
+                    )
+                  : Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
                     Icon(
@@ -863,7 +923,7 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
                         ),
                       ),
                   ],
-                ),
+                )),
         ),
         if (uploading)
           Positioned.fill(
@@ -1310,12 +1370,19 @@ class _StudentEditSheetState extends State<_StudentEditSheet> {
       if (up['ok'] == true && '${up['file_id'] ?? ''}'.isNotEmpty) {
         final bytes = base64Decode(b64);
         widget.onPhotoUpdated(bytes);
+        final targetName = _hoTenCtrl.text.trim().isEmpty
+            ? widget.student.hoTen
+            : _hoTenCtrl.text.trim();
         StudentAvatarCache.instance.saveAvatarBytes(
-          hoTen: _hoTenCtrl.text.trim().isEmpty
-              ? widget.student.hoTen
-              : _hoTenCtrl.text.trim(),
+          hoTen: targetName,
           lop: widget.className,
           bytes: bytes,
+        );
+        FaceRecognitionService.instance.indexSingleFromBytesIfMissing(
+          hoTen: targetName,
+          lop: widget.className,
+          photoBytes: bytes,
+          forceReplace: true,
         );
         setState(() {
           _photoBytes = bytes;
