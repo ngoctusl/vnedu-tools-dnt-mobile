@@ -1940,9 +1940,17 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                   ),
                   const SizedBox(width: 6),
                   IconButton.filledTonal(
-                    tooltip: 'Đồng bộ Lịch báo giảng',
+                    tooltip: 'Đồng bộ nhanh Lịch báo giảng',
+                    style: IconButton.styleFrom(
+                      backgroundColor: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF059669).withValues(alpha: 0.25)
+                          : const Color(0xFFD1FAE5),
+                      foregroundColor: Theme.of(context).brightness == Brightness.dark
+                          ? const Color(0xFF34D399)
+                          : const Color(0xFF059669),
+                    ),
                     onPressed: _busy ? null : widget.onSyncLbgFromWeb,
-                    icon: const Icon(Icons.sync_rounded, size: 20),
+                    icon: const Icon(Icons.bolt_rounded, size: 20),
                   ),
                 ],
               ),

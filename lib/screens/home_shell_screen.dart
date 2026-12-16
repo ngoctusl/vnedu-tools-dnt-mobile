@@ -2596,53 +2596,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   ),
                 ),
               ),
-            // VnEdu Blue Compact Icon-Only Sync Button
-            if (_currentTabSyncScope() != null)
-              Padding(
-                padding: const EdgeInsets.only(right: 6),
-                child: Tooltip(
-                  message: 'Đồng bộ nhanh ${_syncScopeLabel(_currentTabSyncScope()!)}',
-                  child: Material(
-                    color: isDark
-                        ? const Color(0xFF059669).withValues(alpha: 0.25)
-                        : const Color(0xFFD1FAE5),
-                    shape: const CircleBorder(),
-                    child: InkWell(
-                      customBorder: const CircleBorder(),
-                      onTap: _isSyncing
-                          ? null
-                          : () {
-                              final sc = _currentTabSyncScope();
-                              if (sc != null) _syncFeatureData(sc);
-                            },
-                      child: SizedBox(
-                        width: 38,
-                        height: 38,
-                        child: Center(
-                          child: _isSyncing
-                              ? SizedBox(
-                                  width: 17,
-                                  height: 17,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2.1,
-                                    color: isDark
-                                        ? const Color(0xFF34D399)
-                                        : const Color(0xFF059669),
-                                  ),
-                                )
-                              : Icon(
-                                  Icons.bolt_rounded,
-                                  color: isDark
-                                      ? const Color(0xFF34D399)
-                                      : const Color(0xFF059669),
-                                  size: 21,
-                                ),
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
+            // VnEdu Blue Compact Icon-Only Sync Button (Đồng bộ toàn bộ)
             Padding(
               padding: const EdgeInsets.only(right: 10),
               child: Tooltip(

@@ -915,13 +915,13 @@ class _TimetableScreenState extends State<TimetableScreen> {
                 ),
               const SizedBox(width: 6),
               IconButton.filledTonal(
-                tooltip: 'Đồng bộ dữ liệu từ vnEdu',
+                tooltip: 'Đồng bộ nhanh TKB',
                 style: IconButton.styleFrom(
                   backgroundColor: isDark
-                      ? const Color(0xFF1D4ED8).withValues(alpha: 0.28)
-                      : const Color(0xFFE0F2FE),
+                      ? const Color(0xFF059669).withValues(alpha: 0.25)
+                      : const Color(0xFFD1FAE5),
                   foregroundColor:
-                      isDark ? const Color(0xFF60A5FA) : const Color(0xFF0068B7),
+                      isDark ? const Color(0xFF34D399) : const Color(0xFF059669),
                 ),
                 onPressed: widget.isSyncing ? null : widget.onSyncOfflineData,
                 icon: widget.isSyncing
@@ -930,10 +930,10 @@ class _TimetableScreenState extends State<TimetableScreen> {
                         height: 16,
                         child: CircularProgressIndicator(
                           strokeWidth: 2,
-                          color: isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0068B7),
+                          color: isDark ? const Color(0xFF34D399) : const Color(0xFF059669),
                         ),
                       )
-                    : const Icon(Icons.sync_rounded),
+                    : const Icon(Icons.bolt_rounded),
               ),
             ],
           ),

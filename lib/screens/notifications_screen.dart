@@ -74,6 +74,7 @@ class NotificationsScreen extends StatelessWidget {
     return RefreshIndicator(
       onRefresh: onSyncOfflineData,
       child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
         children: [
           Row(

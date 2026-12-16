@@ -399,9 +399,17 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
               ),
               const SizedBox(width: 4),
               IconButton.filledTonal(
-                tooltip: 'Đồng bộ DS học sinh offline',
+                tooltip: 'Đồng bộ nhanh DS học sinh',
+                style: IconButton.styleFrom(
+                  backgroundColor: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF059669).withValues(alpha: 0.25)
+                      : const Color(0xFFD1FAE5),
+                  foregroundColor: Theme.of(context).brightness == Brightness.dark
+                      ? const Color(0xFF34D399)
+                      : const Color(0xFF059669),
+                ),
                 onPressed: widget.onSyncStudents,
-                icon: const Icon(Icons.sync_rounded),
+                icon: const Icon(Icons.bolt_rounded),
               ),
             ],
           ),
@@ -648,7 +656,10 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                             return ValueListenableBuilder<int>(
                               valueListenable: StudentAvatarCache
                                   .instance.versionNotifier,
-                              builder: (ctx2, _, __) => ListView.builder(
+                              builder: (ctx2, _, __) => RefreshIndicator(
+                                onRefresh: widget.onSyncStudents,
+                                child: ListView.builder(
+                                  physics: const AlwaysScrollableScrollPhysics(),
                               padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
                               itemCount: offlineResults.length,
                               itemBuilder: (ctx, idx) {
@@ -744,6 +755,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
                             );
                               },
                             ),
+                              ),
                             );
                           },
                         )),
