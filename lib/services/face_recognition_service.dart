@@ -136,7 +136,9 @@ class FaceEmbeddingEntry {
     if (rawEmbs is Map) {
       for (final e in rawEmbs.entries) {
         final k = e.key.toString();
-        if (k == 'facenet_512') continue;
+        if (k != 'arcface_mbf' && k != 'adaface_ir50' && k != 'arcface_r50') {
+          continue;
+        }
         if (e.value is List && (e.value as List).length >= 32) {
           embsMap[k] = (e.value as List)
               .map((v) =>
@@ -316,112 +318,6 @@ class FaceRecognitionService {
       weight: 0.55,
       downloadUrl:
           'https://huggingface.co/Aitrepreneur/insightface/resolve/main/models/buffalo_l/w600k_r50.onnx',
-    ),
-    FaceModelInfo(
-      id: 'ghostfacenet_v2',
-      name: 'GhostFaceNet V2',
-      shortName: 'GhostFaceNet',
-      badge: 'Nhẹ & Nhanh',
-      description:
-          'Siêu nhẹ ~15 MB chạy mượt khi quét trực tiếp, tách biệt khuôn mặt tốt hơn mạng nhẹ thông thường.',
-      sizeMb: 15.5,
-      builtIn: false,
-      weight: 0.44,
-      downloadUrl:
-          'https://media.githubusercontent.com/media/andestech/ModelZoo/master/GhostFaceNet/Model/ghostface_fp32.onnx',
-    ),
-    FaceModelInfo(
-      id: 'edgeface_s',
-      name: 'EdgeFace-S (CNN + Transformer)',
-      shortName: 'EdgeFace-S',
-      badge: 'Di động 2024',
-      description:
-          'Kiến trúc lai CNN–Transformer tối ưu cho điện thoại (~14 MB), nhanh và giữ độ ổn định khi hơi nghiêng mặt.',
-      sizeMb: 14.1,
-      builtIn: false,
-      weight: 0.48,
-      downloadUrl:
-          'https://huggingface.co/subhashhhhhh/lumen-faces-edgeface/resolve/main/edgeface_s.onnx',
-    ),
-    FaceModelInfo(
-      id: 'edgeface_xs',
-      name: 'EdgeFace-XS (Siêu nhẹ)',
-      shortName: 'EdgeFace-XS',
-      badge: 'Siêu nhẹ',
-      description:
-          'Bản thu gọn chỉ ~7 MB (1.77M tham số), chạy rất nhanh trên máy cấu hình thấp mà vẫn giữ độ chuẩn cao.',
-      sizeMb: 6.9,
-      builtIn: false,
-      weight: 0.45,
-      downloadUrl:
-          'https://huggingface.co/yakhyo/uniface-weights/resolve/main/edgeface_xs_gamma_06.onnx',
-    ),
-    FaceModelInfo(
-      id: 'adaface_ir18_wf4m',
-      name: 'AdaFace IR-18 (WebFace4M)',
-      shortName: 'AdaFace IR-18',
-      badge: 'Á Đông / Mờ',
-      description:
-          'Học trên 4 triệu ảnh WebFace4M (~92 MB), nhẹ hơn IR-50 và nhận diện tốt ảnh mờ, thiếu sáng, học sinh châu Á.',
-      sizeMb: 91.7,
-      builtIn: false,
-      weight: 0.56,
-      downloadUrl:
-          'https://huggingface.co/nguyenminh04/adaface-onnx/resolve/main/adaface_ir18_webface4m.onnx',
-    ),
-    FaceModelInfo(
-      id: 'arcface_r100',
-      name: 'ArcFace R100 (glintr100)',
-      shortName: 'ArcFace R100',
-      badge: 'Tối đa',
-      description:
-          'Mạng 100 tầng học trên Glint360K, kiểm chứng chéo cực chuẩn khi kết hợp.',
-      sizeMb: 248.6,
-      builtIn: false,
-      weight: 0.65,
-      downloadUrl:
-          'https://huggingface.co/LPDoctor/insightface/resolve/25226b4048397eb2adc0fa5a3c21f416005fc228/models/antelopev2/glintr100.onnx',
-    ),
-    FaceModelInfo(
-      id: 'auraface_v1',
-      name: 'AuraFace v1 (Open R100)',
-      shortName: 'AuraFace v1',
-      badge: 'Mã nguồn mở',
-      description:
-          'Mô hình ResNet100 mã nguồn mở (~249 MB), độ chính xác cao và ổn định khi ghép đồng thuận cùng ArcFace Lite.',
-      sizeMb: 248.6,
-      builtIn: false,
-      weight: 0.64,
-      downloadUrl:
-          'https://huggingface.co/fal/AuraFace-v1/resolve/main/glintr100.onnx',
-    ),
-    FaceModelInfo(
-      id: 'scrfd_500m',
-      name: 'SCRFD-500M (Bắt mặt siêu nhẹ)',
-      shortName: 'SCRFD-500M',
-      badge: 'Bắt mặt nhẹ',
-      description:
-          'Bộ phát hiện khuôn mặt & 5 điểm mốc siêu nhẹ (~2.4 MB), chạy rất nhanh bổ trợ ML Kit cho máy cấu hình thấp.',
-      sizeMb: 2.4,
-      builtIn: false,
-      weight: 0.0,
-      downloadUrl:
-          'https://huggingface.co/nguyenminh04/adaface-onnx/resolve/main/det_500m.onnx',
-      isDetector: true,
-    ),
-    FaceModelInfo(
-      id: 'scrfd_10g',
-      name: 'SCRFD-10G (Bắt mặt bàn cuối)',
-      shortName: 'SCRFD-10G',
-      badge: 'Bắt mặt xa',
-      description:
-          'Bộ phát hiện khuôn mặt & 5 điểm mốc bổ trợ ML Kit (~16 MB), bắt rất nhạy học sinh ngồi xa cuối lớp hoặc hơi cúi đầu khi Chụp/Chọn ảnh.',
-      sizeMb: 16.1,
-      builtIn: false,
-      weight: 0.0,
-      downloadUrl:
-          'https://huggingface.co/fal/AuraFace-v1/resolve/main/scrfd_10g_bnkps.onnx',
-      isDetector: true,
     ),
   ];
 

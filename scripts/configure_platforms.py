@@ -9253,19 +9253,19 @@ class IdPhotoStudioActivity : ComponentActivity() {
         RED("Đỏ", 0xFFD32F2F.toInt(), 0xFFB71C1C.toInt())
     }
 
-    private enum class UniformMode(val label: String, val assetFile: String) {
-        NONE("Không đổi", ""),
-        AUTO("✨ Tự động", ""),
-        WHITE_SCARF("Sơ mi nam + Khăn quàng", "white_shirt_scarf.png"),
-        GIRL_LOTUS_SCARF("Cổ sen nữ + Khăn quàng", "girl_lotus_scarf.png"),
-        SHIRT_SCARF_GILE("Sơ mi + Gile + Khăn quàng", "shirt_scarf_gile.png"),
-        BLUE_SCARF("Sơ mi xanh + Khăn quàng", "blue_shirt_scarf.png"),
-        WHITE_SHIRT_BOY("Sơ mi trắng nam", "white_shirt_boy.png"),
-        WHITE_SHIRT_GIRL("Sơ mi cổ sen nữ", "white_shirt_girl.png"),
-        POLO_NAVY("Polo đồng phục", "polo_white_navy.png"),
-        GILE_NAVY("Sơ mi + Gile len", "gile_navy_shirt.png"),
-        SHIRT_TIE("Sơ mi + Cà vạt", "white_shirt_tie.png"),
-        VEST("Vest học sinh", "navy_vest_shirt.png")
+    private enum class UniformMode(val label: String, val assetFile: String, val collarDip: Float = 0.23f) {
+        NONE("Không đổi", "", 0.23f),
+        AUTO("✨ Tự động", "", 0.25f),
+        WHITE_SCARF("Sơ mi nam + Khăn quàng", "white_shirt_scarf.png", 0.302f),
+        GIRL_LOTUS_SCARF("Cổ sen nữ + Khăn quàng", "girl_lotus_scarf.png", 0.300f),
+        SHIRT_SCARF_GILE("Sơ mi + Gile + Khăn quàng", "shirt_scarf_gile.png", 0.269f),
+        BLUE_SCARF("Sơ mi xanh + Khăn quàng", "blue_shirt_scarf.png", 0.300f),
+        WHITE_SHIRT_BOY("Sơ mi trắng nam", "white_shirt_boy.png", 0.232f),
+        WHITE_SHIRT_GIRL("Sơ mi cổ sen nữ", "white_shirt_girl.png", 0.232f),
+        POLO_NAVY("Polo đồng phục", "polo_white_navy.png", 0.232f),
+        GILE_NAVY("Sơ mi + Gile len", "gile_navy_shirt.png", 0.230f),
+        SHIRT_TIE("Sơ mi + Cà vạt", "white_shirt_tie.png", 0.230f),
+        VEST("Vest học sinh", "navy_vest_shirt.png", 0.161f)
     }
 
     private var studentName: String = ""
@@ -9317,6 +9317,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
     private var autoEnhanceEnabled: Boolean = true
     private var manualBrightness: Float = 0f // -40..+40
     private var manualContrast: Float = 1.0f // 0.75..1.35
+    private var manualWarmth: Float = 0f // -20 (lạnh) .. +20 (ấm)
     private var cropZoom: Float = 1.0f       // 0.85..1.35
     private var uniformXOffset: Float = 0f   // -0.25..+0.25
     private var uniformYOffset: Float = 0f   // -0.20..+0.20
@@ -9742,6 +9743,36 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 bottomMargin = dp(8)
             }
         )
+        val compareBtn = TextView(this).apply {
+            text = "👁️ Giữ xem gốc"
+            setTextColor(Color.WHITE)
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = roundedBg(0xAA0F172A.toInt(), 14, 0x66FFFFFF, 1)
+            setOnTouchListener { v, ev ->
+                when (ev.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> {
+                        croppedPersonBitmap?.let { resultImageView.setImageBitmap(it) }
+                        v.alpha = 0.7f
+                        true
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+                        renderedResultBitmap?.let { resultImageView.setImageBitmap(it) }
+                        v.alpha = 1.0f
+                        true
+                    }
+                    else -> true
+                }
+            }
+        }
+        previewBox.addView(
+            compareBtn,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
+                topMargin = dp(8)
+                marginEnd = dp(10)
+            }
+        )
         editorContainer.addView(previewBox, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1.05f))
 
         // Controls ScrollView
@@ -9820,42 +9851,59 @@ class IdPhotoStudioActivity : ComponentActivity() {
         uniScroll.addView(uniRow)
         controlsCol.addView(uniScroll)
 
-        // Uniform fine-tune buttons
+        // Uniform fine-tune buttons (cuộn ngang gọn gàng, thêm ↑ Cổ / ↓ Cổ)
         uniformAdjustRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(8), 0, 0)
             visibility = if (uniformMode == UniformMode.NONE) View.GONE else View.VISIBLE
         }
-        uniformAdjustRow.addView(TextView(this).apply {
+        val uniformAdjustInner = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        uniformAdjustInner.addView(TextView(this).apply {
             text = "Chỉnh áo:"
             setTextColor(0xFF94A3B8.toInt())
             textSize = 12f
             setPadding(0, 0, dp(8), 0)
         })
-        uniformAdjustRow.addView(makeSmallNudge("↺ Tự căn") {
+        uniformAdjustInner.addView(makeSmallNudge("↺ Tự căn") {
             uniformXOffset = 0f
             uniformYOffset = 0f
             uniformScale = 1.0f
             uniformRotationDeg = 0f
             renderCompositeAsync()
         })
-        uniformAdjustRow.addView(makeSmallNudge("⟲ -2°") {
-            uniformRotationDeg = max(-25f, uniformRotationDeg - 2f)
+        uniformAdjustInner.addView(makeSmallNudge("↑ Cổ") {
+            uniformYOffset = max(-0.20f, uniformYOffset - 0.015f)
             renderCompositeAsync()
         })
-        uniformAdjustRow.addView(makeSmallNudge("⟳ +2°") {
-            uniformRotationDeg = min(25f, uniformRotationDeg + 2f)
+        uniformAdjustInner.addView(makeSmallNudge("↓ Cổ") {
+            uniformYOffset = min(0.20f, uniformYOffset + 0.015f)
             renderCompositeAsync()
         })
-        uniformAdjustRow.addView(makeSmallNudge("− Nhỏ") {
+        uniformAdjustInner.addView(makeSmallNudge("− Nhỏ") {
             uniformScale = max(0.65f, uniformScale - 0.05f)
             renderCompositeAsync()
         })
-        uniformAdjustRow.addView(makeSmallNudge("+ To") {
+        uniformAdjustInner.addView(makeSmallNudge("+ To") {
             uniformScale = min(1.65f, uniformScale + 0.05f)
             renderCompositeAsync()
         })
+        uniformAdjustInner.addView(makeSmallNudge("⟲ -2°") {
+            uniformRotationDeg = max(-25f, uniformRotationDeg - 2f)
+            renderCompositeAsync()
+        })
+        uniformAdjustInner.addView(makeSmallNudge("⟳ +2°") {
+            uniformRotationDeg = min(25f, uniformRotationDeg + 2f)
+            renderCompositeAsync()
+        })
+        val uniformAdjustScroll = HorizontalScrollView(this).apply {
+            isHorizontalScrollBarEnabled = false
+            addView(uniformAdjustInner)
+        }
+        uniformAdjustRow.addView(uniformAdjustScroll, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         controlsCol.addView(uniformAdjustRow)
 
         // 4. Auto enhance toggle + fine sliders
@@ -9923,6 +9971,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
             flipHorizontal = false
             manualBrightness = 0f
             manualContrast = 1.0f
+            manualWarmth = 0f
             cropZoom = 1.0f
             uniformXOffset = 0f
             uniformYOffset = 0f
@@ -9962,6 +10011,10 @@ class IdPhotoStudioActivity : ComponentActivity() {
             manualContrast = 0.70f + (progress / 100f) * 0.65f
             renderCompositeAsync()
         })
+        controlsCol.addView(makeSliderRow("Sắc da (Ấm/Lạnh)", 50) { progress ->
+            manualWarmth = (progress - 50) * 0.42f
+            renderCompositeAsync()
+        })
         controlsCol.addView(makeSliderRow("Thu phóng khung", 35) { progress ->
             val newZoom = 0.85f + (progress / 100f) * 0.50f
             if (abs(newZoom - cropZoom) > 0.03f) {
@@ -9980,14 +10033,20 @@ class IdPhotoStudioActivity : ComponentActivity() {
             setPadding(dp(12), dp(10), dp(12), dp(18))
             setBackgroundColor(0xFF111827.toInt())
         }
-        val saveGalleryBtn = makePillButton("💾 Lưu máy", 0xFF1E293B.toInt(), Color.WHITE) {
+        val saveGalleryBtn = makePillButton("💾 Lưu", 0xFF1E293B.toInt(), Color.WHITE) {
             saveCurrentToGallery()
         }
-        val confirmBtn = makePillButton("✓ Dùng ảnh này & Tải lên vnEdu", 0xFF0284C7.toInt(), Color.WHITE) {
+        val printSheetBtn = makePillButton("🖨️ Vỉ in", 0xFF1E293B.toInt(), 0xFF38BDF8.toInt()) {
+            savePrintSheetToGallery()
+        }
+        val confirmBtn = makePillButton("✓ Dùng ảnh & Tải lên", 0xFF0284C7.toInt(), Color.WHITE) {
             confirmAndReturn()
         }
         edBottomBar.addView(saveGalleryBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(46)).apply {
-            marginEnd = dp(8)
+            marginEnd = dp(6)
+        })
+        edBottomBar.addView(printSheetBtn, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(46)).apply {
+            marginEnd = dp(6)
         })
         edBottomBar.addView(confirmBtn, LinearLayout.LayoutParams(0, dp(46), 1f))
         editorContainer.addView(edBottomBar)
@@ -10621,10 +10680,13 @@ class IdPhotoStudioActivity : ComponentActivity() {
         val totalContrast = (if (autoEnhanceEnabled) detectedAutoGain else 1.0f) * manualContrast
         val totalBright = (if (autoEnhanceEnabled) detectedAutoOffset else 0f) + manualBrightness
         val t = (1f - totalContrast) * 128f + totalBright
+        val warmR = manualWarmth * 0.9f
+        val warmG = manualWarmth * 0.18f
+        val warmB = -manualWarmth * 0.95f
         val cm = ColorMatrix(floatArrayOf(
-            totalContrast, 0f, 0f, 0f, t,
-            0f, totalContrast, 0f, 0f, t,
-            0f, 0f, totalContrast, 0f, t,
+            totalContrast, 0f, 0f, 0f, t + warmR,
+            0f, totalContrast, 0f, 0f, t + warmG,
+            0f, 0f, totalContrast, 0f, t + warmB,
             0f, 0f, 0f, 1f, 0f
         ))
         // Slight studio vibrance when auto-enhance is on
@@ -10669,15 +10731,15 @@ class IdPhotoStudioActivity : ComponentActivity() {
             val chinPx = fNorm.bottom * h
             val clipOldClothes = (uniformMode != UniformMode.NONE)
 
-            // Lấy mẫu màu da thật vùng má dưới / cằm để dựng cổ tự nhiên 3D & tránh hở khe cổ áo
+            // Lấy mẫu màu da thật vùng má dưới + cổ trên để dựng cổ tự nhiên 3D đồng nhất tông da
             var skinR = 196f
             var skinG = 152f
             var skinB = 128f
             if (clipOldClothes) {
                 val sx0 = (fCxPx - fWPx * 0.24f).roundToInt().coerceIn(0, w - 1)
                 val sx1 = (fCxPx + fWPx * 0.24f).roundToInt().coerceIn(sx0 + 1, w)
-                val sy0 = (chinPx - fHPx * 0.34f).roundToInt().coerceIn(0, h - 1)
-                val sy1 = (chinPx - fHPx * 0.08f).roundToInt().coerceIn(sy0 + 1, h)
+                val sy0 = (chinPx - fHPx * 0.30f).roundToInt().coerceIn(0, h - 1)
+                val sy1 = (chinPx + fHPx * 0.09f).roundToInt().coerceIn(sy0 + 1, h)
                 var srSum = 0.0
                 var sgSum = 0.0
                 var sbSum = 0.0
@@ -10691,7 +10753,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         val pr = Color.red(px)
                         val pg = Color.green(px)
                         val pb = Color.blue(px)
-                        if (pr > 65 && pr >= pg && pg >= (pb * 0.82f) && (pr - pb) in 8..110 && (pr - pg) < 72) {
+                        if (pr > 68 && pr >= pg + 4 && pg >= (pb * 0.84f) && (pr - pb) in 10..108 && (pr - pg) < 68) {
                             srSum += pr
                             sgSum += pg
                             sbSum += pb
@@ -10708,24 +10770,25 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 }
             }
 
-            // Thông số mặt nạ giải phẫu Đầu + Tóc + Hàm + Cổ thật (loại sạch khẩu trang/khăn/cổ áo cũ dưới cằm & lấp kín khe 2 bên cổ áo)
+            // Thông số mặt nạ giải phẫu Đầu + Tóc + Hàm + Cổ thật (tỉ lệ cổ học sinh thon gọn, bóng đổ cong theo cằm)
             val headRx = fWPx * (if (detectedIsFemale) 0.94f else 0.78f)
-            val headRy = fHPx * 0.85f
+            val headRy = fHPx * 0.86f
             val headCy = fCyPx - fHPx * 0.12f
-            val jawRx = fWPx * (if (detectedIsFemale) 0.68f else 0.56f)
+            val jawRx = fWPx * (if (detectedIsFemale) 0.65f else 0.56f)
             val jawRy = fHPx * 0.49f
-            val jawCy = fCyPx + fHPx * 0.01f
-            val upperCutY = chinPx - fHPx * 0.24f
+            val jawCy = fCyPx + fHPx * 0.015f
+            val upperCutY = chinPx - fHPx * 0.20f
             val upperFadeH = max(12f, fHPx * 0.18f)
 
-            val neckTopW = fWPx * 0.33f
-            val neckBotW = fWPx * 0.52f
+            val neckTopW = fWPx * (if (detectedIsFemale) 0.255f else 0.285f)
+            val neckBotW = fWPx * (if (detectedIsFemale) 0.46f else 0.50f)
             val neckTopY = chinPx - fHPx * 0.14f
-            val neckBotY = chinPx + fHPx * 0.50f
-            val collarStartY = chinPx - fHPx * 0.06f + uniformYOffset * h
-            val neckBaseR = skinR * 0.95f
-            val neckBaseG = skinG * 0.92f
-            val neckBaseB = skinB * 0.89f
+            val neckBotY = chinPx + fHPx * 0.52f
+            val collarTargetY = chinPx + fHPx * (if (detectedIsFemale) 0.20f else 0.18f) + uniformYOffset * h
+            val collarStartY = collarTargetY - fHPx * 0.05f
+            val neckBaseR = skinR * 0.96f
+            val neckBaseG = skinG * 0.93f
+            val neckBaseB = skinB * 0.90f
 
             val scaleX = maskW.toFloat() / w.toFloat()
             val scaleY = maskH.toFloat() / h.toFloat()
@@ -10736,12 +10799,12 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 val yf = y.toFloat()
                 val upperW = ((upperCutY - yf) / upperFadeH).coerceIn(0f, 1f)
                 val neckYMask = (((yf - neckTopY) / 10f).coerceIn(0f, 1f)) * (((neckBotY - yf) / 10f).coerceIn(0f, 1f))
-                val yRat = ((yf - chinPx) / max(1f, fHPx * 0.26f)).coerceIn(0f, 1f)
-                // Phía trên cổ áo giữ cổ thon tự nhiên, vào trong cổ áo loe rộng ẩn sau lá cổ trắng để không bao giờ hở khe nền xanh
+                val yRat = ((yf - chinPx) / max(1f, fHPx * 0.24f)).coerceIn(0f, 1f)
+                // Cổ thon hơi thắt nhẹ ở giữa cổ, chỉ loe rộng phần cơ vai ẩn dưới lá cổ áo
+                val midPinch = 1f - 0.055f * kotlin.math.sin((yRat * Math.PI).coerceIn(0.0, Math.PI)).toFloat()
                 val flareRat = ((yf - collarStartY) / max(1f, fHPx * 0.22f)).coerceIn(0f, 1f)
-                val curNeckHalfW = neckTopW + (neckBotW - neckTopW) * flareRat
-                val realNeckHalfW = fWPx * (0.33f + 0.05f * yRat)
-                val chinShadow = 0.86f + 0.13f * yRat
+                val curNeckHalfW = neckTopW * midPinch + (neckBotW - neckTopW) * flareRat * flareRat
+                val realNeckHalfW = neckTopW * (1.06f + 0.10f * yRat)
                 val hy = (yf - headCy) / max(1f, headRy)
                 val jy = (yf - jawCy) / max(1f, jawRy)
 
@@ -10750,17 +10813,23 @@ class IdPhotoStudioActivity : ComponentActivity() {
                     val xf = x.toFloat()
                     var bg = bgPixels[idx]
 
-                    // Lớp 2 (khi ghép áo): Đệm cổ giải phẫu lấp kín 100% khe cổ áo (không hở nền xanh)
+                    // Lớp 2 (khi ghép áo): Đệm cổ 3D có bóng đổ cong dưới cằm + bóng mờ 2 bên khối trụ + hạt da siêu mịn
                     if (clipOldClothes && neckYMask > 0.01f) {
                         val dxNeck = abs(xf - fCxPx)
-                        val neckXMask = ((curNeckHalfW - dxNeck) / 12f).coerceIn(0f, 1f)
+                        val neckXMask = ((curNeckHalfW - dxNeck) / 11f).coerceIn(0f, 1f)
                         val nAlpha = neckXMask * neckYMask
                         if (nAlpha > 0.01f) {
                             val xRat = (dxNeck / max(1f, curNeckHalfW)).coerceIn(0f, 1f)
-                            val shade = chinShadow * (1f - 0.11f * xRat * xRat)
-                            val nr = (neckBaseR * shade).coerceIn(0f, 255f)
-                            val ng = (neckBaseG * shade).coerceIn(0f, 255f)
-                            val nb = (neckBaseB * shade).coerceIn(0f, 255f)
+                            // Đường cong bóng đổ dưới cằm (giữa cằm thấp nhất, 2 bên hàm cong lên)
+                            val chinCurveY = chinPx - fHPx * 0.055f * (xRat * xRat)
+                            val distUnderChin = ((yf - chinCurveY) / max(1f, fHPx * 0.16f)).coerceIn(0f, 1f)
+                            val curvedChinShadow = 0.80f + 0.20f * kotlin.math.sqrt(distUnderChin.toDouble()).toFloat()
+                            val cylShade = 1f - 0.14f * xRat * xRat
+                            val shade = curvedChinShadow * cylShade
+                            val grain = ((((x * 73856093) xor (y * 19349663)) and 0xFF) / 255f - 0.5f) * 4.5f
+                            val nr = (neckBaseR * shade + grain).coerceIn(0f, 255f)
+                            val ng = (neckBaseG * shade + grain).coerceIn(0f, 255f)
+                            val nb = (neckBaseB * shade + grain).coerceIn(0f, 255f)
                             if (nAlpha >= 0.99f) {
                                 bg = Color.rgb(nr.roundToInt(), ng.roundToInt(), nb.roundToInt())
                             } else {
@@ -10775,7 +10844,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         }
                     }
 
-                    // Lớp 3: Tách giữ nguyên Đầu + Tóc + Tai + Cằm + Da cổ thật (lọc sạch khẩu trang/khăn/áo khoác dưới cằm)
+                    // Lớp 3: Tách giữ nguyên Đầu + Tóc + Tai + Cằm + Da cổ thật (lọc sạch khẩu trang/khăn/áo khoác cũ)
                     val mx = (x * scaleX).toInt().coerceIn(0, maskW - 1)
                     var a = mask[mRowOff + mx]
                     if (a <= 0.01f) continue
@@ -10791,21 +10860,21 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         val pg = Color.green(fpx).toFloat()
                         val pb = Color.blue(fpx).toFloat()
                         val skinDist = abs(pr - skinR) * 0.45f + abs(pg - skinG) * 0.35f + abs(pb - skinB) * 0.25f
-                        val isStrictSkin = pr > 68f && pr > pg + 6f && pg > pb + 2f && pr > pb + 12f && skinDist < 44f
+                        val isStrictSkin = pr > 64f && pr > pg + 4f && pg > pb + 1f && pr > pb + 10f && skinDist < 48f
 
-                        // Dưới vùng cằm (y > chinPx - 0.06*fHPx): chỉ giữ điểm ảnh màu da thật, cắt bỏ khẩu trang/khăn/cổ áo cũ
-                        if (yf > chinPx - fHPx * 0.06f) {
-                            val underChinRat = ((yf - (chinPx - fHPx * 0.06f)) / max(1f, fHPx * 0.08f)).coerceIn(0f, 1f)
-                            val skinKeep = if (isStrictSkin) ((44f - skinDist) / 18f).coerceIn(0f, 1f) else 0f
+                        // Dưới vùng cằm (y > chinPx - 0.05*fHPx): chỉ giữ màu da thật, cắt bỏ cổ áo/khẩu trang cũ
+                        if (yf > chinPx - fHPx * 0.05f) {
+                            val underChinRat = ((yf - (chinPx - fHPx * 0.05f)) / max(1f, fHPx * 0.08f)).coerceIn(0f, 1f)
+                            val skinKeep = if (isStrictSkin) ((48f - skinDist) / 20f).coerceIn(0f, 1f) else 0f
                             headKeep *= (1f - underChinRat) + underChinRat * skinKeep
                         }
 
-                        // Giữ da cổ thật bên trong hành lang cổ hẹp (chỉ giữ màu da chuẩn, loại bỏ hoàn toàn vải áo cũ)
+                        // Ưu tiên giữ tối đa da cổ thật bên trong hành lang cổ thon với biên hòa trộn mềm 14px
                         if (neckYMask > 0.05f && headKeep < 0.99f && isStrictSkin) {
                             val dxReal = abs(xf - fCxPx)
-                            val realNeckCorridor = ((realNeckHalfW - dxReal) / 10f).coerceIn(0f, 1f) * neckYMask
+                            val realNeckCorridor = ((realNeckHalfW - dxReal) / 14f).coerceIn(0f, 1f) * neckYMask
                             if (realNeckCorridor > 0.05f) {
-                                val skinWeight = ((44f - skinDist) / 18f).coerceIn(0f, 1f)
+                                val skinWeight = ((48f - skinDist) / 20f).coerceIn(0f, 1f)
                                 headKeep = max(headKeep, realNeckCorridor * skinWeight)
                             }
                         }
@@ -10828,9 +10897,13 @@ class IdPhotoStudioActivity : ComponentActivity() {
             out.setPixels(bgPixels, 0, w, 0, 0, w, h)
         }
 
-        // Step 3: Optional Student Uniform Overlay aligned to detected face & neck
+        // Step 3: Optional Student Uniform Overlay aligned to detected face & neck + hair-over-shoulder pass
         if (uniformMode != UniformMode.NONE) {
-            drawStudentUniform(canvas, w.toFloat(), h.toFloat(), faceRectNorm ?: RectF(0.30f, 0.22f, 0.70f, 0.56f))
+            val fNorm = faceRectNorm ?: RectF(0.30f, 0.22f, 0.70f, 0.56f)
+            drawStudentUniform(canvas, w.toFloat(), h.toFloat(), fNorm)
+            if (mask != null && maskW > 0 && maskH > 0) {
+                drawHairOverShoulders(out, enhancedPerson, mask, maskW, maskH, fNorm)
+            }
         }
 
         enhancedPerson.recycle()
@@ -10971,18 +11044,46 @@ class IdPhotoStudioActivity : ComponentActivity() {
         val faceH = face.height() * h
         val chinY = face.bottom * h
 
-        // Căn tâm áo chuẩn trục cổ/mặt, nâng cổ áo ôm sát gọn dưới cằm (tránh dài cổ) và giữ đúng tỉ lệ vai áo
-        val cx = faceCx + uniformXOffset * w
-        val collarTopY = chinY - faceH * 0.085f + uniformYOffset * h
-        val baseW = max(w * 1.12f, faceW * 3.15f) * uniformScale
+        // Kết hợp độ rộng vai thật đo từ AI mask với tỉ lệ giải phẫu chuẩn học sinh (nam/nữ)
+        val (_, realShoulderW) = measureMaskShoulders(face, w, h)
+        val anatW = faceW * (if (detectedIsFemale) 2.58f else 2.78f)
+        val blendedW = (anatW * 0.65f + realShoulderW * 0.35f).coerceIn(w * 0.96f, w * 1.24f) * uniformScale
         val bmpAspect = uniformBmp.height.toFloat() / max(1f, uniformBmp.width.toFloat())
-        val minH = (h + 10f) - collarTopY
-        val targetShirtH = max(baseW * bmpAspect, minH)
-        val targetShirtW = max(baseW, targetShirtH / max(0.2f, bmpAspect))
+
+        // Căn đúng khuyết cổ V của từng mẫu áo (effMode.collarDip) vào đúng chân cổ tự nhiên dưới cằm
+        val cx = faceCx + uniformXOffset * w
+        val collarTargetY = chinY + faceH * (if (detectedIsFemale) 0.20f else 0.18f) + uniformYOffset * h
+        var targetShirtW = blendedW
+        var targetShirtH = targetShirtW * bmpAspect
+        var collarTopY = collarTargetY - targetShirtH * effMode.collarDip
+
+        // Đảm bảo gấu áo luôn chạm kín mép dưới ảnh thẻ mà không làm biến dạng tỉ lệ
+        if (collarTopY + targetShirtH < h + 8f) {
+            val neededBelowCollar = (h + 8f) - collarTargetY
+            val denom = max(0.35f, 1f - effMode.collarDip)
+            targetShirtH = max(targetShirtH, neededBelowCollar / denom)
+            targetShirtW = max(targetShirtW, targetShirtH / max(0.2f, bmpAspect))
+            collarTopY = collarTargetY - targetShirtH * effMode.collarDip
+        }
+
+        // Bóng tiếp xúc mềm giữa cổ áo và da cổ (ambient occlusion) giúp áo trông như đang mặc thật
+        val aoRadius = max(16f, faceW * 0.38f)
+        val aoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            shader = RadialGradient(
+                cx, collarTargetY - faceH * 0.02f, aoRadius,
+                intArrayOf(0x360F172A, 0x180F172A, 0x000F172A),
+                floatArrayOf(0f, 0.55f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        }
+        canvas.drawOval(
+            RectF(cx - aoRadius * 1.15f, collarTargetY - aoRadius * 0.45f, cx + aoRadius * 1.15f, collarTargetY + aoRadius * 0.55f),
+            aoPaint
+        )
 
         canvas.save()
         if (abs(uniformRotationDeg) > 0.1f) {
-            canvas.rotate(uniformRotationDeg, cx, collarTopY + targetShirtH * 0.12f)
+            canvas.rotate(uniformRotationDeg, cx, collarTargetY)
         }
 
         val dstRect = RectF(
@@ -10993,18 +11094,102 @@ class IdPhotoStudioActivity : ComponentActivity() {
         )
 
         val shirtPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        // Giữ màu áo sáng chuẩn studio, chỉ nâng nhẹ khi người dùng tăng sáng (không làm xám/tối áo)
-        val extraBright = ((if (autoEnhanceEnabled) detectedAutoOffset * 0.20f else 0f) + manualBrightness * 0.35f).coerceIn(0f, 16f)
-        if (extraBright > 1.5f) {
+        // Đồng bộ nhẹ ánh sáng & nhiệt độ màu của áo theo ảnh gốc (giữ áo trắng luôn trong trẻo)
+        val extraBright = ((if (autoEnhanceEnabled) detectedAutoOffset * 0.18f else 0f) + manualBrightness * 0.32f).coerceIn(-10f, 16f)
+        val sWarmR = (manualWarmth * 0.25f).coerceIn(-6f, 6f)
+        val sWarmB = (-manualWarmth * 0.25f).coerceIn(-6f, 6f)
+        if (abs(extraBright) > 1.0f || abs(sWarmR) > 0.8f) {
             shirtPaint.colorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-                1f, 0f, 0f, 0f, extraBright,
+                1f, 0f, 0f, 0f, extraBright + sWarmR,
                 0f, 1f, 0f, 0f, extraBright,
-                0f, 0f, 1f, 0f, extraBright,
+                0f, 0f, 1f, 0f, extraBright + sWarmB,
                 0f, 0f, 0f, 1f, 0f
             )))
         }
         canvas.drawBitmap(uniformBmp, null, dstRect, shirtPaint)
         canvas.restore()
+    }
+
+    /**
+     * Giữ lại các lọn tóc dài thả xuống 2 bên vai (đặc biệt với học sinh nữ) phủ mềm lên trên cổ áo đồng phục,
+     * tránh hiện tượng tóc bị cắt cụt ngang tai gây cảm giác ghép giả.
+     */
+    private fun drawHairOverShoulders(
+        outBmp: Bitmap,
+        personBmp: Bitmap,
+        mask: FloatArray,
+        mW: Int,
+        mH: Int,
+        face: RectF
+    ) {
+        val w = outBmp.width
+        val h = outBmp.height
+        val fCx = face.centerX() * w
+        val fW = face.width() * w
+        val fH = face.height() * h
+        val chinY = face.bottom * h
+
+        val yStart = (chinY - fH * 0.18f).roundToInt().coerceIn(0, h - 1)
+        val yEnd = (chinY + fH * 0.52f).roundToInt().coerceIn(yStart + 1, h)
+        val xStart = (fCx - fW * 1.02f).roundToInt().coerceIn(0, w - 1)
+        val xEnd = (fCx + fW * 1.02f).roundToInt().coerceIn(xStart + 1, w)
+        val rw = xEnd - xStart
+        val rh = yEnd - yStart
+        if (rw < 8 || rh < 8) return
+
+        val outPx = IntArray(rw * rh)
+        val srcPx = IntArray(rw * rh)
+        outBmp.getPixels(outPx, 0, rw, xStart, yStart, rw, rh)
+        personBmp.getPixels(srcPx, 0, rw, xStart, yStart, rw, rh)
+
+        val scaleX = mW.toFloat() / w.toFloat()
+        val scaleY = mH.toFloat() / h.toFloat()
+        val innerHalf = fW * 0.34f
+        val outerHalf = fW * (if (detectedIsFemale) 0.96f else 0.72f)
+        val maxHairLum = 92f
+        var touched = false
+
+        for (ry in 0 until rh) {
+            val y = yStart + ry
+            val my = (y * scaleY).toInt().coerceIn(0, mH - 1)
+            val mOff = my * mW
+            val rowOff = ry * rw
+            val yFade = ((yEnd - y).toFloat() / max(12f, fH * 0.14f)).coerceIn(0f, 1f)
+            for (rx in 0 until rw) {
+                val x = xStart + rx
+                val dx = abs(x - fCx)
+                if (dx < innerHalf || dx > outerHalf) continue
+                val mx = (x * scaleX).toInt().coerceIn(0, mW - 1)
+                val ma = mask[mOff + mx]
+                if (ma < 0.35f) continue
+
+                val sp = srcPx[rowOff + rx]
+                val sr = Color.red(sp)
+                val sg = Color.green(sp)
+                val sb = Color.blue(sp)
+                val lum = 0.299f * sr + 0.587f * sg + 0.114f * sb
+                val sat = (max(sr, max(sg, sb)) - min(sr, min(sg, sb))).toFloat()
+                // Chỉ giữ điểm ảnh tối màu trung tính đặc trưng của tóc (loại bỏ áo sáng hoặc áo màu rực)
+                if (lum > maxHairLum || sat > 42f) continue
+
+                val lumWeight = ((maxHairLum - lum) / 34f).coerceIn(0f, 1f)
+                val sideWeight = ((dx - innerHalf) / max(6f, fW * 0.10f)).coerceIn(0f, 1f) *
+                    ((outerHalf - dx) / max(8f, fW * 0.14f)).coerceIn(0f, 1f)
+                val alpha = (ma * lumWeight * sideWeight * yFade).coerceIn(0f, 0.94f)
+                if (alpha <= 0.05f) continue
+
+                val op = outPx[rowOff + rx]
+                val inv = 1f - alpha
+                val nr = (sr * alpha + Color.red(op) * inv).roundToInt().coerceIn(0, 255)
+                val ng = (sg * alpha + Color.green(op) * inv).roundToInt().coerceIn(0, 255)
+                val nb = (sb * alpha + Color.blue(op) * inv).roundToInt().coerceIn(0, 255)
+                outPx[rowOff + rx] = Color.rgb(nr, ng, nb)
+                touched = true
+            }
+        }
+        if (touched) {
+            outBmp.setPixels(outPx, 0, rw, xStart, yStart, rw, rh)
+        }
     }
     private fun loadStudioPrefs() {
         try {
@@ -11161,6 +11346,90 @@ class IdPhotoStudioActivity : ComponentActivity() {
             }
         } catch (e: Throwable) {
             Toast.makeText(this, "Không lưu được vào thư viện: ${e.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    /**
+     * Xuất vỉ ảnh thẻ chuẩn khổ in 10x15 cm (1200x1800 px @ 300 DPI) có đường kẻ cắt mờ:
+     * - 3x4: 8 ảnh (2 cột x 4 hàng)
+     * - 4x6: 4 ảnh (2 cột x 2 hàng)
+     * - 2x3: 9 ảnh (3 cột x 3 hàng)
+     */
+    private fun savePrintSheetToGallery() {
+        val src = renderedResultBitmap ?: return
+        try {
+            val sheetW = 1200
+            val sheetH = 1800
+            val sheet = Bitmap.createBitmap(sheetW, sheetH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(sheet)
+            canvas.drawColor(Color.WHITE)
+
+            val gridCfg = when (ratioMode) {
+                RatioMode.R4X6 -> intArrayOf(2, 2, 472, 709)
+                RatioMode.R2X3 -> intArrayOf(3, 3, 276, 413)
+                RatioMode.R3X4 -> intArrayOf(2, 4, 354, 472)
+            }
+            val cols = gridCfg[0]
+            val rows = gridCfg[1]
+            val tileW = gridCfg[2]
+            val tileH = gridCfg[3]
+            val gap = 24
+            val totalW = cols * tileW + (cols - 1) * gap
+            val totalH = rows * tileH + (rows - 1) * gap
+            val startX = (sheetW - totalW) / 2f
+            val startY = (sheetH - totalH) / 2f
+
+            val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val cutPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = 0xFFCBD5E1.toInt()
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+            }
+            for (r in 0 until rows) {
+                for (c in 0 until cols) {
+                    val left = startX + c * (tileW + gap)
+                    val top = startY + r * (tileH + gap)
+                    val dst = RectF(left, top, left + tileW, top + tileH)
+                    canvas.drawBitmap(src, null, dst, imgPaint)
+                    canvas.drawRect(dst, cutPaint)
+                }
+            }
+
+            val cleanName = studentName.map { if (it.isLetterOrDigit() || it == '_' || it == '-') it else '_' }.joinToString("").trim('_').ifEmpty { "HocSinh" }
+            val cleanClass = className.replace(Regex("[^A-Za-z0-9_-]+"), "_").trim('_')
+            val subFolder = if (cleanClass.isNotEmpty()) "/VnEdu_AnhThe/$cleanClass" else "/VnEdu_AnhThe"
+            val fileName = "ViIn_${ratioMode.label.replace("×", "x")}_${cleanName}_${System.currentTimeMillis() % 10000}.jpg"
+            val totalPhotos = cols * rows
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, Environment.DIRECTORY_PICTURES + subFolder)
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                if (uri != null) {
+                    contentResolver.openOutputStream(uri)?.use { out ->
+                        sheet.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                    }
+                    values.clear()
+                    values.put(MediaStore.Images.Media.IS_PENDING, 0)
+                    contentResolver.update(uri, values, null, null)
+                    Toast.makeText(this, "Đã xuất vỉ in 10×15 ($totalPhotos ảnh ${ratioMode.label}) vào Pictures/VnEdu_AnhThe", Toast.LENGTH_LONG).show()
+                }
+            } else {
+                @Suppress("DEPRECATION")
+                val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_PICTURES), "VnEdu_AnhThe")
+                dir.mkdirs()
+                val outFile = File(dir, fileName)
+                FileOutputStream(outFile).use { out ->
+                    sheet.compress(Bitmap.CompressFormat.JPEG, 95, out)
+                }
+                Toast.makeText(this, "Đã xuất vỉ in 10×15 ($totalPhotos ảnh): ${outFile.name}", Toast.LENGTH_LONG).show()
+            }
+            sheet.recycle()
+        } catch (e: Throwable) {
+            Toast.makeText(this, "Không xuất được vỉ in: ${e.message}", Toast.LENGTH_SHORT).show()
         }
     }
 
