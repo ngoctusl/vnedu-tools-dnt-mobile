@@ -116,7 +116,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       'id': '__native_diem_danh',
       'icon': Icons.fact_check_rounded,
       'color': Color(0xFF0D9488),
-      'title': 'Điểm danh GVCN',
+      'title': 'Điểm danh lớp',
       'sub': 'Điểm danh ngày & báo cáo',
     },
     {
@@ -2183,7 +2183,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       case 12:
         return 'Quản lý Giáo án';
       case 13:
-        return 'Điểm danh GVCN';
+        return 'Điểm danh lớp';
       case 14:
         return 'Lớp & Ảnh';
       default:

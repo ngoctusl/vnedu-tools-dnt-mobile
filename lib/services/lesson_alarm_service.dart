@@ -1121,7 +1121,7 @@ class LessonAlarmService {
     }
     const androidDetails = AndroidNotificationDetails(
       'dnt_diem_danh_auto_submit',
-      'Tự động nhập điểm danh GVCN',
+      'Tự động nhập điểm danh lớp',
       channelDescription:
           'Thông báo khi ứng dụng tự động nhập các mục điểm danh đã hẹn trước lên vnEdu',
       importance: Importance.high,

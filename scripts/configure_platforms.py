@@ -274,10 +274,6 @@ def configure_android():
 -keepclassmembers class * {
     @android.webkit.JavascriptInterface <methods>;
 }
--keep class org.tensorflow.lite.** { *; }
--dontwarn org.tensorflow.lite.**
--keep class ai.onnxruntime.** { *; }
--dontwarn ai.onnxruntime.**
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
 -keep class com.google.mlkit.** { *; }
@@ -317,14 +313,14 @@ def configure_android():
         if 'noCompress' not in g:
             g = g.replace(
                 "compileOptions {",
-                'androidResources {\n        noCompress += listOf("tflite")\n    }\n\n    compileOptions {',
+                'androidResources {\n        noCompress += listOf("onnx")\n    }\n\n    compileOptions {',
                 1,
             )
         if "desugar_jdk_libs" not in g:
             g += '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n}\n'
         elif "work-runtime-ktx" not in g:
             g += '\ndependencies {\n    implementation("androidx.work:work-runtime-ktx:2.9.1")\n}\n'
-        if "tensorflow-lite" not in g:
+        if "onnxruntime-android" not in g:
             g += (
                 '\ndependencies {\n'
                 '    implementation("androidx.activity:activity-ktx:1.9.3")\n'
@@ -335,7 +331,6 @@ def configure_android():
                 '    implementation("com.google.mlkit:face-detection:16.1.7")\n'
                 '    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")\n'
                 '    implementation("androidx.exifinterface:exifinterface:1.3.7")\n'
-                '    implementation("org.tensorflow:tensorflow-lite:2.14.0")\n'
                 '    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")\n'
                 '}\n'
             )
@@ -368,14 +363,14 @@ def configure_android():
         if "noCompress" not in g:
             g = g.replace(
                 "compileOptions {",
-                'aaptOptions {\n        noCompress "tflite"\n    }\n\n    compileOptions {',
+                'aaptOptions {\n        noCompress "onnx"\n    }\n\n    compileOptions {',
                 1,
             )
         if "desugar_jdk_libs" not in g:
             g += '\ndependencies {\n    coreLibraryDesugaring "com.android.tools:desugar_jdk_libs:2.1.4"\n    implementation "androidx.work:work-runtime-ktx:2.9.1"\n}\n'
         elif "work-runtime-ktx" not in g:
             g += '\ndependencies {\n    implementation "androidx.work:work-runtime-ktx:2.9.1"\n}\n'
-        if "tensorflow-lite" not in g:
+        if "onnxruntime-android" not in g:
             g += (
                 '\ndependencies {\n'
                 '    implementation "androidx.activity:activity-ktx:1.9.3"\n'
@@ -386,7 +381,6 @@ def configure_android():
                 '    implementation "com.google.mlkit:face-detection:16.1.7"\n'
                 '    implementation "com.google.mlkit:segmentation-selfie:16.0.0-beta6"\n'
                 '    implementation "androidx.exifinterface:exifinterface:1.3.7"\n'
-                '    implementation "org.tensorflow:tensorflow-lite:2.14.0"\n'
                 '    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.20.0"\n'
                 '}\n'
             )
@@ -1051,7 +1045,7 @@ class MainActivity : FlutterActivity() {{
                                 }}
                             }}
                             if (specs.isEmpty()) {{
-                                specs.add(FaceEmbedder.ModelSpec("facenet_512", ""))
+                                specs.add(FaceEmbedder.ModelSpec("arcface_mbf", ""))
                             }}
                             faceExecutor.execute {{
                                 try {{
@@ -3493,6 +3487,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
 
     face_embedder_kt = """package __PKG__
 
+import ai.onnxruntime.OnnxJavaType
 import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
@@ -3509,13 +3504,10 @@ import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetector
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.face.FaceLandmark
-import org.tensorflow.lite.Interpreter
 import java.io.File
-import java.io.FileInputStream
+import java.io.FileOutputStream
 import java.nio.ByteBuffer
-import java.nio.ByteOrder
 import java.nio.FloatBuffer
-import java.nio.channels.FileChannel
 import java.util.Collections
 import kotlin.math.max
 import kotlin.math.min
@@ -3527,11 +3519,13 @@ class FaceEmbedder(context: Context) {
         val filePath: String = ""
     )
 
+    data class ScrfdFace(
+        val box: Rect,
+        val kps5: FloatArray,
+        val score: Float
+    )
+
     private val appCtx = context.applicationContext
-    private var tfliteInterpreter: Interpreter? = null
-    private var tfliteW: Int = 160
-    private var tfliteH: Int = 160
-    private var tfliteOutDim: Int = 512
 
     private var ortEnv: OrtEnvironment? = null
     private val onnxSessions = HashMap<String, OrtSession>()
@@ -3546,42 +3540,40 @@ class FaceEmbedder(context: Context) {
         FaceDetection.getClient(opts)
     }
 
-    init {
-        initTfliteInterpreter()
-    }
-
     @Synchronized
-    private fun initTfliteInterpreter() {
-        if (tfliteInterpreter != null) return
-        try {
-            val modelBuf = loadAssetModelBuffer("flutter_assets/assets/models/facenet_512.tflite") ?: return
-            val opts = Interpreter.Options().apply {
-                setNumThreads(4)
+    private fun ensureBuiltInArcFaceLitePath(): String? {
+        return try {
+            val modelFile = File(appCtx.cacheDir, "w600k_mbf.onnx")
+            if (!modelFile.exists() || modelFile.length() < 10_000_000L) {
+                val tmp = File(appCtx.cacheDir, "w600k_mbf.onnx.tmp")
+                appCtx.assets.open("flutter_assets/assets/models/w600k_mbf.onnx").use { input ->
+                    FileOutputStream(tmp).use { output ->
+                        input.copyTo(output)
+                    }
+                }
+                if (modelFile.exists()) modelFile.delete()
+                tmp.renameTo(modelFile)
             }
-            val interp = Interpreter(modelBuf, opts)
-            val inShape = interp.getInputTensor(0).shape()
-            if (inShape.size >= 3) {
-                tfliteH = inShape[1]
-                tfliteW = inShape[2]
-            }
-            val outShape = interp.getOutputTensor(0).shape()
-            if (outShape.isNotEmpty()) {
-                tfliteOutDim = outShape[outShape.size - 1]
-            }
-            tfliteInterpreter = interp
+            if (modelFile.exists() && modelFile.length() >= 10_000_000L) modelFile.absolutePath else null
         } catch (_: Throwable) {
-            tfliteInterpreter = null
+            null
         }
     }
 
     @Synchronized
     private fun getOrLoadOnnxSession(modelId: String, filePath: String): OrtSession? {
-        if (filePath.isBlank()) return null
+        val resolvedPath = if (filePath.isNotBlank() && File(filePath).exists()) {
+            filePath
+        } else if (modelId == "arcface_mbf") {
+            ensureBuiltInArcFaceLitePath() ?: return null
+        } else {
+            return null
+        }
         val existing = onnxSessions[modelId]
-        if (existing != null && onnxPaths[modelId] == filePath) {
+        if (existing != null && onnxPaths[modelId] == resolvedPath) {
             return existing
         }
-        val f = File(filePath)
+        val f = File(resolvedPath)
         if (!f.exists() || f.length() < 1024 * 512) return null
         return try {
             val env = ortEnv ?: OrtEnvironment.getEnvironment().also { ortEnv = it }
@@ -3592,36 +3584,10 @@ class FaceEmbedder(context: Context) {
             val session = env.createSession(f.absolutePath, opts)
             try { existing?.close() } catch (_: Throwable) {}
             onnxSessions[modelId] = session
-            onnxPaths[modelId] = filePath
+            onnxPaths[modelId] = resolvedPath
             session
         } catch (_: Throwable) {
             null
-        }
-    }
-
-    private fun loadAssetModelBuffer(assetPath: String): ByteBuffer? {
-        try {
-            appCtx.assets.openFd(assetPath).use { fd ->
-                FileInputStream(fd.fileDescriptor).use { fis ->
-                    return fis.channel.map(
-                        FileChannel.MapMode.READ_ONLY,
-                        fd.startOffset,
-                        fd.declaredLength
-                    )
-                }
-            }
-        } catch (_: Throwable) {
-            return try {
-                val bytes = appCtx.assets.open(assetPath).use { it.readBytes() }
-                ByteBuffer.allocateDirect(bytes.size)
-                    .order(ByteOrder.nativeOrder())
-                    .apply {
-                        put(bytes)
-                        rewind()
-                    }
-            } catch (_: Throwable) {
-                null
-            }
         }
     }
 
@@ -3685,11 +3651,32 @@ class FaceEmbedder(context: Context) {
         faceRect: Rect,
         targetW: Int,
         targetH: Int,
-        isArcFace: Boolean
+        isArcFace: Boolean,
+        kps5: FloatArray? = null
     ): Bitmap? {
         val bw = bitmap.width
         val bh = bitmap.height
         if (bw <= 0 || bh <= 0) return null
+
+        if (isArcFace && kps5 != null && kps5.size >= 10) {
+            val sx = targetW / 112.0f
+            val sy = targetH / 112.0f
+            val dst5 = floatArrayOf(
+                38.2946f * sx, 51.6963f * sy,
+                73.5318f * sx, 51.5014f * sy,
+                56.0252f * sx, 71.7366f * sy,
+                41.5493f * sx, 92.3655f * sy,
+                70.7299f * sx, 92.2041f * sy
+            )
+            val m5 = estimateSimilarityMatrix5Pts(kps5, dst5)
+            if (m5 != null) {
+                val outBmp = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(outBmp)
+                val paint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                canvas.drawBitmap(bitmap, m5, paint)
+                return outBmp
+            }
+        }
 
         val lEye = face?.getLandmark(FaceLandmark.LEFT_EYE)?.position
         val rEye = face?.getLandmark(FaceLandmark.RIGHT_EYE)?.position
@@ -3827,82 +3814,80 @@ class FaceEmbedder(context: Context) {
         }
     }
 
-    private fun runFaceNetInference(interp: Interpreter, pixels: IntArray, flipHorizontal: Boolean): FloatArray {
-        val totalVals = tfliteW * tfliteH * 3
-        val rgb = FloatArray(totalVals)
-        var sum = 0.0
-        var idx = 0
-        for (y in 0 until tfliteH) {
-            val rowOffset = y * tfliteW
-            for (x in 0 until tfliteW) {
-                val srcX = if (flipHorizontal) (tfliteW - 1 - x) else x
-                val px = pixels[rowOffset + srcX]
-                val r = ((px shr 16) and 0xFF).toFloat()
-                val g = ((px shr 8) and 0xFF).toFloat()
-                val b = (px and 0xFF).toFloat()
-                rgb[idx++] = r
-                rgb[idx++] = g
-                rgb[idx++] = b
-                sum += r + g + b
-            }
-        }
-        val mean = (sum / totalVals.toDouble()).toFloat()
-        var sqSum = 0.0
-        for (v in rgb) {
-            val d = (v - mean).toDouble()
-            sqSum += d * d
-        }
-        val minStd = (1.0 / sqrt(totalVals.toDouble())).toFloat()
-        val std = max(sqrt(sqSum / totalVals.toDouble()).toFloat(), minStd)
-
-        val inputBuf = ByteBuffer.allocateDirect(4 * totalVals)
-            .order(ByteOrder.nativeOrder())
-        for (v in rgb) {
-            inputBuf.putFloat((v - mean) / std)
-        }
-        inputBuf.rewind()
-        val output = Array(1) { FloatArray(tfliteOutDim) }
-        interp.run(inputBuf, output)
-        return l2Normalize(output[0])
-    }
-
     private fun runOnnxArcFaceInference(
         env: OrtEnvironment,
         session: OrtSession,
+        modelId: String,
         pixels: IntArray,
         w: Int,
         h: Int,
-        flipHorizontal: Boolean,
-        isBgr: Boolean = false
+        flipHorizontal: Boolean
     ): FloatArray? {
         val hw = w * h
-        val data = FloatArray(3 * hw)
-        for (y in 0 until h) {
-            val rowOffset = y * w
-            for (x in 0 until w) {
-                val srcX = if (flipHorizontal) (w - 1 - x) else x
-                val px = pixels[rowOffset + srcX]
-                val outIdx = rowOffset + x
-                val r = (((px shr 16) and 0xFF).toFloat() - 127.5f) / 127.5f
-                val g = (((px shr 8) and 0xFF).toFloat() - 127.5f) / 127.5f
-                val b = ((px and 0xFF).toFloat() - 127.5f) / 127.5f
-                if (isBgr) {
-                    data[outIdx] = b
-                    data[hw + outIdx] = g
-                    data[2 * hw + outIdx] = r
-                } else {
-                    data[outIdx] = r
-                    data[hw + outIdx] = g
-                    data[2 * hw + outIdx] = b
-                }
-            }
-        }
         val inputName = session.inputNames.firstOrNull() ?: return null
-        val shape = longArrayOf(1L, 3L, h.toLong(), w.toLong())
+        val isUint8Nhwc = modelId == "adaface_ir18_wf4m"
+        val isFloatNhwc = modelId == "ghostfacenet_v2"
+        val isRaw0to255Nchw = modelId == "edgeface_s"
+        val isBgr = modelId == "adaface_ir50"
+
         var tensor: OnnxTensor? = null
         var result: OrtSession.Result? = null
         return try {
-            tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), shape)
+            tensor = if (isUint8Nhwc) {
+                val buf = ByteBuffer.allocateDirect(hw * 3)
+                for (y in 0 until h) {
+                    val rowOffset = y * w
+                    for (x in 0 until w) {
+                        val srcX = if (flipHorizontal) (w - 1 - x) else x
+                        val px = pixels[rowOffset + srcX]
+                        buf.put(((px shr 16) and 0xFF).toByte())
+                        buf.put(((px shr 8) and 0xFF).toByte())
+                        buf.put((px and 0xFF).toByte())
+                    }
+                }
+                buf.rewind()
+                OnnxTensor.createTensor(env, buf, longArrayOf(1L, h.toLong(), w.toLong(), 3L), OnnxJavaType.UINT8)
+            } else if (isFloatNhwc) {
+                val data = FloatArray(hw * 3)
+                var idx = 0
+                for (y in 0 until h) {
+                    val rowOffset = y * w
+                    for (x in 0 until w) {
+                        val srcX = if (flipHorizontal) (w - 1 - x) else x
+                        val px = pixels[rowOffset + srcX]
+                        data[idx++] = (((px shr 16) and 0xFF).toFloat() - 127.5f) / 127.5f
+                        data[idx++] = (((px shr 8) and 0xFF).toFloat() - 127.5f) / 127.5f
+                        data[idx++] = ((px and 0xFF).toFloat() - 127.5f) / 127.5f
+                    }
+                }
+                OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1L, h.toLong(), w.toLong(), 3L))
+            } else {
+                val data = FloatArray(3 * hw)
+                for (y in 0 until h) {
+                    val rowOffset = y * w
+                    for (x in 0 until w) {
+                        val srcX = if (flipHorizontal) (w - 1 - x) else x
+                        val px = pixels[rowOffset + srcX]
+                        val outIdx = rowOffset + x
+                        val rRaw = ((px shr 16) and 0xFF).toFloat()
+                        val gRaw = ((px shr 8) and 0xFF).toFloat()
+                        val bRaw = (px and 0xFF).toFloat()
+                        val r = if (isRaw0to255Nchw) rRaw else (rRaw - 127.5f) / 127.5f
+                        val g = if (isRaw0to255Nchw) gRaw else (gRaw - 127.5f) / 127.5f
+                        val b = if (isRaw0to255Nchw) bRaw else (bRaw - 127.5f) / 127.5f
+                        if (isBgr) {
+                            data[outIdx] = b
+                            data[hw + outIdx] = g
+                            data[2 * hw + outIdx] = r
+                        } else {
+                            data[outIdx] = r
+                            data[hw + outIdx] = g
+                            data[2 * hw + outIdx] = b
+                        }
+                    }
+                }
+                OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1L, 3L, h.toLong(), w.toLong()))
+            }
             result = session.run(Collections.singletonMap(inputName, tensor))
             val rawOut = result.get(0).value
             val vec: FloatArray? = when (rawOut) {
@@ -3920,99 +3905,182 @@ class FaceEmbedder(context: Context) {
     }
 
     @Synchronized
-    fun extractEmbedding(bitmap: Bitmap, face: Face, useFlipTta: Boolean = true): FloatArray? {
-        return extractFaceNetInternal(bitmap, face, face.boundingBox, useFlipTta)
+    fun detectFacesScrfd(
+        bitmap: Bitmap,
+        modelPath: String,
+        modelId: String = "scrfd_10g",
+        scoreThresh: Float = 0.42f,
+        nmsThresh: Float = 0.40f
+    ): List<ScrfdFace> {
+        val session = getOrLoadOnnxSession(modelId, modelPath) ?: return emptyList()
+        val env = ortEnv ?: return emptyList()
+        val srcW = bitmap.width
+        val srcH = bitmap.height
+        if (srcW < 24 || srcH < 24) return emptyList()
+
+        val inSize = 640
+        val scale = min(inSize.toFloat() / srcW.toFloat(), inSize.toFloat() / srcH.toFloat())
+        val newW = (srcW * scale).toInt().coerceIn(1, inSize)
+        val newH = (srcH * scale).toInt().coerceIn(1, inSize)
+        var resized: Bitmap? = null
+        var tensor: OnnxTensor? = null
+        var results: OrtSession.Result? = null
+        try {
+            resized = Bitmap.createScaledBitmap(bitmap, newW, newH, true)
+            val pixels = IntArray(newW * newH)
+            resized.getPixels(pixels, 0, newW, 0, 0, newW, newH)
+            val area = inSize * inSize
+            val data = FloatArray(3 * area)
+            val padVal = -127.5f / 128.0f
+            java.util.Arrays.fill(data, padVal)
+            for (y in 0 until newH) {
+                val srcRow = y * newW
+                val dstRow = y * inSize
+                for (x in 0 until newW) {
+                    val px = pixels[srcRow + x]
+                    val outIdx = dstRow + x
+                    data[outIdx] = (((px shr 16) and 0xFF).toFloat() - 127.5f) / 128.0f
+                    data[area + outIdx] = (((px shr 8) and 0xFF).toFloat() - 127.5f) / 128.0f
+                    data[2 * area + outIdx] = ((px and 0xFF).toFloat() - 127.5f) / 128.0f
+                }
+            }
+            val inputName = session.inputNames.firstOrNull() ?: return emptyList()
+            tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1L, 3L, inSize.toLong(), inSize.toLong()))
+            results = session.run(Collections.singletonMap(inputName, tensor))
+            if (results.size() < 9) return emptyList()
+
+            val strides = intArrayOf(8, 16, 32)
+            val rawList = mutableListOf<ScrfdFace>()
+            for (sIdx in 0..2) {
+                val stride = strides[sIdx]
+                val fmW = inSize / stride
+                val fmH = inSize / stride
+                @Suppress("UNCHECKED_CAST")
+                val scores = results.get(sIdx).value as? Array<FloatArray> ?: continue
+                @Suppress("UNCHECKED_CAST")
+                val bboxes = results.get(sIdx + 3).value as? Array<FloatArray> ?: continue
+                @Suppress("UNCHECKED_CAST")
+                val kpss = results.get(sIdx + 6).value as? Array<FloatArray> ?: continue
+                val total = min(scores.size, min(bboxes.size, kpss.size))
+                var idx = 0
+                for (y in 0 until fmH) {
+                    val cy = (y * stride).toFloat()
+                    for (x in 0 until fmW) {
+                        val cx = (x * stride).toFloat()
+                        for (a in 0 until 2) {
+                            if (idx >= total) break
+                            val sc = scores[idx][0]
+                            if (sc >= scoreThresh) {
+                                val bb = bboxes[idx]
+                                val x1 = ((cx - bb[0] * stride) / scale).toInt().coerceIn(0, srcW - 1)
+                                val y1 = ((cy - bb[1] * stride) / scale).toInt().coerceIn(0, srcH - 1)
+                                val x2 = ((cx + bb[2] * stride) / scale).toInt().coerceIn(x1 + 1, srcW)
+                                val y2 = ((cy + bb[3] * stride) / scale).toInt().coerceIn(y1 + 1, srcH)
+                                if (x2 - x1 >= 14 && y2 - y1 >= 14) {
+                                    val kp = kpss[idx]
+                                    val pts = FloatArray(10)
+                                    for (k in 0 until 5) {
+                                        pts[k * 2] = (cx + kp[k * 2] * stride) / scale
+                                        pts[k * 2 + 1] = (cy + kp[k * 2 + 1] * stride) / scale
+                                    }
+                                    rawList.add(ScrfdFace(Rect(x1, y1, x2, y2), pts, sc))
+                                }
+                            }
+                            idx++
+                        }
+                    }
+                }
+            }
+            if (rawList.isEmpty()) return emptyList()
+            rawList.sortByDescending { it.score }
+            val kept = mutableListOf<ScrfdFace>()
+            for (cand in rawList) {
+                var suppressed = false
+                for (k in kept) {
+                    val il = max(cand.box.left, k.box.left)
+                    val it = max(cand.box.top, k.box.top)
+                    val ir = min(cand.box.right, k.box.right)
+                    val ib = min(cand.box.bottom, k.box.bottom)
+                    val inter = (ir - il).coerceAtLeast(0) * (ib - it).coerceAtLeast(0)
+                    if (inter > 0) {
+                        val a1 = cand.box.width() * cand.box.height()
+                        val a2 = k.box.width() * k.box.height()
+                        val iou = inter.toFloat() / (a1 + a2 - inter).coerceAtLeast(1).toFloat()
+                        if (iou > nmsThresh) {
+                            suppressed = true
+                            break
+                        }
+                    }
+                }
+                if (!suppressed) kept.add(cand)
+                if (kept.size >= 50) break
+            }
+            return kept
+        } catch (_: Throwable) {
+            return emptyList()
+        } finally {
+            try { results?.close() } catch (_: Throwable) {}
+            try { tensor?.close() } catch (_: Throwable) {}
+            try { if (resized != null && resized != bitmap) resized.recycle() } catch (_: Throwable) {}
+        }
     }
 
     @Synchronized
-    fun extractEmbedding(bitmap: Bitmap, faceRect: Rect, useFlipTta: Boolean = true): FloatArray? {
-        return extractFaceNetInternal(bitmap, null, faceRect, useFlipTta)
-    }
-
-    private fun extractFaceNetInternal(
-        bitmap: Bitmap,
-        face: Face?,
-        faceRect: Rect,
-        useFlipTta: Boolean
-    ): FloatArray? {
-        val interp = tfliteInterpreter ?: run {
-            initTfliteInterpreter()
-            tfliteInterpreter
-        } ?: return null
-
-        val aligned = createAlignedFaceBitmap(bitmap, face, faceRect, tfliteW, tfliteH, isArcFace = false)
-            ?: return null
-        return try {
-            val pixels = IntArray(tfliteW * tfliteH)
-            aligned.getPixels(pixels, 0, tfliteW, 0, 0, tfliteW, tfliteH)
-            enhanceAlignedPixels(pixels, tfliteW, tfliteH)
-            val v1 = runFaceNetInference(interp, pixels, false)
-            if (!useFlipTta) {
-                v1
-            } else {
-                val v2 = runFaceNetInference(interp, pixels, true)
-                val merged = FloatArray(v1.size)
-                for (i in v1.indices) merged[i] = v1[i] + v2[i]
-                l2Normalize(merged)
-            }
-        } catch (_: Throwable) {
-            null
-        } finally {
-            try { aligned.recycle() } catch (_: Throwable) {}
-        }
+    fun extractEmbedding(bitmap: Bitmap, face: Face, useFlipTta: Boolean = true): FloatArray? {
+        return extractEmbeddingsMulti(bitmap, face, listOf(ModelSpec("arcface_mbf", "")), useFlipTta)["arcface_mbf"]
     }
 
     @Synchronized
     fun extractSingleModelEmbedding(
         bitmap: Bitmap,
-        face: Face,
+        face: Face?,
         spec: ModelSpec,
-        useFlipTta: Boolean = true
+        useFlipTta: Boolean = true,
+        faceRect: Rect? = null,
+        kps5: FloatArray? = null
     ): FloatArray? {
-        return extractEmbeddingsMulti(bitmap, face, listOf(spec), useFlipTta)[spec.id]
+        val rect = faceRect ?: face?.boundingBox ?: return null
+        return extractEmbeddingsMulti(bitmap, face, listOf(spec), useFlipTta, rect, kps5)[spec.id]
     }
 
     @Synchronized
     fun extractEmbeddingsMulti(
         bitmap: Bitmap,
-        face: Face,
+        face: Face?,
         specs: List<ModelSpec>,
-        useFlipTta: Boolean = true
+        useFlipTta: Boolean = true,
+        faceRect: Rect? = null,
+        kps5: FloatArray? = null
     ): Map<String, FloatArray> {
         val out = LinkedHashMap<String, FloatArray>()
+        val rect = faceRect ?: face?.boundingBox ?: return out
         var arcAlignedPixels: IntArray? = null
 
         for (spec in specs) {
-            if (spec.id == "facenet_512") {
-                val vec = extractFaceNetInternal(bitmap, face, face.boundingBox, useFlipTta)
-                if (vec != null) out[spec.id] = vec
-            } else {
-                val session = getOrLoadOnnxSession(spec.id, spec.filePath) ?: continue
-                val env = ortEnv ?: continue
-                if (arcAlignedPixels == null) {
-                    val aligned = createAlignedFaceBitmap(bitmap, face, face.boundingBox, 112, 112, isArcFace = true)
-                    if (aligned != null) {
-                        val px = IntArray(112 * 112)
-                        aligned.getPixels(px, 0, 112, 0, 0, 112, 112)
-                        enhanceAlignedPixels(px, 112, 112)
-                        try { aligned.recycle() } catch (_: Throwable) {}
-                        arcAlignedPixels = px
-                    }
+            val session = getOrLoadOnnxSession(spec.id, spec.filePath) ?: continue
+            val env = ortEnv ?: continue
+            if (arcAlignedPixels == null) {
+                val aligned = createAlignedFaceBitmap(bitmap, face, rect, 112, 112, isArcFace = true, kps5 = kps5)
+                if (aligned != null) {
+                    val px = IntArray(112 * 112)
+                    aligned.getPixels(px, 0, 112, 0, 0, 112, 112)
+                    enhanceAlignedPixels(px, 112, 112)
+                    try { aligned.recycle() } catch (_: Throwable) {}
+                    arcAlignedPixels = px
                 }
-                val px = arcAlignedPixels ?: continue
-                val isBgr = spec.id.startsWith("adaface_")
-                val v1 = runOnnxArcFaceInference(env, session, px, 112, 112, false, isBgr) ?: continue
-                if (!useFlipTta) {
-                    out[spec.id] = v1
+            }
+            val px = arcAlignedPixels ?: continue
+            val v1 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, false) ?: continue
+            if (!useFlipTta) {
+                out[spec.id] = v1
+            } else {
+                val v2 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, true)
+                if (v2 != null && v2.size == v1.size) {
+                    val merged = FloatArray(v1.size)
+                    for (i in v1.indices) merged[i] = v1[i] + v2[i]
+                    out[spec.id] = l2Normalize(merged)
                 } else {
-                    val v2 = runOnnxArcFaceInference(env, session, px, 112, 112, true, isBgr)
-                    if (v2 != null && v2.size == v1.size) {
-                        val merged = FloatArray(v1.size)
-                        for (i in v1.indices) merged[i] = v1[i] + v2[i]
-                        out[spec.id] = l2Normalize(merged)
-                    } else {
-                        out[spec.id] = v1
-                    }
+                    out[spec.id] = v1
                 }
             }
         }
@@ -4020,8 +4088,8 @@ class FaceEmbedder(context: Context) {
     }
 
     fun detectAndExtractFromBytes(bytes: ByteArray, onComplete: (FloatArray?) -> Unit) {
-        detectAndExtractMultiFromBytes(bytes, listOf(ModelSpec("facenet_512", ""))) { map ->
-            onComplete(map["facenet_512"])
+        detectAndExtractMultiFromBytes(bytes, listOf(ModelSpec("arcface_mbf", ""))) { map ->
+            onComplete(map["arcface_mbf"])
         }
     }
 
@@ -4073,8 +4141,6 @@ class FaceEmbedder(context: Context) {
 
     @Synchronized
     fun close() {
-        try { tfliteInterpreter?.close() } catch (_: Throwable) {}
-        tfliteInterpreter = null
         for (sess in onnxSessions.values) {
             try { sess.close() } catch (_: Throwable) {}
         }
@@ -4257,7 +4323,7 @@ class FaceScanActivity : ComponentActivity() {
     private var torchEnabled: Boolean = false
     private var sensitivityLevel: Int = 1 // 0=Thấp (chặt), 1=Vừa (chuẩn), 2=Cao (nhạy)
     private var allAvailableModels: List<ActiveModelConfig> = listOf(
-        ActiveModelConfig("facenet_512", "FaceNet-512", "", 0.25f)
+        ActiveModelConfig("arcface_mbf", "ArcFace Lite", "", 0.40f)
     )
     private var currentZoomRatio: Float = 1.0f
     private var boundCamera: Camera? = null
@@ -4286,7 +4352,9 @@ class FaceScanActivity : ComponentActivity() {
     private var cameraStarted: Boolean = false
     private var frozenBitmap: Bitmap? = null
     private var embeddingsFilePath: String = ""
-    private data class DetectedFaceRef(val box: Rect, val face: Face)
+    private data class DetectedFaceRef(val box: Rect, val face: Face?, val kps5: FloatArray? = null)
+    private var scrfdDetectorId: String = ""
+    private var scrfdDetectorPath: String = "" 
     private var lastFrozenRawFaces: List<DetectedFaceRef> = emptyList()
     private var isManualLandscape: Boolean = false
     private lateinit var topContainerRef: LinearLayout
@@ -4306,7 +4374,7 @@ class FaceScanActivity : ComponentActivity() {
     private lateinit var classToggleBtn: TextView
     private var startMode: String = "camera"
     private var activeModels: List<ActiveModelConfig> = listOf(
-        ActiveModelConfig("facenet_512", "FaceNet-512", "", 0.25f)
+        ActiveModelConfig("arcface_mbf", "ArcFace Lite", "", 0.40f)
     )
     private var ensembleMode: Boolean = true
     private val liveTracks = mutableListOf<TrackedFace>()
@@ -4346,10 +4414,12 @@ class FaceScanActivity : ComponentActivity() {
         ensembleMode = intent.getBooleanExtra("ensembleMode", false)
         activeModels = parseActiveModels(intent.getStringExtra("modelsJson") ?: "")
         sensitivityLevel = 1 // Mặc định Độ nhạy: Vừa
-        val arcfaceLight = allAvailableModels.firstOrNull { it.id == "arcface_mbf" }
-        if (arcfaceLight != null) {
-            ensembleMode = false
-            activeModels = listOf(arcfaceLight)
+        if (activeModels.isEmpty()) {
+            val arcfaceLite = allAvailableModels.firstOrNull { it.id == "arcface_mbf" }
+            if (arcfaceLite != null) {
+                ensembleMode = false
+                activeModels = listOf(arcfaceLite)
+            }
         }
         allStudents = loadStudentEmbeddings(studentsFilePath, "")
         val hasInClass = rawFilter.isNotEmpty() && rawFilter != "ALL" &&
@@ -4440,7 +4510,7 @@ class FaceScanActivity : ComponentActivity() {
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            alpha = 0.78f
+            alpha = 0.94f
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
@@ -4452,15 +4522,15 @@ class FaceScanActivity : ComponentActivity() {
             finish()
         }.apply {
             contentDescription = "Đóng"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 18f)
             setPadding(0, 0, 0, 0)
             background = GradientDrawable().apply {
-                setColor(Color.argb(120, 15, 23, 42))
-                cornerRadius = dp(18f).toFloat()
-                setStroke(dp(1f), Color.argb(130, 255, 255, 255))
+                setColor(Color.argb(185, 15, 23, 42))
+                cornerRadius = dp(20f).toFloat()
             }
-            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
-                marginEnd = dp(5f)
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(40f)).apply {
+                marginEnd = dp(6f)
             }
         }
 
@@ -4481,15 +4551,15 @@ class FaceScanActivity : ComponentActivity() {
             bindCameraUseCases()
         }.apply {
             contentDescription = "Đổi camera"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 16f)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             setPadding(0, 0, 0, 0)
             background = GradientDrawable().apply {
-                setColor(Color.argb(120, 15, 23, 42))
-                cornerRadius = dp(18f).toFloat()
-                setStroke(dp(1f), Color.argb(130, 255, 255, 255))
+                setColor(Color.argb(185, 15, 23, 42))
+                cornerRadius = dp(20f).toFloat()
             }
-            layoutParams = LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
-                marginStart = dp(5f)
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(40f)).apply {
+                marginStart = dp(6f)
             }
         }
 
@@ -4499,14 +4569,15 @@ class FaceScanActivity : ComponentActivity() {
             applyOverlayAndChips(lastOverlayFaces, lastOverlayImgW, lastOverlayImgH, lastOverlayFitCenter)
         }.apply {
             visibility = View.GONE
-            alpha = 0.78f
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
-            setPadding(dp(10f), dp(4f), dp(10f), dp(4f))
+            alpha = 0.92f
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setPadding(dp(12f), dp(6f), dp(12f), dp(6f))
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
             ).apply {
-                topMargin = dp(4f)
+                topMargin = dp(6f)
             }
         }
 
@@ -4538,48 +4609,51 @@ class FaceScanActivity : ComponentActivity() {
             }
             Toast.makeText(this, desc, Toast.LENGTH_SHORT).show()
         }.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             maxLines = 1
-            setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
+            minHeight = dp(38f)
+            setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
             background = GradientDrawable().apply {
-                setColor(Color.argb(120, 14, 116, 144))
-                cornerRadius = dp(16f).toFloat()
-                setStroke(dp(1f), Color.argb(140, 56, 189, 248))
+                setColor(Color.argb(195, 14, 116, 144))
+                cornerRadius = dp(19f).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(4f) }
+            ).apply { marginEnd = dp(6f) }
         }
 
         toolBtn = createPillButton(currentToolLabel()) {
             showModelPickerDialog()
         }.apply {
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             maxLines = 1
-            setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
+            minHeight = dp(38f)
+            setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
             background = GradientDrawable().apply {
-                setColor(Color.argb(120, 79, 70, 229))
-                cornerRadius = dp(16f).toFloat()
-                setStroke(dp(1f), Color.argb(140, 165, 180, 252))
+                setColor(Color.argb(195, 79, 70, 229))
+                cornerRadius = dp(19f).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
-            ).apply { marginEnd = dp(4f) }
+            ).apply { marginEnd = dp(6f) }
         }
 
         classToggleBtn = createPillButton("") {
             showClassPickerDialog()
         }.apply {
             visibility = if (allStudents.isNotEmpty()) View.VISIBLE else View.GONE
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11f)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
             maxLines = 1
-            setPadding(dp(8f), dp(6f), dp(8f), dp(6f))
+            minHeight = dp(38f)
+            setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
             background = GradientDrawable().apply {
-                setColor(Color.argb(120, 5, 122, 85))
-                cornerRadius = dp(16f).toFloat()
-                setStroke(dp(1f), Color.argb(145, 52, 211, 153))
+                setColor(Color.argb(195, 5, 122, 85))
+                cornerRadius = dp(19f).toFloat()
             }
             layoutParams = LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -4601,15 +4675,15 @@ class FaceScanActivity : ComponentActivity() {
             }
         }.apply {
             contentDescription = "Xoay màn hình"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             setPadding(0, 0, 0, 0)
             background = GradientDrawable().apply {
-                setColor(Color.argb(120, 15, 23, 42))
-                cornerRadius = dp(18f).toFloat()
-                setStroke(dp(1f), Color.argb(130, 255, 255, 255))
+                setColor(Color.argb(185, 15, 23, 42))
+                cornerRadius = dp(20f).toFloat()
             }
-            layoutParams = LinearLayout.LayoutParams(dp(32f), dp(32f)).apply {
-                marginStart = dp(4f)
+            layoutParams = LinearLayout.LayoutParams(dp(40f), dp(40f)).apply {
+                marginStart = dp(6f)
             }
         }
 
@@ -4740,13 +4814,13 @@ class FaceScanActivity : ComponentActivity() {
         return TextView(this).apply {
             text = label
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER
             setPadding(dp(14f), dp(9f), dp(14f), dp(9f))
             background = GradientDrawable().apply {
-                setColor(Color.argb(185, 15, 23, 42))
+                setColor(Color.argb(195, 15, 23, 42))
                 cornerRadius = dp(20f).toFloat()
-                setStroke(dp(1f), Color.argb(110, 255, 255, 255))
             }
             setOnClickListener { onClick() }
         }
@@ -4940,7 +5014,6 @@ class FaceScanActivity : ComponentActivity() {
 
     private fun fastPrimaryModel(): ActiveModelConfig {
         return activeModels.firstOrNull { it.id == "arcface_mbf" }
-            ?: activeModels.firstOrNull { it.id == "facenet_512" }
             ?: activeModels.first()
     }
 
@@ -5003,6 +5076,7 @@ class FaceScanActivity : ComponentActivity() {
     private fun setUiChromeHidden(hidden: Boolean) {
         if (isUiHidden == hidden) return
         isUiHidden = hidden
+        overlayView.invalidate()
         val views = listOf(topContainerRef, bottomContainerRef)
         for (v in views) {
             v.animate().cancel()
@@ -5338,8 +5412,16 @@ class FaceScanActivity : ComponentActivity() {
                     val path = obj.optString("path", "").trim()
                     val weight = obj.optDouble("weight", 0.35).toFloat().coerceIn(0.1f, 1.0f)
                     val isEn = obj.optBoolean("enabled", true)
+                    val isDet = obj.optBoolean("isDetector", false) || id == "scrfd_10g" || id == "scrfd_500m"
                     if (id.isNotEmpty()) {
-                        if (id == "facenet_512" || (path.isNotEmpty() && File(path).exists())) {
+                        if (isDet) {
+                            if (isEn && path.isNotEmpty() && File(path).exists()) {
+                                if (scrfdDetectorId != "scrfd_10g" || id == "scrfd_10g") {
+                                    scrfdDetectorId = id
+                                    scrfdDetectorPath = path
+                                }
+                            }
+                        } else if (id == "arcface_mbf" || (path.isNotEmpty() && File(path).exists())) {
                             val cfg = ActiveModelConfig(id, name, path, weight)
                             all.add(cfg)
                             if (isEn) enabled.add(cfg)
@@ -5349,7 +5431,7 @@ class FaceScanActivity : ComponentActivity() {
             }
         } catch (_: Throwable) {}
         if (all.isEmpty()) {
-            all.add(ActiveModelConfig("facenet_512", "FaceNet-512", "", 0.25f))
+            all.add(ActiveModelConfig("arcface_mbf", "ArcFace Lite", "", 0.40f))
         }
         allAvailableModels = all.toList()
         val chosen = if (enabled.isNotEmpty()) enabled else all
@@ -5376,7 +5458,7 @@ class FaceScanActivity : ComponentActivity() {
         return if (activeModels.size > 1 && ensembleMode) {
             "🤖 Kết hợp (${activeModels.size})"
         } else {
-            "🤖 ${activeModels.firstOrNull()?.name ?: "FaceNet-512"}"
+            "🤖 ${activeModels.firstOrNull()?.name ?: "ArcFace Lite"}"
         }
     }
 
@@ -5437,297 +5519,45 @@ class FaceScanActivity : ComponentActivity() {
     private fun saveAnnotatedFacePhoto() {
         val bmp = frozenBitmap ?: return
         if (bmp.isRecycled) return
+        val vw = overlayView.width
+        val vh = overlayView.height
+        if (vw <= 0 || vh <= 0) return
+
         savePhotoBtn.isEnabled = false
         savePhotoBtn.text = "⏳ Đang lưu..."
+
+        // Chụp đúng màn hình hiện tại (ảnh + lớp nhãn nhận diện, không dính thanh nút trên/dưới),
+        // tự động theo chiều ngang/dọc và mức zoom đang hiển thị.
+        val outBmp = try {
+            val snapshot = Bitmap.createBitmap(vw, vh, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(snapshot)
+            canvas.drawColor(Color.BLACK)
+
+            canvas.save()
+            canvas.translate(frozenImageView.translationX, frozenImageView.translationY)
+            canvas.scale(
+                frozenImageView.scaleX,
+                frozenImageView.scaleY,
+                frozenImageView.pivotX,
+                frozenImageView.pivotY
+            )
+            frozenImageView.draw(canvas)
+            canvas.restore()
+
+            val prevHidden = isUiHidden
+            isUiHidden = true
+            overlayView.draw(canvas)
+            isUiHidden = prevHidden
+            snapshot
+        } catch (e: Throwable) {
+            savePhotoBtn.isEnabled = true
+            savePhotoBtn.text = "💾 Lưu ảnh"
+            Toast.makeText(this, "❌ Không chụp được màn hình: ${e.message}", Toast.LENGTH_LONG).show()
+            return
+        }
+
         cameraExecutor.execute {
             try {
-                val srcW = bmp.width
-                val srcH = bmp.height
-                // Đảm bảo ảnh xuất đủ sắc nét (tối thiểu 1920px cạnh dài) để chữ và số không bị vỡ/mờ
-                val longEdge = max(srcW, srcH)
-                val scale = if (longEdge < 1920) (1920f / longEdge.toFloat()).coerceAtMost(2.5f) else 1f
-                val photoW = (srcW * scale).toInt().coerceAtLeast(srcW)
-                val photoH = (srcH * scale).toInt().coerceAtLeast(srcH)
-                val baseUnit = min(photoW, photoH).toFloat()
-
-                val faces = lastOverlayFaces.toList()
-                val certFaces = faces.filter { it.isCertain && it.candidates.isNotEmpty() }
-                val suspFaces = faces.filter { !it.isCertain && it.candidates.isNotEmpty() }
-                val unkFaces = faces.filter { it.candidates.isEmpty() }
-
-                // Nhóm đông (> 5 HS): dùng số thứ tự gọn trên ảnh + bảng chú thích sắc nét ở dưới (0% đè chữ/đè mặt)
-                val useLegendLayout = faces.size > 5
-                // Sắp xếp danh sách có tên: chắc chắn trước, nghi ngờ sau; trong mỗi nhóm từ trái sang phải
-                val namedOrdered = ArrayList<OverlayFace>(certFaces.size + suspFaces.size).apply {
-                    addAll(certFaces.sortedWith(compareBy<OverlayFace> { (it.top / max(1f, srcH * 0.15f)).toInt() }.thenBy { it.left }))
-                    addAll(suspFaces.sortedWith(compareBy<OverlayFace> { (it.top / max(1f, srcH * 0.15f)).toInt() }.thenBy { it.left }))
-                }
-
-                val headerH = (baseUnit * 0.058f).coerceIn(56f, 92f).toInt()
-                val legendCols = if (photoW >= 1500) 3 else 2
-                val legendTitleSz = (baseUnit * 0.022f).coerceIn(22f, 34f)
-                val legendRowSz = (baseUnit * 0.020f).coerceIn(20f, 30f)
-                val legendRowH = (legendRowSz * 1.95f).toInt()
-                val legendPad = (photoW * 0.024f).toInt().coerceIn(24, 52)
-                val legendRows = if (useLegendLayout && namedOrdered.isNotEmpty()) {
-                    (namedOrdered.size + legendCols - 1) / legendCols
-                } else 0
-                val footerH = if (useLegendLayout) {
-                    val keyH = (legendTitleSz * 2.1f).toInt()
-                    val bodyH = if (legendRows > 0) legendRows * legendRowH + legendPad else (legendRowSz * 2.2f).toInt()
-                    keyH + bodyH + legendPad
-                } else 0
-
-                val outBmp = Bitmap.createBitmap(photoW, headerH + photoH + footerH, Bitmap.Config.ARGB_8888)
-                val canvas = Canvas(outBmp)
-                canvas.drawColor(Color.rgb(15, 23, 42))
-
-                // 1. Vẽ thanh tiêu đề tách biệt phía trên (không che đầu ảnh)
-                val hTitlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE
-                    textSize = headerH * 0.42f
-                    typeface = Typeface.DEFAULT_BOLD
-                }
-                val hSubPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.rgb(148, 163, 184)
-                    textSize = headerH * 0.36f
-                    typeface = Typeface.DEFAULT
-                    textAlign = Paint.Align.RIGHT
-                }
-                val timeStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
-                val clsStr = if (classFilter.isNotEmpty() && classFilter != "ALL") "Lớp $classFilter • " else ""
-                val summaryStr = "${clsStr}Chắc chắn: ${certFaces.size} • Nghi ngờ: ${suspFaces.size} • Tổng: ${faces.size} HS"
-                val hFm = hTitlePaint.fontMetrics
-                val hBaseY = headerH * 0.5f - (hFm.ascent + hFm.descent) * 0.5f
-                canvas.drawText(summaryStr, legendPad.toFloat(), hBaseY, hTitlePaint)
-                canvas.drawText(timeStr, (photoW - legendPad).toFloat(), hBaseY, hSubPaint)
-
-                // 2. Vẽ ảnh gốc sắc nét ngay dưới header
-                val photoDst = RectF(0f, headerH.toFloat(), photoW.toFloat(), (headerH + photoH).toFloat())
-                val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-                canvas.drawBitmap(bmp, null, photoDst, bmpPaint)
-
-                val strokeW = (baseUnit * 0.0032f).coerceIn(2.5f, 6.5f)
-                val certStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.rgb(16, 185, 129); style = Paint.Style.STROKE; strokeWidth = strokeW
-                }
-                val suspStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.rgb(245, 158, 11); style = Paint.Style.STROKE; strokeWidth = strokeW
-                }
-                val unkStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(165, 203, 213, 225); style = Paint.Style.STROKE; strokeWidth = (strokeW * 0.72f).coerceAtLeast(1.8f)
-                }
-
-                if (useLegendLayout) {
-                    // Vẽ khung mảnh cho các mặt chưa rõ trước (KHÔNG vẽ nhãn "?" to che mặt)
-                    for (f in unkFaces) {
-                        val r = RectF(f.left * scale, headerH + f.top * scale, f.right * scale, headerH + f.bottom * scale)
-                        canvas.drawRoundRect(r, strokeW * 1.6f, strokeW * 1.6f, unkStroke)
-                    }
-
-                    // Vẽ khung + huy hiệu số tròn nhỏ gọn (1, 2, 3...) ở góc trên-trái khung mặt
-                    val badgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.rgb(15, 23, 42); style = Paint.Style.STROKE; strokeWidth = (strokeW * 0.85f).coerceAtLeast(2f)
-                    }
-                    val badgeFillCert = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.rgb(5, 150, 105); style = Paint.Style.FILL
-                    }
-                    val badgeFillSusp = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.rgb(217, 119, 6); style = Paint.Style.FILL
-                    }
-                    val badgeNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
-                    }
-                    val placedBadges = ArrayList<RectF>()
-
-                    for (idx in namedOrdered.indices) {
-                        val f = namedOrdered[idx]
-                        val isC = f.isCertain && f.candidates.isNotEmpty()
-                        val r = RectF(f.left * scale, headerH + f.top * scale, f.right * scale, headerH + f.bottom * scale)
-                        canvas.drawRoundRect(r, strokeW * 1.8f, strokeW * 1.8f, if (isC) certStroke else suspStroke)
-
-                        val numStr = "${idx + 1}"
-                        val radius = min(max(r.width(), r.height()) * 0.24f, baseUnit * 0.017f).coerceIn(13f, 24f)
-                        var cx = (r.left + radius * 0.55f).coerceIn(radius + 4f, photoW - radius - 4f)
-                        var cy = (r.top - radius * 0.35f).coerceIn(headerH + radius + 4f, headerH + photoH - radius - 4f)
-                        // Né nhẹ nếu trùng huy hiệu khác
-                        for (attempt in 0 until 4) {
-                            val candRect = RectF(cx - radius, cy - radius, cx + radius, cy + radius)
-                            if (placedBadges.none { RectF.intersects(it, candRect) }) break
-                            when (attempt) {
-                                0 -> cx = (r.right - radius * 0.55f).coerceIn(radius + 4f, photoW - radius - 4f)
-                                1 -> cy = (r.bottom + radius * 0.45f).coerceIn(headerH + radius + 4f, headerH + photoH - radius - 4f)
-                                2 -> cx = (r.left + radius * 0.55f).coerceIn(radius + 4f, photoW - radius - 4f)
-                                else -> cy = (r.top - radius * 1.6f).coerceIn(headerH + radius + 4f, headerH + photoH - radius - 4f)
-                            }
-                        }
-                        placedBadges.add(RectF(cx - radius, cy - radius, cx + radius, cy + radius))
-                        canvas.drawCircle(cx, cy, radius, if (isC) badgeFillCert else badgeFillSusp)
-                        canvas.drawCircle(cx, cy, radius, badgeBorderPaint)
-                        badgeNumPaint.textSize = if (numStr.length >= 2) radius * 1.05f else radius * 1.22f
-                        val nFm = badgeNumPaint.fontMetrics
-                        val nBaseY = cy - (nFm.ascent + nFm.descent) * 0.5f
-                        canvas.drawText(numStr, cx, nBaseY, badgeNumPaint)
-                    }
-
-                    // 3. Vẽ bảng chú thích đa cột sắc nét phía dưới ảnh
-                    val footerTop = (headerH + photoH).toFloat()
-                    val divPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.rgb(51, 65, 85); strokeWidth = 2f
-                    }
-                    canvas.drawLine(0f, footerTop, photoW.toFloat(), footerTop, divPaint)
-
-                    val keyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.rgb(203, 213, 225); textSize = legendTitleSz * 0.84f; typeface = Typeface.DEFAULT_BOLD
-                    }
-                    val kFm = keyPaint.fontMetrics
-                    val keyY = footerTop + legendTitleSz * 1.15f - (kFm.ascent + kFm.descent) * 0.5f
-                    val dotR = legendTitleSz * 0.28f
-                    var kx = legendPad.toFloat()
-                    canvas.drawCircle(kx + dotR, footerTop + legendTitleSz * 1.15f, dotR, badgeFillCert)
-                    kx += dotR * 2.8f
-                    val t1 = "Xanh: Chắc chắn (${certFaces.size})    "
-                    canvas.drawText(t1, kx, keyY, keyPaint)
-                    kx += keyPaint.measureText(t1)
-                    canvas.drawCircle(kx + dotR, footerTop + legendTitleSz * 1.15f, dotR, badgeFillSusp)
-                    kx += dotR * 2.8f
-                    val t2 = "Vàng: Nghi ngờ (${suspFaces.size})    "
-                    canvas.drawText(t2, kx, keyY, keyPaint)
-                    kx += keyPaint.measureText(t2)
-                    val t3 = "Khung xám: Chưa rõ (${unkFaces.size})"
-                    canvas.drawText(t3, kx, keyY, Paint(keyPaint).apply { color = Color.rgb(148, 163, 184) })
-
-                    val listTop = footerTop + (legendTitleSz * 2.15f)
-                    if (namedOrdered.isEmpty()) {
-                        val emptyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.rgb(148, 163, 184); textSize = legendRowSz; typeface = Typeface.DEFAULT
-                        }
-                        canvas.drawText("Chưa khớp học sinh nào trong khung hình.", legendPad.toFloat(), listTop + legendRowSz, emptyPaint)
-                    } else {
-                        val colGap = (legendPad * 0.8f)
-                        val colW = (photoW - legendPad * 2 - colGap * (legendCols - 1)) / legendCols.toFloat()
-                        val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.WHITE; textSize = legendRowSz; typeface = Typeface.DEFAULT_BOLD
-                        }
-                        val pctCertPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.rgb(52, 211, 153); textSize = legendRowSz * 0.90f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.RIGHT
-                        }
-                        val pctSuspPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.rgb(251, 191, 36); textSize = legendRowSz * 0.90f; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.RIGHT
-                        }
-                        val rowBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.rgb(30, 41, 59); style = Paint.Style.FILL
-                        }
-                        val rowNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                            color = Color.WHITE; typeface = Typeface.DEFAULT_BOLD; textAlign = Paint.Align.CENTER
-                        }
-
-                        for (idx in namedOrdered.indices) {
-                            val f = namedOrdered[idx]
-                            val cand = f.candidates.firstOrNull() ?: continue
-                            val isC = f.isCertain
-                            val pct = (cand.score * 100f).toInt().coerceIn(0, 99)
-                            val col = idx % legendCols
-                            val row = idx / legendCols
-                            val cellL = legendPad + col * (colW + colGap)
-                            val cellT = listTop + row * legendRowH
-                            val cellR = cellL + colW
-                            val cellB = cellT + legendRowH - 8f
-                            canvas.drawRoundRect(RectF(cellL, cellT, cellR, cellB), 10f, 10f, rowBgPaint)
-
-                            val cy = (cellT + cellB) * 0.5f
-                            val bRad = (legendRowSz * 0.62f).coerceIn(13f, 20f)
-                            val bx = cellL + 12f + bRad
-                            canvas.drawCircle(bx, cy, bRad, if (isC) badgeFillCert else badgeFillSusp)
-                            val numStr = "${idx + 1}"
-                            rowNumPaint.textSize = if (numStr.length >= 2) bRad * 1.05f else bRad * 1.2f
-                            val rf = rowNumPaint.fontMetrics
-                            canvas.drawText(numStr, bx, cy - (rf.ascent + rf.descent) * 0.5f, rowNumPaint)
-
-                            val pctText = if (isC) "$pct%" else "? $pct%"
-                            val pPaint = if (isC) pctCertPaint else pctSuspPaint
-                            val pf = pPaint.fontMetrics
-                            canvas.drawText(pctText, cellR - 12f, cy - (pf.ascent + pf.descent) * 0.5f, pPaint)
-
-                            val pctW = pPaint.measureText(pctText) + 18f
-                            val textStartX = bx + bRad + 12f
-                            val maxNameW = (cellR - pctW - textStartX).coerceAtLeast(40f)
-                            var dispName = cand.hoTen
-                            if (namePaint.measureText(dispName) > maxNameW) {
-                                while (dispName.length > 3 && namePaint.measureText("$dispName…") > maxNameW) {
-                                    dispName = dispName.dropLast(1)
-                                }
-                                dispName = "$dispName…"
-                            }
-                            val nf = namePaint.fontMetrics
-                            canvas.drawText(dispName, textStartX, cy - (nf.ascent + nf.descent) * 0.5f, namePaint)
-                        }
-                    }
-                } else {
-                    // Nhóm nhỏ (<= 5 HS): vẽ tên trực tiếp có né chồng lấn thông minh
-                    val textSz = (baseUnit * 0.022f).coerceIn(18f, 36f)
-                    val pad = textSz * 0.34f
-                    val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.argb(215, 15, 23, 42); style = Paint.Style.FILL
-                    }
-                    val txtPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.WHITE; textSize = textSz; typeface = Typeface.DEFAULT_BOLD
-                    }
-                    val linkPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = Color.argb(185, 226, 232, 240); strokeWidth = 2f
-                    }
-                    val faceRects = faces.map {
-                        RectF(it.left * scale, headerH + it.top * scale, it.right * scale, headerH + it.bottom * scale)
-                    }
-                    val placedLabels = ArrayList<RectF>()
-
-                    for (i in faces.indices) {
-                        val f = faces[i]
-                        val r = faceRects[i]
-                        val isC = f.isCertain && f.candidates.isNotEmpty()
-                        val isU = f.candidates.isEmpty()
-                        canvas.drawRoundRect(r, strokeW * 2f, strokeW * 2f, when {
-                            isC -> certStroke
-                            isU -> unkStroke
-                            else -> suspStroke
-                        })
-                        val cand = f.candidates.firstOrNull() ?: continue
-                        val pct = (cand.score * 100f).toInt().coerceIn(0, 99)
-                        val label = if (isC) "${cand.hoTen} ($pct%)" else "? ${cand.hoTen} ($pct%)"
-                        val tw = txtPaint.measureText(label)
-                        val lw = tw + pad * 2.2f
-                        val lh = textSz + pad * 1.6f
-
-                        val candidatesPos = listOf(
-                            RectF((r.centerX() - lw / 2f).coerceIn(6f, max(6f, photoW - lw - 6f)), (r.top - lh - 8f).coerceAtLeast(headerH + 6f), 0f, 0f),
-                            RectF((r.centerX() - lw / 2f).coerceIn(6f, max(6f, photoW - lw - 6f)), (r.bottom + 8f).coerceAtMost(headerH + photoH - lh - 6f), 0f, 0f),
-                            RectF((r.centerX() - lw / 2f).coerceIn(6f, max(6f, photoW - lw - 6f)), (r.top - lh * 2.2f - 10f).coerceAtLeast(headerH + 6f), 0f, 0f),
-                            RectF((r.centerX() - lw / 2f).coerceIn(6f, max(6f, photoW - lw - 6f)), (r.bottom + lh + 12f).coerceAtMost(headerH + photoH - lh - 6f), 0f, 0f),
-                        ).map { RectF(it.left, it.top, (it.left + lw).coerceAtMost(photoW - 6f), it.top + lh) }
-
-                        var chosen = candidatesPos.first()
-                        for (cp in candidatesPos) {
-                            val hitLabel = placedLabels.any { RectF.intersects(it, cp) }
-                            val hitOtherFace = faceRects.indices.any { j -> j != i && RectF.intersects(faceRects[j], cp) }
-                            if (!hitLabel && !hitOtherFace) {
-                                chosen = cp
-                                break
-                            }
-                        }
-                        placedLabels.add(chosen)
-                        if (chosen.bottom < r.top - 14f) {
-                            canvas.drawLine(r.centerX(), r.top, chosen.centerX(), chosen.bottom, linkPaint)
-                        } else if (chosen.top > r.bottom + 14f) {
-                            canvas.drawLine(r.centerX(), r.bottom, chosen.centerX(), chosen.top, linkPaint)
-                        }
-                        canvas.drawRoundRect(chosen, pad * 0.9f, pad * 0.9f, bgPaint)
-                        canvas.drawRoundRect(chosen, pad * 0.9f, pad * 0.9f, if (isC) certStroke else suspStroke)
-                        val tf = txtPaint.fontMetrics
-                        val ty = chosen.centerY() - (tf.ascent + tf.descent) * 0.5f
-                        canvas.drawText(label, chosen.left + pad * 1.1f, ty, txtPaint)
-                    }
-                }
-
                 val fileName = "VnEdu_NhanDien_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())}.jpg"
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                     val cv = ContentValues().apply {
@@ -5751,6 +5581,7 @@ class FaceScanActivity : ComponentActivity() {
                     Toast.makeText(this, "✅ Đã lưu ảnh nhận diện vào Pictures/VnEdu_Tools_DNT", Toast.LENGTH_LONG).show()
                 }
             } catch (e: Throwable) {
+                try { outBmp.recycle() } catch (_: Throwable) {}
                 runOnUiThread {
                     savePhotoBtn.isEnabled = true
                     savePhotoBtn.text = "💾 Lưu ảnh"
@@ -5785,9 +5616,11 @@ class FaceScanActivity : ComponentActivity() {
     private fun calibrateScore(modelId: String, rawSim: Float): Float {
         val delta = sensitivityThresholdDelta()
         val (baseSus, baseCer, baseStr) = when (modelId) {
-            "facenet_512" -> Triple(0.56f, 0.67f, 0.78f)
             "arcface_mbf" -> Triple(0.36f, 0.48f, 0.62f)
+            "ghostfacenet_v2" -> Triple(0.34f, 0.46f, 0.60f)
+            "edgeface_s", "edgeface_xs" -> Triple(0.32f, 0.44f, 0.58f)
             "adaface_ir50" -> Triple(0.26f, 0.38f, 0.52f)
+            "adaface_ir18_wf4m" -> Triple(0.28f, 0.40f, 0.54f)
             else -> Triple(0.28f, 0.40f, 0.54f)
         }
         val suspect = (baseSus + delta).coerceIn(0.15f, 0.80f)
@@ -5832,7 +5665,7 @@ class FaceScanActivity : ComponentActivity() {
         var top3: StudentEntry? = null
         var s3 = -1f
 
-        val fnQuery = vecsByModel["facenet_512"]
+        val liteQuery = vecsByModel["arcface_mbf"]
         for (st in students) {
             var wSum = 0f
             var scoreSum = 0f
@@ -5843,10 +5676,10 @@ class FaceScanActivity : ComponentActivity() {
                     val cal = calibrateScore(m.id, rawSim)
                     scoreSum += cal * m.weight
                     wSum += m.weight
-                } else if (m.id != "facenet_512" && fnQuery != null) {
-                    val fnSim = bestRawSimForStudent(st, "facenet_512", fnQuery)
-                    if (fnSim != null) {
-                        val cal = calibrateScore("facenet_512", fnSim) * 0.86f
+                } else if (m.id != "arcface_mbf" && liteQuery != null) {
+                    val liteSim = bestRawSimForStudent(st, "arcface_mbf", liteQuery)
+                    if (liteSim != null) {
+                        val cal = calibrateScore("arcface_mbf", liteSim) * 0.88f
                         scoreSum += cal * m.weight
                         wSum += m.weight
                     }
@@ -5987,14 +5820,15 @@ class FaceScanActivity : ComponentActivity() {
         emb: FaceEmbedder,
         fullBmp: Bitmap,
         faceBox: Rect,
-        fallbackFace: Face,
+        fallbackFace: Face?,
         spec: FaceEmbedder.ModelSpec,
         useFlipTta: Boolean,
-        det: FaceDetector?
+        det: FaceDetector?,
+        kps5: FloatArray? = null
     ): FloatArray? {
         val minDim = min(faceBox.width(), faceBox.height())
-        if (det == null || minDim >= 120 || minDim < 14) {
-            return emb.extractSingleModelEmbedding(fullBmp, fallbackFace, spec, useFlipTta = useFlipTta)
+        if (kps5 != null || det == null || minDim >= 120 || minDim < 14) {
+            return emb.extractSingleModelEmbedding(fullBmp, fallbackFace, spec, useFlipTta = useFlipTta, faceRect = faceBox, kps5 = kps5)
         }
         var cropBmp: Bitmap? = null
         var zoomedBmp: Bitmap? = null
@@ -6008,7 +5842,7 @@ class FaceScanActivity : ComponentActivity() {
             val cw = right - left
             val ch = bottom - top
             if (cw < 24 || ch < 24) {
-                return emb.extractSingleModelEmbedding(fullBmp, fallbackFace, spec, useFlipTta = useFlipTta)
+                return emb.extractSingleModelEmbedding(fullBmp, fallbackFace, spec, useFlipTta = useFlipTta, faceRect = faceBox, kps5 = kps5)
             }
             cropBmp = Bitmap.createBitmap(fullBmp, left, top, cw, ch)
             val scale = (210f / minDim.toFloat()).coerceIn(1.5f, 3.2f)
@@ -6032,19 +5866,29 @@ class FaceScanActivity : ComponentActivity() {
             try { if (zoomedBmp != null && zoomedBmp != cropBmp) zoomedBmp.recycle() } catch (_: Throwable) {}
             try { cropBmp?.recycle() } catch (_: Throwable) {}
         }
-        return emb.extractSingleModelEmbedding(fullBmp, fallbackFace, spec, useFlipTta = useFlipTta)
+        return emb.extractSingleModelEmbedding(fullBmp, fallbackFace, spec, useFlipTta = useFlipTta, faceRect = faceBox, kps5 = kps5)
     }
 
     /**
-     * Quét đa tầng kết hợp tự động zoom ngầm 4 góc chồng lấn (~1.8x) cho ảnh chụp/ảnh thư viện
-     * để bắt thêm học sinh ngồi bàn cuối bị bỏ sót ở khung hình rộng 1x.
+     * Quét đa tầng kết hợp SCRFD-10G (nếu bật) + tự động zoom ngầm 4 góc chồng lấn (~1.8x)
+     * cho ảnh chụp/ảnh thư viện để bắt thêm học sinh ngồi bàn cuối bị bỏ sót ở khung hình rộng 1x.
      */
     private fun detectFacesWithSilentZoom(bmp: Bitmap, det: FaceDetector): List<DetectedFaceRef> {
         val merged = mutableListOf<DetectedFaceRef>()
+        if (scrfdDetectorPath.isNotEmpty()) {
+            try {
+                val scrfdFaces = embedder?.detectFacesScrfd(bmp, scrfdDetectorPath, scrfdDetectorId.ifEmpty { "scrfd_10g" }) ?: emptyList()
+                for (sf in scrfdFaces) {
+                    merged.add(DetectedFaceRef(sf.box, null, sf.kps5))
+                }
+            } catch (_: Throwable) {}
+        }
         try {
             val fullFaces = Tasks.await(det.process(InputImage.fromBitmap(bmp, 0)), 4000, TimeUnit.MILLISECONDS)
             for (f in fullFaces) {
-                merged.add(DetectedFaceRef(Rect(f.boundingBox), f))
+                val box = Rect(f.boundingBox)
+                val dup = merged.any { computeRectIoU(it.box, box) > 0.34f }
+                if (!dup) merged.add(DetectedFaceRef(box, f, null))
             }
         } catch (_: Throwable) {}
 
@@ -6195,7 +6039,7 @@ class FaceScanActivity : ComponentActivity() {
                     for (i in limited.indices) {
                         if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
                         val ref = limited[i]
-                        val vec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, primarySpec, true, det)
+                        val vec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, primarySpec, true, det, ref.kps5)
                         if (vec != null) {
                             faceVecsList[i][primary.id] = vec
                         }
@@ -6227,7 +6071,7 @@ class FaceScanActivity : ComponentActivity() {
                         for (i in limited.indices) {
                             if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
                             val ref = limited[i]
-                            val vec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, spec, true, det)
+                            val vec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, spec, true, det, ref.kps5)
                             if (vec != null) {
                                 faceVecsList[i][extra.id] = vec
                             }
@@ -6386,16 +6230,7 @@ class FaceScanActivity : ComponentActivity() {
                         embsMap[k] = FaceEmbedder.l2Normalize(vec)
                     }
                 }
-                if (!embsMap.containsKey("facenet_512")) {
-                    val embArr = obj.optJSONArray("emb")
-                    if (embArr != null && embArr.length() >= 32) {
-                        val vec = FloatArray(embArr.length())
-                        for (j in 0 until embArr.length()) {
-                            vec[j] = embArr.optDouble(j, 0.0).toFloat()
-                        }
-                        embsMap["facenet_512"] = FaceEmbedder.l2Normalize(vec)
-                    }
-                }
+                embsMap.remove("facenet_512")
                 val extraMap = HashMap<String, MutableList<FloatArray>>()
                 val extraObj = obj.optJSONObject("extraEmbs")
                 if (extraObj != null) {
@@ -6529,7 +6364,7 @@ class FaceScanActivity : ComponentActivity() {
         val wantCapture = captureRequested.compareAndSet(true, false)
         val now = System.currentTimeMillis()
         val fastId = fastPrimaryModel().id
-        val isHeavyLive = fastId == "adaface_ir50" || fastId == "arcface_r50" || fastId == "arcface_r100"
+        val isHeavyLive = fastId == "adaface_ir50" || fastId == "adaface_ir18_wf4m" || fastId == "arcface_r50" || fastId == "arcface_r100" || fastId == "auraface_v1"
         val frameGap = if (isHeavyLive) 420L else 85L
         if (!wantCapture && (now - lastFrameMs < frameGap || !isProcessing.compareAndSet(false, true))) {
             imageProxy.close()
@@ -6885,7 +6720,7 @@ class FaceScanActivity : ComponentActivity() {
             strokeWidth = dp(0.9f).toFloat()
         }
         private val badgeBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.TRANSPARENT
+            color = Color.argb(148, 15, 23, 42)
             style = Paint.Style.FILL
         }
         private val badgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -6899,7 +6734,7 @@ class FaceScanActivity : ComponentActivity() {
             strokeWidth = dp(1.0f).toFloat()
         }
         private val suspectBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.TRANSPARENT
+            color = Color.argb(152, 28, 25, 23)
             style = Paint.Style.FILL
         }
         private val suspectBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -7125,8 +6960,8 @@ class FaceScanActivity : ComponentActivity() {
             val gap = dp(if (multiCrowd) 2.5f else 5f).toFloat()
             val touchMargin = dp(if (multiCrowd) 6f else 12f).toFloat()
             val isLandscape = vw > vh
-            val minTop = dp(if (isLandscape) 60f else 82f).toFloat()
-            val maxBottom = vh - dp(if (isLandscape) 96f else 128f).toFloat()
+            val minTop = dp(if (isUiHidden) 10f else if (isLandscape) 58f else 80f).toFloat()
+            val maxBottom = vh - dp(if (isUiHidden) 10f else if (isLandscape) 94f else 126f).toFloat()
             val placedBadges = mutableListOf<RectF>()
             val allFaceBoxes = mutableListOf<RectF>()
 
@@ -7208,15 +7043,78 @@ class FaceScanActivity : ComponentActivity() {
 
             val hasRecognized = faces.any { it.hoTen != null && it.candidates.isNotEmpty() }
 
-            // Vẽ nhãn trong suốt + tránh đè lên nhau, kéo đường nối lên trên hoặc xuống dưới
-            val orderedFaces = faces.sortedBy { it.left }
+            // Thuật toán sắp xếp bảng tên thông minh: phân vùng hàng trên/dưới, tránh cắt chéo dây nối, tránh đè mặt, vẽ 2 lớp (dây dưới, nhãn trên)
+            fun ccw(ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float): Boolean =
+                (cy - ay) * (bx - ax) > (by - ay) * (cx - ax)
+
+            fun segsCross(ax: Float, ay: Float, bx: Float, by: Float, cx: Float, cy: Float, dx2: Float, dy2: Float): Boolean {
+                if (max(ax, bx) < min(cx, dx2) || max(cx, dx2) < min(ax, bx) || max(ay, by) < min(cy, dy2) || max(cy, dy2) < min(ay, by)) return false
+                return (ccw(ax, ay, cx, cy, dx2, dy2) != ccw(bx, by, cx, cy, dx2, dy2)) &&
+                    (ccw(ax, ay, bx, by, cx, cy) != ccw(ax, ay, bx, by, dx2, dy2))
+            }
+
+            fun segHitsRect(x1: Float, y1: Float, x2: Float, y2: Float, r: RectF): Boolean {
+                if (max(x1, x2) < r.left || min(x1, x2) > r.right || max(y1, y2) < r.top || min(y1, y2) > r.bottom) return false
+                if (r.contains(x1, y1) || r.contains(x2, y2)) return true
+                return segsCross(x1, y1, x2, y2, r.left, r.top, r.right, r.top) ||
+                    segsCross(x1, y1, x2, y2, r.right, r.top, r.right, r.bottom) ||
+                    segsCross(x1, y1, x2, y2, r.right, r.bottom, r.left, r.bottom) ||
+                    segsCross(x1, y1, x2, y2, r.left, r.bottom, r.left, r.top)
+            }
+
+            data class LabelDrawPlan(
+                val face: OverlayFace,
+                val boxRect: RectF,
+                val badgeRect: RectF,
+                val title: String,
+                val sub: String,
+                val bgPaint: Paint,
+                val borderPaint: Paint,
+                val sPaint: Paint,
+                val lineColor: Int,
+                val hasLeader: Boolean,
+                val ax: Float,
+                val ay: Float,
+                val fx: Float,
+                val fy: Float
+            )
+
+            val recognizedScreenY = faces
+                .filter { it.hoTen != null && it.candidates.isNotEmpty() }
+                .map { ((it.top + it.bottom) * 0.5f) * scale + dy }
+                .sorted()
+            val splitY = if (recognizedScreenY.size >= 4) {
+                recognizedScreenY[(recognizedScreenY.size * 60 / 100).coerceIn(0, recognizedScreenY.lastIndex)]
+            } else {
+                vh * 0.65f
+            }
+
+            // Sắp xếp theo từng hàng: hàng trên cùng đi trước (ưu tiên đặt phía trên), hàng dưới cùng đi sau (ưu tiên đặt phía dưới)
+            val orderedFaces = faces.sortedWith(
+                compareBy<OverlayFace> { f ->
+                    val cy = ((f.top + f.bottom) * 0.5f) * scale + dy
+                    if (cy <= splitY) 0 else 1
+                }.thenBy { f ->
+                    val cy = ((f.top + f.bottom) * 0.5f) * scale + dy
+                    val band = (cy / max(1f, dp(42f).toFloat())).toInt()
+                    if (cy <= splitY) band else -band
+                }.thenBy { it.left }
+            )
+
+            val placedSegments = ArrayList<FloatArray>()
+            val drawPlans = ArrayList<LabelDrawPlan>()
+            val marginX = dp(6f).toFloat()
+            val labelPad = dp(4f).toFloat()
+            val facePad = dp(2f).toFloat()
+
             for (f in orderedFaces) {
                 val left = f.left * scale + dx
                 val top = f.top * scale + dy
                 val right = f.right * scale + dx
                 val bottom = f.bottom * scale + dy
                 val boxRect = RectF(left, top, right, bottom)
-                val centerX = (left + right) / 2f
+                val centerX = (left + right) * 0.5f
+                val centerY = (top + bottom) * 0.5f
 
                 if (f.hoTen != null && f.candidates.isNotEmpty()) {
                     val bgPaint = if (f.isCertain) badgeBgPaint else suspectBgPaint
@@ -7249,18 +7147,112 @@ class FaceScanActivity : ComponentActivity() {
                     val line2H = sPaint.fontSpacing
                     val badgeH = line1H + line2H + padV * 2f
 
-                    val badgeLeft = (centerX - badgeW / 2f).coerceIn(
-                        dp(6f).toFloat(),
-                        max(dp(6f).toFloat(), vw - badgeW - dp(6f))
-                    )
-                    val preferTop = top - gap - badgeH
-                    val altBottom = bottom + gap
-                    val badgeRect = placeNonOverlappingRect(
-                        badgeLeft, preferTop, altBottom, badgeW, badgeH,
-                        minTop, maxBottom, placedBadges, allFaceBoxes, vw
-                    )
+                    val maxLeft = max(marginX, vw - badgeW - marginX)
+                    val maxTop = max(minTop, maxBottom - badgeH)
+                    val baseLeft = (centerX - badgeW * 0.5f).coerceIn(marginX, maxLeft)
+                    val preferBelow = (centerY > splitY) && (bottom + gap + badgeH <= maxBottom)
 
-                    val isAboveFace = badgeRect.centerY() < (top + bottom) / 2f
+                    val stepY = badgeH * 0.62f
+                    val candYs = ArrayList<Pair<Float, Boolean>>() // (y, isPreferredSide)
+                    val seenY = HashSet<Int>()
+                    fun pushY(rawY: Float, pref: Boolean) {
+                        val y = rawY.coerceIn(minTop, maxTop)
+                        val k = (y * 2f).toInt()
+                        if (seenY.add(k)) candYs.add(Pair(y, pref))
+                    }
+                    if (preferBelow) {
+                        for (k in 0..10) {
+                            val yDown = bottom + gap + k * stepY
+                            if (yDown <= maxTop) pushY(yDown, true)
+                        }
+                        for (k in 0..8) {
+                            val yUp = top - gap - badgeH - k * stepY
+                            if (yUp >= minTop) pushY(yUp, false)
+                        }
+                    } else {
+                        for (k in 0..14) {
+                            val yUp = top - gap - badgeH - k * stepY
+                            if (yUp >= minTop) pushY(yUp, true)
+                        }
+                        for (k in 0..8) {
+                            val yDown = bottom + gap + k * stepY
+                            if (yDown <= maxTop) pushY(yDown, false)
+                        }
+                    }
+                    var sy = minTop
+                    while (sy <= maxTop) {
+                        pushY(sy, false)
+                        sy += stepY
+                    }
+
+                    val xShifts = floatArrayOf(0f, -badgeW * 0.30f, badgeW * 0.30f, -badgeW * 0.65f, badgeW * 0.65f, -badgeW * 1.05f, badgeW * 1.05f)
+                    val candXs = ArrayList<Float>()
+                    val seenX = HashSet<Int>()
+                    for (sh in xShifts) {
+                        val cx = (baseLeft + sh).coerceIn(marginX, maxLeft)
+                        if (seenX.add((cx * 2f).toInt())) candXs.add(cx)
+                    }
+
+                    var bestRect: RectF? = null
+                    var bestScore = Float.MAX_VALUE
+                    for ((y, isPrefSide) in candYs) {
+                        for (x in candXs) {
+                            val cand = RectF(x, y, x + badgeW, y + badgeH)
+                            var labelOverlap = 0f
+                            for (p in placedBadges) {
+                                val ox = min(cand.right + labelPad, p.right) - max(cand.left - labelPad, p.left)
+                                val oy = min(cand.bottom + labelPad, p.bottom) - max(cand.top - labelPad, p.top)
+                                if (ox > 0f && oy > 0f) labelOverlap += ox * oy
+                            }
+                            var faceOverlap = 0f
+                            for (fb in allFaceBoxes) {
+                                val ox = min(cand.right + facePad, fb.right) - max(cand.left - facePad, fb.left)
+                                val oy = min(cand.bottom + facePad, fb.bottom) - max(cand.top - facePad, fb.top)
+                                if (ox > 0f && oy > 0f) faceOverlap += ox * oy
+                            }
+
+                            val isAbove = cand.centerY() < centerY
+                            val ax = centerX.coerceIn(cand.left + dp(8f), cand.right - dp(8f))
+                            val ay = if (isAbove) cand.bottom else cand.top
+                            val fy = if (isAbove) top else bottom
+
+                            var crossings = 0
+                            for (seg in placedSegments) {
+                                if (segsCross(ax, ay, centerX, fy, seg[0], seg[1], seg[2], seg[3])) {
+                                    crossings++
+                                }
+                            }
+                            var faceHits = 0
+                            for (fb in allFaceBoxes) {
+                                if (fb.left == boxRect.left && fb.top == boxRect.top && fb.right == boxRect.right && fb.bottom == boxRect.bottom) continue
+                                if (segHitsRect(ax, ay, centerX, fy, fb)) faceHits++
+                            }
+
+                            val distY = abs(ay - fy)
+                            val distX = abs(cand.centerX() - centerX)
+                            val sidePenalty = if (isPrefSide) 0f else 3200f
+                            val score = labelOverlap * 500f +
+                                faceOverlap * 120f +
+                                crossings * 80000f +
+                                faceHits * 22000f +
+                                sidePenalty +
+                                distY * 1.15f +
+                                distX * 2.6f
+
+                            if (score < bestScore) {
+                                bestScore = score
+                                bestRect = cand
+                                if (labelOverlap == 0f && faceOverlap == 0f && crossings == 0 && faceHits == 0 && isPrefSide && distX < dp(4f) && distY < dp(10f)) {
+                                    break
+                                }
+                            }
+                        }
+                    }
+
+                    val badgeRect = bestRect ?: RectF(baseLeft, (top - gap - badgeH).coerceIn(minTop, maxTop), baseLeft + badgeW, (top - gap - badgeH).coerceIn(minTop, maxTop) + badgeH)
+                    placedBadges.add(badgeRect)
+
+                    val isAboveFace = badgeRect.centerY() < centerY
                     val distFromFace = if (badgeRect.bottom < top) {
                         top - badgeRect.bottom
                     } else if (badgeRect.top > bottom) {
@@ -7268,55 +7260,36 @@ class FaceScanActivity : ComponentActivity() {
                     } else {
                         0f
                     }
-                    val horizShift = kotlin.math.abs(badgeRect.centerX() - centerX)
-                    if (distFromFace > dp(3f) || horizShift > dp(6f)) {
-                        val lineColor = if (f.isCertain) {
-                            Color.argb(195, 52, 211, 153)
-                        } else {
-                            Color.argb(195, 251, 191, 36)
-                        }
-                        leaderLinePaint.color = lineColor
-                        val startY = if (isAboveFace) badgeRect.bottom else badgeRect.top
-                        val endY = if (isAboveFace) top else bottom
-                        val anchorX = badgeRect.centerX().coerceIn(badgeRect.left + dp(8f), badgeRect.right - dp(8f))
-                        canvas.drawLine(anchorX, startY, centerX, endY, leaderLinePaint)
-                        leaderDotPaint.color = lineColor
-                        canvas.drawCircle(centerX, endY, dp(2f).toFloat(), leaderDotPaint)
+                    val horizShift = abs(badgeRect.centerX() - centerX)
+                    val hasLeader = distFromFace > dp(3f) || horizShift > dp(6f)
+                    val ax = centerX.coerceIn(badgeRect.left + dp(8f), badgeRect.right - dp(8f))
+                    val ay = if (isAboveFace) badgeRect.bottom else badgeRect.top
+                    val fy = if (isAboveFace) top else bottom
+                    if (hasLeader) {
+                        placedSegments.add(floatArrayOf(ax, ay, centerX, fy))
                     }
 
-                    canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), bgPaint)
-                    canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), borderPaint)
-
-                    val textX = badgeRect.left + padH
-                    val titleY = badgeRect.top + padV - nameTextPaint.ascent()
-                    val subY = titleY + line2H
-                    canvas.drawText(title, textX, titleY, nameTextPaint)
-                    canvas.drawText(sub, textX, subY, sPaint)
-
-                    hitTargets.add(
-                        HitTarget(
-                            RectF(
-                                badgeRect.left - touchMargin,
-                                badgeRect.top - touchMargin,
-                                badgeRect.right + touchMargin,
-                                badgeRect.bottom + touchMargin
-                            ),
-                            f.isCertain,
-                            f.candidates,
-                            f.faceIndex
-                        )
-                    )
-                    hitTargets.add(
-                        HitTarget(
-                            RectF(
-                                boxRect.left - touchMargin,
-                                boxRect.top - touchMargin,
-                                boxRect.right + touchMargin,
-                                boxRect.bottom + touchMargin
-                            ),
-                            f.isCertain,
-                            f.candidates,
-                            f.faceIndex
+                    val lineColor = if (f.isCertain) {
+                        Color.argb(205, 52, 211, 153)
+                    } else {
+                        Color.argb(205, 251, 191, 36)
+                    }
+                    drawPlans.add(
+                        LabelDrawPlan(
+                            face = f,
+                            boxRect = boxRect,
+                            badgeRect = badgeRect,
+                            title = title,
+                            sub = sub,
+                            bgPaint = bgPaint,
+                            borderPaint = borderPaint,
+                            sPaint = sPaint,
+                            lineColor = lineColor,
+                            hasLeader = hasLeader,
+                            ax = ax,
+                            ay = ay,
+                            fx = centerX,
+                            fy = fy
                         )
                     )
                 } else if (!hasRecognized && (!multiCrowd || f.qualityHint != null)) {
@@ -7359,6 +7332,57 @@ class FaceScanActivity : ComponentActivity() {
                         )
                     )
                 }
+            }
+
+            // Lớp 1: vẽ toàn bộ đường nối ở phía dưới
+            for (plan in drawPlans) {
+                if (plan.hasLeader) {
+                    leaderLinePaint.color = plan.lineColor
+                    canvas.drawLine(plan.ax, plan.ay, plan.fx, plan.fy, leaderLinePaint)
+                    leaderDotPaint.color = plan.lineColor
+                    canvas.drawCircle(plan.fx, plan.fy, dp(2.2f).toFloat(), leaderDotPaint)
+                }
+            }
+
+            // Lớp 2: vẽ toàn bộ khung tên & chữ sắc nét nổi lên trên
+            val line2H = subTextPaint.fontSpacing
+            for (plan in drawPlans) {
+                val badgeRect = plan.badgeRect
+                canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), plan.bgPaint)
+                canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), plan.borderPaint)
+
+                val textX = badgeRect.left + padH
+                val titleY = badgeRect.top + padV - nameTextPaint.ascent()
+                val subY = titleY + line2H
+                canvas.drawText(plan.title, textX, titleY, nameTextPaint)
+                canvas.drawText(plan.sub, textX, subY, plan.sPaint)
+
+                hitTargets.add(
+                    HitTarget(
+                        RectF(
+                            badgeRect.left - touchMargin,
+                            badgeRect.top - touchMargin,
+                            badgeRect.right + touchMargin,
+                            badgeRect.bottom + touchMargin
+                        ),
+                        plan.face.isCertain,
+                        plan.face.candidates,
+                        plan.face.faceIndex
+                    )
+                )
+                hitTargets.add(
+                    HitTarget(
+                        RectF(
+                            plan.boxRect.left - touchMargin,
+                            plan.boxRect.top - touchMargin,
+                            plan.boxRect.right + touchMargin,
+                            plan.boxRect.bottom + touchMargin
+                        ),
+                        plan.face.isCertain,
+                        plan.face.candidates,
+                        plan.face.faceIndex
+                    )
+                )
             }
         }
 
@@ -7637,14 +7661,13 @@ class PersonCounterActivity : ComponentActivity() {
         return TextView(this).apply {
             text = label
             setTextColor(Color.WHITE)
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13.5f)
             typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
-            setPadding(dp(12f), dp(8f), dp(12f), dp(8f))
+            setPadding(dp(13f), dp(9f), dp(13f), dp(9f))
             background = GradientDrawable().apply {
                 setColor(bgColor)
                 cornerRadius = dp(20f).toFloat()
-                setStroke(dp(1f), strokeColor)
             }
             setOnClickListener { onClick() }
         }
@@ -7688,11 +7711,16 @@ class PersonCounterActivity : ComponentActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
-        val backBtn = makePillBtn("←", Color.argb(160, 30, 41, 59), Color.argb(140, 148, 163, 184)) {
+        val backBtn = makePillBtn("←", Color.argb(200, 30, 41, 59), Color.TRANSPARENT) {
             setResult(Activity.RESULT_CANCELED)
             finish()
+        }.apply {
+            contentDescription = "Quay lại"
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
+            setPadding(0, 0, 0, 0)
         }
-        topRow.addView(backBtn)
+        topRow.addView(backBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)))
 
         classTitleView = TextView(this).apply {
             text = if (className.isNotEmpty()) {
@@ -7717,7 +7745,7 @@ class PersonCounterActivity : ComponentActivity() {
             }
         }
         topRow.addView(sensitivityBtn)
-        val rotateBtn = makePillBtn("⟳", Color.argb(150, 30, 41, 59), Color.argb(140, 148, 163, 184)) {
+        val rotateBtn = makePillBtn("⟳", Color.argb(200, 30, 41, 59), Color.TRANSPARENT) {
             isManualLandscape = !isManualLandscape
             requestedOrientation = if (isManualLandscape) {
                 ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE
@@ -7726,11 +7754,12 @@ class PersonCounterActivity : ComponentActivity() {
             }
         }.apply {
             contentDescription = "Xoay màn hình"
-            setTextSize(TypedValue.COMPLEX_UNIT_SP, 15f)
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 19f)
             setPadding(0, 0, 0, 0)
         }
-        topRow.addView(rotateBtn, LinearLayout.LayoutParams(dp(34f), dp(34f)).apply {
-            leftMargin = dp(6f)
+        topRow.addView(rotateBtn, LinearLayout.LayoutParams(dp(40f), dp(40f)).apply {
+            leftMargin = dp(8f)
         })
         topBar.addView(topRow)
 
@@ -8534,25 +8563,45 @@ class PersonCounterActivity : ComponentActivity() {
     }
 
     private fun saveAnnotatedPhoto() {
-        val baseBmp = frozenBitmap ?: previewView.bitmap
-        if (baseBmp == null || baseBmp.isRecycled) {
+        val vw = overlayView.width
+        val vh = overlayView.height
+        val liveBmp = if (!isFrozen.get()) previewView.bitmap else null
+        if (vw <= 0 || vh <= 0 || (isFrozen.get() && (frozenBitmap == null || frozenBitmap!!.isRecycled)) || (!isFrozen.get() && (liveBmp == null || liveBmp.isRecycled))) {
             Toast.makeText(this, "Chưa có ảnh để lưu. Hãy chụp hoặc chọn ảnh trước.", Toast.LENGTH_SHORT).show()
             return
         }
-        val boxesSnap = detectedBoxes.toList()
-        val removedSnap = removedIndices.toSet()
-        val manualsSnap = manualPoints.toList()
-        val srcW = max(1, currentImgW).toFloat()
-        val srcH = max(1, currentImgH).toFloat()
-        val present = max(0, boxesSnap.size - removedSnap.size) + manualsSnap.size
         val cls = className.trim()
-        val roster = totalRoster
 
         savePhotoBtn.isEnabled = false
         savePhotoBtn.text = "⏳ Đang lưu..."
 
+        // Chụp đúng màn hình hiện tại (ảnh + lớp chấm đếm, không dính thanh nút trên/dưới),
+        // tự động theo chiều ngang/dọc và mức zoom đang hiển thị.
         val copyBmp = try {
-            baseBmp.copy(Bitmap.Config.ARGB_8888, true)
+            val snapshot = Bitmap.createBitmap(vw, vh, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(snapshot)
+            canvas.drawColor(Color.BLACK)
+            if (isFrozen.get()) {
+                canvas.save()
+                canvas.translate(frozenImageView.translationX, frozenImageView.translationY)
+                canvas.scale(
+                    frozenImageView.scaleX,
+                    frozenImageView.scaleY,
+                    frozenImageView.pivotX,
+                    frozenImageView.pivotY
+                )
+                frozenImageView.draw(canvas)
+                canvas.restore()
+            } else if (liveBmp != null) {
+                val sc = min(vw.toFloat() / max(1, liveBmp.width), vh.toFloat() / max(1, liveBmp.height))
+                val dw = liveBmp.width * sc
+                val dh = liveBmp.height * sc
+                val dl = (vw - dw) * 0.5f
+                val dt = (vh - dh) * 0.5f
+                canvas.drawBitmap(liveBmp, null, RectF(dl, dt, dl + dw, dt + dh), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+            }
+            overlayView.draw(canvas)
+            snapshot
         } catch (_: Throwable) {
             null
         }
@@ -8565,125 +8614,6 @@ class PersonCounterActivity : ComponentActivity() {
 
         aiExecutor.execute {
             try {
-                val canvas = Canvas(copyBmp)
-                val outW = copyBmp.width.toFloat()
-                val outH = copyBmp.height.toFloat()
-                val sx = outW / srcW
-                val sy = outH / srcH
-                val refDim = min(outW, outH)
-
-                val strokeW = max(2f, refDim * 0.0028f)
-                val dotR = max(11f, refDim * 0.017f)
-                val cornerR = max(6f, refDim * 0.009f)
-                val minSep = dotR * 2.2f
-
-                val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(215, 16, 185, 129)
-                    style = Paint.Style.STROKE
-                    strokeWidth = strokeW
-                }
-                val leaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(210, 167, 243, 208)
-                    style = Paint.Style.STROKE
-                    strokeWidth = strokeW * 0.9f
-                }
-                val dotFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(235, 5, 150, 105)
-                    style = Paint.Style.FILL
-                }
-                val manualFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(240, 2, 132, 199)
-                    style = Paint.Style.FILL
-                }
-                val dotBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE
-                    style = Paint.Style.STROKE
-                    strokeWidth = max(1.6f, strokeW * 0.75f)
-                }
-                val numPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE
-                    textSize = dotR * 1.15f
-                    typeface = Typeface.DEFAULT_BOLD
-                    textAlign = Paint.Align.CENTER
-                }
-
-                val bannerH = max(44f, refDim * 0.058f)
-                val minY = bannerH + dotR + 4f
-                val maxY = outH - dotR - 4f
-                val placed = mutableListOf<PointF>()
-                var displayNum = 0
-
-                for (i in boxesSnap.indices) {
-                    if (removedSnap.contains(i)) continue
-                    displayNum++
-                    val b = boxesSnap[i]
-                    val rect = RectF(b.left * sx, b.top * sy, b.right * sx, b.bottom * sy)
-                    canvas.drawRoundRect(rect, cornerR, cornerR, boxPaint)
-
-                    val anchorX = rect.centerX()
-                    val anchorY = rect.top.coerceIn(minY, maxY)
-                    var cx = anchorX
-                    var cy = (rect.top - dotR * 0.35f).coerceIn(minY, maxY)
-                    var attempts = 0
-                    while (attempts < 8) {
-                        var collides = false
-                        for (p in placed) {
-                            val ddx = cx - p.x
-                            val ddy = cy - p.y
-                            if (ddx * ddx + ddy * ddy < minSep * minSep) {
-                                collides = true
-                                break
-                            }
-                        }
-                        if (!collides) break
-                        attempts++
-                        val ring = (attempts + 1) / 2
-                        val dir = if (attempts % 2 == 1) -1f else 1f
-                        cx = (anchorX + dir * ring * minSep * 0.55f).coerceIn(dotR + 4f, outW - dotR - 4f)
-                        cy = (anchorY - ring * minSep * 0.72f).coerceIn(minY, maxY)
-                    }
-                    placed.add(PointF(cx, cy))
-                    val dist = kotlin.math.hypot((cx - anchorX).toDouble(), (cy - anchorY).toDouble()).toFloat()
-                    if (dist > dotR * 1.4f) {
-                        canvas.drawLine(anchorX, anchorY, cx, cy, leaderPaint)
-                    }
-                    canvas.drawCircle(cx, cy, dotR, dotFillPaint)
-                    canvas.drawCircle(cx, cy, dotR, dotBorderPaint)
-                    val fm = numPaint.fontMetrics
-                    val textY = cy - (fm.ascent + fm.descent) / 2f
-                    canvas.drawText(displayNum.toString(), cx, textY, numPaint)
-                }
-
-                for (pt in manualsSnap) {
-                    displayNum++
-                    val mx = (pt.x * sx).coerceIn(dotR + 4f, outW - dotR - 4f)
-                    val my = (pt.y * sy).coerceIn(minY, maxY)
-                    canvas.drawCircle(mx, my, dotR * 1.05f, manualFillPaint)
-                    canvas.drawCircle(mx, my, dotR * 1.05f, dotBorderPaint)
-                    val fm = numPaint.fontMetrics
-                    val textY = my - (fm.ascent + fm.descent) / 2f
-                    canvas.drawText(displayNum.toString(), mx, textY, numPaint)
-                }
-
-                // Header banner with class name, count, and timestamp
-                val bannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.argb(190, 15, 23, 42)
-                    style = Paint.Style.FILL
-                }
-                canvas.drawRect(0f, 0f, outW, bannerH, bannerPaint)
-                val nowStr = SimpleDateFormat("dd/MM/yyyy HH:mm", Locale.getDefault()).format(Date())
-                val countPart = if (roster > 0) "Có mặt: $present / $roster (Vắng: ${max(0, roster - present)})" else "Có mặt: $present HS"
-                val titleText = if (cls.isNotEmpty()) "Lớp $cls • $countPart • $nowStr" else "$countPart • $nowStr"
-                val headerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = Color.WHITE
-                    textSize = bannerH * 0.44f
-                    typeface = Typeface.DEFAULT_BOLD
-                    textAlign = Paint.Align.LEFT
-                }
-                val hfm = headerTextPaint.fontMetrics
-                val hTextY = bannerH / 2f - (hfm.ascent + hfm.descent) / 2f
-                canvas.drawText(titleText, max(16f, bannerH * 0.35f), hTextY, headerTextPaint)
-
                 val tsFile = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.getDefault()).format(Date())
                 val safeCls = cls.replace(Regex("[^a-zA-Z0-9_-]"), "")
                 val fileName = if (safeCls.isNotEmpty()) "DiemDanh_${safeCls}_$tsFile.jpg" else "DiemDanh_$tsFile.jpg"
@@ -8698,7 +8628,7 @@ class PersonCounterActivity : ComponentActivity() {
                     val uri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
                         ?: throw IllegalStateException("Không tạo được tệp ảnh trong Thư viện.")
                     contentResolver.openOutputStream(uri)?.use { out ->
-                        copyBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        copyBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
                     } ?: throw IllegalStateException("Không ghi được dữ liệu ảnh.")
                     values.clear()
                     values.put(MediaStore.Images.Media.IS_PENDING, 0)
@@ -8709,7 +8639,7 @@ class PersonCounterActivity : ComponentActivity() {
                     if (!picDir.exists()) picDir.mkdirs()
                     val outFile = File(picDir, fileName)
                     FileOutputStream(outFile).use { out ->
-                        copyBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                        copyBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
                     }
                     val values = ContentValues().apply {
                         put(MediaStore.Images.Media.DATA, outFile.absolutePath)

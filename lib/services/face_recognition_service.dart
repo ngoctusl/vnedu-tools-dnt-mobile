@@ -20,6 +20,7 @@ class FaceModelInfo {
   final bool builtIn;
   final double weight;
   final String downloadUrl;
+  final bool isDetector;
 
   const FaceModelInfo({
     required this.id,
@@ -31,6 +32,7 @@ class FaceModelInfo {
     required this.builtIn,
     required this.weight,
     required this.downloadUrl,
+    this.isDetector = false,
   });
 }
 
@@ -45,8 +47,8 @@ class FaceModelsState {
   final String? errorMessage;
 
   const FaceModelsState({
-    this.downloadedIds = const {'facenet_512'},
-    this.enabledIds = const {'facenet_512'},
+    this.downloadedIds = const {'arcface_mbf'},
+    this.enabledIds = const {'arcface_mbf'},
     this.ensembleMode = true,
     this.downloadingId,
     this.downloadProgress = 0.0,
@@ -102,7 +104,6 @@ class FaceEmbeddingEntry {
 
   Map<String, List<double>> get effectiveEmbs {
     if (embs.isNotEmpty) return embs;
-    if (emb.length >= 32) return {'facenet_512': emb};
     return const {};
   }
 
@@ -134,8 +135,10 @@ class FaceEmbeddingEntry {
     final rawEmbs = m['embs'];
     if (rawEmbs is Map) {
       for (final e in rawEmbs.entries) {
+        final k = e.key.toString();
+        if (k == 'facenet_512') continue;
         if (e.value is List && (e.value as List).length >= 32) {
-          embsMap[e.key.toString()] = (e.value as List)
+          embsMap[k] = (e.value as List)
               .map((v) =>
                   (v is num) ? v.toDouble() : double.tryParse('$v') ?? 0.0)
               .toList();
@@ -144,14 +147,15 @@ class FaceEmbeddingEntry {
     }
 
     List<double> primaryEmb = const [];
-    final rawEmb = m['emb'];
-    if (rawEmb is List && rawEmb.length >= 32) {
-      primaryEmb = rawEmb
-          .map((e) => (e is num) ? e.toDouble() : double.tryParse('$e') ?? 0.0)
-          .toList();
-      embsMap.putIfAbsent('facenet_512', () => primaryEmb);
-    } else if (embsMap.isNotEmpty) {
-      primaryEmb = embsMap['facenet_512'] ?? embsMap.values.first;
+    if (embsMap.isNotEmpty) {
+      primaryEmb = embsMap['arcface_mbf'] ?? embsMap.values.first;
+    } else {
+      final rawEmb = m['emb'];
+      if (rawEmb is List && rawEmb.length >= 32) {
+        primaryEmb = rawEmb
+            .map((e) => (e is num) ? e.toDouble() : double.tryParse('$e') ?? 0.0)
+            .toList();
+      }
     }
     if (primaryEmb.length < 32 && embsMap.isEmpty) return null;
 
@@ -262,7 +266,7 @@ class FaceRecognitionService {
   FaceRecognitionService._();
   static final FaceRecognitionService instance = FaceRecognitionService._();
 
-  // v3 sử dụng mô hình FaceNet-512 (InceptionResNetV1 512 chiều + căn chỉnh mắt 160x160 + chuẩn hóa từng ảnh + Flip-TTA)
+  // v3 sử dụng mặc định mô hình ArcFace Lite (w600k_mbf 512 chiều + căn chỉnh 5 điểm 112x112 + Flip-TTA)
   static const String _fileName = 'face_embeddings_v3_fn512.json';
   static const List<String> _legacyFileNames = [
     'face_embeddings_v1.json',
@@ -276,27 +280,16 @@ class FaceRecognitionService {
 
   static const List<FaceModelInfo> modelCatalog = [
     FaceModelInfo(
-      id: 'facenet_512',
-      name: 'FaceNet-512',
-      shortName: 'FaceNet-512',
-      badge: 'Mặc định',
-      description: 'Có sẵn trong ứng dụng, nhẹ và nhanh (VGGFace2).',
-      sizeMb: 24.0,
-      builtIn: true,
-      weight: 0.25,
-      downloadUrl: '',
-    ),
-    FaceModelInfo(
       id: 'arcface_mbf',
-      name: 'ArcFace Nhẹ (w600k_mbf)',
-      shortName: 'ArcFace Nhẹ',
-      badge: 'Gọn nhẹ',
-      description: 'Nhẹ ~13 MB, kết hợp tốt với FaceNet trên máy cấu hình thấp.',
+      name: 'ArcFace Lite (w600k_mbf)',
+      shortName: 'ArcFace Lite',
+      badge: 'Mặc định',
+      description:
+          'Có sẵn trong ứng dụng (~13 MB), nhẹ, nhanh và chính xác cho khuôn mặt Á Đông (WebFace600K).',
       sizeMb: 13.0,
-      builtIn: false,
-      weight: 0.30,
-      downloadUrl:
-          'https://huggingface.co/deepghs/insightface/resolve/4e1f33d3fe0e50a0945f3a53ab94ae8977ae7ddb/buffalo_s/w600k_mbf.onnx',
+      builtIn: true,
+      weight: 0.40,
+      downloadUrl: '',
     ),
     FaceModelInfo(
       id: 'adaface_ir50',
@@ -325,6 +318,58 @@ class FaceRecognitionService {
           'https://huggingface.co/Aitrepreneur/insightface/resolve/main/models/buffalo_l/w600k_r50.onnx',
     ),
     FaceModelInfo(
+      id: 'ghostfacenet_v2',
+      name: 'GhostFaceNet V2',
+      shortName: 'GhostFaceNet',
+      badge: 'Nhẹ & Nhanh',
+      description:
+          'Siêu nhẹ ~15 MB chạy mượt khi quét trực tiếp, tách biệt khuôn mặt tốt hơn mạng nhẹ thông thường.',
+      sizeMb: 15.5,
+      builtIn: false,
+      weight: 0.44,
+      downloadUrl:
+          'https://media.githubusercontent.com/media/andestech/ModelZoo/master/GhostFaceNet/Model/ghostface_fp32.onnx',
+    ),
+    FaceModelInfo(
+      id: 'edgeface_s',
+      name: 'EdgeFace-S (CNN + Transformer)',
+      shortName: 'EdgeFace-S',
+      badge: 'Di động 2024',
+      description:
+          'Kiến trúc lai CNN–Transformer tối ưu cho điện thoại (~14 MB), nhanh và giữ độ ổn định khi hơi nghiêng mặt.',
+      sizeMb: 14.1,
+      builtIn: false,
+      weight: 0.48,
+      downloadUrl:
+          'https://huggingface.co/subhashhhhhh/lumen-faces-edgeface/resolve/main/edgeface_s.onnx',
+    ),
+    FaceModelInfo(
+      id: 'edgeface_xs',
+      name: 'EdgeFace-XS (Siêu nhẹ)',
+      shortName: 'EdgeFace-XS',
+      badge: 'Siêu nhẹ',
+      description:
+          'Bản thu gọn chỉ ~7 MB (1.77M tham số), chạy rất nhanh trên máy cấu hình thấp mà vẫn giữ độ chuẩn cao.',
+      sizeMb: 6.9,
+      builtIn: false,
+      weight: 0.45,
+      downloadUrl:
+          'https://huggingface.co/yakhyo/uniface-weights/resolve/main/edgeface_xs_gamma_06.onnx',
+    ),
+    FaceModelInfo(
+      id: 'adaface_ir18_wf4m',
+      name: 'AdaFace IR-18 (WebFace4M)',
+      shortName: 'AdaFace IR-18',
+      badge: 'Á Đông / Mờ',
+      description:
+          'Học trên 4 triệu ảnh WebFace4M (~92 MB), nhẹ hơn IR-50 và nhận diện tốt ảnh mờ, thiếu sáng, học sinh châu Á.',
+      sizeMb: 91.7,
+      builtIn: false,
+      weight: 0.56,
+      downloadUrl:
+          'https://huggingface.co/nguyenminh04/adaface-onnx/resolve/main/adaface_ir18_webface4m.onnx',
+    ),
+    FaceModelInfo(
       id: 'arcface_r100',
       name: 'ArcFace R100 (glintr100)',
       shortName: 'ArcFace R100',
@@ -336,6 +381,47 @@ class FaceRecognitionService {
       weight: 0.65,
       downloadUrl:
           'https://huggingface.co/LPDoctor/insightface/resolve/25226b4048397eb2adc0fa5a3c21f416005fc228/models/antelopev2/glintr100.onnx',
+    ),
+    FaceModelInfo(
+      id: 'auraface_v1',
+      name: 'AuraFace v1 (Open R100)',
+      shortName: 'AuraFace v1',
+      badge: 'Mã nguồn mở',
+      description:
+          'Mô hình ResNet100 mã nguồn mở (~249 MB), độ chính xác cao và ổn định khi ghép đồng thuận cùng ArcFace Lite.',
+      sizeMb: 248.6,
+      builtIn: false,
+      weight: 0.64,
+      downloadUrl:
+          'https://huggingface.co/fal/AuraFace-v1/resolve/main/glintr100.onnx',
+    ),
+    FaceModelInfo(
+      id: 'scrfd_500m',
+      name: 'SCRFD-500M (Bắt mặt siêu nhẹ)',
+      shortName: 'SCRFD-500M',
+      badge: 'Bắt mặt nhẹ',
+      description:
+          'Bộ phát hiện khuôn mặt & 5 điểm mốc siêu nhẹ (~2.4 MB), chạy rất nhanh bổ trợ ML Kit cho máy cấu hình thấp.',
+      sizeMb: 2.4,
+      builtIn: false,
+      weight: 0.0,
+      downloadUrl:
+          'https://huggingface.co/nguyenminh04/adaface-onnx/resolve/main/det_500m.onnx',
+      isDetector: true,
+    ),
+    FaceModelInfo(
+      id: 'scrfd_10g',
+      name: 'SCRFD-10G (Bắt mặt bàn cuối)',
+      shortName: 'SCRFD-10G',
+      badge: 'Bắt mặt xa',
+      description:
+          'Bộ phát hiện khuôn mặt & 5 điểm mốc bổ trợ ML Kit (~16 MB), bắt rất nhạy học sinh ngồi xa cuối lớp hoặc hơi cúi đầu khi Chụp/Chọn ảnh.',
+      sizeMb: 16.1,
+      builtIn: false,
+      weight: 0.0,
+      downloadUrl:
+          'https://huggingface.co/fal/AuraFace-v1/resolve/main/scrfd_10g_bnkps.onnx',
+      isDetector: true,
     ),
   ];
 
@@ -408,8 +494,33 @@ class FaceRecognitionService {
     return null;
   }
 
+  Future<void> _cleanupObsoleteModelFiles() async {
+    try {
+      final dir = await _getModelsDir();
+      if (!await dir.exists()) return;
+      final allowedDownloadIds = modelCatalog
+          .where((m) => !m.builtIn)
+          .map((m) => m.id)
+          .toSet();
+      await for (final entity in dir.list()) {
+        if (entity is! File) continue;
+        final name = entity.path.split(Platform.pathSeparator).last;
+        if (!name.endsWith('.onnx')) continue;
+        final id = name.substring(0, name.length - 5);
+        if (!allowedDownloadIds.contains(id)) {
+          try {
+            await entity.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
+  }
+
+  bool isDetectorModel(String id) => getModelInfo(id)?.isDetector == true;
+
   Future<FaceModelsState> refreshModelsState() async {
-    final downloaded = <String>{'facenet_512'};
+    await _cleanupObsoleteModelFiles();
+    final downloaded = <String>{'arcface_mbf'};
     for (final m in modelCatalog) {
       if (m.builtIn) continue;
       try {
@@ -420,9 +531,7 @@ class FaceRecognitionService {
       } catch (_) {}
     }
 
-    Set<String> enabled = downloaded.contains('arcface_mbf')
-        ? {'arcface_mbf'}
-        : {'facenet_512'};
+    Set<String> enabled = {'arcface_mbf'};
     bool ensemble = false;
     try {
       final prefs = await SharedPreferences.getInstance();
@@ -430,10 +539,8 @@ class FaceRecognitionService {
       if (savedList != null && savedList.isNotEmpty) {
         enabled = savedList.where((id) => downloaded.contains(id)).toSet();
       }
-      if (enabled.isEmpty) {
-        enabled = downloaded.contains('arcface_mbf')
-            ? {'arcface_mbf'}
-            : {'facenet_512'};
+      if (!enabled.any((id) => !isDetectorModel(id))) {
+        enabled.add('arcface_mbf');
       }
       ensemble = prefs.getBool(_ensemblePrefKey) ?? false;
     } catch (_) {}
@@ -454,8 +561,10 @@ class FaceRecognitionService {
     if (enabled) {
       nextSet.add(modelId);
     } else {
-      if (nextSet.length <= 1 && nextSet.contains(modelId)) {
-        return; // Luôn giữ ít nhất 1 mô hình đang bật
+      final isDet = isDetectorModel(modelId);
+      final recCount = nextSet.where((id) => !isDetectorModel(id)).length;
+      if (!isDet && recCount <= 1 && nextSet.contains(modelId)) {
+        return; // Luôn giữ ít nhất 1 mô hình nhận diện đang bật
       }
       nextSet.remove(modelId);
     }
@@ -607,7 +716,9 @@ class FaceRecognitionService {
     } catch (_) {}
     final cur = await refreshModelsState();
     final nextEnabled = Set<String>.from(cur.enabledIds)..remove(modelId);
-    if (nextEnabled.isEmpty) nextEnabled.add('facenet_512');
+    if (!nextEnabled.any((id) => !isDetectorModel(id))) {
+      nextEnabled.add('arcface_mbf');
+    }
     try {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setStringList(_enabledModelsPrefKey, nextEnabled.toList());
@@ -630,6 +741,7 @@ class FaceRecognitionService {
           'path': '',
           'weight': m.weight,
           'enabled': isEn,
+          'isDetector': m.isDetector,
         });
       } else {
         final f = await _getModelFile(m.id);
@@ -640,16 +752,18 @@ class FaceRecognitionService {
             'path': f.path,
             'weight': m.weight,
             'enabled': isEn,
+            'isDetector': m.isDetector,
           });
         }
       }
     }
     if (out.isEmpty) {
       out.add({
-        'id': 'facenet_512',
-        'name': 'FaceNet-512',
+        'id': 'arcface_mbf',
+        'name': 'ArcFace Lite',
         'path': '',
-        'weight': 0.25,
+        'weight': 0.40,
+        'enabled': true,
       });
     }
     return out;
@@ -658,6 +772,7 @@ class FaceRecognitionService {
   Future<List<Map<String, String>>> _getNativeExtractSpecs() async {
     final cfgs = await getActiveNativeModelConfigs();
     return cfgs
+        .where((c) => c['isDetector'] != true)
         .map((c) => {
               'id': (c['id'] ?? '').toString(),
               'path': (c['path'] ?? '').toString(),
@@ -1056,7 +1171,7 @@ class FaceRecognitionService {
     final embsMap = await BackgroundPermissionService.instance
         .extractFaceEmbeddingsMulti(photoBytes, specs);
     if (embsMap == null || embsMap.isEmpty) return null;
-    final primaryEmb = embsMap['facenet_512'] ?? embsMap.values.first;
+    final primaryEmb = embsMap['arcface_mbf'] ?? embsMap.values.first;
 
     final rawUrl = (detailRes['photoUrl'] ?? '').toString().trim();
     final photoSig = _isValidPhotoUrl(rawUrl)
@@ -1105,7 +1220,7 @@ class FaceRecognitionService {
           .extractFaceEmbeddingsMulti(photoBytes, specs);
       if (embsMap == null || embsMap.isEmpty) return false;
 
-      final primaryEmb = embsMap['facenet_512'] ?? embsMap.values.first;
+      final primaryEmb = embsMap['arcface_mbf'] ?? embsMap.values.first;
       store[key] = FaceEmbeddingEntry(
         key: key,
         hoTen: cleanName,
@@ -1172,7 +1287,7 @@ class FaceRecognitionService {
           final embsMap = await BackgroundPermissionService.instance
               .extractFaceEmbeddingsMulti(bytes, specs);
           if (embsMap != null && embsMap.isNotEmpty) {
-            final primaryEmb = embsMap['facenet_512'] ?? embsMap.values.first;
+            final primaryEmb = embsMap['arcface_mbf'] ?? embsMap.values.first;
             store[key] = FaceEmbeddingEntry(
               key: key,
               hoTen: p['hoTen'] as String,
@@ -1252,7 +1367,7 @@ class FaceRecognitionService {
       merged.addAll(existing.effectiveEmbs);
     }
     merged.addAll(embsMap);
-    final primaryEmb = merged['facenet_512'] ?? merged.values.first;
+    final primaryEmb = merged['arcface_mbf'] ?? merged.values.first;
 
     store[key] = FaceEmbeddingEntry(
       key: key,
@@ -1382,7 +1497,7 @@ class FaceRecognitionService {
                 key: entry.key,
                 hoTen: entry.hoTen,
                 lop: entry.lop,
-                emb: mergedEmbs['facenet_512'] ?? entry.emb,
+                emb: mergedEmbs['arcface_mbf'] ?? entry.emb,
                 embs: mergedEmbs,
                 extraEmbs: prev.extraEmbs,
                 photoUrl: entry.photoUrl,
@@ -1511,7 +1626,7 @@ class FaceRecognitionService {
                 key: entry.key,
                 hoTen: entry.hoTen,
                 lop: entry.lop,
-                emb: mergedEmbs['facenet_512'] ?? entry.emb,
+                emb: mergedEmbs['arcface_mbf'] ?? entry.emb,
                 embs: mergedEmbs,
                 extraEmbs: prev.extraEmbs,
                 photoUrl: entry.photoUrl,

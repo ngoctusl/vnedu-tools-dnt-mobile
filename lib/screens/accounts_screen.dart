@@ -555,7 +555,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                 Text(
-                  'Mặc định dùng sẵn FaceNet-512. Bạn có thể tải thêm mô hình chính xác cao (nên dùng Wi-Fi) để chạy riêng hoặc kết hợp nhiều mô hình giúp giảm nhận nhầm tối đa.',
+                  'Mặc định dùng sẵn ArcFace Lite (~13 MB). Bạn có thể tải thêm mô hình chính xác cao (nên dùng Wi-Fi) để chạy riêng hoặc kết hợp nhiều mô hình giúp giảm nhận nhầm tối đa.',
                   style: TextStyle(
                     fontSize: 12.5,
                     color: cs.onSurfaceVariant,
@@ -710,34 +710,42 @@ class _AccountsScreenState extends State<AccountsScreen>
                       ? '~${m.sizeMb.toStringAsFixed(0)} MB (sẵn trong app)'
                       : '~${m.sizeMb.toStringAsFixed(0)} MB';
 
-                  final badgeBg = m.id == 'adaface_ir50'
+                  final badgeBg = (m.id == 'adaface_ir50' || m.id == 'adaface_ir18_wf4m')
                       ? (isDark
                           ? const Color(0xFF0C4A6E)
                           : const Color(0xFFE0F2FE))
-                      : m.id == 'arcface_r50'
+                      : (m.id == 'arcface_r50' || m.id == 'ghostfacenet_v2' || m.id == 'edgeface_s' || m.id == 'edgeface_xs')
                           ? (isDark
                               ? const Color(0xFF064E3B)
                               : const Color(0xFFD1FAE5))
-                          : m.id == 'arcface_r100'
+                          : (m.id == 'arcface_r100' || m.id == 'auraface_v1')
                               ? (isDark
                                   ? const Color(0xFF4C1D95)
                                   : const Color(0xFFEDE9FE))
-                              : (isDark
-                                  ? Colors.white.withValues(alpha: 0.1)
-                                  : cs.surfaceContainerHighest);
-                  final badgeFg = m.id == 'adaface_ir50'
+                              : m.isDetector
+                                  ? (isDark
+                                      ? const Color(0xFF78350F)
+                                      : const Color(0xFFFEF3C7))
+                                  : (isDark
+                                      ? Colors.white.withValues(alpha: 0.1)
+                                      : cs.surfaceContainerHighest);
+                  final badgeFg = (m.id == 'adaface_ir50' || m.id == 'adaface_ir18_wf4m')
                       ? (isDark
                           ? const Color(0xFF38BDF8)
                           : const Color(0xFF0369A1))
-                      : m.id == 'arcface_r50'
+                      : (m.id == 'arcface_r50' || m.id == 'ghostfacenet_v2' || m.id == 'edgeface_s' || m.id == 'edgeface_xs')
                           ? (isDark
                               ? const Color(0xFF6EE7B7)
                               : const Color(0xFF047857))
-                          : m.id == 'arcface_r100'
+                          : (m.id == 'arcface_r100' || m.id == 'auraface_v1')
                               ? (isDark
                                   ? const Color(0xFFC4B5FD)
                                   : const Color(0xFF6D28D9))
-                              : cs.onSurfaceVariant;
+                              : m.isDetector
+                                  ? (isDark
+                                      ? const Color(0xFFFCD34D)
+                                      : const Color(0xFFB45309))
+                                  : cs.onSurfaceVariant;
 
                   return Container(
                     margin: const EdgeInsets.only(top: 8),
@@ -764,13 +772,19 @@ class _AccountsScreenState extends State<AccountsScreen>
                               visualDensity: VisualDensity.compact,
                               onChanged: isDownloaded
                                   ? (val) {
+                                      final recEnabledCount = st.enabledIds
+                                          .where((id) => !FaceRecognitionService
+                                              .instance
+                                              .isDetectorModel(id))
+                                          .length;
                                       if (val == false &&
-                                          st.enabledIds.length <= 1) {
+                                          !m.isDetector &&
+                                          recEnabledCount <= 1) {
                                         ScaffoldMessenger.of(context)
                                             .showSnackBar(
                                           const SnackBar(
                                             content: Text(
-                                                'Cần giữ ít nhất 1 mô hình đang bật.'),
+                                                'Cần giữ ít nhất 1 mô hình nhận diện đang bật.'),
                                           ),
                                         );
                                         return;
