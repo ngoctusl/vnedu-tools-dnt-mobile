@@ -12189,7 +12189,7 @@ class ReminderAlertActivity : Activity() {
 """.replace("__PKG__", pkg_name)
     (target.parent / "ReminderAlertActivity.kt").write_text(reminder_alert_kt, encoding="utf-8")
 
-    offline_ocr_kt = """package __PKG__
+    offline_ocr_kt = r"""package __PKG__
 
 import android.content.Context
 import android.graphics.Bitmap
@@ -12749,7 +12749,7 @@ class OfflineExamOcrEngine(private val ctx: Context) {
 """.replace("__PKG__", pkg_name)
     (target.parent / "OfflineExamOcrEngine.kt").write_text(offline_ocr_kt, encoding="utf-8")
 
-    offline_omr_kt = """package __PKG__
+    offline_omr_kt = r"""package __PKG__
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
