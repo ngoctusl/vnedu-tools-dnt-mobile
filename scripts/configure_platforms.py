@@ -587,6 +587,104 @@ class MainActivity : FlutterActivity() {{
                             result.success(false)
                         }}
                     }}
+                    "checkLiveLessonLockScreenPermission" -> {{
+                        try {{
+                            LiveLessonNotificationHelper.ensureChannelsPublic(applicationContext)
+                            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                            val appEnabled = androidx.core.app.NotificationManagerCompat.from(applicationContext).areNotificationsEnabled()
+                            var channelEnabled = true
+                            var channelLockVisible = true
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {{
+                                val ch = nm.getNotificationChannel(LiveLessonNotificationHelper.CHANNEL_ID_LOCKSCREEN)
+                                if (ch != null) {{
+                                    channelEnabled = ch.importance != NotificationManager.IMPORTANCE_NONE &&
+                                        ch.importance >= NotificationManager.IMPORTANCE_DEFAULT
+                                    channelLockVisible = ch.lockscreenVisibility != android.app.Notification.VISIBILITY_SECRET
+                                }}
+                            }}
+                            val mfg = (Build.MANUFACTURER ?: "").lowercase()
+                            val isXiaomi = mfg.contains("xiaomi") || mfg.contains("redmi") || mfg.contains("poco")
+                            var xiaomiShowOnLockAllowed = true
+                            if (isXiaomi) {{
+                                try {{
+                                    val appOps = getSystemService(Context.APP_OPS_SERVICE) as? android.app.AppOpsManager
+                                    if (appOps != null) {{
+                                        val m = appOps.javaClass.getMethod(
+                                            "checkOpNoThrow",
+                                            Int::class.javaPrimitiveType,
+                                            Int::class.javaPrimitiveType,
+                                            String::class.java
+                                        )
+                                        val resOp = m.invoke(appOps, 10020, android.os.Process.myUid(), packageName) as? Int
+                                        if (resOp != null && resOp != android.app.AppOpsManager.MODE_ALLOWED) {{
+                                            xiaomiShowOnLockAllowed = false
+                                        }}
+                                    }}
+                                }} catch (_: Throwable) {{}}
+                            }}
+                            result.success(hashMapOf(
+                                "appNotifEnabled" to appEnabled,
+                                "channelEnabled" to channelEnabled,
+                                "channelLockVisible" to channelLockVisible,
+                                "isXiaomi" to isXiaomi,
+                                "xiaomiShowOnLockAllowed" to xiaomiShowOnLockAllowed
+                            ))
+                        }} catch (_: Throwable) {{
+                            result.success(hashMapOf(
+                                "appNotifEnabled" to true,
+                                "channelEnabled" to true,
+                                "channelLockVisible" to true,
+                                "isXiaomi" to false,
+                                "xiaomiShowOnLockAllowed" to true
+                            ))
+                        }}
+                    }}
+                    "openLiveLessonChannelSettings" -> {{
+                        try {{
+                            val openXiaomiPerms = call.argument<Boolean>("openXiaomiPerms") == true
+                            LiveLessonNotificationHelper.ensureChannelsPublic(applicationContext)
+                            var opened = false
+                            if (openXiaomiPerms) {{
+                                try {{
+                                    val miuiIntent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {{
+                                        setClassName(
+                                            "com.miui.securitycenter",
+                                            "com.miui.permcenter.permissions.PermissionsEditorActivity"
+                                        )
+                                        putExtra("extra_pkgname", packageName)
+                                    }}
+                                    startActivity(miuiIntent)
+                                    opened = true
+                                }} catch (_: Throwable) {{
+                                    opened = false
+                                }}
+                            }}
+                            if (!opened) {{
+                                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {{
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                        putExtra(Settings.EXTRA_CHANNEL_ID, LiveLessonNotificationHelper.CHANNEL_ID_LOCKSCREEN)
+                                    }}
+                                }} else {{
+                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+                                        data = Uri.parse("package:$packageName")
+                                    }}
+                                }}
+                                startActivity(intent)
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            try {{
+                                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {{
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                }}
+                                startActivity(fallback)
+                                result.success(true)
+                            }} catch (_: Exception) {{
+                                result.success(false)
+                            }}
+                        }}
+                    }}
                     "requestStoragePermission" -> {{
                         try {{
                             if (Build.VERSION.SDK_INT <= 32) {{
@@ -13171,22 +13269,65 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import java.util.Calendar
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
 
 object LiveLessonNotificationHelper {
     const val ACTION_REFRESH_LIVE_LESSON = "vn.dnt.vnedutools.ACTION_REFRESH_LIVE_LESSON"
+    const val CHANNEL_ID_LOCKSCREEN = "dnt_live_lesson_lock_v3"
     private const val NOTIF_ID = 8900
-    private const val CHANNEL_ID_LOCKSCREEN = "dnt_live_lesson_lock_v3"
     private const val CHANNEL_ID_SHADE = "dnt_live_lesson_shade_v1"
     private const val LEGACY_CHANNEL_ID_1 = "dnt_live_lesson_v1"
     private const val LEGACY_CHANNEL_ID_2 = "dnt_live_lesson_v2"
     private const val PREFS_NAME = "dnt_live_lesson_notif"
+    private val screenReceiverRegistered = AtomicBoolean(false)
+
+    fun registerScreenOffHook(context: Context) {
+        if (!screenReceiverRegistered.compareAndSet(false, true)) return
+        val appCtx = context.applicationContext
+        try {
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+                    val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                    val enabled = prefs.getBoolean("enabled", true)
+                    val mode = prefs.getString("displayMode", if (enabled) "shade_and_lockscreen" else "off") ?: "shade_and_lockscreen"
+                    if (!enabled || mode != "shade_and_lockscreen") return
+                    // Xiaomi HyperOS/MIUI hides notifications posted while unlocked once the screen locks.
+                    // Re-posting 700ms after ACTION_SCREEN_OFF makes it arrive ON the lock screen!
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        try {
+                            refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
+                        } catch (_: Throwable) {}
+                    }, 700L)
+                }
+            }
+            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+            if (Build.VERSION.SDK_INT >= 33) {
+                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                appCtx.registerReceiver(receiver, filter)
+            }
+        } catch (_: Throwable) {
+            screenReceiverRegistered.set(false)
+        }
+    }
+
+    fun ensureChannelsPublic(context: Context) {
+        val nm = context.applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        ensureChannels(nm)
+    }
 
     private data class LessonItem(
         val date: String,
@@ -13222,7 +13363,8 @@ object LiveLessonNotificationHelper {
             .putString("displayMode", safeMode)
             .putString("scheduleJson", scheduleJson)
             .apply()
-        refreshNowAndScheduleNext(appCtx)
+        registerScreenOffHook(appCtx)
+        refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = (safeMode == "shade_and_lockscreen"))
     }
 
     fun cancelAll(context: Context) {
@@ -13306,7 +13448,7 @@ object LiveLessonNotificationHelper {
         }
     }
 
-    fun refreshNowAndScheduleNext(context: Context) {
+    fun refreshNowAndScheduleNext(context: Context, forceRepostForLockScreen: Boolean = false) {
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean("enabled", true)
@@ -13499,7 +13641,7 @@ object LiveLessonNotificationHelper {
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setOngoing(false)
                 .setAutoCancel(false)
-                .setOnlyAlertOnce(true)
+                .setOnlyAlertOnce(!forceRepostForLockScreen)
                 .setShowWhen(true)
                 .setWhen(System.currentTimeMillis())
                 .setContentIntent(contentPi)
@@ -13517,7 +13659,7 @@ object LiveLessonNotificationHelper {
                 .setPublicVersion(publicNotif)
                 .setOngoing(false)
                 .setAutoCancel(false)
-                .setOnlyAlertOnce(true)
+                .setOnlyAlertOnce(!forceRepostForLockScreen)
                 .setShowWhen(true)
                 .setWhen(System.currentTimeMillis())
                 .setContentIntent(contentPi)
@@ -13542,6 +13684,9 @@ object LiveLessonNotificationHelper {
         }
 
         try {
+            if (showOnLockScreen && forceRepostForLockScreen) {
+                try { nm.cancel(NOTIF_ID) } catch (_: Throwable) {}
+            }
             nm.notify(NOTIF_ID, notif)
         } catch (_: Throwable) {}
 

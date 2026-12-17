@@ -1453,7 +1453,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       await LessonAlarmService.instance.requestPermissions();
       return;
     }
-    if (prefs.getBool('dnt_bg_perm_prompted_v2') == true) return;
+    if (prefs.getBool('dnt_bg_perm_prompted_v2') == true) {
+      if (_bellSettings.liveLessonDisplayMode == 'shade_and_lockscreen' && mounted) {
+        await BackgroundPermissionService.instance
+            .ensureLiveLessonLockScreenPermission(context);
+      }
+      return;
+    }
     final status = await BackgroundPermissionService.instance.checkStatus();
     if (status.allGranted || !mounted) return;
     await prefs.setBool('dnt_bg_perm_prompted_v2', true);
@@ -2823,7 +2829,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 );
               },
               onChangeLiveLessonDisplayMode: (mode) async {
-                if (mode != 'off') {
+                if (mode == 'shade_and_lockscreen') {
+                  await BackgroundPermissionService.instance
+                      .ensureLiveLessonLockScreenPermission(
+                    context,
+                    forceIfXiaomiUnconfirmed: true,
+                  );
+                } else if (mode != 'off') {
                   await LessonAlarmService.instance.requestPermissions();
                 }
                 final next =

@@ -2036,7 +2036,19 @@ class _AccountsScreenState extends State<AccountsScreen>
                     ],
                     onChanged: (mode) async {
                       if (mode == null) return;
-                      if (mode != 'off') {
+                      await widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(
+                          liveLessonDisplayMode: mode,
+                        ),
+                      );
+                      if (mode == 'shade_and_lockscreen' && context.mounted) {
+                        await BackgroundPermissionService.instance
+                            .ensureLiveLessonLockScreenPermission(
+                          context,
+                          forceIfXiaomiUnconfirmed: true,
+                        );
+                        await _refreshBgPermissions();
+                      } else if (mode != 'off') {
                         final st = await BackgroundPermissionService.instance
                             .checkStatus();
                         if (!st.notificationsGranted) {
@@ -2044,11 +2056,6 @@ class _AccountsScreenState extends State<AccountsScreen>
                           await _refreshBgPermissions();
                         }
                       }
-                      await widget.onBellSettingsChanged(
-                        widget.bellSettings.copyWith(
-                          liveLessonDisplayMode: mode,
-                        ),
-                      );
                     },
                   ),
                   const SizedBox(height: 6),
@@ -2083,7 +2090,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                     alignment: Alignment.centerLeft,
                     child: TextButton.icon(
                       onPressed: () => BackgroundPermissionService.instance
-                          .openAppNotificationSettings(),
+                          .openLiveLessonChannelSettings(),
                       style: TextButton.styleFrom(
                         padding: const EdgeInsets.symmetric(
                             horizontal: 8, vertical: 4),
@@ -2092,7 +2099,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                       ),
                       icon: const Icon(Icons.settings_outlined, size: 16),
                       label: const Text(
-                        'Mở cài đặt thông báo màn hình khóa của máy',
+                        'Bật "Thông báo trên Màn hình khóa" của kênh này',
                         style: TextStyle(fontSize: 12),
                       ),
                     ),
