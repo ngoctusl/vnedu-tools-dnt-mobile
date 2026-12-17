@@ -13472,9 +13472,27 @@ object LiveLessonNotificationHelper {
             return
         }
 
+        fun compactSubject(raw: String): String {
+            val s = raw.trim()
+            if (s.isEmpty()) return ""
+            val low = s.lowercase(Locale.ROOT)
+            return when {
+                low.contains("trải nghiệm") -> "HĐTN-HN"
+                low.contains("khoa học tự nhiên") -> "KHTN"
+                low.contains("lịch sử") && low.contains("địa") -> "LS&ĐL"
+                low.contains("giáo dục công dân") -> "GDCD"
+                low.contains("giáo dục thể chất") -> "GDTC"
+                low.contains("giáo dục địa phương") -> "GDĐP"
+                low.contains("kinh tế") && low.contains("pháp luật") -> "GDKT&PL"
+                low.contains("quốc phòng") -> "GDQP-AN"
+                s.length > 18 -> s.take(17) + "…"
+                else -> s
+            }
+        }
+
         val focus = current ?: next!!
-        val buoiTagFocus = if (focus.buoi == "2") "C" else "S"
-        val lopMonFocus = listOf(focus.lop, focus.mon).filter { it.isNotEmpty() }.joinToString(" • ")
+        val buoiTagFocus = if (focus.buoi == "2") "Chiều T" else "Sáng T"
+        val lopMonFocus = listOf(focus.lop, compactSubject(focus.mon)).filter { it.isNotEmpty() }.joinToString(" • ")
 
         val title = if (current != null) {
             "🟢 Đang dạy: ${buoiTagFocus}${current.tiet} • $lopMonFocus (${current.startLabel}–${current.endLabel})"
@@ -13510,36 +13528,39 @@ object LiveLessonNotificationHelper {
             "Còn $diffTxt • ${todayLessons.size} tiết hôm nay"
         }
 
-        val sb = StringBuilder()
-        if (focus.tenBai.isNotEmpty()) {
-            sb.append("📖 Nội dung: ").append(focus.tenBai)
-            if (focus.ppct.isNotEmpty()) sb.append(" (PPCT ").append(focus.ppct).append(")")
-            sb.append("\n")
-        }
-        if (focus.ghiChu.isNotEmpty()) {
-            sb.append("📝 Ghi chú: ").append(focus.ghiChu).append("\n")
-        }
-        if (sb.isNotEmpty()) sb.append("\n")
-        sb.append("📅 TKB ").append(todayThuLabel).append(", ").append(todayShort)
-            .append(" (").append(todayLessons.size).append(" tiết):\n")
+        val morningLessons = todayLessons.filter { it.buoi != "2" }
+        val afternoonLessons = todayLessons.filter { it.buoi == "2" }
 
-        for (i in todayLessons.indices) {
-            val item = todayLessons[i]
-            val bTag = if (item.buoi == "2") "C" else "S"
-            val icon = when {
-                current != null && item === current -> "▶️"
-                next != null && item === next -> "🔜"
-                nowMin >= item.endMin -> "✅"
-                else -> "▫️"
+        val sb = StringBuilder()
+        sb.append("📅 TKB ").append(todayThuLabel).append(", ").append(todayShort)
+            .append(" (").append(todayLessons.size).append(" tiết)")
+
+        fun appendSession(header: String, list: List<LessonItem>) {
+            if (list.isEmpty()) return
+            sb.append("\n").append(header).append(" (").append(list.size).append(" tiết):")
+            for (item in list) {
+                val icon = when {
+                    current != null && item === current -> "▶️"
+                    next != null && item === next -> "🔜"
+                    nowMin >= item.endMin -> "✅"
+                    else -> "▫️"
+                }
+                val monShort = compactSubject(item.mon)
+                sb.append("\n").append(icon).append(" T").append(item.tiet)
+                    .append(" (").append(item.startLabel).append("–").append(item.endLabel).append(") ")
+                    .append(item.lop)
+                if (monShort.isNotEmpty()) sb.append(" • ").append(monShort)
+                if (current != null && item === current) sb.append(" [ĐANG DẠY]")
             }
-            sb.append(icon).append(" ")
-                .append(bTag).append(item.tiet)
-                .append(" (").append(item.startLabel).append("–").append(item.endLabel).append(") ")
-                .append(item.lop)
-            if (item.mon.isNotEmpty()) sb.append(" • ").append(item.mon)
-            if (item.tenBai.isNotEmpty()) sb.append(" — ").append(item.tenBai)
-            if (current != null && item === current) sb.append(" [ĐANG DẠY]")
-            if (i < todayLessons.lastIndex) sb.append("\n")
+        }
+
+        appendSession("☀️ BUỔI SÁNG", morningLessons)
+        appendSession("🌤️ BUỔI CHIỀU", afternoonLessons)
+
+        if (focus.tenBai.isNotEmpty() && todayLessons.size <= 6) {
+            val cleanBai = focus.tenBai.trim().let { if (it.length > 48) it.take(47) + "…" else it }
+            sb.append("\n📖 ").append(cleanBai)
+            if (focus.ghiChu.isNotEmpty()) sb.append(" • ").append(focus.ghiChu.trim())
         }
 
         val launchIntent = (appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)

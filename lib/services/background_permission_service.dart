@@ -215,13 +215,9 @@ class BackgroundPermissionService {
     if (!context.mounted) return;
 
     const desc =
-        'Để thông báo tiết dạy hiển thị ngoài màn hình khóa:
-
-'
-        '1. Bấm "Mở Cài đặt thông báo" bên dưới.
-'
-        '2. Bật mục "Thông báo trên Màn hình khóa" ở trang chính.
-'
+        'Để thông báo tiết dạy hiển thị ngoài màn hình khóa:\n\n'
+        '1. Bấm "Mở Cài đặt thông báo" bên dưới.\n'
+        '2. Bật mục "Thông báo trên Màn hình khóa" ở trang chính.\n'
         '3. Kéo xuống chọn kênh "Tiết dạy đang/sắp tới (Màn hình khóa)" → bật "Thông báo trên Màn hình khóa".';
 
     final ok = await showDialog<bool>(
