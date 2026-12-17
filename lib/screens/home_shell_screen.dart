@@ -2802,12 +2802,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                       : 'Đã tắt ghim ngoài màn hình khóa',
                 );
               },
-              onToggleLockScreenLiveLesson: (val) async {
-                if (val) {
+              onChangeLiveLessonDisplayMode: (mode) async {
+                if (mode != 'off') {
                   await LessonAlarmService.instance.requestPermissions();
                 }
                 final next =
-                    _bellSettings.copyWith(lockScreenLiveLessonPinned: val);
+                    _bellSettings.copyWith(liveLessonDisplayMode: mode);
                 if (mounted) {
                   setState(() => _bellSettings = next);
                 }
@@ -2818,11 +2818,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   lessons: _dashboardData.lessons,
                   settings: next,
                 );
-                _showToast(
-                  val
-                      ? 'Đã bật hiển thị tiết đang/sắp dạy ngoài màn hình khóa'
-                      : 'Đã tắt hiển thị tiết đang/sắp dạy ngoài màn hình khóa',
-                );
+                final label = mode == 'off'
+                    ? 'Đã tắt hiển thị tiết đang/sắp dạy'
+                    : (mode == 'shade_only'
+                        ? 'Đã đặt: Chỉ hiển thị trên thanh thông báo'
+                        : 'Đã đặt: Hiển thị thanh thông báo & màn hình khóa');
+                _showToast(label);
               },
               onJumpToKySoSdb: () => setState(() {
                 _previousNavTab = 2;

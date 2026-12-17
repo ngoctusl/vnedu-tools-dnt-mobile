@@ -894,10 +894,13 @@ class MainActivity : FlutterActivity() {{
                         try {{
                             val enabled = call.argument<Boolean>("enabled") ?: true
                             val scheduleJson = call.argument<String>("scheduleJson") ?: "[]"
+                            val displayMode = call.argument<String>("displayMode")
+                                ?: (if (enabled) "shade_and_lockscreen" else "off")
                             LiveLessonNotificationHelper.saveAndRefresh(
                                 applicationContext,
                                 enabled,
-                                scheduleJson
+                                scheduleJson,
+                                displayMode
                             )
                             result.success(true)
                         }} catch (_: Throwable) {{
@@ -13179,7 +13182,9 @@ import java.util.Locale
 object LiveLessonNotificationHelper {
     const val ACTION_REFRESH_LIVE_LESSON = "vn.dnt.vnedutools.ACTION_REFRESH_LIVE_LESSON"
     private const val NOTIF_ID = 8900
-    private const val CHANNEL_ID = "dnt_live_lesson_v1"
+    private const val CHANNEL_ID_LOCKSCREEN = "dnt_live_lesson_v2"
+    private const val CHANNEL_ID_SHADE = "dnt_live_lesson_shade_v1"
+    private const val LEGACY_CHANNEL_ID = "dnt_live_lesson_v1"
     private const val PREFS_NAME = "dnt_live_lesson_notif"
 
     private data class LessonItem(
@@ -13199,11 +13204,21 @@ object LiveLessonNotificationHelper {
         val ghiChu: String,
     )
 
-    fun saveAndRefresh(context: Context, enabled: Boolean, scheduleJson: String) {
+    fun saveAndRefresh(
+        context: Context,
+        enabled: Boolean,
+        scheduleJson: String,
+        displayMode: String = if (enabled) "shade_and_lockscreen" else "off",
+    ) {
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val safeMode = when (displayMode) {
+            "off", "shade_only", "shade_and_lockscreen" -> displayMode
+            else -> if (enabled) "shade_and_lockscreen" else "off"
+        }
         prefs.edit()
-            .putBoolean("enabled", enabled)
+            .putBoolean("enabled", enabled && safeMode != "off")
+            .putString("displayMode", safeMode)
             .putString("scheduleJson", scheduleJson)
             .apply()
         refreshNowAndScheduleNext(appCtx)
@@ -13256,20 +13271,36 @@ object LiveLessonNotificationHelper {
         } catch (_: Throwable) {}
     }
 
-    private fun ensureChannel(nm: NotificationManager) {
+    private fun ensureChannels(nm: NotificationManager) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val ch = NotificationChannel(
-                CHANNEL_ID,
+            try { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID) } catch (_: Throwable) {}
+            val chLock = NotificationChannel(
+                CHANNEL_ID_LOCKSCREEN,
                 "Tiết dạy đang/sắp tới (Màn hình khóa)",
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Hiển thị nhanh tiết đang dạy hoặc sắp tới ngoài màn hình khóa, kéo/ấn để xổ TKB cả ngày"
+                description = "Hiển thị nhanh tiết đang dạy hoặc sắp tới trên thanh thông báo & màn hình khóa"
                 setSound(null, null)
                 enableVibration(false)
+                enableLights(false)
                 setShowBadge(false)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            nm.createNotificationChannel(ch)
+            nm.createNotificationChannel(chLock)
+
+            val chShade = NotificationChannel(
+                CHANNEL_ID_SHADE,
+                "Tiết dạy đang/sắp tới (Chỉ thanh thông báo)",
+                NotificationManager.IMPORTANCE_LOW
+            ).apply {
+                description = "Hiển thị nhanh tiết đang dạy hoặc sắp tới trên thanh thông báo (ẩn ngoài màn hình khóa)"
+                setSound(null, null)
+                enableVibration(false)
+                enableLights(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_SECRET
+            }
+            nm.createNotificationChannel(chShade)
         }
     }
 
@@ -13277,8 +13308,9 @@ object LiveLessonNotificationHelper {
         val appCtx = context.applicationContext
         val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val enabled = prefs.getBoolean("enabled", true)
+        val displayMode = prefs.getString("displayMode", if (enabled) "shade_and_lockscreen" else "off") ?: "shade_and_lockscreen"
         val rawJson = prefs.getString("scheduleJson", "") ?: ""
-        if (!enabled || rawJson.isBlank()) {
+        if (!enabled || displayMode == "off" || rawJson.isBlank()) {
             cancelAll(appCtx)
             return
         }
@@ -13346,7 +13378,7 @@ object LiveLessonNotificationHelper {
         val next = todayLessons.firstOrNull { it.startMin > nowMin }
 
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-        ensureChannel(nm)
+        ensureChannels(nm)
 
         if (current == null && next == null) {
             try { nm.cancel(NOTIF_ID) } catch (_: Throwable) {}
@@ -13443,27 +13475,65 @@ object LiveLessonNotificationHelper {
         val iconRes = appCtx.resources.getIdentifier("ic_launcher", "mipmap", appCtx.packageName)
             .takeIf { it != 0 } ?: android.R.drawable.ic_lock_idle_alarm
 
-        val notif = NotificationCompat.Builder(appCtx, CHANNEL_ID)
-            .setSmallIcon(iconRes)
-            .setContentTitle(title)
-            .setContentText(shortContent)
-            .setSubText(subText)
-            .setStyle(
-                NotificationCompat.BigTextStyle()
-                    .setBigContentTitle(title)
-                    .bigText(sb.toString())
-                    .setSummaryText("TKB hôm nay (${todayLessons.size} tiết) • Kéo/ấn mũi tên để xem cả ngày")
-            )
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setCategory(NotificationCompat.CATEGORY_EVENT)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-            .setOngoing(true)
-            .setAutoCancel(false)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setShowWhen(false)
-            .setContentIntent(contentPi)
-            .build()
+        val bigStyle = NotificationCompat.BigTextStyle()
+            .setBigContentTitle(title)
+            .bigText(sb.toString())
+            .setSummaryText("TKB hôm nay (${todayLessons.size} tiết) • Kéo/ấn mũi tên để xem cả ngày")
+
+        val showOnLockScreen = displayMode != "shade_only"
+        val activeChannelId = if (showOnLockScreen) CHANNEL_ID_LOCKSCREEN else CHANNEL_ID_SHADE
+
+        val notif = if (showOnLockScreen) {
+            val publicNotif = NotificationCompat.Builder(appCtx, activeChannelId)
+                .setSmallIcon(iconRes)
+                .setContentTitle(title)
+                .setContentText(shortContent)
+                .setSubText(subText)
+                .setStyle(bigStyle)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(true)
+                .setContentIntent(contentPi)
+                .build()
+
+            NotificationCompat.Builder(appCtx, activeChannelId)
+                .setSmallIcon(iconRes)
+                .setContentTitle(title)
+                .setContentText(shortContent)
+                .setSubText(subText)
+                .setStyle(bigStyle)
+                .setPriority(NotificationCompat.PRIORITY_HIGH)
+                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                .setPublicVersion(publicNotif)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(true)
+                .setContentIntent(contentPi)
+                .build()
+        } else {
+            NotificationCompat.Builder(appCtx, activeChannelId)
+                .setSmallIcon(iconRes)
+                .setContentTitle(title)
+                .setContentText(shortContent)
+                .setSubText(subText)
+                .setStyle(bigStyle)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
+                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                .setOngoing(true)
+                .setAutoCancel(false)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setShowWhen(false)
+                .setContentIntent(contentPi)
+                .build()
+        }
 
         try {
             nm.notify(NOTIF_ID, notif)

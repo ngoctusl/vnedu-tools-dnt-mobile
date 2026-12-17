@@ -232,6 +232,7 @@ class BackgroundPermissionService {
   Future<bool> syncLiveLessonNotification({
     required bool enabled,
     required String scheduleJson,
+    String displayMode = 'shade_and_lockscreen',
   }) async {
     if (!Platform.isAndroid) return false;
     try {
@@ -239,6 +240,7 @@ class BackgroundPermissionService {
           await _channel.invokeMethod<bool>('syncLiveLessonNotification', {
         'enabled': enabled,
         'scheduleJson': scheduleJson,
+        'displayMode': displayMode,
       });
       return res == true;
     } catch (_) {

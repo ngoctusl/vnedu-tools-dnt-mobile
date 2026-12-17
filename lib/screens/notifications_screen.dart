@@ -16,7 +16,7 @@ class NotificationsScreen extends StatelessWidget {
   final Future<void> Function() onAutoFillSoKetGvcn;
   final bool isFillingSoKet;
   final ValueChanged<bool>? onToggleLockScreenTodo;
-  final ValueChanged<bool>? onToggleLockScreenLiveLesson;
+  final ValueChanged<String>? onChangeLiveLessonDisplayMode;
 
   const NotificationsScreen({
     super.key,
@@ -32,7 +32,7 @@ class NotificationsScreen extends StatelessWidget {
     required this.onAutoFillSoKetGvcn,
     this.isFillingSoKet = false,
     this.onToggleLockScreenTodo,
-    this.onToggleLockScreenLiveLesson,
+    this.onChangeLiveLessonDisplayMode,
   });
 
   @override
@@ -131,27 +131,50 @@ class NotificationsScreen extends StatelessWidget {
               ),
             ),
           ],
-          if (onToggleLockScreenLiveLesson != null) ...[
+          if (onChangeLiveLessonDisplayMode != null) ...[
             Card(
               margin: const EdgeInsets.only(bottom: 10),
-              child: SwitchListTile(
-                dense: true,
-                contentPadding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
-                secondary: Icon(
-                  Icons.schedule_send_rounded,
-                  color: cs.primary,
+              child: Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                child: DropdownButtonFormField<String>(
+                  value: const [
+                    'off',
+                    'shade_only',
+                    'shade_and_lockscreen',
+                  ].contains(bellSettings.liveLessonDisplayMode)
+                      ? bellSettings.liveLessonDisplayMode
+                      : 'shade_and_lockscreen',
+                  isDense: true,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: 'Hiển thị tiết đang/sắp dạy (xổ TKB cả ngày)',
+                    prefixIcon:
+                        Icon(Icons.schedule_send_rounded, color: cs.primary),
+                    contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 10),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                  items: const [
+                    DropdownMenuItem(
+                      value: 'off',
+                      child: Text('Không hiển thị'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'shade_only',
+                      child: Text('Chỉ thanh thông báo'),
+                    ),
+                    DropdownMenuItem(
+                      value: 'shade_and_lockscreen',
+                      child: Text('Thanh thông báo & màn hình khóa'),
+                    ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) onChangeLiveLessonDisplayMode!(v);
+                  },
                 ),
-                title: const Text(
-                  'Hiển thị tiết đang/sắp dạy ngoài màn hình khóa',
-                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
-                ),
-                subtitle: Text(
-                  'Xem nhanh nội dung bài dạy, kéo/ấn mũi tên để xổ TKB cả ngày',
-                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                ),
-                value: bellSettings.lockScreenLiveLessonPinned,
-                onChanged: onToggleLockScreenLiveLesson,
               ),
             ),
           ],

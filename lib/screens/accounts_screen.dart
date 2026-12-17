@@ -2000,6 +2000,106 @@ class _AccountsScreenState extends State<AccountsScreen>
 
                   const Divider(height: 24),
                   _buildAlarmSectionHeader(
+                      context,
+                      Icons.screen_lock_portrait_rounded,
+                      'Thông báo ghim & Màn hình khóa'),
+                  const SizedBox(height: 6),
+                  DropdownButtonFormField<String>(
+                    value: const [
+                      'off',
+                      'shade_only',
+                      'shade_and_lockscreen',
+                    ].contains(widget.bellSettings.liveLessonDisplayMode)
+                        ? widget.bellSettings.liveLessonDisplayMode
+                        : 'shade_and_lockscreen',
+                    isDense: true,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Hiển thị tiết đang/sắp dạy (xổ TKB cả ngày)',
+                      prefixIcon: Icon(Icons.schedule_send_rounded, size: 19),
+                      contentPadding:
+                          EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                    ),
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'off',
+                        child: Text('Không hiển thị'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'shade_only',
+                        child: Text('Chỉ thanh thông báo'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'shade_and_lockscreen',
+                        child: Text('Thanh thông báo & màn hình khóa'),
+                      ),
+                    ],
+                    onChanged: (mode) async {
+                      if (mode == null) return;
+                      if (mode != 'off') {
+                        final st = await BackgroundPermissionService.instance
+                            .checkStatus();
+                        if (!st.notificationsGranted) {
+                          await LessonAlarmService.instance.requestPermissions();
+                          await _refreshBgPermissions();
+                        }
+                      }
+                      await widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(
+                          liveLessonDisplayMode: mode,
+                        ),
+                      );
+                    },
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: widget.bellSettings.lockScreenTodoPinned,
+                    title: const Text(
+                      'Ghim tóm tắt việc cần làm ngoài màn hình khóa',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    ),
+                    subtitle: const Text(
+                      'Hiển thị số tiết chưa ký SĐB, ký số SmartCA, LBG... ngay trên màn hình khóa',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    onChanged: (v) async {
+                      if (v) {
+                        final st = await BackgroundPermissionService.instance
+                            .checkStatus();
+                        if (!st.notificationsGranted) {
+                          await LessonAlarmService.instance.requestPermissions();
+                          await _refreshBgPermissions();
+                        }
+                      }
+                      await widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(
+                          lockScreenTodoPinned: v,
+                        ),
+                      );
+                    },
+                  ),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: () => BackgroundPermissionService.instance
+                          .openAppNotificationSettings(),
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        minimumSize: const Size(0, 32),
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: const Icon(Icons.settings_outlined, size: 16),
+                      label: const Text(
+                        'Mở cài đặt thông báo màn hình khóa của máy',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ),
+                  ),
+
+                  const Divider(height: 24),
+                  _buildAlarmSectionHeader(
                       context, Icons.edit_note_rounded, 'Thông báo Sổ đầu bài'),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,

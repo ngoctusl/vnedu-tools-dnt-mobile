@@ -50,7 +50,8 @@ class LessonBellSettings {
   final int alarmVolumePercent; // mức âm lượng 0..500% (>100% tự Boost)
   final bool showPhoneNotification; // hiển thị banner thông báo trên điện thoại
   final bool lockScreenTodoPinned; // ghim tóm tắt việc cần làm ngoài màn hình khóa
-  final bool lockScreenLiveLessonPinned; // ghim tiết đang/sắp dạy ngoài màn hình khóa
+  final bool lockScreenLiveLessonPinned; // ghim tiết đang/sắp dạy (tương thích ngược)
+  final String liveLessonDisplayMode; // off, shade_only, shade_and_lockscreen
   final bool endOfDayUnsignedReminderEnabled; // nhắc tiết chưa ký SĐB cuối ngày
   final bool autoSignSdbNotificationEnabled; // thông báo sau khi ký SĐB tự động
   final String endOfDayUnsignedReminderTime; // mặc định 20:00
@@ -83,6 +84,7 @@ class LessonBellSettings {
     this.showPhoneNotification = true,
     this.lockScreenTodoPinned = true,
     this.lockScreenLiveLessonPinned = true,
+    this.liveLessonDisplayMode = 'shade_and_lockscreen',
     this.endOfDayUnsignedReminderEnabled = true,
     this.autoSignSdbNotificationEnabled = true,
     this.endOfDayUnsignedReminderTime = '20:00',
@@ -116,6 +118,7 @@ class LessonBellSettings {
     bool? showPhoneNotification,
     bool? lockScreenTodoPinned,
     bool? lockScreenLiveLessonPinned,
+    String? liveLessonDisplayMode,
     bool? endOfDayUnsignedReminderEnabled,
     bool? autoSignSdbNotificationEnabled,
     String? endOfDayUnsignedReminderTime,
@@ -147,8 +150,13 @@ class LessonBellSettings {
       alarmVolumePercent: (alarmVolumePercent ?? this.alarmVolumePercent).clamp(0, 500),
       showPhoneNotification: showPhoneNotification ?? this.showPhoneNotification,
       lockScreenTodoPinned: lockScreenTodoPinned ?? this.lockScreenTodoPinned,
-      lockScreenLiveLessonPinned:
-          lockScreenLiveLessonPinned ?? this.lockScreenLiveLessonPinned,
+      lockScreenLiveLessonPinned: liveLessonDisplayMode != null
+          ? liveLessonDisplayMode != 'off'
+          : (lockScreenLiveLessonPinned ?? this.lockScreenLiveLessonPinned),
+      liveLessonDisplayMode: liveLessonDisplayMode ??
+          (lockScreenLiveLessonPinned != null
+              ? (lockScreenLiveLessonPinned ? 'shade_and_lockscreen' : 'off')
+              : this.liveLessonDisplayMode),
       endOfDayUnsignedReminderEnabled: endOfDayUnsignedReminderEnabled ??
           this.endOfDayUnsignedReminderEnabled,
       autoSignSdbNotificationEnabled: autoSignSdbNotificationEnabled ??
@@ -196,7 +204,8 @@ class LessonBellSettings {
         'alarmVolumePercent': alarmVolumePercent,
         'showPhoneNotification': showPhoneNotification,
         'lockScreenTodoPinned': lockScreenTodoPinned,
-        'lockScreenLiveLessonPinned': lockScreenLiveLessonPinned,
+        'lockScreenLiveLessonPinned': liveLessonDisplayMode != 'off',
+        'liveLessonDisplayMode': liveLessonDisplayMode,
         'endOfDayUnsignedReminderEnabled': endOfDayUnsignedReminderEnabled,
         'autoSignSdbNotificationEnabled': autoSignSdbNotificationEnabled,
         'endOfDayUnsignedReminderTime': endOfDayUnsignedReminderTime,
@@ -242,7 +251,25 @@ class LessonBellSettings {
           parseInt(json['alarmVolumePercent'], 100).clamp(0, 500),
       showPhoneNotification: json['showPhoneNotification'] != false,
       lockScreenTodoPinned: json['lockScreenTodoPinned'] != false,
-      lockScreenLiveLessonPinned: json['lockScreenLiveLessonPinned'] != false,
+      lockScreenLiveLessonPinned: () {
+        final rawMode = (json['liveLessonDisplayMode'] ?? '').toString();
+        if (rawMode == 'off') return false;
+        if (rawMode == 'shade_only' || rawMode == 'shade_and_lockscreen') {
+          return true;
+        }
+        return json['lockScreenLiveLessonPinned'] != false;
+      }(),
+      liveLessonDisplayMode: () {
+        final rawMode = (json['liveLessonDisplayMode'] ?? '').toString();
+        if (rawMode == 'off' ||
+            rawMode == 'shade_only' ||
+            rawMode == 'shade_and_lockscreen') {
+          return rawMode;
+        }
+        return json['lockScreenLiveLessonPinned'] == false
+            ? 'off'
+            : 'shade_and_lockscreen';
+      }(),
       endOfDayUnsignedReminderEnabled:
           json['endOfDayUnsignedReminderEnabled'] != false,
       autoSignSdbNotificationEnabled:
@@ -1489,11 +1516,13 @@ class LessonAlarmService {
     if (!_initialized) {
       await initialize();
     }
-    if (!settings.lockScreenLiveLessonPinned || lessons.isEmpty) {
+    final mode = settings.liveLessonDisplayMode;
+    if (mode == 'off' || !settings.lockScreenLiveLessonPinned || lessons.isEmpty) {
       if (BackgroundPermissionService.instance.isAndroid) {
         await BackgroundPermissionService.instance.syncLiveLessonNotification(
           enabled: false,
           scheduleJson: '[]',
+          displayMode: 'off',
         );
       } else {
         try {
@@ -1553,6 +1582,7 @@ class LessonAlarmService {
       await BackgroundPermissionService.instance.syncLiveLessonNotification(
         enabled: true,
         scheduleJson: jsonEncode(payloadItems),
+        displayMode: mode,
       );
     }
   }
