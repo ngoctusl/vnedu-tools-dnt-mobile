@@ -268,6 +268,12 @@ class OfflineDashboardData {
   final int kySoGvcnTotalCount;
   final int kySoBghPendingCount;
   final List<String> kySoPendingNames;
+  final int giaoAnUnsignedGvCount;
+  final int giaoAnPendingReviewCount;
+  final int giaoAnRejectedCount;
+  final int giaoAnDraftCount;
+  final List<String> giaoAnUnsignedNames;
+  final List<String> giaoAnPendingReviewNames;
   final int soKetMonth;
   final String soKetLopName;
   final int soKetTotalWeeksInMonth;
@@ -298,6 +304,12 @@ class OfflineDashboardData {
     this.kySoGvcnTotalCount = 0,
     this.kySoBghPendingCount = 0,
     this.kySoPendingNames = const [],
+    this.giaoAnUnsignedGvCount = 0,
+    this.giaoAnPendingReviewCount = 0,
+    this.giaoAnRejectedCount = 0,
+    this.giaoAnDraftCount = 0,
+    this.giaoAnUnsignedNames = const [],
+    this.giaoAnPendingReviewNames = const [],
     this.soKetMonth = 0,
     this.soKetLopName = '',
     this.soKetTotalWeeksInMonth = 0,
@@ -318,6 +330,7 @@ class OfflineCacheService {
   static const String _customLessonsKey = 'mobileLbgCustomLessons';
   static const String _lastSyncedKey = 'mobileLastSyncedAt';
   static const String _kySoSdbSummaryKey = 'mobileKySoSdbSummary';
+  static const String _giaoAnSummaryKey = 'mobileGiaoAnSummary';
   static const String _soKetGvcnSummaryKey = 'mobileSoKetGvcnSummary';
 
   final ExtensionStorageService _storage;
@@ -339,6 +352,7 @@ class OfflineCacheService {
       _customLessonsKey,
       _lastSyncedKey,
       _kySoSdbSummaryKey,
+      _giaoAnSummaryKey,
       _soKetGvcnSummaryKey,
     ]);
 
@@ -672,6 +686,20 @@ class OfflineCacheService {
         ? (kySoRaw['pendingNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
         : <String>[];
 
+    final giaoAnRaw = data[_giaoAnSummaryKey] is Map
+        ? Map<String, dynamic>.from(data[_giaoAnSummaryKey] as Map)
+        : <String, dynamic>{};
+    final giaoAnUnsignedGvCount = (giaoAnRaw['unsignedGvCount'] as num?)?.toInt() ?? 0;
+    final giaoAnPendingReviewCount = (giaoAnRaw['pendingReviewCount'] as num?)?.toInt() ?? 0;
+    final giaoAnRejectedCount = (giaoAnRaw['rejectedCount'] as num?)?.toInt() ?? 0;
+    final giaoAnDraftCount = (giaoAnRaw['draftCount'] as num?)?.toInt() ?? 0;
+    final giaoAnUnsignedNames = giaoAnRaw['unsignedGvNames'] is List
+        ? (giaoAnRaw['unsignedGvNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : <String>[];
+    final giaoAnPendingReviewNames = giaoAnRaw['pendingReviewNames'] is List
+        ? (giaoAnRaw['pendingReviewNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : <String>[];
+
     final soKetRaw = data[_soKetGvcnSummaryKey] is Map
         ? Map<String, dynamic>.from(data[_soKetGvcnSummaryKey] as Map)
         : <String, dynamic>{};
@@ -710,6 +738,12 @@ class OfflineCacheService {
       kySoGvcnTotalCount: kySoGvcnTotalCount,
       kySoBghPendingCount: kySoBghPendingCount,
       kySoPendingNames: kySoPendingNames,
+      giaoAnUnsignedGvCount: giaoAnUnsignedGvCount,
+      giaoAnPendingReviewCount: giaoAnPendingReviewCount,
+      giaoAnRejectedCount: giaoAnRejectedCount,
+      giaoAnDraftCount: giaoAnDraftCount,
+      giaoAnUnsignedNames: giaoAnUnsignedNames,
+      giaoAnPendingReviewNames: giaoAnPendingReviewNames,
       soKetMonth: soKetMonth,
       soKetLopName: soKetLopName,
       soKetTotalWeeksInMonth: soKetTotalWeeksInMonth,
@@ -734,6 +768,27 @@ class OfflineCacheService {
         'gvcnTotalCount': gvcnTotalCount,
         'bghPendingCount': bghPendingCount,
         'pendingNames': pendingNames.take(8).toList(),
+        'updatedAt': DateTime.now().toIso8601String(),
+      },
+    });
+  }
+
+  Future<void> saveGiaoAnSummary({
+    required int unsignedGvCount,
+    required int pendingReviewCount,
+    required int rejectedCount,
+    required int draftCount,
+    List<String> unsignedGvNames = const [],
+    List<String> pendingReviewNames = const [],
+  }) async {
+    await _storage.setItems({
+      _giaoAnSummaryKey: {
+        'unsignedGvCount': unsignedGvCount,
+        'pendingReviewCount': pendingReviewCount,
+        'rejectedCount': rejectedCount,
+        'draftCount': draftCount,
+        'unsignedGvNames': unsignedGvNames.take(6).toList(),
+        'pendingReviewNames': pendingReviewNames.take(6).toList(),
         'updatedAt': DateTime.now().toIso8601String(),
       },
     });

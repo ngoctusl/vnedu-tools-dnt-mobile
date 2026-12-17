@@ -1054,13 +1054,15 @@ class LessonAlarmService {
     final parts = <String>[];
     if (rejectedCount > 0) parts.add('$rejectedCount bị từ chối');
     if (pendingReviewCount > 0) parts.add('$pendingReviewCount giáo án tổ chờ duyệt');
+    if (unsignedGvCount > 0) parts.add('$unsignedGvCount giáo án của tôi chưa ký số');
     if (draftCount > 0) parts.add('$draftCount đang soạn chưa gửi');
-    if (unsignedGvCount > 0 && parts.length < 3) parts.add('$unsignedGvCount chưa ký số');
     final title = rejectedCount > 0
         ? '📚 Có $rejectedCount giáo án bị từ chối cần sửa'
         : (pendingReviewCount > 0
             ? '📚 Có $pendingReviewCount giáo án Tổ BM chờ duyệt'
-            : '📚 Nhắc nhở Quản lý Giáo án');
+            : (unsignedGvCount > 0
+                ? '📚 Có $unsignedGvCount giáo án của tôi chưa ký số'
+                : '📚 Nhắc nhở Quản lý Giáo án'));
     final body = '${parts.join(' • ')}. Chạm để mở Quản lý Giáo án.';
     const androidDetails = AndroidNotificationDetails(
       'dnt_giao_an_reminder',
@@ -1649,6 +1651,15 @@ class LessonAlarmService {
     if (showKySo) {
       lines.add('• $kySoTotal tệp SĐB điện tử chờ ký số SmartCA');
     }
+    if (data.giaoAnUnsignedGvCount > 0) {
+      lines.add('• ${data.giaoAnUnsignedGvCount} giáo án của tôi chưa ký số');
+    }
+    if (data.giaoAnPendingReviewCount > 0) {
+      lines.add('• ${data.giaoAnPendingReviewCount} giáo án Tổ BM chờ duyệt');
+    }
+    if (data.giaoAnRejectedCount > 0) {
+      lines.add('• ${data.giaoAnRejectedCount} giáo án bị từ chối cần sửa');
+    }
     if (showSoKet) {
       lines.add(
         '• Chưa điền Sơ kết GVCN Tháng ${data.soKetMonth} (${data.soKetMissingWeekLabels.join(', ')})',
@@ -1670,6 +1681,9 @@ class LessonAlarmService {
 
     final totalCount = (!hasAccount ? 1 : 0) +
         (showKySo ? 1 : 0) +
+        (data.giaoAnUnsignedGvCount > 0 ? 1 : 0) +
+        (data.giaoAnPendingReviewCount > 0 ? 1 : 0) +
+        (data.giaoAnRejectedCount > 0 ? 1 : 0) +
         (showSoKet ? 1 : 0) +
         (needNextWeekLbg ? 1 : 0) +
         (ppctIssues > 0 ? 1 : 0) +

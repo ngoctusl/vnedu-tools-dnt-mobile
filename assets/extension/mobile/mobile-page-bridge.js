@@ -1276,14 +1276,18 @@
     const smartcaseri = String(payload.smartcaseri || '').trim();
     const items = Array.isArray(payload.data) ? payload.data : [];
     if (items.length === 0) return { ok: false, error: 'Không có dữ liệu hash để gửi ký số.' };
-    const body = new URLSearchParams({
+    const params = {
       my_token: token,
       my_user_id: String(uid || ''),
       app_nam_hoc: year,
       data: JSON.stringify(items),
       smartcaaccount,
       smartcaseri,
-    });
+    };
+    if (payload.role !== undefined && payload.role !== null && String(payload.role).trim() !== '') {
+      params.role = String(payload.role).trim();
+    }
+    const body = new URLSearchParams(params);
     const url = `${origin}/v5/?call=app.kyso.hocba.serv.smartca.sign&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
     const resp = await fetch(url, {
       method: 'POST',
@@ -1294,9 +1298,38 @@
     const txt = await resp.text();
     let json = null;
     try { json = JSON.parse(txt); } catch (_) {}
-    const ok = resp.ok && json && json.success !== false && json.success !== 0 && json.success !== '0' && !json.error;
-    const errMsg = json?.msg || json?.message || json?.error || (!ok ? txt.slice(0, 220) : '');
-    return { ok: Boolean(ok), data: json, error: errMsg, rawText: txt.slice(0, 300) };
+    const rawMsg = String(
+      json?.msg || json?.message || json?.error ||
+      json?.data?.msg || json?.data?.message || json?.data?.error || ''
+    ).trim();
+    const msgNorm = normVn(rawMsg);
+    const stNorm = String(json?.status ?? '').trim().toLowerCase();
+    const hasErrKeyword = /(loi|that bai|khong thanh cong|khong tim thay|chua cau hinh|het han|khong hop le|tu choi|sai mat khau|chua dang ky|invalid|failed|error|timeout)/.test(msgNorm);
+    const hasErr =
+      !json ||
+      json.success === false ||
+      json.success === 'false' ||
+      json.success === 0 ||
+      json.success === '0' ||
+      json.status === false ||
+      json.status === 'false' ||
+      json.status === 0 ||
+      json.status === '0' ||
+      stNorm === 'error' ||
+      stNorm === 'fail' ||
+      (typeof json.code === 'number' && json.code !== 0 && json.code !== 200) ||
+      Boolean(json.error) ||
+      (json.data && typeof json.data === 'object' && !Array.isArray(json.data) && (
+        json.data.success === false ||
+        json.data.success === 0 ||
+        json.data.status === false ||
+        json.data.status === 0 ||
+        Boolean(json.data.error)
+      )) ||
+      hasErrKeyword;
+    const ok = resp.ok && !hasErr;
+    const errMsg = rawMsg || (!ok ? (txt.slice(0, 220) || `Lỗi gửi ký số SmartCA (HTTP ${resp.status}).`) : '');
+    return { ok: Boolean(ok), data: json, message: rawMsg, error: errMsg, rawText: txt.slice(0, 300) };
   }
 
   async function checkFileKySoSmartCa(payload) {
@@ -3582,6 +3615,7 @@
     let rejectedTcmCount = 0;
     let rejectedBghCount = 0;
     let unsignedGvCount = 0;
+    const unsignedGvNames = [];
     const statusItems = [];
     for (const it of mine) {
       const st = String(it.status || '');
@@ -3591,7 +3625,13 @@
       else if (st === '1' || st === '10') approvedBghCount++;
       else if (st === '6') rejectedTcmCount++;
       else if (st === '2') rejectedBghCount++;
-      if (String(it.ks_status_gv || '0') !== '2' && (st === '4' || st === '3')) unsignedGvCount++;
+      if (String(it.ks_status_gv || '0') !== '2' && st !== '0') {
+        unsignedGvCount++;
+        if (unsignedGvNames.length < 6) {
+          const label = [it.ten || 'Giáo án', it.lop_hoc || it.mon_hoc || ''].filter(Boolean).join(' • ');
+          if (label) unsignedGvNames.push(label);
+        }
+      }
       if (it.id !== undefined && it.id !== null && statusItems.length < 150) {
         statusItems.push({
           id: String(it.id),
@@ -3605,15 +3645,40 @@
     }
     const rejectedCount = rejectedTcmCount + rejectedBghCount;
     let pendingReviewCount = 0;
-    const reviewTbms = gadtNormalizeList(tbmReviewRes).filter((x) => x && x.id && String(x.ten) !== '0');
+    const pendingReviewNames = [];
+    const seenReviewIds = new Set();
+    const reviewTbms = gadtNormalizeList(tbmReviewRes).filter((x) => x && x.id && String(x.id) !== '0' && String(x.ten) !== '0');
+    const collectReviewItems = (items) => {
+      for (const rv of items || []) {
+        const rid = String(rv?.id || '');
+        if (rid && seenReviewIds.has(rid)) continue;
+        if (rid) seenReviewIds.add(rid);
+        pendingReviewCount++;
+        if (pendingReviewNames.length < 6) {
+          const lbl = [rv?.ten || 'Giáo án', rv?.giao_vien || rv?.ten_gv || rv?.mon_hoc || ''].filter(Boolean).join(' • ');
+          if (lbl) pendingReviewNames.push(lbl);
+        }
+      }
+    };
     if (reviewTbms.length > 0) {
+      const revList = await Promise.all(
+        reviewTbms.slice(0, 6).map((tbm) =>
+          gadtList({
+            mode: 'review',
+            to_chuyen_mon: tbm.id,
+            status: 3,
+            limit: 100,
+          }).catch(() => ({ ok: false, items: [] }))
+        )
+      );
+      for (const r of revList) collectReviewItems(r && r.items);
+    } else {
       const revRes = await gadtList({
         mode: 'review',
-        to_chuyen_mon: reviewTbms[0].id,
         status: 3,
         limit: 100,
       }).catch(() => ({ ok: false, items: [] }));
-      pendingReviewCount = ((revRes && revRes.items) || []).length;
+      collectReviewItems(revRes && revRes.items);
     }
     return {
       ok: mineRes && mineRes.ok !== false,
@@ -3627,7 +3692,9 @@
       rejectedBghCount,
       rejectedCount,
       unsignedGvCount,
+      unsignedGvNames,
       pendingReviewCount,
+      pendingReviewNames,
       statusItems,
     };
   }

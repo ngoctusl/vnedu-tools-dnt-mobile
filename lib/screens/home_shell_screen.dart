@@ -824,6 +824,39 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             debugPrint('Quick sync SoKet warning: $e');
           }
         }
+        try {
+          final gaResp = await _bridge
+              .handleRuntimeMessage(
+                source: 'panel',
+                message: {'action': 'MOBILE_GADT_QUICK_SUMMARY', 'payload': {}},
+              )
+              .timeout(const Duration(seconds: 20), onTimeout: () => null);
+          final ga = (gaResp is Map && gaResp['result'] is Map)
+              ? Map<String, dynamic>.from(gaResp['result'] as Map)
+              : (gaResp is Map ? Map<String, dynamic>.from(gaResp) : null);
+          if (ga != null && ga['ok'] == true) {
+            final rej = (ga['rejectedCount'] as num?)?.toInt() ?? 0;
+            final draft = (ga['draftCount'] as num?)?.toInt() ?? 0;
+            final rev = (ga['pendingReviewCount'] as num?)?.toInt() ?? 0;
+            final uns = (ga['unsignedGvCount'] as num?)?.toInt() ?? 0;
+            final unsNames = ga['unsignedGvNames'] is List
+                ? (ga['unsignedGvNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+                : <String>[];
+            final revNames = ga['pendingReviewNames'] is List
+                ? (ga['pendingReviewNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+                : <String>[];
+            await _offlineCache.saveGiaoAnSummary(
+              unsignedGvCount: uns,
+              pendingReviewCount: rev,
+              rejectedCount: rej,
+              draftCount: draft,
+              unsignedGvNames: unsNames,
+              pendingReviewNames: revNames,
+            );
+          }
+        } catch (e) {
+          debugPrint('Quick sync GiaoAn warning: $e');
+        }
         await _offlineCache.markSyncedNow();
         await _reloadOfflineCache(rescheduleAlarms: false);
       }
@@ -1070,23 +1103,37 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
       try {
         final gaSettings = await GiaoAnSettings.load();
-        if (gaSettings.autoNotifyPending) {
-          final gaResp = await _bridge
-              .handleRuntimeMessage(
-                source: 'panel',
-                message: {'action': 'MOBILE_GADT_QUICK_SUMMARY', 'payload': {}},
-              )
-              .timeout(const Duration(seconds: 20), onTimeout: () => null);
-          final ga = (gaResp is Map && gaResp['result'] is Map)
-              ? Map<String, dynamic>.from(gaResp['result'] as Map)
-              : (gaResp is Map ? Map<String, dynamic>.from(gaResp) : null);
-          if (ga != null && ga['ok'] == true) {
-            final rej = (ga['rejectedCount'] as num?)?.toInt() ?? 0;
-            final draft = (ga['draftCount'] as num?)?.toInt() ?? 0;
-            final rev = (ga['pendingReviewCount'] as num?)?.toInt() ?? 0;
-            final uns = (ga['unsignedGvCount'] as num?)?.toInt() ?? 0;
+        final gaResp = await _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {'action': 'MOBILE_GADT_QUICK_SUMMARY', 'payload': {}},
+            )
+            .timeout(const Duration(seconds: 20), onTimeout: () => null);
+        final ga = (gaResp is Map && gaResp['result'] is Map)
+            ? Map<String, dynamic>.from(gaResp['result'] as Map)
+            : (gaResp is Map ? Map<String, dynamic>.from(gaResp) : null);
+        if (ga != null && ga['ok'] == true) {
+          final rej = (ga['rejectedCount'] as num?)?.toInt() ?? 0;
+          final draft = (ga['draftCount'] as num?)?.toInt() ?? 0;
+          final rev = (ga['pendingReviewCount'] as num?)?.toInt() ?? 0;
+          final uns = (ga['unsignedGvCount'] as num?)?.toInt() ?? 0;
+          final unsNames = ga['unsignedGvNames'] is List
+              ? (ga['unsignedGvNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+              : <String>[];
+          final revNames = ga['pendingReviewNames'] is List
+              ? (ga['pendingReviewNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+              : <String>[];
+          await _offlineCache.saveGiaoAnSummary(
+            unsignedGvCount: uns,
+            pendingReviewCount: rev,
+            rejectedCount: rej,
+            draftCount: draft,
+            unsignedGvNames: unsNames,
+            pendingReviewNames: revNames,
+          );
+          if (gaSettings.autoNotifyPending) {
             final gaKey = '$rej:$draft:$rev:$uns';
-            if ((rej > 0 || rev > 0 || draft > 0) && gaKey != _lastNotifiedGiaoAnKey) {
+            if ((rej > 0 || rev > 0 || uns > 0 || draft > 0) && gaKey != _lastNotifiedGiaoAnKey) {
               _lastNotifiedGiaoAnKey = gaKey;
               unawaited(
                 LessonAlarmService.instance.showGiaoAnPendingNotification(
@@ -1103,7 +1150,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   detail: 'Từ chối: $rej • Chờ duyệt tổ: $rev • Nháp: $draft • Chưa ký: $uns',
                 ),
               );
-            } else if (rej == 0 && rev == 0 && draft == 0) {
+            } else if (rej == 0 && rev == 0 && uns == 0 && draft == 0) {
               _lastNotifiedGiaoAnKey = '';
             }
 
@@ -2468,9 +2515,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       _dashboardData.ppctIssueCount,
       _bellSettings,
     );
+    final giaoAnBadge = (_dashboardData.giaoAnUnsignedGvCount > 0 ? 1 : 0) +
+        (_dashboardData.giaoAnPendingReviewCount > 0 ? 1 : 0) +
+        (_dashboardData.giaoAnRejectedCount > 0 ? 1 : 0);
     final totalAlerts = finishedAlertCount +
         filteredPpctCount +
         kySoBadge +
+        giaoAnBadge +
         soKetBadge +
         needNextWeekLbgCount;
 
@@ -2861,6 +2912,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 _previousNavTab = 2;
                 _currentTab = 8;
                 _kySoOpenTrigger++;
+              }),
+              onJumpToGiaoAn: () => setState(() {
+                _previousNavTab = 2;
+                _currentTab = 12;
+                _giaoAnOpenTrigger++;
               }),
               isFillingSoKet: _isFillingSoKet,
               onAutoFillSoKetGvcn: _autoFillMissingSoKetFromAlert,

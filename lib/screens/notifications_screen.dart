@@ -13,6 +13,7 @@ class NotificationsScreen extends StatelessWidget {
   final VoidCallback onJumpToKhdhIssues;
   final VoidCallback onJumpToAccounts;
   final VoidCallback onJumpToKySoSdb;
+  final VoidCallback onJumpToGiaoAn;
   final Future<void> Function() onAutoFillSoKetGvcn;
   final bool isFillingSoKet;
   final ValueChanged<bool>? onToggleLockScreenTodo;
@@ -29,6 +30,7 @@ class NotificationsScreen extends StatelessWidget {
     required this.onJumpToKhdhIssues,
     required this.onJumpToAccounts,
     required this.onJumpToKySoSdb,
+    required this.onJumpToGiaoAn,
     required this.onAutoFillSoKetGvcn,
     this.isFillingSoKet = false,
     this.onToggleLockScreenTodo,
@@ -64,8 +66,14 @@ class NotificationsScreen extends StatelessWidget {
     // Không ẩn lỗi PPCT trong Thông báo ngay cả khi người dùng lọc môn chính
     final filteredPpctIssueCount =
         rawFilteredPpct > 0 ? rawFilteredPpct : data.ppctIssueCount;
+    final showGiaoAnUnsigned = data.giaoAnUnsignedGvCount > 0;
+    final showGiaoAnPendingReview = data.giaoAnPendingReviewCount > 0;
+    final showGiaoAnRejected = data.giaoAnRejectedCount > 0;
     final totalTaskCount = (!hasAccount ? 1 : 0) +
         (showKySoAlert ? 1 : 0) +
+        (showGiaoAnUnsigned ? 1 : 0) +
+        (showGiaoAnPendingReview ? 1 : 0) +
+        (showGiaoAnRejected ? 1 : 0) +
         (showSoKetAlert ? 1 : 0) +
         (needCreateNextWeekLbg ? 1 : 0) +
         (filteredPpctIssueCount > 0 ? 1 : 0) +
@@ -220,6 +228,117 @@ class NotificationsScreen extends StatelessWidget {
                     child: const Text('Ký số ngay'),
                   ),
                   onTap: onJumpToKySoSdb,
+                ),
+              ),
+
+            if (showGiaoAnUnsigned)
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                color: isDark
+                    ? const Color(0xFF2E1065)
+                    : const Color(0xFFF5F3FF),
+                child: ListTile(
+                  leading: Icon(
+                    Icons.draw_rounded,
+                    color: isDark
+                        ? const Color(0xFFC4B5FD)
+                        : const Color(0xFF6D28D9),
+                  ),
+                  title: Text(
+                    'Có ${data.giaoAnUnsignedGvCount} giáo án của tôi chưa ký số',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: isDark
+                          ? const Color(0xFFEDE9FE)
+                          : const Color(0xFF4C1D95),
+                    ),
+                  ),
+                  subtitle: Text(
+                    data.giaoAnUnsignedNames.isNotEmpty
+                        ? data.giaoAnUnsignedNames.take(3).join(', ') +
+                            (data.giaoAnUnsignedNames.length > 3 ? '...' : '')
+                        : 'Chạm để mở Quản lý Giáo án và ký số SmartCA.',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  trailing: TextButton(
+                    onPressed: onJumpToGiaoAn,
+                    child: const Text('Ký số ngay'),
+                  ),
+                  onTap: onJumpToGiaoAn,
+                ),
+              ),
+
+            if (showGiaoAnPendingReview)
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                color: isDark
+                    ? const Color(0xFF172554)
+                    : const Color(0xFFEFF6FF),
+                child: ListTile(
+                  leading: Icon(
+                    Icons.rate_review_rounded,
+                    color: isDark
+                        ? const Color(0xFF93C5FD)
+                        : const Color(0xFF1D4ED8),
+                  ),
+                  title: Text(
+                    'Có ${data.giaoAnPendingReviewCount} giáo án Tổ BM chờ duyệt',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: isDark
+                          ? const Color(0xFFDBEAFE)
+                          : const Color(0xFF1E3A8A),
+                    ),
+                  ),
+                  subtitle: Text(
+                    data.giaoAnPendingReviewNames.isNotEmpty
+                        ? data.giaoAnPendingReviewNames.take(3).join(', ') +
+                            (data.giaoAnPendingReviewNames.length > 3 ? '...' : '')
+                        : 'Chạm để mở Quản lý Giáo án và duyệt bài.',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  trailing: TextButton(
+                    onPressed: onJumpToGiaoAn,
+                    child: const Text('Duyệt ngay'),
+                  ),
+                  onTap: onJumpToGiaoAn,
+                ),
+              ),
+
+            if (showGiaoAnRejected)
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                color: isDark
+                    ? const Color(0xFF450A0A)
+                    : const Color(0xFFFEF2F2),
+                child: ListTile(
+                  leading: Icon(
+                    Icons.assignment_late_rounded,
+                    color: isDark
+                        ? const Color(0xFFFCA5A5)
+                        : const Color(0xFFB91C1C),
+                  ),
+                  title: Text(
+                    'Có ${data.giaoAnRejectedCount} giáo án bị từ chối cần sửa',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: isDark
+                          ? const Color(0xFFFEE2E2)
+                          : const Color(0xFF7F1D1D),
+                    ),
+                  ),
+                  subtitle: const Text(
+                    'Chạm để mở Quản lý Giáo án, xem lý do và nộp lại.',
+                    style: TextStyle(fontSize: 12.5),
+                  ),
+                  trailing: TextButton(
+                    onPressed: onJumpToGiaoAn,
+                    child: const Text('Xem ngay'),
+                  ),
+                  onTap: onJumpToGiaoAn,
                 ),
               ),
 

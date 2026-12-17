@@ -574,12 +574,45 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
             break;
           }
           final hashPayload = hashRes['data'];
-          if (hashPayload is Map && hashPayload['data'] is List) {
-            for (final item in (hashPayload['data'] as List)) {
-              if (item is Map) {
-                hashedItems.add(Map<String, dynamic>.from(item));
+          int addedFromHash = 0;
+          void addHashObj(dynamic raw) {
+            if (raw is List) {
+              for (final item in raw) {
+                if (item is Map) {
+                  hashedItems.add(Map<String, dynamic>.from(item));
+                  addedFromHash++;
+                }
               }
+            } else if (raw is Map && raw.isNotEmpty) {
+              hashedItems.add(Map<String, dynamic>.from(raw));
+              addedFromHash++;
             }
+          }
+          if (hashPayload is Map) {
+            if (hashPayload['data'] != null) {
+              addHashObj(hashPayload['data']);
+            } else if (hashPayload['dataKy'] != null) {
+              addHashObj(hashPayload['dataKy']);
+            } else if (hashPayload['list'] != null) {
+              addHashObj(hashPayload['list']);
+            } else if (hashPayload.containsKey('hash') ||
+                hashPayload.containsKey('file_id') ||
+                hashPayload.containsKey('trans_id')) {
+              addHashObj(hashPayload);
+            }
+          } else if (hashPayload is List) {
+            addHashObj(hashPayload);
+          }
+          if (addedFromHash == 0) {
+            final rawHint = (hashRes['rawText'] ?? '').toString().trim();
+            final err = rawHint.isNotEmpty
+                ? 'vnEdu không trả về dữ liệu hash cho tệp ID $fid ($rawHint)'
+                : 'vnEdu không trả về dữ liệu hash cho tệp ID $fid — chưa thể gửi sang SmartCA.';
+            setState(() => _signError = err);
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(content: Text(err), duration: const Duration(seconds: 5)),
+            );
+            break;
           }
           submittedByRole.putIfAbsent(role, () => <String>[]).add(fid);
         }
@@ -597,13 +630,23 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
         bool signFinished = false;
         bool smartCaOpened = false;
-        final signFuture = widget.onBridgeCall('MOBILE_SDTH_SIGN_HASH', {
+        final signPayload = <String, dynamic>{
           'data': hashedItems,
           'smartcaaccount': acc,
           'smartcaseri': seri,
-        }).whenComplete(() => signFinished = true);
+        };
+        if (submittedByRole.length == 1) {
+          signPayload['role'] = submittedByRole.keys.first;
+        }
+        final signFuture = widget
+            .onBridgeCall('MOBILE_SDTH_SIGN_HASH', signPayload)
+            .whenComplete(() => signFinished = true);
 
-        await Future.delayed(const Duration(milliseconds: 1800));
+        // Chờ tối đa 4.5s để request smartca.sign hoàn tất trên foreground (tránh HyperOS đóng băng WebView khi chuyển app quá sớm)
+        await Future.any([
+          signFuture,
+          Future.delayed(const Duration(milliseconds: 4500)),
+        ]);
         if (mounted && !_cancelRequested && !signFinished) {
           smartCaOpened = true;
           setState(() {
@@ -626,10 +669,19 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         if (!mounted || _cancelRequested) {
           // người dùng đã hủy
         } else if (signRes['ok'] != true) {
-          final err = (signRes['error'] ?? 'Lỗi gửi ký số SmartCA.').toString();
-          setState(() => _signError = err);
+          final rawErr = (signRes['error'] ?? '').toString().trim();
+          final rawTxt = (signRes['rawText'] ?? '').toString().trim();
+          final err = rawErr.isNotEmpty
+              ? rawErr
+              : (rawTxt.isNotEmpty
+                  ? 'Lỗi gửi ký số SmartCA: $rawTxt'
+                  : 'Lỗi gửi ký số SmartCA (vnEdu từ chối yêu cầu).');
+          setState(() {
+            _signError = err;
+            _lastServerHint = err;
+          });
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(err)),
+            SnackBar(content: Text(err), duration: const Duration(seconds: 6)),
           );
         } else {
           if (!smartCaOpened) {
@@ -1207,7 +1259,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                         },
                 ),
                 Text(
-                  'Chọn tất cả đủ điều kiện (${_selectedIds.length}/${selectableIds.length})',
+                  'Chọn tất cả đủ điều kiện (${selectableIds.where(_selectedIds.contains).length}/${selectableIds.length})',
                   style: const TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w700,
