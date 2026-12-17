@@ -214,6 +214,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       const Duration(seconds: 60),
       (_) => _checkAndRunDueAttendanceSchedules(),
     );
+    BackgroundPermissionService.instance.setOnOpenTabListener(_handleNativeOpenTab);
     _bridge.onSwitchToVnEduTab = () {
       if (mounted) {
         setState(() => _currentTab = 0);
@@ -322,10 +323,33 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     if (offlineData.teacherName.trim().isNotEmpty) {
       await _syncActiveAccountTeacherName(offlineData.teacherName);
     }
+    final pendingTab = await BackgroundPermissionService.instance.consumePendingOpenTab();
+    if (pendingTab != null && mounted) {
+      _handleNativeOpenTab(pendingTab);
+    }
     Future.delayed(
       const Duration(milliseconds: 900),
       _maybePromptBackgroundPermissions,
     );
+  }
+
+  void _handleNativeOpenTab(String tab) {
+    if (!mounted) return;
+    if (tab == 'timetable') {
+      setState(() {
+        _jumpWeekNum = null;
+        _jumpThuNum = null;
+        _currentTab = 1;
+      });
+    } else if (tab == 'notifications') {
+      setState(() => _currentTab = 2);
+    } else if (tab == 'giao_an') {
+      setState(() {
+        _previousNavTab = 2;
+        _currentTab = 12;
+        _giaoAnOpenTrigger++;
+      });
+    }
   }
 
   Future<void> _syncActiveAccountTeacherName(String rawTeacherName) async {

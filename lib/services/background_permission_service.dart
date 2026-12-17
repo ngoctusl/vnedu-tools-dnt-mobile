@@ -49,6 +49,35 @@ class BackgroundPermissionService {
   static const MethodChannel _channel =
       MethodChannel('vnedu_tools_dnt/permissions');
 
+  void Function(String tab)? _onOpenTab;
+  bool _handlerRegistered = false;
+
+  void setOnOpenTabListener(void Function(String tab)? listener) {
+    _onOpenTab = listener;
+    if (!_handlerRegistered) {
+      _handlerRegistered = true;
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onOpenTab') {
+          final tab = (call.arguments ?? '').toString().trim();
+          if (tab.isNotEmpty) {
+            _onOpenTab?.call(tab);
+          }
+        }
+      });
+    }
+  }
+
+  Future<String?> consumePendingOpenTab() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final res = await _channel.invokeMethod<String>('consumePendingOpenTab');
+      final tab = res?.trim();
+      return (tab != null && tab.isNotEmpty) ? tab : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   bool get isAndroid => Platform.isAndroid;
 
   Future<BackgroundPermissionStatus> checkStatus() async {

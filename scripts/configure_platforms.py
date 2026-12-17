@@ -469,6 +469,8 @@ import java.util.concurrent.TimeUnit
 
 class MainActivity : FlutterActivity() {{
     private val channelName = "vnedu_tools_dnt/permissions"
+    private var methodChannel: MethodChannel? = null
+    private var pendingOpenTab: String? = null
     private var pendingAuthResult: MethodChannel.Result? = null
     private var pendingFaceScanResult: MethodChannel.Result? = null
     private var pendingPersonCountResult: MethodChannel.Result? = null
@@ -498,13 +500,39 @@ class MainActivity : FlutterActivity() {{
     @Volatile
     private var offlineOcrEngine: OfflineExamOcrEngine? = null
 
+    override fun onNewIntent(intent: Intent) {{
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val tab = intent.getStringExtra("open_tab")?.trim()
+        if (!tab.isNullOrEmpty()) {{
+            intent.removeExtra("open_tab")
+            pendingOpenTab = tab
+            mainHandler.post {{
+                try {{
+                    methodChannel?.invokeMethod("onOpenTab", tab)
+                }} catch (_: Throwable) {{}}
+            }}
+        }}
+    }}
+
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
         try {{ LiveLessonNotificationHelper.registerScreenOffHook(applicationContext) }} catch (_: Throwable) {{}}
         try {{ VnEduBgWorker.ensureScheduled(applicationContext) }} catch (_: Throwable) {{}}
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
-            .setMethodCallHandler {{ call, result ->
+        val initTab = intent?.getStringExtra("open_tab")?.trim()
+        if (!initTab.isNullOrEmpty()) {{
+            pendingOpenTab = initTab
+            intent?.removeExtra("open_tab")
+        }}
+        val channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
+        methodChannel = channel
+        channel.setMethodCallHandler {{ call, result ->
                 when (call.method) {{
+                    "consumePendingOpenTab" -> {{
+                        val tab = pendingOpenTab
+                        pendingOpenTab = null
+                        result.success(tab)
+                    }}
                     "checkPermissions" -> {{
                         val notifGranted = NotificationManagerCompat.from(this).areNotificationsEnabled()
                         val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
@@ -13570,13 +13598,13 @@ object LiveLessonNotificationHelper {
         val morningLessons = todayLessons.filter { it.buoi != "2" }
         val afternoonLessons = todayLessons.filter { it.buoi == "2" }
 
+        val expandedTitle = "📅 TKB $todayThuLabel, $todayShort (${todayLessons.size} tiết)"
         val sb = StringBuilder()
-        sb.append("📅 TKB ").append(todayThuLabel).append(", ").append(todayShort)
-            .append(" (").append(todayLessons.size).append(" tiết)")
 
         fun appendSession(header: String, list: List<LessonItem>) {
             if (list.isEmpty()) return
-            sb.append("\n").append(header).append(" (").append(list.size).append(" tiết):")
+            if (sb.isNotEmpty()) sb.append("\n")
+            sb.append(header).append(" (").append(list.size).append(" tiết):")
             for (item in list) {
                 val icon = when {
                     current != null && item === current -> "▶️"
@@ -13596,15 +13624,9 @@ object LiveLessonNotificationHelper {
         appendSession("☀️ BUỔI SÁNG", morningLessons)
         appendSession("🌤️ BUỔI CHIỀU", afternoonLessons)
 
-        if (focus.tenBai.isNotEmpty() && todayLessons.size <= 6) {
-            val cleanBai = focus.tenBai.trim().let { if (it.length > 48) it.take(47) + "…" else it }
-            sb.append("\n📖 ").append(cleanBai)
-            if (focus.ghiChu.isNotEmpty()) sb.append(" • ").append(focus.ghiChu.trim())
-        }
-
-        val launchIntent = (appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
-            ?: Intent(appCtx, MainActivity::class.java)).apply {
-            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+        val launchIntent = Intent(appCtx, MainActivity::class.java).apply {
+            action = "vn.dnt.vnedutools.OPEN_TIMETABLE"
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("open_tab", "timetable")
         }
         val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
@@ -13615,9 +13637,9 @@ object LiveLessonNotificationHelper {
             .takeIf { it != 0 } ?: android.R.drawable.ic_lock_idle_alarm
 
         val bigStyle = NotificationCompat.BigTextStyle()
-            .setBigContentTitle(title)
+            .setBigContentTitle(expandedTitle)
             .bigText(sb.toString())
-            .setSummaryText("TKB hôm nay (${todayLessons.size} tiết) • Kéo/ấn mũi tên để xem cả ngày")
+            .setSummaryText("TKB hôm nay (${todayLessons.size} tiết)")
 
         val showOnLockScreen = displayMode != "shade_only"
         val activeChannelId = if (showOnLockScreen) CHANNEL_ID_LOCKSCREEN else CHANNEL_ID_SHADE
