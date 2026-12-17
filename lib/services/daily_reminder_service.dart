@@ -82,10 +82,11 @@ class DailyReminderSettings {
   final String homeroomAfternoonTime; // HH:mm
   final List<int> homeroomWeekdays; // 1=T2..7=CN
 
-  // 3. Nhắc đi nhắc lại cho đến khi giáo viên nhận ra
+  // 3. Nhắc đi nhắc lại cho tới khi quá giờ hoặc giáo viên bấm Đã nhận
   final bool repeatUntilAck;
-  final int repeatIntervalMinutes; // 2, 3, 5, 10
-  final int repeatMaxCount; // 5, 10, 15, 20
+  final int repeatIntervalMinutes; // 1..60 phút (có thể nhập tuỳ ý)
+  final int repeatMaxCount; // giữ tương thích ngược
+  final int alertsPerMilestone; // số lần nhắc mỗi mốc (1..10)
   final String alertMode; // sound_vibrate, tts_vibrate, vibrate_only
   final int volumePercent; // 0..500
 
@@ -109,6 +110,7 @@ class DailyReminderSettings {
     this.repeatUntilAck = true,
     this.repeatIntervalMinutes = 3,
     this.repeatMaxCount = 10,
+    this.alertsPerMilestone = 1,
     this.alertMode = 'sound_vibrate',
     this.volumePercent = 100,
     this.customReminders = const [],
@@ -131,6 +133,7 @@ class DailyReminderSettings {
     bool? repeatUntilAck,
     int? repeatIntervalMinutes,
     int? repeatMaxCount,
+    int? alertsPerMilestone,
     String? alertMode,
     int? volumePercent,
     List<CustomDailyReminder>? customReminders,
@@ -157,8 +160,10 @@ class DailyReminderSettings {
       homeroomWeekdays: homeroomWeekdays ?? this.homeroomWeekdays,
       repeatUntilAck: repeatUntilAck ?? this.repeatUntilAck,
       repeatIntervalMinutes:
-          repeatIntervalMinutes ?? this.repeatIntervalMinutes,
+          (repeatIntervalMinutes ?? this.repeatIntervalMinutes).clamp(1, 60),
       repeatMaxCount: repeatMaxCount ?? this.repeatMaxCount,
+      alertsPerMilestone:
+          (alertsPerMilestone ?? this.alertsPerMilestone).clamp(1, 10),
       alertMode: alertMode ?? this.alertMode,
       volumePercent: (volumePercent ?? this.volumePercent).clamp(0, 500),
       customReminders: customReminders ?? this.customReminders,
@@ -182,6 +187,7 @@ class DailyReminderSettings {
         'repeatUntilAck': repeatUntilAck,
         'repeatIntervalMinutes': repeatIntervalMinutes,
         'repeatMaxCount': repeatMaxCount,
+        'alertsPerMilestone': alertsPerMilestone,
         'alertMode': alertMode,
         'volumePercent': volumePercent,
         'customReminders': customReminders.map((e) => e.toJson()).toList(),
@@ -220,9 +226,11 @@ class DailyReminderSettings {
       homeroomWeekdays: days.isEmpty ? const [1, 2, 3, 4, 5, 6] : days,
       repeatUntilAck: m['repeatUntilAck'] != false,
       repeatIntervalMinutes:
-          ((m['repeatIntervalMinutes'] as num?)?.toInt() ?? 3).clamp(1, 30),
+          ((m['repeatIntervalMinutes'] as num?)?.toInt() ?? 3).clamp(1, 60),
       repeatMaxCount:
           ((m['repeatMaxCount'] as num?)?.toInt() ?? 10).clamp(1, 25),
+      alertsPerMilestone:
+          ((m['alertsPerMilestone'] as num?)?.toInt() ?? 1).clamp(1, 10),
       alertMode: (m['alertMode'] ?? 'sound_vibrate').toString(),
       volumePercent:
           ((m['volumePercent'] as num?)?.toInt() ?? 100).clamp(0, 500),
@@ -234,6 +242,7 @@ class DailyReminderSettings {
 class UpcomingDailyReminder {
   final int id;
   final DateTime triggerAt;
+  final DateTime? deadlineAt;
   final String category; // teaching, homeroom, custom
   final String title;
   final String body;
@@ -242,6 +251,7 @@ class UpcomingDailyReminder {
   const UpcomingDailyReminder({
     required this.id,
     required this.triggerAt,
+    this.deadlineAt,
     required this.category,
     required this.title,
     required this.body,
@@ -412,6 +422,7 @@ class DailyReminderService {
           list.add(UpcomingDailyReminder(
             id: nextId++,
             triggerAt: triggerAt,
+            deadlineAt: startDt,
             category: 'teaching',
             title: title,
             body: body,
@@ -439,10 +450,18 @@ class DailyReminderService {
               settings.homeroomMorningTime, 6 * 60 + 30);
           final triggerAt =
               DateTime(d.year, d.month, d.day, mins ~/ 60, mins % 60);
+          final mStartMin = LessonBellSettings.parseHmToMinutes(
+              bellSettings.morningStart, 7 * 60);
+          final mStartDt = DateTime(
+              d.year, d.month, d.day, mStartMin ~/ 60, mStartMin % 60);
+          final deadlineAt = mStartDt.isAfter(triggerAt)
+              ? mStartDt
+              : triggerAt.add(const Duration(minutes: 30));
           if (triggerAt.isAfter(refNow)) {
             list.add(UpcomingDailyReminder(
               id: nextId++,
               triggerAt: triggerAt,
+              deadlineAt: deadlineAt,
               category: 'homeroom',
               title: '👩‍🏫 Lên chủ nhiệm trông lớp$clsLabel (Sáng)',
               body:
@@ -459,10 +478,18 @@ class DailyReminderService {
               settings.homeroomAfternoonTime, 13 * 60 + 15);
           final triggerAt =
               DateTime(d.year, d.month, d.day, mins ~/ 60, mins % 60);
+          final aStartMin = LessonBellSettings.parseHmToMinutes(
+              bellSettings.afternoonStart, 13 * 60 + 30);
+          final aStartDt = DateTime(
+              d.year, d.month, d.day, aStartMin ~/ 60, aStartMin % 60);
+          final deadlineAt = aStartDt.isAfter(triggerAt)
+              ? aStartDt
+              : triggerAt.add(const Duration(minutes: 30));
           if (triggerAt.isAfter(refNow)) {
             list.add(UpcomingDailyReminder(
               id: nextId++,
               triggerAt: triggerAt,
+              deadlineAt: deadlineAt,
               category: 'homeroom',
               title: '👩‍🏫 Lên chủ nhiệm trông lớp$clsLabel (Chiều)',
               body:
@@ -498,6 +525,7 @@ class DailyReminderService {
         list.add(UpcomingDailyReminder(
           id: nextId++,
           triggerAt: triggerAt,
+          deadlineAt: triggerAt.add(const Duration(minutes: 30)),
           category: 'custom',
           title: '📌 ${c.title.trim()}',
           body: 'Nhắc việc hàng ngày lúc ${c.timeHm}.',
@@ -528,8 +556,8 @@ class DailyReminderService {
     );
 
     final repeatInterval =
-        settings.repeatUntilAck ? settings.repeatIntervalMinutes : 0;
-    final repeatMax = settings.repeatUntilAck ? settings.repeatMaxCount : 0;
+        settings.repeatUntilAck ? settings.repeatIntervalMinutes.clamp(1, 60) : 0;
+    final alertsPerMilestone = settings.alertsPerMilestone.clamp(1, 10);
 
     int count = 0;
     for (final item in upcoming) {
@@ -545,7 +573,9 @@ class DailyReminderService {
         showNotification: true,
         autoDismiss: false,
         repeatIntervalMinutes: repeatInterval,
-        repeatMaxCount: repeatMax,
+        repeatMaxCount: 0,
+        deadlineAt: settings.repeatUntilAck ? item.deadlineAt : null,
+        alertsPerMilestone: alertsPerMilestone,
         requireAck: true,
       );
       count++;
@@ -555,8 +585,8 @@ class DailyReminderService {
         category: 'alarm',
         title: 'Cập nhật lịch nhắc hàng ngày ($count mục)',
         detail: settings.repeatUntilAck
-            ? 'Nhắc lặp mỗi ${settings.repeatIntervalMinutes} phút đến khi xác nhận.'
-            : 'Nhắc 1 lần theo lịch đã cấu hình.',
+            ? 'Nhắc lặp mỗi ${settings.repeatIntervalMinutes} phút tới khi quá giờ ($alertsPerMilestone lần/mốc).'
+            : 'Nhắc $alertsPerMilestone lần theo lịch đã cấu hình.',
       );
     }
     return count;
@@ -564,8 +594,9 @@ class DailyReminderService {
 
   Future<void> testReminderNow(DailyReminderSettings settings) async {
     final triggerAt = DateTime.now().add(const Duration(seconds: 5));
-    final repeatInterval = settings.repeatIntervalMinutes.clamp(1, 30);
-    final repeatMax = settings.repeatMaxCount.clamp(2, 25);
+    final repeatInterval = settings.repeatIntervalMinutes.clamp(1, 60);
+    final alertsPerMilestone = settings.alertsPerMilestone.clamp(1, 10);
+    final deadlineAt = triggerAt.add(const Duration(minutes: 15));
     final sampleClass = settings.homeroomClassOverride.trim().isNotEmpty
         ? settings.homeroomClassOverride.trim()
         : '7A1';
@@ -576,15 +607,17 @@ class DailyReminderService {
       triggerAt: triggerAt,
       title: '🔔 Thử nhắc thông báo — Lớp $sampleClass',
       body:
-          'Thông báo sẽ tự nhắc lại mỗi $repeatInterval phút cho đến khi bạn bấm "Đã nhận — Tắt nhắc thông báo".',
+          'Thông báo lặp mỗi $repeatInterval phút ($alertsPerMilestone lần/mốc) tới khi quá giờ hoặc bấm "Đã nhận".',
       voiceText:
           'Đây là nhắc thông báo thử nghiệm cho lớp $spokenClass. Vui lòng bấm Đã nhận trên màn hình để tắt nhắc thông báo.',
       alertMode: settings.alertMode,
       volumePercent: settings.volumePercent,
       showNotification: true,
       autoDismiss: false,
-      repeatIntervalMinutes: repeatInterval,
-      repeatMaxCount: repeatMax,
+      repeatIntervalMinutes: settings.repeatUntilAck ? repeatInterval : 0,
+      repeatMaxCount: 0,
+      deadlineAt: settings.repeatUntilAck ? deadlineAt : null,
+      alertsPerMilestone: alertsPerMilestone,
       requireAck: true,
     );
   }

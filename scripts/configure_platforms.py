@@ -795,7 +795,9 @@ class MainActivity : FlutterActivity() {{
                             val autoDismiss = call.argument<Boolean>("autoDismiss") ?: true
                             val repeatIntervalMinutes = (call.argument<Number>("repeatIntervalMinutes")?.toInt() ?: 0).coerceIn(0, 60)
                             val repeatMaxCount = (call.argument<Number>("repeatMaxCount")?.toInt() ?: 0).coerceIn(0, 30)
-                            val requireAck = call.argument<Boolean>("requireAck") ?: (repeatIntervalMinutes > 0 && repeatMaxCount > 1)
+                            val deadlineAtMs = (call.argument<Number>("deadlineAtMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+                            val alertsPerMilestone = (call.argument<Number>("alertsPerMilestone")?.toInt() ?: 1).coerceIn(1, 10)
+                            val requireAck = call.argument<Boolean>("requireAck") ?: (repeatIntervalMinutes > 0 && (deadlineAtMs > 0L || repeatMaxCount > 1))
                             if (triggerAtMs > System.currentTimeMillis()) {{
                                 val intent = Intent(applicationContext, VnEduAlarmReceiver::class.java).apply {{
                                     putExtra("id", id)
@@ -808,6 +810,8 @@ class MainActivity : FlutterActivity() {{
                                     putExtra("autoDismiss", autoDismiss)
                                     putExtra("repeatIntervalMinutes", repeatIntervalMinutes)
                                     putExtra("repeatMaxCount", repeatMaxCount)
+                                    putExtra("deadlineAtMs", deadlineAtMs)
+                                    putExtra("alertsPerMilestone", alertsPerMilestone)
                                     putExtra("repeatStep", 1)
                                     putExtra("requireAck", requireAck)
                                 }}
@@ -845,6 +849,8 @@ class MainActivity : FlutterActivity() {{
                                     put("autoDismiss", autoDismiss)
                                     put("repeatIntervalMinutes", repeatIntervalMinutes)
                                     put("repeatMaxCount", repeatMaxCount)
+                                    put("deadlineAtMs", deadlineAtMs)
+                                    put("alertsPerMilestone", alertsPerMilestone)
                                     put("repeatStep", 1)
                                     put("requireAck", requireAck)
                                 }}.toString()
@@ -881,6 +887,20 @@ class MainActivity : FlutterActivity() {{
                             ed.putStringSet("ids", kept).apply()
                             result.success(true)
                         }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "syncLiveLessonNotification" -> {{
+                        try {{
+                            val enabled = call.argument<Boolean>("enabled") ?: true
+                            val scheduleJson = call.argument<String>("scheduleJson") ?: "[]"
+                            LiveLessonNotificationHelper.saveAndRefresh(
+                                applicationContext,
+                                enabled,
+                                scheduleJson
+                            )
+                            result.success(true)
+                        }} catch (_: Throwable) {{
                             result.success(false)
                         }}
                     }}
@@ -1992,6 +2012,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         putExtra("autoDismiss", obj.optBoolean("autoDismiss", true))
                         putExtra("repeatIntervalMinutes", obj.optInt("repeatIntervalMinutes", 0))
                         putExtra("repeatMaxCount", obj.optInt("repeatMaxCount", 0))
+                        putExtra("deadlineAtMs", obj.optLong("deadlineAtMs", 0L))
+                        putExtra("alertsPerMilestone", obj.optInt("alertsPerMilestone", 1).coerceIn(1, 10))
                         putExtra("repeatStep", obj.optInt("repeatStep", 1))
                         putExtra("requireAck", obj.optBoolean("requireAck", false))
                         putExtra("firstTriggerAtMs", obj.optLong("firstTriggerAtMs", triggerAtMs))
@@ -2417,6 +2439,55 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             }} catch (_: Throwable) {{}}
         }}
 
+        fun stopAlertVibration(appCtx: Context) {{
+            try {{
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
+                    val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    vm?.defaultVibrator?.cancel()
+                }} else {{
+                    @Suppress("DEPRECATION")
+                    val vib = appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                    vib?.cancel()
+                }}
+            }} catch (_: Throwable) {{}}
+        }}
+
+        fun startAlertVibration(appCtx: Context, loop: Boolean) {{
+            try {{
+                val vibRepeatIdx = if (loop) 0 else -1
+                val pattern = if (loop) longArrayOf(0L, 450L, 350L, 450L, 650L) else longArrayOf(0L, 450L, 220L, 450L, 220L, 600L)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
+                    val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                    val vib = vm?.defaultVibrator
+                    if (vib != null && vib.hasVibrator()) {{
+                        val effect = VibrationEffect.createWaveform(pattern, vibRepeatIdx)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+                            val attrs = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build()
+                            vib.vibrate(effect, attrs)
+                        }} else {{
+                            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+                            @Suppress("DEPRECATION")
+                            vib.vibrate(effect, attrs)
+                        }}
+                    }}
+                }} else {{
+                    @Suppress("DEPRECATION")
+                    val vib = appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+                    if (vib != null && vib.hasVibrator()) {{
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                            val effect = VibrationEffect.createWaveform(pattern, vibRepeatIdx)
+                            val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+                            @Suppress("DEPRECATION")
+                            vib.vibrate(effect, attrs)
+                        }} else {{
+                            @Suppress("DEPRECATION")
+                            vib.vibrate(pattern, vibRepeatIdx)
+                        }}
+                    }}
+                }}
+            }} catch (_: Throwable) {{}}
+        }}
+
         fun stopAllActiveAlerts(appCtx: Context) {{
             try {{
                 activeLoopHandler?.removeCallbacksAndMessages(null)
@@ -2472,6 +2543,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             repeatIntervalMinutes: Int,
             isRepeating: Boolean,
             firstTriggerAtMs: Long,
+            deadlineAtMs: Long = 0L,
+            alertsPerMilestone: Int = 1,
         ) {{
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(appCtx)) return
             Handler(Looper.getMainLooper()).post {{
@@ -2521,7 +2594,12 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         gravity = Gravity.CENTER
                     }})
                     card.addView(TextView(appCtx).apply {{
-                        text = if (isRepeating && repeatMaxCount > 1) {{
+                        val deadlineStr = if (deadlineAtMs > 0L) {{
+                            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(deadlineAtMs))
+                        }} else ""
+                        text = if (isRepeating && deadlineStr.isNotEmpty()) {{
+                            "Nhắc lần $repeatStep • Lặp mỗi ${{repeatIntervalMinutes}}p tới $deadlineStr"
+                        }} else if (isRepeating && repeatMaxCount > 1) {{
                             "Nhắc lần $repeatStep / $repeatMaxCount • Lặp mỗi $repeatIntervalMinutes phút"
                         }} else {{
                             "Bấm Đã nhận để tắt nhắc thông báo"
@@ -2607,6 +2685,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                                     repeatMaxCount = repeatMaxCount,
                                     repeatStep = repeatStep,
                                     firstTriggerAtMs = firstTriggerAtMs,
+                                    deadlineAtMs = deadlineAtMs,
+                                    alertsPerMilestone = alertsPerMilestone,
                                 )
                             }} else {{
                                 stopAllActiveAlerts(appCtx)
@@ -2624,6 +2704,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                                     alertMode = alertMode,
                                     volumePercent = volumePercent,
                                     firstTriggerAtMs = firstTriggerAtMs,
+                                    deadlineAtMs = deadlineAtMs,
+                                    alertsPerMilestone = alertsPerMilestone,
                                 )
                             }}
                         }}
@@ -2680,6 +2762,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             alertMode: String = "sound_vibrate",
             volumePercent: Int = 100,
             firstTriggerAtMs: Long = System.currentTimeMillis(),
+            deadlineAtMs: Long = 0L,
+            alertsPerMilestone: Int = 1,
         ) {{
             if (id < 0) return
             try {{
@@ -2721,15 +2805,24 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     putExtra("repeatIntervalMinutes", repeatIntervalMinutes)
                     putExtra("isRepeating", isRepeating)
                     putExtra("firstTriggerAtMs", firstTriggerAtMs)
+                    putExtra("deadlineAtMs", deadlineAtMs)
+                    putExtra("alertsPerMilestone", alertsPerMilestone)
                 }}
                 val openAlertPi = PendingIntent.getActivity(appCtx, id + 250_000, openAlertIntent, piFlags)
 
                 val nextTimeStr = if (nextTriggerAtMs > 0L) {{
                     SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(nextTriggerAtMs))
                 }} else ""
+                val deadlineStr = if (deadlineAtMs > 0L) {{
+                    SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(deadlineAtMs))
+                }} else ""
                 val pendingTitle = "⏳ Chưa xác nhận: $title"
                 val pendingBody = if (isRepeating && nextTimeStr.isNotEmpty()) {{
-                    "$body • Sẽ nhắc lại lúc $nextTimeStr (lần $repeatStep/$repeatMaxCount). Bấm 'Đã nhận' để tắt hẳn."
+                    if (deadlineStr.isNotEmpty()) {{
+                        "$body • Sẽ nhắc lại lúc $nextTimeStr (tới $deadlineStr). Bấm 'Đã nhận' để tắt hẳn."
+                    }} else {{
+                        "$body • Sẽ nhắc lại lúc $nextTimeStr (lần $repeatStep/$repeatMaxCount). Bấm 'Đã nhận' để tắt hẳn."
+                    }}
                 }} else {{
                     "$body • Bấm 'Đã nhận' để tắt nhắc thông báo."
                 }}
@@ -2804,15 +2897,22 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             repeatMaxCount: Int,
             repeatStep: Int,
             firstTriggerAtMs: Long,
+            deadlineAtMs: Long = 0L,
+            alertsPerMilestone: Int = 1,
         ) {{
             stopAllActiveAlerts(appCtx)
             ReminderAlertActivity.finishIfShowing()
             val repeatInterval = repeatIntervalMinutes.coerceIn(1, 60)
-            val repeatMax = repeatMaxCount.coerceIn(2, 30)
+            val repeatMax = repeatMaxCount.coerceIn(0, 30)
+            val safeAlerts = alertsPerMilestone.coerceIn(1, 10)
             val curStep = repeatStep.coerceAtLeast(1)
-            val nextStep = (curStep + 1).coerceAtMost(repeatMax)
+            val nextStep = if (deadlineAtMs > 0L) (curStep + 1) else (curStep + 1).coerceAtMost(repeatMax.coerceAtLeast(2))
             if (snoozeId >= 0) {{
                 val nextTriggerAtMs = System.currentTimeMillis() + repeatInterval * 60_000L
+                if (deadlineAtMs > 0L && nextTriggerAtMs > deadlineAtMs + 15_000L) {{
+                    acknowledgeAlarmNow(appCtx, snoozeId)
+                    return
+                }}
                 try {{
                     val nextIntent = Intent(appCtx, VnEduAlarmReceiver::class.java).apply {{
                         putExtra("id", snoozeId)
@@ -2825,6 +2925,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         putExtra("autoDismiss", false)
                         putExtra("repeatIntervalMinutes", repeatInterval)
                         putExtra("repeatMaxCount", repeatMax)
+                        putExtra("deadlineAtMs", deadlineAtMs)
+                        putExtra("alertsPerMilestone", safeAlerts)
                         putExtra("repeatStep", nextStep)
                         putExtra("requireAck", true)
                         putExtra("firstTriggerAtMs", firstTriggerAtMs)
@@ -2865,6 +2967,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     alertMode = alertMode,
                     volumePercent = volumePercent,
                     firstTriggerAtMs = firstTriggerAtMs,
+                    deadlineAtMs = deadlineAtMs,
+                    alertsPerMilestone = safeAlerts,
                 )
             }}
         }}
@@ -2904,10 +3008,16 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                 volumePercent = intent.getIntExtra("volumePercent", 100),
                 showNotification = intent.getBooleanExtra("showNotification", true),
                 repeatIntervalMinutes = intent.getIntExtra("repeatIntervalMinutes", 3),
-                repeatMaxCount = intent.getIntExtra("repeatMaxCount", 10),
+                repeatMaxCount = intent.getIntExtra("repeatMaxCount", 0),
                 repeatStep = intent.getIntExtra("repeatStep", 1),
                 firstTriggerAtMs = intent.getLongExtra("firstTriggerAtMs", System.currentTimeMillis()),
+                deadlineAtMs = intent.getLongExtra("deadlineAtMs", 0L),
+                alertsPerMilestone = intent.getIntExtra("alertsPerMilestone", 1).coerceIn(1, 10),
             )
+            return
+        }}
+        if (action == LiveLessonNotificationHelper.ACTION_REFRESH_LIVE_LESSON) {{
+            LiveLessonNotificationHelper.refreshNowAndScheduleNext(appCtx)
             return
         }}
         if (action == ACTION_ACK_ALARM) {{
@@ -2923,6 +3033,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             action == Intent.ACTION_TIMEZONE_CHANGED
         ) {{
             rescheduleSavedAlarms(appCtx)
+            LiveLessonNotificationHelper.refreshNowAndScheduleNext(appCtx)
             return
         }}
 
@@ -2936,22 +3047,40 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         val autoDismiss = intent.getBooleanExtra("autoDismiss", true)
         val repeatIntervalMinutes = intent.getIntExtra("repeatIntervalMinutes", 0).coerceIn(0, 60)
         val repeatMaxCount = intent.getIntExtra("repeatMaxCount", 0).coerceIn(0, 30)
+        val deadlineAtMs = intent.getLongExtra("deadlineAtMs", 0L).coerceAtLeast(0L)
+        val alertsPerMilestone = intent.getIntExtra("alertsPerMilestone", 1).coerceIn(1, 10)
         val repeatStep = intent.getIntExtra("repeatStep", 1).coerceAtLeast(1)
-        val isRepeating = repeatIntervalMinutes > 0 && repeatMaxCount > 1
+        val nowMs = System.currentTimeMillis()
+        val isRepeating = repeatIntervalMinutes > 0 && (deadlineAtMs > 0L || repeatMaxCount > 1)
+        val pastDeadline = deadlineAtMs > 0L && repeatStep > 1 && nowMs > deadlineAtMs + 30_000L
+        val pastMaxLegacy = deadlineAtMs == 0L && isRepeating && repeatMaxCount > 0 && repeatStep > repeatMaxCount
+        if (pastDeadline || pastMaxLegacy) {{
+            try {{
+                val prefs = appCtx.getSharedPreferences("dnt_native_alarms", Context.MODE_PRIVATE)
+                val ids = (prefs.getStringSet("ids", emptySet()) ?: emptySet()).toMutableSet()
+                ids.remove(id.toString())
+                prefs.edit().putStringSet("ids", ids).remove("alarm_$id").apply()
+            }} catch (_: Throwable) {{}}
+            return
+        }}
         val requireAck = intent.getBooleanExtra("requireAck", isRepeating) || isRepeating
-        val firstTriggerAtMs = intent.getLongExtra("firstTriggerAtMs", System.currentTimeMillis())
+        val firstTriggerAtMs = intent.getLongExtra("firstTriggerAtMs", nowMs)
         val elapsedMin = if (repeatStep > 1) {{
-            val byClock = ((System.currentTimeMillis() - firstTriggerAtMs) / 60_000L).toInt().coerceAtLeast(0)
+            val byClock = ((nowMs - firstTriggerAtMs) / 60_000L).toInt().coerceAtLeast(0)
             val byStep = (repeatStep - 1) * repeatIntervalMinutes
             if (byClock > 0) byClock else byStep
         }} else 0
         val adjustedBody = adjustRemainingMinutesText(body, elapsedMin)
         val adjustedVoiceText = adjustRemainingMinutesText(voiceText, elapsedMin)
 
-        // Schedule next repeat occurrence until teacher acknowledges
-        if (isRepeating && repeatStep < repeatMaxCount) {{
+        // Schedule next repeat occurrence until deadline ("quá giờ") or teacher acknowledges
+        val nextTriggerAtMs = nowMs + repeatIntervalMinutes * 60_000L
+        val shouldScheduleNext = isRepeating && (
+            if (deadlineAtMs > 0L) (nextTriggerAtMs <= deadlineAtMs + 15_000L)
+            else (repeatStep < repeatMaxCount)
+        )
+        if (shouldScheduleNext) {{
             try {{
-                val nextTriggerAtMs = System.currentTimeMillis() + repeatIntervalMinutes * 60_000L
                 val nextStep = repeatStep + 1
                 val nextIntent = Intent(appCtx, VnEduAlarmReceiver::class.java).apply {{
                     putExtra("id", id)
@@ -2964,6 +3093,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     putExtra("autoDismiss", false)
                     putExtra("repeatIntervalMinutes", repeatIntervalMinutes)
                     putExtra("repeatMaxCount", repeatMaxCount)
+                    putExtra("deadlineAtMs", deadlineAtMs)
+                    putExtra("alertsPerMilestone", alertsPerMilestone)
                     putExtra("repeatStep", nextStep)
                     putExtra("requireAck", true)
                     putExtra("firstTriggerAtMs", firstTriggerAtMs)
@@ -3003,11 +3134,21 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     put("autoDismiss", false)
                     put("repeatIntervalMinutes", repeatIntervalMinutes)
                     put("repeatMaxCount", repeatMaxCount)
+                    put("deadlineAtMs", deadlineAtMs)
+                    put("alertsPerMilestone", alertsPerMilestone)
                     put("repeatStep", nextStep)
                     put("requireAck", true)
                     put("firstTriggerAtMs", firstTriggerAtMs)
                 }}.toString()
                 prefs.edit().putStringSet("ids", ids).putString("alarm_$id", payload).apply()
+            }} catch (_: Throwable) {{}}
+        }} else if (isRepeating) {{
+            // Reached deadline ("quá giờ") or max count — clear stored pending alarm
+            try {{
+                val prefs = appCtx.getSharedPreferences("dnt_native_alarms", Context.MODE_PRIVATE)
+                val ids = (prefs.getStringSet("ids", emptySet()) ?: emptySet()).toMutableSet()
+                ids.remove(id.toString())
+                prefs.edit().putStringSet("ids", ids).remove("alarm_$id").apply()
             }} catch (_: Throwable) {{}}
         }}
 
@@ -3044,40 +3185,18 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             applyVolumeWithBackup(appCtx, volumePercent, includeMusic = false)
         }}
 
-        // 2. Native USAGE_ALARM vibration (continuous loop when requireAck until teacher acknowledges)
-        val vibRepeatIdx = if (requireAck) 0 else -1
-        try {{
-            val pattern = if (requireAck) longArrayOf(0L, 600L, 350L, 600L, 900L) else longArrayOf(0L, 500L, 220L, 500L, 220L, 700L)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
-                val vm = appCtx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                val vib = vm?.defaultVibrator
-                if (vib != null && vib.hasVibrator()) {{
-                    val effect = VibrationEffect.createWaveform(pattern, vibRepeatIdx)
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
-                        val attrs = VibrationAttributes.Builder().setUsage(VibrationAttributes.USAGE_ALARM).build()
-                        vib.vibrate(effect, attrs)
-                    }} else {{
-                        val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
-                        @Suppress("DEPRECATION")
-                        vib.vibrate(effect, attrs)
-                    }}
-                }}
-            }} else {{
-                @Suppress("DEPRECATION")
-                val vib = appCtx.getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                if (vib != null && vib.hasVibrator()) {{
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
-                        val effect = VibrationEffect.createWaveform(pattern, vibRepeatIdx)
-                        val attrs = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
-                        @Suppress("DEPRECATION")
-                        vib.vibrate(effect, attrs)
-                    }} else {{
-                        @Suppress("DEPRECATION")
-                        vib.vibrate(pattern, vibRepeatIdx)
-                    }}
-                }}
+        // 2. Synchronized vibration: ONLY vibrate while actively alerting (sound / speech / finite vibrate-only)
+        val wantVibrate = alertMode != "tts_only"
+        val hasVoiceSpeech = effectiveWantVoice && adjustedVoiceText.isNotBlank()
+        if (wantVibrate && !effectiveWantSound && !hasVoiceSpeech) {{
+            // Vibrate-only mode: exactly alertsPerMilestone discrete bursts, then stop cleanly
+            val loopH = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
+            for (burstIdx in 0 until alertsPerMilestone) {{
+                loopH.postDelayed({{
+                    startAlertVibration(appCtx, loop = false)
+                }}, burstIdx * 2_600L)
             }}
-        }} catch (_: Throwable) {{}}
+        }}
 
         // 3. Always play Alarm directly via MediaPlayer (USAGE_ALARM / STREAM_ALARM) like native Alarm Clock app
         val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -3124,28 +3243,28 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                                         activeMediaPlayer = null
                                     }}
                                 }} catch (_: Throwable) {{}}
+                                stopAlertVibration(appCtx)
                                 if (activeTts == null) restoreOriginalVolume(appCtx)
                             }}
                         }}
                         mp.start()
+                        if (wantVibrate) startAlertVibration(appCtx, loop = true)
                         attachMediaPlayerBoost(mp, volumePercent)
                         activeMediaPlayer = mp
                         startedWithMp = true
                         val loopH = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
-                        if (requireAck) {{
-                            loopH.postDelayed({{ stopAllActiveAlerts(appCtx) }}, 90_000L)
-                        }} else {{
-                            loopH.postDelayed({{
-                                try {{
-                                    if (activeMediaPlayer === mp) {{
-                                        mp.stop()
-                                        mp.release()
-                                        activeMediaPlayer = null
-                                    }}
-                                }} catch (_: Throwable) {{}}
-                                if (activeTts == null) restoreOriginalVolume(appCtx)
-                            }}, 15_000L)
-                        }}
+                        val soundMaxMs = if (requireAck) (alertsPerMilestone * 6_000L).coerceIn(6_000L, 45_000L) else 12_000L
+                        loopH.postDelayed({{
+                            try {{
+                                if (activeMediaPlayer === mp) {{
+                                    mp.stop()
+                                    mp.release()
+                                    activeMediaPlayer = null
+                                }}
+                            }} catch (_: Throwable) {{}}
+                            stopAlertVibration(appCtx)
+                            if (activeTts == null) restoreOriginalVolume(appCtx)
+                        }}, soundMaxMs)
                     }} catch (_: Throwable) {{
                         startedWithMp = false
                     }}
@@ -3163,23 +3282,19 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         }}
                         activeRingtone = ring
                         ring.play()
+                        if (wantVibrate) startAlertVibration(appCtx, loop = true)
                         val loopH = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
-                        if (requireAck) {{
-                            val keepRinging = object : Runnable {{
-                                override fun run() {{
-                                    val r = activeRingtone ?: return
-                                    try {{ if (!r.isPlaying) r.play() }} catch (_: Throwable) {{}}
-                                    loopH.postDelayed(this, 4_000L)
+                        val ringMaxMs = if (requireAck) (alertsPerMilestone * 6_000L).coerceIn(6_000L, 45_000L) else 12_000L
+                        loopH.postDelayed({{
+                            try {{
+                                if (activeRingtone === ring) {{
+                                    if (ring.isPlaying) ring.stop()
+                                    activeRingtone = null
                                 }}
-                            }}
-                            loopH.postDelayed(keepRinging, 4_000L)
-                            loopH.postDelayed({{ stopAllActiveAlerts(appCtx) }}, 90_000L)
-                        }} else {{
-                            loopH.postDelayed({{
-                                try {{ if (ring.isPlaying) ring.stop() }} catch (_: Throwable) {{}}
-                                if (activeTts == null) restoreOriginalVolume(appCtx)
-                            }}, 15_000L)
-                        }}
+                            }} catch (_: Throwable) {{}}
+                            stopAlertVibration(appCtx)
+                            if (activeTts == null) restoreOriginalVolume(appCtx)
+                        }}, ringMaxMs)
                     }}
                 }}
             }} catch (_: Throwable) {{}}
@@ -3207,6 +3322,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                 putExtra("repeatIntervalMinutes", repeatIntervalMinutes)
                 putExtra("isRepeating", isRepeating)
                 putExtra("firstTriggerAtMs", firstTriggerAtMs)
+                putExtra("deadlineAtMs", deadlineAtMs)
+                putExtra("alertsPerMilestone", alertsPerMilestone)
             }}
         }} else null
         val alertPi = if (alertIntent != null) PendingIntent.getActivity(appCtx, id + 250_000, alertIntent, piFlags) else null
@@ -3246,11 +3363,13 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         repeatIntervalMinutes = repeatIntervalMinutes,
                         isRepeating = isRepeating,
                         firstTriggerAtMs = firstTriggerAtMs,
+                        deadlineAtMs = deadlineAtMs,
+                        alertsPerMilestone = alertsPerMilestone,
                     )
                 }}
             }}, 450L)
             if (requireAck) {{
-                ovH.postDelayed({{ stopAllActiveAlerts(appCtx) }}, 90_000L)
+                ovH.postDelayed({{ dismissOverlayAlert(appCtx) }}, 35_000L)
             }}
         }}
 
@@ -3292,7 +3411,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setAutoCancel(!requireAck)
                 .setOngoing(requireAck)
-                .setVibrate(longArrayOf(0L, 500L, 220L, 500L, 220L, 700L))
+                .setSilent(true)
             val ackIntent = Intent(appCtx, VnEduAlarmReceiver::class.java).apply {{
                 this.action = ACTION_ACK_ALARM
                 putExtra("id", id)
@@ -3312,6 +3431,8 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         putExtra("showNotification", true)
                         putExtra("repeatIntervalMinutes", repeatIntervalMinutes)
                         putExtra("repeatMaxCount", repeatMaxCount)
+                        putExtra("deadlineAtMs", deadlineAtMs)
+                        putExtra("alertsPerMilestone", alertsPerMilestone)
                         putExtra("repeatStep", repeatStep)
                         putExtra("firstTriggerAtMs", firstTriggerAtMs)
                     }}
@@ -3342,26 +3463,44 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             nm.notify(id, builder.build())
         }}
 
-        // 4. Native Android Vietnamese TTS with goAsync() so OS does not kill receiver mid-speech
-        if (effectiveWantVoice && adjustedVoiceText.isNotBlank()) {{
+        // 4. Native Android Vietnamese TTS — speak exactly alertsPerMilestone times, vibrate ONLY while actively speaking
+        if (hasVoiceSpeech) {{
             val pendingResult = goAsync()
+            val pendingFinished = AtomicBoolean(false)
+            val finishPending = {{
+                if (pendingFinished.compareAndSet(false, true)) {{
+                    try {{ pendingResult.finish() }} catch (_: Throwable) {{}}
+                }}
+            }}
             val finished = AtomicBoolean(false)
             val ttsHolder = arrayOfNulls<TextToSpeech>(1)
+            val ttsHandler = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
             val finishAll = {{
                 if (finished.compareAndSet(false, true)) {{
+                    stopAlertVibration(appCtx)
                     try {{
                         if (activeTts === ttsHolder[0]) activeTts = null
                         ttsHolder[0]?.stop()
                         ttsHolder[0]?.shutdown()
                     }} catch (_: Throwable) {{}}
+                    try {{
+                        activeTtsMediaPlayer?.stop()
+                        activeTtsMediaPlayer?.release()
+                        activeTtsMediaPlayer = null
+                    }} catch (_: Throwable) {{}}
+                    try {{
+                        activeTtsWavFile?.delete()
+                        activeTtsWavFile = null
+                    }} catch (_: Throwable) {{}}
                     if (activeMediaPlayer == null && activeRingtone == null) {{
                         restoreOriginalVolume(appCtx)
                     }}
                     try {{ if (wakeLock?.isHeld == true) wakeLock.release() }} catch (_: Throwable) {{}}
-                    try {{ pendingResult.finish() }} catch (_: Throwable) {{}}
+                    finishPending()
                 }}
             }}
             val uttId = "dnt_alarm_$id"
+            val totalPlays = alertsPerMilestone.coerceIn(1, 10)
             ttsHolder[0] = TextToSpeech(appCtx) {{ status ->
                 if (status == TextToSpeech.SUCCESS) {{
                     val tts = ttsHolder[0]
@@ -3369,34 +3508,6 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         activeTts = tts
                         tts?.language = Locale("vi", "VN")
                         tts?.setSpeechRate(0.95f)
-                        tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {{
-                            override fun onStart(utteranceId: String?) {{}}
-                            override fun onDone(utteranceId: String?) {{
-                                if (requireAck && activeTts != null) {{
-                                    val h = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
-                                    h.postDelayed({{
-                                        val curTts = activeTts ?: return@postDelayed
-                                        try {{
-                                            val spokenRepeat = normalizeVietnameseClassNamesForTts(adjustedVoiceText)
-                                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
-                                                val p = Bundle()
-                                                p.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
-                                                curTts.speak(spokenRepeat, TextToSpeech.QUEUE_FLUSH, p, uttId)
-                                            }} else {{
-                                                @Suppress("DEPRECATION")
-                                                curTts.speak(spokenRepeat, TextToSpeech.QUEUE_FLUSH, null)
-                                            }}
-                                        }} catch (_: Throwable) {{}}
-                                    }}, 4_500L)
-                                }} else {{
-                                    Handler(Looper.getMainLooper()).postDelayed({{ finishAll() }}, 350L)
-                                }}
-                            }}
-                            @Deprecated("Deprecated in Java")
-                            override fun onError(utteranceId: String?) {{
-                                Handler(Looper.getMainLooper()).post {{ finishAll() }}
-                            }}
-                        }})
                         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {{
                             val spokenMain = normalizeVietnameseClassNamesForTts(adjustedVoiceText)
                             if (volumePercent > 100) {{
@@ -3408,48 +3519,52 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                                         try {{ tts?.shutdown() }} catch (_: Throwable) {{}}
                                         if (activeTts === tts) activeTts = null
                                         boostWavFileInPlace(wavFile, volumePercent)
-                                        Handler(Looper.getMainLooper()).post {{
-                                            fun playBoostedWavOnce() {{
-                                                if (!wavFile.exists()) {{ finishAll(); return }}
-                                                try {{
-                                                    try {{ activeTtsMediaPlayer?.stop(); activeTtsMediaPlayer?.release(); activeTtsMediaPlayer = null }} catch (_: Throwable) {{}}
-                                                    val mp = MediaPlayer()
-                                                    mp.setAudioAttributes(
-                                                        AudioAttributes.Builder()
-                                                            .setUsage(AudioAttributes.USAGE_ALARM)
-                                                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                                                            .build()
-                                                    )
-                                                    mp.setDataSource(wavFile.absolutePath)
-                                                    mp.setVolume(1.0f, 1.0f)
-                                                    mp.prepare()
-                                                    mp.setOnCompletionListener {{
-                                                        try {{ mp.release() }} catch (_: Throwable) {{}}
-                                                        if (activeTtsMediaPlayer === mp) activeTtsMediaPlayer = null
-                                                        if (requireAck && activeTtsWavFile != null) {{
-                                                            val h = activeLoopHandler ?: Handler(Looper.getMainLooper()).also {{ activeLoopHandler = it }}
-                                                            h.postDelayed({{ playBoostedWavOnce() }}, 4_500L)
-                                                        }} else {{
-                                                            try {{ wavFile.delete() }} catch (_: Throwable) {{}}
-                                                            if (activeTtsWavFile === wavFile) activeTtsWavFile = null
-                                                            finishAll()
-                                                        }}
-                                                    }}
-                                                    mp.start()
-                                                    attachMediaPlayerBoost(mp, volumePercent)
-                                                    activeTtsMediaPlayer = mp
-                                                    activeTtsWavFile = wavFile
-                                                }} catch (_: Throwable) {{
-                                                    finishAll()
-                                                }}
+                                        var playedCount = 0
+                                        fun playNextWav() {{
+                                            if (finished.get() || !wavFile.exists() || playedCount >= totalPlays) {{
+                                                finishAll()
+                                                return
                                             }}
-                                            playBoostedWavOnce()
+                                            try {{
+                                                try {{ activeTtsMediaPlayer?.stop(); activeTtsMediaPlayer?.release(); activeTtsMediaPlayer = null }} catch (_: Throwable) {{}}
+                                                val mp = MediaPlayer()
+                                                mp.setAudioAttributes(
+                                                    AudioAttributes.Builder()
+                                                        .setUsage(AudioAttributes.USAGE_ALARM)
+                                                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                                        .build()
+                                                )
+                                                mp.setDataSource(wavFile.absolutePath)
+                                                mp.setVolume(1.0f, 1.0f)
+                                                mp.prepare()
+                                                mp.setOnCompletionListener {{
+                                                    stopAlertVibration(appCtx)
+                                                    try {{ mp.release() }} catch (_: Throwable) {{}}
+                                                    if (activeTtsMediaPlayer === mp) activeTtsMediaPlayer = null
+                                                    playedCount++
+                                                    if (playedCount < totalPlays && !finished.get()) {{
+                                                        ttsHandler.postDelayed({{ playNextWav() }}, 1_200L)
+                                                    }} else {{
+                                                        try {{ wavFile.delete() }} catch (_: Throwable) {{}}
+                                                        if (activeTtsWavFile === wavFile) activeTtsWavFile = null
+                                                        finishAll()
+                                                    }}
+                                                }}
+                                                mp.start()
+                                                if (wantVibrate) startAlertVibration(appCtx, loop = true)
+                                                attachMediaPlayerBoost(mp, volumePercent)
+                                                activeTtsMediaPlayer = mp
+                                                activeTtsWavFile = wavFile
+                                            }} catch (_: Throwable) {{
+                                                finishAll()
+                                            }}
                                         }}
+                                        ttsHandler.post {{ playNextWav() }}
                                     }}
                                     @Deprecated("Deprecated in Java")
                                     override fun onError(utteranceId: String?) {{
                                         try {{ wavFile.delete() }} catch (_: Throwable) {{}}
-                                        Handler(Looper.getMainLooper()).post {{ finishAll() }}
+                                        ttsHandler.post {{ finishAll() }}
                                     }}
                                 }})
                                 tts?.synthesizeToFile(spokenMain, Bundle(), wavFile, synthId)
@@ -3464,7 +3579,35 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                                     putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_ALARM)
                                     putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, 1.0f)
                                 }}
-                                tts?.speak(spokenMain, TextToSpeech.QUEUE_FLUSH, params, uttId)
+                                var playedCount = 0
+                                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {{
+                                    override fun onStart(utteranceId: String?) {{
+                                        if (wantVibrate && !finished.get()) startAlertVibration(appCtx, loop = true)
+                                    }}
+                                    override fun onDone(utteranceId: String?) {{
+                                        stopAlertVibration(appCtx)
+                                        playedCount++
+                                        if (playedCount < totalPlays && !finished.get() && activeTts === tts) {{
+                                            ttsHandler.postDelayed({{
+                                                if (!finished.get() && activeTts === tts) {{
+                                                    try {{
+                                                        tts?.speak(spokenMain, TextToSpeech.QUEUE_FLUSH, params, "${{uttId}}_$playedCount")
+                                                    }} catch (_: Throwable) {{
+                                                        finishAll()
+                                                    }}
+                                                }}
+                                            }}, 1_200L)
+                                        }} else {{
+                                            ttsHandler.postDelayed({{ finishAll() }}, 250L)
+                                        }}
+                                    }}
+                                    @Deprecated("Deprecated in Java")
+                                    override fun onError(utteranceId: String?) {{
+                                        stopAlertVibration(appCtx)
+                                        ttsHandler.post {{ finishAll() }}
+                                    }}
+                                }})
+                                tts?.speak(spokenMain, TextToSpeech.QUEUE_FLUSH, params, "${{uttId}}_0")
                             }}
                         }} else {{
                             finishAll()
@@ -3476,8 +3619,11 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                     finishAll()
                 }}
             }}
-            // Hard safety timeout (9s < 10s BroadcastReceiver ANR limit)
-            Handler(Looper.getMainLooper()).postDelayed({{ finishAll() }}, 9_000L)
+            // Finish BroadcastReceiver PendingResult at 8.5s (<10s ANR limit) without cutting off speech
+            Handler(Looper.getMainLooper()).postDelayed({{ finishPending() }}, 8_500L)
+            // Max safety cutoff for speech & vibration scaled to alertsPerMilestone
+            val ttsCutoffMs = (totalPlays * 14_000L).coerceIn(20_000L, 90_000L)
+            Handler(Looper.getMainLooper()).postDelayed({{ finishAll() }}, ttsCutoffMs)
         }} else {{
             Handler(Looper.getMainLooper()).postDelayed({{
                 try {{ if (wakeLock?.isHeld == true) wakeLock.release() }} catch (_: Throwable) {{}}
@@ -12097,12 +12243,19 @@ class ReminderAlertActivity : Activity() {
         val repeatStep = intent.getIntExtra("repeatStep", 1).coerceAtLeast(1)
         val repeatMax = intent.getIntExtra("repeatMaxCount", 0)
         val repeatInterval = intent.getIntExtra("repeatIntervalMinutes", 0)
+        val deadlineAtMs = intent.getLongExtra("deadlineAtMs", 0L)
         val isRepeating = intent.getBooleanExtra("isRepeating", false)
 
         clockView?.text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
         titleView?.text = title
         bodyView?.text = body
-        if (isRepeating && repeatMax > 1) {
+        val deadlineStr = if (deadlineAtMs > 0L) {
+            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(deadlineAtMs))
+        } else ""
+        if (isRepeating && deadlineStr.isNotEmpty()) {
+            badgeView?.text = "Nhắc lần $repeatStep • Lặp mỗi ${repeatInterval}p tới $deadlineStr"
+            snoozeBtn?.text = "⏰  Nhắc lại sau $repeatInterval phút"
+        } else if (isRepeating && repeatMax > 1) {
             badgeView?.text = "Nhắc lần $repeatStep / $repeatMax • Lặp mỗi $repeatInterval phút"
             snoozeBtn?.text = "⏰  Nhắc lại sau $repeatInterval phút"
         } else {
@@ -12139,8 +12292,10 @@ class ReminderAlertActivity : Activity() {
             val rawVoice = srcIntent?.getStringExtra("rawVoiceText") ?: ""
             val alertMode = srcIntent?.getStringExtra("alertMode") ?: "sound_vibrate"
             val vol = srcIntent?.getIntExtra("volumePercent", 100) ?: 100
-            val repeatMax = srcIntent?.getIntExtra("repeatMaxCount", 10) ?: 10
+            val repeatMax = srcIntent?.getIntExtra("repeatMaxCount", 0) ?: 0
             val repeatStep = srcIntent?.getIntExtra("repeatStep", 1) ?: 1
+            val deadlineAtMs = srcIntent?.getLongExtra("deadlineAtMs", 0L) ?: 0L
+            val alertsPerMilestone = (srcIntent?.getIntExtra("alertsPerMilestone", 1) ?: 1).coerceIn(1, 10)
             val firstMs = srcIntent?.getLongExtra("firstTriggerAtMs", System.currentTimeMillis()) ?: System.currentTimeMillis()
             if (isRepeating && interval > 0) {
                 VnEduAlarmReceiver.snoozeAlarmNow(
@@ -12156,6 +12311,8 @@ class ReminderAlertActivity : Activity() {
                     repeatMaxCount = repeatMax,
                     repeatStep = repeatStep,
                     firstTriggerAtMs = firstMs,
+                    deadlineAtMs = deadlineAtMs,
+                    alertsPerMilestone = alertsPerMilestone,
                 )
             } else {
                 VnEduAlarmReceiver.stopAllActiveAlerts(applicationContext)
@@ -12173,6 +12330,8 @@ class ReminderAlertActivity : Activity() {
                     alertMode = alertMode,
                     volumePercent = vol,
                     firstTriggerAtMs = firstMs,
+                    deadlineAtMs = deadlineAtMs,
+                    alertsPerMilestone = alertsPerMilestone,
                 )
             }
         } catch (_: Throwable) {}
@@ -13002,6 +13161,336 @@ object OfflineOmrScanner {
 }
 """.replace("__PKG__", pkg_name)
     (target.parent / "OfflineOmrScanner.kt").write_text(offline_omr_kt, encoding="utf-8")
+    live_lesson_kt = r"""package __PKG__
+
+import android.app.AlarmManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import org.json.JSONArray
+import java.util.Calendar
+import java.util.Locale
+
+object LiveLessonNotificationHelper {
+    const val ACTION_REFRESH_LIVE_LESSON = "vn.dnt.vnedutools.ACTION_REFRESH_LIVE_LESSON"
+    private const val NOTIF_ID = 8900
+    private const val CHANNEL_ID = "dnt_live_lesson_v1"
+    private const val PREFS_NAME = "dnt_live_lesson_notif"
+
+    private data class LessonItem(
+        val date: String,
+        val thuNum: Int,
+        val thuLabel: String,
+        val buoi: String,
+        val tiet: Int,
+        val startMin: Int,
+        val endMin: Int,
+        val startLabel: String,
+        val endLabel: String,
+        val lop: String,
+        val mon: String,
+        val ppct: String,
+        val tenBai: String,
+        val ghiChu: String,
+    )
+
+    fun saveAndRefresh(context: Context, enabled: Boolean, scheduleJson: String) {
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        prefs.edit()
+            .putBoolean("enabled", enabled)
+            .putString("scheduleJson", scheduleJson)
+            .apply()
+        refreshNowAndScheduleNext(appCtx)
+    }
+
+    fun cancelAll(context: Context) {
+        val appCtx = context.applicationContext
+        try {
+            val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(NOTIF_ID)
+        } catch (_: Throwable) {}
+        try {
+            val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
+            val intent = Intent(appCtx, VnEduAlarmReceiver::class.java).apply {
+                action = ACTION_REFRESH_LIVE_LESSON
+            }
+            val flags = PendingIntent.FLAG_NO_CREATE or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val pi = PendingIntent.getBroadcast(appCtx, NOTIF_ID, intent, flags)
+            if (pi != null) {
+                am?.cancel(pi)
+                pi.cancel()
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun scheduleNextRefresh(appCtx: Context, triggerAtMs: Long) {
+        val safeTrigger = maxOf(triggerAtMs, System.currentTimeMillis() + 30_000L)
+        try {
+            val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return
+            val intent = Intent(appCtx, VnEduAlarmReceiver::class.java).apply {
+                action = ACTION_REFRESH_LIVE_LESSON
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val pi = PendingIntent.getBroadcast(appCtx, NOTIF_ID, intent, flags)
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pi)
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, safeTrigger, pi)
+                }
+            } catch (_: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, safeTrigger, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, safeTrigger, pi)
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private fun ensureChannel(nm: NotificationManager) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val ch = NotificationChannel(
+                CHANNEL_ID,
+                "Tiết dạy đang/sắp tới (Màn hình khóa)",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Hiển thị nhanh tiết đang dạy hoặc sắp tới ngoài màn hình khóa, kéo/ấn để xổ TKB cả ngày"
+                setSound(null, null)
+                enableVibration(false)
+                setShowBadge(false)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            nm.createNotificationChannel(ch)
+        }
+    }
+
+    fun refreshNowAndScheduleNext(context: Context) {
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean("enabled", true)
+        val rawJson = prefs.getString("scheduleJson", "") ?: ""
+        if (!enabled || rawJson.isBlank()) {
+            cancelAll(appCtx)
+            return
+        }
+
+        val allItems = mutableListOf<LessonItem>()
+        try {
+            val arr = JSONArray(rawJson)
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                allItems.add(
+                    LessonItem(
+                        date = o.optString("date", "").trim(),
+                        thuNum = o.optInt("thuNum", 0),
+                        thuLabel = o.optString("thuLabel", "").trim(),
+                        buoi = o.optString("buoi", "1").trim(),
+                        tiet = o.optInt("tiet", 1),
+                        startMin = o.optInt("startMin", 420),
+                        endMin = o.optInt("endMin", 465),
+                        startLabel = o.optString("startLabel", "07:00").trim(),
+                        endLabel = o.optString("endLabel", "07:45").trim(),
+                        lop = o.optString("lop", "").trim(),
+                        mon = o.optString("mon", "").trim(),
+                        ppct = o.optString("ppct", "").trim(),
+                        tenBai = o.optString("tenBai", "").trim(),
+                        ghiChu = o.optString("ghiChu", "").trim(),
+                    )
+                )
+            }
+        } catch (_: Throwable) {
+            return
+        }
+
+        if (allItems.isEmpty()) {
+            cancelAll(appCtx)
+            return
+        }
+
+        val cal = Calendar.getInstance()
+        val day = cal.get(Calendar.DAY_OF_MONTH)
+        val month = cal.get(Calendar.MONTH) + 1
+        val year = cal.get(Calendar.YEAR)
+        val todayStr = String.format(Locale.US, "%02d/%02d/%04d", day, month, year)
+        val todayShort = String.format(Locale.US, "%02d/%02d", day, month)
+        val dow = cal.get(Calendar.DAY_OF_WEEK)
+        val todayThu = if (dow == Calendar.SUNDAY) 8 else dow
+        val todayThuLabel = if (todayThu == 8) "Chủ nhật" else "Thứ $todayThu"
+        val nowMin = cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+
+        val exactToday = allItems.filter { it.date == todayStr }
+        val rawToday = if (exactToday.isNotEmpty()) {
+            exactToday
+        } else {
+            allItems.filter { it.date.isEmpty() && it.thuNum == todayThu }
+        }
+
+        val seenKeys = HashSet<String>()
+        val todayLessons = rawToday
+            .sortedBy { it.startMin }
+            .filter {
+                val k = "${it.buoi}_${it.tiet}_${it.lop}_${it.mon}"
+                seenKeys.add(k)
+            }
+
+        val current = todayLessons.firstOrNull { nowMin >= it.startMin && nowMin < it.endMin }
+        val next = todayLessons.firstOrNull { it.startMin > nowMin }
+
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        ensureChannel(nm)
+
+        if (current == null && next == null) {
+            try { nm.cancel(NOTIF_ID) } catch (_: Throwable) {}
+            val tomorrow = Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, 1)
+                set(Calendar.HOUR_OF_DAY, 5)
+                set(Calendar.MINUTE, 30)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }
+            scheduleNextRefresh(appCtx, tomorrow.timeInMillis)
+            return
+        }
+
+        val focus = current ?: next!!
+        val buoiTagFocus = if (focus.buoi == "2") "C" else "S"
+        val lopMonFocus = listOf(focus.lop, focus.mon).filter { it.isNotEmpty() }.joinToString(" • ")
+
+        val title = if (current != null) {
+            "🟢 Đang dạy: ${buoiTagFocus}${current.tiet} • $lopMonFocus (${current.startLabel}–${current.endLabel})"
+        } else {
+            "⏰ Sắp tới (${next!!.startLabel}): ${buoiTagFocus}${next.tiet} • $lopMonFocus"
+        }
+
+        val ppctSuffix = if (focus.ppct.isNotEmpty()) " (PPCT ${focus.ppct})" else ""
+        val shortContent = if (focus.tenBai.isNotEmpty()) {
+            "📖 ${focus.tenBai}$ppctSuffix"
+        } else if (current != null) {
+            "📚 Đang dạy môn ${focus.mon} • Lớp ${focus.lop}$ppctSuffix"
+        } else {
+            "📚 Chuẩn bị vào tiết ${focus.tiet} • Lớp ${focus.lop}$ppctSuffix"
+        }
+
+        val subText = if (current != null) {
+            if (next != null) {
+                val nb = if (next.buoi == "2") "C" else "S"
+                "Tiếp: ${nb}${next.tiet} ${next.lop} (${next.startLabel})"
+            } else {
+                "Tiết cuối hôm nay"
+            }
+        } else {
+            val diff = (next!!.startMin - nowMin).coerceAtLeast(1)
+            val diffTxt = if (diff >= 60) {
+                val h = diff / 60
+                val m = diff % 60
+                if (m > 0) "${h}g${m}p" else "${h}g"
+            } else {
+                "${diff}p"
+            }
+            "Còn $diffTxt • ${todayLessons.size} tiết hôm nay"
+        }
+
+        val sb = StringBuilder()
+        if (focus.tenBai.isNotEmpty()) {
+            sb.append("📖 Nội dung: ").append(focus.tenBai)
+            if (focus.ppct.isNotEmpty()) sb.append(" (PPCT ").append(focus.ppct).append(")")
+            sb.append("\n")
+        }
+        if (focus.ghiChu.isNotEmpty()) {
+            sb.append("📝 Ghi chú: ").append(focus.ghiChu).append("\n")
+        }
+        if (sb.isNotEmpty()) sb.append("\n")
+        sb.append("📅 TKB ").append(todayThuLabel).append(", ").append(todayShort)
+            .append(" (").append(todayLessons.size).append(" tiết):\n")
+
+        for (i in todayLessons.indices) {
+            val item = todayLessons[i]
+            val bTag = if (item.buoi == "2") "C" else "S"
+            val icon = when {
+                current != null && item === current -> "▶️"
+                next != null && item === next -> "🔜"
+                nowMin >= item.endMin -> "✅"
+                else -> "▫️"
+            }
+            sb.append(icon).append(" ")
+                .append(bTag).append(item.tiet)
+                .append(" (").append(item.startLabel).append("–").append(item.endLabel).append(") ")
+                .append(item.lop)
+            if (item.mon.isNotEmpty()) sb.append(" • ").append(item.mon)
+            if (item.tenBai.isNotEmpty()) sb.append(" — ").append(item.tenBai)
+            if (current != null && item === current) sb.append(" [ĐANG DẠY]")
+            if (i < todayLessons.lastIndex) sb.append("\n")
+        }
+
+        val launchIntent = (appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
+            ?: Intent(appCtx, MainActivity::class.java)).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("open_tab", "timetable")
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val contentPi = PendingIntent.getActivity(appCtx, NOTIF_ID, launchIntent, piFlags)
+
+        val iconRes = appCtx.resources.getIdentifier("ic_launcher", "mipmap", appCtx.packageName)
+            .takeIf { it != 0 } ?: android.R.drawable.ic_lock_idle_alarm
+
+        val notif = NotificationCompat.Builder(appCtx, CHANNEL_ID)
+            .setSmallIcon(iconRes)
+            .setContentTitle(title)
+            .setContentText(shortContent)
+            .setSubText(subText)
+            .setStyle(
+                NotificationCompat.BigTextStyle()
+                    .setBigContentTitle(title)
+                    .bigText(sb.toString())
+                    .setSummaryText("TKB hôm nay (${todayLessons.size} tiết) • Kéo/ấn mũi tên để xem cả ngày")
+            )
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_EVENT)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .setAutoCancel(false)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setShowWhen(false)
+            .setContentIntent(contentPi)
+            .build()
+
+        try {
+            nm.notify(NOTIF_ID, notif)
+        } catch (_: Throwable) {}
+
+        // Schedule exact next transition
+        val nextWakeMin = if (current != null) {
+            current.endMin
+        } else {
+            val diff = next!!.startMin - nowMin
+            if (diff > 15) next.startMin - 15 else next.startMin
+        }
+        val wakeCal = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, (nextWakeMin / 60).coerceIn(0, 23))
+            set(Calendar.MINUTE, (nextWakeMin % 60).coerceIn(0, 59))
+            set(Calendar.SECOND, 2)
+            set(Calendar.MILLISECOND, 0)
+            if (timeInMillis <= System.currentTimeMillis() + 15_000L) {
+                add(Calendar.MINUTE, 1)
+            }
+        }
+        scheduleNextRefresh(appCtx, wakeCal.timeInMillis)
+    }
+}
+""".replace("__PKG__", pkg_name)
+    (target.parent / "LiveLessonNotificationHelper.kt").write_text(live_lesson_kt, encoding="utf-8")
+    print("[OK] Generated LiveLessonNotificationHelper.kt")
     print("[OK] Generated OfflineExamOcrEngine.kt and OfflineOmrScanner.kt")
     print(f"[OK] Wrote {target.parent / 'ReminderAlertActivity.kt'}")
 

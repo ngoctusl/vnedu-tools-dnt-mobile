@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import '../services/background_permission_service.dart';
 import '../services/daily_reminder_service.dart';
 import '../services/lesson_alarm_service.dart';
@@ -27,6 +28,8 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
   bool _loading = true;
   bool _saving = false;
   int _scheduledCount = 0;
+  final TextEditingController _repeatIntervalCtrl =
+      TextEditingController(text: '3');
 
   @override
   void initState() {
@@ -37,8 +40,33 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
 
   @override
   void dispose() {
+    _repeatIntervalCtrl.dispose();
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
+  }
+
+  void _syncRepeatIntervalText(int minutes) {
+    final s = minutes.toString();
+    if (_repeatIntervalCtrl.text != s) {
+      _repeatIntervalCtrl.text = s;
+      _repeatIntervalCtrl.selection = TextSelection.collapsed(offset: s.length);
+    }
+  }
+
+  void _applyCustomRepeatInterval() {
+    final raw = int.tryParse(_repeatIntervalCtrl.text.trim());
+    if (raw == null || raw < 1) {
+      _syncRepeatIntervalText(_settings.repeatIntervalMinutes);
+      return;
+    }
+    final clamped = raw.clamp(1, 60);
+    _syncRepeatIntervalText(clamped);
+    if (clamped != _settings.repeatIntervalMinutes) {
+      _update(
+        _settings.copyWith(repeatIntervalMinutes: clamped),
+        toast: 'Đã đặt khoảng lặp lại mỗi $clamped phút',
+      );
+    }
   }
 
   @override
@@ -63,6 +91,7 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
       bellSettings: widget.bellSettings,
       data: widget.data,
     );
+    _syncRepeatIntervalText(s.repeatIntervalMinutes);
     setState(() {
       _settings = s;
       _permStatus = perm;
@@ -747,14 +776,14 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
           ),
         ),
 
-        // 3. Nhắc đi nhắc lại cho đến khi giáo viên nhận ra
+        // 3. Nhắc đi nhắc lại cho tới khi quá giờ hoặc giáo viên bấm Đã nhận
         _buildCard(
           isDark: isDark,
           icon: Icons.repeat_on_rounded,
           accent: const Color(0xFFF37021),
-          title: 'Nhắc đi nhắc lại tới khi xác nhận',
+          title: 'Nhắc đi nhắc lại tới khi quá giờ',
           subtitle:
-              'Bật màn hình nhắc thông báo & lặp lại cho tới khi bấm "Đã nhận"',
+              'Tự động lặp lại cho tới khi quá giờ sự kiện hoặc khi bấm "Đã nhận"',
           trailing: Switch(
             value: _settings.repeatUntilAck,
             onChanged: (v) => _update(_settings.copyWith(repeatUntilAck: v)),
@@ -764,7 +793,7 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
             children: [
               if (_settings.repeatUntilAck) ...[
                 const Text(
-                  'Khoảng lặp lại nếu chưa bấm Đã nhận:',
+                  'Khoảng lặp lại nếu chưa bấm Đã nhận (phút):',
                   style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                 ),
                 const SizedBox(height: 6),
@@ -777,33 +806,111 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
                         label: Text('Mỗi $m phút'),
                         selected: _settings.repeatIntervalMinutes == m,
                         visualDensity: VisualDensity.compact,
-                        onSelected: (_) => _update(
-                            _settings.copyWith(repeatIntervalMinutes: m)),
+                        onSelected: (_) {
+                          _syncRepeatIntervalText(m);
+                          _update(
+                              _settings.copyWith(repeatIntervalMinutes: m));
+                        },
                       ),
                   ],
                 ),
-                const SizedBox(height: 10),
-                const Text(
-                  'Số lần nhắc tối đa mỗi mốc:',
-                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
+                const SizedBox(height: 8),
+                Row(
                   children: [
-                    for (final c in [5, 10, 15, 20])
-                      ChoiceChip(
-                        label: Text('$c lần'),
-                        selected: _settings.repeatMaxCount == c,
-                        visualDensity: VisualDensity.compact,
-                        onSelected: (_) =>
-                            _update(_settings.copyWith(repeatMaxCount: c)),
+                    SizedBox(
+                      width: 112,
+                      child: TextField(
+                        controller: _repeatIntervalCtrl,
+                        keyboardType: TextInputType.number,
+                        inputFormatters: [
+                          FilteringTextInputFormatter.digitsOnly,
+                          LengthLimitingTextInputFormatter(2),
+                        ],
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w700,
+                        ),
+                        decoration: InputDecoration(
+                          isDense: true,
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 8,
+                          ),
+                          suffixText: 'phút',
+                          hintText: '1–60',
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onSubmitted: (_) => _applyCustomRepeatInterval(),
+                        onEditingComplete: () {
+                          FocusScope.of(context).unfocus();
+                          _applyCustomRepeatInterval();
+                        },
                       ),
+                    ),
+                    const SizedBox(width: 8),
+                    FilledButton.tonal(
+                      onPressed: () {
+                        FocusScope.of(context).unfocus();
+                        _applyCustomRepeatInterval();
+                      },
+                      style: FilledButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                      ),
+                      child: const Text('Áp dụng'),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Lặp liên tục tới khi quá giờ',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: isDark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ),
                   ],
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
               ],
+              const Text(
+                'Số lần nhắc mỗi mốc:',
+                style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Mỗi lượt đến giờ sẽ đọc/báo đúng số lần đã chọn (chỉ rung trong lúc đang nhắc).',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: isDark
+                      ? const Color(0xFF94A3B8)
+                      : const Color(0xFF64748B),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  for (final c in [1, 2, 3, 5])
+                    ChoiceChip(
+                      label: Text('$c lần'),
+                      selected: _settings.alertsPerMilestone == c,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) =>
+                          _update(_settings.copyWith(alertsPerMilestone: c)),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 10),
               const Text(
                 'Kiểu báo thức:',
                 style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),

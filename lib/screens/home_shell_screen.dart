@@ -275,6 +275,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         settings: bellSettings,
         hasAccount: accounts.isNotEmpty,
       );
+      LessonAlarmService.instance.syncLiveLessonNotification(
+        lessons: offlineData.lessons,
+        settings: bellSettings,
+      );
     } catch (e) {
       debugPrint('Bootstrap alarm init warning: $e');
     }
@@ -385,6 +389,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         settings: _bellSettings,
         hasAccount: _activeAccount != null,
       );
+      await LessonAlarmService.instance.syncLiveLessonNotification(
+        lessons: updated.lessons,
+        settings: _bellSettings,
+      );
     } catch (e) {
       debugPrint('Sync lockscreen todo warning: $e');
     }
@@ -415,6 +423,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         data: _dashboardData,
         settings: next,
         hasAccount: _activeAccount != null,
+      );
+      await LessonAlarmService.instance.syncLiveLessonNotification(
+        lessons: _dashboardData.lessons,
+        settings: next,
       );
     } catch (e) {
       debugPrint('Sync lockscreen todo on settings warning: $e');
@@ -2788,6 +2800,28 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   val
                       ? 'Đã bật ghim việc cần làm ngoài màn hình khóa'
                       : 'Đã tắt ghim ngoài màn hình khóa',
+                );
+              },
+              onToggleLockScreenLiveLesson: (val) async {
+                if (val) {
+                  await LessonAlarmService.instance.requestPermissions();
+                }
+                final next =
+                    _bellSettings.copyWith(lockScreenLiveLessonPinned: val);
+                if (mounted) {
+                  setState(() => _bellSettings = next);
+                }
+                await LessonAlarmService.instance.saveSettings(next);
+                await _bridge.storage
+                    .setItems({'mobileBellSettings': next.toJson()});
+                await LessonAlarmService.instance.syncLiveLessonNotification(
+                  lessons: _dashboardData.lessons,
+                  settings: next,
+                );
+                _showToast(
+                  val
+                      ? 'Đã bật hiển thị tiết đang/sắp dạy ngoài màn hình khóa'
+                      : 'Đã tắt hiển thị tiết đang/sắp dạy ngoài màn hình khóa',
                 );
               },
               onJumpToKySoSdb: () => setState(() {

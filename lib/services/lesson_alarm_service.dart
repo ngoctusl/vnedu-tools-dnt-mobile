@@ -50,6 +50,7 @@ class LessonBellSettings {
   final int alarmVolumePercent; // mức âm lượng 0..500% (>100% tự Boost)
   final bool showPhoneNotification; // hiển thị banner thông báo trên điện thoại
   final bool lockScreenTodoPinned; // ghim tóm tắt việc cần làm ngoài màn hình khóa
+  final bool lockScreenLiveLessonPinned; // ghim tiết đang/sắp dạy ngoài màn hình khóa
   final bool endOfDayUnsignedReminderEnabled; // nhắc tiết chưa ký SĐB cuối ngày
   final bool autoSignSdbNotificationEnabled; // thông báo sau khi ký SĐB tự động
   final String endOfDayUnsignedReminderTime; // mặc định 20:00
@@ -81,6 +82,7 @@ class LessonBellSettings {
     this.alarmVolumePercent = 100,
     this.showPhoneNotification = true,
     this.lockScreenTodoPinned = true,
+    this.lockScreenLiveLessonPinned = true,
     this.endOfDayUnsignedReminderEnabled = true,
     this.autoSignSdbNotificationEnabled = true,
     this.endOfDayUnsignedReminderTime = '20:00',
@@ -113,6 +115,7 @@ class LessonBellSettings {
     int? alarmVolumePercent,
     bool? showPhoneNotification,
     bool? lockScreenTodoPinned,
+    bool? lockScreenLiveLessonPinned,
     bool? endOfDayUnsignedReminderEnabled,
     bool? autoSignSdbNotificationEnabled,
     String? endOfDayUnsignedReminderTime,
@@ -144,6 +147,8 @@ class LessonBellSettings {
       alarmVolumePercent: (alarmVolumePercent ?? this.alarmVolumePercent).clamp(0, 500),
       showPhoneNotification: showPhoneNotification ?? this.showPhoneNotification,
       lockScreenTodoPinned: lockScreenTodoPinned ?? this.lockScreenTodoPinned,
+      lockScreenLiveLessonPinned:
+          lockScreenLiveLessonPinned ?? this.lockScreenLiveLessonPinned,
       endOfDayUnsignedReminderEnabled: endOfDayUnsignedReminderEnabled ??
           this.endOfDayUnsignedReminderEnabled,
       autoSignSdbNotificationEnabled: autoSignSdbNotificationEnabled ??
@@ -191,6 +196,7 @@ class LessonBellSettings {
         'alarmVolumePercent': alarmVolumePercent,
         'showPhoneNotification': showPhoneNotification,
         'lockScreenTodoPinned': lockScreenTodoPinned,
+        'lockScreenLiveLessonPinned': lockScreenLiveLessonPinned,
         'endOfDayUnsignedReminderEnabled': endOfDayUnsignedReminderEnabled,
         'autoSignSdbNotificationEnabled': autoSignSdbNotificationEnabled,
         'endOfDayUnsignedReminderTime': endOfDayUnsignedReminderTime,
@@ -236,6 +242,7 @@ class LessonBellSettings {
           parseInt(json['alarmVolumePercent'], 100).clamp(0, 500),
       showPhoneNotification: json['showPhoneNotification'] != false,
       lockScreenTodoPinned: json['lockScreenTodoPinned'] != false,
+      lockScreenLiveLessonPinned: json['lockScreenLiveLessonPinned'] != false,
       endOfDayUnsignedReminderEnabled:
           json['endOfDayUnsignedReminderEnabled'] != false,
       autoSignSdbNotificationEnabled:
@@ -1468,6 +1475,85 @@ class LessonAlarmService {
       );
     } catch (e) {
       debugPrint('Auto-sign SDB notification failed: $e');
+    }
+  }
+
+  static const int liveLessonNotificationId = 8900;
+
+  /// Đồng bộ thông báo tiết đang dạy / sắp tới trên thanh thông báo & màn hình khóa
+  /// (hỗ trợ kéo/ấn mũi tên để xổ ra TKB cả ngày và tự cập nhật theo giờ tiết ở nền).
+  Future<void> syncLiveLessonNotification({
+    required List<LessonEntry> lessons,
+    required LessonBellSettings settings,
+  }) async {
+    if (!_initialized) {
+      await initialize();
+    }
+    if (!settings.lockScreenLiveLessonPinned || lessons.isEmpty) {
+      if (BackgroundPermissionService.instance.isAndroid) {
+        await BackgroundPermissionService.instance.syncLiveLessonNotification(
+          enabled: false,
+          scheduleJson: '[]',
+        );
+      } else {
+        try {
+          await _plugin.cancel(liveLessonNotificationId);
+        } catch (_) {}
+      }
+      return;
+    }
+
+    final now = DateTime.now();
+    final minDate = DateTime(now.year, now.month, now.day)
+        .subtract(const Duration(days: 1));
+    final maxDate =
+        DateTime(now.year, now.month, now.day).add(const Duration(days: 14));
+
+    DateTime? parseVnDate(String raw) {
+      final m = RegExp(r'^(\d{1,2})/(\d{1,2})/(\d{4})$').firstMatch(raw.trim());
+      if (m == null) return null;
+      return DateTime(
+        int.parse(m.group(3)!),
+        int.parse(m.group(2)!),
+        int.parse(m.group(1)!),
+      );
+    }
+
+    final payloadItems = <Map<String, dynamic>>[];
+    for (final l in lessons) {
+      final dStr = l.ngayFull.trim();
+      if (dStr.isNotEmpty) {
+        final d = parseVnDate(dStr);
+        if (d != null && (d.isBefore(minDate) || d.isAfter(maxDate))) {
+          continue;
+        }
+      }
+      final tietNum =
+          int.tryParse(l.tietTkb.replaceAll(RegExp(r'\D'), '')) ?? 1;
+      final range = settings.computePeriodTime(l.buoi, tietNum);
+      payloadItems.add({
+        'date': dStr,
+        'thuNum': l.thuNum,
+        'thuLabel': l.thu.trim(),
+        'buoi': l.buoi,
+        'tiet': tietNum,
+        'startMin': range.startMinutes,
+        'endMin': range.endMinutes,
+        'startLabel': range.startLabel,
+        'endLabel': range.endLabel,
+        'lop': l.lop.trim(),
+        'mon': l.mon.trim(),
+        'ppct': l.ppctRaw.trim(),
+        'tenBai': l.tenBai.trim(),
+        'ghiChu': l.ghiChu.trim(),
+      });
+    }
+
+    if (BackgroundPermissionService.instance.isAndroid) {
+      await BackgroundPermissionService.instance.syncLiveLessonNotification(
+        enabled: true,
+        scheduleJson: jsonEncode(payloadItems),
+      );
     }
   }
 

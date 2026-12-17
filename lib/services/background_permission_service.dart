@@ -145,6 +145,8 @@ class BackgroundPermissionService {
     bool autoDismiss = true,
     int repeatIntervalMinutes = 0,
     int repeatMaxCount = 0,
+    DateTime? deadlineAt,
+    int alertsPerMilestone = 1,
     bool requireAck = false,
   }) async {
     if (!Platform.isAndroid) return;
@@ -161,6 +163,8 @@ class BackgroundPermissionService {
         'autoDismiss': autoDismiss,
         'repeatIntervalMinutes': repeatIntervalMinutes.clamp(0, 60),
         'repeatMaxCount': repeatMaxCount.clamp(0, 30),
+        'deadlineAtMs': deadlineAt?.millisecondsSinceEpoch ?? 0,
+        'alertsPerMilestone': alertsPerMilestone.clamp(1, 10),
         'requireAck': requireAck,
       });
     } catch (_) {}
@@ -218,6 +222,23 @@ class BackgroundPermissionService {
       final res = await _channel.invokeMethod<bool>('speakBoostedVietnamese', {
         'text': text,
         'percent': percent.clamp(0, 500),
+      });
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> syncLiveLessonNotification({
+    required bool enabled,
+    required String scheduleJson,
+  }) async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final res =
+          await _channel.invokeMethod<bool>('syncLiveLessonNotification', {
+        'enabled': enabled,
+        'scheduleJson': scheduleJson,
       });
       return res == true;
     } catch (_) {

@@ -16,6 +16,7 @@ class NotificationsScreen extends StatelessWidget {
   final Future<void> Function() onAutoFillSoKetGvcn;
   final bool isFillingSoKet;
   final ValueChanged<bool>? onToggleLockScreenTodo;
+  final ValueChanged<bool>? onToggleLockScreenLiveLesson;
 
   const NotificationsScreen({
     super.key,
@@ -31,6 +32,7 @@ class NotificationsScreen extends StatelessWidget {
     required this.onAutoFillSoKetGvcn,
     this.isFillingSoKet = false,
     this.onToggleLockScreenTodo,
+    this.onToggleLockScreenLiveLesson,
   });
 
   @override
@@ -126,6 +128,30 @@ class NotificationsScreen extends StatelessWidget {
                 ),
                 value: bellSettings.lockScreenTodoPinned,
                 onChanged: onToggleLockScreenTodo,
+              ),
+            ),
+          ],
+          if (onToggleLockScreenLiveLesson != null) ...[
+            Card(
+              margin: const EdgeInsets.only(bottom: 10),
+              child: SwitchListTile(
+                dense: true,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                secondary: Icon(
+                  Icons.schedule_send_rounded,
+                  color: cs.primary,
+                ),
+                title: const Text(
+                  'Hiển thị tiết đang/sắp dạy ngoài màn hình khóa',
+                  style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                ),
+                subtitle: Text(
+                  'Xem nhanh nội dung bài dạy, kéo/ấn mũi tên để xổ TKB cả ngày',
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                ),
+                value: bellSettings.lockScreenLiveLessonPinned,
+                onChanged: onToggleLockScreenLiveLesson,
               ),
             ),
           ],
