@@ -524,9 +524,24 @@ class MainActivity : FlutterActivity() {{
                         }} else {{
                             true
                         }}
+                        LiveLessonNotificationHelper.ensureChannelsPublic(applicationContext)
+                        var lockChannelOk = true
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {{
+                            val ch = nm.getNotificationChannel(LiveLessonNotificationHelper.CHANNEL_ID_LOCKSCREEN)
+                            if (ch != null) {{
+                                lockChannelOk = ch.importance != NotificationManager.IMPORTANCE_NONE &&
+                                    ch.importance >= NotificationManager.IMPORTANCE_DEFAULT &&
+                                    ch.lockscreenVisibility != android.app.Notification.VISIBILITY_SECRET
+                            }}
+                        }}
+                        val lockSystemOk = try {{
+                            Settings.Secure.getInt(contentResolver, "lock_screen_show_notifications", 1) != 0
+                        }} catch (_: Throwable) {{ true }}
+                        val lockScreenNotifAllowed = notifGranted && lockChannelOk && lockSystemOk
                         result.success(
                             mapOf(
                                 "notificationsGranted" to notifGranted,
+                                "lockScreenNotifAllowed" to lockScreenNotifAllowed,
                                 "ignoringBatteryOptimizations" to ignoringBattery,
                                 "canScheduleExactAlarms" to canExactAlarm,
                                 "canUseFullScreenIntent" to canFullScreen,
@@ -603,281 +618,66 @@ class MainActivity : FlutterActivity() {{
                                     channelLockVisible = ch.lockscreenVisibility != android.app.Notification.VISIBILITY_SECRET
                                 }}
                             }}
+                            val lockSystemEnabled = try {{
+                                Settings.Secure.getInt(contentResolver, "lock_screen_show_notifications", 1) != 0
+                            }} catch (_: Throwable) {{ true }}
                             val mfg = (Build.MANUFACTURER ?: "").lowercase()
                             val isXiaomi = mfg.contains("xiaomi") || mfg.contains("redmi") || mfg.contains("poco")
-                            var xiaomiShowOnLockAllowed = true
-                            if (isXiaomi) {{
-                                try {{
-                                    val appOps = getSystemService(Context.APP_OPS_SERVICE) as? android.app.AppOpsManager
-                                    if (appOps != null) {{
-                                        val m = appOps.javaClass.getMethod(
-                                            "checkOpNoThrow",
-                                            Int::class.javaPrimitiveType,
-                                            Int::class.javaPrimitiveType,
-                                            String::class.java
-                                        )
-                                        val resOp = m.invoke(appOps, 10020, android.os.Process.myUid(), packageName) as? Int
-                                        if (resOp != null && resOp != android.app.AppOpsManager.MODE_ALLOWED) {{
-                                            xiaomiShowOnLockAllowed = false
-                                        }}
-                                    }}
-                                }} catch (_: Throwable) {{}}
-                            }}
                             result.success(hashMapOf(
                                 "appNotifEnabled" to appEnabled,
                                 "channelEnabled" to channelEnabled,
                                 "channelLockVisible" to channelLockVisible,
-                                "isXiaomi" to isXiaomi,
-                                "xiaomiShowOnLockAllowed" to xiaomiShowOnLockAllowed
+                                "lockScreenSystemEnabled" to lockSystemEnabled,
+                                "isXiaomi" to isXiaomi
                             ))
                         }} catch (_: Throwable) {{
                             result.success(hashMapOf(
                                 "appNotifEnabled" to true,
                                 "channelEnabled" to true,
                                 "channelLockVisible" to true,
-                                "isXiaomi" to false,
-                                "xiaomiShowOnLockAllowed" to true
+                                "lockScreenSystemEnabled" to true,
+                                "isXiaomi" to false
                             ))
                         }}
                     }}
                     "openLiveLessonChannelSettings" -> {{
                         try {{
-                            val openXiaomiPerms = call.argument<Boolean>("openXiaomiPerms") == true
+                            val openChannelDirectly = call.argument<Boolean>("openChannelDirectly") == true
                             LiveLessonNotificationHelper.ensureChannelsPublic(applicationContext)
-                            var opened = false
-                            if (openXiaomiPerms) {{
-                                try {{
-                                    val miuiIntent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {{
-                                        setClassName(
-                                            "com.miui.securitycenter",
-                                            "com.miui.permcenter.permissions.PermissionsEditorActivity"
-                                        )
-                                        putExtra("extra_pkgname", packageName)
-                                    }}
-                                    startActivity(miuiIntent)
-                                    opened = true
-                                }} catch (_: Throwable) {{
-                                    opened = false
-                                }}
-                            }}
-                            if (!opened) {{
-                                val mfg = (Build.MANUFACTURER ?: "").lowercase()
-                                val isXiaomi = mfg.contains("xiaomi") || mfg.contains("redmi") || mfg.contains("poco")
-                                val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
-                                    if (isXiaomi) {{
-                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {{
-                                            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                                        }}
-                                    }} else {{
-                                        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {{
-                                            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                                            putExtra(Settings.EXTRA_CHANNEL_ID, LiveLessonNotificationHelper.CHANNEL_ID_LOCKSCREEN)
-                                        }}
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                                if (openChannelDirectly) {{
+                                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {{
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                        putExtra(Settings.EXTRA_CHANNEL_ID, LiveLessonNotificationHelper.CHANNEL_ID_LOCKSCREEN)
                                     }}
                                 }} else {{
-                                    Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
-                                        data = Uri.parse("package:$packageName")
+                                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {{
+                                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
                                     }}
                                 }}
-                                startActivity(intent)
-                            }}
-                            result.success(true)
-                        }} catch (_: Exception) {{
-                            try {{
-                                val fallback = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {{
-                                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                            }} else {{
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+                                    data = Uri.parse("package:$packageName")
                                 }}
-                                startActivity(fallback)
-                                result.success(true)
-                            }} catch (_: Exception) {{
-                                result.success(false)
                             }}
-                        }}
-                    }}
-                    "requestStoragePermission" -> {{
-                        try {{
-                            if (Build.VERSION.SDK_INT <= 32) {{
-                                val perms = if (Build.VERSION.SDK_INT <= 29) {{
-                                    arrayOf(
-                                        Manifest.permission.READ_EXTERNAL_STORAGE,
-                                        Manifest.permission.WRITE_EXTERNAL_STORAGE
-                                    )
-                                }} else {{
-                                    arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
-                                }}
-                                ActivityCompat.requestPermissions(this, perms, 4012)
-                            }}
+                            startActivity(intent)
                             result.success(true)
-                        }} catch (_: Exception) {{
-                            result.success(false)
-                        }}
-                    }}
-                    "requestOverlayPermission" -> {{
-                        try {{
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
-                                val intent = Intent(
-                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                                    Uri.parse("package:$packageName")
-                                )
-                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                startActivity(intent)
-                            }}
                         }} catch (_: Throwable) {{
                             try {{
-                                val intent = Intent(
-                                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                    Uri.parse("package:$packageName")
-                                )
-                                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                startActivity(intent)
-                            }} catch (_: Throwable) {{}}
-                        }}
-                        result.success(true)
-                    }}
-                    "openAppDetailsSettings" -> {{
-                        try {{
-                            val intent = Intent(
-                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-                                Uri.parse("package:$packageName")
-                            )
-                            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                            startActivity(intent)
-                        }} catch (_: Throwable) {{}}
-                        result.success(true)
-                    }}
-                    "ackAllActiveReminders" -> {{
-                        try {{
-                            val ackIntent = Intent(this, VnEduAlarmReceiver::class.java).apply {{
-                                action = VnEduAlarmReceiver.ACTION_ACK_ALARM
-                                putExtra("id", -999)
-                            }}
-                            sendBroadcast(ackIntent)
-                        }} catch (_: Throwable) {{}}
-                        result.success(true)
-                    }}
-                    "requestFullScreenIntentPermission" -> {{
-                        try {{
-                            if (Build.VERSION.SDK_INT >= 34) {{
-                                val intent = Intent("android.settings.MANAGE_APP_USE_FULL_SCREEN_INTENT").apply {{
-                                    data = Uri.parse("package:$packageName")
-                                }}
-                                startActivity(intent)
-                            }}
-                            result.success(true)
-                        }} catch (_: Exception) {{
-                            result.success(false)
-                        }}
-                    }}
-                    "openAppBatterySettings" -> {{
-                        val oemIntents = listOf(
-                            Intent().setComponent(ComponentName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity")),
-                            Intent().setComponent(ComponentName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity")),
-                            Intent().setComponent(ComponentName("com.oplus.battery", "com.oplus.powermanager.fuelgaue.PowerUsageModelActivity")),
-                            Intent().setComponent(ComponentName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity")),
-                            Intent().setComponent(ComponentName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")),
-                        )
-                        var opened = false
-                        for (oi in oemIntents) {{
-                            try {{
-                                if (packageManager.resolveActivity(oi, 0) != null) {{
-                                    startActivity(oi)
-                                    opened = true
-                                    break
-                                }}
-                            }} catch (_: Exception) {{}}
-                        }}
-                        if (!opened) {{
-                            try {{
-                                val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
-                                    data = Uri.parse("package:$packageName")
-                                }}
-                                startActivity(intent)
-                                opened = true
-                            }} catch (_: Exception) {{}}
-                        }}
-                        result.success(opened)
-                    }}
-                    "setMaxAlarmVolume" -> {{
-                        try {{
-                            val pct = (call.argument<Number>("percent")?.toInt() ?: 100).coerceIn(0, 500)
-                            VnEduAlarmReceiver.applyVolumeWithBackup(applicationContext, pct, includeMusic = true)
-                            result.success(true)
-                        }} catch (_: Exception) {{
-                            result.success(false)
-                        }}
-                    }}
-                    "restoreAlarmVolume" -> {{
-                        try {{
-                            VnEduAlarmReceiver.restoreOriginalVolume(applicationContext)
-                            result.success(true)
-                        }} catch (_: Exception) {{
-                            result.success(false)
-                        }}
-                    }}
-                    "speakBoostedVietnamese" -> {{
-                        try {{
-                            val txt = call.argument<String>("text") ?: ""
-                            val pct = (call.argument<Number>("percent")?.toInt() ?: 100).coerceIn(0, 500)
-                            if (txt.isBlank() || pct <= 0) {{
-                                result.success(false)
-                            }} else {{
-                                VnEduAlarmReceiver.speakOneShotBoosted(applicationContext, txt, pct)
+                                startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {{
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                }})
                                 result.success(true)
+                            }} catch (_: Throwable) {{
+                                result.success(false)
                             }}
-                        }} catch (_: Exception) {{
-                            result.success(false)
                         }}
                     }}
-                    "getDefaultAlarmSoundUri" -> {{
+                    "testLiveLessonLockScreen" -> {{
                         try {{
-                            val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-                                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-                                ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-                            result.success(uri?.toString() ?: "content://settings/system/alarm_alert")
-                        }} catch (_: Exception) {{
-                            result.success("content://settings/system/alarm_alert")
-                        }}
-                    }}
-                    "vibrateAlarm" -> {{
-                        try {{
-                            val pattern = longArrayOf(0L, 500L, 220L, 500L, 220L, 700L)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
-                                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
-                                val vib = vm?.defaultVibrator
-                                if (vib != null && vib.hasVibrator()) {{
-                                    val effect = VibrationEffect.createWaveform(pattern, -1)
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
-                                        val attrs = VibrationAttributes.Builder()
-                                            .setUsage(VibrationAttributes.USAGE_ALARM)
-                                            .build()
-                                        vib.vibrate(effect, attrs)
-                                    }} else {{
-                                        val attrs = AudioAttributes.Builder()
-                                            .setUsage(AudioAttributes.USAGE_ALARM)
-                                            .build()
-                                        @Suppress("DEPRECATION")
-                                        vib.vibrate(effect, attrs)
-                                    }}
-                                }}
-                            }} else {{
-                                @Suppress("DEPRECATION")
-                                val vib = getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
-                                if (vib != null && vib.hasVibrator()) {{
-                                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
-                                        val effect = VibrationEffect.createWaveform(pattern, -1)
-                                        val attrs = AudioAttributes.Builder()
-                                            .setUsage(AudioAttributes.USAGE_ALARM)
-                                            .build()
-                                        @Suppress("DEPRECATION")
-                                        vib.vibrate(effect, attrs)
-                                    }} else {{
-                                        @Suppress("DEPRECATION")
-                                        vib.vibrate(pattern, -1)
-                                    }}
-                                }}
-                            }}
-                            result.success(true)
-                        }} catch (_: Exception) {{
+                            val ok = LiveLessonNotificationHelper.scheduleTestIn5Seconds(applicationContext)
+                            result.success(ok)
+                        }} catch (_: Throwable) {{
                             result.success(false)
                         }}
                     }}
@@ -3128,6 +2928,10 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         }}
         if (action == LiveLessonNotificationHelper.ACTION_REFRESH_LIVE_LESSON) {{
             LiveLessonNotificationHelper.refreshNowAndScheduleNext(appCtx)
+            return
+        }}
+        if (action == LiveLessonNotificationHelper.ACTION_TEST_LOCKSCREEN_LIVE_LESSON) {{
+            LiveLessonNotificationHelper.postTestForLockScreen(appCtx)
             return
         }}
         if (action == ACTION_ACK_ALARM) {{
@@ -13296,16 +13100,18 @@ import java.util.concurrent.atomic.AtomicLong
 
 object LiveLessonNotificationHelper {
     const val ACTION_REFRESH_LIVE_LESSON = "vn.dnt.vnedutools.ACTION_REFRESH_LIVE_LESSON"
+    const val ACTION_TEST_LOCKSCREEN_LIVE_LESSON = "vn.dnt.vnedutools.ACTION_TEST_LOCKSCREEN_LIVE_LESSON"
     const val CHANNEL_ID_LOCKSCREEN = "dnt_live_lesson_lock_v4"
     private const val NOTIF_ID = 8900
     private const val NOTIF_ID_ALT = 8901
+    private const val TEST_NOTIF_ID = 8902
     private const val CHANNEL_ID_SHADE = "dnt_live_lesson_shade_v1"
     private const val LEGACY_CHANNEL_ID_1 = "dnt_live_lesson_v1"
     private const val LEGACY_CHANNEL_ID_2 = "dnt_live_lesson_v2"
     private const val LEGACY_CHANNEL_ID_3 = "dnt_live_lesson_lock_v3"
     private const val PREFS_NAME = "dnt_live_lesson_notif"
     private val screenReceiverRegistered = AtomicBoolean(false)
-    private val lastLockRepostMs = AtomicLong(0L)
+    private val lastScreenOnRepostMs = AtomicLong(0L)
 
     fun registerScreenOffHook(context: Context) {
         if (!screenReceiverRegistered.compareAndSet(false, true)) return
@@ -13323,28 +13129,27 @@ object LiveLessonNotificationHelper {
                         val km = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
                         if (km == null || !km.isKeyguardLocked) return
                         val now = System.currentTimeMillis()
-                        if (now - lastLockRepostMs.get() < 3_000L) return
-                        lastLockRepostMs.set(now)
+                        if (now - lastScreenOnRepostMs.get() < 1_000L) return
+                        lastScreenOnRepostMs.set(now)
                         try {
                             refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
                         } catch (_: Throwable) {}
                         return
                     }
-                    // ACTION_SCREEN_OFF: hold brief PARTIAL_WAKE_LOCK so CPU doesn't sleep before delayed repost!
+                    // ACTION_SCREEN_OFF: wait 1.5s with PARTIAL_WAKE_LOCK so HyperOS keyguard finishes locking first
                     val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
                     val wl = try {
                         pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vnedu_dnt:live_lesson_lock")?.apply {
-                            acquire(2_500L)
+                            acquire(3_500L)
                         }
                     } catch (_: Throwable) { null }
                     Handler(Looper.getMainLooper()).postDelayed({
                         try {
-                            lastLockRepostMs.set(System.currentTimeMillis())
                             refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
                         } catch (_: Throwable) {} finally {
                             try { if (wl?.isHeld == true) wl.release() } catch (_: Throwable) {}
                         }
-                    }, 600L)
+                    }, 1_500L)
                 }
             }
             val filter = IntentFilter().apply {
@@ -13352,7 +13157,7 @@ object LiveLessonNotificationHelper {
                 addAction(Intent.ACTION_SCREEN_ON)
             }
             if (Build.VERSION.SDK_INT >= 33) {
-                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
             } else {
                 @Suppress("UnspecifiedRegisterReceiverFlag")
                 appCtx.registerReceiver(receiver, filter)
@@ -13360,6 +13165,93 @@ object LiveLessonNotificationHelper {
         } catch (_: Throwable) {
             screenReceiverRegistered.set(false)
         }
+    }
+
+    fun scheduleTestIn5Seconds(context: Context): Boolean {
+        val appCtx = context.applicationContext
+        return try {
+            val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager ?: return false
+            val intent = Intent(appCtx, VnEduAlarmReceiver::class.java).apply {
+                action = ACTION_TEST_LOCKSCREEN_LIVE_LESSON
+            }
+            val flags = PendingIntent.FLAG_UPDATE_CURRENT or
+                (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+            val pi = PendingIntent.getBroadcast(appCtx, TEST_NOTIF_ID, intent, flags)
+            val triggerAt = System.currentTimeMillis() + 5_000L
+            try {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                } else {
+                    am.setExact(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                }
+            } catch (_: SecurityException) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                } else {
+                    am.set(AlarmManager.RTC_WAKEUP, triggerAt, pi)
+                }
+            }
+            true
+        } catch (_: Throwable) {
+            false
+        }
+    }
+
+    fun postTestForLockScreen(context: Context) {
+        val appCtx = context.applicationContext
+        val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        ensureChannels(nm)
+        try {
+            refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
+        } catch (_: Throwable) {}
+        val launchIntent = (appCtx.packageManager.getLaunchIntentForPackage(appCtx.packageName)
+            ?: Intent(appCtx, MainActivity::class.java)).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("open_tab", "timetable")
+        }
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val contentPi = PendingIntent.getActivity(appCtx, TEST_NOTIF_ID, launchIntent, piFlags)
+        val iconRes = appCtx.resources.getIdentifier("ic_launcher", "mipmap", appCtx.packageName)
+            .takeIf { it != 0 } ?: android.R.drawable.ic_lock_idle_alarm
+
+        val title = "🟢 Kiểm tra màn hình khóa • VnEdu Tools DNT"
+        val body = "Nếu bạn thấy thẻ này ngoài màn hình khóa thì quyền hiển thị đã hoạt động bình thường!"
+        val publicNotif = NotificationCompat.Builder(appCtx, CHANNEL_ID_LOCKSCREEN)
+            .setSmallIcon(iconRes)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis())
+            .setContentIntent(contentPi)
+            .build()
+        val notif = NotificationCompat.Builder(appCtx, CHANNEL_ID_LOCKSCREEN)
+            .setSmallIcon(iconRes)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_REMINDER)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setPublicVersion(publicNotif)
+            .setOngoing(false)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(false)
+            .setShowWhen(true)
+            .setWhen(System.currentTimeMillis())
+            .setContentIntent(contentPi)
+            .build()
+        try {
+            nm.cancel(TEST_NOTIF_ID)
+            nm.notify(TEST_NOTIF_ID, notif)
+        } catch (_: Throwable) {}
     }
 
     fun ensureChannelsPublic(context: Context) {

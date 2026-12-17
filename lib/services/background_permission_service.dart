@@ -7,6 +7,7 @@ import 'lesson_alarm_service.dart';
 
 class BackgroundPermissionStatus {
   final bool notificationsGranted;
+  final bool lockScreenNotifAllowed;
   final bool ignoringBatteryOptimizations;
   final bool canScheduleExactAlarms;
   final bool canUseFullScreenIntent;
@@ -16,6 +17,7 @@ class BackgroundPermissionStatus {
 
   const BackgroundPermissionStatus({
     this.notificationsGranted = true,
+    this.lockScreenNotifAllowed = true,
     this.ignoringBatteryOptimizations = true,
     this.canScheduleExactAlarms = true,
     this.canUseFullScreenIntent = true,
@@ -24,10 +26,11 @@ class BackgroundPermissionStatus {
     this.manufacturer = '',
   });
 
-  int get totalCount => 5;
+  int get totalCount => 6;
 
   int get grantedCount =>
       (notificationsGranted ? 1 : 0) +
+      (lockScreenNotifAllowed ? 1 : 0) +
       (ignoringBatteryOptimizations ? 1 : 0) +
       (canScheduleExactAlarms ? 1 : 0) +
       (canUseFullScreenIntent ? 1 : 0) +
@@ -59,6 +62,7 @@ class BackgroundPermissionService {
       if (res == null) return const BackgroundPermissionStatus();
       return BackgroundPermissionStatus(
         notificationsGranted: res['notificationsGranted'] == true,
+        lockScreenNotifAllowed: res['lockScreenNotifAllowed'] != false,
         ignoringBatteryOptimizations:
             res['ignoringBatteryOptimizations'] == true,
         canScheduleExactAlarms: res['canScheduleExactAlarms'] == true,
@@ -134,8 +138,8 @@ class BackgroundPermissionService {
         'appNotifEnabled': true,
         'channelEnabled': true,
         'channelLockVisible': true,
+        'lockScreenSystemEnabled': true,
         'isXiaomi': false,
-        'xiaomiShowOnLockAllowed': true,
       };
     }
     try {
@@ -147,8 +151,8 @@ class BackgroundPermissionService {
           'appNotifEnabled': res['appNotifEnabled'] != false,
           'channelEnabled': res['channelEnabled'] != false,
           'channelLockVisible': res['channelLockVisible'] != false,
+          'lockScreenSystemEnabled': res['lockScreenSystemEnabled'] != false,
           'isXiaomi': res['isXiaomi'] == true,
-          'xiaomiShowOnLockAllowed': res['xiaomiShowOnLockAllowed'] != false,
         };
       }
     } catch (_) {}
@@ -156,25 +160,35 @@ class BackgroundPermissionService {
       'appNotifEnabled': true,
       'channelEnabled': true,
       'channelLockVisible': true,
+      'lockScreenSystemEnabled': true,
       'isXiaomi': false,
-      'xiaomiShowOnLockAllowed': true,
     };
   }
 
   Future<void> openLiveLessonChannelSettings({
-    bool openXiaomiPerms = false,
+    bool openChannelDirectly = false,
   }) async {
     if (!Platform.isAndroid) return;
     try {
       await _channel.invokeMethod('openLiveLessonChannelSettings', {
-        'openXiaomiPerms': openXiaomiPerms,
+        'openChannelDirectly': openChannelDirectly,
       });
     } catch (_) {
       await openAppNotificationSettings();
     }
   }
 
-  /// Tự động xin quyền thông báo + kiểm tra & dẫn thẳng tới công tắc Màn hình khóa nếu bị tắt.
+  Future<bool> scheduleTestLiveLessonLockScreen() async {
+    if (!Platform.isAndroid) return false;
+    try {
+      final ok = await _channel.invokeMethod('testLiveLessonLockScreen');
+      return ok == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Tự động xin quyền thông báo + hướng dẫn bật đúng mục Thông báo trên Màn hình khóa khi bị tắt.
   Future<void> ensureLiveLessonLockScreenPermission(
     BuildContext context, {
     bool forceIfXiaomiUnconfirmed = false,
@@ -185,27 +199,30 @@ class BackgroundPermissionService {
     final appOk = st['appNotifEnabled'] != false;
     final chOk = st['channelEnabled'] != false;
     final lockOk = st['channelLockVisible'] != false;
-    final isXiaomi = st['isXiaomi'] == true;
-    final xiaomiLockOk = st['xiaomiShowOnLockAllowed'] != false;
+    final sysLockOk = st['lockScreenSystemEnabled'] != false;
 
-    final prefs = await SharedPreferences.getInstance();
-    final alreadyConfirmed =
-        prefs.getBool('dnt_live_lesson_lock_perm_confirmed_v4') == true;
-
-    final missingHard = !appOk || !chOk || !lockOk || !xiaomiLockOk;
-    final needXiaomiOnce = isXiaomi && !alreadyConfirmed;
-    if (!missingHard && !(needXiaomiOnce && forceIfXiaomiUnconfirmed) && !needXiaomiOnce) {
+    final missingHard = !appOk || !chOk || !lockOk || !sysLockOk;
+    if (!missingHard && !forceIfXiaomiUnconfirmed) {
       return;
+    }
+    if (!missingHard && forceIfXiaomiUnconfirmed) {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool('dnt_live_lesson_lock_perm_confirmed_v5') == true) {
+        return;
+      }
+      await prefs.setBool('dnt_live_lesson_lock_perm_confirmed_v5', true);
     }
     if (!context.mounted) return;
 
-    await prefs.setBool('dnt_live_lesson_lock_perm_confirmed_v4', true);
-    if (!context.mounted) return;
+    const desc =
+        'Để thông báo tiết dạy hiển thị ngoài màn hình khóa:
 
-    final needMiuiOtherPerm = isXiaomi && !xiaomiLockOk;
-    final desc = needMiuiOtherPerm
-        ? 'Điện thoại Xiaomi/HyperOS đang chặn hiển thị trên màn hình khóa. Bấm "Cấp quyền ngay" rồi bật mục "Hiển thị trên Màn hình khóa" (chỉ cần làm 1 lần).'
-        : 'Để tiết đang/sắp dạy hiển thị ngoài màn hình khóa, bấm "Cấp quyền ngay" rồi bật mục "Thông báo trên Màn hình khóa" (chỉ cần làm 1 lần).';
+'
+        '1. Bấm "Mở Cài đặt thông báo" bên dưới.
+'
+        '2. Bật mục "Thông báo trên Màn hình khóa" ở trang chính.
+'
+        '3. Kéo xuống chọn kênh "Tiết dạy đang/sắp tới (Màn hình khóa)" → bật "Thông báo trên Màn hình khóa".';
 
     final ok = await showDialog<bool>(
       context: context,
@@ -216,13 +233,13 @@ class BackgroundPermissionService {
             SizedBox(width: 8),
             Expanded(
               child: Text(
-                'Cấp quyền Màn hình khóa',
+                'Bật Thông báo Màn hình khóa',
                 style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w700),
               ),
             ),
           ],
         ),
-        content: Text(desc, style: const TextStyle(fontSize: 13.5, height: 1.4)),
+        content: const Text(desc, style: TextStyle(fontSize: 13.5, height: 1.45)),
         actions: [
           TextButton(
             onPressed: () => Navigator.of(ctx).pop(false),
@@ -230,13 +247,13 @@ class BackgroundPermissionService {
           ),
           FilledButton(
             onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('Cấp quyền ngay'),
+            child: const Text('Mở Cài đặt thông báo'),
           ),
         ],
       ),
     );
     if (ok == true) {
-      await openLiveLessonChannelSettings(openXiaomiPerms: needMiuiOtherPerm);
+      await openLiveLessonChannelSettings();
     }
   }
 

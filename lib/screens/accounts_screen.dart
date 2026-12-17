@@ -98,6 +98,7 @@ class _AccountsScreenState extends State<AccountsScreen>
     required String grantedLabel,
     required String missingLabel,
     required VoidCallback onTapFix,
+    String? grantedActionLabel,
   }) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final color = granted
@@ -129,7 +130,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ],
             ),
           ),
-          if (!granted)
+          if (!granted || grantedActionLabel != null)
             TextButton(
               onPressed: onTapFix,
               style: TextButton.styleFrom(
@@ -137,7 +138,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                 padding:
                     const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
               ),
-              child: const Text('Cấp quyền'),
+              child: Text(granted ? grantedActionLabel! : 'Cấp quyền'),
             ),
         ],
       ),
@@ -2086,22 +2087,71 @@ class _AccountsScreenState extends State<AccountsScreen>
                       );
                     },
                   ),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: TextButton.icon(
-                      onPressed: () => BackgroundPermissionService.instance
-                          .openLiveLessonChannelSettings(),
-                      style: TextButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 8, vertical: 4),
-                        minimumSize: const Size(0, 32),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: () async {
+                            await BackgroundPermissionService.instance
+                                .openLiveLessonChannelSettings();
+                            await _refreshBgPermissions();
+                          },
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
+                          ),
+                          icon: const Icon(Icons.settings_outlined, size: 16),
+                          label: const Text(
+                            'Cài đặt thông báo',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
                       ),
-                      icon: const Icon(Icons.settings_outlined, size: 16),
-                      label: const Text(
-                        'Bật "Thông báo trên Màn hình khóa" của kênh này',
-                        style: TextStyle(fontSize: 12),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: FilledButton.tonalIcon(
+                          onPressed: () async {
+                            final ok = await BackgroundPermissionService.instance
+                                .scheduleTestLiveLessonLockScreen();
+                            if (context.mounted) {
+                              ScaffoldMessenger.of(context).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    ok
+                                        ? 'Đã hẹn sau 5 giây — hãy bấm nút nguồn KHÓA màn hình ngay để kiểm tra!'
+                                        : 'Không thể hẹn thử thông báo (kiểm tra quyền Báo thức đúng giờ).',
+                                  ),
+                                  duration: const Duration(seconds: 5),
+                                ),
+                              );
+                            }
+                          },
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 8),
+                          ),
+                          icon: const Icon(Icons.screen_lock_portrait_rounded,
+                              size: 16),
+                          label: const Text(
+                            'Thử màn hình khóa (5s)',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(fontSize: 12),
+                          ),
+                        ),
                       ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    'Mẹo Xiaomi/HyperOS: bấm "Cài đặt thông báo" → bật "Thông báo trên Màn hình khóa" ở trang chính VÀ trong kênh "Tiết dạy đang/sắp tới (Màn hình khóa)".',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: cs.onSurfaceVariant,
+                      height: 1.35,
                     ),
                   ),
 
@@ -2625,6 +2675,20 @@ class _AccountsScreenState extends State<AccountsScreen>
                           await BackgroundPermissionService.instance
                               .openAppNotificationSettings();
                         }
+                        await _refreshBgPermissions();
+                      },
+                    ),
+                    _buildPermissionRow(
+                      title: 'Thông báo trên Màn hình khóa',
+                      granted: _bgPermStatus.lockScreenNotifAllowed,
+                      grantedLabel:
+                          'Đã bật (nếu HyperOS vẫn ẩn, bấm "Mở" → kiểm tra kênh Màn hình khóa)',
+                      missingLabel:
+                          'Đang bị tắt — bấm "Cấp quyền" → bật "Thông báo trên Màn hình khóa"',
+                      grantedActionLabel: 'Mở',
+                      onTapFix: () async {
+                        await BackgroundPermissionService.instance
+                            .openLiveLessonChannelSettings();
                         await _refreshBgPermissions();
                       },
                     ),
