@@ -486,6 +486,7 @@ class MainActivity : FlutterActivity() {{
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {{
         super.configureFlutterEngine(flutterEngine)
+        try {{ LiveLessonNotificationHelper.registerScreenOffHook(applicationContext) }} catch (_: Throwable) {{}}
         try {{ VnEduBgWorker.ensureScheduled(applicationContext) }} catch (_: Throwable) {{}}
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler {{ call, result ->
@@ -660,10 +661,18 @@ class MainActivity : FlutterActivity() {{
                                 }}
                             }}
                             if (!opened) {{
+                                val mfg = (Build.MANUFACTURER ?: "").lowercase()
+                                val isXiaomi = mfg.contains("xiaomi") || mfg.contains("redmi") || mfg.contains("poco")
                                 val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
-                                    Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {{
-                                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
-                                        putExtra(Settings.EXTRA_CHANNEL_ID, LiveLessonNotificationHelper.CHANNEL_ID_LOCKSCREEN)
+                                    if (isXiaomi) {{
+                                        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {{
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                        }}
+                                    }} else {{
+                                        Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS).apply {{
+                                            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                            putExtra(Settings.EXTRA_CHANNEL_ID, LiveLessonNotificationHelper.CHANNEL_ID_LOCKSCREEN)
+                                        }}
                                     }}
                                 }} else {{
                                     Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
@@ -13268,6 +13277,7 @@ import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.KeyguardManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -13276,21 +13286,26 @@ import android.content.IntentFilter
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import org.json.JSONArray
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 object LiveLessonNotificationHelper {
     const val ACTION_REFRESH_LIVE_LESSON = "vn.dnt.vnedutools.ACTION_REFRESH_LIVE_LESSON"
-    const val CHANNEL_ID_LOCKSCREEN = "dnt_live_lesson_lock_v3"
+    const val CHANNEL_ID_LOCKSCREEN = "dnt_live_lesson_lock_v4"
     private const val NOTIF_ID = 8900
+    private const val NOTIF_ID_ALT = 8901
     private const val CHANNEL_ID_SHADE = "dnt_live_lesson_shade_v1"
     private const val LEGACY_CHANNEL_ID_1 = "dnt_live_lesson_v1"
     private const val LEGACY_CHANNEL_ID_2 = "dnt_live_lesson_v2"
+    private const val LEGACY_CHANNEL_ID_3 = "dnt_live_lesson_lock_v3"
     private const val PREFS_NAME = "dnt_live_lesson_notif"
     private val screenReceiverRegistered = AtomicBoolean(false)
+    private val lastLockRepostMs = AtomicLong(0L)
 
     fun registerScreenOffHook(context: Context) {
         if (!screenReceiverRegistered.compareAndSet(false, true)) return
@@ -13298,21 +13313,44 @@ object LiveLessonNotificationHelper {
         try {
             val receiver = object : BroadcastReceiver() {
                 override fun onReceive(ctx: Context?, intent: Intent?) {
-                    if (intent?.action != Intent.ACTION_SCREEN_OFF) return
+                    val act = intent?.action ?: return
+                    if (act != Intent.ACTION_SCREEN_OFF && act != Intent.ACTION_SCREEN_ON) return
                     val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                     val enabled = prefs.getBoolean("enabled", true)
                     val mode = prefs.getString("displayMode", if (enabled) "shade_and_lockscreen" else "off") ?: "shade_and_lockscreen"
                     if (!enabled || mode != "shade_and_lockscreen") return
-                    // Xiaomi HyperOS/MIUI hides notifications posted while unlocked once the screen locks.
-                    // Re-posting 700ms after ACTION_SCREEN_OFF makes it arrive ON the lock screen!
-                    Handler(Looper.getMainLooper()).postDelayed({
+                    if (act == Intent.ACTION_SCREEN_ON) {
+                        val km = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        if (km == null || !km.isKeyguardLocked) return
+                        val now = System.currentTimeMillis()
+                        if (now - lastLockRepostMs.get() < 3_000L) return
+                        lastLockRepostMs.set(now)
                         try {
                             refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
                         } catch (_: Throwable) {}
-                    }, 700L)
+                        return
+                    }
+                    // ACTION_SCREEN_OFF: hold brief PARTIAL_WAKE_LOCK so CPU doesn't sleep before delayed repost!
+                    val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val wl = try {
+                        pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vnedu_dnt:live_lesson_lock")?.apply {
+                            acquire(2_500L)
+                        }
+                    } catch (_: Throwable) { null }
+                    Handler(Looper.getMainLooper()).postDelayed({
+                        try {
+                            lastLockRepostMs.set(System.currentTimeMillis())
+                            refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
+                        } catch (_: Throwable) {} finally {
+                            try { if (wl?.isHeld == true) wl.release() } catch (_: Throwable) {}
+                        }
+                    }, 600L)
                 }
             }
-            val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_SCREEN_OFF)
+                addAction(Intent.ACTION_SCREEN_ON)
+            }
             if (Build.VERSION.SDK_INT >= 33) {
                 appCtx.registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
             } else {
@@ -13372,6 +13410,7 @@ object LiveLessonNotificationHelper {
         try {
             val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NOTIF_ID)
+            nm?.cancel(NOTIF_ID_ALT)
         } catch (_: Throwable) {}
         try {
             val am = appCtx.getSystemService(Context.ALARM_SERVICE) as? AlarmManager
@@ -13418,6 +13457,7 @@ object LiveLessonNotificationHelper {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             try { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_1) } catch (_: Throwable) {}
             try { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_2) } catch (_: Throwable) {}
+            try { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_3) } catch (_: Throwable) {}
             val chLock = NotificationChannel(
                 CHANNEL_ID_LOCKSCREEN,
                 "Tiết dạy đang/sắp tới (Màn hình khóa)",
@@ -13525,7 +13565,10 @@ object LiveLessonNotificationHelper {
         ensureChannels(nm)
 
         if (current == null && next == null) {
-            try { nm.cancel(NOTIF_ID) } catch (_: Throwable) {}
+            try {
+                nm.cancel(NOTIF_ID)
+                nm.cancel(NOTIF_ID_ALT)
+            } catch (_: Throwable) {}
             val tomorrow = Calendar.getInstance().apply {
                 add(Calendar.DAY_OF_YEAR, 1)
                 set(Calendar.HOUR_OF_DAY, 5)
@@ -13684,10 +13727,20 @@ object LiveLessonNotificationHelper {
         }
 
         try {
-            if (showOnLockScreen && forceRepostForLockScreen) {
-                try { nm.cancel(NOTIF_ID) } catch (_: Throwable) {}
+            val lastId = prefs.getInt("lastNotifId", NOTIF_ID)
+            val targetId = if (showOnLockScreen && forceRepostForLockScreen) {
+                val nextId = if (lastId == NOTIF_ID) NOTIF_ID_ALT else NOTIF_ID
+                try {
+                    nm.cancel(NOTIF_ID)
+                    nm.cancel(NOTIF_ID_ALT)
+                } catch (_: Throwable) {}
+                prefs.edit().putInt("lastNotifId", nextId).apply()
+                nextId
+            } else {
+                try { nm.cancel(if (lastId == NOTIF_ID) NOTIF_ID_ALT else NOTIF_ID) } catch (_: Throwable) {}
+                lastId
             }
-            nm.notify(NOTIF_ID, notif)
+            nm.notify(targetId, notif)
         } catch (_: Throwable) {}
 
         // Schedule exact next transition

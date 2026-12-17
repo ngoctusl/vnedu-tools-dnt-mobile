@@ -190,7 +190,7 @@ class BackgroundPermissionService {
 
     final prefs = await SharedPreferences.getInstance();
     final alreadyConfirmed =
-        prefs.getBool('dnt_live_lesson_lock_perm_confirmed_v3') == true;
+        prefs.getBool('dnt_live_lesson_lock_perm_confirmed_v4') == true;
 
     final missingHard = !appOk || !chOk || !lockOk || !xiaomiLockOk;
     final needXiaomiOnce = isXiaomi && !alreadyConfirmed;
@@ -199,13 +199,13 @@ class BackgroundPermissionService {
     }
     if (!context.mounted) return;
 
-    await prefs.setBool('dnt_live_lesson_lock_perm_confirmed_v3', true);
+    await prefs.setBool('dnt_live_lesson_lock_perm_confirmed_v4', true);
     if (!context.mounted) return;
 
     final needMiuiOtherPerm = isXiaomi && !xiaomiLockOk;
     final desc = needMiuiOtherPerm
         ? 'Điện thoại Xiaomi/HyperOS đang chặn hiển thị trên màn hình khóa. Bấm "Cấp quyền ngay" rồi bật mục "Hiển thị trên Màn hình khóa" (chỉ cần làm 1 lần).'
-        : 'Để tiết đang/sắp dạy hiển thị ngoài màn hình khóa, bấm "Cấp quyền ngay" rồi gạt bật "Thông báo trên Màn hình khóa" cho kênh này (chỉ cần làm 1 lần).';
+        : 'Để tiết đang/sắp dạy hiển thị ngoài màn hình khóa, bấm "Cấp quyền ngay" rồi bật mục "Thông báo trên Màn hình khóa" (chỉ cần làm 1 lần).';
 
     final ok = await showDialog<bool>(
       context: context,
