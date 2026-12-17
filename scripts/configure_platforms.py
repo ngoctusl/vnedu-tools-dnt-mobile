@@ -100,6 +100,7 @@ def configure_android():
                 '    <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>\n'
                 '    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>\n'
                 '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>\n'
+                '    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>\n'
                 '    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>\n'
                 '    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n'
                 '    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/>\n'
@@ -180,6 +181,19 @@ def configure_android():
                 '    </application>'
             )
             text = text.replace("    </application>", person_act, 1)
+        if "LiveLessonForegroundService" not in text:
+            live_svc = (
+                '        <service\n'
+                '            android:name=".LiveLessonForegroundService"\n'
+                '            android:exported="false"\n'
+                '            android:foregroundServiceType="specialUse">\n'
+                '            <property\n'
+                '                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"\n'
+                '                android:value="live_timetable_lockscreen" />\n'
+                '        </service>\n'
+                '    </application>'
+            )
+            text = text.replace("    </application>", live_svc, 1)
         if "IdPhotoStudioActivity" not in text:
             id_photo_act = (
                 '        <activity\n'
@@ -13102,7 +13116,7 @@ object LiveLessonNotificationHelper {
     const val ACTION_REFRESH_LIVE_LESSON = "vn.dnt.vnedutools.ACTION_REFRESH_LIVE_LESSON"
     const val ACTION_TEST_LOCKSCREEN_LIVE_LESSON = "vn.dnt.vnedutools.ACTION_TEST_LOCKSCREEN_LIVE_LESSON"
     const val CHANNEL_ID_LOCKSCREEN = "dnt_live_lesson_lock_v4"
-    private const val NOTIF_ID = 8900
+    const val NOTIF_ID = 8900
     private const val NOTIF_ID_ALT = 8901
     private const val TEST_NOTIF_ID = 8902
     private const val CHANNEL_ID_SHADE = "dnt_live_lesson_shade_v1"
@@ -13112,6 +13126,7 @@ object LiveLessonNotificationHelper {
     private const val PREFS_NAME = "dnt_live_lesson_notif"
     private val screenReceiverRegistered = AtomicBoolean(false)
     private val lastScreenOnRepostMs = AtomicLong(0L)
+    @Volatile var lastBuiltNotif: Notification? = null
 
     fun registerScreenOffHook(context: Context) {
         if (!screenReceiverRegistered.compareAndSet(false, true)) return
@@ -13297,8 +13312,31 @@ object LiveLessonNotificationHelper {
         refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = (safeMode == "shade_and_lockscreen"))
     }
 
+    fun stopServiceIfRunning(context: Context) {
+        try {
+            context.applicationContext.stopService(Intent(context.applicationContext, LiveLessonForegroundService::class.java))
+        } catch (_: Throwable) {}
+    }
+
+    fun startOrUpdateService(context: Context, forceRepost: Boolean = false) {
+        val appCtx = context.applicationContext
+        try {
+            val svcIntent = Intent(appCtx, LiveLessonForegroundService::class.java).apply {
+                putExtra("forceRepost", forceRepost)
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                appCtx.startForegroundService(svcIntent)
+            } else {
+                appCtx.startService(svcIntent)
+            }
+        } catch (_: Throwable) {
+            // Fallback if Android 12+ blocks background FGS start
+        }
+    }
+
     fun cancelAll(context: Context) {
         val appCtx = context.applicationContext
+        stopServiceIfRunning(appCtx)
         try {
             val nm = appCtx.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
             nm?.cancel(NOTIF_ID)
@@ -13457,6 +13495,7 @@ object LiveLessonNotificationHelper {
         ensureChannels(nm)
 
         if (current == null && next == null) {
+            stopServiceIfRunning(appCtx)
             try {
                 nm.cancel(NOTIF_ID)
                 nm.cancel(NOTIF_ID_ALT)
@@ -13584,8 +13623,7 @@ object LiveLessonNotificationHelper {
         val activeChannelId = if (showOnLockScreen) CHANNEL_ID_LOCKSCREEN else CHANNEL_ID_SHADE
 
         val notif = if (showOnLockScreen) {
-            // CRITICAL for Xiaomi HyperOS/MIUI & Android 13+:
-            // setOngoing(false) is required because HyperOS strips ongoing notifications from Lock Screen!
+            // ForegroundService + CATEGORY_STATUS + VISIBILITY_PUBLIC (same pattern as Ampere on HyperOS!)
             val publicNotif = NotificationCompat.Builder(appCtx, activeChannelId)
                 .setSmallIcon(iconRes)
                 .setContentTitle(title)
@@ -13593,9 +13631,9 @@ object LiveLessonNotificationHelper {
                 .setSubText(subText)
                 .setStyle(bigStyle)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setOngoing(false)
+                .setOngoing(true)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(!forceRepostForLockScreen)
                 .setShowWhen(true)
@@ -13610,10 +13648,10 @@ object LiveLessonNotificationHelper {
                 .setSubText(subText)
                 .setStyle(bigStyle)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_REMINDER)
+                .setCategory(NotificationCompat.CATEGORY_STATUS)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPublicVersion(publicNotif)
-                .setOngoing(false)
+                .setOngoing(true)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(!forceRepostForLockScreen)
                 .setShowWhen(true)
@@ -13639,22 +13677,16 @@ object LiveLessonNotificationHelper {
                 .build()
         }
 
-        try {
-            val lastId = prefs.getInt("lastNotifId", NOTIF_ID)
-            val targetId = if (showOnLockScreen && forceRepostForLockScreen) {
-                val nextId = if (lastId == NOTIF_ID) NOTIF_ID_ALT else NOTIF_ID
-                try {
-                    nm.cancel(NOTIF_ID)
-                    nm.cancel(NOTIF_ID_ALT)
-                } catch (_: Throwable) {}
-                prefs.edit().putInt("lastNotifId", nextId).apply()
-                nextId
-            } else {
-                try { nm.cancel(if (lastId == NOTIF_ID) NOTIF_ID_ALT else NOTIF_ID) } catch (_: Throwable) {}
-                lastId
-            }
-            nm.notify(targetId, notif)
-        } catch (_: Throwable) {}
+        lastBuiltNotif = notif
+        if (showOnLockScreen) {
+            try { nm.cancel(NOTIF_ID_ALT) } catch (_: Throwable) {}
+            try { nm.notify(NOTIF_ID, notif) } catch (_: Throwable) {}
+            startOrUpdateService(appCtx, forceRepostForLockScreen)
+        } else {
+            stopServiceIfRunning(appCtx)
+            try { nm.cancel(NOTIF_ID_ALT) } catch (_: Throwable) {}
+            try { nm.notify(NOTIF_ID, notif) } catch (_: Throwable) {}
+        }
 
         // Schedule exact next transition
         val nextWakeMin = if (current != null) {
@@ -13678,6 +13710,154 @@ object LiveLessonNotificationHelper {
 """.replace("__PKG__", pkg_name)
     (target.parent / "LiveLessonNotificationHelper.kt").write_text(live_lesson_kt, encoding="utf-8")
     print("[OK] Generated LiveLessonNotificationHelper.kt")
+    live_lesson_svc_kt = r"""package __PKG__
+
+import android.app.KeyguardManager
+import android.app.Notification
+import android.app.NotificationManager
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import androidx.core.app.NotificationCompat
+import java.util.concurrent.atomic.AtomicLong
+
+class LiveLessonForegroundService : Service() {
+    private var screenReceiver: BroadcastReceiver? = null
+    private val lastScreenOnMs = AtomicLong(0L)
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        registerLockReceiver()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val prefs = applicationContext.getSharedPreferences("dnt_live_lesson_notif", Context.MODE_PRIVATE)
+        val enabled = prefs.getBoolean("enabled", true)
+        val mode = prefs.getString("displayMode", if (enabled) "shade_and_lockscreen" else "off") ?: "shade_and_lockscreen"
+        if (!enabled || mode != "shade_and_lockscreen") {
+            stopSelfSafely()
+            return START_NOT_STICKY
+        }
+        LiveLessonNotificationHelper.ensureChannelsPublic(applicationContext)
+        val notif = LiveLessonNotificationHelper.lastBuiltNotif ?: buildFallbackNotif()
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(
+                    LiveLessonNotificationHelper.NOTIF_ID,
+                    notif,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+                )
+            } else {
+                startForeground(LiveLessonNotificationHelper.NOTIF_ID, notif)
+            }
+        } catch (_: Throwable) {
+            try {
+                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                nm?.notify(LiveLessonNotificationHelper.NOTIF_ID, notif)
+            } catch (_: Throwable) {}
+        }
+        return START_STICKY
+    }
+
+    private fun buildFallbackNotif(): Notification {
+        val iconRes = resources.getIdentifier("ic_launcher", "mipmap", packageName)
+            .takeIf { it != 0 } ?: android.R.drawable.ic_lock_idle_alarm
+        return NotificationCompat.Builder(this, LiveLessonNotificationHelper.CHANNEL_ID_LOCKSCREEN)
+            .setSmallIcon(iconRes)
+            .setContentTitle("VnEdu Tools DNT")
+            .setContentText("Đang theo dõi lịch dạy hôm nay")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setOngoing(true)
+            .build()
+    }
+
+    private fun registerLockReceiver() {
+        if (screenReceiver != null) return
+        val appCtx = applicationContext
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                val act = intent?.action ?: return
+                if (act != Intent.ACTION_SCREEN_OFF && act != Intent.ACTION_SCREEN_ON) return
+                val prefs = appCtx.getSharedPreferences("dnt_live_lesson_notif", Context.MODE_PRIVATE)
+                val enabled = prefs.getBoolean("enabled", true)
+                val mode = prefs.getString("displayMode", if (enabled) "shade_and_lockscreen" else "off") ?: "shade_and_lockscreen"
+                if (!enabled || mode != "shade_and_lockscreen") return
+                if (act == Intent.ACTION_SCREEN_ON) {
+                    val km = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                    if (km == null || !km.isKeyguardLocked) return
+                    val now = System.currentTimeMillis()
+                    if (now - lastScreenOnMs.get() < 1_000L) return
+                    lastScreenOnMs.set(now)
+                    try {
+                        LiveLessonNotificationHelper.refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
+                    } catch (_: Throwable) {}
+                    return
+                }
+                val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val wl = try {
+                    pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vnedu_dnt:live_fgs_lock")?.apply {
+                        acquire(3_000L)
+                    }
+                } catch (_: Throwable) { null }
+                Handler(Looper.getMainLooper()).postDelayed({
+                    try {
+                        LiveLessonNotificationHelper.refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
+                    } catch (_: Throwable) {} finally {
+                        try { if (wl?.isHeld == true) wl.release() } catch (_: Throwable) {}
+                    }
+                }, 1_000L)
+            }
+        }
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        try {
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("UnspecifiedRegisterReceiverFlag")
+                registerReceiver(receiver, filter)
+            }
+            screenReceiver = receiver
+        } catch (_: Throwable) {}
+    }
+
+    private fun stopSelfSafely() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        } catch (_: Throwable) {}
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        try {
+            screenReceiver?.let { unregisterReceiver(it) }
+        } catch (_: Throwable) {}
+        screenReceiver = null
+        super.onDestroy()
+    }
+}
+""".replace("__PKG__", pkg_name)
+    (target.parent / "LiveLessonForegroundService.kt").write_text(live_lesson_svc_kt, encoding="utf-8")
+    print("[OK] Generated LiveLessonForegroundService.kt")
     print("[OK] Generated OfflineExamOcrEngine.kt and OfflineOmrScanner.kt")
     print(f"[OK] Wrote {target.parent / 'ReminderAlertActivity.kt'}")
 
