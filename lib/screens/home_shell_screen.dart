@@ -741,7 +741,17 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
               if (n.isNotEmpty) names.add(n);
             }
+            bool isGvcnAlreadySigned(Map<String, dynamic> it) {
+              final dk = it['gvcn_da_ky'] ?? it['da_ky_gvcn'] ?? it['da_ky'];
+              if (dk == 1 || dk == '1' || dk == true) return true;
+              final st = (it['trang_thai_ky_gvcn'] ?? it['trang_thai_gvcn'] ?? it['trang_thai_ky'] ?? '').toString().trim();
+              if (st == '2' || st.toLowerCase().contains('đã ký')) return true;
+              final nk = (it['ngay_ky_gvcn'] ?? it['thoi_gian_ky_gvcn'] ?? '').toString().trim();
+              if (nk.isNotEmpty && nk != 'null' && nk != '0') return true;
+              return false;
+            }
             for (final it in gvcnItems) {
+              if (isGvcnAlreadySigned(it)) continue;
               final soMon = (it['so_mon_ky'] ?? '').toString().trim();
               final parts = soMon.split('/');
               if (parts.length == 2) {
@@ -935,7 +945,17 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
             if (n.isNotEmpty) names.add(n);
           }
+          bool isGvcnAlreadySigned(Map<String, dynamic> it) {
+            final dk = it['gvcn_da_ky'] ?? it['da_ky_gvcn'] ?? it['da_ky'];
+            if (dk == 1 || dk == '1' || dk == true) return true;
+            final st = (it['trang_thai_ky_gvcn'] ?? it['trang_thai_gvcn'] ?? it['trang_thai_ky'] ?? '').toString().trim();
+            if (st == '2' || st.toLowerCase().contains('đã ký')) return true;
+            final nk = (it['ngay_ky_gvcn'] ?? it['thoi_gian_ky_gvcn'] ?? '').toString().trim();
+            if (nk.isNotEmpty && nk != 'null' && nk != '0') return true;
+            return false;
+          }
           for (final it in gvcnItems) {
+            if (isGvcnAlreadySigned(it)) continue;
             final soMon = (it['so_mon_ky'] ?? '').toString().trim();
             final parts = soMon.split('/');
             if (parts.length == 2) {

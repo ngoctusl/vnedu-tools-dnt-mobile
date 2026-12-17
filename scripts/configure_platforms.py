@@ -13182,9 +13182,10 @@ import java.util.Locale
 object LiveLessonNotificationHelper {
     const val ACTION_REFRESH_LIVE_LESSON = "vn.dnt.vnedutools.ACTION_REFRESH_LIVE_LESSON"
     private const val NOTIF_ID = 8900
-    private const val CHANNEL_ID_LOCKSCREEN = "dnt_live_lesson_v2"
+    private const val CHANNEL_ID_LOCKSCREEN = "dnt_live_lesson_lock_v3"
     private const val CHANNEL_ID_SHADE = "dnt_live_lesson_shade_v1"
-    private const val LEGACY_CHANNEL_ID = "dnt_live_lesson_v1"
+    private const val LEGACY_CHANNEL_ID_1 = "dnt_live_lesson_v1"
+    private const val LEGACY_CHANNEL_ID_2 = "dnt_live_lesson_v2"
     private const val PREFS_NAME = "dnt_live_lesson_notif"
 
     private data class LessonItem(
@@ -13273,7 +13274,8 @@ object LiveLessonNotificationHelper {
 
     private fun ensureChannels(nm: NotificationManager) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            try { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID) } catch (_: Throwable) {}
+            try { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_1) } catch (_: Throwable) {}
+            try { nm.deleteNotificationChannel(LEGACY_CHANNEL_ID_2) } catch (_: Throwable) {}
             val chLock = NotificationChannel(
                 CHANNEL_ID_LOCKSCREEN,
                 "Tiết dạy đang/sắp tới (Màn hình khóa)",
@@ -13282,8 +13284,8 @@ object LiveLessonNotificationHelper {
                 description = "Hiển thị nhanh tiết đang dạy hoặc sắp tới trên thanh thông báo & màn hình khóa"
                 setSound(null, null)
                 enableVibration(false)
-                enableLights(false)
-                setShowBadge(false)
+                enableLights(true)
+                setShowBadge(true)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
             nm.createNotificationChannel(chLock)
@@ -13484,6 +13486,8 @@ object LiveLessonNotificationHelper {
         val activeChannelId = if (showOnLockScreen) CHANNEL_ID_LOCKSCREEN else CHANNEL_ID_SHADE
 
         val notif = if (showOnLockScreen) {
+            // CRITICAL for Xiaomi HyperOS/MIUI & Android 13+:
+            // setOngoing(false) is required because HyperOS strips ongoing notifications from Lock Screen!
             val publicNotif = NotificationCompat.Builder(appCtx, activeChannelId)
                 .setSmallIcon(iconRes)
                 .setContentTitle(title)
@@ -13491,12 +13495,13 @@ object LiveLessonNotificationHelper {
                 .setSubText(subText)
                 .setStyle(bigStyle)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setOngoing(true)
+                .setOngoing(false)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(true)
+                .setWhen(System.currentTimeMillis())
                 .setContentIntent(contentPi)
                 .build()
 
@@ -13507,13 +13512,14 @@ object LiveLessonNotificationHelper {
                 .setSubText(subText)
                 .setStyle(bigStyle)
                 .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_EVENT)
+                .setCategory(NotificationCompat.CATEGORY_REMINDER)
                 .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                 .setPublicVersion(publicNotif)
-                .setOngoing(true)
+                .setOngoing(false)
                 .setAutoCancel(false)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(true)
+                .setWhen(System.currentTimeMillis())
                 .setContentIntent(contentPi)
                 .build()
         } else {

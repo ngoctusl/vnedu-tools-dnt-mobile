@@ -5538,7 +5538,8 @@
                     ? rawHrStr.split(/[,;\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean)
                     : (st.schoolClassesInfo?.homeroomClasses || []).map(x => String(x.tenLop || '').trim().toUpperCase()).filter(Boolean);
                 const gvcnTextRaw = String(cfg.yKienNhanXet || cfg.noiDungGVCN || 'Lớp ngoan, tích cực học tập. Duy trì tốt nề nếp.').trim();
-                const ghiDeGVCN = cfg.ghiDeGVCN === true;
+                // Khi chạy ký tự động ngầm (isSilentAuto), KHÔNG BAO GIỜ ghi đè nhận xét GVCN đã có để tránh báo lặp liên tục
+                const ghiDeGVCN = !isSilentAuto && cfg.ghiDeGVCN === true;
 
                 if (hrLops.length > 0 && gvcnTextRaw) {
                     const gvcnWeeks = (targetWeek && targetWeek !== 'ALL')
@@ -5560,13 +5561,23 @@
                                     const sdbUrl = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${capHoc}&lopHoc=${clsObj.id}&khoiHoc=${khoiNum}&tuanHoc=${wNum}&my_token=${encodeURIComponent(token)}&app_nam_hoc=${year}`;
                                     const rHtml = await fetch(sdbUrl, { credentials: 'include' });
                                     if (rHtml.ok) {
-                                        const dHtml = new DOMParser().parseFromString(await rHtml.text(), 'text/html');
-                                        const ykEl = dHtml.querySelector('p.ykien_gvcn, .ykien_gvcn');
-                                        const ykTxt = (ykEl?.innerText || '')
-                                            .replace(/ý kiến (nhận xét )?(của )?(giáo viên chủ nhiệm|gvcn)\s*:?/gi, '')
-                                            .replace(/nhận xét (của )?(giáo viên chủ nhiệm|gvcn)\s*:?/gi, '')
-                                            .replace(/[._\-…\s]+/g, '').trim();
-                                        if (ykTxt.length > 2) alreadyHasYkien = true;
+                                        const rawHtml = await rHtml.text();
+                                        const dHtml = new DOMParser().parseFromString(rawHtml, 'text/html');
+                                        // PHẢI dùng textContent (không dùng innerText trên DOMParser detached document vì innerText luôn trả về rỗng!)
+                                        const ykNodes = dHtml.querySelectorAll('p.ykien_gvcn, .ykien_gvcn, textarea[name*="ykien"], input[name*="ykien"], #ykien_gvcn, [id*="ykien_gvcn"]');
+                                        for (const ykEl of ykNodes) {
+                                            const rawVal = (ykEl.tagName === 'TEXTAREA' || ykEl.tagName === 'INPUT')
+                                                ? (ykEl.value || ykEl.getAttribute('value') || ykEl.textContent || '')
+                                                : (ykEl.textContent || '');
+                                            const ykTxt = String(rawVal)
+                                                .replace(/ý kiến (nhận xét )?(của )?(giáo viên chủ nhiệm|gvcn)\s*:?/gi, '')
+                                                .replace(/nhận xét (của )?(giáo viên chủ nhiệm|gvcn)\s*:?/gi, '')
+                                                .replace(/[._\-…\s]+/g, '').trim();
+                                            if (ykTxt.length > 2) {
+                                                alreadyHasYkien = true;
+                                                break;
+                                            }
+                                        }
                                     }
                                 } catch (_) {}
                             }
