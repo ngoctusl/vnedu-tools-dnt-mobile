@@ -107,6 +107,12 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
   String _itemKey(Map<String, dynamic> m) => '${_itemRole(m)}_${_itemId(m)}';
 
+  bool _isWaitingConfirm(Map<String, dynamic> m) {
+    if ((m['wait_confirm']?.toString() ?? '') == '1') return true;
+    final st = (m['str_status'] ?? '').toString().toLowerCase();
+    return st.contains('chờ duyệt') || st.contains('đang ký số');
+  }
+
   String _roleShortLabel(int role) {
     switch (role) {
       case 2:
@@ -464,6 +470,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
     });
 
     try {
+      final hashedByRole = <int, List<Map<String, dynamic>>>{};
       final hashedItems = <Map<String, dynamic>>[];
       final submittedByRole = <int, List<String>>{};
       int totalPlanned = 0;
@@ -579,12 +586,18 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
             if (raw is List) {
               for (final item in raw) {
                 if (item is Map) {
-                  hashedItems.add(Map<String, dynamic>.from(item));
+                  final map = Map<String, dynamic>.from(item);
+                  map.putIfAbsent('role', () => role);
+                  hashedItems.add(map);
+                  hashedByRole.putIfAbsent(role, () => <Map<String, dynamic>>[]).add(map);
                   addedFromHash++;
                 }
               }
             } else if (raw is Map && raw.isNotEmpty) {
-              hashedItems.add(Map<String, dynamic>.from(raw));
+              final map = Map<String, dynamic>.from(raw);
+              map.putIfAbsent('role', () => role);
+              hashedItems.add(map);
+              hashedByRole.putIfAbsent(role, () => <Map<String, dynamic>>[]).add(map);
               addedFromHash++;
             }
           }
@@ -630,17 +643,24 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
         bool signFinished = false;
         bool smartCaOpened = false;
-        final signPayload = <String, dynamic>{
-          'data': hashedItems,
-          'smartcaaccount': acc,
-          'smartcaseri': seri,
-        };
-        if (submittedByRole.length == 1) {
-          signPayload['role'] = submittedByRole.keys.first;
+        Future<Map<String, dynamic>> sendAllRoles() async {
+          Map<String, dynamic> lastRes = {'ok': true};
+          for (final roleEntry in hashedByRole.entries) {
+            if (_cancelRequested || !mounted) break;
+            final res = await widget.onBridgeCall('MOBILE_SDTH_SIGN_HASH', {
+              'data': roleEntry.value,
+              'role': roleEntry.key,
+              'smartcaaccount': acc,
+              'smartcaseri': seri,
+            });
+            lastRes = res;
+            if (res['ok'] != true) {
+              return res;
+            }
+          }
+          return lastRes;
         }
-        final signFuture = widget
-            .onBridgeCall('MOBILE_SDTH_SIGN_HASH', signPayload)
-            .whenComplete(() => signFinished = true);
+        final signFuture = sendAllRoles().whenComplete(() => signFinished = true);
 
         // Chờ tối đa 4.5s để request smartca.sign hoàn tất trên foreground (tránh HyperOS đóng băng WebView khi chuyển app quá sớm)
         await Future.any([
@@ -739,6 +759,16 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
               });
               if (_cancelRequested || !mounted) break;
 
+              // Gọi getFileKySoSmartCa với check=1 & smartcaaccount giống luồng xác nhận của web vnEdu (cập nhật version PDF đã ký)
+              await widget.onBridgeCall('MOBILE_SDTH_GET_FILES', {
+                'listId': listIdsForUpdate,
+                'check': '1',
+                'role': role,
+                'objectType': '33',
+                'smartcaaccount': acc,
+              });
+              if (_cancelRequested || !mounted) break;
+
               // Kiểm tra lại danh sách chưa ký để xác nhận tệp đã rời trạng thái chờ duyệt
               final listChk = await widget.onBridgeCall('MOBILE_SDTH_LIST', {
                 'role': role,
@@ -815,7 +845,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
     final acc = _accountCtrl.text.trim();
     final waitingByRole = <int, List<dynamic>>{};
     for (final m in _items) {
-      if ((m['wait_confirm']?.toString() ?? '') == '1') {
+      if (_isWaitingConfirm(m)) {
         final id = _itemId(m);
         if (id.isNotEmpty) {
           waitingByRole.putIfAbsent(_itemRole(m), () => <dynamic>[]).add(int.tryParse(id) ?? id);
@@ -838,6 +868,13 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
           'listId': entry.value,
           'check': '1',
           'role': entry.key,
+          'smartcaaccount': acc,
+        });
+        await widget.onBridgeCall('MOBILE_SDTH_GET_FILES', {
+          'listId': entry.value,
+          'check': '1',
+          'role': entry.key,
+          'objectType': '33',
           'smartcaaccount': acc,
         });
       }
@@ -1211,7 +1248,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
             ),
           ),
 
-        if (!_loading && !_signing && _trangThaiKy == 1 && _items.any((m) => (m['wait_confirm']?.toString() ?? '') == '1'))
+        if (!_loading && !_signing && _trangThaiKy == 1 && _items.any(_isWaitingConfirm))
           Container(
             width: double.infinity,
             margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
@@ -1317,7 +1354,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                             final tuanKy = _pick(m, ['hoc_ky', 'tuan']);
                             final soMonKy = _pick(m, ['so_mon_ky']);
                             final gvcnName = _pick(m, ['gvcn_name']);
-                            final isWaitingConfirm = (m['wait_confirm']?.toString() ?? '') == '1';
+                            final isWaitingConfirm = _isWaitingConfirm(m);
                             final selected = _selectedIds.contains(key);
                             final checkingMonPhu = _monPhuLoadingIds.contains(key);
                             final monPhuInfo = _monPhuCache[key];
@@ -1366,9 +1403,9 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                                       ? (v) {
                                           setState(() {
                                             if (v == true) {
-                                              _selectedIds.add(id);
+                                              _selectedIds.add(key);
                                             } else {
-                                              _selectedIds.remove(id);
+                                              _selectedIds.remove(key);
                                             }
                                           });
                                         }

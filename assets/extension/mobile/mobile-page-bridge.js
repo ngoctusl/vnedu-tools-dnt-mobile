@@ -129,6 +129,7 @@
     if (Array.isArray(json.result)) return json.result;
     if (Array.isArray(json.items)) return json.items;
     if (json.data && typeof json.data === 'object') {
+      if (Array.isArray(json.data.data)) return json.data.data;
       if (Array.isArray(json.data.aRoot)) return json.data.aRoot;
       if (Array.isArray(json.data.rows)) return json.data.rows;
       if (Array.isArray(json.data.items)) return json.data.items;
@@ -1176,15 +1177,44 @@
     const origin = getOrigin();
     const { token, uid, year } = await getAuthContext();
     if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
+    const isCheckMode = payload.check !== undefined && payload.check !== null && String(payload.check).trim() !== '';
+    if (!isCheckMode) {
+      try {
+        const capUrl = `${origin}/v5/?call=app.kyso.serv.file.checkDungLuongHss&my_token=${encodeURIComponent(token)}&my_user_id=${encodeURIComponent(String(uid || ''))}&app_nam_hoc=${encodeURIComponent(year)}`;
+        const capResp = await fetch(capUrl, {
+          method: 'GET',
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        const capTxt = await capResp.text();
+        let capJson = null;
+        try { capJson = JSON.parse(capTxt); } catch (_) {}
+        if (capJson && (capJson.success === false || capJson.success === 0 || capJson.success === '0')) {
+          return {
+            ok: false,
+            error: capJson.msg || capJson.message || 'Dung lượng lưu trữ hồ sơ số không đủ.',
+            raw: capJson,
+          };
+        }
+      } catch (_) {}
+    }
     const listId = Array.isArray(payload.listId) ? payload.listId : [];
-    const body = new URLSearchParams({
+    const params = {
       my_token: token,
       my_user_id: String(uid || ''),
       app_nam_hoc: year,
       list_id: JSON.stringify(listId),
-      role: String(payload.role ?? '1'),
-      object_type: String(payload.objectType || '33'),
-    });
+    };
+    if (isCheckMode) {
+      params.check = String(payload.check).trim();
+    }
+    params.role = String(payload.role ?? '1');
+    params.object_type = String(payload.objectType || '33');
+    const smartcaaccount = String(payload.smartcaaccount || '').trim();
+    if (isCheckMode && smartcaaccount) {
+      params.smartcaaccount = smartcaaccount;
+    }
+    const body = new URLSearchParams(params);
     const url = `${origin}/v5/?call=app.kyso.hocba.serv.smartca.getFileKySoSmartCa&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
     const resp = await fetch(url, {
       method: 'POST',
@@ -1224,7 +1254,16 @@
         chrome.storage.local.set({ dntSmartCaConfig: { smartcaaccount, smartcaseri } });
       } catch (_) {}
     }
-    const dataKy = Array.isArray(payload.dataKy) ? payload.dataKy : [];
+    const yearNum = Number(year) || new Date().getFullYear();
+    const dataKy = (Array.isArray(payload.dataKy) ? payload.dataKy : []).map((item) => {
+      if (!item || typeof item !== 'object') return item;
+      return {
+        id: String(item.id ?? ''),
+        version: String(item.version ?? '1'),
+        itype: String(item.itype || 'pdf'),
+        nam_hoc: Number(item.nam_hoc) || yearNum,
+      };
+    });
     const body = new URLSearchParams({
       my_token: token,
       my_user_id: String(uid || ''),
@@ -1274,20 +1313,27 @@
     if (!token) return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu.' };
     const smartcaaccount = String(payload.smartcaaccount || '').trim();
     const smartcaseri = String(payload.smartcaseri || '').trim();
-    const items = Array.isArray(payload.data) ? payload.data : [];
-    if (items.length === 0) return { ok: false, error: 'Không có dữ liệu hash để gửi ký số.' };
-    const params = {
+    const rawItems = Array.isArray(payload.data) ? payload.data : [];
+    if (rawItems.length === 0) return { ok: false, error: 'Không có dữ liệu hash để gửi ký số.' };
+    const fallbackRole = payload.role !== undefined && payload.role !== null && String(payload.role).trim() !== ''
+      ? Number(payload.role)
+      : null;
+    const items = rawItems.map((it) => {
+      if (!it || typeof it !== 'object') return it;
+      const copy = { ...it };
+      if ((copy.role === undefined || copy.role === null || copy.role === '') && fallbackRole !== null && !Number.isNaN(fallbackRole)) {
+        copy.role = fallbackRole;
+      }
+      return copy;
+    });
+    const body = new URLSearchParams({
       my_token: token,
       my_user_id: String(uid || ''),
       app_nam_hoc: year,
       data: JSON.stringify(items),
       smartcaaccount,
       smartcaseri,
-    };
-    if (payload.role !== undefined && payload.role !== null && String(payload.role).trim() !== '') {
-      params.role = String(payload.role).trim();
-    }
-    const body = new URLSearchParams(params);
+    });
     const url = `${origin}/v5/?call=app.kyso.hocba.serv.smartca.sign&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
     const resp = await fetch(url, {
       method: 'POST',
