@@ -13274,6 +13274,8 @@ import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
 import android.text.style.StyleSpan
+import android.view.View
+import android.widget.RemoteViews
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -13703,34 +13705,20 @@ object LiveLessonNotificationHelper {
             }
         }
 
-        val isNight = (appCtx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
-        val colorSignedText = Color.parseColor(if (isNight) "#4ADE80" else "#15803D")
-        val colorDoneIcon = Color.parseColor(if (isNight) "#22C55E" else "#16A34A")
-        val colorCurrentIcon = Color.parseColor(if (isNight) "#38BDF8" else "#0284C7")
-        val colorNextIcon = Color.parseColor(if (isNight) "#FBBF24" else "#D97706")
-        val colorUpcomingIcon = Color.parseColor(if (isNight) "#94A3B8" else "#64748B")
-        val colorPpctBg = Color.parseColor(if (isNight) "#F59E0B" else "#FEF08A")
-        val colorPpctFg = Color.parseColor(if (isNight) "#0F172A" else "#92400E")
+        // Vibrant mid-tone palette legible on both HyperOS dark glass and light notification cards
+        val colorSignedText = Color.parseColor("#22C55E")
+        val colorDoneIcon = Color.parseColor("#22C55E")
+        val colorCurrentIcon = Color.parseColor("#0EA5E9")
+        val colorNextIcon = Color.parseColor("#F59E0B")
+        val colorUpcomingIcon = Color.parseColor("#94A3B8")
 
         val focus = current ?: next!!
         val monFocusShort = compactSubject(focus.mon)
         val metaFocus = listOf("T${focus.tiet}", focus.lop, monFocusShort).filter { it.isNotEmpty() }.joinToString(" • ")
 
-        val title = SpannableStringBuilder().apply {
-            if (current != null) {
-                val lead = "● Đang dạy:"
-                append(lead)
-                setSpan(ForegroundColorSpan(colorSignedText), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(StyleSpan(Typeface.BOLD), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                append(" ").append(metaFocus)
-            } else {
-                val lead = "→ ${next!!.startLabel}:"
-                append(lead)
-                setSpan(ForegroundColorSpan(colorNextIcon), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(StyleSpan(Typeface.BOLD), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                append(" ").append(metaFocus)
-            }
-        }
+        val leadText = if (current != null) "● Đang dạy:" else "→ ${next!!.startLabel}:"
+        val leadColor = if (current != null) colorSignedText else colorNextIcon
+        val plainTitle = "$leadText $metaFocus"
 
         val bodyText = if (focus.tenBai.isNotEmpty()) {
             focus.tenBai
@@ -13740,16 +13728,10 @@ object LiveLessonNotificationHelper {
             "Chuẩn bị vào tiết ${focus.tiet} • Lớp ${focus.lop}"
         }
 
-        val shortContent = SpannableStringBuilder().apply {
-            if (focus.ppct.isNotEmpty()) {
-                val badge = "\u00A0PPCT ${focus.ppct}\u00A0"
-                append(badge)
-                setSpan(BackgroundColorSpan(colorPpctBg), 0, badge.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(ForegroundColorSpan(colorPpctFg), 0, badge.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                setSpan(StyleSpan(Typeface.BOLD), 0, badge.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                append(" ")
-            }
-            append(bodyText)
+        val plainShortContent = if (focus.ppct.isNotEmpty()) {
+            "[PPCT ${focus.ppct}] $bodyText"
+        } else {
+            bodyText
         }
 
         val subText = if (current != null) {
@@ -13776,59 +13758,90 @@ object LiveLessonNotificationHelper {
 
         val expandedTitle = "📅 TKB $todayThuLabel, $todayShort (${todayLessons.size} tiết)"
 
-        val sb = SpannableStringBuilder()
-
-        fun appendSession(header: String, list: List<LessonItem>) {
-            if (list.isEmpty()) return
-            if (sb.isNotEmpty()) sb.append("\n")
-            sb.append(header).append(" (").append(list.size.toString()).append(" tiết):")
-            for (item in list) {
-                val isCurrent = current != null && item === current
-                val isNext = next != null && item === next
-                val isDone = nowMin >= item.endMin
-                val iconChar: String
-                val iconColor: Int
-                when {
-                    isCurrent -> {
-                        iconChar = "▸"
-                        iconColor = colorCurrentIcon
-                    }
-                    isNext -> {
-                        iconChar = "→"
-                        iconColor = colorNextIcon
-                    }
-                    isDone -> {
-                        iconChar = "✓"
-                        iconColor = colorDoneIcon
-                    }
-                    else -> {
-                        iconChar = "•"
-                        iconColor = colorUpcomingIcon
-                    }
+        fun buildCollapsedRv(): RemoteViews? {
+            return try {
+                val rv = RemoteViews(appCtx.packageName, R.layout.layout_live_lesson_collapsed)
+                rv.setTextViewText(R.id.tv_live_status_lead, leadText)
+                rv.setTextColor(R.id.tv_live_status_lead, leadColor)
+                rv.setTextViewText(R.id.tv_live_title_meta, metaFocus)
+                if (focus.ppct.isNotEmpty()) {
+                    rv.setViewVisibility(R.id.tv_live_ppct_badge, View.VISIBLE)
+                    rv.setTextViewText(R.id.tv_live_ppct_badge, "PPCT ${focus.ppct}")
+                } else {
+                    rv.setViewVisibility(R.id.tv_live_ppct_badge, View.GONE)
                 }
-                sb.append("\n")
-                val iconStart = sb.length
-                sb.append(iconChar)
-                val iconEnd = sb.length
-                sb.setSpan(ForegroundColorSpan(iconColor), iconStart, iconEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                sb.setSpan(StyleSpan(Typeface.BOLD), iconStart, iconEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-
-                val monShort = compactSubject(item.mon)
-                val rowStart = sb.length
-                sb.append(" T").append(item.tiet.toString())
-                    .append(" (").append(item.startLabel).append("–").append(item.endLabel).append(") ")
-                    .append(item.lop)
-                if (monShort.isNotEmpty()) sb.append(" • ").append(monShort)
-                if (isCurrent) sb.append(" [ĐANG DẠY]")
-                val rowEnd = sb.length
-                if (item.daKy) {
-                    sb.setSpan(ForegroundColorSpan(colorSignedText), rowStart, rowEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                }
+                rv.setTextViewText(R.id.tv_live_body_text, bodyText)
+                rv
+            } catch (_: Throwable) {
+                null
             }
         }
 
-        appendSession("☀️ BUỔI SÁNG", morningLessons)
-        appendSession("🌤️ BUỔI CHIỀU", afternoonLessons)
+        fun buildExpandedRv(): RemoteViews? {
+            return try {
+                val rv = RemoteViews(appCtx.packageName, R.layout.layout_live_lesson_expanded)
+                rv.setTextViewText(R.id.tv_live_expanded_title, expandedTitle)
+                rv.removeAllViews(R.id.ll_live_schedule_rows)
+
+                fun addSession(header: String, list: List<LessonItem>) {
+                    if (list.isEmpty()) return
+                    val hdrRv = RemoteViews(appCtx.packageName, R.layout.layout_live_lesson_session_header)
+                    hdrRv.setTextViewText(R.id.tv_live_session_header, "$header (${list.size} tiết):")
+                    rv.addView(R.id.ll_live_schedule_rows, hdrRv)
+
+                    for (item in list) {
+                        val isCurrent = current != null && item === current
+                        val isNext = next != null && item === next
+                        val isDone = nowMin >= item.endMin
+                        val iconChar: String
+                        val iconColor: Int
+                        when {
+                            isCurrent -> {
+                                iconChar = "▸"
+                                iconColor = colorCurrentIcon
+                            }
+                            isNext -> {
+                                iconChar = "→"
+                                iconColor = colorNextIcon
+                            }
+                            isDone -> {
+                                iconChar = "✓"
+                                iconColor = colorDoneIcon
+                            }
+                            else -> {
+                                iconChar = "•"
+                                iconColor = colorUpcomingIcon
+                            }
+                        }
+                        val monShort = compactSubject(item.mon)
+                        val rowText = buildString {
+                            append("T").append(item.tiet)
+                                .append(" (").append(item.startLabel).append("–").append(item.endLabel).append(") ")
+                                .append(item.lop)
+                            if (monShort.isNotEmpty()) append(" • ").append(monShort)
+                            if (isCurrent) append(" [ĐANG DẠY]")
+                        }
+                        val rowRv = RemoteViews(appCtx.packageName, R.layout.layout_live_lesson_row)
+                        rowRv.setTextViewText(R.id.tv_live_row_icon, iconChar)
+                        rowRv.setTextColor(R.id.tv_live_row_icon, iconColor)
+                        rowRv.setTextViewText(R.id.tv_live_row_text, rowText)
+                        if (item.daKy) {
+                            rowRv.setTextColor(R.id.tv_live_row_text, colorSignedText)
+                        }
+                        rv.addView(R.id.ll_live_schedule_rows, rowRv)
+                    }
+                }
+
+                addSession("☀️ BUỔI SÁNG", morningLessons)
+                addSession("🌤️ BUỔI CHIỀU", afternoonLessons)
+                rv
+            } catch (_: Throwable) {
+                null
+            }
+        }
+
+        val collapsedRv = buildCollapsedRv()
+        val expandedRv = buildExpandedRv()
 
         val launchIntent = Intent(appCtx, MainActivity::class.java).apply {
             action = "vn.dnt.vnedutools.OPEN_TIMETABLE"
@@ -13842,67 +13855,83 @@ object LiveLessonNotificationHelper {
         val iconRes = appCtx.resources.getIdentifier("ic_launcher", "mipmap", appCtx.packageName)
             .takeIf { it != 0 } ?: android.R.drawable.ic_lock_idle_alarm
 
-        val bigStyle = NotificationCompat.BigTextStyle()
-            .setBigContentTitle(expandedTitle)
-            .bigText(sb)
-            .setSummaryText("TKB hôm nay (${todayLessons.size} tiết)")
+        fun applyCustomOrFallback(b: NotificationCompat.Builder): NotificationCompat.Builder {
+            if (collapsedRv != null && expandedRv != null) {
+                b.setStyle(NotificationCompat.DecoratedCustomViewStyle())
+                    .setCustomContentView(collapsedRv)
+                    .setCustomBigContentView(expandedRv)
+            } else {
+                val fallbackSb = StringBuilder()
+                for (item in todayLessons) {
+                    if (fallbackSb.isNotEmpty()) fallbackSb.append("\n")
+                    fallbackSb.append("T").append(item.tiet).append(" (").append(item.startLabel).append("–").append(item.endLabel).append(") ").append(item.lop)
+                }
+                b.setStyle(
+                    NotificationCompat.BigTextStyle()
+                        .setBigContentTitle(expandedTitle)
+                        .bigText(fallbackSb.toString())
+                        .setSummaryText("TKB hôm nay (${todayLessons.size} tiết)")
+                )
+            }
+            return b
+        }
 
         val showOnLockScreen = displayMode != "shade_only"
         val activeChannelId = if (showOnLockScreen) CHANNEL_ID_LOCKSCREEN else CHANNEL_ID_SHADE
 
         val notif = if (showOnLockScreen) {
             // ForegroundService + CATEGORY_STATUS + VISIBILITY_PUBLIC (same pattern as Ampere on HyperOS!)
-            val publicNotif = NotificationCompat.Builder(appCtx, activeChannelId)
-                .setSmallIcon(iconRes)
-                .setContentTitle(title)
-                .setContentText(shortContent)
-                .setSubText(subText)
-                .setStyle(bigStyle)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_STATUS)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setOngoing(true)
-                .setAutoCancel(false)
-                .setOnlyAlertOnce(!forceRepostForLockScreen)
-                .setShowWhen(true)
-                .setWhen(System.currentTimeMillis())
-                .setContentIntent(contentPi)
-                .build()
+            val publicNotif = applyCustomOrFallback(
+                NotificationCompat.Builder(appCtx, activeChannelId)
+                    .setSmallIcon(iconRes)
+                    .setContentTitle(plainTitle)
+                    .setContentText(plainShortContent)
+                    .setSubText(subText)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setOngoing(true)
+                    .setAutoCancel(false)
+                    .setOnlyAlertOnce(!forceRepostForLockScreen)
+                    .setShowWhen(true)
+                    .setWhen(System.currentTimeMillis())
+                    .setContentIntent(contentPi)
+            ).build()
 
-            NotificationCompat.Builder(appCtx, activeChannelId)
-                .setSmallIcon(iconRes)
-                .setContentTitle(title)
-                .setContentText(shortContent)
-                .setSubText(subText)
-                .setStyle(bigStyle)
-                .setPriority(NotificationCompat.PRIORITY_HIGH)
-                .setCategory(NotificationCompat.CATEGORY_STATUS)
-                .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
-                .setPublicVersion(publicNotif)
-                .setOngoing(true)
-                .setAutoCancel(false)
-                .setOnlyAlertOnce(!forceRepostForLockScreen)
-                .setShowWhen(true)
-                .setWhen(System.currentTimeMillis())
-                .setContentIntent(contentPi)
-                .build()
+            applyCustomOrFallback(
+                NotificationCompat.Builder(appCtx, activeChannelId)
+                    .setSmallIcon(iconRes)
+                    .setContentTitle(plainTitle)
+                    .setContentText(plainShortContent)
+                    .setSubText(subText)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setPublicVersion(publicNotif)
+                    .setOngoing(true)
+                    .setAutoCancel(false)
+                    .setOnlyAlertOnce(!forceRepostForLockScreen)
+                    .setShowWhen(true)
+                    .setWhen(System.currentTimeMillis())
+                    .setContentIntent(contentPi)
+            ).build()
         } else {
-            NotificationCompat.Builder(appCtx, activeChannelId)
-                .setSmallIcon(iconRes)
-                .setContentTitle(title)
-                .setContentText(shortContent)
-                .setSubText(subText)
-                .setStyle(bigStyle)
-                .setPriority(NotificationCompat.PRIORITY_LOW)
-                .setCategory(NotificationCompat.CATEGORY_STATUS)
-                .setVisibility(NotificationCompat.VISIBILITY_SECRET)
-                .setOngoing(true)
-                .setAutoCancel(false)
-                .setOnlyAlertOnce(true)
-                .setSilent(true)
-                .setShowWhen(false)
-                .setContentIntent(contentPi)
-                .build()
+            applyCustomOrFallback(
+                NotificationCompat.Builder(appCtx, activeChannelId)
+                    .setSmallIcon(iconRes)
+                    .setContentTitle(plainTitle)
+                    .setContentText(plainShortContent)
+                    .setSubText(subText)
+                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                    .setVisibility(NotificationCompat.VISIBILITY_SECRET)
+                    .setOngoing(true)
+                    .setAutoCancel(false)
+                    .setOnlyAlertOnce(true)
+                    .setSilent(true)
+                    .setShowWhen(false)
+                    .setContentIntent(contentPi)
+            ).build()
         }
 
         lastBuiltNotif = notif
@@ -13938,6 +13967,154 @@ object LiveLessonNotificationHelper {
 """.replace("__PKG__", pkg_name)
     (target.parent / "LiveLessonNotificationHelper.kt").write_text(live_lesson_kt, encoding="utf-8")
     print("[OK] Generated LiveLessonNotificationHelper.kt")
+    res_dir = Path("android/app/src/main/res")
+    (res_dir / "drawable").mkdir(parents=True, exist_ok=True)
+    (res_dir / "layout").mkdir(parents=True, exist_ok=True)
+
+    (res_dir / "drawable/bg_live_ppct_badge.xml").write_text(r"""<?xml version="1.0" encoding="utf-8"?>
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#F59E0B" />
+    <corners android:radius="5dp" />
+</shape>
+""", encoding="utf-8")
+
+    (res_dir / "layout/layout_live_lesson_collapsed.xml").write_text(r"""<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <TextView
+            android:id="@+id/tv_live_status_lead"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:singleLine="true"
+            android:textSize="13.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_live_title_meta"
+            style="@style/TextAppearance.Compat.Notification.Title"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:paddingStart="4dp"
+            android:singleLine="true"
+            android:textSize="13.5sp" />
+    </LinearLayout>
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingTop="3dp">
+
+        <TextView
+            android:id="@+id/tv_live_ppct_badge"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginEnd="6dp"
+            android:background="@drawable/bg_live_ppct_badge"
+            android:paddingStart="6dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="1dp"
+            android:singleLine="true"
+            android:textColor="#0F172A"
+            android:textSize="11.5sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/tv_live_body_text"
+            style="@style/TextAppearance.Compat.Notification"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:ellipsize="end"
+            android:maxLines="2"
+            android:textSize="13sp" />
+    </LinearLayout>
+</LinearLayout>
+""", encoding="utf-8")
+
+    (res_dir / "layout/layout_live_lesson_expanded.xml").write_text(r"""<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <TextView
+        android:id="@+id/tv_live_expanded_title"
+        style="@style/TextAppearance.Compat.Notification.Title"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textSize="14sp"
+        android:textStyle="bold" />
+
+    <LinearLayout
+        android:id="@+id/ll_live_schedule_rows"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:paddingTop="2dp" />
+</LinearLayout>
+""", encoding="utf-8")
+
+    (res_dir / "layout/layout_live_lesson_session_header.xml").write_text(r"""<?xml version="1.0" encoding="utf-8"?>
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/tv_live_session_header"
+    style="@style/TextAppearance.Compat.Notification.Title"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingTop="4dp"
+    android:paddingBottom="1dp"
+    android:singleLine="true"
+    android:textSize="12.5sp"
+    android:textStyle="bold" />
+""", encoding="utf-8")
+
+    (res_dir / "layout/layout_live_lesson_row.xml").write_text(r"""<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:gravity="center_vertical"
+    android:orientation="horizontal"
+    android:paddingTop="1.5dp"
+    android:paddingBottom="1.5dp">
+
+    <TextView
+        android:id="@+id/tv_live_row_icon"
+        android:layout_width="16dp"
+        android:layout_height="wrap_content"
+        android:layout_marginEnd="4dp"
+        android:gravity="center"
+        android:singleLine="true"
+        android:textSize="13sp"
+        android:textStyle="bold" />
+
+    <TextView
+        android:id="@+id/tv_live_row_text"
+        style="@style/TextAppearance.Compat.Notification"
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_weight="1"
+        android:ellipsize="end"
+        android:singleLine="true"
+        android:textSize="12.5sp" />
+</LinearLayout>
+""", encoding="utf-8")
+    print("[OK] Generated live lesson RemoteViews XML layouts & badge drawable")
     live_lesson_svc_kt = r"""package __PKG__
 
 import android.app.KeyguardManager
