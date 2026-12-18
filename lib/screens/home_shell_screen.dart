@@ -3151,18 +3151,49 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 if (_bridge.pageController == null) {
                   return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
                 }
-                final resp = await _bridge.handleRuntimeMessage(
-                  source: 'panel',
-                  message: {'action': action, 'payload': payload},
-                  onToast: _showToast,
-                );
-                if (resp is Map && resp['result'] is Map) {
-                  return Map<String, dynamic>.from(resp['result'] as Map);
+                Future<Map<String, dynamic>> invokeOnce() async {
+                  final resp = await _bridge.handleRuntimeMessage(
+                    source: 'panel',
+                    message: {'action': action, 'payload': payload},
+                    onToast: _showToast,
+                  );
+                  if (resp is Map && resp['result'] is Map) {
+                    return Map<String, dynamic>.from(resp['result'] as Map);
+                  }
+                  if (resp is Map) {
+                    return Map<String, dynamic>.from(resp);
+                  }
+                  return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
                 }
-                if (resp is Map) {
-                  return Map<String, dynamic>.from(resp);
+
+                bool needsSessionRefresh(Map<String, dynamic> r) {
+                  if (r['sessionExpired'] == true) return true;
+                  final err = (r['error'] ?? r['msg'] ?? '').toString().toLowerCase();
+                  return err.contains('không có quyền truy cập api') ||
+                      err.contains('hết hạn') ||
+                      err.contains('chưa có phiên đăng nhập') ||
+                      err.contains('chưa đăng nhập');
                 }
-                return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+
+                var result = await invokeOnce();
+                if (needsSessionRefresh(result)) {
+                  try {
+                    await _bridge.pageController?.loadUrl(
+                      urlRequest: URLRequest(url: WebUri(_settings.ssoUrl)),
+                    );
+                    for (int waitIdx = 0; waitIdx < 16; waitIdx++) {
+                      await Future.delayed(const Duration(milliseconds: 500));
+                      if (!mounted) break;
+                      final curUrl = (await _bridge.pageController?.getUrl())?.toString() ?? '';
+                      if (curUrl.contains('/v5/')) {
+                        await Future.delayed(const Duration(milliseconds: 900));
+                        break;
+                      }
+                    }
+                    result = await invokeOnce();
+                  } catch (_) {}
+                }
+                return result;
               },
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
