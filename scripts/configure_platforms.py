@@ -13722,16 +13722,7 @@ object LiveLessonNotificationHelper {
                 }
                 if (focus.ppct.isNotEmpty()) {
                     rv.setViewVisibility(R.id.tv_live_ppct_badge, View.VISIBLE)
-                    val ppctSpan = SpannableStringBuilder().apply {
-                        val prefix = "PPCT "
-                        append(prefix)
-                        val numStart = length
-                        append(focus.ppct)
-                        val numEnd = length
-                        setSpan(StyleSpan(Typeface.BOLD), numStart, numEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                        setSpan(RelativeSizeSpan(1.12f), numStart, numEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
-                    }
-                    rv.setTextViewText(R.id.tv_live_ppct_badge, ppctSpan)
+                    rv.setTextViewText(R.id.tv_live_ppct_badge, focus.ppct)
                 } else {
                     rv.setViewVisibility(R.id.tv_live_ppct_badge, View.GONE)
                 }
@@ -14005,24 +13996,25 @@ object LiveLessonNotificationHelper {
             android:layout_marginEnd="6dp"
             android:background="@drawable/bg_live_ppct_badge"
             android:fontFamily="sans-serif-black"
-            android:paddingStart="7dp"
-            android:paddingTop="1.5dp"
-            android:paddingEnd="7dp"
-            android:paddingBottom="1.5dp"
+            android:paddingStart="6dp"
+            android:paddingTop="1dp"
+            android:paddingEnd="6dp"
+            android:paddingBottom="1dp"
             android:singleLine="true"
             android:textColor="#000000"
-            android:textSize="13sp"
+            android:textSize="13.5sp"
             android:textStyle="bold" />
 
         <TextView
             android:id="@+id/tv_live_body_text"
-            style="@style/TextAppearance.Compat.Notification"
+            style="@style/TextAppearance.Compat.Notification.Title"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
             android:ellipsize="end"
             android:maxLines="2"
-            android:textSize="13sp" />
+            android:textSize="13sp"
+            android:textStyle="normal" />
     </LinearLayout>
 </LinearLayout>
 """, encoding="utf-8")
