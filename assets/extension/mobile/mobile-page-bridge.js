@@ -94,18 +94,18 @@
     const info = st.loginInfo || {};
     const urlParams = new URLSearchParams(window.location.search || '');
     const token =
-      info.myToken ||
       window.__autoMyToken ||
       window.my_token ||
       urlParams.get('my_token') ||
       getCookie('vnedu_csrf_token') ||
+      info.myToken ||
       '';
     const uid =
-      info.myUserId ||
       window.__autoUserId ||
       window.my_user_id ||
       window.phpviet_user_id ||
       urlParams.get('my_user_id') ||
+      info.myUserId ||
       '';
     const year = String(
       info.namHoc ||
@@ -3263,8 +3263,30 @@
       lopHocs: gadtNormalizeList(lopRes),
       loaiGiaoAns: gadtNormalizeList(loaiRes),
       tuanHocs: gadtNormalizeList(tuanRes),
-      outOfSpace: spaceRes && spaceRes.success === false,
-      outOfSpaceMsg: (spaceRes && spaceRes.msg) ? String(spaceRes.msg) : '',
+      outOfSpace: (() => {
+        if (!spaceRes || spaceRes.success !== false) return false;
+        const m = String(spaceRes.msg || '').toLowerCase();
+        if (m.includes('không có quyền') || m.includes('truy cập api') || m.includes('đăng nhập')) {
+          return false;
+        }
+        return true;
+      })(),
+      outOfSpaceMsg: (() => {
+        if (!spaceRes || spaceRes.success !== false) return '';
+        const m = String(spaceRes.msg || '').trim();
+        const low = m.toLowerCase();
+        if (low.includes('không có quyền') || low.includes('truy cập api') || low.includes('đăng nhập')) {
+          return '';
+        }
+        return m;
+      })(),
+      sessionExpired: (() => {
+        const checkMsg = (r) => {
+          const m = String((r && (r.msg || r.message || r.error)) || '').toLowerCase();
+          return m.includes('không có quyền truy cập api') || m.includes('chưa đăng nhập') || m.includes('hết phiên');
+        };
+        return checkMsg(spaceRes) || checkMsg(roleRes) || checkMsg(monRes);
+      })(),
       phanCong: (pcgdRes && pcgdRes.data) ? pcgdRes.data : {},
       teachersWithGa: gadtNormalizeList(gvHasGaRes),
       smartCa: smartCaSafe,
@@ -3363,7 +3385,9 @@
       const errText = rawMsg || (res._parseError
         ? 'vnEdu trả về trang HTML thay vì dữ liệu giáo án (có thể phiên đăng nhập hết hạn hoặc chưa mở module Giáo án).'
         : 'Không tải được danh sách giáo án từ vnEdu.');
-      return { ok: false, error: errText, count: 0, items: [] };
+      const lowErr = errText.toLowerCase();
+      const sessionExpired = lowErr.includes('không có quyền truy cập api') || lowErr.includes('hết hạn') || lowErr.includes('chưa đăng nhập') || !!(res && res._parseError);
+      return { ok: false, error: errText, sessionExpired, count: 0, items: [] };
     }
 
     const count = Number((res && (res.count || res.total || res.totalCount)) || items.length);
