@@ -1514,7 +1514,7 @@ class LessonAlarmService {
   Future<void> syncLiveLessonNotification({
     required List<LessonEntry> lessons,
     required LessonBellSettings settings,
-    List<UnsignedSdbAlert> unsignedAlerts = const [],
+    List<UnsignedAlertEntry> unsignedAlerts = const [],
   }) async {
     if (!_initialized) {
       await initialize();
