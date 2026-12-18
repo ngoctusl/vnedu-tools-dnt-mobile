@@ -13273,6 +13273,7 @@ import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.style.BackgroundColorSpan
 import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
 import android.text.style.StyleSpan
 import android.view.View
 import android.widget.RemoteViews
@@ -13303,57 +13304,9 @@ object LiveLessonNotificationHelper {
     @Volatile var lastBuiltNotif: Notification? = null
 
     fun registerScreenOffHook(context: Context) {
-        if (!screenReceiverRegistered.compareAndSet(false, true)) return
-        val appCtx = context.applicationContext
-        try {
-            val receiver = object : BroadcastReceiver() {
-                override fun onReceive(ctx: Context?, intent: Intent?) {
-                    val act = intent?.action ?: return
-                    if (act != Intent.ACTION_SCREEN_OFF && act != Intent.ACTION_SCREEN_ON) return
-                    val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                    val enabled = prefs.getBoolean("enabled", true)
-                    val mode = prefs.getString("displayMode", if (enabled) "shade_and_lockscreen" else "off") ?: "shade_and_lockscreen"
-                    if (!enabled || mode != "shade_and_lockscreen") return
-                    if (act == Intent.ACTION_SCREEN_ON) {
-                        val km = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                        if (km == null || !km.isKeyguardLocked) return
-                        val now = System.currentTimeMillis()
-                        if (now - lastScreenOnRepostMs.get() < 1_000L) return
-                        lastScreenOnRepostMs.set(now)
-                        try {
-                            refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
-                        } catch (_: Throwable) {}
-                        return
-                    }
-                    // ACTION_SCREEN_OFF: wait 1.5s with PARTIAL_WAKE_LOCK so HyperOS keyguard finishes locking first
-                    val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                    val wl = try {
-                        pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vnedu_dnt:live_lesson_lock")?.apply {
-                            acquire(3_500L)
-                        }
-                    } catch (_: Throwable) { null }
-                    Handler(Looper.getMainLooper()).postDelayed({
-                        try {
-                            refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
-                        } catch (_: Throwable) {} finally {
-                            try { if (wl?.isHeld == true) wl.release() } catch (_: Throwable) {}
-                        }
-                    }, 1_500L)
-                }
-            }
-            val filter = IntentFilter().apply {
-                addAction(Intent.ACTION_SCREEN_OFF)
-                addAction(Intent.ACTION_SCREEN_ON)
-            }
-            if (Build.VERSION.SDK_INT >= 33) {
-                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                appCtx.registerReceiver(receiver, filter)
-            }
-        } catch (_: Throwable) {
-            screenReceiverRegistered.set(false)
-        }
+        // No-op: ForegroundService already keeps the live lesson notification visible on the lock screen
+        // without reposting on every screen on/off (which caused the notification to jump around).
+        screenReceiverRegistered.set(true)
     }
 
     fun scheduleTestIn5Seconds(context: Context): Boolean {
@@ -13766,7 +13719,16 @@ object LiveLessonNotificationHelper {
                 rv.setTextViewText(R.id.tv_live_title_meta, metaFocus)
                 if (focus.ppct.isNotEmpty()) {
                     rv.setViewVisibility(R.id.tv_live_ppct_badge, View.VISIBLE)
-                    rv.setTextViewText(R.id.tv_live_ppct_badge, "PPCT ${focus.ppct}")
+                    val ppctSpan = SpannableStringBuilder().apply {
+                        val prefix = "PPCT "
+                        append(prefix)
+                        val numStart = length
+                        append(focus.ppct)
+                        val numEnd = length
+                        setSpan(StyleSpan(Typeface.BOLD), numStart, numEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                        setSpan(RelativeSizeSpan(1.12f), numStart, numEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                    }
+                    rv.setTextViewText(R.id.tv_live_ppct_badge, ppctSpan)
                 } else {
                     rv.setViewVisibility(R.id.tv_live_ppct_badge, View.GONE)
                 }
@@ -13879,22 +13841,33 @@ object LiveLessonNotificationHelper {
         val showOnLockScreen = displayMode != "shade_only"
         val activeChannelId = if (showOnLockScreen) CHANNEL_ID_LOCKSCREEN else CHANNEL_ID_SHADE
 
+        // Keep a stable `when` timestamp per day so Android/HyperOS never bumps or jumps this notification
+        val savedAnchorDay = prefs.getString("anchorDay", "") ?: ""
+        val anchorWhenMs = if (savedAnchorDay == todayStr) {
+            prefs.getLong("anchorWhenMs", System.currentTimeMillis())
+        } else {
+            val nowMs = System.currentTimeMillis()
+            prefs.edit().putString("anchorDay", todayStr).putLong("anchorWhenMs", nowMs).apply()
+            nowMs
+        }
+
         val notif = if (showOnLockScreen) {
-            // ForegroundService + CATEGORY_STATUS + VISIBILITY_PUBLIC (same pattern as Ampere on HyperOS!)
+            // ForegroundService + CATEGORY_STATUS + VISIBILITY_PUBLIC with stable timestamp & setOnlyAlertOnce(true)
             val publicNotif = applyCustomOrFallback(
                 NotificationCompat.Builder(appCtx, activeChannelId)
                     .setSmallIcon(iconRes)
                     .setContentTitle(plainTitle)
                     .setContentText(plainShortContent)
                     .setSubText(subText)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setCategory(NotificationCompat.CATEGORY_STATUS)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setOngoing(true)
                     .setAutoCancel(false)
-                    .setOnlyAlertOnce(!forceRepostForLockScreen)
-                    .setShowWhen(true)
-                    .setWhen(System.currentTimeMillis())
+                    .setOnlyAlertOnce(true)
+                    .setSilent(true)
+                    .setShowWhen(false)
+                    .setWhen(anchorWhenMs)
                     .setContentIntent(contentPi)
             ).build()
 
@@ -13904,15 +13877,16 @@ object LiveLessonNotificationHelper {
                     .setContentTitle(plainTitle)
                     .setContentText(plainShortContent)
                     .setSubText(subText)
-                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setPriority(NotificationCompat.PRIORITY_DEFAULT)
                     .setCategory(NotificationCompat.CATEGORY_STATUS)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setPublicVersion(publicNotif)
                     .setOngoing(true)
                     .setAutoCancel(false)
-                    .setOnlyAlertOnce(!forceRepostForLockScreen)
-                    .setShowWhen(true)
-                    .setWhen(System.currentTimeMillis())
+                    .setOnlyAlertOnce(true)
+                    .setSilent(true)
+                    .setShowWhen(false)
+                    .setWhen(anchorWhenMs)
                     .setContentIntent(contentPi)
             ).build()
         } else {
@@ -13930,6 +13904,7 @@ object LiveLessonNotificationHelper {
                     .setOnlyAlertOnce(true)
                     .setSilent(true)
                     .setShowWhen(false)
+                    .setWhen(anchorWhenMs)
                     .setContentIntent(contentPi)
             ).build()
         }
@@ -13937,8 +13912,8 @@ object LiveLessonNotificationHelper {
         lastBuiltNotif = notif
         if (showOnLockScreen) {
             try { nm.cancel(NOTIF_ID_ALT) } catch (_: Throwable) {}
+            startOrUpdateService(appCtx, false)
             try { nm.notify(NOTIF_ID, notif) } catch (_: Throwable) {}
-            startOrUpdateService(appCtx, forceRepostForLockScreen)
         } else {
             stopServiceIfRunning(appCtx)
             try { nm.cancel(NOTIF_ID_ALT) } catch (_: Throwable) {}
@@ -13974,7 +13949,7 @@ object LiveLessonNotificationHelper {
     (res_dir / "drawable/bg_live_ppct_badge.xml").write_text(r"""<?xml version="1.0" encoding="utf-8"?>
 <shape xmlns:android="http://schemas.android.com/apk/res/android"
     android:shape="rectangle">
-    <solid android:color="#F59E0B" />
+    <solid android:color="#FBBF24" />
     <corners android:radius="5dp" />
 </shape>
 """, encoding="utf-8")
@@ -14024,13 +13999,14 @@ object LiveLessonNotificationHelper {
             android:layout_height="wrap_content"
             android:layout_marginEnd="6dp"
             android:background="@drawable/bg_live_ppct_badge"
-            android:paddingStart="6dp"
-            android:paddingTop="1dp"
-            android:paddingEnd="6dp"
-            android:paddingBottom="1dp"
+            android:fontFamily="sans-serif-black"
+            android:paddingStart="7dp"
+            android:paddingTop="1.5dp"
+            android:paddingEnd="7dp"
+            android:paddingBottom="1.5dp"
             android:singleLine="true"
-            android:textColor="#0F172A"
-            android:textSize="11.5sp"
+            android:textColor="#000000"
+            android:textSize="13sp"
             android:textStyle="bold" />
 
         <TextView
@@ -14189,55 +14165,8 @@ class LiveLessonForegroundService : Service() {
     }
 
     private fun registerLockReceiver() {
-        if (screenReceiver != null) return
-        val appCtx = applicationContext
-        val receiver = object : BroadcastReceiver() {
-            override fun onReceive(ctx: Context?, intent: Intent?) {
-                val act = intent?.action ?: return
-                if (act != Intent.ACTION_SCREEN_OFF && act != Intent.ACTION_SCREEN_ON) return
-                val prefs = appCtx.getSharedPreferences("dnt_live_lesson_notif", Context.MODE_PRIVATE)
-                val enabled = prefs.getBoolean("enabled", true)
-                val mode = prefs.getString("displayMode", if (enabled) "shade_and_lockscreen" else "off") ?: "shade_and_lockscreen"
-                if (!enabled || mode != "shade_and_lockscreen") return
-                if (act == Intent.ACTION_SCREEN_ON) {
-                    val km = appCtx.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                    if (km == null || !km.isKeyguardLocked) return
-                    val now = System.currentTimeMillis()
-                    if (now - lastScreenOnMs.get() < 1_000L) return
-                    lastScreenOnMs.set(now)
-                    try {
-                        LiveLessonNotificationHelper.refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
-                    } catch (_: Throwable) {}
-                    return
-                }
-                val pm = appCtx.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                val wl = try {
-                    pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "vnedu_dnt:live_fgs_lock")?.apply {
-                        acquire(3_000L)
-                    }
-                } catch (_: Throwable) { null }
-                Handler(Looper.getMainLooper()).postDelayed({
-                    try {
-                        LiveLessonNotificationHelper.refreshNowAndScheduleNext(appCtx, forceRepostForLockScreen = true)
-                    } catch (_: Throwable) {} finally {
-                        try { if (wl?.isHeld == true) wl.release() } catch (_: Throwable) {}
-                    }
-                }, 1_000L)
-            }
-        }
-        val filter = IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_OFF)
-            addAction(Intent.ACTION_SCREEN_ON)
-        }
-        try {
-            if (Build.VERSION.SDK_INT >= 33) {
-                registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
-            } else {
-                @Suppress("UnspecifiedRegisterReceiverFlag")
-                registerReceiver(receiver, filter)
-            }
-            screenReceiver = receiver
-        } catch (_: Throwable) {}
+        // No-op: ForegroundService notification stays visible on lock screen stably without
+        // reposting on every screen on/off event (prevents jumping between notifications).
     }
 
     private fun stopSelfSafely() {
