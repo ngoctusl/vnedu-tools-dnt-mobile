@@ -2504,105 +2504,143 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                 dismissOverlayAlert(appCtx)
                 try {{
                     val wm = appCtx.getSystemService(Context.WINDOW_SERVICE) as? WindowManager ?: return@post
-                    val dp = appCtx.resources.displayMetrics.density
+                    val dm = appCtx.resources.displayMetrics
+                    val dp = dm.density
                     fun Int.dp() = (this * dp).toInt()
+                    val isLand = appCtx.resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || dm.widthPixels > dm.heightPixels
+                    val clockText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
+                    val deadlineStr = if (deadlineAtMs > 0L) {{
+                        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(deadlineAtMs))
+                    }} else ""
+                    val badgeText = if (isRepeating && deadlineStr.isNotEmpty()) {{
+                        "Nhắc lần $repeatStep • Lặp mỗi ${{repeatIntervalMinutes}}p tới $deadlineStr"
+                    }} else if (isRepeating && repeatMaxCount > 1) {{
+                        "Nhắc lần $repeatStep / $repeatMaxCount • Lặp mỗi $repeatIntervalMinutes phút"
+                    }} else {{
+                        "Bấm Đã nhận để tắt nhắc thông báo"
+                    }}
 
                     val root = LinearLayout(appCtx).apply {{
                         orientation = LinearLayout.VERTICAL
                         gravity = Gravity.CENTER
                         setBackgroundColor(Color.parseColor("#E60B1120"))
-                        setPadding(24.dp(), 48.dp(), 24.dp(), 40.dp())
+                        if (isLand) setPadding(20.dp(), 12.dp(), 20.dp(), 12.dp())
+                        else setPadding(20.dp(), 28.dp(), 20.dp(), 24.dp())
+                    }}
+
+                    val scrollWrap = android.widget.ScrollView(appCtx).apply {{
+                        isFillViewport = true
+                        isVerticalScrollBarEnabled = false
+                    }}
+                    val scrollInner = LinearLayout(appCtx).apply {{
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER
                     }}
 
                     val card = LinearLayout(appCtx).apply {{
-                        orientation = LinearLayout.VERTICAL
-                        gravity = Gravity.CENTER_HORIZONTAL
+                        orientation = if (isLand) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+                        gravity = if (isLand) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
                         background = GradientDrawable().apply {{
                             setColor(Color.parseColor("#162033"))
-                            cornerRadius = 24f * dp
+                            cornerRadius = (if (isLand) 18f else 24f) * dp
                             setStroke(2.dp(), Color.parseColor("#F59E0B"))
                         }}
-                        setPadding(22.dp(), 26.dp(), 22.dp(), 22.dp())
+                        if (isLand) setPadding(18.dp(), 14.dp(), 18.dp(), 14.dp())
+                        else setPadding(20.dp(), 22.dp(), 20.dp(), 20.dp())
                     }}
 
-                    card.addView(TextView(appCtx).apply {{
-                        text = "🔔"
-                        textSize = 44f
-                        gravity = Gravity.CENTER
-                    }})
-                    card.addView(TextView(appCtx).apply {{
-                        text = "NHẮC THÔNG BÁO"
-                        textSize = 14f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(Color.parseColor("#FBBF24"))
-                        gravity = Gravity.CENTER
-                        setPadding(0, 6.dp(), 0, 4.dp())
-                    }})
-                    card.addView(TextView(appCtx).apply {{
-                        text = SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date())
-                        textSize = 40f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(Color.WHITE)
-                        gravity = Gravity.CENTER
-                    }})
-                    card.addView(TextView(appCtx).apply {{
-                        val deadlineStr = if (deadlineAtMs > 0L) {{
-                            SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(deadlineAtMs))
-                        }} else ""
-                        text = if (isRepeating && deadlineStr.isNotEmpty()) {{
-                            "Nhắc lần $repeatStep • Lặp mỗi ${{repeatIntervalMinutes}}p tới $deadlineStr"
-                        }} else if (isRepeating && repeatMaxCount > 1) {{
-                            "Nhắc lần $repeatStep / $repeatMaxCount • Lặp mỗi $repeatIntervalMinutes phút"
-                        }} else {{
-                            "Bấm Đã nhận để tắt nhắc thông báo"
-                        }}
-                        textSize = 12.5f
+                    val infoCol = LinearLayout(appCtx).apply {{
+                        orientation = LinearLayout.VERTICAL
+                        gravity = if (isLand) Gravity.START else Gravity.CENTER_HORIZONTAL
+                    }}
+
+                    if (isLand) {{
+                        infoCol.addView(TextView(appCtx).apply {{
+                            text = "🔔 NHẮC THÔNG BÁO  •  $clockText"
+                            textSize = 14f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.parseColor("#FBBF24"))
+                            setPadding(0, 0, 0, 6.dp())
+                        }})
+                    }} else {{
+                        infoCol.addView(TextView(appCtx).apply {{
+                            text = "🔔"
+                            textSize = 40f
+                            gravity = Gravity.CENTER
+                        }})
+                        infoCol.addView(TextView(appCtx).apply {{
+                            text = "NHẮC THÔNG BÁO"
+                            textSize = 13.5f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.parseColor("#FBBF24"))
+                            gravity = Gravity.CENTER
+                            setPadding(0, 4.dp(), 0, 2.dp())
+                        }})
+                        infoCol.addView(TextView(appCtx).apply {{
+                            text = clockText
+                            textSize = 36f
+                            setTypeface(null, Typeface.BOLD)
+                            setTextColor(Color.WHITE)
+                            gravity = Gravity.CENTER
+                        }})
+                    }}
+
+                    infoCol.addView(TextView(appCtx).apply {{
+                        text = badgeText
+                        textSize = if (isLand) 11.5f else 12.5f
                         setTypeface(null, Typeface.BOLD)
                         setTextColor(Color.parseColor("#FDE68A"))
                         background = GradientDrawable().apply {{
                             setColor(Color.parseColor("#451A03"))
                             cornerRadius = 999f * dp
                         }}
-                        setPadding(14.dp(), 5.dp(), 14.dp(), 5.dp())
+                        setPadding(12.dp(), 4.dp(), 12.dp(), 4.dp())
                     }}, LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply {{
-                        topMargin = 8.dp()
-                        bottomMargin = 14.dp()
-                    }})
-                    card.addView(TextView(appCtx).apply {{
-                        text = displayTitle
-                        textSize = 19f
-                        setTypeface(null, Typeface.BOLD)
-                        setTextColor(Color.parseColor("#F8FAFC"))
-                        gravity = Gravity.CENTER
-                        setPadding(0, 4.dp(), 0, 10.dp())
-                    }})
-                    card.addView(TextView(appCtx).apply {{
-                        text = displayBody
-                        textSize = 15f
-                        setTextColor(Color.parseColor("#E2E8F0"))
-                        gravity = Gravity.CENTER
-                        setPadding(4.dp(), 0, 4.dp(), 22.dp())
+                        topMargin = if (isLand) 0 else 6.dp()
+                        bottomMargin = if (isLand) 8.dp() else 12.dp()
                     }})
 
+                    infoCol.addView(TextView(appCtx).apply {{
+                        text = displayTitle
+                        textSize = if (isLand) 16.5f else 18.5f
+                        setTypeface(null, Typeface.BOLD)
+                        setTextColor(Color.parseColor("#F8FAFC"))
+                        gravity = if (isLand) Gravity.START else Gravity.CENTER
+                        setPadding(0, 2.dp(), 0, if (isLand) 6.dp() else 8.dp())
+                    }})
+
+                    infoCol.addView(TextView(appCtx).apply {{
+                        text = displayBody
+                        textSize = if (isLand) 13.5f else 14.5f
+                        setTextColor(Color.parseColor("#E2E8F0"))
+                        gravity = if (isLand) Gravity.START else Gravity.CENTER
+                        setPadding(if (isLand) 0 else 4.dp(), 0, if (isLand) 0 else 4.dp(), if (isLand) 0 else 18.dp())
+                    }})
+
+                    val btnCol = LinearLayout(appCtx).apply {{
+                        orientation = LinearLayout.VERTICAL
+                        gravity = Gravity.CENTER
+                    }}
+
                     val ackBtn = Button(appCtx).apply {{
-                        text = "✅  ĐÃ NHẬN — TẮT NHẮC THÔNG BÁO"
-                        textSize = 15f
+                        text = if (isLand) "✅  ĐÃ NHẬN — TẮT NHẮC" else "✅  ĐÃ NHẬN — TẮT NHẮC THÔNG BÁO"
+                        textSize = if (isLand) 14f else 15f
                         isAllCaps = false
                         setTypeface(null, Typeface.BOLD)
                         setTextColor(Color.WHITE)
                         background = GradientDrawable().apply {{
                             setColor(Color.parseColor("#059669"))
-                            cornerRadius = 16f * dp
+                            cornerRadius = 14f * dp
                         }}
-                        setPadding(16.dp(), 14.dp(), 16.dp(), 14.dp())
+                        setPadding(14.dp(), if (isLand) 12.dp() else 14.dp(), 14.dp(), if (isLand) 12.dp() else 14.dp())
                         setOnClickListener {{
                             acknowledgeAlarmNow(appCtx, id)
                         }}
                     }}
-                    card.addView(ackBtn, LinearLayout.LayoutParams(
+                    btnCol.addView(ackBtn, LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ).apply {{ bottomMargin = 10.dp() }})
@@ -2613,7 +2651,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                         }} else {{
                             "Đóng tạm thời"
                         }}
-                        textSize = 13.5f
+                        textSize = if (isLand) 13f else 13.5f
                         isAllCaps = false
                         setTextColor(Color.parseColor("#CBD5E1"))
                         background = GradientDrawable().apply {{
@@ -2621,7 +2659,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                             cornerRadius = 14f * dp
                             setStroke(1.dp(), Color.parseColor("#475569"))
                         }}
-                        setPadding(14.dp(), 12.dp(), 14.dp(), 12.dp())
+                        setPadding(12.dp(), if (isLand) 10.dp() else 12.dp(), 12.dp(), if (isLand) 10.dp() else 12.dp())
                         setOnClickListener {{
                             if (isRepeating && repeatIntervalMinutes > 0) {{
                                 snoozeAlarmNow(
@@ -2662,14 +2700,38 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                             }}
                         }}
                     }}
-                    card.addView(snoozeBtn, LinearLayout.LayoutParams(
+                    btnCol.addView(snoozeBtn, LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
                     ))
 
-                    root.addView(card, LinearLayout.LayoutParams(
-                        LinearLayout.LayoutParams.MATCH_PARENT,
+                    if (isLand) {{
+                        card.addView(infoCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f))
+                        card.addView(btnCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f).apply {{
+                            leftMargin = 16.dp()
+                        }})
+                    }} else {{
+                        card.addView(infoCol, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ))
+                        card.addView(btnCol, LinearLayout.LayoutParams(
+                            LinearLayout.LayoutParams.MATCH_PARENT,
+                            LinearLayout.LayoutParams.WRAP_CONTENT
+                        ))
+                    }}
+
+                    scrollInner.addView(card, LinearLayout.LayoutParams(
+                        if (isLand) minOf(dm.widthPixels - 40.dp(), 680.dp()) else LinearLayout.LayoutParams.MATCH_PARENT,
                         LinearLayout.LayoutParams.WRAP_CONTENT
+                    ))
+                    scrollWrap.addView(scrollInner, android.widget.FrameLayout.LayoutParams(
+                        android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                        android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
+                    ))
+                    root.addView(scrollWrap, LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.MATCH_PARENT,
+                        LinearLayout.LayoutParams.MATCH_PARENT
                     ))
 
                     val typeFlag = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
@@ -12042,101 +12104,145 @@ class ReminderAlertActivity : Activity() {
         }
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
 
-        val dp = resources.displayMetrics.density
+        val dm = resources.displayMetrics
+        val dp = dm.density
         fun Int.dp() = (this * dp).toInt()
+        val isLand = resources.configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE || dm.widthPixels > dm.heightPixels
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setBackgroundColor(Color.parseColor("#0B1120"))
-            setPadding(24.dp(), 48.dp(), 24.dp(), 40.dp())
+            if (isLand) setPadding(20.dp(), 12.dp(), 20.dp(), 12.dp())
+            else setPadding(20.dp(), 28.dp(), 20.dp(), 24.dp())
+        }
+
+        val scrollWrap = android.widget.ScrollView(this).apply {
+            isFillViewport = true
+            isVerticalScrollBarEnabled = false
+        }
+        val scrollInner = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
         }
 
         val card = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
+            orientation = if (isLand) LinearLayout.HORIZONTAL else LinearLayout.VERTICAL
+            gravity = if (isLand) Gravity.CENTER_VERTICAL else Gravity.CENTER_HORIZONTAL
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#162033"))
-                cornerRadius = 24f * dp
+                cornerRadius = (if (isLand) 18f else 24f) * dp
                 setStroke(2.dp(), Color.parseColor("#F59E0B"))
             }
-            setPadding(22.dp(), 28.dp(), 22.dp(), 24.dp())
+            if (isLand) setPadding(18.dp(), 14.dp(), 18.dp(), 14.dp())
+            else setPadding(20.dp(), 22.dp(), 20.dp(), 20.dp())
         }
 
-        val iconView = TextView(this).apply {
-            text = "🔔"
-            textSize = 48f
-            gravity = Gravity.CENTER
+        val infoCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = if (isLand) Gravity.START else Gravity.CENTER_HORIZONTAL
         }
-        card.addView(iconView)
 
-        val headerView = TextView(this).apply {
-            text = "NHẮC THÔNG BÁO"
-            textSize = 14f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.parseColor("#FBBF24"))
-            letterSpacing = 0.08f
-            gravity = Gravity.CENTER
-            setPadding(0, 8.dp(), 0, 4.dp())
-        }
-        card.addView(headerView)
+        if (isLand) {
+            val topRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, 0, 0, 6.dp())
+            }
+            topRow.addView(TextView(this).apply {
+                text = "🔔 NHẮC THÔNG BÁO  •  "
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FBBF24"))
+            })
+            clockView = TextView(this).apply {
+                textSize = 18f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            }
+            topRow.addView(clockView)
+            infoCol.addView(topRow)
+        } else {
+            val iconView = TextView(this).apply {
+                text = "🔔"
+                textSize = 42f
+                gravity = Gravity.CENTER
+            }
+            infoCol.addView(iconView)
 
-        clockView = TextView(this).apply {
-            textSize = 42f
-            setTypeface(null, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            gravity = Gravity.CENTER
+            val headerView = TextView(this).apply {
+                text = "NHẮC THÔNG BÁO"
+                textSize = 13.5f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.parseColor("#FBBF24"))
+                letterSpacing = 0.08f
+                gravity = Gravity.CENTER
+                setPadding(0, 6.dp(), 0, 2.dp())
+            }
+            infoCol.addView(headerView)
+
+            clockView = TextView(this).apply {
+                textSize = 38f
+                setTypeface(null, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+                gravity = Gravity.CENTER
+            }
+            infoCol.addView(clockView)
         }
-        card.addView(clockView)
 
         badgeView = TextView(this).apply {
-            textSize = 12.5f
+            textSize = if (isLand) 11.5f else 12.5f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#FDE68A"))
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#451A03"))
                 cornerRadius = 999f * dp
             }
-            setPadding(14.dp(), 5.dp(), 14.dp(), 5.dp())
+            setPadding(12.dp(), 4.dp(), 12.dp(), 4.dp())
         }
         val badgeLp = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.WRAP_CONTENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            topMargin = 8.dp()
-            bottomMargin = 16.dp()
+            topMargin = if (isLand) 0 else 6.dp()
+            bottomMargin = if (isLand) 8.dp() else 12.dp()
         }
-        card.addView(badgeView, badgeLp)
+        infoCol.addView(badgeView, badgeLp)
 
         titleView = TextView(this).apply {
-            textSize = 20f
+            textSize = if (isLand) 17f else 19f
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.parseColor("#F8FAFC"))
-            gravity = Gravity.CENTER
-            setPadding(0, 4.dp(), 0, 10.dp())
+            gravity = if (isLand) Gravity.START else Gravity.CENTER
+            setPadding(0, 2.dp(), 0, if (isLand) 6.dp() else 8.dp())
         }
-        card.addView(titleView)
+        infoCol.addView(titleView)
 
         bodyView = TextView(this).apply {
-            textSize = 15f
+            textSize = if (isLand) 13.5f else 14.5f
             setTextColor(Color.parseColor("#CBD5E1"))
-            gravity = Gravity.CENTER
-            setLineSpacing(4f * dp, 1f)
-            setPadding(4.dp(), 0, 4.dp(), 24.dp())
+            gravity = if (isLand) Gravity.START else Gravity.CENTER
+            setLineSpacing(3f * dp, 1f)
+            setPadding(if (isLand) 0 else 4.dp(), 0, if (isLand) 0 else 4.dp(), if (isLand) 0 else 18.dp())
         }
-        card.addView(bodyView)
+        infoCol.addView(bodyView)
+
+        val btnCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+        }
 
         val ackBtn = Button(this).apply {
-            text = "✅  ĐÃ NHẬN — TẮT NHẮC THÔNG BÁO"
-            textSize = 15.5f
+            text = if (isLand) "✅  ĐÃ NHẬN — TẮT NHẮC" else "✅  ĐÃ NHẬN — TẮT NHẮC THÔNG BÁO"
+            textSize = if (isLand) 14f else 15f
             isAllCaps = false
             setTypeface(null, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
                 setColor(Color.parseColor("#059669"))
-                cornerRadius = 16f * dp
+                cornerRadius = 14f * dp
             }
-            setPadding(18.dp(), 16.dp(), 18.dp(), 16.dp())
+            setPadding(14.dp(), if (isLand) 12.dp() else 14.dp(), 14.dp(), if (isLand) 12.dp() else 14.dp())
             setOnClickListener {
                 acknowledgeAndClose()
             }
@@ -12145,13 +12251,13 @@ class ReminderAlertActivity : Activity() {
             LinearLayout.LayoutParams.MATCH_PARENT,
             LinearLayout.LayoutParams.WRAP_CONTENT
         ).apply {
-            bottomMargin = 12.dp()
+            bottomMargin = 10.dp()
         }
-        card.addView(ackBtn, btnLp)
+        btnCol.addView(ackBtn, btnLp)
 
         snoozeBtn = Button(this).apply {
             text = "⏰  Ẩn tạm (vẫn nhắc lại nếu chưa tắt)"
-            textSize = 13.5f
+            textSize = if (isLand) 13f else 13.5f
             isAllCaps = false
             setTextColor(Color.parseColor("#CBD5E1"))
             background = GradientDrawable().apply {
@@ -12159,12 +12265,12 @@ class ReminderAlertActivity : Activity() {
                 cornerRadius = 14f * dp
                 setStroke(1.dp(), Color.parseColor("#475569"))
             }
-            setPadding(14.dp(), 12.dp(), 14.dp(), 12.dp())
+            setPadding(12.dp(), if (isLand) 10.dp() else 12.dp(), 12.dp(), if (isLand) 10.dp() else 12.dp())
             setOnClickListener {
                 snoozeAndClose()
             }
         }
-        card.addView(
+        btnCol.addView(
             snoozeBtn,
             LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
@@ -12172,11 +12278,41 @@ class ReminderAlertActivity : Activity() {
             )
         )
 
-        root.addView(
-            card,
-            LinearLayout.LayoutParams(
+        if (isLand) {
+            card.addView(infoCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.15f))
+            card.addView(btnCol, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 0.85f).apply {
+                leftMargin = 16.dp()
+            })
+        } else {
+            card.addView(infoCol, LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+            card.addView(btnCol, LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+
+        scrollInner.addView(
+            card,
+            LinearLayout.LayoutParams(
+                if (isLand) minOf(dm.widthPixels - 40.dp(), 680.dp()) else LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        scrollWrap.addView(
+            scrollInner,
+            android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
+            )
+        )
+        root.addView(
+            scrollWrap,
+            LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.MATCH_PARENT
             )
         )
         setContentView(root)
