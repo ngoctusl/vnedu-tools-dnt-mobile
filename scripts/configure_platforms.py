@@ -13661,7 +13661,7 @@ object LiveLessonNotificationHelper {
         // Vibrant mid-tone palette legible on both HyperOS dark glass and light notification cards
         val colorSignedText = Color.parseColor("#22C55E")
         val colorDoneIcon = Color.parseColor("#22C55E")
-        val colorCurrentIcon = Color.parseColor("#0EA5E9")
+        val colorCurrentIcon = Color.parseColor("#29B6F6")
         val colorNextIcon = Color.parseColor("#F59E0B")
         val colorUpcomingIcon = Color.parseColor("#94A3B8")
 
@@ -13670,7 +13670,7 @@ object LiveLessonNotificationHelper {
         val metaFocus = listOf("T${focus.tiet}", focus.lop, monFocusShort).filter { it.isNotEmpty() }.joinToString(" • ")
 
         val leadText = if (current != null) "● Đang dạy:" else "→ ${next!!.startLabel}:"
-        val leadColor = if (current != null) colorSignedText else colorNextIcon
+        val leadColor = if (current != null) colorCurrentIcon else colorNextIcon
         val plainTitle = "$leadText $metaFocus"
 
         val bodyText = if (focus.tenBai.isNotEmpty()) {
@@ -13717,6 +13717,9 @@ object LiveLessonNotificationHelper {
                 rv.setTextViewText(R.id.tv_live_status_lead, leadText)
                 rv.setTextColor(R.id.tv_live_status_lead, leadColor)
                 rv.setTextViewText(R.id.tv_live_title_meta, metaFocus)
+                if (current != null) {
+                    rv.setTextColor(R.id.tv_live_title_meta, colorCurrentIcon)
+                }
                 if (focus.ppct.isNotEmpty()) {
                     rv.setViewVisibility(R.id.tv_live_ppct_badge, View.VISIBLE)
                     val ppctSpan = SpannableStringBuilder().apply {
@@ -13789,6 +13792,8 @@ object LiveLessonNotificationHelper {
                         rowRv.setTextViewText(R.id.tv_live_row_text, rowText)
                         if (item.daKy) {
                             rowRv.setTextColor(R.id.tv_live_row_text, colorSignedText)
+                        } else if (isCurrent) {
+                            rowRv.setTextColor(R.id.tv_live_row_text, colorCurrentIcon)
                         }
                         rv.addView(R.id.ll_live_schedule_rows, rowRv)
                     }
