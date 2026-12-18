@@ -224,6 +224,26 @@ def configure_android():
                 '    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>\n    <application',
                 1,
             )
+        if "android.permission.REQUEST_INSTALL_PACKAGES" not in text:
+            text = text.replace(
+                "<application",
+                '    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>\n    <application',
+                1,
+            )
+        if "dnt_update_provider" not in text:
+            update_provider = (
+                '        <provider\n'
+                '            android:name="androidx.core.content.FileProvider"\n'
+                '            android:authorities="${applicationId}.dnt_update_provider"\n'
+                '            android:exported="false"\n'
+                '            android:grantUriPermissions="true">\n'
+                '            <meta-data\n'
+                '                android:name="android.support.FILE_PROVIDER_PATHS"\n'
+                '                android:resource="@xml/dnt_update_file_paths" />\n'
+                '        </provider>\n'
+                '    </application>'
+            )
+            text = text.replace("    </application>", update_provider, 1)
         if "usesCleartextTraffic" not in text:
             text = text.replace(
                 "<application",
@@ -453,6 +473,7 @@ import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
+import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import android.provider.DocumentsContract
 import androidx.core.app.ActivityCompat
@@ -837,6 +858,41 @@ class MainActivity : FlutterActivity() {{
                             result.success(true)
                         }} catch (_: Exception) {{
                             result.success(false)
+                        }}
+                    }}
+                    "installApk" -> {{
+                        try {{
+                            val path = (call.argument<String>("path") ?: "").trim()
+                            val apkFile = java.io.File(path)
+                            if (path.isEmpty() || !apkFile.exists()) {{
+                                result.success("not_found")
+                            }} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {{
+                                try {{
+                                    val permIntent = Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:$packageName")
+                                    ).apply {{
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }}
+                                    startActivity(permIntent)
+                                }} catch (_: Exception) {{}}
+                                result.success("need_permission")
+                            }} else {{
+                                val uri = FileProvider.getUriForFile(
+                                    this,
+                                    "$packageName.dnt_update_provider",
+                                    apkFile
+                                )
+                                val installIntent = Intent(Intent.ACTION_VIEW).apply {{
+                                    setDataAndType(uri, "application/vnd.android.package-archive")
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                }}
+                                startActivity(installIntent)
+                                result.success("ok")
+                            }}
+                        }} catch (_: Exception) {{
+                            result.success("error")
                         }}
                     }}
                     "syncLiveLessonNotification" -> {{
@@ -14087,7 +14143,15 @@ object LiveLessonNotificationHelper {
         android:textSize="12.5sp" />
 </LinearLayout>
 """, encoding="utf-8")
-    print("[OK] Generated live lesson RemoteViews XML layouts & badge drawable")
+    (res_dir / "xml").mkdir(parents=True, exist_ok=True)
+    (res_dir / "xml/dnt_update_file_paths.xml").write_text(r"""<?xml version="1.0" encoding="utf-8"?>
+<paths xmlns:android="http://schemas.android.com/apk/res/android">
+    <cache-path name="update_cache" path="." />
+    <external-cache-path name="update_ext_cache" path="." />
+    <files-path name="update_files" path="." />
+</paths>
+""", encoding="utf-8")
+    print("[OK] Generated live lesson RemoteViews XML layouts, badge drawable & update FileProvider paths")
     live_lesson_svc_kt = r"""package __PKG__
 
 import android.app.KeyguardManager

@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 import '../app_version.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
+import '../services/app_update_service.dart';
 import '../services/background_bridge_service.dart';
 import '../services/lesson_alarm_service.dart';
 import '../services/background_permission_service.dart';
@@ -62,6 +63,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
   final ValueNotifier<double> _webProgressNotifier = ValueNotifier<double>(0.0);
   String _statusBanner = 'Đang kết nối vnEdu...';
+  AppUpdateInfo? _availableUpdate;
+  bool _checkingUpdate = false;
   bool _initialized = false;
   bool _isSyncing = false;
   bool _isHeavyWifiSyncing = false;
@@ -332,6 +335,58 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       const Duration(milliseconds: 900),
       _maybePromptBackgroundPermissions,
     );
+    Future.delayed(
+      const Duration(milliseconds: 2200),
+      _checkAppUpdateSilently,
+    );
+  }
+
+  Future<void> _checkAppUpdateSilently() async {
+    if (!mounted) return;
+    final autoDownload = await AppUpdateService.instance.isAutoDownloadEnabled();
+    final info = await AppUpdateService.instance.checkForUpdate(
+      notifyIfNew: !autoDownload,
+    );
+    if (!mounted || info == null) return;
+    setState(() => _availableUpdate = info);
+
+    if (autoDownload) {
+      final readyPath = await AppUpdateService.instance.downloadApkSilently(info);
+      if (!mounted) return;
+      if (readyPath == null) {
+        // Fallback: still notify & let user tap to retry
+        await AppUpdateService.instance.checkForUpdate(notifyIfNew: true);
+      }
+    }
+
+    final shouldShow = await AppUpdateService.instance.shouldAutoPrompt(info.version);
+    if (shouldShow && mounted) {
+      await AppUpdateService.instance.showUpdateDialog(
+        context,
+        info,
+        isAutoPrompt: true,
+      );
+    }
+  }
+
+  Future<void> _checkAppUpdateManually() async {
+    if (_checkingUpdate || !mounted) return;
+    if (_availableUpdate != null) {
+      await AppUpdateService.instance.showUpdateDialog(context, _availableUpdate!);
+      return;
+    }
+    setState(() => _checkingUpdate = true);
+    final info = await AppUpdateService.instance.checkForUpdate(notifyIfNew: true);
+    if (!mounted) return;
+    setState(() {
+      _checkingUpdate = false;
+      _availableUpdate = info;
+    });
+    if (info != null) {
+      await AppUpdateService.instance.showUpdateDialog(context, info);
+    } else {
+      _showToast('Bạn đang dùng phiên bản mới nhất (v$kAppVersion)');
+    }
   }
 
   void _handleNativeOpenTab(String tab) {
@@ -2621,21 +2676,28 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 7, vertical: 2),
-                          decoration: BoxDecoration(
-                            gradient: const LinearGradient(
-                              colors: [Color(0xFF0068B7), Color(0xFFF37021)],
+                        GestureDetector(
+                          onTap: _checkAppUpdateManually,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 7, vertical: 2),
+                            decoration: BoxDecoration(
+                              gradient: LinearGradient(
+                                colors: _availableUpdate != null
+                                    ? const [Color(0xFF059669), Color(0xFF10B981)]
+                                    : const [Color(0xFF0068B7), Color(0xFFF37021)],
+                              ),
+                              borderRadius: BorderRadius.circular(10),
                             ),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: const Text(
-                            'v$kAppVersion',
-                            style: TextStyle(
-                              fontSize: 10,
-                              fontWeight: FontWeight.w800,
-                              color: Colors.white,
+                            child: Text(
+                              _availableUpdate != null
+                                  ? 'Cập nhật v${_availableUpdate!.version}'
+                                  : (_checkingUpdate ? 'Đang kiểm tra...' : 'v$kAppVersion'),
+                              style: const TextStyle(
+                                fontSize: 10,
+                                fontWeight: FontWeight.w800,
+                                color: Colors.white,
+                              ),
                             ),
                           ),
                         ),

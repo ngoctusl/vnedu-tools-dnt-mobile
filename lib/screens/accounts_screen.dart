@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import '../main.dart';
 import '../app_version.dart';
+import '../services/app_update_service.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 import '../services/lesson_alarm_service.dart';
@@ -51,6 +52,9 @@ class _AccountsScreenState extends State<AccountsScreen>
     WidgetsBinding.instance.addObserver(this);
     _ssoCtrl = TextEditingController(text: widget.settings.ssoUrl);
     _refreshBgPermissions();
+    AppUpdateService.instance.isAutoDownloadEnabled().then((v) {
+      if (mounted) setState(() => _autoDownloadUpdate = v);
+    });
     if (Platform.isAndroid) {
       FaceRecognitionService.instance.refreshModelsState();
       FaceRecognitionService.instance.isWifiOnlyDownload();
@@ -973,6 +977,8 @@ class _AccountsScreenState extends State<AccountsScreen>
   }
 
   bool _backupBusy = false;
+  bool _checkingAppUpdate = false;
+  bool _autoDownloadUpdate = true;
 
   Future<void> _exportConfigBackupFile() async {
     if (_backupBusy) return;
@@ -2848,7 +2854,76 @@ class _AccountsScreenState extends State<AccountsScreen>
           ),
         ),
 
-        const SizedBox(height: 20),
+        const SizedBox(height: 14),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  secondary: Icon(Icons.downloading_rounded, color: cs.primary),
+                  title: const Text(
+                    'Tự động tải phiên bản mới',
+                    style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    'Tự tải sẵn bản cập nhật ở nền và nhắc bạn ấn nút Cập nhật để cài đặt',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                  value: _autoDownloadUpdate,
+                  onChanged: (val) async {
+                    setState(() => _autoDownloadUpdate = val);
+                    await AppUpdateService.instance.setAutoDownloadEnabled(val);
+                  },
+                ),
+                const SizedBox(height: 6),
+                OutlinedButton.icon(
+            onPressed: _checkingAppUpdate
+                ? null
+                : () async {
+                    setState(() => _checkingAppUpdate = true);
+                    final info = await AppUpdateService.instance
+                        .checkForUpdate(notifyIfNew: true);
+                    if (!mounted) return;
+                    setState(() => _checkingAppUpdate = false);
+                    if (info != null) {
+                      await AppUpdateService.instance
+                          .showUpdateDialog(context, info);
+                    } else {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Bạn đang dùng phiên bản mới nhất (v$kAppVersion)',
+                          ),
+                        ),
+                      );
+                    }
+                  },
+            icon: _checkingAppUpdate
+                ? const SizedBox(
+                    width: 15,
+                    height: 15,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : const Icon(Icons.system_update_rounded, size: 18),
+            label: Text(
+              _checkingAppUpdate
+                  ? 'Đang kiểm tra cập nhật...'
+                  : 'Kiểm tra phiên bản mới',
+            ),
+          ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
         Center(
           child: Text(
             'VnEdu Tools - DNT Mobile • Phiên bản v$kAppVersion\nZalo: 0345511996',

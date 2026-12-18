@@ -404,6 +404,18 @@ class BackgroundPermissionService {
     }
   }
 
+  Future<String> installApk(String filePath) async {
+    if (!Platform.isAndroid || filePath.trim().isEmpty) return 'error';
+    try {
+      final res = await _channel.invokeMethod<String>('installApk', {
+        'path': filePath.trim(),
+      });
+      return (res ?? 'error').trim();
+    } catch (_) {
+      return 'error';
+    }
+  }
+
   Future<String> getDefaultAlarmSoundUri() async {
     if (!Platform.isAndroid) return 'content://settings/system/alarm_alert';
     try {
