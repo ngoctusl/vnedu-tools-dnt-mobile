@@ -13265,7 +13265,15 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.res.Configuration
+import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.BackgroundColorSpan
+import android.text.style.ForegroundColorSpan
+import android.text.style.StyleSpan
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -13453,6 +13461,7 @@ object LiveLessonNotificationHelper {
         val ppct: String,
         val tenBai: String,
         val ghiChu: String,
+        val daKy: Boolean = false,
     )
 
     fun saveAndRefresh(
@@ -13614,6 +13623,7 @@ object LiveLessonNotificationHelper {
                         ppct = o.optString("ppct", "").trim(),
                         tenBai = o.optString("tenBai", "").trim(),
                         ghiChu = o.optString("ghiChu", "").trim(),
+                        daKy = o.optBoolean("daKy", false),
                     )
                 )
             }
@@ -13693,23 +13703,53 @@ object LiveLessonNotificationHelper {
             }
         }
 
-        val focus = current ?: next!!
-        val buoiTagFocus = if (focus.buoi == "2") "Chiều T" else "Sáng T"
-        val lopMonFocus = listOf(focus.lop, compactSubject(focus.mon)).filter { it.isNotEmpty() }.joinToString(" • ")
+        val isNight = (appCtx.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val colorSignedText = Color.parseColor(if (isNight) "#4ADE80" else "#15803D")
+        val colorDoneIcon = Color.parseColor(if (isNight) "#22C55E" else "#16A34A")
+        val colorCurrentIcon = Color.parseColor(if (isNight) "#38BDF8" else "#0284C7")
+        val colorNextIcon = Color.parseColor(if (isNight) "#FBBF24" else "#D97706")
+        val colorUpcomingIcon = Color.parseColor(if (isNight) "#94A3B8" else "#64748B")
+        val colorPpctBg = Color.parseColor(if (isNight) "#F59E0B" else "#FEF08A")
+        val colorPpctFg = Color.parseColor(if (isNight) "#0F172A" else "#92400E")
 
-        val title = if (current != null) {
-            "🟢 Đang dạy: ${buoiTagFocus}${current.tiet} • $lopMonFocus (${current.startLabel}–${current.endLabel})"
-        } else {
-            "⏰ Sắp tới (${next!!.startLabel}): ${buoiTagFocus}${next.tiet} • $lopMonFocus"
+        val focus = current ?: next!!
+        val monFocusShort = compactSubject(focus.mon)
+        val metaFocus = listOf("T${focus.tiet}", focus.lop, monFocusShort).filter { it.isNotEmpty() }.joinToString(" • ")
+
+        val title = SpannableStringBuilder().apply {
+            if (current != null) {
+                val lead = "● Đang dạy:"
+                append(lead)
+                setSpan(ForegroundColorSpan(colorSignedText), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(StyleSpan(Typeface.BOLD), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                append(" ").append(metaFocus)
+            } else {
+                val lead = "→ ${next!!.startLabel}:"
+                append(lead)
+                setSpan(ForegroundColorSpan(colorNextIcon), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(StyleSpan(Typeface.BOLD), 0, lead.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                append(" ").append(metaFocus)
+            }
         }
 
-        val ppctSuffix = if (focus.ppct.isNotEmpty()) " (PPCT ${focus.ppct})" else ""
-        val shortContent = if (focus.tenBai.isNotEmpty()) {
-            "📖 ${focus.tenBai}$ppctSuffix"
+        val bodyText = if (focus.tenBai.isNotEmpty()) {
+            focus.tenBai
         } else if (current != null) {
-            "📚 Đang dạy môn ${focus.mon} • Lớp ${focus.lop}$ppctSuffix"
+            "Đang dạy môn ${focus.mon} • Lớp ${focus.lop}"
         } else {
-            "📚 Chuẩn bị vào tiết ${focus.tiet} • Lớp ${focus.lop}$ppctSuffix"
+            "Chuẩn bị vào tiết ${focus.tiet} • Lớp ${focus.lop}"
+        }
+
+        val shortContent = SpannableStringBuilder().apply {
+            if (focus.ppct.isNotEmpty()) {
+                val badge = "\u00A0PPCT ${focus.ppct}\u00A0"
+                append(badge)
+                setSpan(BackgroundColorSpan(colorPpctBg), 0, badge.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(ForegroundColorSpan(colorPpctFg), 0, badge.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                setSpan(StyleSpan(Typeface.BOLD), 0, badge.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                append(" ")
+            }
+            append(bodyText)
         }
 
         val subText = if (current != null) {
@@ -13735,25 +13775,55 @@ object LiveLessonNotificationHelper {
         val afternoonLessons = todayLessons.filter { it.buoi == "2" }
 
         val expandedTitle = "📅 TKB $todayThuLabel, $todayShort (${todayLessons.size} tiết)"
-        val sb = StringBuilder()
+
+        val sb = SpannableStringBuilder()
 
         fun appendSession(header: String, list: List<LessonItem>) {
             if (list.isEmpty()) return
             if (sb.isNotEmpty()) sb.append("\n")
-            sb.append(header).append(" (").append(list.size).append(" tiết):")
+            sb.append(header).append(" (").append(list.size.toString()).append(" tiết):")
             for (item in list) {
-                val icon = when {
-                    current != null && item === current -> "▶️"
-                    next != null && item === next -> "🔜"
-                    nowMin >= item.endMin -> "✅"
-                    else -> "▫️"
+                val isCurrent = current != null && item === current
+                val isNext = next != null && item === next
+                val isDone = nowMin >= item.endMin
+                val iconChar: String
+                val iconColor: Int
+                when {
+                    isCurrent -> {
+                        iconChar = "▸"
+                        iconColor = colorCurrentIcon
+                    }
+                    isNext -> {
+                        iconChar = "→"
+                        iconColor = colorNextIcon
+                    }
+                    isDone -> {
+                        iconChar = "✓"
+                        iconColor = colorDoneIcon
+                    }
+                    else -> {
+                        iconChar = "•"
+                        iconColor = colorUpcomingIcon
+                    }
                 }
+                sb.append("\n")
+                val iconStart = sb.length
+                sb.append(iconChar)
+                val iconEnd = sb.length
+                sb.setSpan(ForegroundColorSpan(iconColor), iconStart, iconEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                sb.setSpan(StyleSpan(Typeface.BOLD), iconStart, iconEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
                 val monShort = compactSubject(item.mon)
-                sb.append("\n").append(icon).append(" T").append(item.tiet)
+                val rowStart = sb.length
+                sb.append(" T").append(item.tiet.toString())
                     .append(" (").append(item.startLabel).append("–").append(item.endLabel).append(") ")
                     .append(item.lop)
                 if (monShort.isNotEmpty()) sb.append(" • ").append(monShort)
-                if (current != null && item === current) sb.append(" [ĐANG DẠY]")
+                if (isCurrent) sb.append(" [ĐANG DẠY]")
+                val rowEnd = sb.length
+                if (item.daKy) {
+                    sb.setSpan(ForegroundColorSpan(colorSignedText), rowStart, rowEnd, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+                }
             }
         }
 
@@ -13774,7 +13844,7 @@ object LiveLessonNotificationHelper {
 
         val bigStyle = NotificationCompat.BigTextStyle()
             .setBigContentTitle(expandedTitle)
-            .bigText(sb.toString())
+            .bigText(sb)
             .setSummaryText("TKB hôm nay (${todayLessons.size} tiết)")
 
         val showOnLockScreen = displayMode != "shade_only"

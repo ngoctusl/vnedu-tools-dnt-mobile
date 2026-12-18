@@ -1514,6 +1514,7 @@ class LessonAlarmService {
   Future<void> syncLiveLessonNotification({
     required List<LessonEntry> lessons,
     required LessonBellSettings settings,
+    List<UnsignedSdbAlert> unsignedAlerts = const [],
   }) async {
     if (!_initialized) {
       await initialize();
@@ -1550,18 +1551,41 @@ class LessonAlarmService {
       );
     }
 
+    final todayEnd = DateTime(now.year, now.month, now.day, 23, 59, 59);
+    bool isUnsignedLesson(LessonEntry l) {
+      final wNum = int.tryParse(l.weekKey.replaceAll(RegExp(r'\D'), '')) ?? -1;
+      final lLop = l.lop.trim().toUpperCase();
+      final lMon = OfflineCacheService.normalizeVn(l.mon);
+      for (final a in unsignedAlerts) {
+        if (wNum > 0 && a.tuan != wNum) continue;
+        if (a.thuNum > 0 && l.thuNum > 0 && a.thuNum != l.thuNum) continue;
+        final aLops = a.lop
+            .split(RegExp(r'[,;]'))
+            .map((e) => e.trim().toUpperCase())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        if (aLops.isNotEmpty && !aLops.contains(lLop)) continue;
+        final aMon = OfflineCacheService.normalizeVn(a.mon);
+        if (lMon == aMon || lMon.contains(aMon) || aMon.contains(lMon)) {
+          return true;
+        }
+      }
+      return false;
+    }
+
     final payloadItems = <Map<String, dynamic>>[];
     for (final l in lessons) {
       final dStr = l.ngayFull.trim();
-      if (dStr.isNotEmpty) {
-        final d = parseVnDate(dStr);
-        if (d != null && (d.isBefore(minDate) || d.isAfter(maxDate))) {
-          continue;
-        }
+      final d = dStr.isNotEmpty ? parseVnDate(dStr) : null;
+      if (d != null && (d.isBefore(minDate) || d.isAfter(maxDate))) {
+        continue;
       }
       final tietNum =
           int.tryParse(l.tietTkb.replaceAll(RegExp(r'\D'), '')) ?? 1;
       final range = settings.computePeriodTime(l.buoi, tietNum);
+      final isHoliday = l.trangThai == 1 || l.trangThai == 2 || l.trangThai == 3;
+      final isFutureDay = d != null && d.isAfter(todayEnd);
+      final daKy = !isHoliday && !isFutureDay && !isUnsignedLesson(l);
       payloadItems.add({
         'date': dStr,
         'thuNum': l.thuNum,
@@ -1577,6 +1601,7 @@ class LessonAlarmService {
         'ppct': l.ppctRaw.trim(),
         'tenBai': l.tenBai.trim(),
         'ghiChu': l.ghiChu.trim(),
+        'daKy': daKy,
       });
     }
 

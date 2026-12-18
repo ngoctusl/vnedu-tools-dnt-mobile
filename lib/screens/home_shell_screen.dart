@@ -279,6 +279,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       LessonAlarmService.instance.syncLiveLessonNotification(
         lessons: offlineData.lessons,
         settings: bellSettings,
+        unsignedAlerts: offlineData.unsignedAlerts,
       );
     } catch (e) {
       debugPrint('Bootstrap alarm init warning: $e');
@@ -416,6 +417,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       await LessonAlarmService.instance.syncLiveLessonNotification(
         lessons: updated.lessons,
         settings: _bellSettings,
+        unsignedAlerts: updated.unsignedAlerts,
       );
     } catch (e) {
       debugPrint('Sync lockscreen todo warning: $e');
@@ -451,6 +453,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       await LessonAlarmService.instance.syncLiveLessonNotification(
         lessons: _dashboardData.lessons,
         settings: next,
+        unsignedAlerts: _dashboardData.unsignedAlerts,
       );
     } catch (e) {
       debugPrint('Sync lockscreen todo on settings warning: $e');
@@ -2924,6 +2927,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                 await LessonAlarmService.instance.syncLiveLessonNotification(
                   lessons: _dashboardData.lessons,
                   settings: next,
+                  unsignedAlerts: _dashboardData.unsignedAlerts,
                 );
                 final label = mode == 'off'
                     ? 'Đã tắt hiển thị tiết đang/sắp dạy'
