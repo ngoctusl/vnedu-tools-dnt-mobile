@@ -296,30 +296,45 @@ class AppUpdateService {
     }
   }
 
-  Future<void> notifyReadyToInstallOnce(AppUpdateInfo info) async {
+  Future<void> notifyReadyToInstallOnce(
+    AppUpdateInfo info, {
+    String? apkPath,
+  }) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final lastReady = prefs.getString(_prefLastReadyNotifiedVersion) ?? '';
       if (lastReady == info.version) return;
 
-      final plugin = FlutterLocalNotificationsPlugin();
-      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-      await plugin.initialize(const InitializationSettings(android: androidInit));
+      final resolvedPath = apkPath ?? await getDownloadedApkPathIfReady(info);
+      bool postedNative = false;
+      if (Platform.isAndroid && resolvedPath != null && resolvedPath.isNotEmpty) {
+        postedNative = await BackgroundPermissionService.instance
+            .showUpdateReadyNotification(
+          version: info.version,
+          apkPath: resolvedPath,
+        );
+      }
 
-      const androidDetails = AndroidNotificationDetails(
-        _updateChannelId,
-        'Cập nhật phiên bản mới',
-        channelDescription: 'Thông báo khi có phiên bản mới của VnEdu Tools DNT',
-        importance: Importance.high,
-        priority: Priority.high,
-        icon: '@mipmap/ic_launcher',
-      );
-      await plugin.show(
-        _updateNotifId,
-        'Đã tải xong bản cập nhật v${info.version}',
-        'Mở ứng dụng và ấn nút Cập nhật để cài đặt ngay.',
-        const NotificationDetails(android: androidDetails),
-      );
+      if (!postedNative) {
+        final plugin = FlutterLocalNotificationsPlugin();
+        const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+        await plugin.initialize(const InitializationSettings(android: androidInit));
+
+        const androidDetails = AndroidNotificationDetails(
+          _updateChannelId,
+          'Cập nhật phiên bản mới',
+          channelDescription: 'Thông báo khi có phiên bản mới của VnEdu Tools DNT',
+          importance: Importance.high,
+          priority: Priority.high,
+          icon: '@mipmap/ic_launcher',
+        );
+        await plugin.show(
+          _updateNotifId,
+          'Đã tải xong bản cập nhật v${info.version}',
+          'Chạm vào đây để cài đặt bản cập nhật ngay.',
+          const NotificationDetails(android: androidDetails),
+        );
+      }
       await prefs.setString(_prefLastReadyNotifiedVersion, info.version);
       await prefs.setString(_prefLastNotifiedVersion, info.version);
     } catch (_) {}
@@ -328,7 +343,10 @@ class AppUpdateService {
   /// Tải sẵn tệp APK ở nền vào tệp tạm rồi đổi tên nguyên tử khi hoàn tất.
   Future<String?> downloadApkSilently(AppUpdateInfo info) async {
     final ready = await getDownloadedApkPathIfReady(info);
-    if (ready != null) return ready;
+    if (ready != null) {
+      await notifyReadyToInstallOnce(info, apkPath: ready);
+      return ready;
+    }
 
     if (_activeSilentDownload != null && _activeSilentDownloadVersion == info.version) {
       return _activeSilentDownload;
@@ -389,7 +407,7 @@ class AppUpdateService {
         } catch (_) {}
       }
       await partFile.rename(finalPath);
-      await notifyReadyToInstallOnce(info);
+      await notifyReadyToInstallOnce(info, apkPath: finalPath);
       return finalPath;
     } catch (_) {
       try {

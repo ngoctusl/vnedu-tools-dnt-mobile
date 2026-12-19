@@ -444,6 +444,7 @@ import android.Manifest
 import android.app.Activity
 import android.app.AlarmManager
 import android.app.KeyguardManager
+import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.pm.PackageManager
@@ -477,6 +478,7 @@ import androidx.core.content.FileProvider
 import android.provider.OpenableColumns
 import android.provider.DocumentsContract
 import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
@@ -893,6 +895,74 @@ class MainActivity : FlutterActivity() {{
                             }}
                         }} catch (_: Exception) {{
                             result.success("error")
+                        }}
+                    }}
+                    "showUpdateReadyNotification" -> {{
+                        try {{
+                            val ver = (call.argument<String>("version") ?: "").trim()
+                            val path = (call.argument<String>("path") ?: "").trim()
+                            val apkFile = java.io.File(path)
+                            if (path.isEmpty() || !apkFile.exists()) {{
+                                result.success(false)
+                            }} else {{
+                                val nm = getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+                                val channelId = "dnt_app_update_v1"
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm != null) {{
+                                    val ch = NotificationChannel(
+                                        channelId,
+                                        "Cập nhật phiên bản mới",
+                                        NotificationManager.IMPORTANCE_HIGH
+                                    ).apply {{
+                                        description = "Thông báo 1 chạm để cài đặt bản cập nhật mới"
+                                        enableVibration(true)
+                                        setShowBadge(true)
+                                    }}
+                                    nm.createNotificationChannel(ch)
+                                }}
+
+                                val tapIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {{
+                                    Intent(
+                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                                        Uri.parse("package:$packageName")
+                                    ).apply {{
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                    }}
+                                }} else {{
+                                    val uri = FileProvider.getUriForFile(
+                                        this,
+                                        "$packageName.dnt_update_provider",
+                                        apkFile
+                                    )
+                                    Intent(Intent.ACTION_VIEW).apply {{
+                                        setDataAndType(uri, "application/vnd.android.package-archive")
+                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                    }}
+                                }}
+
+                                val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+                                    (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+                                val installPi = PendingIntent.getActivity(this, 8950, tapIntent, piFlags)
+
+                                val iconRes = resources.getIdentifier("ic_launcher", "mipmap", packageName)
+                                    .takeIf {{ it != 0 }} ?: android.R.drawable.stat_sys_download_done
+                                val title = if (ver.isNotEmpty()) "Đã tải xong bản cập nhật v$ver" else "Đã tải xong bản cập nhật mới"
+                                val notif = NotificationCompat.Builder(this, channelId)
+                                    .setSmallIcon(iconRes)
+                                    .setContentTitle(title)
+                                    .setContentText("Chạm vào đây để cài đặt bản cập nhật ngay.")
+                                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                                    .setCategory(NotificationCompat.CATEGORY_STATUS)
+                                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                                    .setAutoCancel(true)
+                                    .setContentIntent(installPi)
+                                    .addAction(0, "Cài đặt ngay", installPi)
+                                    .build()
+                                nm?.notify(8950, notif)
+                                result.success(true)
+                            }}
+                        }} catch (_: Exception) {{
+                            result.success(false)
                         }}
                     }}
                     "syncLiveLessonNotification" -> {{

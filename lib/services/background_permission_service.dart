@@ -404,6 +404,22 @@ class BackgroundPermissionService {
     }
   }
 
+  Future<bool> showUpdateReadyNotification({
+    required String version,
+    required String apkPath,
+  }) async {
+    if (!Platform.isAndroid || apkPath.trim().isEmpty) return false;
+    try {
+      final res = await _channel.invokeMethod<bool>(
+        'showUpdateReadyNotification',
+        {'version': version.trim(), 'path': apkPath.trim()},
+      );
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<String> installApk(String filePath) async {
     if (!Platform.isAndroid || filePath.trim().isEmpty) return 'error';
     try {
