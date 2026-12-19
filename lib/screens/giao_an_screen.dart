@@ -410,6 +410,9 @@ class _AutoUploadDraft {
 
 class GiaoAnScreen extends StatefulWidget {
   final int openTrigger;
+  final int? initialSubTab;
+  final String? initialMineFilter;
+  final bool autoSelectMineFiltered;
   final OfflineDashboardData dashboardData;
   final Future<Map<String, dynamic>> Function(
     String action,
@@ -420,6 +423,9 @@ class GiaoAnScreen extends StatefulWidget {
   const GiaoAnScreen({
     super.key,
     required this.openTrigger,
+    this.initialSubTab,
+    this.initialMineFilter,
+    this.autoSelectMineFiltered = false,
     required this.dashboardData,
     required this.onBridgeCall,
     required this.onOpenVnEduWeb,
@@ -481,6 +487,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   String _khoiFilterMine = '0';
   String _tuanFilterMine = '0';
   final Set<String> _selectedMineIds = {};
+  bool _pendingAutoSelectMine = false;
 
   // Filters - Review
   String _reviewTbmId = '0';
@@ -500,13 +507,79 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   @override
   void initState() {
     super.initState();
+    _applyOpenPreset(triggerSetState: false);
     _loadSettingsAndInit();
+  }
+
+  void _applyOpenPreset({bool triggerSetState = true}) {
+    void apply() {
+      if (widget.initialSubTab != null) {
+        _subTab = widget.initialSubTab!;
+      }
+      if (widget.initialMineFilter != null) {
+        _statusFilterMine = widget.initialMineFilter!;
+        _khoiFilterMine = '0';
+        _tuanFilterMine = '0';
+        _searchMine = '';
+        _searchMineCtrl.clear();
+      }
+      _pendingAutoSelectMine = widget.autoSelectMineFiltered;
+      if (_pendingAutoSelectMine && _myItems.isNotEmpty) {
+        _selectAllFilteredMine();
+      }
+    }
+    if (triggerSetState && mounted) {
+      setState(apply);
+    } else {
+      apply();
+    }
+  }
+
+  List<Map<String, dynamic>> _getFilteredMineItems() {
+    return _myItems.where((it) {
+      final st = (it['status'] ?? '').toString();
+      if (_statusFilterMine == 'draft' && st != '4') return false;
+      if (_statusFilterMine == 'wait_tcm' && st != '3') return false;
+      if (_statusFilterMine == 'wait_bgh' && st != '5') return false;
+      if (_statusFilterMine == 'pending' && st != '3' && st != '5') return false;
+      if (_statusFilterMine == 'approved' && st != '1' && st != '10') return false;
+      if (_statusFilterMine == 'rejected' && st != '2' && st != '6') return false;
+      if (_statusFilterMine == 'unsigned' && (it['ks_status_gv'] ?? '0').toString() == '2') {
+        return false;
+      }
+      if (_khoiFilterMine != '0' && (it['khoi_id'] ?? '').toString() != _khoiFilterMine) {
+        return false;
+      }
+      if (_tuanFilterMine != '0') {
+        final tuans = (it['tuan'] ?? '').toString().split(',').map((e) => e.trim()).toSet();
+        if (!tuans.contains(_tuanFilterMine)) return false;
+      }
+      if (_searchMine.isNotEmpty) {
+        final q = _searchMine.toLowerCase();
+        final hay =
+            '${it['ten'] ?? ''} ${it['lecture_content'] ?? ''} ${it['mon_hoc'] ?? ''} ${it['lop_hoc'] ?? ''} ${it['file_name'] ?? ''}'
+                .toLowerCase();
+        if (!hay.contains(q)) return false;
+      }
+      return true;
+    }).toList();
+  }
+
+  void _selectAllFilteredMine() {
+    final ids = _getFilteredMineItems()
+        .map((e) => (e['id'] ?? '').toString())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    _selectedMineIds
+      ..clear()
+      ..addAll(ids);
   }
 
   @override
   void didUpdateWidget(covariant GiaoAnScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
+      _applyOpenPreset(triggerSetState: true);
       _loadAll(silent: _myItems.isNotEmpty);
     }
   }
@@ -654,6 +727,10 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
             _selectedMineIds.removeWhere(
               (id) => !_myItems.any((e) => (e['id'] ?? '').toString() == id),
             );
+            if (_pendingAutoSelectMine) {
+              _selectAllFilteredMine();
+              _pendingAutoSelectMine = false;
+            }
           } else {
             _listErrorMsg = (res['error'] ??
                     'Không tải được danh sách giáo án từ vnEdu. Hãy kiểm tra phiên đăng nhập ở tab vnEdu.')
@@ -3930,33 +4007,13 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       if ((it['ks_status_gv'] ?? '0').toString() != '2') unsignedCount++;
     }
 
-    final filtered = _myItems.where((it) {
-      final st = (it['status'] ?? '').toString();
-      if (_statusFilterMine == 'draft' && st != '4') return false;
-      if (_statusFilterMine == 'wait_tcm' && st != '3') return false;
-      if (_statusFilterMine == 'wait_bgh' && st != '5') return false;
-      if (_statusFilterMine == 'pending' && st != '3' && st != '5') return false;
-      if (_statusFilterMine == 'approved' && st != '1' && st != '10') return false;
-      if (_statusFilterMine == 'rejected' && st != '2' && st != '6') return false;
-      if (_statusFilterMine == 'unsigned' && (it['ks_status_gv'] ?? '0').toString() == '2') {
-        return false;
-      }
-      if (_khoiFilterMine != '0' && (it['khoi_id'] ?? '').toString() != _khoiFilterMine) {
-        return false;
-      }
-      if (_tuanFilterMine != '0') {
-        final tuans = (it['tuan'] ?? '').toString().split(',').map((e) => e.trim()).toSet();
-        if (!tuans.contains(_tuanFilterMine)) return false;
-      }
-      if (_searchMine.isNotEmpty) {
-        final q = _searchMine.toLowerCase();
-        final hay =
-            '${it['ten'] ?? ''} ${it['lecture_content'] ?? ''} ${it['mon_hoc'] ?? ''} ${it['lop_hoc'] ?? ''} ${it['file_name'] ?? ''}'
-                .toLowerCase();
-        if (!hay.contains(q)) return false;
-      }
-      return true;
-    }).toList();
+    final filtered = _getFilteredMineItems();
+    final filteredIds = filtered
+        .map((e) => (e['id'] ?? '').toString())
+        .where((s) => s.isNotEmpty)
+        .toList();
+    final allFilteredSelected =
+        filteredIds.isNotEmpty && filteredIds.every(_selectedMineIds.contains);
 
     final curWeek = _detectCurrentWeekNum();
     final missingCurWeek = _settings.autoCheckMissingWeek
@@ -4167,6 +4224,36 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                   onChanged: (v) => setState(() => _tuanFilterMine = v ?? '0'),
                 ),
                 const SizedBox(width: 8),
+                if (filteredIds.isNotEmpty)
+                  ActionChip(
+                    avatar: Icon(
+                      allFilteredSelected ? Icons.deselect_rounded : Icons.select_all_rounded,
+                      size: 16,
+                      color: allFilteredSelected ? cs.onPrimaryContainer : cs.primary,
+                    ),
+                    label: Text(
+                      allFilteredSelected
+                          ? 'Bỏ chọn (${filteredIds.length})'
+                          : 'Chọn tất cả (${filteredIds.length})',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: allFilteredSelected ? cs.onPrimaryContainer : null,
+                      ),
+                    ),
+                    backgroundColor: allFilteredSelected ? cs.primaryContainer : null,
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () {
+                      setState(() {
+                        if (allFilteredSelected) {
+                          _selectedMineIds.removeAll(filteredIds);
+                        } else {
+                          _selectedMineIds.addAll(filteredIds);
+                        }
+                      });
+                    },
+                  ),
+                if (filteredIds.isNotEmpty && draftCount > 0) const SizedBox(width: 6),
                 if (draftCount > 0)
                   ActionChip(
                     avatar: const Icon(Icons.done_all_rounded, size: 15),

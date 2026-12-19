@@ -263,18 +263,31 @@ def configure_android():
     # Write ProGuard/R8 rules to preserve Gson TypeToken generic signatures for flutter_local_notifications
     # Fix AGP 9 duplicate namespace error for org.tensorflow:tensorflow-lite & tensorflow-lite-api
     gradle_props = Path("android/gradle.properties")
-    if gradle_props.exists():
-        gp = gradle_props.read_text(encoding="utf-8")
-        if "android.uniquePackageNames" not in gp:
+    gp = gradle_props.read_text(encoding="utf-8") if gradle_props.exists() else ""
+    if re.search(r"^org\.gradle\.jvmargs=", gp, flags=re.MULTILINE):
+        gp = re.sub(
+            r"^org\.gradle\.jvmargs=.*$",
+            "org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G -XX:+HeapDumpOnOutOfMemoryError",
+            gp,
+            flags=re.MULTILINE,
+        )
+    else:
+        gp = (gp + ("\n" if gp and not gp.endswith("\n") else "")) + "org.gradle.jvmargs=-Xmx4G -XX:MaxMetaspaceSize=1G -XX:+HeapDumpOnOutOfMemoryError\n"
+    for prop_line in [
+        "android.uniquePackageNames=false",
+        "org.gradle.parallel=true",
+        "org.gradle.caching=true",
+        "org.gradle.configureondemand=true",
+        "kotlin.incremental=true",
+    ]:
+        prop_key = prop_line.split("=")[0]
+        if prop_key not in gp:
             if gp and not gp.endswith("\n"):
                 gp += "\n"
-            gp += "android.uniquePackageNames=false\n"
-            gradle_props.write_text(gp, encoding="utf-8")
-            print("[OK] Added android.uniquePackageNames=false to android/gradle.properties")
-    else:
-        gradle_props.parent.mkdir(parents=True, exist_ok=True)
-        gradle_props.write_text("android.uniquePackageNames=false\n", encoding="utf-8")
-        print("[OK] Created android/gradle.properties with android.uniquePackageNames=false")
+            gp += prop_line + "\n"
+    gradle_props.parent.mkdir(parents=True, exist_ok=True)
+    gradle_props.write_text(gp, encoding="utf-8")
+    print("[OK] Configured tuned android/gradle.properties")
 
     proguard_rules = Path("android/app/proguard-rules.pro")
     proguard_rules.parent.mkdir(parents=True, exist_ok=True)
@@ -3813,7 +3826,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 import android.os.Build
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
@@ -3841,6 +3860,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
     companion object {{
         private const val WORK_NAME = "vnedu_dnt_bg_autosign"
         private const val EXT_PREFIX = "flutter.dnt_ext_store__"
+        private val bgUpdateRunning = AtomicBoolean(false)
 
         fun ensureScheduled(context: Context) {{
             val constraints = Constraints.Builder()
@@ -3859,6 +3879,10 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
 
     override fun doWork(): Result {{
         val prefs = applicationContext.getSharedPreferences("FlutterSharedPreferences", Context.MODE_PRIVATE)
+        // Check & auto-download app updates in background (runs even if autoSignOnLoad is off)
+        try {{
+            checkAndAutoDownloadUpdate(prefs)
+        }} catch (_: Throwable) {{}}
         val cfgRaw = prefs.getString("${{EXT_PREFIX}}savedConfig", null) ?: return Result.success()
         val cfg = try {{ JSONObject(cfgRaw) }} catch (_: Exception) {{ return Result.success() }}
         if (!cfg.optBoolean("autoSignOnLoad", false)) {{
@@ -4133,6 +4157,340 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
             }}
             .build()
         nm.notify(7000, notif)
+    }}
+
+    private fun parseSemver3(raw: String): IntArray {{
+        val cleaned = raw.trim()
+            .removePrefix("v").removePrefix("V")
+            .substringBefore("+").substringBefore("-")
+        val parts = cleaned.split(".")
+        return IntArray(3) {{ idx ->
+            if (idx < parts.size) {{
+                parts[idx].filter {{ it.isDigit() }}.toIntOrNull() ?: 0
+            }} else 0
+        }}
+    }}
+
+    private fun isNewerSemver(remoteVer: String, currentVer: String): Boolean {{
+        val r = parseSemver3(remoteVer)
+        val c = parseSemver3(currentVer)
+        for (i in 0 until 3) {{
+            if (r[i] != c[i]) return r[i] > c[i]
+        }}
+        return false
+    }}
+
+    private fun getInstalledVersionName(): String {{
+        return try {{
+            val pm = applicationContext.packageManager
+            val pInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {{
+                pm.getPackageInfo(applicationContext.packageName, android.content.pm.PackageManager.PackageInfoFlags.of(0))
+            }} else {{
+                @Suppress("DEPRECATION")
+                pm.getPackageInfo(applicationContext.packageName, 0)
+            }}
+            (pInfo.versionName ?: "0.0.0").substringBefore("+")
+        }} catch (_: Throwable) {{
+            "0.0.0"
+        }}
+    }}
+
+    private fun openFollowingRedirects(urlStr: String, rangeStart: Long = 0L): HttpURLConnection {{
+        var currentUrl = urlStr
+        var redirects = 0
+        while (redirects < 6) {{
+            val conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {{
+                requestMethod = "GET"
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                instanceFollowRedirects = false
+                setRequestProperty("User-Agent", "VnEdu-Tools-DNT-Mobile")
+                if (rangeStart > 0L) {{
+                    setRequestProperty("Range", "bytes=$rangeStart-")
+                }}
+            }}
+            val code = conn.responseCode
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {{
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) throw Exception("Redirect without Location")
+                currentUrl = URL(URL(currentUrl), loc).toString()
+                redirects++
+                continue
+            }}
+            return conn
+        }}
+        throw Exception("Too many redirects")
+    }}
+
+    private fun showBgUpdateProgressNotif(version: String, received: Long, total: Long) {{
+        try {{
+            val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+            val channelId = "dnt_app_update_progress_v1"
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                val ch = NotificationChannel(
+                    channelId,
+                    "Tiến trình tải bản cập nhật",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {{
+                    description = "Hiển thị tiến trình tải nền bản cập nhật mới"
+                    setSound(null, null)
+                    enableVibration(false)
+                }}
+                nm.createNotificationChannel(ch)
+            }}
+            val pct = if (total > 0L) ((received * 100L) / total).toInt().coerceIn(0, 100) else 0
+            val recMb = String.format(java.util.Locale.US, "%.1f", received / (1024.0 * 1024.0))
+            val text = if (total > 0L) {{
+                val totMb = String.format(java.util.Locale.US, "%.1f", total / (1024.0 * 1024.0))
+                "$recMb / $totMb MB"
+            }} else "$recMb MB"
+            val iconRes = applicationContext.resources.getIdentifier("ic_launcher", "mipmap", applicationContext.packageName)
+                .takeIf {{ it != 0 }} ?: android.R.drawable.stat_sys_download
+            val notif = NotificationCompat.Builder(applicationContext, channelId)
+                .setSmallIcon(iconRes)
+                .setContentTitle("Đang tải bản cập nhật v$version ($pct%)")
+                .setContentText(text)
+                .setPriority(NotificationCompat.PRIORITY_LOW)
+                .setOnlyAlertOnce(true)
+                .setOngoing(true)
+                .setSilent(true)
+                .setProgress(100, pct, total <= 0L)
+                .build()
+            nm.notify(8951, notif)
+        }} catch (_: Throwable) {{}}
+    }}
+
+    private fun cancelBgUpdateProgressNotif() {{
+        try {{
+            val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+            nm?.cancel(8951)
+        }} catch (_: Throwable) {{}}
+    }}
+
+    private fun postBgUpdateReadyNotificationIfNeeded(prefs: SharedPreferences, ver: String, apkFile: File) {{
+        if (!apkFile.exists() || apkFile.length() <= 0L) return
+        val lastReady = prefs.getString("flutter.dnt_update_last_ready_ver", "") ?: ""
+        if (lastReady == ver) return
+        val nm = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val channelId = "dnt_app_update_v1"
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+            val ch = NotificationChannel(
+                channelId,
+                "Cập nhật phiên bản mới",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {{
+                description = "Thông báo 1 chạm để cài đặt bản cập nhật mới"
+                enableVibration(true)
+                setShowBadge(true)
+            }}
+            nm.createNotificationChannel(ch)
+        }}
+        val tapIntent = Intent(applicationContext, MainActivity::class.java).apply {{
+            putExtra("dnt_install_apk_path", apkFile.absolutePath)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        }}
+        val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or
+            (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
+        val installPi = PendingIntent.getActivity(applicationContext, 8950, tapIntent, piFlags)
+        val iconRes = applicationContext.resources.getIdentifier("ic_launcher", "mipmap", applicationContext.packageName)
+            .takeIf {{ it != 0 }} ?: android.R.drawable.stat_sys_download_done
+        val notif = NotificationCompat.Builder(applicationContext, channelId)
+            .setSmallIcon(iconRes)
+            .setContentTitle("Đã tải xong bản cập nhật v$ver")
+            .setContentText("Chạm vào đây để cài đặt bản cập nhật ngay.")
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_STATUS)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setContentIntent(installPi)
+            .addAction(0, "Cài đặt ngay", installPi)
+            .build()
+        nm.notify(8950, notif)
+        prefs.edit().putString("flutter.dnt_update_last_ready_ver", ver).apply()
+    }}
+
+    private fun checkAndAutoDownloadUpdate(prefs: SharedPreferences) {{
+        // Respect user's auto-download preference (default ON)
+        if (!prefs.getBoolean("flutter.dnt_update_auto_download", true)) return
+        if (!bgUpdateRunning.compareAndSet(false, true)) return
+        try {{
+            val currentVer = getInstalledVersionName()
+            val baseDir = applicationContext.externalCacheDir ?: applicationContext.cacheDir
+
+            // Only use ETag If-None-Match if cached release is already installed or already fully downloaded
+            val savedEtag = prefs.getString("dnt_bg_update_etag", "") ?: ""
+            val savedEtagVer = prefs.getString("dnt_bg_update_etag_ver", "") ?: ""
+            val savedEtagSize = prefs.getLong("dnt_bg_update_etag_size", 0L)
+            var canUseEtag = false
+            if (savedEtag.isNotBlank() && savedEtagVer.isNotBlank()) {{
+                if (!isNewerSemver(savedEtagVer, currentVer)) {{
+                    canUseEtag = true
+                }} else {{
+                    val safeSaved = savedEtagVer.replace(Regex("[^0-9A-Za-z._-]"), "_")
+                    val existingApk = File(baseDir, "vnedu_tools_dnt_v${{safeSaved}}.apk")
+                    if (existingApk.exists() && existingApk.length() > 0L && (savedEtagSize <= 0L || existingApk.length() == savedEtagSize)) {{
+                        canUseEtag = true
+                    }}
+                }}
+            }}
+
+            val apiConn = (URL("https://api.github.com/repos/ngoctusl/vnedu-tools-dnt-mobile/releases/latest").openConnection() as HttpURLConnection).apply {{
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 12_000
+                setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "VnEdu-Tools-DNT-Mobile")
+                if (canUseEtag) {{
+                    setRequestProperty("If-None-Match", savedEtag)
+                }}
+            }}
+            val code = apiConn.responseCode
+            if (code == 304) {{
+                apiConn.disconnect()
+                return
+            }}
+            if (code !in 200..299) {{
+                apiConn.disconnect()
+                return
+            }}
+            val newEtag = apiConn.getHeaderField("ETag") ?: ""
+            val bodyStr = apiConn.inputStream.bufferedReader().use {{ it.readText() }}
+            apiConn.disconnect()
+
+            val rel = JSONObject(bodyStr)
+            if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) return
+            val tagName = rel.optString("tag_name", "").trim()
+            val remoteVer = tagName.removePrefix("v").removePrefix("V").trim()
+            if (remoteVer.isEmpty()) return
+
+            val assets = rel.optJSONArray("assets") ?: return
+            var apkUrl = ""
+            var apkSize = 0L
+            for (i in 0 until assets.length()) {{
+                val a = assets.optJSONObject(i) ?: continue
+                val name = a.optString("name", "").lowercase()
+                val dl = a.optString("browser_download_url", "").trim()
+                if (!name.endsWith(".apk") || dl.isEmpty()) continue
+                if (apkUrl.isEmpty() || name.contains("arm64") || name.contains("universal")) {{
+                    apkUrl = dl
+                    apkSize = a.optLong("size", 0L)
+                    if (name.contains("arm64")) break
+                }}
+            }}
+
+            if (newEtag.isNotBlank()) {{
+                prefs.edit()
+                    .putString("dnt_bg_update_etag", newEtag)
+                    .putString("dnt_bg_update_etag_ver", remoteVer)
+                    .putLong("dnt_bg_update_etag_size", apkSize)
+                    .apply()
+            }}
+
+            if (!isNewerSemver(remoteVer, currentVer)) return
+            if (apkUrl.isEmpty()) return
+
+            val safeVer = remoteVer.replace(Regex("[^0-9A-Za-z._-]"), "_")
+            val targetFile = File(baseDir, "vnedu_tools_dnt_v${{safeVer}}.apk")
+            val partFile = File(baseDir, "vnedu_tools_dnt_v${{safeVer}}.apk.part")
+
+            // Already fully downloaded -> just ensure ready notification was shown
+            if (targetFile.exists() && targetFile.length() > 0L && (apkSize <= 0L || targetFile.length() == apkSize)) {{
+                postBgUpdateReadyNotificationIfNeeded(prefs, remoteVer, targetFile)
+                return
+            }}
+
+            // Skip if Flutter foreground is actively writing to .part right now
+            if (partFile.exists() && (System.currentTimeMillis() - partFile.lastModified() < 15_000L)) {{
+                return
+            }}
+
+            // Clean up old version APKs to save storage
+            try {{
+                baseDir.listFiles()?.forEach {{ f ->
+                    val n = f.name
+                    if (n.startsWith("vnedu_tools_dnt_v") &&
+                        (n.endsWith(".apk") || n.endsWith(".apk.part")) &&
+                        n != targetFile.name && n != partFile.name) {{
+                        try {{ f.delete() }} catch (_: Throwable) {{}}
+                    }}
+                }}
+            }} catch (_: Throwable) {{}}
+
+            // Download with Range resume (up to 2 attempts)
+            for (attempt in 1..2) {{
+                var dlConn: HttpURLConnection? = null
+                try {{
+                    var existingBytes = if (partFile.exists()) partFile.length() else 0L
+                    if (apkSize > 0L && existingBytes >= apkSize) {{
+                        try {{ partFile.delete() }} catch (_: Throwable) {{}}
+                        existingBytes = 0L
+                    }}
+                    dlConn = openFollowingRedirects(apkUrl, existingBytes)
+                    val dlCode = dlConn.responseCode
+                    if (dlCode == 416) {{
+                        try {{ partFile.delete() }} catch (_: Throwable) {{}}
+                        dlConn.disconnect()
+                        continue
+                    }}
+                    if (dlCode != 200 && dlCode != 206) {{
+                        dlConn.disconnect()
+                        continue
+                    }}
+                    val append = (dlCode == 206 && existingBytes > 0L)
+                    if (!append) existingBytes = 0L
+                    val contentLen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) dlConn.contentLengthLong else dlConn.contentLength.toLong()
+                    val totalBytes = when {{
+                        apkSize > 0L -> apkSize
+                        contentLen > 0L -> existingBytes + contentLen
+                        else -> 0L
+                    }}
+
+                    var received = existingBytes
+                    var lastNotifMs = 0L
+                    showBgUpdateProgressNotif(remoteVer, received, totalBytes)
+
+                    FileOutputStream(partFile, append).use {{ fos ->
+                        val buf = ByteArray(64 * 1024)
+                        dlConn.inputStream.use {{ ins ->
+                            while (true) {{
+                                val read = ins.read(buf)
+                                if (read == -1) break
+                                fos.write(buf, 0, read)
+                                received += read
+                                val nowMs = System.currentTimeMillis()
+                                if (nowMs - lastNotifMs >= 1_200L) {{
+                                    lastNotifMs = nowMs
+                                    showBgUpdateProgressNotif(remoteVer, received, totalBytes)
+                                }}
+                            }}
+                        }}
+                        fos.flush()
+                    }}
+                    dlConn.disconnect()
+                    dlConn = null
+
+                    if (apkSize > 0L && partFile.length() != apkSize) {{
+                        if (attempt < 2) continue
+                        return
+                    }}
+                    if (targetFile.exists()) {{
+                        try {{ targetFile.delete() }} catch (_: Throwable) {{}}
+                    }}
+                    if (partFile.renameTo(targetFile)) {{
+                        cancelBgUpdateProgressNotif()
+                        postBgUpdateReadyNotificationIfNeeded(prefs, remoteVer, targetFile)
+                        return
+                    }}
+                }} catch (_: Throwable) {{
+                    try {{ dlConn?.disconnect() }} catch (_: Throwable) {{}}
+                    if (attempt >= 2) break
+                }}
+            }}
+        }} finally {{
+            cancelBgUpdateProgressNotif()
+            bgUpdateRunning.set(false)
+        }}
     }}
 }}
 '''

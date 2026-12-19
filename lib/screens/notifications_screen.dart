@@ -13,7 +13,7 @@ class NotificationsScreen extends StatelessWidget {
   final VoidCallback onJumpToKhdhIssues;
   final VoidCallback onJumpToAccounts;
   final VoidCallback onJumpToKySoSdb;
-  final VoidCallback onJumpToGiaoAn;
+  final void Function({int subTab, String? mineFilter, bool autoSelectAll}) onJumpToGiaoAn;
   final Future<void> Function() onAutoFillSoKetGvcn;
   final bool isFillingSoKet;
   final ValueChanged<bool>? onToggleLockScreenTodo;
@@ -262,10 +262,18 @@ class NotificationsScreen extends StatelessWidget {
                     style: const TextStyle(fontSize: 12.5),
                   ),
                   trailing: TextButton(
-                    onPressed: onJumpToGiaoAn,
+                    onPressed: () => onJumpToGiaoAn(
+                      subTab: 0,
+                      mineFilter: 'unsigned',
+                      autoSelectAll: true,
+                    ),
                     child: const Text('Ký số ngay'),
                   ),
-                  onTap: onJumpToGiaoAn,
+                  onTap: () => onJumpToGiaoAn(
+                    subTab: 0,
+                    mineFilter: 'unsigned',
+                    autoSelectAll: true,
+                  ),
                 ),
               ),
 
@@ -300,10 +308,10 @@ class NotificationsScreen extends StatelessWidget {
                     style: const TextStyle(fontSize: 12.5),
                   ),
                   trailing: TextButton(
-                    onPressed: onJumpToGiaoAn,
+                    onPressed: () => onJumpToGiaoAn(subTab: 1),
                     child: const Text('Duyệt ngay'),
                   ),
-                  onTap: onJumpToGiaoAn,
+                  onTap: () => onJumpToGiaoAn(subTab: 1),
                 ),
               ),
 
@@ -335,10 +343,16 @@ class NotificationsScreen extends StatelessWidget {
                     style: TextStyle(fontSize: 12.5),
                   ),
                   trailing: TextButton(
-                    onPressed: onJumpToGiaoAn,
+                    onPressed: () => onJumpToGiaoAn(
+                      subTab: 0,
+                      mineFilter: 'rejected',
+                    ),
                     child: const Text('Xem ngay'),
                   ),
-                  onTap: onJumpToGiaoAn,
+                  onTap: () => onJumpToGiaoAn(
+                    subTab: 0,
+                    mineFilter: 'rejected',
+                  ),
                 ),
               ),
 

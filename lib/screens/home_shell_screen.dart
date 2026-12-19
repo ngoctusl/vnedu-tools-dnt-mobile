@@ -52,6 +52,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   int _currentTab = 0;
   int _kySoOpenTrigger = 0;
   int _giaoAnOpenTrigger = 0;
+  int? _giaoAnInitialSubTab;
+  String? _giaoAnInitialMineFilter;
+  bool _giaoAnAutoSelectMine = false;
   int _diemDanhOpenTrigger = 0;
   int _lopVaAnhOpenTrigger = 0;
   int _soDiemGvOpenTrigger = 0;
@@ -247,7 +250,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     if (state == AppLifecycleState.resumed) {
       final now = DateTime.now();
       final dueCheck = _lastUpdateCheckAt == null ||
-          now.difference(_lastUpdateCheckAt!) >= const Duration(minutes: 3);
+          now.difference(_lastUpdateCheckAt!) >= const Duration(minutes: 2);
       final dl = AppUpdateService.instance.downloadState.value;
       final pendingRetry = _availableUpdate != null &&
           !dl.isDownloadingFor(_availableUpdate!.version) &&
@@ -440,6 +443,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       setState(() {
         _previousNavTab = 2;
         _currentTab = 12;
+        _giaoAnInitialSubTab = null;
+        _giaoAnInitialMineFilter = null;
+        _giaoAnAutoSelectMine = false;
         _giaoAnOpenTrigger++;
       });
     }
@@ -2120,6 +2126,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           _previousNavTab = _currentTab;
         }
         _currentTab = 12;
+        _giaoAnInitialSubTab = null;
+        _giaoAnInitialMineFilter = null;
+        _giaoAnAutoSelectMine = false;
         _giaoAnOpenTrigger++;
       });
       return;
@@ -3232,9 +3241,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 _currentTab = 8;
                 _kySoOpenTrigger++;
               }),
-              onJumpToGiaoAn: () => setState(() {
+              onJumpToGiaoAn: ({
+                int subTab = 0,
+                String? mineFilter,
+                bool autoSelectAll = false,
+              }) => setState(() {
                 _previousNavTab = 2;
                 _currentTab = 12;
+                _giaoAnInitialSubTab = subTab;
+                _giaoAnInitialMineFilter = mineFilter;
+                _giaoAnAutoSelectMine = autoSelectAll;
                 _giaoAnOpenTrigger++;
               }),
               isFillingSoKet: _isFillingSoKet,
@@ -3359,6 +3375,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             // 12: Quản lý Giáo án điện tử
             GiaoAnScreen(
               openTrigger: _giaoAnOpenTrigger,
+              initialSubTab: _giaoAnInitialSubTab,
+              initialMineFilter: _giaoAnInitialMineFilter,
+              autoSelectMineFiltered: _giaoAnAutoSelectMine,
               dashboardData: _dashboardData,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
