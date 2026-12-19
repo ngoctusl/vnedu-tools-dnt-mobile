@@ -619,6 +619,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         'limit': 150,
         'to_chuyen_mon_ids': tbmIds,
         'review_tbm_ids': revTbmIds,
+        'teacher_name': widget.dashboardData.teacherName,
+        'teachers_with_ga': _teachersWithGa,
       });
       if (mounted) {
         setState(() {
