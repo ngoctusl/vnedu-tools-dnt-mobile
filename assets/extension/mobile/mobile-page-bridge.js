@@ -3344,24 +3344,90 @@
     // Fallback đa tầng cho mode='mine' khi trả 0 giáo án
     if (mode === 'mine' && items.length === 0) {
       const limitVal = payload.limit ?? 150;
+      const tbmIds = Array.isArray(payload.to_chuyen_mon_ids) ? payload.to_chuyen_mon_ids.map(String).filter(Boolean) : [];
+      const revTbmIds = Array.isArray(payload.review_tbm_ids) ? payload.review_tbm_ids.map(String).filter(Boolean) : [];
+      const firstTbmId = tbmIds[0] || revTbmIds[0] || '';
+      const normName = (s) => String(s || '')
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/đ/g, 'd')
+        .replace(/Đ/g, 'D')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+      const myNameNorm = normName(
+        (auth.info && (auth.info.fullName || auth.info.tenGiaoVien || auth.info.name || auth.info.hoTen)) || ''
+      );
+      const myUidStr = String(auth.uid || '').trim();
+      const myGvId = String((auth.info && (auth.info.giaoVienId || auth.info.gvId || auth.info.gv_id)) || '').trim();
+
       const attempts = [
-        // 1. Minimal GET (bỏ from_tuan=0 / to_tuan=0 / diem_truong_id=0 tránh SQL lọc rỗng)
+        // 1. Đủ tham số chuẩn giống mode review nhưng qtt=0, filter_by=0
+        () => gadtGet('edu.gadt.dsGiaoAn', {
+          ...baseParams, to_chuyen_mon: 0, tt: 0, qtt: 0, filter_gv: 0, filter_by: 0, share: 0,
+        }),
+        // 2. Đủ tham số chuẩn với filter_by=1 (cá nhân) không truyền share
+        () => {
+          const p = { ...baseParams, to_chuyen_mon: 0, tt: 0, qtt: 0, filter_gv: 0, filter_by: 1 };
+          delete p.share;
+          return gadtGet('edu.gadt.dsGiaoAn', p);
+        },
+        // 3. Truyền to_chuyen_mon của giáo viên nếu có
+        ...(firstTbmId ? [
+          () => gadtGet('edu.gadt.dsGiaoAn', {
+            ...baseParams, to_chuyen_mon: firstTbmId, tt: 0, qtt: 0, share: 0,
+          }),
+        ] : []),
+        // 4. Bỏ giới hạn cap (cap=0)
+        () => gadtGet('edu.gadt.dsGiaoAn', { ...baseParams, cap: 0, share: 0 }),
+        // 5. Minimal GET (bỏ from_tuan=0 / to_tuan=0 / diem_truong_id=0 tránh SQL lọc rỗng)
         () => gadtGet('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal, share: 0 }),
-        // 2. Khoảng tuần rộng 1..40
+        // 6. Khoảng tuần rộng 1..40
         () => gadtGet('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal, cap: payload.cap ?? 2, from_tuan: 1, to_tuan: 40, share: 0 }),
-        // 3. POST form-urlencoded (một số cụm vnEdu chỉ đọc $_POST)
-        () => gadtPostForm('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal, cap: payload.cap ?? 2, share: 0 }),
-        // 4. Bỏ cap/share, truyền to_chuyen_mon=0, tt=0, qtt=0 sau khi warm-up lại
+        // 7. POST form-urlencoded đầy đủ
+        () => gadtPostForm('edu.gadt.dsGiaoAn', {
+          ...baseParams, to_chuyen_mon: 0, tt: 0, qtt: 0, share: 0,
+        }),
+        // 8. Warm-up lại rồi gọi lại
         async () => {
           await warmGadtSession(true);
-          return gadtGet('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal, to_chuyen_mon: 0, tt: 0, qtt: 0 });
+          return gadtGet('edu.gadt.dsGiaoAn', {
+            ...baseParams, to_chuyen_mon: 0, tt: 0, qtt: 0, filter_gv: 0, filter_by: 0,
+          });
         },
-        // 5. Fallback theo gv_id (từ info/auth)
-        () => {
-          const gvId = String((auth.info && (auth.info.giaoVienId || auth.info.gvId || auth.info.gv_id)) || '');
-          const p = { page: 1, start: 0, limit: limitVal, tt: 0, qtt: 0, filter_by: 0 };
-          if (gvId) p.filter_gv = gvId;
-          return gadtGet('edu.gadt.dsGiaoAn', p);
+        // 9. Fallback từ endpoint tổ chuyên môn (qtt=1, filter_by=2) lọc đúng giáo án của giáo viên đang đăng nhập
+        async () => {
+          const rRev = await gadtGet('edu.gadt.dsGiaoAn', {
+            ...baseParams,
+            to_chuyen_mon: firstTbmId || 0,
+            tt: 0,
+            qtt: 1,
+            filter_gv: myGvId || 0,
+            filter_by: 2,
+            status: 0,
+          });
+          const allRev = gadtNormalizeList(rRev);
+          if (allRev.length === 0) return rRev;
+          const mineOnly = allRev.filter((it) => {
+            if (!it || typeof it !== 'object') return false;
+            const uidMatch = myUidStr && (
+              String(it.user_id || '') === myUidStr ||
+              String(it.nguoi_tao_id || '') === myUidStr ||
+              String(it.created_by || '') === myUidStr ||
+              String(it.gv_user_id || '') === myUidStr
+            );
+            const gvMatch = myGvId && (
+              String(it.gv_id || '') === myGvId ||
+              String(it.giao_vien_id || '') === myGvId
+            );
+            const itemName = normName(it.ten_gv || it.gv_name || it.ho_ten || it.nguoi_tao || it.full_name || '');
+            const nameMatch = myNameNorm && itemName && (itemName === myNameNorm || itemName.includes(myNameNorm) || myNameNorm.includes(itemName));
+            return uidMatch || gvMatch || nameMatch;
+          });
+          if (mineOnly.length > 0) {
+            return { data: mineOnly, count: mineOnly.length };
+          }
+          return null;
         },
       ];
       for (const runAttempt of attempts) {
@@ -3391,8 +3457,17 @@
     }
 
     const count = Number((res && (res.count || res.total || res.totalCount)) || items.length);
+    let respSummary = 'trống';
+    if (Array.isArray(res)) {
+      respSummary = `mảng(${res.length})`;
+    } else if (res && typeof res === 'object') {
+      const ks = Object.keys(res).slice(0, 6).join(', ');
+      respSummary = ks || 'rỗng';
+    } else if (res !== null && res !== undefined) {
+      respSummary = String(res).slice(0, 40);
+    }
     const debugHint = items.length === 0
-      ? `Năm học ${auth.year || '?'} • Cấp ${payload.cap ?? 2} • Phản hồi: ${res && typeof res === 'object' ? Object.keys(res).slice(0, 6).join(', ') : 'trống'}`
+      ? `Năm học ${auth.year || '?'} • Cấp ${payload.cap ?? 2} • Phản hồi: ${respSummary}`
       : '';
     return { ok: true, count, items, debugHint };
   }

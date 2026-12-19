@@ -1,3 +1,4 @@
+import 'dart:typed_data';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -604,10 +605,20 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       });
     }
     try {
+      final tbmIds = _toBoMons
+          .map((e) => (e['id'] ?? '').toString().trim())
+          .where((id) => id.isNotEmpty && id != '0')
+          .toList();
+      final revTbmIds = _toBoMonReviews
+          .map((e) => (e['id'] ?? '').toString().trim())
+          .where((id) => id.isNotEmpty && id != '0')
+          .toList();
       final res = await widget.onBridgeCall('MOBILE_GADT_LIST', {
         'mode': 'mine',
         'cap': int.tryParse(_capHoc) ?? 2,
         'limit': 150,
+        'to_chuyen_mon_ids': tbmIds,
+        'review_tbm_ids': revTbmIds,
       });
       if (mounted) {
         setState(() {
@@ -1156,9 +1167,21 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
         'maxPages': 20,
       });
       if (mounted) Navigator.pop(context);
-      final pages = (renderRes['pages'] is List)
+      final rawPages = (renderRes['pages'] is List)
           ? (renderRes['pages'] as List).map((e) => e.toString()).toList()
           : <String>[];
+      final decodedPages = <Uint8List>[];
+      for (final raw in rawPages) {
+        try {
+          final clean = raw.contains(',')
+              ? raw.substring(raw.indexOf(',') + 1).trim()
+              : raw.trim();
+          if (clean.isNotEmpty) {
+            decodedPages.add(base64Decode(clean));
+          }
+        } catch (_) {}
+      }
+      final renderErr = (renderRes['error'] ?? '').toString().trim();
       if (!mounted) return;
 
       await showDialog(
@@ -1176,7 +1199,10 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                       final dir = await getTemporaryDirectory();
                       final safeName = fileName.replaceAll(RegExp(r'[^\w.\-\u00C0-\u024F ]'), '_');
                       final f = File('${dir.path}/$safeName');
-                      await f.writeAsBytes(base64Decode(b64));
+                      final cleanPdfB64 = b64.contains(',')
+                          ? b64.substring(b64.indexOf(',') + 1).trim()
+                          : b64.trim();
+                      await f.writeAsBytes(base64Decode(cleanPdfB64));
                       await Share.shareXFiles([XFile(f.path)], text: title);
                     } catch (e) {
                       _showSnack('Lỗi chia sẻ tệp: $e', isError: true);
@@ -1185,28 +1211,49 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                 ),
               ],
             ),
-            body: pages.isEmpty
-                ? const Center(child: Text('Không hiển thị được trang PDF. Hãy dùng nút Chia sẻ ở góc trên để mở.'))
+            body: decodedPages.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        renderErr.isNotEmpty
+                            ? 'Không hiển thị được trang PDF ($renderErr). Hãy dùng nút Chia sẻ ở góc trên để mở.'
+                            : 'Không hiển thị được trang PDF. Hãy dùng nút Chia sẻ ở góc trên để mở.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
+                  )
                 : InteractiveViewer(
                     minScale: 0.8,
                     maxScale: 4.0,
                     child: ListView.separated(
                       padding: const EdgeInsets.all(10),
-                      itemCount: pages.length,
+                      itemCount: decodedPages.length,
                       separatorBuilder: (_, __) => const SizedBox(height: 10),
                       itemBuilder: (_, idx) {
-                        final bytes = base64Decode(pages[idx]);
                         return Card(
+                          color: Colors.white,
                           elevation: 2,
                           clipBehavior: Clip.antiAlias,
                           child: Column(
                             children: [
-                              Image.memory(bytes, fit: BoxFit.contain),
+                              Image.memory(
+                                decodedPages[idx],
+                                fit: BoxFit.contain,
+                                gaplessPlayback: true,
+                                errorBuilder: (_, __, ___) => const Padding(
+                                  padding: EdgeInsets.all(24),
+                                  child: Text(
+                                    'Không hiển thị được trang này.',
+                                    style: TextStyle(color: Colors.black54),
+                                  ),
+                                ),
+                              ),
                               Padding(
                                 padding: const EdgeInsets.symmetric(vertical: 4),
                                 child: Text(
-                                  'Trang ${idx + 1} / ${pages.length}',
-                                  style: const TextStyle(fontSize: 11, color: Colors.grey),
+                                  'Trang ${idx + 1} / ${decodedPages.length}',
+                                  style: const TextStyle(fontSize: 11, color: Colors.black54),
                                 ),
                               ),
                             ],
