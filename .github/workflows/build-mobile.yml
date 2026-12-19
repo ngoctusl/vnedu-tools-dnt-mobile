@@ -18,6 +18,10 @@ on:
 permissions:
   contents: write
 
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-android:
     name: Build & Release Android (.apk)
@@ -82,9 +86,9 @@ jobs:
       - name: Build Android Release APK
         run: |
           ABI="${{ github.event.inputs.build_abi || 'arm64' }}"
-          BUILD_ARGS="--release"
+          BUILD_ARGS="--release --no-pub"
           if [ "$ABI" = "arm64" ]; then
-            BUILD_ARGS="--release --target-platform android-arm64"
+            BUILD_ARGS="--release --no-pub --target-platform android-arm64"
             echo "Building 64-bit APK (arm64-v8a)..."
           else
             echo "Building Universal APK (arm64-v8a + armeabi-v7a + x86_64)..."
