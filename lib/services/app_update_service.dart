@@ -15,6 +15,7 @@ class AppUpdateInfo {
   final String version;
   final String title;
   final String notes;
+  final List<String> noteItems;
   final String apkDownloadUrl;
   final String apkFileName;
   final int apkSizeBytes;
@@ -24,6 +25,7 @@ class AppUpdateInfo {
     required this.version,
     required this.title,
     required this.notes,
+    required this.noteItems,
     required this.apkDownloadUrl,
     required this.apkFileName,
     required this.apkSizeBytes,
@@ -37,6 +39,60 @@ class AppUpdateInfo {
   }
 }
 
+class AppUpdateDownloadState {
+  final bool isDownloading;
+  final String version;
+  final int receivedBytes;
+  final int totalBytes;
+  final double? progress;
+  final String? downloadedPath;
+  final String? error;
+
+  const AppUpdateDownloadState({
+    this.isDownloading = false,
+    this.version = '',
+    this.receivedBytes = 0,
+    this.totalBytes = 0,
+    this.progress,
+    this.downloadedPath,
+    this.error,
+  });
+
+  int get percent => progress != null ? (progress! * 100).round().clamp(0, 100) : 0;
+
+  bool isReadyFor(String ver) =>
+      !isDownloading &&
+      version == ver &&
+      downloadedPath != null &&
+      downloadedPath!.isNotEmpty;
+
+  bool isDownloadingFor(String ver) => isDownloading && version == ver;
+
+  AppUpdateDownloadState copyWith({
+    bool? isDownloading,
+    String? version,
+    int? receivedBytes,
+    int? totalBytes,
+    double? progress,
+    bool clearProgress = false,
+    String? downloadedPath,
+    bool clearDownloadedPath = false,
+    String? error,
+    bool clearError = false,
+  }) {
+    return AppUpdateDownloadState(
+      isDownloading: isDownloading ?? this.isDownloading,
+      version: version ?? this.version,
+      receivedBytes: receivedBytes ?? this.receivedBytes,
+      totalBytes: totalBytes ?? this.totalBytes,
+      progress: clearProgress ? null : (progress ?? this.progress),
+      downloadedPath:
+          clearDownloadedPath ? null : (downloadedPath ?? this.downloadedPath),
+      error: clearError ? null : (error ?? this.error),
+    );
+  }
+}
+
 class AppUpdateService {
   AppUpdateService._();
   static final AppUpdateService instance = AppUpdateService._();
@@ -44,7 +100,8 @@ class AppUpdateService {
   static const String _repoOwner = 'ngoctusl';
   static const String _repoName = 'vnedu-tools-dnt-mobile';
   static const String _prefLastNotifiedVersion = 'dnt_update_last_notified_ver';
-  static const String _prefLastReadyNotifiedVersion = 'dnt_update_last_ready_ver';
+  static const String _prefLastReadyNotifiedVersion =
+      'dnt_update_last_ready_ver';
   static const String _prefDismissedVersion = 'dnt_update_dismissed_ver';
   static const String _prefAutoDownload = 'dnt_update_auto_download';
   static const int _updateNotifId = 8950;
@@ -53,8 +110,13 @@ class AppUpdateService {
   AppUpdateInfo? _cachedUpdate;
   AppUpdateInfo? get cachedUpdate => _cachedUpdate;
 
-  Future<String?>? _activeSilentDownload;
-  String? _activeSilentDownloadVersion;
+  final ValueNotifier<AppUpdateDownloadState> downloadState =
+      ValueNotifier<AppUpdateDownloadState>(const AppUpdateDownloadState());
+
+  Future<String?>? _activeDownloadFuture;
+  String? _activeDownloadVersion;
+  http.Client? _activeHttpClient;
+  bool _cancelRequested = false;
 
   Future<bool> isAutoDownloadEnabled() async {
     try {
@@ -73,7 +135,13 @@ class AppUpdateService {
   }
 
   static List<int> _parseSemver(String raw) {
-    final cleaned = raw.trim().replaceFirst(RegExp(r'^[vV]'), '').split('+').first.split('-').first;
+    final cleaned = raw
+        .trim()
+        .replaceFirst(RegExp(r'^[vV]'), '')
+        .split('+')
+        .first
+        .split('-')
+        .first;
     final parts = cleaned.split('.');
     return List<int>.generate(3, (i) {
       if (i >= parts.length) return 0;
@@ -90,30 +158,72 @@ class AppUpdateService {
     return false;
   }
 
-  static String _stripLinksAndClean(String raw) {
-    if (raw.trim().isEmpty) return '';
-    var text = raw;
+  static String _stripMarkdownInline(String s) {
+    var out = s.trim();
     // Convert markdown links [label](url) -> label
-    text = text.replaceAllMapped(
+    out = out.replaceAllMapped(
       RegExp(r'\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)'),
       (m) => m.group(1) ?? '',
     );
     // Remove raw URLs
-    text = text.replaceAll(RegExp(r'https?:\/\/\S+'), '');
-    // Remove lines that only say "Full Changelog:" or similar after URL removal
-    final lines = text
-        .split('\n')
-        .map((l) => l.trimRight())
-        .where((l) {
-          final low = l.trim().toLowerCase();
-          if (low.isEmpty) return false;
-          if (low.startsWith('**full changelog**') || low.startsWith('full changelog')) {
-            return false;
-          }
-          return true;
-        })
-        .toList();
-    return lines.join('\n').trim();
+    out = out.replaceAll(RegExp(r'https?:\/\/\S+'), '');
+    // Strip leading heading hashes & bullet markers
+    out = out.replaceFirst(RegExp(r'^#{1,6}\s*'), '');
+    out = out.replaceFirst(RegExp(r'^[-*•+]\s+'), '');
+    // Strip inline code, bold, italic markers
+    out = out.replaceAll('`', '');
+    out = out.replaceAll('**', '');
+    out = out.replaceAll('__', '');
+    out = out.replaceAllMapped(
+      RegExp(r'(?<!\w)\*([^*\n]+)\*(?!\w)'),
+      (m) => m.group(1) ?? '',
+    );
+    out = out.replaceAll(RegExp(r'\s{2,}'), ' ').trim();
+    return out;
+  }
+
+  static bool _isBoilerplateReleaseLine(String cleaned) {
+    final low = cleaned.toLowerCase();
+    if (low.isEmpty) return true;
+    if (low.startsWith('full changelog') || low.startsWith('changelog')) {
+      return true;
+    }
+    if (low.contains('tải trực tiếp file cài đặt') ||
+        low.contains('không nén zip') ||
+        low.contains('tạm ngừng xuất ipa') ||
+        low.contains('tạm bỏ qua') ||
+        low.contains('.apk') ||
+        low.contains('.ipa') ||
+        low.contains('sha256') ||
+        low.contains('checksum')) {
+      return true;
+    }
+    if (low.startsWith('android:') || low.startsWith('ios:')) {
+      return true;
+    }
+    if (RegExp(r'^[-_=*]{3,}$').hasMatch(low)) {
+      return true;
+    }
+    return false;
+  }
+
+  static List<String> _extractCleanNoteItems(String raw) {
+    if (raw.trim().isEmpty) return const [];
+    final items = <String>[];
+    for (final line in raw.split('\n')) {
+      final cleaned = _stripMarkdownInline(line);
+      if (_isBoilerplateReleaseLine(cleaned)) continue;
+      if (!items.contains(cleaned)) {
+        items.add(cleaned);
+      }
+      if (items.length >= 6) break;
+    }
+    return items;
+  }
+
+  static String _stripLinksAndClean(String raw) {
+    final items = _extractCleanNoteItems(raw);
+    return items.join('\n');
   }
 
   static Map<String, dynamic>? _pickBestApkAsset(List<dynamic> assets) {
@@ -155,12 +265,17 @@ class AppUpdateService {
     final apk = _pickBestApkAsset(assets);
     if (apk == null) return null;
 
+    final bodyRaw = (data['body'] ?? '').toString();
+    final noteItems = _extractCleanNoteItems(bodyRaw);
+
     return AppUpdateInfo(
       version: verClean,
-      title: _stripLinksAndClean(name.isNotEmpty ? name : 'Phiên bản v$verClean'),
-      notes: _stripLinksAndClean((data['body'] ?? '').toString()),
+      title: _stripMarkdownInline(name.isNotEmpty ? name : 'Phiên bản v$verClean'),
+      notes: noteItems.join('\n'),
+      noteItems: noteItems,
       apkDownloadUrl: (apk['browser_download_url'] ?? '').toString().trim(),
-      apkFileName: (apk['name'] ?? 'vnedu_tools_dnt_v$verClean.apk').toString().trim(),
+      apkFileName:
+          (apk['name'] ?? 'vnedu_tools_dnt_v$verClean.apk').toString().trim(),
       apkSizeBytes: (apk['size'] as num?)?.toInt() ?? 0,
       publishedAt: (data['published_at'] ?? '').toString().trim(),
     );
@@ -178,7 +293,9 @@ class AppUpdateService {
       final latestUri = Uri.parse(
         'https://api.github.com/repos/$_repoOwner/$_repoName/releases/latest',
       );
-      final res = await http.get(latestUri, headers: headers).timeout(const Duration(seconds: 12));
+      final res = await http
+          .get(latestUri, headers: headers)
+          .timeout(const Duration(seconds: 12));
       if (res.statusCode == 200) {
         final decoded = jsonDecode(res.body);
         if (decoded is Map<String, dynamic>) {
@@ -190,7 +307,9 @@ class AppUpdateService {
         final listUri = Uri.parse(
           'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=5',
         );
-        final listRes = await http.get(listUri, headers: headers).timeout(const Duration(seconds: 12));
+        final listRes = await http
+            .get(listUri, headers: headers)
+            .timeout(const Duration(seconds: 12));
         if (listRes.statusCode == 200) {
           final decoded = jsonDecode(listRes.body);
           if (decoded is List) {
@@ -214,6 +333,18 @@ class AppUpdateService {
       }
 
       _cachedUpdate = candidate;
+      final readyPath = await getDownloadedApkPathIfReady(candidate);
+      if (readyPath != null && !downloadState.value.isDownloading) {
+        downloadState.value = AppUpdateDownloadState(
+          isDownloading: false,
+          version: candidate.version,
+          receivedBytes: candidate.apkSizeBytes,
+          totalBytes: candidate.apkSizeBytes,
+          progress: 1.0,
+          downloadedPath: readyPath,
+        );
+      }
+
       if (notifyIfNew) {
         await _notifyNewVersionOnce(candidate);
       }
@@ -307,7 +438,9 @@ class AppUpdateService {
 
       final resolvedPath = apkPath ?? await getDownloadedApkPathIfReady(info);
       bool postedNative = false;
-      if (Platform.isAndroid && resolvedPath != null && resolvedPath.isNotEmpty) {
+      if (Platform.isAndroid &&
+          resolvedPath != null &&
+          resolvedPath.isNotEmpty) {
         postedNative = await BackgroundPermissionService.instance
             .showUpdateReadyNotification(
           version: info.version,
@@ -318,12 +451,14 @@ class AppUpdateService {
       if (!postedNative) {
         final plugin = FlutterLocalNotificationsPlugin();
         const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
-        await plugin.initialize(const InitializationSettings(android: androidInit));
+        await plugin
+            .initialize(const InitializationSettings(android: androidInit));
 
         const androidDetails = AndroidNotificationDetails(
           _updateChannelId,
           'Cập nhật phiên bản mới',
-          channelDescription: 'Thông báo khi có phiên bản mới của VnEdu Tools DNT',
+          channelDescription:
+              'Thông báo khi có phiên bản mới của VnEdu Tools DNT',
           importance: Importance.high,
           priority: Priority.high,
           icon: '@mipmap/ic_launcher',
@@ -340,35 +475,65 @@ class AppUpdateService {
     } catch (_) {}
   }
 
+  void cancelActiveDownload() {
+    _cancelRequested = true;
+    try {
+      _activeHttpClient?.close();
+    } catch (_) {}
+    _activeHttpClient = null;
+    downloadState.value = const AppUpdateDownloadState();
+  }
+
   /// Tải sẵn tệp APK ở nền vào tệp tạm rồi đổi tên nguyên tử khi hoàn tất.
+  /// Chia sẻ tiến trình thời gian thực qua [downloadState] để người dùng có thể
+  /// thu gọn hộp thoại và tiếp tục sử dụng ứng dụng bình thường.
   Future<String?> downloadApkSilently(AppUpdateInfo info) async {
     final ready = await getDownloadedApkPathIfReady(info);
     if (ready != null) {
+      downloadState.value = AppUpdateDownloadState(
+        isDownloading: false,
+        version: info.version,
+        receivedBytes: info.apkSizeBytes,
+        totalBytes: info.apkSizeBytes,
+        progress: 1.0,
+        downloadedPath: ready,
+      );
       await notifyReadyToInstallOnce(info, apkPath: ready);
       return ready;
     }
 
-    if (_activeSilentDownload != null && _activeSilentDownloadVersion == info.version) {
-      return _activeSilentDownload;
+    if (_activeDownloadFuture != null && _activeDownloadVersion == info.version) {
+      return _activeDownloadFuture;
     }
 
-    _activeSilentDownloadVersion = info.version;
-    final fut = _doSilentDownload(info);
-    _activeSilentDownload = fut;
+    _cancelRequested = false;
+    _activeDownloadVersion = info.version;
+    final fut = _doSharedDownload(info);
+    _activeDownloadFuture = fut;
     try {
       return await fut;
     } finally {
-      if (identical(_activeSilentDownload, fut)) {
-        _activeSilentDownload = null;
-        _activeSilentDownloadVersion = null;
+      if (identical(_activeDownloadFuture, fut)) {
+        _activeDownloadFuture = null;
+        _activeDownloadVersion = null;
       }
     }
   }
 
-  Future<String?> _doSilentDownload(AppUpdateInfo info) async {
+  Future<String?> _doSharedDownload(AppUpdateInfo info) async {
     final client = http.Client();
+    _activeHttpClient = client;
     IOSink? sink;
     File? partFile;
+    int totalBytes = info.apkSizeBytes;
+    downloadState.value = AppUpdateDownloadState(
+      isDownloading: true,
+      version: info.version,
+      receivedBytes: 0,
+      totalBytes: totalBytes,
+      progress: 0.0,
+    );
+
     try {
       final finalPath = await _getUpdateApkPath(info);
       partFile = File('$finalPath.part');
@@ -380,23 +545,55 @@ class AppUpdateService {
 
       final req = http.Request('GET', Uri.parse(info.apkDownloadUrl));
       req.headers['User-Agent'] = 'VnEdu-Tools-DNT-Mobile/$kAppVersion';
-      final streamed = await client.send(req).timeout(const Duration(seconds: 30));
-      if (streamed.statusCode != 200) return null;
+      final streamed =
+          await client.send(req).timeout(const Duration(seconds: 30));
+      if (streamed.statusCode != 200) {
+        throw Exception('HTTP ${streamed.statusCode}');
+      }
+
+      final contentLen = streamed.contentLength ?? info.apkSizeBytes;
+      if (contentLen > 0) totalBytes = contentLen;
 
       sink = partFile.openWrite();
       int received = 0;
+      int lastEmitMs = 0;
+
       await for (final chunk in streamed.stream) {
+        if (_cancelRequested) {
+          throw Exception('cancelled');
+        }
         sink.add(chunk);
         received += chunk.length;
+        final nowMs = DateTime.now().millisecondsSinceEpoch;
+        if (nowMs - lastEmitMs >= 140) {
+          lastEmitMs = nowMs;
+          downloadState.value = AppUpdateDownloadState(
+            isDownloading: true,
+            version: info.version,
+            receivedBytes: received,
+            totalBytes: totalBytes,
+            progress:
+                totalBytes > 0 ? (received / totalBytes).clamp(0.0, 1.0) : null,
+          );
+        }
       }
       await sink.flush();
       await sink.close();
       sink = null;
 
-      if (received <= 0 || (info.apkSizeBytes > 0 && received != info.apkSizeBytes)) {
+      if (_cancelRequested ||
+          received <= 0 ||
+          (info.apkSizeBytes > 0 && received != info.apkSizeBytes)) {
         try {
           await partFile.delete();
         } catch (_) {}
+        if (!_cancelRequested) {
+          downloadState.value = AppUpdateDownloadState(
+            isDownloading: false,
+            version: info.version,
+            error: 'Tệp tải về không đầy đủ. Vui lòng thử lại.',
+          );
+        }
         return null;
       }
 
@@ -407,6 +604,16 @@ class AppUpdateService {
         } catch (_) {}
       }
       await partFile.rename(finalPath);
+
+      downloadState.value = AppUpdateDownloadState(
+        isDownloading: false,
+        version: info.version,
+        receivedBytes: received,
+        totalBytes: totalBytes > 0 ? totalBytes : received,
+        progress: 1.0,
+        downloadedPath: finalPath,
+      );
+
       await notifyReadyToInstallOnce(info, apkPath: finalPath);
       return finalPath;
     } catch (_) {
@@ -418,9 +625,21 @@ class AppUpdateService {
           await partFile.delete();
         }
       } catch (_) {}
+      if (_cancelRequested) {
+        downloadState.value = const AppUpdateDownloadState();
+      } else {
+        downloadState.value = AppUpdateDownloadState(
+          isDownloading: false,
+          version: info.version,
+          error: 'Tải bản cập nhật thất bại. Vui lòng kiểm tra mạng và thử lại.',
+        );
+      }
       return null;
     } finally {
       client.close();
+      if (identical(_activeHttpClient, client)) {
+        _activeHttpClient = null;
+      }
     }
   }
 
@@ -431,301 +650,458 @@ class AppUpdateService {
   }) async {
     if (!context.mounted) return;
 
-    bool downloading = false;
-    double? progress;
-    int receivedBytes = 0;
-    int totalBytes = info.apkSizeBytes;
-    String? downloadedPath = await getDownloadedApkPathIfReady(info);
+    final existingPath = await getDownloadedApkPathIfReady(info);
     if (!context.mounted) return;
-    String? statusText = downloadedPath != null
-        ? 'Bản cập nhật v${info.version} đã tải sẵn — ấn nút Cập nhật để cài đặt ngay.'
-        : null;
-    String? errorText;
+    if (existingPath != null && !downloadState.value.isDownloading) {
+      downloadState.value = AppUpdateDownloadState(
+        isDownloading: false,
+        version: info.version,
+        receivedBytes: info.apkSizeBytes,
+        totalBytes: info.apkSizeBytes,
+        progress: 1.0,
+        downloadedPath: existingPath,
+      );
+    }
+
+    String? installStatusText;
+    String? installErrorText;
     bool waitingInstallPerm = false;
-    http.Client? activeClient;
 
     await showDialog<void>(
       context: context,
-      barrierDismissible: !downloading,
+      barrierDismissible: true,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setDialogState) {
             final cs = Theme.of(ctx).colorScheme;
+            final isDark = Theme.of(ctx).brightness == Brightness.dark;
 
             Future<void> triggerInstall(String path) async {
-              final res = await BackgroundPermissionService.instance.installApk(path);
+              final res =
+                  await BackgroundPermissionService.instance.installApk(path);
               if (!ctx.mounted) return;
               if (res == 'ok') {
                 setDialogState(() {
                   waitingInstallPerm = false;
-                  statusText = 'Đang mở trình cài đặt ứng dụng...';
-                  errorText = null;
+                  installStatusText = 'Đang mở trình cài đặt Android...';
+                  installErrorText = null;
                 });
               } else if (res == 'need_permission') {
                 setDialogState(() {
                   waitingInstallPerm = true;
-                  statusText =
-                      'Vui lòng bật "Cho phép cài đặt ứng dụng từ nguồn này", sau đó quay lại bấm Cài đặt ngay.';
-                  errorText = null;
+                  installStatusText =
+                      'Hãy bật "Cho phép cài đặt từ nguồn này", sau đó bấm Cài đặt ngay.';
+                  installErrorText = null;
                 });
               } else {
                 setDialogState(() {
-                  errorText = 'Không thể mở trình cài đặt. Vui lòng thử lại.';
+                  installErrorText =
+                      'Không thể mở trình cài đặt. Vui lòng thử lại.';
                 });
               }
             }
 
-            Future<void> startDownloadAndInstall() async {
-              if (downloadedPath != null && File(downloadedPath!).existsSync()) {
-                await triggerInstall(downloadedPath!);
-                return;
-              }
-              setDialogState(() {
-                downloading = true;
-                progress = 0.0;
-                receivedBytes = 0;
-                totalBytes = info.apkSizeBytes;
-                statusText = 'Đang tải bản cập nhật v${info.version}...';
-                errorText = null;
-                waitingInstallPerm = false;
-              });
+            return ValueListenableBuilder<AppUpdateDownloadState>(
+              valueListenable: downloadState,
+              builder: (ctx, dl, _) {
+                final isDownloadingThis = dl.isDownloadingFor(info.version);
+                final readyPath = dl.isReadyFor(info.version)
+                    ? dl.downloadedPath
+                    : (existingPath != null && File(existingPath).existsSync()
+                        ? existingPath
+                        : null);
+                final isReady = !isDownloadingThis && readyPath != null;
+                final dlError =
+                    dl.version == info.version ? dl.error : null;
 
-              final client = http.Client();
-              activeClient = client;
-              IOSink? sink;
-              try {
-                final savePath = await _getUpdateApkPath(info);
-                final file = File(savePath);
-                if (file.existsSync()) {
-                  try {
-                    await file.delete();
-                  } catch (_) {}
-                }
+                final receivedMb =
+                    (dl.receivedBytes / (1024 * 1024)).toStringAsFixed(1);
+                final totalBytes =
+                    dl.totalBytes > 0 ? dl.totalBytes : info.apkSizeBytes;
+                final totalMb = totalBytes > 0
+                    ? (totalBytes / (1024 * 1024)).toStringAsFixed(1)
+                    : '';
 
-                final req = http.Request('GET', Uri.parse(info.apkDownloadUrl));
-                req.headers['User-Agent'] = 'VnEdu-Tools-DNT-Mobile/$kAppVersion';
-                final streamed = await client.send(req).timeout(const Duration(seconds: 30));
-                if (streamed.statusCode != 200) {
-                  throw Exception('HTTP ${streamed.statusCode}');
-                }
-
-                final contentLen = streamed.contentLength ?? info.apkSizeBytes;
-                if (contentLen > 0) totalBytes = contentLen;
-                sink = file.openWrite();
-
-                int lastUpdateMs = 0;
-                await for (final chunk in streamed.stream) {
-                  sink.add(chunk);
-                  receivedBytes += chunk.length;
-                  final nowMs = DateTime.now().millisecondsSinceEpoch;
-                  if (nowMs - lastUpdateMs >= 120) {
-                    lastUpdateMs = nowMs;
-                    if (ctx.mounted) {
-                      setDialogState(() {
-                        progress = totalBytes > 0
-                            ? (receivedBytes / totalBytes).clamp(0.0, 1.0)
-                            : null;
-                      });
-                    }
-                  }
-                }
-                await sink.flush();
-                await sink.close();
-                sink = null;
-
-                downloadedPath = savePath;
-                if (!ctx.mounted) return;
-                setDialogState(() {
-                  downloading = false;
-                  progress = 1.0;
-                  statusText = 'Tải xong! Đang mở trình cài đặt...';
-                });
-                await triggerInstall(savePath);
-              } catch (_) {
-                try {
-                  await sink?.close();
-                } catch (_) {}
-                if (ctx.mounted) {
-                  setDialogState(() {
-                    downloading = false;
-                    progress = null;
-                    statusText = null;
-                    errorText = 'Tải bản cập nhật thất bại. Vui lòng kiểm tra mạng và thử lại.';
-                  });
-                }
-              } finally {
-                client.close();
-                if (identical(activeClient, client)) activeClient = null;
-              }
-            }
-
-            final receivedMb = (receivedBytes / (1024 * 1024)).toStringAsFixed(1);
-            final totalMb = totalBytes > 0
-                ? (totalBytes / (1024 * 1024)).toStringAsFixed(1)
-                : '';
-
-            return PopScope(
-              canPop: !downloading,
-              child: AlertDialog(
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-                title: Row(
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(8),
-                      decoration: BoxDecoration(
-                        color: cs.primaryContainer,
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Icon(
-                        Icons.system_update_rounded,
-                        color: cs.onPrimaryContainer,
-                        size: 22,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Có phiên bản mới',
-                            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            'v$kAppVersion → v${info.version}'
-                            '${info.sizeLabel.isNotEmpty ? ' • ${info.sizeLabel}' : ''}',
-                            style: TextStyle(
-                              fontSize: 12,
-                              fontWeight: FontWeight.w600,
-                              color: cs.primary,
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-                content: SingleChildScrollView(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (info.notes.isNotEmpty) ...[
-                        Text(
-                          'Điểm mới:',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                        const SizedBox(height: 6),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: cs.surfaceContainerHighest.withValues(alpha: 0.55),
-                            borderRadius: BorderRadius.circular(12),
-                          ),
-                          child: Text(
-                            info.notes,
-                            style: const TextStyle(fontSize: 12.5, height: 1.4),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                      ] else ...[
-                        const Text(
-                          'Phiên bản mới đã sẵn sàng với các cải tiến và sửa lỗi mới nhất.',
-                          style: TextStyle(fontSize: 13, height: 1.4),
-                        ),
-                        const SizedBox(height: 12),
-                      ],
-                      if (downloading) ...[
-                        ClipRRect(
-                          borderRadius: BorderRadius.circular(8),
-                          child: LinearProgressIndicator(
-                            value: progress,
-                            minHeight: 8,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
+                return Dialog(
+                  insetPadding:
+                      const EdgeInsets.symmetric(horizontal: 22, vertical: 24),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(18, 16, 18, 14),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Header gọn đẹp + nút X thu gọn nhanh
                         Row(
-                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
-                            Text(
-                              totalMb.isNotEmpty
-                                  ? '$receivedMb / $totalMb MB'
-                                  : '$receivedMb MB',
-                              style: TextStyle(
-                                fontSize: 12,
+                            Container(
+                              width: 40,
+                              height: 40,
+                              decoration: BoxDecoration(
+                                gradient: const LinearGradient(
+                                  colors: [
+                                    Color(0xFF0284C7),
+                                    Color(0xFF2563EB),
+                                  ],
+                                ),
+                                borderRadius: BorderRadius.circular(12),
+                              ),
+                              child: const Icon(
+                                Icons.system_update_rounded,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    isReady
+                                        ? 'Sẵn sàng cập nhật'
+                                        : 'Có phiên bản mới',
+                                    style: const TextStyle(
+                                      fontSize: 16,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Wrap(
+                                    spacing: 6,
+                                    runSpacing: 4,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [
+                                      Container(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 7,
+                                          vertical: 2,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: cs.primaryContainer
+                                              .withValues(alpha: 0.8),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          'v$kAppVersion → v${info.version}',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: cs.onPrimaryContainer,
+                                          ),
+                                        ),
+                                      ),
+                                      if (info.sizeLabel.isNotEmpty)
+                                        Text(
+                                          info.sizeLabel,
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: cs.onSurfaceVariant,
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            IconButton(
+                              visualDensity: VisualDensity.compact,
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 32,
+                                minHeight: 32,
+                              ),
+                              tooltip: isDownloadingThis
+                                  ? 'Thu gọn (tiếp tục tải nền)'
+                                  : 'Đóng',
+                              onPressed: () {
+                                if (!isDownloadingThis && isAutoPrompt) {
+                                  markDismissed(info.version);
+                                }
+                                Navigator.of(ctx).pop();
+                              },
+                              icon: Icon(
+                                Icons.close_rounded,
+                                size: 20,
                                 color: cs.onSurfaceVariant,
                               ),
                             ),
-                            if (progress != null)
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Nội dung điểm mới gọn, sạch (không hiện markdown/tên file APK)
+                        if (info.noteItems.isNotEmpty) ...[
+                          Container(
+                            width: double.infinity,
+                            constraints: const BoxConstraints(maxHeight: 140),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 10,
+                            ),
+                            decoration: BoxDecoration(
+                              color: isDark
+                                  ? Colors.white.withValues(alpha: 0.05)
+                                  : cs.surfaceContainerHighest
+                                      .withValues(alpha: 0.55),
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: SingleChildScrollView(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  for (int i = 0;
+                                      i < info.noteItems.length;
+                                      i++) ...[
+                                    if (i > 0) const SizedBox(height: 5),
+                                    Row(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Padding(
+                                          padding: const EdgeInsets.only(
+                                            top: 6,
+                                            right: 7,
+                                          ),
+                                          child: Container(
+                                            width: 5,
+                                            height: 5,
+                                            decoration: BoxDecoration(
+                                              color: cs.primary,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
+                                        ),
+                                        Expanded(
+                                          child: Text(
+                                            info.noteItems[i],
+                                            style: const TextStyle(
+                                              fontSize: 12.5,
+                                              height: 1.38,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        ] else ...[
+                          Text(
+                            'Bản cập nhật mới giúp cải thiện hiệu năng, sửa lỗi và nâng cao độ ổn định.',
+                            style: TextStyle(
+                              fontSize: 13,
+                              height: 1.4,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+
+                        // Tiến trình tải (không khóa màn hình)
+                        if (isDownloadingThis) ...[
+                          const SizedBox(height: 14),
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(6),
+                            child: LinearProgressIndicator(
+                              value: dl.progress,
+                              minHeight: 7,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
                               Text(
-                                '${(progress! * 100).round()}%',
+                                totalMb.isNotEmpty
+                                    ? 'Đang tải $receivedMb / $totalMb MB'
+                                    : 'Đang tải $receivedMb MB',
                                 style: TextStyle(
                                   fontSize: 12,
-                                  fontWeight: FontWeight.w700,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                              Text(
+                                dl.progress != null ? '${dl.percent}%' : '...',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
                                   color: cs.primary,
                                 ),
                               ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            'Bạn có thể bấm "Tải nền" để dùng ứng dụng bình thường.',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontStyle: FontStyle.italic,
+                              color: cs.onSurfaceVariant.withValues(alpha: 0.85),
+                            ),
+                          ),
+                        ],
+
+                        if (isReady &&
+                            installStatusText == null &&
+                            installErrorText == null) ...[
+                          const SizedBox(height: 12),
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF10B981)
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Row(
+                              children: [
+                                Icon(
+                                  Icons.check_circle_rounded,
+                                  size: 16,
+                                  color: Color(0xFF10B981),
+                                ),
+                                SizedBox(width: 7),
+                                Expanded(
+                                  child: Text(
+                                    'Đã tải sẵn bản cài đặt — chạm nút bên dưới để cập nhật ngay.',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: Color(0xFF10B981),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+
+                        if (installStatusText != null &&
+                            !isDownloadingThis) ...[
+                          const SizedBox(height: 10),
+                          Text(
+                            installStatusText!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: waitingInstallPerm
+                                  ? Colors.orange.shade700
+                                  : cs.primary,
+                            ),
+                          ),
+                        ],
+
+                        if (installErrorText != null ||
+                            (dlError != null && !isDownloadingThis)) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            installErrorText ?? dlError!,
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                              color: cs.error,
+                            ),
+                          ),
+                        ],
+
+                        const SizedBox(height: 14),
+
+                        // Hàng nút gọn, cân đối
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.end,
+                          children: [
+                            if (isDownloadingThis) ...[
+                              TextButton(
+                                onPressed: () {
+                                  cancelActiveDownload();
+                                  Navigator.of(ctx).pop();
+                                },
+                                child: Text(
+                                  'Hủy tải',
+                                  style: TextStyle(color: cs.error),
+                                ),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.icon(
+                                onPressed: () => Navigator.of(ctx).pop(),
+                                icon: const Icon(
+                                  Icons.keyboard_arrow_down_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Tải nền'),
+                              ),
+                            ] else if (isReady) ...[
+                              TextButton(
+                                onPressed: () {
+                                  if (isAutoPrompt) {
+                                    markDismissed(info.version);
+                                  }
+                                  Navigator.of(ctx).pop();
+                                },
+                                child: const Text('Để sau'),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF059669),
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: () => triggerInstall(readyPath),
+                                icon: const Icon(
+                                  Icons.install_mobile_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Cài đặt ngay'),
+                              ),
+                            ] else ...[
+                              TextButton(
+                                onPressed: () {
+                                  if (isAutoPrompt) {
+                                    markDismissed(info.version);
+                                  }
+                                  Navigator.of(ctx).pop();
+                                },
+                                child: const Text('Để sau'),
+                              ),
+                              const SizedBox(width: 8),
+                              FilledButton.icon(
+                                onPressed: () async {
+                                  setDialogState(() {
+                                    installErrorText = null;
+                                    installStatusText = null;
+                                  });
+                                  final saved =
+                                      await downloadApkSilently(info);
+                                  if (saved != null && ctx.mounted) {
+                                    await triggerInstall(saved);
+                                  }
+                                },
+                                icon: const Icon(
+                                  Icons.download_rounded,
+                                  size: 18,
+                                ),
+                                label: const Text('Tải & Cập nhật'),
+                              ),
+                            ],
                           ],
                         ),
                       ],
-                      if (statusText != null && !downloading) ...[
-                        const SizedBox(height: 4),
-                        Text(
-                          statusText!,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: waitingInstallPerm ? Colors.orange.shade800 : cs.primary,
-                          ),
-                        ),
-                      ],
-                      if (errorText != null) ...[
-                        const SizedBox(height: 6),
-                        Text(
-                          errorText!,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: cs.error,
-                          ),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () {
-                      activeClient?.close();
-                      if (isAutoPrompt) {
-                        markDismissed(info.version);
-                      }
-                      Navigator.of(ctx).pop();
-                    },
-                    child: Text(downloading ? 'Hủy tải' : 'Để sau'),
-                  ),
-                  FilledButton.icon(
-                    onPressed: downloading ? null : startDownloadAndInstall,
-                    icon: Icon(
-                      downloadedPath != null
-                          ? Icons.install_mobile_rounded
-                          : Icons.download_rounded,
-                      size: 18,
-                    ),
-                    label: Text(
-                      downloading
-                          ? 'Đang tải...'
-                          : (downloadedPath != null ? 'Cập nhật (Cài đặt ngay)' : 'Cập nhật ngay'),
                     ),
                   ),
-                ],
-              ),
+                );
+              },
             );
           },
         );

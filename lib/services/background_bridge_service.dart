@@ -262,13 +262,20 @@ class BackgroundBridgeService {
 
     // 1. Native CORS-free PDF fetch
     if (action == 'FETCH_PDF_BASE64') {
-      final url = (map?['url'] ?? '').toString().trim();
+      final payload = map?['payload'] is Map
+          ? Map<String, dynamic>.from(map!['payload'] as Map)
+          : null;
+      final url = (map?['url'] ?? payload?['url'] ?? '').toString().trim();
       return await _fetchPdfBase64(url);
     }
 
     if (action == 'RENDER_PDF_PAGES') {
-      final b64 = (map?['base64'] ?? '').toString().trim();
-      final maxPages = (map?['maxPages'] as num?)?.toInt() ?? 15;
+      final payload = map?['payload'] is Map
+          ? Map<String, dynamic>.from(map!['payload'] as Map)
+          : null;
+      final b64 = (map?['base64'] ?? payload?['base64'] ?? '').toString().trim();
+      final maxPages =
+          ((map?['maxPages'] ?? payload?['maxPages']) as num?)?.toInt() ?? 15;
       return await BackgroundPermissionService.instance
           .renderPdfBase64Pages(b64, maxPages: maxPages);
     }
@@ -440,13 +447,48 @@ class BackgroundBridgeService {
   }
 
   Future<Map<String, dynamic>> _fetchPdfBase64(String url) async {
-    if (url.isEmpty || !url.startsWith('http')) {
+    var resolvedUrl = url.trim();
+    if (resolvedUrl.startsWith('//')) {
+      resolvedUrl = 'https:$resolvedUrl';
+    } else if (resolvedUrl.startsWith('/')) {
+      try {
+        final cur = await pageController?.getUrl();
+        if (cur != null && cur.scheme.startsWith('http') && cur.host.isNotEmpty) {
+          resolvedUrl = '${cur.scheme}://${cur.host}$resolvedUrl';
+        }
+      } catch (_) {}
+    }
+    if (resolvedUrl.isEmpty || !resolvedUrl.startsWith('http')) {
       return {'ok': false, 'error': 'URL PDF không hợp lệ'};
     }
     try {
-      final resp = await http.get(Uri.parse(url)).timeout(const Duration(seconds: 25));
+      final headers = <String, String>{
+        'User-Agent':
+            'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept': 'application/pdf,application/octet-stream,*/*;q=0.8',
+      };
+      try {
+        final cookies = await CookieManager.instance().getCookies(
+          url: WebUri(resolvedUrl),
+        );
+        if (cookies.isNotEmpty) {
+          headers['Cookie'] =
+              cookies.map((c) => '${c.name}=${c.value}').join('; ');
+        }
+        final pageUrl = (await pageController?.getUrl())?.toString() ?? '';
+        if (pageUrl.startsWith('http')) {
+          headers['Referer'] = pageUrl;
+        }
+      } catch (_) {}
+
+      final resp = await http
+          .get(Uri.parse(resolvedUrl), headers: headers)
+          .timeout(const Duration(seconds: 30));
       if (resp.statusCode < 200 || resp.statusCode >= 300) {
-        return {'ok': false, 'error': 'HTTP ${resp.statusCode}'};
+        return {'ok': false, 'error': 'Lỗi tải PDF (HTTP ${resp.statusCode})'};
+      }
+      if (resp.bodyBytes.isEmpty) {
+        return {'ok': false, 'error': 'Tệp PDF trống.'};
       }
       return {
         'ok': true,

@@ -86,6 +86,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   LessonBellSettings _bellSettings = const LessonBellSettings();
   int _autoLogRefreshTrigger = 0;
   bool _autoCreateWeekendLbgRunning = false;
+  Future<bool>? _silentLoginFuture;
+  int _webErrorRetryCount = 0;
 
   String _bridgeJs = '';
   String _autoLoginJs = '';
@@ -354,9 +356,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       final readyPath = await AppUpdateService.instance.downloadApkSilently(info);
       if (!mounted) return;
       if (readyPath == null) {
-        // Fallback: still notify & let user tap to retry
         await AppUpdateService.instance.checkForUpdate(notifyIfNew: true);
       }
+      // Khi tự động tải bật: đã gửi thông báo chạm 1 lần để cài đặt + đổi nút trên thanh tiêu đề,
+      // không tự bật cửa sổ che màn hình đang làm việc.
+      return;
     }
 
     final shouldShow = await AppUpdateService.instance.shouldAutoPrompt(info.version);
@@ -657,21 +661,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     try {
       final hasDue = await AttendanceScheduleService.hasDueEntries();
       if (!hasDue) return;
-      final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
-      if (url.contains('user.vnedu.vn') || !url.contains('vnedu.vn')) return;
+      final loggedIn = await _ensureVnEduLoggedInSilently();
+      if (!loggedIn || !mounted) return;
       final res = await AttendanceScheduleService.processDueEntries(
-        onBridgeCall: (action, payload) async {
-          final resp = await _bridge.handleRuntimeMessage(
-            source: 'panel',
-            message: {'action': action, 'payload': payload},
-            onToast: _showToast,
-          );
-          if (resp is Map && resp['result'] is Map) {
-            return Map<String, dynamic>.from(resp['result'] as Map);
-          }
-          if (resp is Map) return Map<String, dynamic>.from(resp);
-          return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
-        },
+        onBridgeCall: _callBridgeAction,
       );
       final submitted = (res['submittedCount'] as num?)?.toInt() ?? 0;
       if (submitted > 0 && mounted) {
@@ -726,10 +719,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
 
     final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
-    if (url.contains('user.vnedu.vn') || !url.contains('vnedu.vn')) {
-      _showToast('Hãy đăng nhập vnEdu ở tab "vnEdu" trước khi đồng bộ.');
-      setState(() => _currentTab = 0);
-      return;
+    if (!_isVnEduWorkspaceUrl(url)) {
+      final ok = await _ensureVnEduLoggedInSilently();
+      if (!mounted) return;
+      if (!ok) {
+        _showToast('Chưa đăng nhập được vnEdu Web. Vui lòng kiểm tra tài khoản.');
+        setState(() => _currentTab = 0);
+        return;
+      }
     }
 
     final label = _syncScopeLabel(scope);
@@ -972,12 +969,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     }
 
     final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
-    if (url.contains('user.vnedu.vn') || !url.contains('vnedu.vn')) {
-      if (!silent) {
-        _showToast('Hãy đăng nhập vnEdu ở tab "vnEdu" trước khi đồng bộ.');
-        setState(() => _currentTab = 0);
+    if (!_isVnEduWorkspaceUrl(url)) {
+      final ok = await _ensureVnEduLoggedInSilently();
+      if (!mounted) return;
+      if (!ok) {
+        if (!silent) {
+          _showToast('Chưa đăng nhập được vnEdu Web. Vui lòng kiểm tra tài khoản.');
+          setState(() => _currentTab = 0);
+        }
+        return;
       }
-      return;
     }
 
     setState(() {
@@ -997,7 +998,21 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
       }
 
       // Tầng 1 (Nhẹ nhất & Cấp thiết nhất): Phiên đăng nhập -> TKB/LBG -> Tiết chưa ký SĐB
-      await safeStep({'action': 'REFRESH_LOGIN_INFO'}, 12);
+      final loginCheckResp = await _bridge
+          .handleRuntimeMessage(
+            source: 'panel',
+            message: {'action': 'REFRESH_LOGIN_INFO'},
+          )
+          .timeout(const Duration(seconds: 12), onTimeout: () => null);
+      final loginCheckMap = (loginCheckResp is Map && loginCheckResp['result'] is Map)
+          ? Map<String, dynamic>.from(loginCheckResp['result'] as Map)
+          : (loginCheckResp is Map ? Map<String, dynamic>.from(loginCheckResp) : <String, dynamic>{});
+      if (_isAuthOrResourceError(loginCheckMap)) {
+        final relogged = await _ensureVnEduLoggedInSilently(forceReload: true);
+        if (relogged && mounted) {
+          await safeStep({'action': 'REFRESH_LOGIN_INFO'}, 12);
+        }
+      }
       await Future.delayed(const Duration(milliseconds: 300));
       await safeStep(
           {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 20);
@@ -1681,6 +1696,142 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     } catch (_) {}
   }
 
+  bool _isVnEduWorkspaceUrl(String url) {
+    final lower = url.toLowerCase();
+    return lower.contains('vnedu.vn') &&
+        !lower.contains('user.vnedu.vn') &&
+        !lower.contains('/sso') &&
+        (lower.contains('/v5') ||
+            lower.contains('giao-vien') ||
+            lower.contains('app.'));
+  }
+
+  bool _isAuthOrResourceError(Map<String, dynamic> r) {
+    if (r['sessionExpired'] == true) return true;
+    final err = (r['error'] ?? r['msg'] ?? r['message'] ?? '')
+        .toString()
+        .toLowerCase();
+    if (err.isEmpty) return false;
+    return err.contains('không có quyền truy cập api') ||
+        err.contains('hết hạn') ||
+        err.contains('chưa có phiên') ||
+        err.contains('chưa đăng nhập') ||
+        err.contains('chưa kết nối phiên') ||
+        err.contains('không kết nối được phiên') ||
+        err.contains('chưa mở trang vnedu') ||
+        err.contains('không tải được tài nguyên') ||
+        err.contains('không load được') ||
+        err.contains('unauthorized') ||
+        err.contains('401') ||
+        err.contains('403');
+  }
+
+  Future<bool> _ensureVnEduLoggedInSilently({bool forceReload = false}) async {
+    if (_bridge.pageController == null) return false;
+
+    final currentUrl = (await _bridge.pageController?.getUrl())?.toString() ?? '';
+    if (!forceReload && _isVnEduWorkspaceUrl(currentUrl)) {
+      return true;
+    }
+
+    if (_silentLoginFuture != null) {
+      return _silentLoginFuture!;
+    }
+
+    final fut = _doSilentVnEduLogin(forceReload: forceReload);
+    _silentLoginFuture = fut;
+    try {
+      return await fut;
+    } finally {
+      if (identical(_silentLoginFuture, fut)) {
+        _silentLoginFuture = null;
+      }
+    }
+  }
+
+  Future<bool> _doSilentVnEduLogin({bool forceReload = false}) async {
+    final controller = _bridge.pageController;
+    if (controller == null) return false;
+    final acc = _activeAccount;
+    if (acc == null || acc.username.trim().isEmpty || acc.password.isEmpty) {
+      return false;
+    }
+
+    if (mounted) {
+      setState(() => _statusBanner = 'Đang tự động đăng nhập ngầm vnEdu...');
+    }
+
+    try {
+      final curUrl = (await controller.getUrl())?.toString() ?? '';
+      final onSso = curUrl.toLowerCase().contains('user.vnedu.vn') ||
+          curUrl.toLowerCase().contains('/sso');
+
+      if (forceReload || !onSso) {
+        await controller.loadUrl(
+          urlRequest: URLRequest(url: WebUri(_settings.ssoUrl)),
+        );
+      } else {
+        // Đã ở trang SSO nhưng chưa bấm đăng nhập -> reset cờ và kích hoạt lại auto-login
+        final cfg = {
+          'username': acc.username,
+          'password': acc.password,
+          'autoLogin': true,
+          'autoOpenTeacher': true,
+          'customTeacherUrl': '',
+        };
+        await controller.evaluateJavascript(
+          source: 'window.__dntSsoAttemptedForUrl = null;'
+              'window.__dntTeacherAutoClicked = false;',
+        );
+        if (_autoLoginJs.isNotEmpty) {
+          await controller.evaluateJavascript(source: _autoLoginJs);
+          await controller.evaluateJavascript(
+            source:
+                'window.__dntRunAutoLoginAndTeacher && window.__dntRunAutoLoginAndTeacher(${jsonEncode(cfg)});',
+          );
+        }
+      }
+
+      // Chờ WebView tự đăng nhập ngầm vào giao diện /v5 hoặc cổng giáo viên (tối đa ~18s)
+      for (int i = 0; i < 36; i++) {
+        await Future.delayed(const Duration(milliseconds: 500));
+        if (!mounted) return false;
+        final urlNow = (await controller.getUrl())?.toString() ?? '';
+        if (_isVnEduWorkspaceUrl(urlNow)) {
+          await Future.delayed(const Duration(milliseconds: 900));
+          return true;
+        }
+        // Nếu đang dừng ở trang SSO sau 3s, thử kích hoạt lại JS auto-login 1 lần
+        if (i == 6 &&
+            (urlNow.toLowerCase().contains('user.vnedu.vn') ||
+                urlNow.toLowerCase().contains('/sso')) &&
+            _autoLoginJs.isNotEmpty) {
+          final cfg = {
+            'username': acc.username,
+            'password': acc.password,
+            'autoLogin': true,
+            'autoOpenTeacher': true,
+            'customTeacherUrl': '',
+          };
+          try {
+            await controller.evaluateJavascript(
+              source: 'window.__dntSsoAttemptedForUrl = null;',
+            );
+            await controller.evaluateJavascript(source: _autoLoginJs);
+            await controller.evaluateJavascript(
+              source:
+                  'window.__dntRunAutoLoginAndTeacher && window.__dntRunAutoLoginAndTeacher(${jsonEncode(cfg)});',
+            );
+          } catch (_) {}
+        }
+      }
+      return false;
+    } catch (e) {
+      debugPrint('Silent vnEdu login warning: $e');
+      return false;
+    }
+  }
+
   Future<Map<String, dynamic>> _callBridgeAction(
     String action,
     Map<String, dynamic> payload,
@@ -1688,18 +1839,35 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
     if (_bridge.pageController == null) {
       return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
     }
-    final resp = await _bridge.handleRuntimeMessage(
-      source: 'panel',
-      message: {'action': action, 'payload': payload},
-      onToast: _showToast,
-    );
-    if (resp is Map && resp['result'] is Map) {
-      return Map<String, dynamic>.from(resp['result'] as Map);
+
+    final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
+    if (!_isVnEduWorkspaceUrl(url)) {
+      await _ensureVnEduLoggedInSilently();
     }
-    if (resp is Map) {
-      return Map<String, dynamic>.from(resp);
+
+    Future<Map<String, dynamic>> invokeOnce() async {
+      final resp = await _bridge.handleRuntimeMessage(
+        source: 'panel',
+        message: {'action': action, 'payload': payload},
+        onToast: _showToast,
+      );
+      if (resp is Map && resp['result'] is Map) {
+        return Map<String, dynamic>.from(resp['result'] as Map);
+      }
+      if (resp is Map) {
+        return Map<String, dynamic>.from(resp);
+      }
+      return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
     }
-    return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
+
+    var result = await invokeOnce();
+    if (_isAuthOrResourceError(result)) {
+      final relogged = await _ensureVnEduLoggedInSilently(forceReload: true);
+      if (relogged && mounted) {
+        result = await invokeOnce();
+      }
+    }
+    return result;
   }
 
   Future<void> _maybeAutoCreateWeekendLbg() async {
@@ -2676,30 +2844,46 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                           ),
                         ),
                         const SizedBox(width: 6),
-                        GestureDetector(
-                          onTap: _checkAppUpdateManually,
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 7, vertical: 2),
-                            decoration: BoxDecoration(
-                              gradient: LinearGradient(
-                                colors: _availableUpdate != null
+                        ValueListenableBuilder<AppUpdateDownloadState>(
+                          valueListenable: AppUpdateService.instance.downloadState,
+                          builder: (ctx, dl, _) {
+                            final upd = _availableUpdate;
+                            final isDl = upd != null && dl.isDownloadingFor(upd.version);
+                            final isReady = upd != null && dl.isReadyFor(upd.version);
+                            final List<Color> pillColors = isDl
+                                ? const [Color(0xFF0284C7), Color(0xFF2563EB)]
+                                : (upd != null
                                     ? const [Color(0xFF059669), Color(0xFF10B981)]
-                                    : const [Color(0xFF0068B7), Color(0xFFF37021)],
+                                    : const [Color(0xFF0068B7), Color(0xFFF37021)]);
+                            final String pillLabel = isDl
+                                ? 'Đang tải ${dl.percent}%'
+                                : (isReady
+                                    ? 'Cài đặt v${upd.version}'
+                                    : (upd != null
+                                        ? 'Cập nhật v${upd.version}'
+                                        : (_checkingUpdate
+                                            ? 'Đang kiểm tra...'
+                                            : 'v$kAppVersion')));
+                            return GestureDetector(
+                              onTap: _checkAppUpdateManually,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(colors: pillColors),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Text(
+                                  pillLabel,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    fontWeight: FontWeight.w800,
+                                    color: Colors.white,
+                                  ),
+                                ),
                               ),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              _availableUpdate != null
-                                  ? 'Cập nhật v${_availableUpdate!.version}'
-                                  : (_checkingUpdate ? 'Đang kiểm tra...' : 'v$kAppVersion'),
-                              style: const TextStyle(
-                                fontSize: 10,
-                                fontWeight: FontWeight.w800,
-                                color: Colors.white,
-                              ),
-                            ),
-                          ),
+                            );
+                          },
                         ),
                       ],
                     ),
@@ -2897,6 +3081,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
               },
               onLoadStop: (controller, url) async {
                 final urlStr = url?.toString() ?? '';
+                if (_isVnEduWorkspaceUrl(urlStr)) {
+                  _webErrorRetryCount = 0;
+                }
                 if (mounted && urlStr.isNotEmpty) {
                   setState(() {
                     _statusBanner = urlStr.contains('user.vnedu.vn')
@@ -2905,6 +3092,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
                   });
                 }
                 await _injectExtensionAndAutoLogin(controller, urlStr);
+              },
+              onReceivedError: (controller, request, error) {
+                if (request.isForMainFrame == true && _webErrorRetryCount < 3) {
+                  _webErrorRetryCount++;
+                  Future.delayed(const Duration(seconds: 4), () {
+                    if (!mounted) return;
+                    _ensureVnEduLoggedInSilently(forceReload: true);
+                  });
+                }
               },
               onDownloadStartRequest: (controller, req) async {
                 await _handleDownloadRequest(req);
@@ -3107,23 +3303,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             // 8: Ký số Sổ điểm tổng hợp (SmartCA)
             KySoSoDiemScreen(
               openTrigger: _kySoOpenTrigger,
-              onBridgeCall: (action, payload) async {
-                if (_bridge.pageController == null) {
-                  return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
-                }
-                final resp = await _bridge.handleRuntimeMessage(
-                  source: 'panel',
-                  message: {'action': action, 'payload': payload},
-                  onToast: _showToast,
-                );
-                if (resp is Map && resp['result'] is Map) {
-                  return Map<String, dynamic>.from(resp['result'] as Map);
-                }
-                if (resp is Map) {
-                  return Map<String, dynamic>.from(resp);
-                }
-                return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
-              },
+              onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
 
@@ -3147,100 +3327,21 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             GiaoAnScreen(
               openTrigger: _giaoAnOpenTrigger,
               dashboardData: _dashboardData,
-              onBridgeCall: (action, payload) async {
-                if (_bridge.pageController == null) {
-                  return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
-                }
-                Future<Map<String, dynamic>> invokeOnce() async {
-                  final resp = await _bridge.handleRuntimeMessage(
-                    source: 'panel',
-                    message: {'action': action, 'payload': payload},
-                    onToast: _showToast,
-                  );
-                  if (resp is Map && resp['result'] is Map) {
-                    return Map<String, dynamic>.from(resp['result'] as Map);
-                  }
-                  if (resp is Map) {
-                    return Map<String, dynamic>.from(resp);
-                  }
-                  return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
-                }
-
-                bool needsSessionRefresh(Map<String, dynamic> r) {
-                  if (r['sessionExpired'] == true) return true;
-                  final err = (r['error'] ?? r['msg'] ?? '').toString().toLowerCase();
-                  return err.contains('không có quyền truy cập api') ||
-                      err.contains('hết hạn') ||
-                      err.contains('chưa có phiên đăng nhập') ||
-                      err.contains('chưa đăng nhập');
-                }
-
-                var result = await invokeOnce();
-                if (needsSessionRefresh(result)) {
-                  try {
-                    await _bridge.pageController?.loadUrl(
-                      urlRequest: URLRequest(url: WebUri(_settings.ssoUrl)),
-                    );
-                    for (int waitIdx = 0; waitIdx < 16; waitIdx++) {
-                      await Future.delayed(const Duration(milliseconds: 500));
-                      if (!mounted) break;
-                      final curUrl = (await _bridge.pageController?.getUrl())?.toString() ?? '';
-                      if (curUrl.contains('/v5/')) {
-                        await Future.delayed(const Duration(milliseconds: 900));
-                        break;
-                      }
-                    }
-                    result = await invokeOnce();
-                  } catch (_) {}
-                }
-                return result;
-              },
+              onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
 
             // 13: Điểm danh học sinh GVCN
             DiemDanhScreen(
               openTrigger: _diemDanhOpenTrigger,
-              onBridgeCall: (action, payload) async {
-                if (_bridge.pageController == null) {
-                  return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
-                }
-                final resp = await _bridge.handleRuntimeMessage(
-                  source: 'panel',
-                  message: {'action': action, 'payload': payload},
-                  onToast: _showToast,
-                );
-                if (resp is Map && resp['result'] is Map) {
-                  return Map<String, dynamic>.from(resp['result'] as Map);
-                }
-                if (resp is Map) {
-                  return Map<String, dynamic>.from(resp);
-                }
-                return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
-              },
+              onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
 
             // 14: Lớp & Ảnh học sinh (GVCN + AI ảnh thẻ)
             LopVaAnhScreen(
               openTrigger: _lopVaAnhOpenTrigger,
-              onBridgeCall: (action, payload) async {
-                if (_bridge.pageController == null) {
-                  return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
-                }
-                final resp = await _bridge.handleRuntimeMessage(
-                  source: 'panel',
-                  message: {'action': action, 'payload': payload},
-                  onToast: _showToast,
-                );
-                if (resp is Map && resp['result'] is Map) {
-                  return Map<String, dynamic>.from(resp['result'] as Map);
-                }
-                if (resp is Map) {
-                  return Map<String, dynamic>.from(resp);
-                }
-                return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
-              },
+              onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
 
@@ -3248,23 +3349,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
             SoDiemGvScreen(
               openTrigger: _soDiemGvOpenTrigger,
               dashboardData: _dashboardData,
-              onBridgeCall: (action, payload) async {
-                if (_bridge.pageController == null) {
-                  return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
-                }
-                final resp = await _bridge.handleRuntimeMessage(
-                  source: 'panel',
-                  message: {'action': action, 'payload': payload},
-                  onToast: _showToast,
-                );
-                if (resp is Map && resp['result'] is Map) {
-                  return Map<String, dynamic>.from(resp['result'] as Map);
-                }
-                if (resp is Map) {
-                  return Map<String, dynamic>.from(resp);
-                }
-                return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
-              },
+              onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
           ],

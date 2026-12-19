@@ -175,9 +175,8 @@ jobs:
           name: VnEdu Tools - DNT Mobile v${{ needs.get-version.outputs.version }}
           make_latest: true
           body: |
-            ### Tải trực tiếp file cài đặt (không nén ZIP):
-            - **Android:** `VnEduToolsDNT-v${{ needs.get-version.outputs.version }}-Android.apk`
-            - **iOS:** *(Tạm ngừng xuất IPA)*
+            - Cải thiện hiệu năng, sửa lỗi và nâng cao độ ổn định của ứng dụng.
+            - Tối ưu cập nhật tự động và tự động đăng nhập ngầm vnEdu Web.
           files: ${{ steps.files.outputs.list }}
 
       - name: Print Direct Download Links to Actions Summary

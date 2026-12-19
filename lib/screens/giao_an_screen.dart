@@ -1147,7 +1147,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       });
       if (pdfRes['ok'] != true || (pdfRes['base64'] ?? '').toString().isEmpty) {
         if (mounted) Navigator.pop(context);
-        _showSnack('Không tải được nội dung PDF giáo án.', isError: true);
+        _showSnack((pdfRes['error'] ?? 'Không tải được nội dung PDF giáo án.').toString(), isError: true);
         return;
       }
       final b64 = pdfRes['base64'].toString();
