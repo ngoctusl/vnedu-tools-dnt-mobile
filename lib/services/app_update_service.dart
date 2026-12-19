@@ -105,7 +105,67 @@ class AppUpdateService {
   static const String _prefDismissedVersion = 'dnt_update_dismissed_ver';
   static const String _prefAutoDownload = 'dnt_update_auto_download';
   static const int _updateNotifId = 8950;
+  static const int _updateProgressNotifId = 8951;
   static const String _updateChannelId = 'dnt_app_update_v1';
+  static const String _updateProgressChannelId = 'dnt_app_update_progress_v1';
+  FlutterLocalNotificationsPlugin? _notifPlugin;
+
+  Future<FlutterLocalNotificationsPlugin?> _getNotifPlugin() async {
+    try {
+      if (_notifPlugin != null) return _notifPlugin;
+      final plugin = FlutterLocalNotificationsPlugin();
+      const androidInit = AndroidInitializationSettings('@mipmap/ic_launcher');
+      await plugin.initialize(const InitializationSettings(android: androidInit));
+      _notifPlugin = plugin;
+      return plugin;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _showDownloadProgressNotif(
+    String version,
+    int received,
+    int total,
+  ) async {
+    if (!Platform.isAndroid) return;
+    try {
+      final plugin = await _getNotifPlugin();
+      if (plugin == null) return;
+      final pct = total > 0 ? ((received * 100) ~/ total).clamp(0, 100) : 0;
+      final recMb = (received / (1024 * 1024)).toStringAsFixed(1);
+      final totMb = total > 0 ? (total / (1024 * 1024)).toStringAsFixed(1) : '';
+      final details = AndroidNotificationDetails(
+        _updateProgressChannelId,
+        'Tiến trình tải bản cập nhật',
+        channelDescription: 'Hiển thị tiến trình tải nền bản cập nhật mới',
+        importance: Importance.low,
+        priority: Priority.low,
+        onlyAlertOnce: true,
+        ongoing: true,
+        silent: true,
+        showProgress: true,
+        maxProgress: 100,
+        progress: pct,
+        indeterminate: total <= 0,
+        icon: '@mipmap/ic_launcher',
+      );
+      await plugin.show(
+        _updateProgressNotifId,
+        'Đang tải bản cập nhật v$version ($pct%)',
+        totMb.isNotEmpty ? '$recMb / $totMb MB' : '$recMb MB',
+        NotificationDetails(android: details),
+      );
+    } catch (_) {}
+  }
+
+  Future<void> _cancelDownloadProgressNotif() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final plugin = await _getNotifPlugin();
+      await plugin?.cancel(_updateProgressNotifId);
+    } catch (_) {}
+  }
 
   AppUpdateInfo? _cachedUpdate;
   AppUpdateInfo? get cachedUpdate => _cachedUpdate;
@@ -482,6 +542,7 @@ class AppUpdateService {
     } catch (_) {}
     _activeHttpClient = null;
     downloadState.value = const AppUpdateDownloadState();
+    _cancelDownloadProgressNotif();
   }
 
   /// Tải sẵn tệp APK ở nền vào tệp tạm rồi đổi tên nguyên tử khi hoàn tất.
@@ -521,126 +582,167 @@ class AppUpdateService {
   }
 
   Future<String?> _doSharedDownload(AppUpdateInfo info) async {
-    final client = http.Client();
-    _activeHttpClient = client;
-    IOSink? sink;
-    File? partFile;
+    final finalPath = await _getUpdateApkPath(info);
+    final partFile = File('$finalPath.part');
     int totalBytes = info.apkSizeBytes;
-    downloadState.value = AppUpdateDownloadState(
-      isDownloading: true,
-      version: info.version,
-      receivedBytes: 0,
-      totalBytes: totalBytes,
-      progress: 0.0,
-    );
 
-    try {
-      final finalPath = await _getUpdateApkPath(info);
-      partFile = File('$finalPath.part');
-      if (partFile.existsSync()) {
-        try {
-          await partFile.delete();
-        } catch (_) {}
+    for (int attempt = 0; attempt < 3; attempt++) {
+      if (_cancelRequested) {
+        await _cancelDownloadProgressNotif();
+        downloadState.value = const AppUpdateDownloadState();
+        return null;
       }
 
-      final req = http.Request('GET', Uri.parse(info.apkDownloadUrl));
-      req.headers['User-Agent'] = 'VnEdu-Tools-DNT-Mobile/$kAppVersion';
-      final streamed =
-          await client.send(req).timeout(const Duration(seconds: 30));
-      if (streamed.statusCode != 200) {
-        throw Exception('HTTP ${streamed.statusCode}');
-      }
+      final client = http.Client();
+      _activeHttpClient = client;
+      IOSink? sink;
+      try {
+        int existingLen = 0;
+        if (partFile.existsSync()) {
+          existingLen = partFile.lengthSync();
+          if (info.apkSizeBytes > 0 && existingLen >= info.apkSizeBytes) {
+            try {
+              await partFile.delete();
+            } catch (_) {}
+            existingLen = 0;
+          }
+        }
 
-      final contentLen = streamed.contentLength ?? info.apkSizeBytes;
-      if (contentLen > 0) totalBytes = contentLen;
+        downloadState.value = AppUpdateDownloadState(
+          isDownloading: true,
+          version: info.version,
+          receivedBytes: existingLen,
+          totalBytes: totalBytes,
+          progress: totalBytes > 0 ? (existingLen / totalBytes).clamp(0.0, 1.0) : 0.0,
+        );
+        unawaited(_showDownloadProgressNotif(info.version, existingLen, totalBytes));
 
-      sink = partFile.openWrite();
-      int received = 0;
-      int lastEmitMs = 0;
+        final req = http.Request('GET', Uri.parse(info.apkDownloadUrl));
+        req.headers['User-Agent'] = 'VnEdu-Tools-DNT-Mobile/$kAppVersion';
+        if (existingLen > 0) {
+          req.headers['Range'] = 'bytes=$existingLen-';
+        }
+        final streamed =
+            await client.send(req).timeout(const Duration(seconds: 30));
+        if (streamed.statusCode != 200 && streamed.statusCode != 206) {
+          throw Exception('HTTP ${streamed.statusCode}');
+        }
 
-      await for (final chunk in streamed.stream) {
+        final isResumed = streamed.statusCode == 206 && existingLen > 0;
+        int received = isResumed ? existingLen : 0;
+        final contentLen = streamed.contentLength ?? 0;
+        if (contentLen > 0) {
+          totalBytes = isResumed ? (existingLen + contentLen) : contentLen;
+        }
+
+        sink = partFile.openWrite(
+          mode: isResumed ? FileMode.append : FileMode.write,
+        );
+        int lastEmitMs = 0;
+        int lastNotifMs = 0;
+
+        await for (final chunk in streamed.stream) {
+          if (_cancelRequested) {
+            throw Exception('cancelled');
+          }
+          sink.add(chunk);
+          received += chunk.length;
+          final nowMs = DateTime.now().millisecondsSinceEpoch;
+          if (nowMs - lastEmitMs >= 160) {
+            lastEmitMs = nowMs;
+            downloadState.value = AppUpdateDownloadState(
+              isDownloading: true,
+              version: info.version,
+              receivedBytes: received,
+              totalBytes: totalBytes,
+              progress:
+                  totalBytes > 0 ? (received / totalBytes).clamp(0.0, 1.0) : null,
+            );
+          }
+          if (nowMs - lastNotifMs >= 1600) {
+            lastNotifMs = nowMs;
+            unawaited(_showDownloadProgressNotif(info.version, received, totalBytes));
+          }
+        }
+        await sink.flush();
+        await sink.close();
+        sink = null;
+
         if (_cancelRequested) {
-          throw Exception('cancelled');
+          await _cancelDownloadProgressNotif();
+          downloadState.value = const AppUpdateDownloadState();
+          return null;
         }
-        sink.add(chunk);
-        received += chunk.length;
-        final nowMs = DateTime.now().millisecondsSinceEpoch;
-        if (nowMs - lastEmitMs >= 140) {
-          lastEmitMs = nowMs;
-          downloadState.value = AppUpdateDownloadState(
-            isDownloading: true,
-            version: info.version,
-            receivedBytes: received,
-            totalBytes: totalBytes,
-            progress:
-                totalBytes > 0 ? (received / totalBytes).clamp(0.0, 1.0) : null,
-          );
-        }
-      }
-      await sink.flush();
-      await sink.close();
-      sink = null;
 
-      if (_cancelRequested ||
-          received <= 0 ||
-          (info.apkSizeBytes > 0 && received != info.apkSizeBytes)) {
-        try {
-          await partFile.delete();
-        } catch (_) {}
-        if (!_cancelRequested) {
+        if (received <= 0 ||
+            (info.apkSizeBytes > 0 && received != info.apkSizeBytes)) {
+          if (attempt < 2) {
+            await Future.delayed(const Duration(seconds: 3));
+            continue;
+          }
+          try {
+            await partFile.delete();
+          } catch (_) {}
+          await _cancelDownloadProgressNotif();
           downloadState.value = AppUpdateDownloadState(
             isDownloading: false,
             version: info.version,
             error: 'Tệp tải về không đầy đủ. Vui lòng thử lại.',
           );
+          return null;
         }
-        return null;
-      }
 
-      final target = File(finalPath);
-      if (target.existsSync()) {
+        final target = File(finalPath);
+        if (target.existsSync()) {
+          try {
+            await target.delete();
+          } catch (_) {}
+        }
+        await partFile.rename(finalPath);
+
+        await _cancelDownloadProgressNotif();
+        downloadState.value = AppUpdateDownloadState(
+          isDownloading: false,
+          version: info.version,
+          receivedBytes: received,
+          totalBytes: totalBytes > 0 ? totalBytes : received,
+          progress: 1.0,
+          downloadedPath: finalPath,
+        );
+
+        await notifyReadyToInstallOnce(info, apkPath: finalPath);
+        return finalPath;
+      } catch (_) {
         try {
-          await target.delete();
+          await sink?.close();
         } catch (_) {}
-      }
-      await partFile.rename(finalPath);
-
-      downloadState.value = AppUpdateDownloadState(
-        isDownloading: false,
-        version: info.version,
-        receivedBytes: received,
-        totalBytes: totalBytes > 0 ? totalBytes : received,
-        progress: 1.0,
-        downloadedPath: finalPath,
-      );
-
-      await notifyReadyToInstallOnce(info, apkPath: finalPath);
-      return finalPath;
-    } catch (_) {
-      try {
-        await sink?.close();
-      } catch (_) {}
-      try {
-        if (partFile != null && partFile.existsSync()) {
-          await partFile.delete();
+        if (_cancelRequested) {
+          try {
+            if (partFile.existsSync()) await partFile.delete();
+          } catch (_) {}
+          await _cancelDownloadProgressNotif();
+          downloadState.value = const AppUpdateDownloadState();
+          return null;
         }
-      } catch (_) {}
-      if (_cancelRequested) {
-        downloadState.value = const AppUpdateDownloadState();
-      } else {
+        if (attempt < 2) {
+          await Future.delayed(const Duration(seconds: 3));
+          continue;
+        }
+        await _cancelDownloadProgressNotif();
         downloadState.value = AppUpdateDownloadState(
           isDownloading: false,
           version: info.version,
           error: 'Tải bản cập nhật thất bại. Vui lòng kiểm tra mạng và thử lại.',
         );
-      }
-      return null;
-    } finally {
-      client.close();
-      if (identical(_activeHttpClient, client)) {
-        _activeHttpClient = null;
+        return null;
+      } finally {
+        client.close();
+        if (identical(_activeHttpClient, client)) {
+          _activeHttpClient = null;
+        }
       }
     }
+    return null;
   }
 
   Future<void> showUpdateDialog(

@@ -3359,6 +3359,66 @@
       start: ((Number(payload.page || 1) - 1) * Number(payload.limit || 100)),
       limit: payload.limit ?? 100,
     };
+
+    const normName = (s) => String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+
+    const myNameNorm = normName(
+      payload.teacher_name ||
+      (auth.info && (auth.info.teacherName || auth.info.fullName || auth.info.tenGiaoVien || auth.info.name || auth.info.hoTen)) || ''
+    );
+    const myUidStr = String(auth.uid || '').trim();
+    let myGvId = String(
+      payload.gv_id ||
+      (auth.info && (auth.info.giaoVienId || auth.info.gvId || auth.info.gv_id)) || ''
+    ).trim();
+
+    if (!myGvId && myNameNorm && Array.isArray(payload.teachers_with_ga)) {
+      const matchedT = payload.teachers_with_ga.find((t) => {
+        if (!t || typeof t !== 'object') return false;
+        const tn = normName(t.ho_ten || t.ten || t.full_name || t.name || t.ten_gv || '');
+        return tn && tn === myNameNorm;
+      });
+      if (matchedT && (matchedT.gv_id || matchedT.id)) {
+        myGvId = String(matchedT.gv_id || matchedT.id).trim();
+      }
+    }
+
+    // Lọc nghiêm ngặt: chỉ giữ lại giáo án của đúng giáo viên đang đăng nhập
+    const filterStrictlyMine = (list, requireExplicitOwner = false) => {
+      if (!Array.isArray(list) || list.length === 0) return [];
+      const hasIdentity = Boolean(myGvId || myNameNorm || myUidStr);
+      if (!hasIdentity) return requireExplicitOwner ? [] : list;
+      return list.filter((it) => {
+        if (!it || typeof it !== 'object') return false;
+        const itemGvId = String(it.gv_id || it.giao_vien_id || it.teacher_id || '').trim();
+        const itemUid = String(it.user_id || it.nguoi_tao_id || it.created_by || it.gv_user_id || '').trim();
+        const itemName = normName(it.ho_ten || it.ten_gv || it.gv_name || it.nguoi_tao || it.full_name || '');
+
+        // Nếu mục có tên GV và biết tên của tôi -> PHẢI khớp chính xác
+        if (myNameNorm && itemName) {
+          if (itemName !== myNameNorm) return false;
+          return true;
+        }
+        // Nếu mục có gv_id và biết gv_id của tôi -> PHẢI khớp chính xác
+        if (myGvId && itemGvId && itemGvId !== '0') {
+          return itemGvId === myGvId;
+        }
+        // Nếu mục có user_id / nguoi_tao_id và biết uid của tôi -> PHẢI khớp chính xác
+        if (myUidStr && itemUid && itemUid !== '0') {
+          return itemUid === myUidStr;
+        }
+        // Không có trường định danh chủ sở hữu -> chỉ giữ nếu từ endpoint cá nhân thuần
+        return !requireExplicitOwner;
+      });
+    };
+
     const baseParams = { ...cleanBase };
     if (mode === 'review') {
       baseParams.to_chuyen_mon = payload.to_chuyen_mon ?? 0;
@@ -3373,12 +3433,18 @@
 
     let res = await gadtGet('edu.gadt.dsGiaoAn', baseParams);
     let items = gadtNormalizeList(res);
+    if (mode === 'mine') {
+      items = filterStrictlyMine(items, false);
+    }
 
     // Nếu API trả lỗi phiên/chưa khởi tạo module edu.gadt -> warm-up rồi gọi lại 1 lần
     if (res && (res._parseError || res.success === false)) {
       await warmGadtSession(true);
       res = await gadtGet('edu.gadt.dsGiaoAn', baseParams);
       items = gadtNormalizeList(res);
+      if (mode === 'mine') {
+        items = filterStrictlyMine(items, false);
+      }
     }
 
     // Fallback đa tầng cho mode='mine' khi trả 0 giáo án
@@ -3388,34 +3454,6 @@
       const revTbmIds = Array.isArray(payload.review_tbm_ids) ? payload.review_tbm_ids.map(String).filter(Boolean) : [];
       const allTbmIds = Array.from(new Set([...tbmIds, ...revTbmIds]));
       const firstTbmId = allTbmIds[0] || '';
-      const normName = (s) => String(s || '')
-        .normalize('NFD')
-        .replace(/[\u0300-\u036f]/g, '')
-        .replace(/đ/g, 'd')
-        .replace(/Đ/g, 'D')
-        .replace(/\s+/g, ' ')
-        .trim()
-        .toLowerCase();
-      const myNameNorm = normName(
-        payload.teacher_name ||
-        (auth.info && (auth.info.teacherName || auth.info.fullName || auth.info.tenGiaoVien || auth.info.name || auth.info.hoTen)) || ''
-      );
-      const myUidStr = String(auth.uid || '').trim();
-      let myGvId = String(
-        payload.gv_id ||
-        (auth.info && (auth.info.giaoVienId || auth.info.gvId || auth.info.gv_id)) || ''
-      ).trim();
-
-      if (!myGvId && myNameNorm && Array.isArray(payload.teachers_with_ga)) {
-        const matchedT = payload.teachers_with_ga.find((t) => {
-          if (!t || typeof t !== 'object') return false;
-          const tn = normName(t.ten || t.full_name || t.ho_ten || t.name || t.ten_gv || '');
-          return tn && (tn === myNameNorm || tn.includes(myNameNorm) || myNameNorm.includes(tn));
-        });
-        if (matchedT && (matchedT.id || matchedT.gv_id)) {
-          myGvId = String(matchedT.id || matchedT.gv_id).trim();
-        }
-      }
 
       const attempts = [];
 
@@ -3424,82 +3462,67 @@
         await warmGadtSession(true);
       }
       for (const disc of gadtDiscoveredMineCalls) {
-        attempts.push(() => gadtGet(disc.callName, { ...cleanBase, ...disc.extraParams }));
-        attempts.push(() => gadtGet(disc.callName, { page: 1, start: 0, limit: limitVal, ...disc.extraParams }));
+        attempts.push({ requireOwner: false, run: () => gadtGet(disc.callName, { ...cleanBase, ...disc.extraParams }) });
+        attempts.push({ requireOwner: false, run: () => gadtGet(disc.callName, { page: 1, start: 0, limit: limitVal, ...disc.extraParams }) });
       }
 
-      // 1. Tham số kèm so_ke_hoach=0 (khớp với edu.gadt.saveGiaoAn)
-      attempts.push(() => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, so_ke_hoach: 0, share: 0 }));
-      // 2. KHÔNG gửi share, đủ tham số chuẩn filter_by=0 và filter_by=1
-      attempts.push(() => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, to_chuyen_mon: 0, tt: 0, qtt: 0, filter_gv: 0, filter_by: 0 }));
-      attempts.push(() => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, to_chuyen_mon: 0, tt: 0, qtt: 0, filter_gv: 0, filter_by: 1 }));
-      // 3. tt=1 (giáo án của tôi trên một số cụm vnEdu)
-      attempts.push(() => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, to_chuyen_mon: 0, tt: 1, qtt: 0, filter_gv: 0, filter_by: 0 }));
-      // 4. Kèm to_chuyen_mon & gv_id (KHÔNG có share=0)
+      // 1. Tham số kèm so_ke_hoach=0
+      attempts.push({ requireOwner: false, run: () => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, so_ke_hoach: 0, share: 0 }) });
+      // 2. KHÔNG gửi share, filter_by=1 (cá nhân) & filter_by=0
+      attempts.push({ requireOwner: false, run: () => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, to_chuyen_mon: 0, tt: 0, qtt: 0, filter_gv: myGvId || 0, filter_by: 1 }) });
+      attempts.push({ requireOwner: true, run: () => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, to_chuyen_mon: 0, tt: 0, qtt: 0, filter_gv: myGvId || 0, filter_by: 0 }) });
+      // 3. tt=1
+      attempts.push({ requireOwner: true, run: () => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, to_chuyen_mon: 0, tt: 1, qtt: 0, filter_gv: myGvId || 0, filter_by: 0 }) });
+      // 4. Kèm to_chuyen_mon & gv_id
       if (firstTbmId || myGvId) {
-        attempts.push(() => gadtGet('edu.gadt.dsGiaoAn', {
-          ...cleanBase, to_chuyen_mon: firstTbmId || 0, tt: 0, qtt: 0, filter_gv: myGvId || 0, filter_by: 1,
-        }));
+        attempts.push({
+          requireOwner: true,
+          run: () => gadtGet('edu.gadt.dsGiaoAn', {
+            ...cleanBase, to_chuyen_mon: firstTbmId || 0, tt: 0, qtt: 0, filter_gv: myGvId || 0, filter_by: 1,
+          }),
+        });
       }
-      // 5. Không giới hạn cấp học (cap=0) & minimal GET (KHÔNG có share=0)
-      attempts.push(() => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, cap: 0 }));
-      attempts.push(() => gadtGet('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal }));
-      attempts.push(() => gadtGet('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal, cap: payload.cap ?? 2, from_tuan: 1, to_tuan: 40 }));
-      // 6. POST form-urlencoded
-      attempts.push(() => gadtPostForm('edu.gadt.dsGiaoAn', { ...cleanBase, to_chuyen_mon: 0, tt: 0, qtt: 0, so_ke_hoach: 0 }));
+      // 5. Minimal GET / POST
+      attempts.push({ requireOwner: true, run: () => gadtGet('edu.gadt.dsGiaoAn', { ...cleanBase, cap: 0 }) });
+      attempts.push({ requireOwner: true, run: () => gadtGet('edu.gadt.dsGiaoAn', { page: 1, start: 0, limit: limitVal }) });
+      attempts.push({ requireOwner: true, run: () => gadtPostForm('edu.gadt.dsGiaoAn', { ...cleanBase, to_chuyen_mon: 0, tt: 0, qtt: 0, so_ke_hoach: 0 }) });
 
-      // 7. Fallback chắc chắn nhất: dùng đúng kiểu truy vấn Duyệt Tổ (qtt=1, filter_by=2, KHÔNG có share=0)
-      //    và lọc đúng giáo án của giáo viên đang đăng nhập
-      const filterMine = (list) => list.filter((it) => {
-        if (!it || typeof it !== 'object') return false;
-        const uidMatch = myUidStr && (
-          String(it.user_id || '') === myUidStr ||
-          String(it.nguoi_tao_id || '') === myUidStr ||
-          String(it.created_by || '') === myUidStr ||
-          String(it.gv_user_id || '') === myUidStr
-        );
-        const gvMatch = myGvId && (
-          String(it.gv_id || '') === myGvId ||
-          String(it.giao_vien_id || '') === myGvId ||
-          String(it.teacher_id || '') === myGvId
-        );
-        const itemName = normName(it.ten_gv || it.gv_name || it.ho_ten || it.nguoi_tao || it.full_name || '');
-        const nameMatch = myNameNorm && itemName && (itemName === myNameNorm || itemName.includes(myNameNorm) || myNameNorm.includes(itemName));
-        return uidMatch || gvMatch || nameMatch;
-      });
-
+      // 6. Fallback từ endpoint tổ chuyên môn (qtt=1, filter_by=2, KHÔNG có share=0) + LỌC NGHIÊM NGẶT đúng giáo viên đang đăng nhập
       const tbmSearchList = allTbmIds.length > 0 ? [...allTbmIds, '0'] : ['0'];
-      attempts.push(async () => {
-        const merged = [];
-        const seenIds = new Set();
-        for (const tid of tbmSearchList) {
-          const rRev = await gadtGet('edu.gadt.dsGiaoAn', {
-            ...cleanBase,
-            to_chuyen_mon: tid,
-            tt: 0,
-            qtt: 1,
-            filter_gv: myGvId || 0,
-            filter_by: 2,
-            status: 0,
-          });
-          const allRev = gadtNormalizeList(rRev);
-          const mine = myGvId ? allRev : filterMine(allRev);
-          for (const it of mine) {
-            const k = String(it.id || Math.random());
-            if (!seenIds.has(k)) {
-              seenIds.add(k);
-              merged.push(it);
+      attempts.push({
+        requireOwner: true,
+        run: async () => {
+          const merged = [];
+          const seenIds = new Set();
+          for (const tid of tbmSearchList) {
+            const rRev = await gadtGet('edu.gadt.dsGiaoAn', {
+              ...cleanBase,
+              to_chuyen_mon: tid,
+              tt: 0,
+              qtt: 1,
+              filter_gv: myGvId || 0,
+              filter_by: 2,
+              status: 0,
+            });
+            const allRev = gadtNormalizeList(rRev);
+            const mine = filterStrictlyMine(allRev, true);
+            for (const it of mine) {
+              const k = String(it.id || Math.random());
+              if (!seenIds.has(k)) {
+                seenIds.add(k);
+                merged.push(it);
+              }
             }
           }
-          if (merged.length > 0) break;
-        }
-        return merged.length > 0 ? { data: merged, count: merged.length } : null;
+          return merged.length > 0 ? { data: merged, count: merged.length } : null;
+        },
       });
 
-      for (const runAttempt of attempts) {
+      for (const attempt of attempts) {
         try {
-          const rTry = await runAttempt();
-          const itTry = gadtNormalizeList(rTry);
+          const rTry = await attempt.run();
+          const rawTry = gadtNormalizeList(rTry);
+          const itTry = filterStrictlyMine(rawTry, attempt.requireOwner);
           if (itTry.length > 0) {
             res = rTry;
             items = itTry;
@@ -3522,7 +3545,7 @@
       return { ok: false, error: errText, sessionExpired, count: 0, items: [] };
     }
 
-    const count = Number((res && (res.count || res.total || res.totalCount)) || items.length);
+    const count = items.length;
     let respSummary = 'trống';
     if (Array.isArray(res)) {
       respSummary = `mảng(${res.length})`;

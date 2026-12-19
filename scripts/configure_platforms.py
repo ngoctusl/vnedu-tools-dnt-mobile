@@ -523,9 +523,47 @@ class MainActivity : FlutterActivity() {{
     @Volatile
     private var offlineOcrEngine: OfflineExamOcrEngine? = null
 
+    private fun launchApkInstallerDirect(path: String): String {{
+        return try {{
+            val apkFile = java.io.File(path)
+            if (path.isEmpty() || !apkFile.exists()) {{
+                "missing"
+            }} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {{
+                val permIntent = Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:$packageName")
+                ).apply {{
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }}
+                startActivity(permIntent)
+                "need_permission"
+            }} else {{
+                val uri = FileProvider.getUriForFile(
+                    this,
+                    "$packageName.dnt_update_provider",
+                    apkFile
+                )
+                val installIntent = Intent(Intent.ACTION_VIEW).apply {{
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }}
+                startActivity(installIntent)
+                "ok"
+            }}
+        }} catch (_: Throwable) {{
+            "error"
+        }}
+    }}
+
     override fun onNewIntent(intent: Intent) {{
         super.onNewIntent(intent)
         setIntent(intent)
+        val installApkPath = intent.getStringExtra("dnt_install_apk_path")?.trim()
+        if (!installApkPath.isNullOrEmpty()) {{
+            intent.removeExtra("dnt_install_apk_path")
+            mainHandler.post {{ launchApkInstallerDirect(installApkPath) }}
+        }}
         val tab = intent.getStringExtra("open_tab")?.trim()
         if (!tab.isNullOrEmpty()) {{
             intent.removeExtra("open_tab")
@@ -542,6 +580,11 @@ class MainActivity : FlutterActivity() {{
         super.configureFlutterEngine(flutterEngine)
         try {{ LiveLessonNotificationHelper.registerScreenOffHook(applicationContext) }} catch (_: Throwable) {{}}
         try {{ VnEduBgWorker.ensureScheduled(applicationContext) }} catch (_: Throwable) {{}}
+        val initInstallApk = intent?.getStringExtra("dnt_install_apk_path")?.trim()
+        if (!initInstallApk.isNullOrEmpty()) {{
+            intent?.removeExtra("dnt_install_apk_path")
+            mainHandler.postDelayed({{ launchApkInstallerDirect(initInstallApk) }}, 350L)
+        }}
         val initTab = intent?.getStringExtra("open_tab")?.trim()
         if (!initTab.isNullOrEmpty()) {{
             pendingOpenTab = initTab
@@ -920,24 +963,9 @@ class MainActivity : FlutterActivity() {{
                                     nm.createNotificationChannel(ch)
                                 }}
 
-                                val tapIntent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !packageManager.canRequestPackageInstalls()) {{
-                                    Intent(
-                                        Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                        Uri.parse("package:$packageName")
-                                    ).apply {{
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                    }}
-                                }} else {{
-                                    val uri = FileProvider.getUriForFile(
-                                        this,
-                                        "$packageName.dnt_update_provider",
-                                        apkFile
-                                    )
-                                    Intent(Intent.ACTION_VIEW).apply {{
-                                        setDataAndType(uri, "application/vnd.android.package-archive")
-                                        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                    }}
+                                val tapIntent = Intent(this, MainActivity::class.java).apply {{
+                                    putExtra("dnt_install_apk_path", apkFile.absolutePath)
+                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                                 }}
 
                                 val piFlags = PendingIntent.FLAG_UPDATE_CURRENT or

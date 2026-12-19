@@ -487,6 +487,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   String _reviewGvId = '0';
   String _reviewStatus = '3'; // default: Chờ Tổ trưởng kiểm tra
   String _searchReview = '';
+  bool _reviewOnlyUnsigned = false;
   final Set<String> _selectedReviewIds = {};
 
   // Comments tab
@@ -597,6 +598,18 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
     }
   }
 
+  String _normTeacherName(String raw) {
+    final s = raw.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+    const src = 'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
+    const dst = 'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      final idx = src.indexOf(s[i]);
+      buf.write(idx >= 0 ? dst[idx] : s[i]);
+    }
+    return buf.toString();
+  }
+
   Future<void> _loadMyItems() async {
     if (mounted) {
       setState(() {
@@ -625,7 +638,16 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       if (mounted) {
         setState(() {
           if (res['ok'] == true) {
-            _myItems = _asMapList(res['items']);
+            final rawMine = _asMapList(res['items']);
+            final myNameNorm = _normTeacherName(widget.dashboardData.teacherName);
+            _myItems = myNameNorm.isEmpty
+                ? rawMine
+                : rawMine.where((it) {
+                    final owner = _normTeacherName(
+                      (it['ho_ten'] ?? it['ten_gv'] ?? it['gv_name'] ?? it['nguoi_tao'] ?? '').toString(),
+                    );
+                    return owner.isEmpty || owner == myNameNorm;
+                  }).toList();
             _listErrorMsg = null;
             final dh = (res['debugHint'] ?? '').toString().trim();
             _listDebugHint = dh.isNotEmpty ? dh : null;
@@ -4031,12 +4053,12 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
             child: Row(
               children: [
                 _buildKpiChip('Tất cả', _myItems.length, 'all', const Color(0xFF0068B7)),
+                _buildKpiChip('Chưa ký số', unsignedCount, 'unsigned', const Color(0xFF7C3AED)),
                 _buildKpiChip('Chờ Tổ', waitingTcmCount, 'wait_tcm', const Color(0xFFD97706)),
                 _buildKpiChip('Tổ duyệt • Chờ BGH', waitingBghCount, 'wait_bgh', const Color(0xFF2563EB)),
                 _buildKpiChip('BGH đã duyệt', approvedCount, 'approved', const Color(0xFF059669)),
                 _buildKpiChip('Từ chối', rejectedCount, 'rejected', const Color(0xFFDC2626)),
                 _buildKpiChip('Đang soạn', draftCount, 'draft', const Color(0xFF64748B)),
-                _buildKpiChip('Chưa ký số', unsignedCount, 'unsigned', const Color(0xFF7C3AED)),
               ],
             ),
           ),
@@ -4370,7 +4392,13 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
   // TAB 1: DUYỆT TỔ BỘ MÔN
   // =========================================================================
   Widget _buildReviewTab(bool isDark, ColorScheme cs) {
+    final unsignedTtCount = _reviewItems
+        .where((it) => (it['ks_status_tt'] ?? '0').toString() != '2')
+        .length;
     final filtered = _reviewItems.where((it) {
+      if (_reviewOnlyUnsigned && (it['ks_status_tt'] ?? '0').toString() == '2') {
+        return false;
+      }
       if (_searchReview.isNotEmpty) {
         final q = _searchReview.toLowerCase();
         final hay =
@@ -4437,6 +4465,36 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                     _loadReviewItems();
                   },
                 ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              FilterChip(
+                selected: !_reviewOnlyUnsigned,
+                label: Text(
+                  'Tất cả (${_reviewItems.length})',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+                onSelected: (_) => setState(() => _reviewOnlyUnsigned = false),
+                visualDensity: VisualDensity.compact,
+              ),
+              const SizedBox(width: 8),
+              FilterChip(
+                selected: _reviewOnlyUnsigned,
+                selectedColor: const Color(0xFF7C3AED).withValues(alpha: 0.22),
+                checkmarkColor: const Color(0xFF7C3AED),
+                label: Text(
+                  'Chưa ký số TT ($unsignedTtCount)',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: _reviewOnlyUnsigned ? const Color(0xFF7C3AED) : null,
+                  ),
+                ),
+                onSelected: (v) => setState(() => _reviewOnlyUnsigned = v),
+                visualDensity: VisualDensity.compact,
               ),
             ],
           ),

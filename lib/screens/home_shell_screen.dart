@@ -42,7 +42,7 @@ class HomeShellScreen extends StatefulWidget {
   State<HomeShellScreen> createState() => _HomeShellScreenState();
 }
 
-class _HomeShellScreenState extends State<HomeShellScreen> {
+class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingObserver {
   final AccountVaultService _vault = AccountVaultService();
   final BackgroundBridgeService _bridge = BackgroundBridgeService();
   late final OfflineCacheService _offlineCache =
@@ -77,6 +77,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
   DateTime? _lastBackPressedAt;
   Timer? _storageReloadDebounce;
   Timer? _attendanceScheduleTimer;
+  Timer? _updateCheckTimer;
+  DateTime? _lastUpdateCheckAt;
   bool? _lastSyncedPanelDark;
   double? _lastSyncedPanelFontScale;
 
@@ -232,7 +234,37 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
         _reloadOfflineCache(rescheduleAlarms: false);
       });
     };
+    WidgetsBinding.instance.addObserver(this);
+    _updateCheckTimer = Timer.periodic(
+      const Duration(minutes: 15),
+      (_) => _checkAppUpdateSilently(),
+    );
     _bootstrap();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      final now = DateTime.now();
+      final dueCheck = _lastUpdateCheckAt == null ||
+          now.difference(_lastUpdateCheckAt!) >= const Duration(minutes: 3);
+      final dl = AppUpdateService.instance.downloadState.value;
+      final pendingRetry = _availableUpdate != null &&
+          !dl.isDownloadingFor(_availableUpdate!.version) &&
+          !dl.isReadyFor(_availableUpdate!.version);
+      if (dueCheck || pendingRetry) {
+        _checkAppUpdateSilently();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _updateCheckTimer?.cancel();
+    _attendanceScheduleTimer?.cancel();
+    _storageReloadDebounce?.cancel();
+    super.dispose();
   }
 
   Future<void> _bootstrap() async {
@@ -345,6 +377,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> {
 
   Future<void> _checkAppUpdateSilently() async {
     if (!mounted) return;
+    _lastUpdateCheckAt = DateTime.now();
     final autoDownload = await AppUpdateService.instance.isAutoDownloadEnabled();
     final info = await AppUpdateService.instance.checkForUpdate(
       notifyIfNew: !autoDownload,
