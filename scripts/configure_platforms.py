@@ -5217,9 +5217,27 @@ class FaceScanActivity : ComponentActivity() {
             )
         }
 
+        // Row 1: [X]   [🤖 Model]   [⟳] [⇄]
+        // Row 2: [Nhạy: Vừa]  [🏫 Toàn trường ▾]  — all pills visible without clipping
+        (toolBtn.layoutParams as? LinearLayout.LayoutParams)?.marginEnd = 0
+        val row1Center = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
+                marginStart = dp(6f)
+                marginEnd = dp(6f)
+            }
+        }
+        row1Center.addView(toolBtn)
+
         toolRow.addView(sensitivityBtn)
-        toolRow.addView(toolBtn)
         toolRow.addView(classToggleBtn)
+        centerScroll.layoutParams = LinearLayout.LayoutParams(
+            LinearLayout.LayoutParams.MATCH_PARENT,
+            LinearLayout.LayoutParams.WRAP_CONTENT
+        ).apply {
+            topMargin = dp(6f)
+        }
         centerScroll.addView(toolRow)
 
         val rotateBtn = createPillButton("⟳") {
@@ -5244,12 +5262,13 @@ class FaceScanActivity : ComponentActivity() {
         }
 
         topBar.addView(closeBtn)
-        topBar.addView(centerScroll)
+        topBar.addView(row1Center)
         topBar.addView(rotateBtn)
         topBar.addView(flipBtn)
 
         updateClassFilterLabels()
         topContainer.addView(topBar)
+        topContainer.addView(centerScroll)
         topContainer.addView(compactModeBtn)
         root.addView(topContainer)
 
@@ -5990,12 +6009,38 @@ class FaceScanActivity : ComponentActivity() {
             all.add(ActiveModelConfig("arcface_mbf", "ArcFace Lite", "", 0.40f))
         }
         allAvailableModels = all.toList()
+        try {
+            val prefs = getSharedPreferences("dnt_face_recog_prefs", Context.MODE_PRIVATE)
+            val savedMode = prefs.getString("last_model_mode", "") ?: ""
+            val savedId = prefs.getString("last_model_id", "") ?: ""
+            if (savedMode == "ensemble" && all.size > 1) {
+                ensembleMode = true
+                return all.toList()
+            } else if (savedMode == "single" && savedId.isNotEmpty()) {
+                val matched = all.firstOrNull { it.id == savedId }
+                if (matched != null) {
+                    ensembleMode = false
+                    return listOf(matched)
+                }
+            }
+        } catch (_: Throwable) {}
         val chosen = if (enabled.isNotEmpty()) enabled else all
         return if (!ensembleMode && chosen.size > 1) {
             listOf(chosen.maxByOrNull { it.weight } ?: chosen.first())
         } else {
             chosen
         }
+    }
+
+    private fun saveLastSelectedModel() {
+        try {
+            val prefs = getSharedPreferences("dnt_face_recog_prefs", Context.MODE_PRIVATE)
+            val isEns = ensembleMode && activeModels.size > 1
+            prefs.edit()
+                .putString("last_model_mode", if (isEns) "ensemble" else "single")
+                .putString("last_model_id", if (isEns) "__all__" else (activeModels.firstOrNull()?.id ?: ""))
+                .apply()
+        } catch (_: Throwable) {}
     }
 
     private fun sensitivityLabel(): String = when (sensitivityLevel) {
@@ -6047,6 +6092,7 @@ class FaceScanActivity : ComponentActivity() {
             .setItems(labels.toTypedArray()) { _, which ->
                 if (which in actions.indices) {
                     actions[which].invoke()
+                    saveLastSelectedModel()
                     synchronized(liveTracks) { liveTracks.clear() }
                     toolBtn.text = currentToolLabel()
                     updateClassFilterLabels()
