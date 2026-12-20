@@ -965,11 +965,12 @@
       const s = String(val || '').trim();
       return s.length >= 16 && !s.includes('@') && /^[0-9a-fA-F-]+$/.test(s);
     };
-    let smartcaaccount = String(saved.smartcaaccount || '').trim();
-    if (smartcaaccount.includes('@')) smartcaaccount = '';
-    let smartcaseri = isValidSeri(saved.smartcaseri) ? String(saved.smartcaseri).trim() : '';
-    let ownerName = String(saved.ownerName || '').trim();
-    let validRange = String(saved.validRange || '').trim();
+    const cachedAcc = String(saved.smartcaaccount || '').trim();
+    const cachedSeri = isValidSeri(saved.smartcaseri) ? String(saved.smartcaseri).trim() : '';
+    let smartcaaccount = '';
+    let smartcaseri = '';
+    let ownerName = '';
+    let validRange = '';
     const giaoVienId = String(
       (st.loginInfo && st.loginInfo.giaoVienId) ||
         info.giaoVienId ||
@@ -1053,7 +1054,7 @@
           const resp = await fetch(`${origin}/v5/?${q}`, {
             method: 'POST',
             credentials: 'include',
-            headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+            headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
             body: body.toString(),
           });
           if (!resp.ok) continue;
@@ -1101,6 +1102,11 @@
       scanStore(window.localStorage);
       scanStore(window.sessionStorage);
     }
+
+    if (!smartcaaccount && cachedAcc && !cachedAcc.includes('@')) smartcaaccount = cachedAcc;
+    if (!smartcaseri && cachedSeri) smartcaseri = cachedSeri;
+    if (!ownerName && saved.ownerName) ownerName = String(saved.ownerName).trim();
+    if (!validRange && saved.validRange) validRange = String(saved.validRange).trim();
 
     if (smartcaaccount && smartcaseri) {
       try {
@@ -1237,7 +1243,7 @@
     const resp = await fetch(url, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
       body: body.toString(),
     });
     const txt = await resp.text();
@@ -1295,7 +1301,7 @@
     const resp = await fetch(url, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
       body: body.toString(),
     });
     const txt = await resp.text();
@@ -1356,7 +1362,7 @@
     const resp = await fetch(url, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
       body: body.toString(),
     });
     const txt = await resp.text();
@@ -1410,7 +1416,7 @@
     const resp = await fetch(url, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
       body: body.toString(),
     });
     const txt = await resp.text();
@@ -1437,7 +1443,7 @@
     const resp = await fetch(url, {
       method: 'POST',
       credentials: 'include',
-      headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+      headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
       body: body.toString(),
     });
     const txt = await resp.text();

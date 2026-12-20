@@ -150,10 +150,10 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
     if (infoRes['ok'] == true) {
       final acc = (infoRes['smartcaaccount'] ?? '').toString().trim();
       final ser = (infoRes['smartcaseri'] ?? '').toString().trim();
-      if (acc.isNotEmpty && _accountCtrl.text.trim().isEmpty) {
+      if (acc.isNotEmpty) {
         _accountCtrl.text = acc;
       }
-      if (ser.isNotEmpty && _seriCtrl.text.trim().isEmpty) {
+      if (ser.isNotEmpty) {
         _seriCtrl.text = ser;
       }
       final gv = (infoRes['giaoVienId'] ?? '').toString().trim();
@@ -429,15 +429,10 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
   }
 
   Future<void> _startBatchSign() async {
-    var acc = _accountCtrl.text.trim();
-    var seri = _seriCtrl.text.trim();
-    if (acc.isEmpty || seri.isEmpty || seri.contains('@')) {
-      if (seri.contains('@')) _seriCtrl.clear();
-      await _fetchSmartCaInfo();
-      if (!mounted) return;
-      acc = _accountCtrl.text.trim();
-      seri = _seriCtrl.text.trim();
-    }
+    await _fetchSmartCaInfo();
+    if (!mounted) return;
+    final acc = _accountCtrl.text.trim();
+    final seri = _seriCtrl.text.trim();
     if (acc.isEmpty || seri.isEmpty) {
       setState(() => _showSmartCaConfig = true);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -669,6 +664,11 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
           break;
         }
 
+        final firstTranId = _pick(roleHashedItems.first, ['tranId', 'tran_id']);
+        final signMsg = (signRes['message'] ?? signRes['rawText'] ?? '').toString().trim();
+        final traceLine =
+            'Role $role • acc=$acc • tranId=${firstTranId.isNotEmpty ? firstTranId.substring(0, firstTranId.length > 8 ? 8 : firstTranId.length) : "?"} • sign: $signMsg';
+
         final submittedIdsForRole = roleHashedItems
             .map((e) => _pick(e, ['id']))
             .where((id) => id.isNotEmpty)
@@ -677,6 +677,9 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
             submittedIdsForRole.isNotEmpty ? submittedIdsForRole : roleFileIds;
         submittedByRole.putIfAbsent(role, () => <String>[]).addAll(idsToTrack);
         totalSubmitted += idsToTrack.length;
+        if (mounted) {
+          setState(() => _lastServerHint = traceLine);
+        }
       }
 
       final signedIds = <dynamic>[];
@@ -684,10 +687,11 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         AutoActivityLogService.log(
           category: 'kyso',
           title: 'Gửi ký số SmartCA $totalSubmitted tệp SĐB',
-          detail: 'Đã chuyển sang ứng dụng VNPT SmartCA để xác nhận.',
+          detail: _lastServerHint.isNotEmpty
+              ? _lastServerHint
+              : 'Đã chuyển sang ứng dụng VNPT SmartCA để xác nhận.',
         );
         setState(() {
-          _lastServerHint = '';
           _signTotal = totalSubmitted;
           _signDone = 0;
           _signProgressText =
@@ -717,7 +721,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
           if (!_forceCheckNow) {
             _pollWakeup = Completer<void>();
             await Future.any([
-              Future.delayed(const Duration(seconds: 4)),
+              Future.delayed(const Duration(seconds: 5)),
               _pollWakeup!.future,
             ]);
           }
@@ -1234,7 +1238,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                   const SizedBox(height: 6),
                   Text(
                     'Phản hồi vnEdu: $_lastServerHint',
-                    maxLines: 2,
+                    maxLines: 4,
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       fontSize: 10.5,
