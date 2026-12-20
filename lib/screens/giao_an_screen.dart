@@ -1015,27 +1015,39 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
     setState(() => _busyAction = true);
     try {
       _showSnack(
-        _settings.autoOpenSmartCa
-            ? 'Đang gửi yêu cầu ký số SmartCA (${ids.length} giáo án) & mở app VNPT SmartCA...'
-            : 'Đang gửi yêu cầu ký số SmartCA (${ids.length} giáo án)... Hãy xác nhận trên VNPT SmartCA.',
+        'Đang chuẩn bị ký số SmartCA (${ids.length} giáo án)...',
       );
 
-      final signFuture = widget.onBridgeCall('MOBILE_GADT_SIGN_SMARTCA', {
+      final res = await widget.onBridgeCall('MOBILE_GADT_SIGN_SMARTCA', {
         'ids': ids,
         'tt': isTt ? 1 : 0,
         'skipOversize': _settings.autoSkipOversizeSign,
       });
 
-      if (_settings.autoOpenSmartCa) {
-        Future.delayed(const Duration(milliseconds: 1400), () {
-          widget.onBridgeCall('MOBILE_OPEN_SMARTCA_APP', {});
-        });
+      // Giáo án PDF cần mở hộp thoại chèn/duyệt vị trí chữ ký SmartCA gốc trên vnEdu
+      if (res['openedPlacementDialog'] == true) {
+        final fileCount = (res['fileCount'] as num?)?.toInt() ?? ids.length;
+        await AutoActivityLogService.log(
+          category: 'giaoan',
+          title: isTt
+              ? 'Mở khung chèn chữ ký SmartCA Tổ BM ($fileCount giáo án PDF)'
+              : 'Mở khung chèn chữ ký SmartCA ($fileCount giáo án PDF)',
+          detail: (res['msg'] ?? '').toString(),
+        );
+        _showSnack(
+          (res['msg'] ?? 'Đã mở khung chèn chữ ký SmartCA ($fileCount giáo án PDF) trên tab vnEdu. Kiểm tra chữ ký rồi bấm Ký số!').toString(),
+        );
+        widget.onOpenVnEduWeb();
+        return;
       }
 
-      final res = await signFuture;
-
-      if (_settings.autoOpenSmartCa) {
-        unawaited(widget.onBridgeCall('MOBILE_BRING_APP_TO_FOREGROUND', {}));
+      if (res['needVnEduDesktop'] == true) {
+        _showSnack(
+          (res['error'] ?? 'Hãy mở tab vnEdu đã đăng nhập rồi bấm Ký số lại.').toString(),
+          isError: true,
+        );
+        widget.onOpenVnEduWeb();
+        return;
       }
 
       if (res['ok'] == true) {

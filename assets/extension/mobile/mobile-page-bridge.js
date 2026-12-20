@@ -969,6 +969,8 @@
     const cachedSeri = isValidSeri(saved.smartcaseri) ? String(saved.smartcaseri).trim() : '';
     let smartcaaccount = '';
     let smartcaseri = '';
+    let smartcaid = '';
+    let vaiTroId = '';
     let ownerName = '';
     let validRange = '';
     const giaoVienId = String(
@@ -980,7 +982,7 @@
         ''
     ).trim();
 
-    const pickDeep = (obj, found = { userid: '', seri: '', ownerName: '', validRange: '' }) => {
+    const pickDeep = (obj, found = { userid: '', seri: '', certId: '', vaiTroId: '', ownerName: '', validRange: '' }) => {
       if (!obj || typeof obj !== 'object') return found;
       if (Array.isArray(obj)) {
         // Ưu tiên chứng thư mặc định (mac_dinh == 1)
@@ -997,6 +999,12 @@
       }
       if (!found.seri && obj.seri && isValidSeri(obj.seri)) {
         found.seri = String(obj.seri).trim();
+      }
+      if (!found.certId && (obj.tai_khoan_ks || obj.seri) && obj.id !== undefined && obj.id !== null && String(obj.id).trim() !== '' && String(obj.id).trim() !== '0') {
+        found.certId = String(obj.id).trim();
+      }
+      if (!found.vaiTroId && obj.vai_tro_id !== undefined && obj.vai_tro_id !== null && String(obj.vai_tro_id).trim() !== '') {
+        found.vaiTroId = String(obj.vai_tro_id).trim();
       }
       if (!found.ownerName && obj.ten_tai_khoan_ks && String(obj.ten_tai_khoan_ks).trim() !== 'null') {
         found.ownerName = String(obj.ten_tai_khoan_ks).trim();
@@ -1065,6 +1073,8 @@
             const got = pickDeep(j);
             if (!smartcaaccount && got.userid) smartcaaccount = got.userid;
             if (!smartcaseri && got.seri) smartcaseri = got.seri;
+            if (!smartcaid && got.certId) smartcaid = got.certId;
+            if (!vaiTroId && got.vaiTroId) vaiTroId = got.vaiTroId;
             if (!ownerName && got.ownerName) ownerName = got.ownerName;
             if (!validRange && got.validRange) validRange = got.validRange;
           }
@@ -1105,13 +1115,15 @@
 
     if (!smartcaaccount && cachedAcc && !cachedAcc.includes('@')) smartcaaccount = cachedAcc;
     if (!smartcaseri && cachedSeri) smartcaseri = cachedSeri;
+    if (!smartcaid && saved.smartcaid) smartcaid = String(saved.smartcaid).trim();
+    if (!vaiTroId && saved.vaiTroId) vaiTroId = String(saved.vaiTroId).trim();
     if (!ownerName && saved.ownerName) ownerName = String(saved.ownerName).trim();
     if (!validRange && saved.validRange) validRange = String(saved.validRange).trim();
 
     if (smartcaaccount && smartcaseri) {
       try {
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-          chrome.storage.local.set({ dntSmartCaConfig: { smartcaaccount, smartcaseri, ownerName, validRange } });
+          chrome.storage.local.set({ dntSmartCaConfig: { smartcaaccount, smartcaseri, smartcaid, vaiTroId, ownerName, validRange } });
         }
       } catch (_) {}
     }
@@ -1120,6 +1132,9 @@
       ok: true,
       smartcaaccount,
       smartcaseri,
+      smartcaid,
+      id: smartcaid,
+      vaiTroId,
       tai_khoan_ks: smartcaaccount,
       seri: smartcaseri,
       ownerName,
@@ -3636,10 +3651,21 @@
     const ca = await getSmartCaInfoMobile();
     const smartcaaccount = (ca && (ca.smartcaaccount || ca.tai_khoan_ks)) || '';
     const smartcaseri = (ca && (ca.smartcaseri || ca.seri)) || '';
-    const smartcaid = localStorage.getItem('gadt_smartcaid') || '0';
+    const smartcaid = String((ca && (ca.smartcaid || ca.id)) || localStorage.getItem('gadt_smartcaid') || '0').trim() || '0';
+    const vaiTroId = String((ca && ca.vaiTroId) || localStorage.getItem('gadt_roleUserKs') || '').trim();
     if (!smartcaaccount || !smartcaseri) {
       return { ok: false, error: 'Không lấy được thông tin chứng thư số VNPT SmartCA. Hãy kiểm tra cấu hình ký số trên vnEdu.' };
     }
+
+    // Đồng bộ localStorage đúng chuẩn Main.js của vnEdu trước khi mở khung ký số PDF
+    try {
+      localStorage.setItem('gadt_use_kyso', '1');
+      localStorage.setItem('gadt_typeKyso', '2');
+      localStorage.setItem('gadt_smartcaaccount', smartcaaccount);
+      localStorage.setItem('gadt_smartcaseri', smartcaseri);
+      localStorage.setItem('gadt_smartcaid', smartcaid);
+      if (vaiTroId) localStorage.setItem('gadt_roleUserKs', vaiTroId);
+    } catch (_) {}
 
     const listIdParam = JSON.stringify(rawIds.map((x) => Number(x) || String(x)));
     const getParams = {
@@ -3661,13 +3687,119 @@
       return { ok: false, error: 'Không có tệp PDF hợp lệ để ký số SmartCA.' };
     }
 
-    const dataGet = rawList.map((v) => ({
-      ga_id: v.ga_id,
-      file_id: v.file_id,
-      version: v.version,
-      itype: v.itype,
-      valid_file_size: typeof v.valid_file_size === 'undefined' ? true : !!v.valid_file_size,
-    }));
+    let checkTypeSmartCa = false;
+    const dataGet = rawList.map((v) => {
+      const isValidFileSize = typeof v.valid_file_size === 'undefined' ? true : !!v.valid_file_size;
+      if (String(v.itype || '').toLowerCase() === 'pdf' && isValidFileSize) {
+        checkTypeSmartCa = true;
+      }
+      return {
+        ga_id: v.ga_id,
+        file_id: v.file_id,
+        version: v.version,
+        itype: v.itype,
+        valid_file_size: isValidFileSize,
+      };
+    });
+
+    // Theo đúng Ds_giao_an.js & Giao_an_thanh_vien_to_bo_mon.js của vnEdu:
+    // Tệp PDF BẮT BUỘC mở khung Module.Edu.Gadt.kyso.sign_smartca để chèn/duyệt vị trí chữ ký
+    // (gọi trực tiếp SmartCAHashFile không có tọa độ chữ ký sẽ bị server báo "Bạn chưa thêm chữ ký!").
+    if (checkTypeSmartCa) {
+      if (!window.Ext || typeof window.Ext.create !== 'function') {
+        return {
+          ok: false,
+          needVnEduDesktop: true,
+          error: 'Giáo án PDF cần mở khung chèn chữ ký trên trang vnEdu. Hãy mở tab vnEdu đã đăng nhập rồi bấm Ký số lại.',
+        };
+      }
+      try {
+        if (typeof window.Ext.loadApplicationScript === 'function') {
+          try { window.Ext.loadApplicationScript('app.kyso.lib.vnpt-plugin'); } catch (_) {}
+          try { window.Ext.loadApplicationScript('app.kyso.lib.base64'); } catch (_) {}
+          try { window.Ext.loadApplicationScript('module.edu.gadt.helpers'); } catch (_) {}
+        }
+        const winSuffix = String(Date.now());
+        const parentWinId = 'dnt_gadt_parent_' + winSuffix;
+        const winArgs = {
+          parent: parentWinId,
+          title: 'Ký số SmartCA',
+          name: 'gadt_ky_so_smartca_' + winSuffix,
+          data: dataGet,
+          share: 0,
+          store: {
+            load: function () {},
+            reload: function () {},
+            removeAll: function () {},
+          },
+        };
+        if (isTt) winArgs.tt = 1;
+
+        await new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (err) => {
+            if (settled) return;
+            settled = true;
+            if (err) reject(err);
+            else resolve();
+          };
+          const openDlg = () => {
+            try {
+              const dlg = window.Ext.create('Module.Edu.Gadt.kyso.sign_smartca');
+              if (!dlg || typeof dlg.createWindow !== 'function') {
+                finish(new Error('Không khởi tạo được hộp thoại Module.Edu.Gadt.kyso.sign_smartca.'));
+                return;
+              }
+              dlg.createWindow(winArgs);
+              // Tối ưu hiển thị toàn màn hình trên điện thoại
+              setTimeout(() => {
+                try {
+                  if (window.Ext.WindowManager) {
+                    const activeWin = window.Ext.WindowManager.getActive();
+                    if (activeWin) {
+                      if (typeof activeWin.maximize === 'function') activeWin.maximize();
+                      if (typeof activeWin.toFront === 'function') activeWin.toFront();
+                    }
+                  }
+                } catch (_) {}
+              }, 350);
+              finish();
+            } catch (e) {
+              finish(e);
+            }
+          };
+
+          const cls = window.Ext.ClassManager && window.Ext.ClassManager.get('Module.Edu.Gadt.kyso.sign_smartca');
+          if (cls) {
+            openDlg();
+          } else if (typeof window.Ext.require === 'function') {
+            const timer = setTimeout(() => openDlg(), 4500);
+            window.Ext.require('Module.Edu.Gadt.kyso.sign_smartca', () => {
+              clearTimeout(timer);
+              openDlg();
+            });
+          } else {
+            openDlg();
+          }
+        });
+
+        return {
+          ok: true,
+          openedPlacementDialog: true,
+          fileCount: dataGet.length,
+          smartcaaccount,
+          smartcaseri,
+          smartcaid,
+          msg: `Đã mở khung chèn chữ ký SmartCA (${dataGet.length} giáo án PDF) trên tab vnEdu. Kiểm tra vị trí chữ ký rồi bấm Ký số!`,
+        };
+      } catch (e) {
+        return {
+          ok: false,
+          needVnEduDesktop: true,
+          error: `Không mở được khung chèn chữ ký SmartCA trên vnEdu: ${(e && e.message) || e}`,
+        };
+      }
+    }
 
     const hashForm = {
       'data[dataKy]': JSON.stringify(dataGet),
