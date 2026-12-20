@@ -961,8 +961,15 @@
     const { info, token, uid, year } = await getAuthContext();
     const st = await storageGet(['dntSmartCaConfig', 'loginInfo']);
     const saved = st.dntSmartCaConfig && typeof st.dntSmartCaConfig === 'object' ? st.dntSmartCaConfig : {};
+    const isValidSeri = (val) => {
+      const s = String(val || '').trim();
+      return s.length >= 16 && !s.includes('@') && /^[0-9a-fA-F-]+$/.test(s);
+    };
     let smartcaaccount = String(saved.smartcaaccount || '').trim();
-    let smartcaseri = String(saved.smartcaseri || '').trim();
+    if (smartcaaccount.includes('@')) smartcaaccount = '';
+    let smartcaseri = isValidSeri(saved.smartcaseri) ? String(saved.smartcaseri).trim() : '';
+    let ownerName = String(saved.ownerName || '').trim();
+    let validRange = String(saved.validRange || '').trim();
     const giaoVienId = String(
       (st.loginInfo && st.loginInfo.giaoVienId) ||
         info.giaoVienId ||
@@ -972,11 +979,29 @@
         ''
     ).trim();
 
-    const pickDeep = (obj, found = { userid: '', seri: '' }) => {
+    const pickDeep = (obj, found = { userid: '', seri: '', ownerName: '', validRange: '' }) => {
       if (!obj || typeof obj !== 'object') return found;
       if (Array.isArray(obj)) {
-        for (const it of obj) pickDeep(it, found);
+        // Ưu tiên chứng thư mặc định (mac_dinh == 1)
+        const sorted = [...obj].sort((a, b) => {
+          const ma = a && (a.mac_dinh === 1 || a.mac_dinh === '1' || a.mac_dinh === true) ? 0 : 1;
+          const mb = b && (b.mac_dinh === 1 || b.mac_dinh === '1' || b.mac_dinh === true) ? 0 : 1;
+          return ma - mb;
+        });
+        for (const it of sorted) pickDeep(it, found);
         return found;
+      }
+      if (!found.userid && obj.tai_khoan_ks && String(obj.tai_khoan_ks).trim() !== 'null') {
+        found.userid = String(obj.tai_khoan_ks).trim();
+      }
+      if (!found.seri && obj.seri && isValidSeri(obj.seri)) {
+        found.seri = String(obj.seri).trim();
+      }
+      if (!found.ownerName && obj.ten_tai_khoan_ks && String(obj.ten_tai_khoan_ks).trim() !== 'null') {
+        found.ownerName = String(obj.ten_tai_khoan_ks).trim();
+      }
+      if (!found.validRange && obj.ngay_hieu_luc && String(obj.ngay_hieu_luc).trim() !== 'null') {
+        found.validRange = String(obj.ngay_hieu_luc).trim();
       }
       for (const [k, v] of Object.entries(obj)) {
         if (v && typeof v === 'object') {
@@ -986,10 +1011,10 @@
           if (!s || s === String(uid) || s === 'null' || s === 'undefined') continue;
           const kl = k.toLowerCase();
           if (/^0\d{11}$/.test(s) && !/id_truong|school|lop|folder|file/.test(kl)) {
-            found.userid = s;
+            if (!found.userid) found.userid = s;
           } else if (
             !found.userid &&
-            /^(?:userid|user_id_smartca|smartca_user|smartca_id|smartcaaccount|smartca_account|username_smartca|cccd|cmnd|mst|so_cccd|so_dinh_danh|ma_thue_bao|thue_bao|tai_khoan_smartca|account_smartca)$/.test(kl)
+            /^(?:tai_khoan_ks|userid|user_id_smartca|smartca_user|smartca_id|smartcaaccount|smartca_account|username_smartca|cccd|cmnd|mst|so_cccd|so_dinh_danh|ma_thue_bao|thue_bao|tai_khoan_smartca|account_smartca)$/.test(kl)
           ) {
             found.userid = s;
           } else if (
@@ -1001,6 +1026,7 @@
           }
           if (
             !found.seri &&
+            isValidSeri(s) &&
             (/^(?:seri|serial|serial_number|serialnumber|cert_serial|certserial|serial_cts|so_seri|credential_id|smartcaseri|smartca_seri)$/.test(kl) ||
               (/^[0-9a-f]{24,64}$/i.test(s) && !/token|hash|sign|session|md5|sha/.test(kl)))
           ) {
@@ -1011,38 +1037,10 @@
       return found;
     };
 
-    // 1) Quét localStorage / sessionStorage của trình duyệt vnEdu
-    if (!smartcaaccount || !smartcaseri) {
-      const scanStore = (store) => {
-        if (!store) return;
-        try {
-          for (let i = 0; i < store.length; i++) {
-            const k = String(store.key(i) || '');
-            const v = String(store.getItem(k) || '').trim();
-            if (!v) continue;
-            if (!smartcaaccount && /smartca.*user|user.*smartca|kyso.*user|smartca.*acc|cccd/i.test(k) && /^[0-9A-Za-z._-]{6,32}$/.test(v) && v !== String(uid)) {
-              smartcaaccount = v;
-            }
-            if (!smartcaseri && /smartca.*seri|seri.*smartca|kyso.*seri|cert.*seri/i.test(k) && /^[0-9a-fA-F]{16,64}$/.test(v)) {
-              smartcaseri = v;
-            }
-            if (v.startsWith('{') && v.endsWith('}')) {
-              try {
-                const got = pickDeep(JSON.parse(v));
-                if (!smartcaaccount && got.userid) smartcaaccount = got.userid;
-                if (!smartcaseri && got.seri) smartcaseri = got.seri;
-              } catch (_) {}
-            }
-          }
-        } catch (_) {}
-      };
-      scanStore(window.localStorage);
-      scanStore(window.sessionStorage);
-    }
-
-    // 2) Thử các biến thể API checkCredentials trên vnEdu
+    // 1) Gọi đúng API checkCredentials&type=0&not_all=1 của vnEdu trước (ưu tiên nguồn chính thức)
     if ((!smartcaaccount || !smartcaseri) && token) {
       const variants = [
+        `call=app.kyso.serv.base.checkCredentials&type=0&not_all=1&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
         `call=app.kyso.serv.base.checkCredentials&type=smartca&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
         `call=app.kyso.serv.base.checkCredentials&type=1&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
         `call=app.kyso.serv.base.checkCredentials&type=2&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`,
@@ -1066,15 +1064,48 @@
             const got = pickDeep(j);
             if (!smartcaaccount && got.userid) smartcaaccount = got.userid;
             if (!smartcaseri && got.seri) smartcaseri = got.seri;
+            if (!ownerName && got.ownerName) ownerName = got.ownerName;
+            if (!validRange && got.validRange) validRange = got.validRange;
           }
         } catch (_) {}
       }
     }
 
-    if (smartcaaccount || smartcaseri) {
+    // 2) Fallback: Quét localStorage / sessionStorage của trình duyệt vnEdu
+    if (!smartcaaccount || !smartcaseri) {
+      const scanStore = (store) => {
+        if (!store) return;
+        try {
+          for (let i = 0; i < store.length; i++) {
+            const k = String(store.key(i) || '');
+            const v = String(store.getItem(k) || '').trim();
+            if (!v) continue;
+            if (!smartcaaccount && /smartca.*user|user.*smartca|kyso.*user|smartca.*acc|cccd/i.test(k) && /^[0-9A-Za-z._-]{6,32}$/.test(v) && v !== String(uid) && !v.includes('@')) {
+              smartcaaccount = v;
+            }
+            if (!smartcaseri && /smartca.*seri|seri.*smartca|kyso.*seri|cert.*seri/i.test(k) && isValidSeri(v)) {
+              smartcaseri = v;
+            }
+            if (v.startsWith('{') && v.endsWith('}')) {
+              try {
+                const got = pickDeep(JSON.parse(v));
+                if (!smartcaaccount && got.userid) smartcaaccount = got.userid;
+                if (!smartcaseri && got.seri) smartcaseri = got.seri;
+                if (!ownerName && got.ownerName) ownerName = got.ownerName;
+                if (!validRange && got.validRange) validRange = got.validRange;
+              } catch (_) {}
+            }
+          }
+        } catch (_) {}
+      };
+      scanStore(window.localStorage);
+      scanStore(window.sessionStorage);
+    }
+
+    if (smartcaaccount && smartcaseri) {
       try {
         if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-          chrome.storage.local.set({ dntSmartCaConfig: { smartcaaccount, smartcaseri } });
+          chrome.storage.local.set({ dntSmartCaConfig: { smartcaaccount, smartcaseri, ownerName, validRange } });
         }
       } catch (_) {}
     }
@@ -1083,6 +1114,12 @@
       ok: true,
       smartcaaccount,
       smartcaseri,
+      tai_khoan_ks: smartcaaccount,
+      seri: smartcaseri,
+      ownerName,
+      ten_tai_khoan_ks: ownerName,
+      validRange,
+      ngay_hieu_luc: validRange,
       giaoVienId,
       myUserId: String(uid || ''),
       namHoc: year,
@@ -1126,28 +1163,9 @@
       return { ok: false, error: `Không tải được danh sách Sổ điểm tổng hợp (HTTP ${resp.status}).` };
     }
     let items = extractList(json);
-    let detectedAcc = '';
-    let detectedSeri = '';
-    for (const it of items) {
-      if (!it || typeof it !== 'object') continue;
-      const u = String(it.user_kyso || '').trim();
-      const e = String(it.email_kyso || '').trim();
-      if (!detectedAcc && u && u !== 'null') detectedAcc = u;
-      if (!detectedSeri && e && e !== 'null') detectedSeri = e;
-      if (detectedAcc && detectedSeri) break;
-    }
-    if (detectedAcc || detectedSeri) {
-      try {
-        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-          chrome.storage.local.set({
-            dntSmartCaConfig: {
-              smartcaaccount: detectedAcc,
-              smartcaseri: detectedSeri,
-            },
-          });
-        }
-      } catch (_) {}
-    }
+    // Không ghi đè dntSmartCaConfig bằng user_kyso/email_kyso của dòng danh sách (email_kyso không phải Serial CTS)
+    const detectedAcc = '';
+    const detectedSeri = '';
     if (String(payload.role ?? '1') === '2') {
       const myNameNorm = normVn(info.teacherName || info.fullName || info.hoTen || '');
       items = items.filter((it) => {

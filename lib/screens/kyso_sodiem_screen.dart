@@ -429,8 +429,15 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
   }
 
   Future<void> _startBatchSign() async {
-    final acc = _accountCtrl.text.trim();
-    final seri = _seriCtrl.text.trim();
+    var acc = _accountCtrl.text.trim();
+    var seri = _seriCtrl.text.trim();
+    if (acc.isEmpty || seri.isEmpty || seri.contains('@')) {
+      if (seri.contains('@')) _seriCtrl.clear();
+      await _fetchSmartCaInfo();
+      if (!mounted) return;
+      acc = _accountCtrl.text.trim();
+      seri = _seriCtrl.text.trim();
+    }
     if (acc.isEmpty || seri.isEmpty) {
       setState(() => _showSmartCaConfig = true);
       ScaffoldMessenger.of(context).showSnackBar(
@@ -470,11 +477,11 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
     });
 
     try {
-      final hashedByRole = <int, List<Map<String, dynamic>>>{};
-      final hashedItems = <Map<String, dynamic>>[];
       final submittedByRole = <int, List<String>>{};
-      int totalPlanned = 0;
+      int totalSubmitted = 0;
 
+      // Thực hiện đúng chuỗi F12 vnEdu theo từng vai trò:
+      // checkDungLuongHss -> getFileKySoSmartCa -> hashFile (cả mảng dataKy) -> sign
       for (final entry in byRole.entries) {
         if (_cancelRequested || !mounted) break;
         final role = entry.key;
@@ -488,7 +495,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
         setState(() {
           _signProgressText =
-              'Đang lấy danh sách tệp (${_roleShortLabel(role)})...';
+              '(${_roleShortLabel(role)}) Đang kiểm tra dung lượng & lấy danh sách tệp...';
         });
 
         final filesRes = await widget.onBridgeCall('MOBILE_SDTH_GET_FILES', {
@@ -502,26 +509,25 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                   'Không lấy được tệp ký số (${_roleShortLabel(role)}).')
               .toString();
           setState(() {
-            _signing = false;
-            _signProgressText = '';
             _signError = err;
+            _lastServerHint = err;
           });
           ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(err)),
+            SnackBar(content: Text(err), duration: const Duration(seconds: 5)),
           );
-          return;
+          break;
         }
 
         final rawFiles = filesRes['files'];
-        final files = <Map<String, dynamic>>[];
+        final roleFiles = <Map<String, dynamic>>[];
         if (rawFiles is List && rawFiles.isNotEmpty) {
           for (final f in rawFiles) {
-            if (f is Map) files.add(Map<String, dynamic>.from(f));
+            if (f is Map) roleFiles.add(Map<String, dynamic>.from(f));
           }
         } else {
           for (final m in roleItems) {
             final id = _itemId(m);
-            files.add({
+            roleFiles.add({
               'id': id,
               'version': _pick(m, ['version', 'ver']).isNotEmpty
                   ? _pick(m, ['version', 'ver'])
@@ -534,14 +540,9 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
           }
         }
 
-        totalPlanned += files.length;
-        if (mounted) {
-          setState(() => _signTotal = totalPlanned);
-        }
-
-        for (int idx = 0; idx < files.length; idx++) {
-          if (_cancelRequested || !mounted) break;
-          final f = files[idx];
+        final dataKyList = <Map<String, dynamic>>[];
+        final roleFileIds = <String>[];
+        for (final f in roleFiles) {
           final fid = _pick(f, ['id', 'file_id']);
           if (fid.isEmpty) continue;
           final ver = _pick(f, ['version', 'ver']);
@@ -549,146 +550,108 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
           final namHocVal = int.tryParse(_pick(f, ['nam_hoc', 'year'])) ??
               int.tryParse(_namHoc) ??
               DateTime.now().year;
-
-          setState(() {
-            _signProgressText =
-                '(${_roleShortLabel(role)} ${idx + 1}/${files.length}) Đang chuẩn bị dữ liệu ký...';
+          dataKyList.add({
+            'id': fid,
+            'version': ver.isNotEmpty ? ver : '1',
+            'itype': itype.isNotEmpty ? itype : 'pdf',
+            'nam_hoc': namHocVal,
           });
-
-          final hashRes = await widget.onBridgeCall('MOBILE_SDTH_HASH_FILE', {
-            'role': role,
-            'smartcaaccount': acc,
-            'smartcaseri': seri,
-            'dataKy': [
-              {
-                'id': fid,
-                'version': ver.isNotEmpty ? ver : '1',
-                'itype': itype.isNotEmpty ? itype : 'pdf',
-                'nam_hoc': namHocVal,
-              }
-            ],
-          });
-          if (!mounted || _cancelRequested) break;
-
-          if (hashRes['ok'] != true) {
-            final err = (hashRes['error'] ??
-                    'Lỗi tạo hash ký số (${_roleShortLabel(role)} • ID $fid)')
-                .toString();
-            setState(() => _signError = err);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(err)),
-            );
-            break;
-          }
-          final hashPayload = hashRes['data'];
-          int addedFromHash = 0;
-          void addHashObj(dynamic raw) {
-            if (raw is List) {
-              for (final item in raw) {
-                if (item is Map) {
-                  final map = Map<String, dynamic>.from(item);
-                  map.putIfAbsent('role', () => role);
-                  hashedItems.add(map);
-                  hashedByRole.putIfAbsent(role, () => <Map<String, dynamic>>[]).add(map);
-                  addedFromHash++;
-                }
-              }
-            } else if (raw is Map && raw.isNotEmpty) {
-              final map = Map<String, dynamic>.from(raw);
-              map.putIfAbsent('role', () => role);
-              hashedItems.add(map);
-              hashedByRole.putIfAbsent(role, () => <Map<String, dynamic>>[]).add(map);
-              addedFromHash++;
-            }
-          }
-          if (hashPayload is Map) {
-            if (hashPayload['data'] != null) {
-              addHashObj(hashPayload['data']);
-            } else if (hashPayload['dataKy'] != null) {
-              addHashObj(hashPayload['dataKy']);
-            } else if (hashPayload['list'] != null) {
-              addHashObj(hashPayload['list']);
-            } else if (hashPayload.containsKey('hash') ||
-                hashPayload.containsKey('file_id') ||
-                hashPayload.containsKey('trans_id')) {
-              addHashObj(hashPayload);
-            }
-          } else if (hashPayload is List) {
-            addHashObj(hashPayload);
-          }
-          if (addedFromHash == 0) {
-            final rawHint = (hashRes['rawText'] ?? '').toString().trim();
-            final err = rawHint.isNotEmpty
-                ? 'vnEdu không trả về dữ liệu hash cho tệp ID $fid ($rawHint)'
-                : 'vnEdu không trả về dữ liệu hash cho tệp ID $fid — chưa thể gửi sang SmartCA.';
-            setState(() => _signError = err);
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(content: Text(err), duration: const Duration(seconds: 5)),
-            );
-            break;
-          }
-          submittedByRole.putIfAbsent(role, () => <String>[]).add(fid);
+          roleFileIds.add(fid);
         }
-        if (_signError != null) break;
-      }
+        if (dataKyList.isEmpty) continue;
 
-      final signedIds = <dynamic>[];
-      final files = hashedItems;
-      if (hashedItems.isNotEmpty && _signError == null && !_cancelRequested && mounted) {
         setState(() {
-          _signTotal = hashedItems.length;
           _signProgressText =
-              'Đang gửi ${hashedItems.length} tệp sang VNPT SmartCA để duyệt ký...';
+              '(${_roleShortLabel(role)}) Đang tạo mã băm (hashFile) cho ${dataKyList.length} tệp...';
         });
 
-        bool signFinished = false;
-        bool smartCaOpened = false;
-        Future<Map<String, dynamic>> sendAllRoles() async {
-          Map<String, dynamic> lastRes = {'ok': true};
-          for (final roleEntry in hashedByRole.entries) {
-            if (_cancelRequested || !mounted) break;
-            final res = await widget.onBridgeCall('MOBILE_SDTH_SIGN_HASH', {
-              'data': roleEntry.value,
-              'role': roleEntry.key,
-              'smartcaaccount': acc,
-              'smartcaseri': seri,
-            });
-            lastRes = res;
-            if (res['ok'] != true) {
-              return res;
-            }
-          }
-          return lastRes;
-        }
-        final signFuture = sendAllRoles().whenComplete(() => signFinished = true);
+        // Gửi nguyên mảng dataKy trong 1 lần gọi hashFile giống hệt web vnEdu
+        final hashRes = await widget.onBridgeCall('MOBILE_SDTH_HASH_FILE', {
+          'role': role,
+          'smartcaaccount': acc,
+          'smartcaseri': seri,
+          'dataKy': dataKyList,
+        });
+        if (!mounted || _cancelRequested) break;
 
-        // Chờ tối đa 4.5s để request smartca.sign hoàn tất trên foreground (tránh HyperOS đóng băng WebView khi chuyển app quá sớm)
-        await Future.any([
-          signFuture,
-          Future.delayed(const Duration(milliseconds: 4500)),
-        ]);
-        if (mounted && !_cancelRequested && !signFinished) {
-          smartCaOpened = true;
+        if (hashRes['ok'] != true) {
+          final err = (hashRes['error'] ??
+                  'Lỗi tạo hash ký số (${_roleShortLabel(role)}).')
+              .toString();
           setState(() {
-            _signProgressText =
-                'Đang mở VNPT SmartCA — thầy xác nhận ký ${hashedItems.length} tệp rồi quay lại nhé...';
+            _signError = err;
+            _lastServerHint = err;
           });
-          final openedSmartCa =
-              await BackgroundPermissionService.instance.openSmartCaApp();
-          if (!openedSmartCa && mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              const SnackBar(
-                content: Text(
-                    'Không tìm thấy app VNPT SmartCA trên máy — hãy mở thủ công để duyệt ký.'),
-              ),
-            );
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(err), duration: const Duration(seconds: 5)),
+          );
+          break;
+        }
+
+        final roleHashedItems = <Map<String, dynamic>>[];
+        void addHashObj(dynamic raw) {
+          if (raw is List) {
+            for (final item in raw) {
+              if (item is Map) {
+                final map = Map<String, dynamic>.from(item);
+                map.putIfAbsent('role', () => role);
+                roleHashedItems.add(map);
+              }
+            }
+          } else if (raw is Map && raw.isNotEmpty) {
+            final map = Map<String, dynamic>.from(raw);
+            map.putIfAbsent('role', () => role);
+            roleHashedItems.add(map);
           }
         }
 
-        final signRes = await signFuture;
-        if (!mounted || _cancelRequested) {
-          // người dùng đã hủy
-        } else if (signRes['ok'] != true) {
+        final hashPayload = hashRes['data'];
+        if (hashPayload is Map) {
+          if (hashPayload['data'] != null) {
+            addHashObj(hashPayload['data']);
+          } else if (hashPayload['dataKy'] != null) {
+            addHashObj(hashPayload['dataKy']);
+          } else if (hashPayload['list'] != null) {
+            addHashObj(hashPayload['list']);
+          } else if (hashPayload.containsKey('hash') ||
+              hashPayload.containsKey('file_id_transaction') ||
+              hashPayload.containsKey('tranId')) {
+            addHashObj(hashPayload);
+          }
+        } else if (hashPayload is List) {
+          addHashObj(hashPayload);
+        }
+
+        if (roleHashedItems.isEmpty) {
+          final rawHint = (hashRes['rawText'] ?? '').toString().trim();
+          final err = rawHint.isNotEmpty
+              ? 'vnEdu không trả về dữ liệu hash (${_roleShortLabel(role)}): $rawHint'
+              : 'vnEdu không trả về dữ liệu hash (${_roleShortLabel(role)}) — chưa thể gửi sang SmartCA.';
+          setState(() {
+            _signError = err;
+            _lastServerHint = err;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(err), duration: const Duration(seconds: 5)),
+          );
+          break;
+        }
+
+        setState(() {
+          _signProgressText =
+              '(${_roleShortLabel(role)}) Đang gửi ${roleHashedItems.length} tệp sang VNPT SmartCA...';
+        });
+
+        // Gửi smartca.sign ngay sau hashFile trên foreground (tránh bị HyperOS đóng băng WebView)
+        final signRes = await widget.onBridgeCall('MOBILE_SDTH_SIGN_HASH', {
+          'data': roleHashedItems,
+          'role': role,
+          'smartcaaccount': acc,
+          'smartcaseri': seri,
+        });
+        if (!mounted || _cancelRequested) break;
+
+        if (signRes['ok'] != true) {
           final rawErr = (signRes['error'] ?? '').toString().trim();
           final rawTxt = (signRes['rawText'] ?? '').toString().trim();
           final err = rawErr.isNotEmpty
@@ -703,109 +666,146 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(err), duration: const Duration(seconds: 6)),
           );
-        } else {
-          if (!smartCaOpened) {
-            smartCaOpened = true;
+          break;
+        }
+
+        final submittedIdsForRole = roleHashedItems
+            .map((e) => _pick(e, ['id']))
+            .where((id) => id.isNotEmpty)
+            .toList();
+        final idsToTrack =
+            submittedIdsForRole.isNotEmpty ? submittedIdsForRole : roleFileIds;
+        submittedByRole.putIfAbsent(role, () => <String>[]).addAll(idsToTrack);
+        totalSubmitted += idsToTrack.length;
+      }
+
+      final signedIds = <dynamic>[];
+      if (totalSubmitted > 0 && _signError == null && !_cancelRequested && mounted) {
+        AutoActivityLogService.log(
+          category: 'kyso',
+          title: 'Gửi ký số SmartCA $totalSubmitted tệp SĐB',
+          detail: 'Đã chuyển sang ứng dụng VNPT SmartCA để xác nhận.',
+        );
+        setState(() {
+          _lastServerHint = '';
+          _signTotal = totalSubmitted;
+          _signDone = 0;
+          _signProgressText =
+              'Đã gửi $totalSubmitted tệp sang SmartCA — duyệt xong quay lại đây để tự cập nhật...';
+        });
+
+        final openedSmartCa =
             await BackgroundPermissionService.instance.openSmartCaApp();
-          }
-          final totalSubmitted = submittedByRole.values.fold<int>(0, (s, l) => s + l.length);
-          AutoActivityLogService.log(
-            category: 'kyso',
-            title: 'Gửi ký số SmartCA $totalSubmitted tệp SĐB',
-            detail: 'Đã chuyển sang ứng dụng VNPT SmartCA để xác nhận.',
+        if (!openedSmartCa && mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                  'Không tìm thấy app VNPT SmartCA trên máy — hãy mở thủ công để duyệt ký.'),
+            ),
           );
-          setState(() {
-            _lastServerHint = '';
-            _signTotal = totalSubmitted;
-            _signDone = 0;
-            _signProgressText =
-                'Đã gửi $totalSubmitted tệp sang SmartCA — duyệt xong quay lại đây để tự cập nhật...';
-          });
+        }
 
-          final pendingByRole = <int, List<String>>{
-            for (final e in submittedByRole.entries) e.key: List<String>.from(e.value),
-          };
+        final pendingByRole = <int, List<String>>{
+          for (final e in submittedByRole.entries) e.key: List<String>.from(e.value),
+        };
 
-          for (int round = 0; round < 60; round++) {
+        for (int round = 0; round < 60; round++) {
+          if (_cancelRequested || !mounted) break;
+          final remainingCount = pendingByRole.values.fold<int>(0, (s, l) => s + l.length);
+          if (remainingCount == 0) break;
+
+          if (!_forceCheckNow) {
+            _pollWakeup = Completer<void>();
+            await Future.any([
+              Future.delayed(const Duration(seconds: 4)),
+              _pollWakeup!.future,
+            ]);
+          }
+          _forceCheckNow = false;
+          if (_cancelRequested || !mounted) break;
+
+          for (final role in pendingByRole.keys.toList()) {
+            final rolePending = pendingByRole[role]!;
+            if (rolePending.isEmpty || _cancelRequested || !mounted) continue;
+
+            // Chuỗi xác nhận đúng theo F12 vnEdu:
+            // checkFileKySo -> UpdatedStatusFileKySoSmartCa -> getFileKySoSmartCa(check=1) -> danhSachSoDiemTongHop
+            await widget.onBridgeCall('MOBILE_SDTH_CHECK_FILE', {'id': rolePending.first});
             if (_cancelRequested || !mounted) break;
-            final remainingCount = pendingByRole.values.fold<int>(0, (s, l) => s + l.length);
-            if (remainingCount == 0) break;
 
-            if (!_forceCheckNow) {
-              _pollWakeup = Completer<void>();
-              await Future.any([
-                Future.delayed(const Duration(seconds: 4)),
-                _pollWakeup!.future,
-              ]);
-            }
-            _forceCheckNow = false;
+            final listIdsForUpdate =
+                rolePending.map((e) => int.tryParse(e) ?? e).toList();
+            final updateRes = await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
+              'listId': listIdsForUpdate,
+              'check': '1',
+              'role': role,
+              'smartcaaccount': acc,
+            });
             if (_cancelRequested || !mounted) break;
 
-            for (final role in pendingByRole.keys.toList()) {
-              final rolePending = pendingByRole[role]!;
-              if (rolePending.isEmpty || _cancelRequested || !mounted) continue;
-
-              // Gọi checkFileKySo + UpdatedStatusFileKySoSmartCa giống luồng web vnEdu
-              await widget.onBridgeCall('MOBILE_SDTH_CHECK_FILE', {'id': rolePending.first});
-              if (_cancelRequested || !mounted) break;
-
-              final listIdsForUpdate =
-                  rolePending.map((e) => int.tryParse(e) ?? e).toList();
-              await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
-                'listId': listIdsForUpdate,
-                'check': '1',
-                'role': role,
-                'smartcaaccount': acc,
-              });
-              if (_cancelRequested || !mounted) break;
-
-              // Gọi getFileKySoSmartCa với check=1 & smartcaaccount giống luồng xác nhận của web vnEdu (cập nhật version PDF đã ký)
-              await widget.onBridgeCall('MOBILE_SDTH_GET_FILES', {
-                'listId': listIdsForUpdate,
-                'check': '1',
-                'role': role,
-                'objectType': '33',
-                'smartcaaccount': acc,
-              });
-              if (_cancelRequested || !mounted) break;
-
-              // Kiểm tra lại danh sách chưa ký để xác nhận tệp đã rời trạng thái chờ duyệt
-              final listChk = await widget.onBridgeCall('MOBILE_SDTH_LIST', {
-                'role': role,
-                'trangThaiKy': 1,
-                'hocKy': _hocKy,
-                'giaoVienId': _giaoVienId,
-                'objectType': '33',
-                'capHoc': '2',
-                'limit': '50',
-              });
-              if (!mounted || _cancelRequested) break;
-              if (listChk['ok'] == true && listChk['items'] is List) {
-                final stillUnsignedIds = (listChk['items'] as List)
-                    .whereType<Map>()
-                    .map((e) => _itemId(Map<String, dynamic>.from(e)))
-                    .toSet();
-                final doneNow = rolePending
-                    .where((fid) => !stillUnsignedIds.contains(fid))
-                    .toList();
-                for (final fid in doneNow) {
-                  rolePending.remove(fid);
-                  signedIds.add(int.tryParse(fid) ?? fid);
-                }
+            if (updateRes['ok'] == true) {
+              // vnEdu trả {"success":true,"msg":"Thành Công","data":0} -> đã ký xong
+              for (final fid in List<String>.from(rolePending)) {
+                rolePending.remove(fid);
+                signedIds.add(int.tryParse(fid) ?? fid);
+              }
+              if (mounted) {
+                setState(() => _lastServerHint = 'vnEdu xác nhận đã ký thành công.');
+              }
+              continue;
+            } else {
+              final hint = (updateRes['error'] ?? '').toString().trim();
+              if (hint.isNotEmpty && mounted) {
+                setState(() => _lastServerHint = hint);
               }
             }
 
-            if (mounted) {
-              final left = pendingByRole.values.fold<int>(0, (s, l) => s + l.length);
-              setState(() {
-                _signDone = signedIds.length;
-                _signProgressText = left == 0
-                    ? 'Đã ký số và cập nhật xong ${signedIds.length}/$totalSubmitted tệp!'
-                    : 'Đang chờ xác nhận SmartCA (${signedIds.length}/$totalSubmitted đã hoàn tất)...';
-              });
-              if (left == 0 && signedIds.isNotEmpty) {
-                unawaited(BackgroundPermissionService.instance.bringAppToForeground());
+            // Gọi getFileKySoSmartCa với check=1 & smartcaaccount giống F12 để kích hoạt cập nhật version PDF
+            await widget.onBridgeCall('MOBILE_SDTH_GET_FILES', {
+              'listId': listIdsForUpdate,
+              'check': '1',
+              'role': role,
+              'objectType': '33',
+              'smartcaaccount': acc,
+            });
+            if (_cancelRequested || !mounted) break;
+
+            // Kiểm tra lại danh sách chưa ký để xác nhận tệp đã rời trạng thái chờ duyệt
+            final listChk = await widget.onBridgeCall('MOBILE_SDTH_LIST', {
+              'role': role,
+              'trangThaiKy': 1,
+              'hocKy': _hocKy,
+              'giaoVienId': _giaoVienId,
+              'objectType': '33',
+              'capHoc': '2',
+              'limit': '50',
+            });
+            if (!mounted || _cancelRequested) break;
+            if (listChk['ok'] == true && listChk['items'] is List) {
+              final stillUnsignedIds = (listChk['items'] as List)
+                  .whereType<Map>()
+                  .map((e) => _itemId(Map<String, dynamic>.from(e)))
+                  .toSet();
+              final doneNow = rolePending
+                  .where((fid) => !stillUnsignedIds.contains(fid))
+                  .toList();
+              for (final fid in doneNow) {
+                rolePending.remove(fid);
+                signedIds.add(int.tryParse(fid) ?? fid);
               }
+            }
+          }
+
+          if (mounted) {
+            final left = pendingByRole.values.fold<int>(0, (s, l) => s + l.length);
+            setState(() {
+              _signDone = signedIds.length;
+              _signProgressText = left == 0
+                  ? 'Đã ký số và cập nhật xong ${signedIds.length}/$totalSubmitted tệp!'
+                  : 'Đang chờ xác nhận SmartCA (${signedIds.length}/$totalSubmitted đã hoàn tất)...';
+            });
+            if (left == 0 && signedIds.isNotEmpty) {
+              unawaited(BackgroundPermissionService.instance.bringAppToForeground());
             }
           }
         }
@@ -817,15 +817,17 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         _signProgressText = '';
       });
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            signedIds.isNotEmpty
-                ? 'Đã ký số thành công ${signedIds.length}/${files.length} sổ!'
-                : 'Chưa có sổ nào được xác nhận ký trên SmartCA.',
+      if (_signError == null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              signedIds.isNotEmpty
+                  ? 'Đã ký số thành công ${signedIds.length}/$totalSubmitted sổ!'
+                  : 'Chưa có sổ nào được xác nhận ký trên SmartCA.',
+            ),
           ),
-        ),
-      );
+        );
+      }
       await _loadList();
     } catch (e) {
       if (mounted) {
@@ -842,6 +844,10 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
   Future<void> _syncWaitingConfirmFiles() async {
     if (_signing) return;
+    if (_accountCtrl.text.trim().isEmpty) {
+      await _fetchSmartCaInfo();
+      if (!mounted) return;
+    }
     final acc = _accountCtrl.text.trim();
     final waitingByRole = <int, List<dynamic>>{};
     for (final m in _items) {
