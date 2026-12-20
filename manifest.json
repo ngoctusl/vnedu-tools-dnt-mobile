@@ -1,0 +1,120 @@
+{
+  "manifest_version": 3,
+  "name": "VnEdu Tools - DNT",
+  "version": "2.6.9",
+  "version_name": "2.69",
+  "description": "Bộ công cụ tự động hóa vnEdu toàn diện: Ký sổ đầu bài & GVCN, Sơ kết GVCN, Up Giáo án, và Xuất Lịch báo giảng.",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage",
+    "clipboardWrite"
+  ],
+  "host_permissions": [
+    "https://*.vnedu.vn/*",
+    "http://*.vnedu.vn/*",
+    "https://vi.wikipedia.org/*",
+    "https://xaydungchinhsach.chinhphu.vn/*",
+    "https://thuvienphapluat.vn/*",
+    "https://luatvietnam.vn/*",
+    "https://*.vnptcloud.vn/*"
+  ],
+  "action": {
+    "default_title": "VnEdu Tools - DNT (Bật/Tắt bảng điều khiển)",
+    "default_icon": {
+      "16": "images/icon16.png",
+      "48": "images/icon48.png",
+      "128": "images/icon128.png"
+    }
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://*.vnedu.vn/*",
+        "http://*.vnedu.vn/*"
+      ],
+      "js": [
+        "libs/excel-reader.js",
+        "inject-loader.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.vnedu.vn/*",
+        "http://*.vnedu.vn/*"
+      ],
+      "js": [
+        "scripts/up-giao-an.js"
+      ],
+      "run_at": "document_end"
+    },
+    {
+      "matches": [
+        "https://*.vnedu.vn/*",
+        "http://*.vnedu.vn/*"
+      ],
+      "js": [
+        "scripts/xuat-lbg.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.vnedu.vn/*",
+        "http://*.vnedu.vn/*"
+      ],
+      "js": [
+        "scripts/so-ket-watcher.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.vnedu.vn/*",
+        "http://*.vnedu.vn/*"
+      ],
+      "js": [
+        "scripts/ds-ky-sdb.js"
+      ],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": [
+        "https://*.vnedu.vn/*",
+        "http://*.vnedu.vn/*"
+      ],
+      "js": [
+        "scripts/login-info-main.js"
+      ],
+      "run_at": "document_idle",
+      "world": "MAIN"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "panel.html",
+        "panel.css",
+        "panel.js",
+        "copy-btn.html",
+        "copy-btn.js",
+        "images/*",
+        "libs/excel-reader.js",
+        "scripts/smartca-autoplace.js"
+      ],
+      "matches": [
+        "https://*.vnedu.vn/*",
+        "http://*.vnedu.vn/*"
+      ]
+    }
+  ],
+  "icons": {
+    "16": "images/icon16.png",
+    "48": "images/icon48.png",
+    "128": "images/icon128.png"
+  }
+}

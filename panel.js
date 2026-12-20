@@ -1,0 +1,4105 @@
+document.addEventListener('DOMContentLoaded', () => {
+
+    // ==================== ĐIỀU CHỈNH KÍCH THƯỚC CHỮ TOÀN GIAO DIỆN ====================
+    (function initUiFontScaleControl() {
+        const decBtn = document.getElementById('fontDecBtn');
+        const incBtn = document.getElementById('fontIncBtn');
+        const valEl = document.getElementById('fontScaleVal');
+        const pickerEl = decBtn?.closest('.font-size-picker');
+        if (!decBtn || !incBtn || !valEl) return;
+
+        let currentPct = 100;
+        const MIN_PCT = 85;
+        const MAX_PCT = 125;
+        const STEP = 5;
+
+        const applyPct = (pct, save = false) => {
+            currentPct = Math.max(MIN_PCT, Math.min(MAX_PCT, Math.round(Number(pct) || 100)));
+            document.documentElement.style.setProperty('--ui-zoom', String(currentPct / 100));
+            valEl.textContent = `${currentPct}%`;
+            if (save && typeof chrome !== 'undefined' && chrome.storage?.local) {
+                chrome.storage.local.set({ uiFontScale: currentPct });
+            }
+        };
+
+        if (pickerEl) {
+            pickerEl.addEventListener('mousedown', (e) => e.stopPropagation());
+        }
+        decBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            applyPct(currentPct - STEP, true);
+        });
+        incBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            applyPct(currentPct + STEP, true);
+        });
+        valEl.addEventListener('click', (e) => {
+            e.stopPropagation();
+            applyPct(100, true);
+        });
+
+        if (typeof chrome !== 'undefined' && chrome.storage?.local) {
+            chrome.storage.local.get(['uiFontScale'], (res) => {
+                if (res && res.uiFontScale) applyPct(res.uiFontScale, false);
+            });
+        }
+    })();
+
+    const hasChromeStorage = typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local;
+    const hasChromeRuntime = typeof chrome !== 'undefined' && chrome.runtime;
+
+    const storageGet = (keys) => new Promise((resolve) => {
+        if (hasChromeStorage) {
+            chrome.storage.local.get(keys, resolve);
+        } else {
+            resolve({});
+        }
+    });
+
+    const storageSet = (obj) => new Promise((resolve) => {
+        if (hasChromeStorage) {
+            chrome.storage.local.set(obj, resolve);
+        } else {
+            resolve();
+        }
+    });
+
+    // Version badge
+    if (hasChromeRuntime && chrome.runtime.getManifest) {
+        const manifest = chrome.runtime.getManifest();
+        const verEl = document.getElementById('versionBadge');
+        if (verEl) verEl.textContent = `v${manifest.version}`;
+        document.title = `VnEdu Tools - DNT v${manifest.version}`;
+    }
+
+    // ==================== GLOBAL TOAST & TABS ====================
+    const globalToast = document.getElementById('globalToast');
+    let toastTimer = null;
+    function showToast(msg, isError = false) {
+        if (!globalToast) return;
+        globalToast.textContent = msg;
+        globalToast.style.color = isError ? '#dc2626' : '#047857';
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => {
+            globalToast.textContent = '';
+        }, 3000);
+    }
+
+    const tabBtns = document.querySelectorAll('.tab-btn');
+    const tabPanels = document.querySelectorAll('.tab-panel');
+
+    function switchTab(tabName, save = true) {
+        tabBtns.forEach(btn => {
+            const active = btn.dataset.tab === tabName;
+            btn.classList.toggle('active', active);
+            btn.setAttribute('aria-selected', active ? 'true' : 'false');
+        });
+        tabPanels.forEach(panel => {
+            panel.classList.toggle('active', panel.id === `tab-${tabName}`);
+        });
+        if (save) storageSet({ activeTab: tabName });
+    }
+
+    tabBtns.forEach(btn => {
+        btn.addEventListener('click', () => switchTab(btn.dataset.tab, true));
+    });
+
+    // ==================== OPACITY CONTROL ====================
+    const doMoGiaoDienInput = document.getElementById('doMoGiaoDien');
+    const doMoValueText = document.getElementById('doMoValueText');
+
+    function applyOpacityPreview(val) {
+        const clamped = Math.min(100, Math.max(20, Number(val) || 92));
+        if (doMoValueText) doMoValueText.textContent = `${clamped}%`;
+        try {
+            window.parent.postMessage({ type: 'VNEDU_SET_OPACITY', value: clamped }, '*');
+        } catch (e) {}
+    }
+
+    function escapeAttr(str) {
+        return String(str || '').replace(/"/g, '&quot;');
+    }
+
+    function normalizeSearchText(str) {
+        return String(str || '')
+            .toLowerCase()
+            .normalize('NFD')
+            .replace(/[\u0300-\u036f]/g, '')
+            .replace(/đ/g, 'd')
+            .trim();
+    }
+
+    // ==================== MODULE 1: KÝ SỔ ĐẦU BÀI ====================
+    const taskBody = null;
+    const autoSignOnLoadChk = document.getElementById('autoSignOnLoadChk');
+    const runApiSignBtn = document.getElementById('runApiSignBtn');
+    const runBtn = null;
+    const statsBtn = document.getElementById('statsBtn');
+    const stopBtn = document.getElementById('stopBtn');
+    const autoSignKhdhWeekSelect = document.getElementById('autoSignKhdhWeekSelect');
+    const syncTasksFromKhdhBtn = null;
+    const addRowBtn = null;
+    const clearLogBtn = document.getElementById('clearLogBtn');
+    const statusEl = document.getElementById('status');
+    const logBox = document.getElementById('logBox');
+    const autoSignProgressCard = document.getElementById('autoSignProgressCard');
+    if (autoSignProgressCard) {
+        autoSignProgressCard.addEventListener('click', () => {
+            if (!hasChromeRuntime) return;
+            chrome.runtime.sendMessage({ action: 'TOGGLE_API_SIGN_MODAL' }, (resp) => {
+                if (chrome.runtime.lastError || !resp?.success || !resp?.result?.found) {
+                    showToast('ℹ️ Bấm ⚡ Ký SĐB để mở bảng tiến độ chi tiết', false);
+                }
+            });
+        });
+    }
+    const progressLabel = document.getElementById('progressLabel');
+    const progressPercent = document.getElementById('progressPercent');
+    const progressFill = document.getElementById('progressFill');
+    const runningDot = document.getElementById('runningDot');
+
+    const configSection = document.getElementById('configSection');
+    const taskListSection = null;
+
+    const nhanXetInput = document.getElementById('nhanXet');
+    const nhanXetKiemTraInput = document.getElementById('nhanXetKiemTra');
+    const dauHieuNhanBietInput = document.getElementById('dauHieuNhanBiet');
+    const diemInput = document.getElementById('diem');
+    const xepLoaiInput = document.getElementById('xepLoai');
+    const kiemTraMiengInput = document.getElementById('kiemTraMieng');
+    const kiemTraMiengCustomInput = document.getElementById('kiemTraMiengCustom');
+    const chuNhiemLopInput = document.getElementById('chuNhiemLop');
+    const yKienNhanXetInput = document.getElementById('yKienNhanXet');
+    const tenGiaoVienInput = document.getElementById('tenGiaoVien');
+    const tocDoChayInput = null;
+    const ghiDeSdbInput = document.getElementById('ghiDeSdb');
+    const ghiDeGVCNInput = document.getElementById('ghiDeGVCN');
+    const autoCheckThongKeInput = document.getElementById('autoCheckThongKe');
+    const amBaoHoanTatInput = document.getElementById('amBaoHoanTat');
+    const autoFilterDsSdbInput = document.getElementById('autoFilterDsSdb');
+    const autoLoadStudentsChk = document.getElementById('autoLoadStudentsChk');
+    const signAllKHDHInput = null;
+    const taskListContainer = null;
+
+    // Random KT miệng & Student viewer controls
+    const ktRandomBox = document.getElementById('ktRandomBox');
+    const ktMinHsInput = document.getElementById('ktMinHs');
+    const ktMaxHsInput = document.getElementById('ktMaxHs');
+    const ktMinDiemInput = document.getElementById('ktMinDiem');
+    const ktMaxDiemInput = document.getElementById('ktMaxDiem');
+    const ktTyLeKhongInput = document.getElementById('ktTyLeKhong');
+    const ktKieuTenInput = document.getElementById('ktKieuTen');
+    const studentDataSummary = document.getElementById('studentDataSummary');
+    const reloadStudentsBtn = document.getElementById('reloadStudentsBtn');
+    const modalCopyTsvBtn = document.getElementById('modalCopyTsvBtn');
+    const modalCopyJsonBtn = document.getElementById('modalCopyJsonBtn');
+
+    const studentModalBackdrop = document.getElementById('studentModalBackdrop');
+    const studentModalClose = document.getElementById('studentModalClose');
+    const studentModalTitle = document.getElementById('studentModalTitle');
+    const studentModalClassFilter = document.getElementById('studentModalClassFilter');
+    const studentModalSearch = document.getElementById('studentModalSearch');
+    const studentModalTbody = document.getElementById('studentModalTbody');
+    const studentModalFooterCount = document.getElementById('studentModalFooterCount');
+
+    const DEFAULT_GVCN_COMMENT = 'Nhất trí với ý kiến nhận xét, đánh giá của GVBM.';
+    const defaultAutoSignTasks = [
+        { lop: '7A1', mon: 'Hoạt động trải nghiệm, hướng nghiệp' },
+        { lop: '7A3', mon: 'Hoạt động trải nghiệm, hướng nghiệp' },
+        { lop: '7A', mon: 'Nghệ thuật' },
+        { lop: '7A', mon: 'Tin học' },
+        { lop: '9A', mon: 'Tin học' }
+    ];
+
+    let cachedStudentsCount = 0;
+    let cachedStudentsMap = null;
+
+    function updateKtRandomUI(isRandomMode) {
+        if (ktRandomBox) {
+            ktRandomBox.classList.toggle('hidden', !isRandomMode);
+        }
+    }
+
+    function updateStudentSummary(dataObj) {
+        if (!studentDataSummary) return;
+        if (!dataObj || typeof dataObj !== 'object' || Object.keys(dataObj).length === 0) {
+            cachedStudentsCount = 0;
+            cachedStudentsMap = null;
+            studentDataSummary.textContent = 'Chưa có DS';
+            studentDataSummary.style.background = '#fee2e2';
+            studentDataSummary.style.color = '#b91c1c';
+            studentDataSummary.style.borderColor = '#fecaca';
+            return;
+        }
+        cachedStudentsMap = dataObj;
+        const classCount = Object.keys(dataObj).length;
+        const totalHs = Object.values(dataObj).reduce((acc, arr) => acc + (Array.isArray(arr) ? arr.length : 0), 0);
+        cachedStudentsCount = totalHs;
+        studentDataSummary.textContent = `👁️ ${totalHs} HS • ${classCount} lớp`;
+        studentDataSummary.style.background = '#ccfbf1';
+        studentDataSummary.style.color = '#0f766e';
+        studentDataSummary.style.borderColor = '#99f6e4';
+    }
+
+    function renderStudentModalRows() {
+        if (!cachedStudentsMap || !studentModalTbody) return;
+        const selectedClass = studentModalClassFilter ? studentModalClassFilter.value : '';
+        const query = normalizeSearchText(studentModalSearch ? studentModalSearch.value : '');
+        const classes = selectedClass
+            ? [selectedClass]
+            : Object.keys(cachedStudentsMap).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+        const frag = document.createDocumentFragment();
+        let stt = 0;
+        classes.forEach(cls => {
+            const list = cachedStudentsMap[cls] || [];
+            list.forEach(name => {
+                if (query && !normalizeSearchText(name).includes(query) && !normalizeSearchText(cls).includes(query)) return;
+                stt++;
+                const tr = document.createElement('tr');
+                tr.innerHTML = `<td style="color:#64748b;">${stt}</td><td style="font-weight:700;color:#1d4ed8;">${escapeAttr(cls)}</td><td class="name-col">${escapeAttr(name)}</td>`;
+                frag.appendChild(tr);
+            });
+        });
+
+        studentModalTbody.innerHTML = '';
+        if (stt === 0) {
+            const tr = document.createElement('tr');
+            tr.innerHTML = '<td colspan="3" style="padding:18px;color:#64748b;">Không tìm thấy học sinh phù hợp.</td>';
+            studentModalTbody.appendChild(tr);
+        } else {
+            studentModalTbody.appendChild(frag);
+        }
+        if (studentModalFooterCount) {
+            studentModalFooterCount.textContent = `Đang hiển thị ${stt} / ${cachedStudentsCount} học sinh`;
+        }
+    }
+
+    function openStudentModal() {
+        if (!cachedStudentsMap || cachedStudentsCount === 0) {
+            showToast('Chưa có danh sách — Hãy bấm "🔄 Tải lại DS" trên trang vnEdu!', true);
+            return;
+        }
+        const classes = Object.keys(cachedStudentsMap).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        if (studentModalTitle) {
+            studentModalTitle.textContent = `📋 Danh sách học sinh (${cachedStudentsCount} HS • ${classes.length} lớp)`;
+        }
+        if (studentModalClassFilter) {
+            studentModalClassFilter.innerHTML = `<option value="">Tất cả (${classes.length} lớp)</option>` +
+                classes.map(c => `<option value="${escapeAttr(c)}">Lớp ${escapeAttr(c)} (${cachedStudentsMap[c].length})</option>`).join('');
+        }
+        if (studentModalSearch) studentModalSearch.value = '';
+        renderStudentModalRows();
+        if (studentModalBackdrop) studentModalBackdrop.classList.add('open');
+    }
+
+    function closeStudentModal() {
+        if (studentModalBackdrop) studentModalBackdrop.classList.remove('open');
+    }
+
+    function renderProgress(pData) {
+        if (!pData) return;
+        const pct = Math.min(100, Math.max(0, Number(pData.percent) || 0));
+        if (progressFill) progressFill.style.width = `${pct}%`;
+        if (progressPercent) progressPercent.textContent = `${pct}%`;
+        if (progressLabel) progressLabel.textContent = pData.label || `Tiến độ: ${pct}%`;
+    }
+
+    function createTaskRow(lopVal = '', monVal = '', index = 0) {
+        const tr = document.createElement('tr');
+        const placeholderLop = index >= 5 ? `VD: 7A${(index % 5) + 1}` : '';
+        const placeholderMon = index >= 5 ? 'Nhập tên môn học...' : '';
+
+        tr.innerHTML = `
+            <td><input type="text" class="lop-input" value="${escapeAttr(lopVal)}" placeholder="${placeholderLop}"></td>
+            <td><input type="text" class="mon-input" value="${escapeAttr(monVal)}" placeholder="${placeholderMon}"></td>
+            <td><button type="button" class="del-row-btn" title="Xóa dòng này">✕</button></td>
+        `;
+
+        tr.querySelector('.del-row-btn').addEventListener('click', () => {
+            if (taskBody && taskBody.querySelectorAll('tr').length > 1) {
+                tr.remove();
+            } else {
+                tr.querySelector('.lop-input').value = '';
+                tr.querySelector('.mon-input').value = '';
+            }
+            saveAutoSignData();
+        });
+        return tr;
+    }
+
+    function renderTaskRows(tasksArray) {
+        const rowCount = Math.max(tasksArray.length, 20);
+        if (!taskBody) return;
+        taskBody.innerHTML = '';
+        for (let i = 0; i < rowCount; i++) {
+            const data = tasksArray[i] || { lop: '', mon: '' };
+            taskBody.appendChild(createTaskRow(data.lop || '', data.mon || '', i));
+        }
+    }
+
+    function updateTaskListVisibility(isChecked) {
+        if (!taskListContainer) return;
+        taskListContainer.style.opacity = isChecked ? '0.35' : '1';
+        taskListContainer.style.pointerEvents = isChecked ? 'none' : 'auto';
+        taskListContainer.style.filter = isChecked ? 'blur(0.4px)' : 'none';
+    }
+
+    function updateAutoSignUIState(isRunning) {
+        const autoSignOn = Boolean(autoSignOnLoadChk && autoSignOnLoadChk.checked);
+        if (runApiSignBtn) { runApiSignBtn.disabled = Boolean(isRunning) || autoSignOn; runApiSignBtn.style.opacity = (Boolean(isRunning) || autoSignOn) ? '0.55' : '1'; runApiSignBtn.textContent = isRunning ? '⏳ Đang ký...' : '⚡ Ký SĐB'; }
+        if (runningDot) runningDot.classList.toggle('visible', isRunning);
+        [runBtn, statsBtn].forEach(btn => {
+            if (btn) btn.disabled = isRunning;
+        });
+        if (stopBtn) stopBtn.disabled = !isRunning;
+    }
+
+    function applyAutoSignConfig(config) {
+        nhanXetInput.value = config.nhanXet || 'Lớp học chú ý';
+        nhanXetKiemTraInput.value = config.nhanXetKiemTra || 'Lớp nghiêm túc';
+        dauHieuNhanBietInput.value = config.dauHieuNhanBiet || 'Kiểm tra';
+        diemInput.value = config.diem || '9';
+        xepLoaiInput.value = config.xepLoai || 'Tốt';
+
+        const isRand = config.randomKTMieng === true || config.kiemTraMieng === 'RANDOM' || config.kiemTraMiengMode === 'RANDOM';
+        let ktMode = 'Không';
+        if (isRand) ktMode = 'RANDOM';
+        else if (config.kiemTraMiengMode === 'EMPTY' || config.kiemTraMieng === '') ktMode = 'EMPTY';
+        else if (config.kiemTraMiengMode === 'CUSTOM' || (config.kiemTraMieng !== undefined && config.kiemTraMieng !== 'Không' && config.kiemTraMieng !== 'RANDOM')) ktMode = 'CUSTOM';
+        kiemTraMiengInput.value = ktMode;
+        if (kiemTraMiengCustomInput) {
+            kiemTraMiengCustomInput.value = config.kiemTraMiengCustom !== undefined
+                ? config.kiemTraMiengCustom
+                : (ktMode === 'CUSTOM' ? (config.kiemTraMieng || '') : '');
+            kiemTraMiengCustomInput.classList.toggle('hidden', ktMode !== 'CUSTOM');
+        }
+        updateKtRandomUI(ktMode === 'RANDOM');
+
+        if (ktMinHsInput) ktMinHsInput.value = config.ktMinHs !== undefined ? String(config.ktMinHs) : '1';
+        if (ktMaxHsInput) ktMaxHsInput.value = config.ktMaxHs !== undefined ? String(config.ktMaxHs) : '3';
+        if (ktMinDiemInput) ktMinDiemInput.value = config.ktMinDiem !== undefined ? String(config.ktMinDiem) : '5';
+        if (ktMaxDiemInput) ktMaxDiemInput.value = config.ktMaxDiem !== undefined ? String(config.ktMaxDiem) : '9';
+        if (ktTyLeKhongInput) ktTyLeKhongInput.value = config.ktTyLeKhong !== undefined ? String(config.ktTyLeKhong) : '50';
+        if (ktKieuTenInput) ktKieuTenInput.value = config.ktKieuTen || 'ten';
+
+        chuNhiemLopInput.value = config.chuNhiemLop || '';
+        yKienNhanXetInput.value = (config.yKienNhanXet || '').trim() || DEFAULT_GVCN_COMMENT;
+        tenGiaoVienInput.value = config.tenGiaoVien || 'Dương Ngọc Tú';
+        if (tocDoChayInput) tocDoChayInput.value = config.tocDoChay || '1.0';
+        const doMoVal = Math.min(100, Math.max(20, Number(config.doMoGiaoDien) || 92));
+        doMoGiaoDienInput.value = String(doMoVal);
+        applyOpacityPreview(doMoVal);
+        if (ghiDeSdbInput) ghiDeSdbInput.checked = config.ghiDeSdb === true;
+        ghiDeGVCNInput.checked = config.ghiDeGVCN === true;
+        autoCheckThongKeInput.checked = config.autoCheckThongKe !== false;
+        if (autoSignOnLoadChk) { autoSignOnLoadChk.checked = config.autoSignOnLoad === true; if (runApiSignBtn && !runApiSignBtn.textContent.includes('Đang ký')) { runApiSignBtn.disabled = autoSignOnLoadChk.checked; runApiSignBtn.style.opacity = autoSignOnLoadChk.checked ? '0.55' : '1'; } }
+        amBaoHoanTatInput.checked = config.amBaoHoanTat !== false;
+        if (autoFilterDsSdbInput) autoFilterDsSdbInput.checked = config.autoFilterDsSdb !== false;
+        if (autoLoadStudentsChk) autoLoadStudentsChk.checked = config.autoLoadStudents !== false;
+    }
+
+    function collectAutoSignState() {
+        const doMoVal = Math.min(100, Math.max(20, Number(doMoGiaoDienInput.value) || 92));
+        const ktMode = kiemTraMiengInput.value || 'Không';
+        const isRand = ktMode === 'RANDOM';
+        const customVal = kiemTraMiengCustomInput ? kiemTraMiengCustomInput.value : '';
+        const resolvedKt = ktMode === 'EMPTY' ? '' : (ktMode === 'CUSTOM' ? customVal : (isRand ? 'Không' : ktMode));
+        const savedConfig = {
+            nhanXet: nhanXetInput.value,
+            nhanXetKiemTra: nhanXetKiemTraInput.value || 'Lớp nghiêm túc',
+            dauHieuNhanBiet: dauHieuNhanBietInput.value || 'Kiểm tra',
+            diem: diemInput.value,
+            xepLoai: xepLoaiInput.value,
+            kiemTraMieng: resolvedKt,
+            kiemTraMiengMode: ktMode,
+            kiemTraMiengCustom: customVal,
+            randomKTMieng: isRand,
+            ktMinHs: ktMinHsInput ? ktMinHsInput.value.trim() : '1',
+            ktMaxHs: ktMaxHsInput ? ktMaxHsInput.value.trim() : '3',
+            ktMinDiem: ktMinDiemInput ? ktMinDiemInput.value.trim() : '5',
+            ktMaxDiem: ktMaxDiemInput ? ktMaxDiemInput.value.trim() : '9',
+            ktTyLeKhong: ktTyLeKhongInput ? ktTyLeKhongInput.value.trim() : '50',
+            ktKieuTen: ktKieuTenInput ? ktKieuTenInput.value : 'ten',
+            chuNhiemLop: chuNhiemLopInput.value.trim(),
+            yKienNhanXet: yKienNhanXetInput.value.trim() || DEFAULT_GVCN_COMMENT,
+            tocDoChay: tocDoChayInput ? (tocDoChayInput.value || '1.0') : '1.0',
+            doMoGiaoDien: doMoVal,
+            ghiDeSdb: ghiDeSdbInput ? ghiDeSdbInput.checked : false,
+            ghiDeGVCN: ghiDeGVCNInput.checked,
+            autoCheckThongKe: autoCheckThongKeInput.checked,
+            autoSignOnLoad: autoSignOnLoadChk ? autoSignOnLoadChk.checked : false,
+            amBaoHoanTat: amBaoHoanTatInput.checked,
+            autoFilterDsSdb: autoFilterDsSdbInput ? autoFilterDsSdbInput.checked : true,
+            autoLoadStudents: autoLoadStudentsChk ? autoLoadStudentsChk.checked : true,
+            tenGiaoVien: tenGiaoVienInput.value.trim() || 'Dương Ngọc Tú'
+        };
+
+        const savedTasks = taskBody ? Array.from(taskBody.querySelectorAll('tr')).map(row => ({
+            lop: row.querySelector('.lop-input').value,
+            mon: row.querySelector('.mon-input').value
+        })) : [];
+
+        return {
+            savedConfig,
+            savedTasks,
+            signAllKHDH: signAllKHDHInput ? signAllKHDHInput.checked : true,
+            configOpen: configSection.open,
+            taskListOpen: taskListSection ? taskListSection.open : false
+        };
+    }
+
+    function saveAutoSignData() {
+        return storageSet(collectAutoSignState());
+    }
+
+    async function startAutoSign(mode = 'FULL') {
+        await saveAutoSignData();
+
+        const signAll = signAllKHDHInput ? signAllKHDHInput.checked : true;
+        const chuNhiemVal = chuNhiemLopInput.value.trim();
+
+        if (mode === 'FULL' && !signAll) {
+            const danhSachMon = Array.from(taskBody.querySelectorAll('tr'))
+                .map(r => ({
+                    lop: r.querySelector('.lop-input').value.trim(),
+                    mon: r.querySelector('.mon-input').value.trim()
+                }))
+                .filter(x => x.lop && x.mon);
+
+            if (danhSachMon.length === 0 && !chuNhiemVal) {
+                statusEl.style.color = '#dc2626';
+                statusEl.textContent = '⚠️ Vui lòng nhập ít nhất 1 dòng Lớp & Môn, Lớp chủ nhiệm, hoặc tích Ký toàn bộ KHDH!';
+                return;
+            }
+        }
+
+        const initialLogs = [mode === 'STATS_ONLY' ? '📊 Đang gửi lệnh kiểm tra Thống kê...' : '🚀 Đang gửi lệnh bắt đầu...'];
+        logBox.textContent = initialLogs.join('\n');
+        statusEl.style.color = '#1d4ed8';
+        statusEl.textContent = '🔄 Đang hoạt động...';
+        renderProgress({ current: 0, total: 0, percent: 2, label: 'Đang khởi tạo... (2%)' });
+        updateAutoSignUIState(true);
+
+        await storageSet({
+            stopAuto: false,
+            isRunning: true,
+            runMode: mode,
+            autoLogs: initialLogs,
+            currentStatus: '🔄 Đang hoạt động...',
+            progressData: { current: 0, total: 0, percent: 2, label: 'Đang khởi tạo... (2%)' }
+        });
+
+        if (hasChromeRuntime) {
+            chrome.runtime.sendMessage({ action: 'START_AUTO' }, (response) => {
+                if (chrome.runtime.lastError || (response && !response.success)) {
+                    statusEl.style.color = '#dc2626';
+                    statusEl.textContent = '❌ Lỗi: ' + (chrome.runtime.lastError?.message || response?.error || 'Không thể chạy script');
+                    updateAutoSignUIState(false);
+                    storageSet({ isRunning: false });
+                }
+            });
+        }
+    }
+
+    if (runApiSignBtn) {
+        runApiSignBtn.addEventListener('click', async () => {
+            await saveAutoSignData();
+            const weekFilter = autoSignKhdhWeekSelect ? autoSignKhdhWeekSelect.value : 'CURRENT';
+            updateAutoSignUIState(true);
+            if (hasChromeRuntime) {
+                chrome.runtime.sendMessage({ action: 'RUN_API_SIGN', weekFilter }, (resp) => {
+                    const r = resp?.result;
+                    if (chrome.runtime.lastError || !resp?.success || !r?.ok) {
+                        updateAutoSignUIState(false);
+                        showToast('❌ ' + (chrome.runtime.lastError?.message || resp?.error || r?.error || 'Lỗi Ký API'), true);
+                    } else {
+                        showToast('⚡ Đã bắt đầu Ký SĐB qua API — theo dõi tiến độ bên dưới!');
+                    }
+                });
+            } else {
+                updateAutoSignUIState(false);
+            }
+        });
+    }
+    if (runBtn) runBtn.addEventListener('click', () => startAutoSign('FULL'));
+    statsBtn.addEventListener('click', () => {
+        const weekFilter = autoSignKhdhWeekSelect ? autoSignKhdhWeekSelect.value : 'CURRENT';
+        statsBtn.disabled = true;
+        statsBtn.textContent = '⏳ TK...';
+        if (hasChromeRuntime) {
+            chrome.runtime.sendMessage({ action: 'RUN_API_STATS', weekFilter }, (resp) => {
+                statsBtn.disabled = false;
+                statsBtn.textContent = '📊 Thống kê';
+                const r = resp?.result;
+                if (chrome.runtime.lastError || !resp?.success || !r?.ok) {
+                    showToast('❌ ' + (chrome.runtime.lastError?.message || resp?.error || r?.error || 'Lỗi tải Thống kê'), true);
+                } else {
+                    showToast(`📊 Tuần ${r.tuan}: ${r.myCount} dòng của bạn / ${r.totalRows} toàn trường (${r.elapsed}s)`);
+                }
+            });
+        } else {
+            statsBtn.disabled = false;
+            statsBtn.textContent = '📊 Thống kê';
+        }
+    });
+    stopBtn.addEventListener('click', async () => {
+        await storageSet({
+            stopAuto: true,
+            isRunning: false,
+            currentStatus: '🛑 Đã dừng theo yêu cầu!'
+        });
+        statusEl.style.color = '#dc2626';
+        statusEl.textContent = '🛑 Đã dừng lại!';
+        updateAutoSignUIState(false);
+    });
+
+    clearLogBtn.addEventListener('click', (e) => {
+        e.preventDefault(); e.stopPropagation();
+        logBox.textContent = 'Nhật ký đã được xóa.';
+        statusEl.textContent = 'Trạng thái: Sẵn sàng';
+        statusEl.style.color = '#1d4ed8';
+        renderProgress({ current: 0, total: 0, percent: 0, label: 'Tiến độ: Sẵn sàng' });
+        storageSet({
+            autoLogs: [],
+            currentStatus: 'Trạng thái: Sẵn sàng',
+            progressData: { current: 0, total: 0, percent: 0, label: 'Tiến độ: Sẵn sàng' }
+        });
+    });
+
+    if (addRowBtn) addRowBtn.addEventListener('click', () => {
+        const idx = taskBody.querySelectorAll('tr').length;
+        const newRow = createTaskRow('', '', idx);
+        taskBody.appendChild(newRow);
+        newRow.querySelector('.lop-input')?.focus();
+        saveAutoSignData();
+    });
+
+    // ==================== MODULE 2: SƠ KẾT GVCN ====================
+    const soKetBtn = document.getElementById('soKetBtn');
+    const soKetResetBtn = document.getElementById('soKetResetBtn');
+    const soKetOpenKhtBtn = document.getElementById('soKetOpenKhtBtn');
+    const soKetStatus = document.getElementById('soKetStatus');
+    const soKetAutoEnabled = document.getElementById('soKetAutoEnabled');
+
+    const soKetFields = [
+        'tuTuan', 'denTuan', 'xepLoaiChung',
+        'min_di_muon', 'max_di_muon', 'min_bo_tiet', 'max_bo_tiet',
+        'min_chuan_bi', 'max_chuan_bi', 'min_duoi_5', 'max_duoi_5',
+        'min_yeu_kem', 'max_yeu_kem', 'min_thai_do', 'max_thai_do',
+        'min_diem_tot', 'max_diem_tot', 'min_viec_tot', 'max_viec_tot',
+        'min_khen', 'max_khen', 'min_phe_binh', 'max_phe_binh',
+        'min_tiet_trong', 'max_tiet_trong', 'min_tu_quan', 'max_tu_quan'
+    ];
+
+    const soKetDefaults = {
+        autoEnabled: true,
+        tuTuan: '1', denTuan: '4', xepLoaiChung: 'Tốt',
+        min_di_muon: '0', max_di_muon: '3', min_bo_tiet: '0', max_bo_tiet: '1',
+        min_chuan_bi: '0', max_chuan_bi: '2', min_duoi_5: '0', max_duoi_5: '3',
+        min_yeu_kem: '0', max_yeu_kem: '1', min_thai_do: '0', max_thai_do: '2',
+        min_diem_tot: '3', max_diem_tot: '7', min_viec_tot: '2', max_viec_tot: '6',
+        min_khen: '1', max_khen: '5', min_phe_binh: '0', max_phe_binh: '4',
+        min_tiet_trong: '0', max_tiet_trong: '2', min_tu_quan: '0', max_tu_quan: '3'
+    };
+
+    function applySoKetConfig(cfg) {
+        if (soKetAutoEnabled) {
+            soKetAutoEnabled.checked = !(cfg && cfg.autoEnabled === false);
+        }
+        soKetFields.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) {
+                el.value = cfg && cfg[id] !== undefined ? cfg[id] : soKetDefaults[id];
+            }
+        });
+    }
+
+    function collectSoKetConfig() {
+        const cfg = { autoEnabled: soKetAutoEnabled ? soKetAutoEnabled.checked : true };
+        soKetFields.forEach(id => {
+            const el = document.getElementById(id);
+            if (el) cfg[id] = el.value;
+        });
+        return cfg;
+    }
+
+    function saveSoKetConfig() {
+        return storageSet({ soKetConfigV2: collectSoKetConfig() });
+    }
+
+    soKetFields.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) {
+            el.addEventListener('input', saveSoKetConfig);
+            el.addEventListener('change', saveSoKetConfig);
+        }
+    });
+
+    if (soKetAutoEnabled) {
+        soKetAutoEnabled.addEventListener('change', async () => {
+            await saveSoKetConfig();
+            const isOn = soKetAutoEnabled.checked;
+            soKetStatus.textContent = isOn
+                ? '✅ Đang BẬT tự động điền khi mở bảng Sơ kết hàng tuần.'
+                : '⏸️ Đã TẮT tự động điền. Bạn vẫn có thể bấm nút điền bên trên.';
+            showToast(isOn ? 'Đã bật tự động Sơ kết' : 'Đã tắt tự động Sơ kết');
+        });
+    }
+
+    if (soKetOpenKhtBtn) {
+        soKetOpenKhtBtn.addEventListener('click', () => {
+            if (!hasChromeRuntime) return;
+            soKetOpenKhtBtn.disabled = true;
+            const prevTxt = soKetOpenKhtBtn.textContent;
+            soKetOpenKhtBtn.textContent = '⏳ Đang mở...';
+            if (soKetStatus) soKetStatus.textContent = '🔄 Đang mở Sổ chủ nhiệm → Kế hoạch tháng...';
+            chrome.runtime.sendMessage({ action: 'OPEN_KE_HOACH_THANG' }, (response) => {
+                soKetOpenKhtBtn.disabled = false;
+                soKetOpenKhtBtn.textContent = prevTxt;
+                if (chrome.runtime.lastError || !response?.success || !response?.result?.ok) {
+                    const err = chrome.runtime.lastError?.message || response?.error || response?.result?.error || 'Không mở được Kế hoạch tháng.';
+                    if (soKetStatus) soKetStatus.textContent = '❌ ' + err;
+                    return;
+                }
+                if (soKetStatus) soKetStatus.textContent = '✅ Đã mở Kế hoạch tháng (Sơ kết hàng tuần).';
+                showToast('Đã mở Kế hoạch tháng');
+            });
+        });
+    }
+
+    if (soKetResetBtn) soKetResetBtn.addEventListener('click', async () => {
+        applySoKetConfig(soKetDefaults);
+        await saveSoKetConfig();
+        soKetStatus.textContent = '↺ Đã khôi phục cấu hình Sơ kết mặc định.';
+        showToast('Đã đặt lại mặc định');
+    });
+
+    soKetBtn.addEventListener('click', async () => {
+        await saveSoKetConfig();
+        soKetStatus.textContent = '🔄 Đang điền bảng Sơ kết...';
+        if (hasChromeRuntime) {
+            chrome.runtime.sendMessage({ action: 'RUN_SO_KET' }, (response) => {
+                if (chrome.runtime.lastError || (response && !response.success)) {
+                    soKetStatus.textContent = '❌ Lỗi: ' + (chrome.runtime.lastError?.message || response?.error || 'Không thể chạy script');
+                    return;
+                }
+                const r = response?.result;
+                if (r && r.countFilled > 0) {
+                    soKetStatus.textContent = `✅ Đã điền xong ${r.countFilled} ô (Tuần ${r.tuTuan} → Tuần ${r.denTuan})!`;
+                    showToast(`Đã điền ${r.countFilled} ô Sơ kết`);
+                } else {
+                    soKetStatus.textContent = '⚠️ Không tìm thấy ô bảng Sơ kết trên màn hình hiện tại. Hãy mở đúng bảng Sơ kết hàng tuần!';
+                }
+            });
+        }
+    });
+
+    // ==================== MODULE 3: UP GIÁO ÁN ====================
+    const upGaEnabledToggle = document.getElementById('upGaEnabledToggle');
+    const loaiGiaoAnInput = document.getElementById('loaiGiaoAn');
+    const toChuyenMonInput = document.getElementById('toChuyenMon');
+    const doLechTuanInput = document.getElementById('doLechTuan');
+    const upgaTableBody = document.getElementById('upga-table-body');
+    const upGaAddRowBtn = document.getElementById('upGaAddRowBtn');
+    const upGaSyncHocKy = document.getElementById('upGaSyncHocKy');
+    const syncUpGaFromLbgBtn = document.getElementById('syncUpGaFromLbgBtn');
+    const upGaSaveBtn = document.getElementById('upGaSaveBtn');
+    const upGaStatus = document.getElementById('upGaStatus');
+
+    function renumberUpGaRows() {
+        Array.from(upgaTableBody.rows).forEach((tr, idx) => {
+            const sttCell = tr.querySelector('.stt-cell');
+            if (sttCell) sttCell.textContent = String(idx + 1);
+        });
+    }
+
+    function createUpGaRow(rowData = {}, index = 0) {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td class="stt-cell" style="color:#64748b;font-weight:600;">${index + 1}</td>
+            <td><input type="text" class="mon" value="${escapeAttr(rowData.mon)}" placeholder="Tin học"></td>
+            <td><input type="text" class="phan-mon" value="${escapeAttr(rowData.phanMon)}" placeholder=""></td>
+            <td><input type="text" class="khoi" value="${escapeAttr(rowData.khoi)}" placeholder="7"></td>
+            <td><input type="text" class="lop-day" value="${escapeAttr(rowData.lopDay)}" placeholder="7A1,7A2"></td>
+            <td><input type="text" class="so-tiet" value="${escapeAttr(rowData.soTiet)}" placeholder="2"></td>
+            <td><button type="button" class="del-row-btn" title="Xóa dòng này">✕</button></td>
+        `;
+
+        tr.querySelector('.del-row-btn').addEventListener('click', () => {
+            if (upgaTableBody.rows.length > 1) {
+                tr.remove();
+                renumberUpGaRows();
+            } else {
+                tr.querySelectorAll('input').forEach(inp => inp.value = '');
+            }
+            saveUpGaData(false);
+        });
+        return tr;
+    }
+
+    function renderUpGaRows(rowsArray) {
+        const count = Math.max(Array.isArray(rowsArray) ? rowsArray.length : 0, 20);
+        upgaTableBody.innerHTML = '';
+        for (let i = 0; i < count; i++) {
+            upgaTableBody.appendChild(createUpGaRow(rowsArray?.[i] || {}, i));
+        }
+    }
+
+    function collectUpGaState() {
+        const vneduConfig = {
+            loaiGiaoAn: loaiGiaoAnInput.value,
+            toChuyenMon: toChuyenMonInput.value,
+            doLechTuan: doLechTuanInput.value
+        };
+
+        const vneduRows = Array.from(upgaTableBody.rows).map(row => ({
+            mon: row.querySelector('.mon').value,
+            phanMon: row.querySelector('.phan-mon').value,
+            khoi: row.querySelector('.khoi').value,
+            lopDay: row.querySelector('.lop-day').value,
+            soTiet: row.querySelector('.so-tiet').value
+        }));
+
+        return {
+            vneduConfig,
+            vneduRows,
+            upGaEnabled: upGaEnabledToggle.checked
+        };
+    }
+
+    async function saveUpGaData(showBanner = false) {
+        await storageSet(collectUpGaState());
+        if (showBanner) {
+            upGaStatus.textContent = '✅ Đã lưu thông tin Giáo án thành công!';
+            showToast('Đã lưu cấu hình Giáo án');
+            setTimeout(() => {
+                upGaStatus.textContent = 'Sẵn sàng — Dữ liệu tự động lưu khi bạn chỉnh sửa.';
+            }, 2500);
+        }
+    }
+
+    const lbgSyncSummary = document.getElementById('lbgSyncSummary');
+    const lbgViewerModal = document.getElementById('lbgViewerModal');
+    const closeLbgModalBtn = document.getElementById('closeLbgModalBtn');
+    const lbgModalTitle = document.getElementById('lbgModalTitle');
+    const lbgModalMeta = document.getElementById('lbgModalMeta');
+    const lbgModalParsedBody = document.getElementById('lbgModalParsedBody');
+    const lbgModalRawBody = document.getElementById('lbgModalRawBody');
+    const lbgModalApplyBtn = document.getElementById('lbgModalApplyBtn');
+    const lbgModalCopyJsonBtn = document.getElementById('lbgModalCopyJsonBtn');
+    let cachedLbgSyncMeta = null;
+
+    function escHtmlLbg(s) {
+        return String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function renderLbgSyncBadge(meta) {
+        cachedLbgSyncMeta = meta || null;
+        if (!lbgSyncSummary) return;
+        lbgSyncSummary.classList.remove('ok', 'warn', 'err');
+        if (!meta) {
+            lbgSyncSummary.textContent = '📅 LBG: Chưa tải — Bấm "Lấy từ LBG" hoặc F5 trang vnEdu';
+            return;
+        }
+        if (meta.status === 'loading') {
+            lbgSyncSummary.textContent = `⏳ ${meta.message || 'Đang tải Lịch báo giảng...'}`;
+            return;
+        }
+        if (meta.status === 'ok') {
+            lbgSyncSummary.classList.add('ok');
+            lbgSyncSummary.textContent = `✅ LBG HK${meta.hocKy || '1'}: ${meta.assignmentCount || 0} môn/khối (${meta.totalRawRows || 0} dòng gốc, ${meta.format || ''}) — Bấm xem`;
+            return;
+        }
+        if (meta.status === 'empty') {
+            lbgSyncSummary.classList.add('warn');
+            lbgSyncSummary.textContent = `⚠️ LBG HK${meta.hocKy || '1'}: 0 phân công (${meta.totalRawRows || 0} dòng gốc) — Bấm xem chi tiết`;
+            return;
+        }
+        lbgSyncSummary.classList.add('err');
+        lbgSyncSummary.textContent = `❌ Lỗi LBG: ${meta.message || 'Không tải được'} — Bấm xem`;
+    }
+
+    function openLbgViewerModal() {
+        if (!lbgViewerModal) return;
+        const m = cachedLbgSyncMeta;
+        if (!m) {
+            lbgModalTitle.textContent = '📅 Chi tiết Lịch báo giảng';
+            lbgModalMeta.innerHTML = 'Chưa có dữ liệu Lịch báo giảng nào được tải. Hãy bấm nút <b>🔄 Lấy từ LBG</b> hoặc tải lại trang vnEdu (F5).';
+            lbgModalParsedBody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#94a3b8;">Trống</td></tr>';
+            lbgModalRawBody.innerHTML = '<tr><td style="text-align:center;color:#94a3b8;">Trống</td></tr>';
+        } else {
+            lbgModalTitle.textContent = `📅 Chi tiết Lịch báo giảng HK${m.hocKy || '1'} (${m.updatedAt || ''})`;
+            lbgModalMeta.innerHTML =
+                `<b>Trạng thái:</b> ${escHtmlLbg(m.message || m.status)}<br>` +
+                `<b>ID GV:</b> <code>${escHtmlLbg(m.gvId || '—')}</code> | <b>Năm học:</b> ${escHtmlLbg(m.year || '—')} | ` +
+                `<b>HTTP:</b> ${escHtmlLbg(m.httpStatus || '—')} | <b>Định dạng:</b> ${escHtmlLbg(m.format || '—')} | <b>Dung lượng:</b> ${escHtmlLbg(m.bytes || 0)} bytes`;
+
+            const rows = Array.isArray(m.assignments) ? m.assignments : [];
+            if (rows.length > 0) {
+                lbgModalParsedBody.innerHTML = rows.map(r =>
+                    `<tr><td><b>${escHtmlLbg(r.mon)}</b></td><td>${escHtmlLbg(r.phanMon)}</td><td style="text-align:center;">${escHtmlLbg(r.khoi)}</td><td>${escHtmlLbg(r.lopDay)}</td><td style="text-align:center;">${escHtmlLbg(r.soTiet)}</td></tr>`
+                ).join('');
+            } else {
+                lbgModalParsedBody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#b45309;">Chưa trích được dòng phân công nào (xem dữ liệu gốc bên dưới)</td></tr>';
+            }
+
+            const raw = Array.isArray(m.rawPreview) ? m.rawPreview : [];
+            if (raw.length > 0) {
+                lbgModalRawBody.innerHTML = raw.map((r, i) =>
+                    `<tr><td style="background:#f8fafc;color:#64748b;">${i + 1}</td>${r.slice(0, 12).map(c => `<td>${escHtmlLbg(c)}</td>`).join('')}</tr>`
+                ).join('');
+            } else {
+                lbgModalRawBody.innerHTML = '<tr><td style="text-align:center;color:#94a3b8;">Không có dòng dữ liệu gốc</td></tr>';
+            }
+        }
+        lbgViewerModal.style.display = 'flex';
+    }
+
+    if (lbgSyncSummary) lbgSyncSummary.addEventListener('click', openLbgViewerModal);
+    if (closeLbgModalBtn) closeLbgModalBtn.addEventListener('click', () => { lbgViewerModal.style.display = 'none'; });
+    if (lbgViewerModal) lbgViewerModal.addEventListener('click', (e) => { if (e.target === lbgViewerModal) lbgViewerModal.style.display = 'none'; });
+
+    if (lbgModalApplyBtn) {
+        lbgModalApplyBtn.addEventListener('click', async () => {
+            const rows = cachedLbgSyncMeta?.assignments || [];
+            if (!rows.length) {
+                showToast('⚠️ Chưa có dữ liệu phân công từ LBG để áp dụng', true);
+                return;
+            }
+            renderUpGaRows(rows);
+            await saveUpGaData(false);
+            upGaStatus.textContent = `✅ Đã áp dụng ${rows.length} dòng phân công từ LBG vào bảng Giáo án!`;
+            showToast(`✅ Đã áp dụng ${rows.length} dòng từ LBG`);
+            lbgViewerModal.style.display = 'none';
+        });
+    }
+
+    if (lbgModalCopyJsonBtn) {
+        lbgModalCopyJsonBtn.addEventListener('click', () => {
+            const txt = JSON.stringify(cachedLbgSyncMeta || {}, null, 2);
+            navigator.clipboard?.writeText(txt).then(() => showToast('📋 Đã copy JSON chi tiết LBG!'));
+        });
+    }
+
+    if (syncUpGaFromLbgBtn) {
+        syncUpGaFromLbgBtn.addEventListener('click', () => {
+            const hk = upGaSyncHocKy ? upGaSyncHocKy.value : '1';
+            syncUpGaFromLbgBtn.disabled = true;
+            syncUpGaFromLbgBtn.textContent = '⏳ Đang lấy...';
+            upGaStatus.textContent = `🔄 Đang tải Lịch báo giảng HK${hk} từ vnEdu...`;
+            if (hasChromeRuntime) {
+                chrome.runtime.sendMessage({ action: 'SYNC_UPGA_FROM_LBG', hocKy: hk }, (response) => {
+                    syncUpGaFromLbgBtn.disabled = false;
+                    syncUpGaFromLbgBtn.textContent = '🔄 Lấy từ LBG';
+                    if (chrome.runtime.lastError || !response || !response.success) {
+                        const msg = chrome.runtime.lastError?.message || response?.error || 'Không thể kết nối tab vnEdu';
+                        upGaStatus.textContent = '❌ ' + msg;
+                        showToast('❌ ' + msg, true);
+                        return;
+                    }
+                    const r = response.result;
+                    if (r && r.ok) {
+                        upGaStatus.textContent = `✅ Đã đồng bộ ${r.count} dòng phân công từ Lịch báo giảng HK${r.hocKy}!`;
+                        showToast(`✅ Đã lấy ${r.count} dòng từ LBG HK${r.hocKy}`);
+                    } else {
+                        const err = r?.error || 'Không lấy được dữ liệu Lịch báo giảng';
+                        upGaStatus.textContent = '⚠️ ' + err;
+                        showToast('⚠️ ' + err, true);
+                    }
+                });
+            } else {
+                syncUpGaFromLbgBtn.disabled = false;
+                syncUpGaFromLbgBtn.textContent = '🔄 Lấy từ LBG';
+            }
+        });
+    }
+
+    upGaAddRowBtn.addEventListener('click', () => {
+        const newRow = createUpGaRow({}, upgaTableBody.rows.length);
+        upgaTableBody.appendChild(newRow);
+        newRow.querySelector('.mon')?.focus();
+        saveUpGaData(false);
+    });
+
+    upGaSaveBtn.addEventListener('click', () => saveUpGaData(true));
+    [loaiGiaoAnInput, toChuyenMonInput, doLechTuanInput].forEach(el => {
+        el.addEventListener('input', () => saveUpGaData(false));
+    });
+    upgaTableBody.addEventListener('input', () => saveUpGaData(false));
+    upGaEnabledToggle.addEventListener('change', () => {
+        saveUpGaData(false);
+        showToast(upGaEnabledToggle.checked ? 'Đã bật kéo thả Giáo án' : 'Đã tắt kéo thả Giáo án');
+    });
+
+    // ==================== MODULE 4: XUẤT LỊCH BÁO GIẢNG ====================
+    const lbgAutoEnabled = document.getElementById('lbgAutoEnabled');
+    const lbgChucVuBGH = document.getElementById('lbgChucVuBGH');
+    const lbgTenBGH = document.getElementById('lbgTenBGH');
+    const lbgChucVuTCM = document.getElementById('lbgChucVuTCM');
+    const lbgTenTCM = document.getElementById('lbgTenTCM');
+    const lbgFillNowBtn = document.getElementById('lbgFillNowBtn');
+    const lbgResetBtn = document.getElementById('lbgResetBtn');
+    const lbgStatus = document.getElementById('lbgStatus');
+    const lbgKetChuyenTuan = document.getElementById('lbgKetChuyenTuan');
+    const lbgKetChuyenNgay = document.getElementById('lbgKetChuyenNgay');
+    const lbgFolderTree = document.getElementById('lbgFolderTree');
+    const lbgSelectedFolderBar = document.getElementById('lbgSelectedFolderBar');
+    const lbgFolderSearch = document.getElementById('lbgFolderSearch');
+    const lbgFolderPickerBody = document.getElementById('lbgFolderPickerBody');
+    const lbgFolderTreeLabel = document.getElementById('lbgFolderTreeLabel');
+    const lbgOpenFolderBtn = document.getElementById('lbgOpenFolderBtn');
+    const lbgLoadFoldersBtn = document.getElementById('lbgLoadFoldersBtn');
+    const lbgKetChuyenBtn = document.getElementById('lbgKetChuyenBtn');
+    const lbgCheckApprovalBtn = document.getElementById('lbgCheckApprovalBtn');
+    const lbgApprovalBanner = document.getElementById('lbgApprovalBanner');
+
+    const LBG_CHECKBOX_MAP = [
+        { id: 'lbg_cb_bo_buoi', label: 'Bỏ các các buổi không có tiết', defaultVal: true },
+        { id: 'lbg_cb_an_phan_mon', label: 'Ẩn cột phân môn', defaultVal: false },
+        { id: 'lbg_cb_gv_ky', label: 'Hiển thị phần Giáo viên ký', defaultVal: true },
+        { id: 'lbg_cb_tcm_ky', label: 'Hiển thị phần TCM ký', defaultVal: true },
+        { id: 'lbg_cb_ld_ky', label: 'Hiển thị phần Lãnh đạo ký', defaultVal: true },
+        { id: 'lbg_cb_nx_tcm', label: 'Hiển thị phần nhận xét của Tổ chuyên môn', defaultVal: true },
+        { id: 'lbg_cb_nx_ld', label: 'Hiển thị phần nhận xét của Lãnh đạo', defaultVal: true }
+    ];
+
+    const lbgDefaults = {
+        autoEnabled: true,
+        chucVuBGH: 'Phó Hiệu trưởng',
+        tenBGH: 'Nguyễn Văn Khang',
+        chucVuTCM: 'Tổ trưởng chuyên môn',
+        tenTCM: 'Nguyễn Văn Ngọc',
+        checkboxes: Object.fromEntries(LBG_CHECKBOX_MAP.map(item => [item.label, item.defaultVal]))
+    };
+
+    function applyLbgConfig(cfg) {
+        const merged = cfg || lbgDefaults;
+        lbgAutoEnabled.checked = merged.autoEnabled !== false;
+        lbgChucVuBGH.value = merged.chucVuBGH !== undefined ? merged.chucVuBGH : lbgDefaults.chucVuBGH;
+        lbgTenBGH.value = merged.tenBGH !== undefined ? merged.tenBGH : lbgDefaults.tenBGH;
+        lbgChucVuTCM.value = merged.chucVuTCM !== undefined ? merged.chucVuTCM : lbgDefaults.chucVuTCM;
+        lbgTenTCM.value = merged.tenTCM !== undefined ? merged.tenTCM : lbgDefaults.tenTCM;
+
+        const cbs = merged.checkboxes || {};
+        LBG_CHECKBOX_MAP.forEach(item => {
+            const el = document.getElementById(item.id);
+            if (el) {
+                el.checked = cbs[item.label] !== undefined ? Boolean(cbs[item.label]) : item.defaultVal;
+            }
+        });
+        if (lbgKetChuyenTuan && merged.ketChuyenTuan) {
+            lbgKetChuyenTuan.value = String(merged.ketChuyenTuan);
+            syncLbgKetChuyenDateForWeek(merged.ketChuyenTuan);
+        }
+        if (merged.ketChuyenFolderId) {
+            selectedKySoFolderId = String(merged.ketChuyenFolderId);
+            selectedKySoFolderPath = String(merged.ketChuyenFolderPath || '');
+            updateSelectedKySoFolderBar();
+        }
+        if (typeof setKySoTreeCollapsed === 'function') {
+            setKySoTreeCollapsed(merged.ketChuyenTreeCollapsed === true, false);
+        }
+    }
+
+    function collectLbgConfig() {
+        const checkboxes = {};
+        LBG_CHECKBOX_MAP.forEach(item => {
+            const el = document.getElementById(item.id);
+            checkboxes[item.label] = el ? el.checked : item.defaultVal;
+        });
+
+        return {
+            autoEnabled: lbgAutoEnabled.checked,
+            chucVuBGH: lbgChucVuBGH.value.trim(),
+            tenBGH: lbgTenBGH.value.trim(),
+            chucVuTCM: lbgChucVuTCM.value.trim(),
+            tenTCM: lbgTenTCM.value.trim(),
+            ketChuyenTuan: lbgKetChuyenTuan ? lbgKetChuyenTuan.value : '',
+            ketChuyenFolderId: selectedKySoFolderId || '',
+            ketChuyenFolderPath: selectedKySoFolderPath || '',
+            ketChuyenTreeCollapsed: isKySoTreeCollapsed === true,
+            checkboxes
+        };
+    }
+
+    function saveLbgConfig() {
+        return storageSet({ lbgConfig: collectLbgConfig() });
+    }
+
+    lbgAutoEnabled.addEventListener('change', async () => {
+        await saveLbgConfig();
+        const isOn = lbgAutoEnabled.checked;
+        lbgStatus.textContent = isOn
+            ? '✅ Đang BẬT tự động điền khi mở cửa sổ "Xuất lịch báo giảng".'
+            : '⏸️ Đã TẮT tự động điền. Bạn vẫn có thể bấm nút "Điền ngay" bên trên.';
+        showToast(isOn ? 'Đã bật tự động Lịch BG' : 'Đã tắt tự động Lịch BG');
+    });
+
+    [lbgChucVuBGH, lbgTenBGH, lbgChucVuTCM, lbgTenTCM].forEach(el => {
+        el.addEventListener('input', saveLbgConfig);
+    });
+
+    LBG_CHECKBOX_MAP.forEach(item => {
+        const el = document.getElementById(item.id);
+        if (el) el.addEventListener('change', saveLbgConfig);
+    });
+
+
+    // --- Kết chuyển Lịch báo giảng (Cây thư mục + / - tự tải theo cấp) ---
+    let cachedSchoolWeeksForLbg = [];
+    let selectedKySoFolderId = '';
+    let selectedKySoFolderPath = '';
+    let kySoRootIds = [];
+    const kySoNodeMap = new Map(); // id -> { id, name, path, leaf, loaded, expanded, loading, childIds: [] }
+    let hasAutoLoadedKySoRoot = false;
+    let isKySoTreeCollapsed = false;
+
+    function setKySoTreeCollapsed(collapsed, save = false) {
+        isKySoTreeCollapsed = collapsed === true;
+        if (lbgFolderPickerBody) {
+            lbgFolderPickerBody.style.display = isKySoTreeCollapsed ? 'none' : '';
+        }
+        if (lbgFolderTreeLabel) {
+            lbgFolderTreeLabel.innerHTML = isKySoTreeCollapsed
+                ? 'Cây thư mục kết chuyển <span style="font-weight:600;color:#2563eb;">(đang thu gọn — bấm để mở)</span>'
+                : 'Cây thư mục kết chuyển <span style="font-weight:500;color:#64748b;">(bấm để thu gọn)</span>';
+        }
+        if (save) saveLbgConfig();
+    }
+
+    let cachedLbgApprovalStatus = null;
+    let hasAutoCheckedLbgApproval = false;
+
+    function renderLbgKetChuyenWeekOptions(preferredWeek = '') {
+        if (!lbgKetChuyenTuan) return;
+        const curVal = String(preferredWeek || lbgKetChuyenTuan.value || '');
+        const statusMap = cachedLbgApprovalStatus?.weekStatusMap || {};
+        lbgKetChuyenTuan.innerHTML = Array.from({ length: 40 }, (_, i) => {
+            const w = i + 1;
+            const st = statusMap[w];
+            let suffix = '';
+            if (st?.bghApproved) suffix = ' — ✅ BGH đã duyệt';
+            else if (st?.tcmApproved) suffix = ' — 🟡 TCM đã duyệt';
+            else if (st) suffix = ' — ⏳ Chưa duyệt';
+            return `<option value="${w}">Tuần ${w}${suffix}</option>`;
+        }).join('');
+        if (curVal && Array.from(lbgKetChuyenTuan.options).some(o => o.value === curVal)) {
+            lbgKetChuyenTuan.value = curVal;
+        }
+    }
+
+    function applyLbgApprovalStatusUI(res, autoSelectApproved = false) {
+        cachedLbgApprovalStatus = res || null;
+        renderLbgKetChuyenWeekOptions();
+        if (!lbgApprovalBanner) return;
+        if (!res || !res.ok) {
+            lbgApprovalBanner.textContent = 'ℹ️ Bấm "✅ Kiểm tra duyệt" để xem BGH đã duyệt LBG tới tuần nào.';
+            lbgApprovalBanner.style.color = '#475569';
+            lbgApprovalBanner.style.background = '#f8fafc';
+            lbgApprovalBanner.style.borderColor = '#e2e8f0';
+            return;
+        }
+        if (res.maxBghWeek > 0) {
+            const baseTxt = `✅ BGH đã duyệt tới: Tuần ${res.maxBghWeek}${res.maxTcmWeek > res.maxBghWeek ? ` (TCM: Tuần ${res.maxTcmWeek})` : ''}`;
+            const hasFolderCheck = res.transferredWeeksChecked === true;
+            const maxTr = Number(res.maxTransferredWeek) || 0;
+            const missingList = Array.isArray(res.missingTransferWeeks) ? res.missingTransferWeeks : [];
+            if (hasFolderCheck && maxTr < res.maxBghWeek) {
+                const missHint = missingList.length > 0 && missingList.length <= 4
+                    ? `thiếu Tuần ${missingList.join(', ')}`
+                    : `mới kết chuyển tới Tuần ${maxTr}`;
+                lbgApprovalBanner.textContent = `${baseTxt} • ⚠️ Chưa kết chuyển đủ (${missHint}!)`;
+                lbgApprovalBanner.style.color = '#b45309';
+                lbgApprovalBanner.style.background = '#fffbeb';
+                lbgApprovalBanner.style.borderColor = '#f59e0b';
+                if (autoSelectApproved && lbgKetChuyenTuan) {
+                    const nextMissing = missingList.length > 0 ? missingList[missingList.length - 1] : res.maxBghWeek;
+                    lbgKetChuyenTuan.value = String(nextMissing);
+                    syncLbgKetChuyenDateForWeek(nextMissing);
+                }
+            } else if (hasFolderCheck && maxTr >= res.maxBghWeek) {
+                lbgApprovalBanner.textContent = `${baseTxt} • 📁 Đã kết chuyển đủ (tới Tuần ${maxTr})`;
+                lbgApprovalBanner.style.color = '#047857';
+                lbgApprovalBanner.style.background = '#ecfdf5';
+                lbgApprovalBanner.style.borderColor = '#a7f3d0';
+                if (autoSelectApproved && lbgKetChuyenTuan) {
+                    lbgKetChuyenTuan.value = String(res.maxBghWeek);
+                    syncLbgKetChuyenDateForWeek(res.maxBghWeek);
+                }
+            } else {
+                lbgApprovalBanner.textContent = baseTxt;
+                lbgApprovalBanner.style.color = '#047857';
+                lbgApprovalBanner.style.background = '#ecfdf5';
+                lbgApprovalBanner.style.borderColor = '#a7f3d0';
+                if (autoSelectApproved && lbgKetChuyenTuan) {
+                    lbgKetChuyenTuan.value = String(res.maxBghWeek);
+                    syncLbgKetChuyenDateForWeek(res.maxBghWeek);
+                }
+            }
+        } else if (res.maxTcmWeek > 0) {
+            lbgApprovalBanner.textContent = `🟡 TCM đã duyệt tới Tuần ${res.maxTcmWeek} — BGH chưa duyệt tuần nào (đã kiểm tra 1→${res.maxCheckedWeek})`;
+            lbgApprovalBanner.style.color = '#b45309';
+            lbgApprovalBanner.style.background = '#fffbeb';
+            lbgApprovalBanner.style.borderColor = '#fde68a';
+        } else {
+            lbgApprovalBanner.textContent = `⏳ Chưa ghi nhận tuần nào BGH đã duyệt (đã kiểm tra Tuần 1→${res.maxCheckedWeek})`;
+            lbgApprovalBanner.style.color = '#475569';
+            lbgApprovalBanner.style.background = '#f8fafc';
+            lbgApprovalBanner.style.borderColor = '#cbd5e1';
+        }
+    }
+
+    function checkLbgApprovalStatus(isManual = false) {
+        if (!hasChromeRuntime) return;
+        hasAutoCheckedLbgApproval = true;
+        if (lbgCheckApprovalBtn) {
+            lbgCheckApprovalBtn.disabled = true;
+            lbgCheckApprovalBtn.textContent = '⏳ Đang kiểm...';
+        }
+        if (lbgApprovalBanner) {
+            lbgApprovalBanner.textContent = '⏳ Đang kiểm tra trạng thái BGH duyệt từng tuần LBG...';
+        }
+        chrome.runtime.sendMessage({ action: 'CHECK_LBG_APPROVAL_STATUS', options: { folderId: selectedKySoFolderId || '' } }, (response) => {
+            if (lbgCheckApprovalBtn) {
+                lbgCheckApprovalBtn.disabled = false;
+                lbgCheckApprovalBtn.textContent = '✅ Kiểm tra duyệt';
+            }
+            if (chrome.runtime.lastError || !response?.success || !response?.result?.ok) {
+                const err = chrome.runtime.lastError?.message || response?.error || response?.result?.error || 'Không kiểm tra được trạng thái duyệt.';
+                if (lbgApprovalBanner) {
+                    lbgApprovalBanner.textContent = '⚠️ ' + err;
+                    lbgApprovalBanner.style.color = '#b45309';
+                }
+                return;
+            }
+            applyLbgApprovalStatusUI(response.result, isManual);
+            if (isManual && response.result.maxBghWeek > 0) {
+                showToast(`BGH đã duyệt tới Tuần ${response.result.maxBghWeek}`);
+            }
+        });
+    }
+
+    renderLbgKetChuyenWeekOptions();
+
+    function updateSelectedKySoFolderBar() {
+        if (!lbgSelectedFolderBar) return;
+        if (selectedKySoFolderId) {
+            lbgSelectedFolderBar.textContent = `📁 Đã chọn: ${selectedKySoFolderPath || ('ID ' + selectedKySoFolderId)}`;
+            lbgSelectedFolderBar.style.color = '#1e40af';
+            lbgSelectedFolderBar.style.background = '#eff6ff';
+            lbgSelectedFolderBar.style.borderColor = '#93c5fd';
+        } else {
+            lbgSelectedFolderBar.textContent = '📁 Chưa chọn thư mục — bấm vào tên thư mục bên dưới để chọn';
+            lbgSelectedFolderBar.style.color = '#475569';
+            lbgSelectedFolderBar.style.background = '#f8fafc';
+            lbgSelectedFolderBar.style.borderColor = '#cbd5e1';
+        }
+    }
+
+    function syncLbgKetChuyenDateForWeek(weekNum) {
+        if (!lbgKetChuyenNgay) return;
+        const w = parseInt(weekNum, 10) || 0;
+        const sw = cachedSchoolWeeksForLbg.find(x => Number(x?.tuan || x?.week || x?.id) === w);
+        if (sw?.tuNgay && /^\d{2}\/\d{2}\/\d{4}$/.test(String(sw.tuNgay).trim())) {
+            lbgKetChuyenNgay.value = String(sw.tuNgay).trim();
+            return;
+        }
+        if (sw?.startMs) {
+            const d = new Date(sw.startMs);
+            lbgKetChuyenNgay.value = `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+            return;
+        }
+        const ls = (cachedKhdhData?.lessons || []).find(l => parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10) === w && l.ngayFull);
+        if (ls?.ngayFull) {
+            lbgKetChuyenNgay.value = ls.ngayFull;
+        }
+    }
+
+    function normSearchVn(str) {
+        return String(str || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim();
+    }
+
+    function registerKySoNodesRecursive(items, parentPath, targetChildIds) {
+        for (const item of items) {
+            const fullPath = parentPath ? `${parentPath} / ${item.name}` : item.name;
+            const existing = kySoNodeMap.get(item.id);
+            const hasInlineChildren = Array.isArray(item.children) && item.children.length > 0;
+            const nodeObj = {
+                id: item.id,
+                name: item.name,
+                path: fullPath,
+                leaf: item.leaf === true && !hasInlineChildren,
+                loaded: hasInlineChildren ? true : (existing ? existing.loaded : false),
+                expanded: existing ? existing.expanded : false,
+                loading: false,
+                childIds: existing && !hasInlineChildren ? existing.childIds : []
+            };
+            kySoNodeMap.set(item.id, nodeObj);
+            targetChildIds.push(item.id);
+            if (hasInlineChildren) {
+                registerKySoNodesRecursive(item.children, fullPath, nodeObj.childIds);
+            }
+        }
+    }
+
+    function renderKySoFolderTree() {
+        if (!lbgFolderTree) return;
+        if (kySoRootIds.length === 0) {
+            lbgFolderTree.innerHTML = '<div class="lbg-tree-empty">Chưa có dữ liệu thư mục — bấm <b>🔄 Tải thư mục</b>.</div>';
+            return;
+        }
+        const qNorm = normSearchVn(lbgFolderSearch ? lbgFolderSearch.value : '');
+        const rowsHtml = [];
+
+        const branchHasMatch = (id) => {
+            if (!qNorm) return true;
+            const n = kySoNodeMap.get(id);
+            if (!n) return false;
+            if (normSearchVn(n.name).includes(qNorm) || normSearchVn(n.path).includes(qNorm)) return true;
+            return n.childIds.some(cid => branchHasMatch(cid));
+        };
+
+        const renderBranch = (ids, depth) => {
+            for (const id of ids) {
+                const node = kySoNodeMap.get(id);
+                if (!node) continue;
+                if (qNorm && !branchHasMatch(id)) continue;
+                const isSel = String(node.id) === String(selectedKySoFolderId);
+                const padLeft = 4 + depth * 18;
+                let toggleHtml = '';
+                if (node.loading) {
+                    toggleHtml = `<button type="button" class="lbg-tree-toggle" data-toggle-id="${escKhdh(node.id)}" disabled>…</button>`;
+                } else if (node.leaf) {
+                    toggleHtml = `<span class="lbg-tree-toggle is-leaf">▷</span>`;
+                } else {
+                    const isOpen = node.expanded || (qNorm && node.childIds.some(cid => branchHasMatch(cid)));
+                    const sym = isOpen ? '◢' : '▷';
+                    toggleHtml = `<button type="button" class="lbg-tree-toggle" data-toggle-id="${escKhdh(node.id)}" title="${isOpen ? 'Thu gọn' : 'Mở thư mục con'}">${sym}</button>`;
+                }
+                const icon = node.leaf ? '📄' : (node.expanded ? '📂' : '📁');
+                rowsHtml.push(
+                    `<div class="lbg-tree-row${isSel ? ' selected' : ''}" data-folder-id="${escKhdh(node.id)}" style="padding-left:${padLeft}px;" title="${escKhdh(node.path)}">` +
+                    `${toggleHtml}<span>${icon}</span><span class="lbg-tree-name">${escKhdh(node.name)}</span>` +
+                    `</div>`
+                );
+                const shouldShowChildren = node.childIds.length > 0 && (node.expanded || (qNorm && node.childIds.some(cid => branchHasMatch(cid))));
+                if (shouldShowChildren) {
+                    renderBranch(node.childIds, depth + 1);
+                }
+            }
+        };
+        renderBranch(kySoRootIds, 0);
+        lbgFolderTree.innerHTML = rowsHtml.length > 0
+            ? rowsHtml.join('')
+            : '<div class="lbg-tree-empty">Không tìm thấy thư mục khớp từ khoá (hãy mở nhánh cha trước để tìm sâu hơn).</div>';
+    }
+
+    function loadKySoFolderNode(nodeId = '0', isManualRefresh = false) {
+        if (!hasChromeRuntime || !lbgFolderTree) return;
+        const targetId = String(nodeId || '0');
+        const isRoot = targetId === '0';
+
+        if (isRoot) {
+            if (isManualRefresh) {
+                kySoRootIds = [];
+                kySoNodeMap.clear();
+            }
+            if (lbgLoadFoldersBtn) {
+                lbgLoadFoldersBtn.disabled = true;
+                lbgLoadFoldersBtn.textContent = '⏳ Đang tải...';
+            }
+            if (kySoRootIds.length === 0) {
+                lbgFolderTree.innerHTML = '<div class="lbg-tree-empty">⏳ Đang tải cây thư mục ký số từ vnEdu...</div>';
+            }
+        } else {
+            const parentNode = kySoNodeMap.get(targetId);
+            if (parentNode) {
+                parentNode.loading = true;
+                renderKySoFolderTree();
+            }
+        }
+
+        chrome.runtime.sendMessage({ action: 'FETCH_KYSO_FOLDERS', nodeId: targetId }, (response) => {
+            if (isRoot && lbgLoadFoldersBtn) {
+                lbgLoadFoldersBtn.disabled = false;
+                lbgLoadFoldersBtn.textContent = '🔄 Tải thư mục';
+            }
+            if (chrome.runtime.lastError || !response?.success || !response?.result?.ok) {
+                const errMsg = chrome.runtime.lastError?.message || response?.error || response?.result?.error || 'Không tải được thư mục ký số.';
+                if (isRoot) {
+                    lbgFolderTree.innerHTML = `<div class="lbg-tree-empty" style="color:#b91c1c;">❌ ${escKhdh(errMsg)}</div>`;
+                    if (isManualRefresh) lbgStatus.textContent = '❌ ' + errMsg;
+                } else {
+                    const p = kySoNodeMap.get(targetId);
+                    if (p) { p.loading = false; renderKySoFolderTree(); }
+                }
+                return;
+            }
+
+            const list = Array.isArray(response.result.nodes) ? response.result.nodes : [];
+            if (isRoot) {
+                kySoRootIds = [];
+                // Kiểm tra trường hợp server trả về danh sách phẳng có parentId
+                const idSet = new Set(list.map(x => x.id));
+                const hasFlatParents = list.some(x => x.parentId && x.parentId !== '0' && idSet.has(x.parentId));
+                if (hasFlatParents) {
+                    const byParent = new Map();
+                    for (const item of list) {
+                        const pid = (item.parentId && idSet.has(item.parentId)) ? item.parentId : '0';
+                        if (!byParent.has(pid)) byParent.set(pid, []);
+                        byParent.get(pid).push(item);
+                    }
+                    const attachFlat = (pid, parentPath, targetIds) => {
+                        for (const item of (byParent.get(pid) || [])) {
+                            const fullPath = parentPath ? `${parentPath} / ${item.name}` : item.name;
+                            const kids = byParent.get(item.id) || [];
+                            const existing = kySoNodeMap.get(item.id);
+                            const nodeObj = {
+                                id: item.id,
+                                name: item.name,
+                                path: fullPath,
+                                leaf: item.leaf === true && kids.length === 0,
+                                loaded: kids.length > 0,
+                                expanded: existing ? existing.expanded : false,
+                                loading: false,
+                                childIds: []
+                            };
+                            kySoNodeMap.set(item.id, nodeObj);
+                            targetIds.push(item.id);
+                            if (kids.length > 0) attachFlat(item.id, fullPath, nodeObj.childIds);
+                        }
+                    };
+                    attachFlat('0', '', kySoRootIds);
+                } else {
+                    registerKySoNodesRecursive(list, '', kySoRootIds);
+                }
+                hasAutoLoadedKySoRoot = true;
+                renderKySoFolderTree();
+                if (isManualRefresh) {
+                    lbgStatus.textContent = `✅ Đã tải ${kySoRootIds.length} thư mục gốc — bấm ▷ hoặc nháy đúp để mở thư mục con.`;
+                    showToast(`Đã tải ${kySoRootIds.length} thư mục gốc`);
+                }
+            } else {
+                const parentNode = kySoNodeMap.get(targetId);
+                if (parentNode) {
+                    parentNode.loading = false;
+                    parentNode.loaded = true;
+                    parentNode.childIds = [];
+                    if (list.length === 0) {
+                        parentNode.leaf = true;
+                        parentNode.expanded = false;
+                    } else {
+                        parentNode.expanded = true;
+                        registerKySoNodesRecursive(list, parentNode.path, parentNode.childIds);
+                    }
+                    renderKySoFolderTree();
+                }
+            }
+        });
+    }
+
+    if (lbgFolderTree) {
+        lbgFolderTree.addEventListener('click', (e) => {
+            const toggleBtn = e.target.closest('[data-toggle-id]');
+            if (toggleBtn) {
+                e.stopPropagation();
+                const id = toggleBtn.getAttribute('data-toggle-id');
+                const node = kySoNodeMap.get(id);
+                if (!node || node.leaf || node.loading) return;
+                if (node.expanded) {
+                    node.expanded = false;
+                    renderKySoFolderTree();
+                } else if (node.loaded) {
+                    node.expanded = true;
+                    renderKySoFolderTree();
+                } else {
+                    loadKySoFolderNode(id, false);
+                }
+                return;
+            }
+            const row = e.target.closest('.lbg-tree-row[data-folder-id]');
+            if (row) {
+                const id = row.getAttribute('data-folder-id');
+                const node = kySoNodeMap.get(id);
+                if (!node) return;
+                selectedKySoFolderId = node.id;
+                selectedKySoFolderPath = node.path;
+                updateSelectedKySoFolderBar();
+                renderKySoFolderTree();
+                saveLbgConfig();
+            }
+        });
+        lbgFolderTree.addEventListener('dblclick', (e) => {
+            const row = e.target.closest('.lbg-tree-row[data-folder-id]');
+            if (!row) return;
+            const id = row.getAttribute('data-folder-id');
+            const node = kySoNodeMap.get(id);
+            if (!node || node.leaf || node.loading) return;
+            if (node.expanded) {
+                node.expanded = false;
+                renderKySoFolderTree();
+            } else if (node.loaded) {
+                node.expanded = true;
+                renderKySoFolderTree();
+            } else {
+                loadKySoFolderNode(id, false);
+            }
+        });
+    }
+    if (lbgFolderSearch) {
+        lbgFolderSearch.addEventListener('input', renderKySoFolderTree);
+    }
+    [lbgSelectedFolderBar, lbgFolderTreeLabel].forEach(el => {
+        if (el) {
+            el.addEventListener('click', (e) => {
+                e.preventDefault();
+                setKySoTreeCollapsed(!isKySoTreeCollapsed, true);
+            });
+        }
+    });
+    if (lbgOpenFolderBtn) {
+        lbgOpenFolderBtn.addEventListener('click', () => {
+            if (!selectedKySoFolderId) {
+                lbgStatus.textContent = '⚠️ Vui lòng chọn một thư mục trước khi bấm Mở thư mục.';
+                showToast('Chưa chọn thư mục');
+                return;
+            }
+            if (!hasChromeRuntime) return;
+            lbgOpenFolderBtn.disabled = true;
+            const prevTxt = lbgOpenFolderBtn.textContent;
+            lbgOpenFolderBtn.textContent = '⏳ Đang mở...';
+            chrome.runtime.sendMessage({
+                action: 'OPEN_KYSO_FOLDER_FILES',
+                options: {
+                    folderId: selectedKySoFolderId,
+                    folderPath: selectedKySoFolderPath || (`ID ${selectedKySoFolderId}`)
+                }
+            }, (response) => {
+                lbgOpenFolderBtn.disabled = false;
+                lbgOpenFolderBtn.textContent = prevTxt;
+                if (chrome.runtime.lastError || !response?.success || !response?.result?.ok) {
+                    const err = chrome.runtime.lastError?.message || response?.error || response?.result?.error || 'Không mở được thư mục.';
+                    lbgStatus.textContent = '❌ ' + err;
+                    return;
+                }
+                lbgStatus.textContent = `📂 Đang xem ${response.result.count} tệp trong "${selectedKySoFolderPath || selectedKySoFolderId}".`;
+            });
+        });
+    }
+
+    if (lbgKetChuyenTuan) {
+        lbgKetChuyenTuan.addEventListener('change', () => {
+            syncLbgKetChuyenDateForWeek(lbgKetChuyenTuan.value);
+            saveLbgConfig();
+        });
+    }
+
+    if (lbgLoadFoldersBtn) {
+        lbgLoadFoldersBtn.addEventListener('click', () => loadKySoFolderNode('0', true));
+    }
+
+    if (lbgCheckApprovalBtn) {
+        lbgCheckApprovalBtn.addEventListener('click', () => checkLbgApprovalStatus(true));
+    }
+
+    // Tự động load cây thư mục gốc & kiểm tra tuần BGH đã duyệt khi chuyển sang tab Xuất LBG
+    document.querySelectorAll('.tab-btn[data-tab="lbg"]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            if (!hasAutoLoadedKySoRoot && kySoRootIds.length === 0) {
+                loadKySoFolderNode('0', false);
+            }
+            if (!hasAutoCheckedLbgApproval) {
+                checkLbgApprovalStatus(false);
+            }
+        });
+    });
+
+    if (lbgKetChuyenBtn) {
+        lbgKetChuyenBtn.addEventListener('click', async () => {
+            await saveLbgConfig();
+            const tuanHoc = lbgKetChuyenTuan ? lbgKetChuyenTuan.value : '';
+            const folderId = selectedKySoFolderId || '';
+            const folderPath = selectedKySoFolderPath || (`ID ${folderId}`);
+            const ngayKy = lbgKetChuyenNgay ? lbgKetChuyenNgay.value.trim() : '';
+
+            if (!folderId) {
+                lbgStatus.textContent = '⚠️ Vui lòng chọn một thư mục trong cây thư mục trước khi kết chuyển.';
+                showToast('Chưa chọn thư mục kết chuyển');
+                return;
+            }
+            if (!tuanHoc) {
+                lbgStatus.textContent = '⚠️ Vui lòng chọn tuần Lịch báo giảng.';
+                return;
+            }
+
+            lbgKetChuyenBtn.disabled = true;
+            const prevTxt = lbgKetChuyenBtn.textContent;
+            lbgKetChuyenBtn.textContent = `⏳ Đang kết chuyển Tuần ${tuanHoc}...`;
+            lbgStatus.textContent = `📤 Đang xuất PDF & kết chuyển LBG Tuần ${tuanHoc} vào "${folderPath}"...`;
+
+            if (hasChromeRuntime) {
+                chrome.runtime.sendMessage({
+                    action: 'KET_CHUYEN_LBG',
+                    options: {
+                        tuanHoc,
+                        folderId,
+                        folderPath,
+                        ngayKy,
+                        lbgConfig: collectLbgConfig()
+                    }
+                }, (response) => {
+                    lbgKetChuyenBtn.disabled = false;
+                    lbgKetChuyenBtn.textContent = prevTxt;
+                    if (chrome.runtime.lastError || !response?.success) {
+                        lbgStatus.textContent = '❌ ' + (chrome.runtime.lastError?.message || response?.error || 'Không kết nối được tab vnEdu.');
+                        return;
+                    }
+                    const res = response.result;
+                    if (!res || !res.ok) {
+                        lbgStatus.textContent = '❌ ' + (res?.error || 'Kết chuyển Lịch báo giảng thất bại.');
+                        return;
+                    }
+                    lbgStatus.textContent = `✅ Đã kết chuyển LBG Tuần ${res.tuanHoc} (${res.ngayKy}) vào "${folderPath}"!`;
+                    showToast(`Kết chuyển Tuần ${res.tuanHoc} thành công!`);
+                    setTimeout(() => checkLbgApprovalStatus(false), 600);
+                });
+            }
+        });
+    }
+
+    if (lbgResetBtn) lbgResetBtn.addEventListener('click', async () => {
+        applyLbgConfig(lbgDefaults);
+        await saveLbgConfig();
+        lbgStatus.textContent = '↺ Đã khôi phục cấu hình Xuất lịch báo giảng mặc định.';
+        showToast('Đã đặt lại mặc định');
+    });
+
+    if (lbgFillNowBtn) lbgFillNowBtn.addEventListener('click', async () => {
+        await saveLbgConfig();
+        lbgStatus.textContent = '🔄 Đang tìm và điền form Xuất lịch báo giảng...';
+        if (hasChromeRuntime) {
+            chrome.runtime.sendMessage({ action: 'FILL_LBG_NOW' }, (response) => {
+                if (chrome.runtime.lastError || (response && !response.success)) {
+                    lbgStatus.textContent = '❌ Lỗi: ' + (chrome.runtime.lastError?.message || response?.error || 'Không thể kết nối tab vnEdu');
+                    return;
+                }
+                const r = response?.result;
+                if (!r || !r.found) {
+                    lbgStatus.textContent = '⚠️ Không thấy cửa sổ "Xuất lịch báo giảng" đang mở trên vnEdu!';
+                } else if (r.failedCount === 0) {
+                    lbgStatus.textContent = `✅ Đã điền khớp 100% (${r.okCount}/${r.total} mục)!`;
+                    showToast('Đã điền xong Lịch báo giảng');
+                } else {
+                    lbgStatus.textContent = `⚠️ Đã điền ${r.okCount}/${r.total} mục (${r.failedCount} mục cần kiểm tra lại).`;
+                }
+            });
+        }
+    });
+
+
+    // ==================== MODULE 5: INFO ĐĂNG NHẬP ====================
+    const infoUpdatedAt = document.getElementById('infoUpdatedAt');
+    const infoHoTen = document.getElementById('infoHoTen');
+    const infoNamHoc = document.getElementById('infoNamHoc');
+    const infoTruongId = document.getElementById('infoTruongId');
+    const infoUserId = document.getElementById('infoUserId');
+    const infoGiaoVienId = document.getElementById('infoGiaoVienId');
+    const infoLopCN = document.getElementById('infoLopCN');
+    const infoLopCNId = document.getElementById('infoLopCNId');
+    const infoToChuyenMon = document.getElementById('infoToChuyenMon');
+    const infoToChuyenMonId = document.getElementById('infoToChuyenMonId');
+    const infoClassesTitle = document.getElementById('infoClassesTitle');
+    const infoClassesTbody = document.getElementById('infoClassesTbody');
+    const copyClassesListBtn = document.getElementById('copyClassesListBtn');
+    const infoMyToken = document.getElementById('infoMyToken');
+    const toggleTokenVisBtn = document.getElementById('toggleTokenVisBtn');
+    const quickRefreshLoginInfoBtn = document.getElementById('quickRefreshLoginInfoBtn');
+    const refreshLoginInfoBtn = document.getElementById('refreshLoginInfoBtn');
+    const copyLoginInfoJsonBtn = document.getElementById('copyLoginInfoJsonBtn');
+    const syncNameToAutoSignBtn = document.getElementById('syncNameToAutoSignBtn');
+    const infoStatus = document.getElementById('infoStatus');
+
+    let latestLoginInfo = null;
+
+    let latestSchoolClassesInfo = null;
+    let cachedStudentClassStats = {};
+
+    function renderSchoolClassesInfo(scInfo) {
+        latestSchoolClassesInfo = scInfo || null;
+        const classes = Array.isArray(scInfo?.classes) ? scInfo.classes : [];
+        const hrList = Array.isArray(scInfo?.homeroomClasses) ? scInfo.homeroomClasses : [];
+
+        if (infoLopCN) infoLopCN.value = hrList.map(x => x.tenLop).join(', ');
+        if (infoLopCNId) infoLopCNId.value = hrList.map(x => x.id).join(', ');
+        if (infoClassesTitle) infoClassesTitle.textContent = `🏫 Toàn bộ Lớp & ID (${classes.length} lớp)`;
+
+        if (!infoClassesTbody) return;
+        infoClassesTbody.innerHTML = '';
+        if (classes.length === 0) {
+            infoClassesTbody.innerHTML = '<tr><td colspan="12" style="padding:12px;color:#64748b;">Chưa có danh sách lớp — Hãy mở vnEdu hoặc bấm Quét lại.</td></tr>';
+            return;
+        }
+        const hrIdSet = new Set(hrList.map(x => x.id || x.tenLop));
+        const frag = document.createDocumentFragment();
+        let sumTotal = 0, sumFemale = 0, sumBoarding = 0, sumBoardingFemale = 0, sumDisabled = 0, sumPoor = 0, sumNearPoor = 0;
+
+        classes.forEach((cls, idx) => {
+            const tr = document.createElement('tr');
+            if (hrIdSet.has(cls.id) || hrIdSet.has(cls.tenLop)) tr.classList.add('homeroom-row');
+            const clsKey = String(cls.tenLop || '').toUpperCase();
+            const st = cachedStudentClassStats[clsKey] || null;
+            const mapCount = (typeof cachedStudentsMap !== 'undefined' && cachedStudentsMap && Array.isArray(cachedStudentsMap[clsKey]))
+                ? cachedStudentsMap[clsKey].length
+                : null;
+            const ts = st ? st.total : (mapCount !== null ? mapCount : (cls.siSo !== '' && cls.siSo !== null && cls.siSo !== undefined ? Number(cls.siSo) : null));
+            const nu = st ? (st.female ?? 0) : null;
+            const bt = st ? (st.boarding ?? 0) : null;
+            const btn = st ? (st.boardingFemale ?? 0) : null;
+            const kt = st ? (st.disabled ?? 0) : null;
+            const ngheo = st ? (st.poor ?? 0) : null;
+            const cNgheo = st ? (st.nearPoor ?? 0) : null;
+            if (ts !== null && !isNaN(ts)) sumTotal += ts;
+            if (nu !== null) sumFemale += nu;
+            if (bt !== null) sumBoarding += bt;
+            if (btn !== null) sumBoardingFemale += btn;
+            if (kt !== null) sumDisabled += kt;
+            if (ngheo !== null) sumPoor += ngheo;
+            if (cNgheo !== null) sumNearPoor += cNgheo;
+
+            tr.innerHTML = `
+                <td style="color:#64748b;">${idx + 1}</td>
+                <td style="font-weight:700;color:#1d4ed8;">${escapeAttr(cls.tenLop)}</td>
+                <td style="font-family:ui-monospace,monospace;">${escapeAttr(cls.id)}</td>
+                <td style="text-align:left;padding-left:6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100px;" title="${escapeAttr(cls.tenGvcn)}">${escapeAttr(cls.tenGvcn || '---')}</td>
+                <td style="font-weight:600;">${ts !== null && !isNaN(ts) ? ts : '—'}</td>
+                <td>${nu !== null ? nu : '—'}</td>
+                <td>${bt !== null ? bt : '—'}</td>
+                <td>${btn !== null ? btn : '—'}</td>
+                <td>${kt !== null ? kt : '—'}</td>
+                <td>${ngheo !== null ? ngheo : '—'}</td>
+                <td>${cNgheo !== null ? cNgheo : '—'}</td>
+                <td><button type="button" class="kt-mini-btn copy-cls-id-btn" data-id="${escapeAttr(cls.id)}" title="Copy ID lớp ${escapeAttr(cls.tenLop)}">📋</button></td>
+            `;
+            frag.appendChild(tr);
+        });
+
+        if (Object.keys(cachedStudentClassStats || {}).length > 0) {
+            const trSum = document.createElement('tr');
+            trSum.style.cssText = 'background:#eff6ff;font-weight:700;color:#1e3a8a;';
+            trSum.innerHTML = `<td colspan="4" style="text-align:center;">TỔNG TOÀN TRƯỜNG</td><td>${sumTotal}</td><td>${sumFemale}</td><td>${sumBoarding}</td><td>${sumBoardingFemale}</td><td>${sumDisabled}</td><td>${sumPoor}</td><td>${sumNearPoor}</td><td></td>`;
+            frag.appendChild(trSum);
+        }
+        infoClassesTbody.appendChild(frag);
+    }
+
+    if (infoClassesTbody) {
+        infoClassesTbody.addEventListener('click', async (e) => {
+            const btn = e.target.closest('.copy-cls-id-btn');
+            if (!btn) return;
+            const idVal = btn.dataset.id || '';
+            if (!idVal) return;
+            try {
+                await navigator.clipboard.writeText(idVal);
+                showToast(`📋 Đã copy ID lớp: ${idVal}`);
+            } catch (err) {}
+        });
+    }
+
+    if (copyClassesListBtn) {
+        copyClassesListBtn.addEventListener('click', async () => {
+            const classes = latestSchoolClassesInfo?.classes || [];
+            if (!classes.length) {
+                showToast('Chưa có danh sách lớp!', true);
+                return;
+            }
+            const hrList = Array.isArray(latestSchoolClassesInfo?.homeroomClasses) ? latestSchoolClassesInfo.homeroomClasses : [];
+            const hrIdSet = new Set(hrList.map(x => x.id || x.tenLop));
+
+            let sumTotal = 0, sumFemale = 0, sumBoarding = 0, sumBoardingFemale = 0, sumDisabled = 0, sumPoor = 0, sumNearPoor = 0;
+            const hasStats = Object.keys(cachedStudentClassStats || {}).length > 0;
+            const rowsHtml = classes.map((c, idx) => {
+                const clsKey = String(c.tenLop || '').toUpperCase();
+                const st = cachedStudentClassStats[clsKey] || null;
+                const mapCount = (typeof cachedStudentsMap !== 'undefined' && cachedStudentsMap && Array.isArray(cachedStudentsMap[clsKey]))
+                    ? cachedStudentsMap[clsKey].length : null;
+                const ts = st ? st.total : (mapCount !== null ? mapCount : (c.siSo !== '' && c.siSo !== null && c.siSo !== undefined ? Number(c.siSo) : ''));
+                const nu = st ? (st.female ?? 0) : '';
+                const bt = st ? (st.boarding ?? 0) : '';
+                const btn = st ? (st.boardingFemale ?? 0) : '';
+                const kt = st ? (st.disabled ?? 0) : '';
+                const ngheo = st ? (st.poor ?? 0) : '';
+                const cNgheo = st ? (st.nearPoor ?? 0) : '';
+                if (ts !== '' && !isNaN(Number(ts))) sumTotal += Number(ts);
+                if (nu !== '') sumFemale += Number(nu);
+                if (bt !== '') sumBoarding += Number(bt);
+                if (btn !== '') sumBoardingFemale += Number(btn);
+                if (kt !== '') sumDisabled += Number(kt);
+                if (ngheo !== '') sumPoor += Number(ngheo);
+                if (cNgheo !== '') sumNearPoor += Number(cNgheo);
+                const isHr = hrIdSet.has(c.id) || hrIdSet.has(c.tenLop);
+                const bg = isHr ? 'background:#fef9c3;font-weight:bold;' : '';
+                const tdS = `border:1px solid #334155;padding:4px 6px;${bg}`;
+                return `<tr>
+                    <td style="${tdS}text-align:center;">${idx + 1}</td>
+                    <td style="${tdS}text-align:center;font-weight:bold;color:#1d4ed8;">${escapeAttr(c.tenLop)}</td>
+                    <td style="${tdS}text-align:center;mso-number-format:'\\@';">${escapeAttr(c.id)}</td>
+                    <td style="${tdS}text-align:left;">${escapeAttr(c.tenGvcn || '')}</td>
+                    <td style="${tdS}text-align:center;">${ts}</td>
+                    <td style="${tdS}text-align:center;">${nu}</td>
+                    <td style="${tdS}text-align:center;">${bt}</td>
+                    <td style="${tdS}text-align:center;">${btn}</td>
+                    <td style="${tdS}text-align:center;">${kt}</td>
+                    <td style="${tdS}text-align:center;">${ngheo}</td>
+                    <td style="${tdS}text-align:center;">${cNgheo}</td>
+                </tr>`;
+            }).join('');
+
+            const sumHtml = hasStats ? `<tr>
+                <td colspan="4" style="border:1px solid #334155;padding:4px 6px;background:#eff6ff;font-weight:bold;color:#1e3a8a;text-align:center;">TỔNG TOÀN TRƯỜNG</td>
+                <td style="border:1px solid #334155;padding:4px 6px;background:#eff6ff;font-weight:bold;color:#1e3a8a;text-align:center;">${sumTotal}</td>
+                <td style="border:1px solid #334155;padding:4px 6px;background:#eff6ff;font-weight:bold;color:#1e3a8a;text-align:center;">${sumFemale}</td>
+                <td style="border:1px solid #334155;padding:4px 6px;background:#eff6ff;font-weight:bold;color:#1e3a8a;text-align:center;">${sumBoarding}</td>
+                <td style="border:1px solid #334155;padding:4px 6px;background:#eff6ff;font-weight:bold;color:#1e3a8a;text-align:center;">${sumBoardingFemale}</td>
+                <td style="border:1px solid #334155;padding:4px 6px;background:#eff6ff;font-weight:bold;color:#1e3a8a;text-align:center;">${sumDisabled}</td>
+                <td style="border:1px solid #334155;padding:4px 6px;background:#eff6ff;font-weight:bold;color:#1e3a8a;text-align:center;">${sumPoor}</td>
+                <td style="border:1px solid #334155;padding:4px 6px;background:#eff6ff;font-weight:bold;color:#1e3a8a;text-align:center;">${sumNearPoor}</td>
+            </tr>` : '';
+
+            const thS = 'border:1px solid #334155;padding:4px 6px;background:#dbeafe;font-weight:bold;text-align:center;';
+            const htmlTable = `<table style="border-collapse:collapse;font-family:'Times New Roman',serif;font-size:12pt;">
+                <thead><tr>
+                    <th style="${thS}">#</th><th style="${thS}">Lớp</th><th style="${thS}">ID lớp</th><th style="${thS}">GVCN</th>
+                    <th style="${thS}">TS</th><th style="${thS}">Nữ</th><th style="${thS}">BT</th><th style="${thS}">BT Nữ</th>
+                    <th style="${thS}">KT</th><th style="${thS}">Nghèo</th><th style="${thS}">C.Nghèo</th>
+                </tr></thead>
+                <tbody>${rowsHtml}${sumHtml}</tbody>
+            </table>`;
+
+            const headerTsv = '#\tLớp\tID lớp\tGVCN\tTS\tNữ\tBT\tBT Nữ\tKT\tNghèo\tC.Nghèo';
+            const canvasRows = [];
+            const rowsTsv = classes.map((c, idx) => {
+                const clsKey = String(c.tenLop || '').toUpperCase();
+                const st = cachedStudentClassStats[clsKey] || null;
+                const mapCount = (typeof cachedStudentsMap !== 'undefined' && cachedStudentsMap && Array.isArray(cachedStudentsMap[clsKey]))
+                    ? cachedStudentsMap[clsKey].length : null;
+                const ts = st ? st.total : (mapCount !== null ? mapCount : (c.siSo !== '' && c.siSo !== null && c.siSo !== undefined ? Number(c.siSo) : ''));
+                const nu = st ? (st.female ?? 0) : '';
+                const bt = st ? (st.boarding ?? 0) : '';
+                const btn = st ? (st.boardingFemale ?? 0) : '';
+                const kt = st ? (st.disabled ?? 0) : '';
+                const ngheo = st ? (st.poor ?? 0) : '';
+                const cNgheo = st ? (st.nearPoor ?? 0) : '';
+                const isHr = hrIdSet.has(c.id) || hrIdSet.has(c.tenLop);
+                canvasRows.push({
+                    cells: [String(idx + 1), String(c.tenLop || ''), String(c.id || ''), String(c.tenGvcn || ''), String(ts), String(nu), String(bt), String(btn), String(kt), String(ngheo), String(cNgheo)],
+                    isHr
+                });
+                return `${idx + 1}\t${c.tenLop}\t${c.id}\t${c.tenGvcn || ''}\t${ts}\t${nu}\t${bt}\t${btn}\t${kt}\t${ngheo}\t${cNgheo}`;
+            });
+            if (hasStats) {
+                rowsTsv.push(`\t\t\tTỔNG TOÀN TRƯỜNG\t${sumTotal}\t${sumFemale}\t${sumBoarding}\t${sumBoardingFemale}\t${sumDisabled}\t${sumPoor}\t${sumNearPoor}`);
+            }
+            const tsv = [headerTsv, ...rowsTsv].join('\n');
+
+            // Vẽ bảng PNG sắc nét (2x HiDPI) để dán vào Zalo thành ảnh, đồng thời giữ text/html + text/plain cho Excel
+            async function buildTablePngBlob() {
+                const headers = ['#', 'Lớp', 'ID lớp', 'GVCN', 'TS', 'Nữ', 'BT', 'BT Nữ', 'KT', 'Nghèo', 'C.Nghèo'];
+                const widths = [34, 56, 112, 175, 44, 44, 44, 58, 42, 56, 68];
+                const rowH = 26;
+                const headH = 30;
+                const pad = 12;
+                const totalW = widths.reduce((a, b) => a + b, 0) + pad * 2;
+                const totalRows = canvasRows.length + (hasStats ? 1 : 0);
+                const totalH = headH + totalRows * rowH + pad * 2;
+                const dpr = 2;
+                const cv = document.createElement('canvas');
+                cv.width = totalW * dpr;
+                cv.height = totalH * dpr;
+                const ctx = cv.getContext('2d');
+                ctx.scale(dpr, dpr);
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(0, 0, totalW, totalH);
+                ctx.textBaseline = 'middle';
+
+                const drawRow = (y, h, cells, opts = {}) => {
+                    let x = pad;
+                    cells.forEach((txt, ci) => {
+                        const w = widths[ci];
+                        if (opts.bg) {
+                            ctx.fillStyle = opts.bg;
+                            ctx.fillRect(x, y, w, h);
+                        }
+                        ctx.strokeStyle = '#334155';
+                        ctx.lineWidth = 1;
+                        ctx.strokeRect(x + 0.5, y + 0.5, w, h);
+                        ctx.font = (opts.bold || ci === 1) ? 'bold 12px "Segoe UI", Arial, sans-serif' : '12px "Segoe UI", Arial, sans-serif';
+                        ctx.fillStyle = opts.color || (ci === 1 && !opts.isHeader ? '#1d4ed8' : '#0f172a');
+                        const alignLeft = !opts.isHeader && ci === 3;
+                        ctx.textAlign = alignLeft ? 'left' : 'center';
+                        const tx = alignLeft ? x + 6 : x + w / 2;
+                        ctx.fillText(String(txt ?? ''), tx, y + h / 2, w - 10);
+                        x += w;
+                    });
+                };
+
+                drawRow(pad, headH, headers, { bg: '#dbeafe', bold: true, isHeader: true, color: '#0f172a' });
+                let curY = pad + headH;
+                canvasRows.forEach(r => {
+                    drawRow(curY, rowH, r.cells, { bg: r.isHr ? '#fef9c3' : '#ffffff', bold: r.isHr });
+                    curY += rowH;
+                });
+                if (hasStats) {
+                    const sumW = widths[0] + widths[1] + widths[2] + widths[3];
+                    ctx.fillStyle = '#eff6ff';
+                    ctx.fillRect(pad, curY, sumW, rowH);
+                    ctx.strokeStyle = '#334155';
+                    ctx.strokeRect(pad + 0.5, curY + 0.5, sumW, rowH);
+                    ctx.font = 'bold 12px "Segoe UI", Arial, sans-serif';
+                    ctx.fillStyle = '#1e3a8a';
+                    ctx.textAlign = 'center';
+                    ctx.fillText('TỔNG TOÀN TRƯỜNG', pad + sumW / 2, curY + rowH / 2);
+                    let sx = pad + sumW;
+                    [sumTotal, sumFemale, sumBoarding, sumBoardingFemale, sumDisabled, sumPoor, sumNearPoor].forEach((val, i) => {
+                        const w = widths[4 + i];
+                        ctx.fillStyle = '#eff6ff';
+                        ctx.fillRect(sx, curY, w, rowH);
+                        ctx.strokeStyle = '#334155';
+                        ctx.strokeRect(sx + 0.5, curY + 0.5, w, rowH);
+                        ctx.fillStyle = '#1e3a8a';
+                        ctx.fillText(String(val), sx + w / 2, curY + rowH / 2);
+                        sx += w;
+                    });
+                }
+                return await new Promise(resolve => cv.toBlob(resolve, 'image/png'));
+            }
+
+            let copiedDual = false;
+            let copiedHtmlOnly = false;
+            try {
+                if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem !== 'undefined') {
+                    const pngPromise = buildTablePngBlob().then(b => {
+                        if (!b) throw new Error('PNG null');
+                        copiedDual = true;
+                        return b;
+                    });
+                    await navigator.clipboard.write([new ClipboardItem({
+                        'text/html': new Blob([htmlTable], { type: 'text/html' }),
+                        'image/png': pngPromise
+                    })]);
+                    copiedHtmlOnly = true;
+                }
+            } catch (e) {
+                console.warn('⚠️ [VnEdu Tools - DNT] Copy DS Lớp ClipboardItem lỗi:', e);
+                copiedDual = false;
+                copiedHtmlOnly = false;
+            }
+
+            if (!copiedHtmlOnly) {
+                const holder = document.createElement('div');
+                holder.style.cssText = 'position:fixed;left:-99999px;top:0;opacity:0;';
+                holder.innerHTML = htmlTable;
+                document.body.appendChild(holder);
+                try {
+                    const sel = window.getSelection();
+                    const range = document.createRange();
+                    range.selectNodeContents(holder);
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    copiedHtmlOnly = document.execCommand('copy');
+                    sel.removeAllRanges();
+                } catch (e) {
+                    copiedHtmlOnly = false;
+                } finally {
+                    holder.remove();
+                }
+            }
+
+            if (copiedDual) {
+                showToast(`📋 Đã copy bảng ${classes.length} lớp (dán Excel thành bảng, Zalo thành ảnh)!`);
+            } else if (copiedHtmlOnly) {
+                showToast(`📋 Đã copy bảng ${classes.length} lớp (dán Ctrl+V vào Excel)!`);
+            } else {
+                showToast('❌ Trình duyệt chặn copy — thử lại hoặc chọn bảng thủ công!', true);
+            }
+        });
+    }
+
+
+    function renderLoginInfo(info) {
+        latestLoginInfo = info || null;
+        if (!info) {
+            if (infoUpdatedAt) infoUpdatedAt.textContent = 'Chưa quét';
+            if (infoHoTen) infoHoTen.value = '';
+            if (infoNamHoc) infoNamHoc.value = '';
+            if (infoTruongId) infoTruongId.value = '';
+            if (infoUserId) infoUserId.value = '';
+            if (infoGiaoVienId) infoGiaoVienId.value = '';
+            if (infoMyToken) infoMyToken.value = '';
+            if (infoToChuyenMon) infoToChuyenMon.value = '';
+            if (infoToChuyenMonId) infoToChuyenMonId.value = '';
+            return;
+        }
+        if (infoUpdatedAt) infoUpdatedAt.textContent = info.updatedAt ? `Lúc ${info.updatedAt}` : 'Đã cập nhật';
+        if (infoHoTen) infoHoTen.value = info.hoTen || '';
+        if (infoNamHoc) infoNamHoc.value = info.namHoc || '';
+        if (infoTruongId) infoTruongId.value = info.truongId || '';
+        if (infoUserId) infoUserId.value = info.myUserId || '';
+        if (infoGiaoVienId) infoGiaoVienId.value = info.giaoVienId || '';
+        if (infoMyToken) infoMyToken.value = info.myToken || '';
+        if (infoToChuyenMon) infoToChuyenMon.value = info.toChuyenMonTen || '';
+        if (infoToChuyenMonId) infoToChuyenMonId.value = info.toChuyenMonId || '';
+        if (infoStatus) {
+            const hasToken = Boolean(info.myToken);
+            infoStatus.textContent = hasToken
+                ? `✅ Đã nhận diện phiên đăng nhập${info.hoTen ? ` (${info.hoTen})` : ''}.`
+                : 'ℹ️ Đã quét trang — nếu chưa thấy Token, hãy mở 1 chức năng bất kỳ trên vnEdu rồi bấm Quét lại.';
+        }
+    }
+
+    document.querySelectorAll('.info-copy-btn').forEach(btn => {
+        btn.addEventListener('click', async () => {
+            const target = document.getElementById(btn.dataset.copy);
+            const val = target ? target.value.trim() : '';
+            if (!val) {
+                showToast('Trường này đang trống!', true);
+                return;
+            }
+            try {
+                await navigator.clipboard.writeText(val);
+                showToast('📋 Đã sao chép!');
+            } catch (e) {
+                if (target) {
+                    const prevType = target.type;
+                    target.type = 'text';
+                    target.select();
+                    document.execCommand('copy');
+                    target.type = prevType;
+                    showToast('📋 Đã sao chép!');
+                }
+            }
+        });
+    });
+
+    if (toggleTokenVisBtn && infoMyToken) {
+        toggleTokenVisBtn.addEventListener('click', () => {
+            const isHidden = infoMyToken.type === 'password';
+            infoMyToken.type = isHidden ? 'text' : 'password';
+            toggleTokenVisBtn.textContent = isHidden ? '🙈' : '👁️';
+        });
+    }
+
+    if (copyLoginInfoJsonBtn) {
+        copyLoginInfoJsonBtn.addEventListener('click', async () => {
+            const data = latestLoginInfo || {
+                hoTen: infoHoTen?.value || '',
+                namHoc: infoNamHoc?.value || '',
+                truongId: infoTruongId?.value || '',
+                myUserId: infoUserId?.value || '',
+                giaoVienId: infoGiaoVienId?.value || '',
+                myToken: infoMyToken?.value || ''
+            };
+            const text = JSON.stringify({
+                hoTen: data.hoTen || '',
+                namHoc: data.namHoc || '',
+                truongId: data.truongId || '',
+                myUserId: data.myUserId || '',
+                giaoVienId: data.giaoVienId || '',
+                myToken: data.myToken || ''
+            }, null, 2);
+            try {
+                await navigator.clipboard.writeText(text);
+                showToast('📋 Đã sao chép JSON thông tin!');
+            } catch (e) {
+                showToast('❌ Không thể sao chép vào clipboard', true);
+            }
+        });
+    }
+
+    if (syncNameToAutoSignBtn) {
+        syncNameToAutoSignBtn.addEventListener('click', async () => {
+            const name = infoHoTen ? infoHoTen.value.trim() : '';
+            if (!name) {
+                showToast('Chưa có Họ và tên để đồng bộ!', true);
+                return;
+            }
+            if (tenGiaoVienInput) {
+                tenGiaoVienInput.value = name;
+            }
+            const lopCN = infoLopCN ? infoLopCN.value.trim() : '';
+            if (lopCN && chuNhiemLopInput) {
+                chuNhiemLopInput.value = lopCN;
+            }
+            await saveAutoSignData();
+            const msg = lopCN ? `✅ Đã đồng bộ "${name}" & lớp CN "${lopCN}" sang Ký SĐB.` : `✅ Đã đồng bộ "${name}" sang tab Ký SĐB.`;
+            showToast(msg);
+            if (infoStatus) infoStatus.textContent = msg;
+        });
+    }
+
+    const infoSessionDetails = document.getElementById('infoSessionDetails');
+    if (infoSessionDetails) {
+        storageGet(['infoSessionOpen']).then(st => {
+            if (st.infoSessionOpen === true) infoSessionDetails.open = true;
+        });
+        infoSessionDetails.addEventListener('toggle', () => {
+            storageSet({ infoSessionOpen: infoSessionDetails.open });
+        });
+    }
+
+    if (quickRefreshLoginInfoBtn) {
+        quickRefreshLoginInfoBtn.addEventListener('click', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (!hasChromeRuntime) return;
+            if (infoStatus) infoStatus.textContent = '🔄 Đang quét nhanh lại thông tin đăng nhập trên trang vnEdu...';
+            chrome.runtime.sendMessage({ action: 'REFRESH_LOGIN_INFO' }, (response) => {
+                if (chrome.runtime.lastError || (response && !response.success)) {
+                    if (infoStatus) infoStatus.textContent = '❌ ' + (chrome.runtime.lastError?.message || response?.error || 'Không kết nối được tab vnEdu');
+                } else {
+                    showToast('🔄 Đã quét lại thông tin phiên đăng nhập');
+                }
+            });
+            if (!cachedStudentClassStats || Object.keys(cachedStudentClassStats).length === 0) {
+                chrome.runtime.sendMessage({ action: 'REFRESH_STUDENTS' }, () => { void chrome.runtime.lastError; });
+            }
+        });
+    }
+
+    if (refreshLoginInfoBtn) {
+        refreshLoginInfoBtn.addEventListener('click', () => {
+            if (!hasChromeRuntime) return;
+            const origText = refreshLoginInfoBtn.textContent;
+            refreshLoginInfoBtn.disabled = true;
+            refreshLoginInfoBtn.textContent = '⏳ Đang quét & tải...';
+            if (infoStatus) infoStatus.textContent = '🔄 Đang quét lại thông tin & tải dữ liệu học sinh Mẫu 3...';
+
+            chrome.runtime.sendMessage({ action: 'REFRESH_LOGIN_INFO' }, (response) => {
+                if (chrome.runtime.lastError || (response && !response.success)) {
+                    if (infoStatus) infoStatus.textContent = '❌ ' + (chrome.runtime.lastError?.message || response?.error || 'Không kết nối được tab vnEdu');
+                }
+            });
+
+            chrome.runtime.sendMessage({ action: 'FETCH_BOARDING_MAU3' }, (resp) => {
+                refreshLoginInfoBtn.disabled = false;
+                refreshLoginInfoBtn.textContent = origText;
+                const res = resp?.result || resp;
+                if (chrome.runtime.lastError || !resp?.success || !res || !res.ok) {
+                    const errMsg = chrome.runtime.lastError?.message || resp?.error || res?.error || 'Không tải được Mẫu 3';
+                    if (infoStatus) infoStatus.textContent = '⚠️ Đã quét thông tin nhưng tải Mẫu 3 lỗi: ' + errMsg;
+                    showToast('⚠️ ' + errMsg, true);
+                    return;
+                }
+                const msg = `✅ Đã quét & tải: BT ${res.totalBt} (${res.totalBtNu} nữ) • KT ${res.totalKt ?? 0} • Nghèo ${res.totalNgheo ?? 0} • C.Nghèo ${res.totalCanNgheo ?? 0}`;
+                if (infoStatus) infoStatus.textContent = msg;
+                showToast(msg);
+            });
+        });
+    }
+
+    // ==================== UNIFIED EXPORT / IMPORT JSON ====================
+    const exportConfigBtn = document.getElementById('exportConfigBtn');
+    const importConfigBtn = document.getElementById('importConfigBtn');
+    const importFileInput = document.getElementById('importFileInput');
+
+    exportConfigBtn.addEventListener('click', () => {
+        const autoState = collectAutoSignState();
+        const soKetCfg = collectSoKetConfig();
+        const upGaState = collectUpGaState();
+        const lbgCfg = collectLbgConfig();
+        const version = (hasChromeRuntime && chrome.runtime.getManifest) ? chrome.runtime.getManifest().version : '1.4';
+
+        const exportData = {
+            format: 'vnEdu_DNT',
+            version,
+            exportedAt: new Date().toISOString(),
+            savedConfig: autoState.savedConfig,
+            savedTasks: autoState.savedTasks.filter(t => t.lop.trim() || t.mon.trim()),
+            signAllKHDH: autoState.signAllKHDH,
+            soKetConfigV2: soKetCfg,
+            vneduConfig: upGaState.vneduConfig,
+            vneduRows: upGaState.vneduRows.filter(r => r.mon.trim() || r.phanMon.trim() || r.lopDay.trim()),
+            upGaEnabled: upGaState.upGaEnabled,
+            lbgConfig: lbgCfg,
+            savedStudentsByClass: cachedStudentsMap || null
+        };
+
+        const blob = new Blob([JSON.stringify(exportData, null, 2)], { type: 'application/json' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `vnEdu_Tools_DNT_${(autoState.savedConfig.tenGiaoVien || 'DNT').replace(/\s+/g, '_')}.json`;
+        a.click();
+        URL.revokeObjectURL(url);
+        showToast('💾 Đã xuất file cấu hình tổng hợp!');
+    });
+
+    importConfigBtn.addEventListener('click', () => importFileInput.click());
+    importFileInput.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = async (ev) => {
+            try {
+                const parsed = JSON.parse(ev.target.result);
+                if (parsed.savedConfig) applyAutoSignConfig(parsed.savedConfig);
+                if (Array.isArray(parsed.savedTasks)) renderTaskRows(parsed.savedTasks);
+                if (typeof parsed.signAllKHDH === 'boolean' && signAllKHDHInput) {
+                    signAllKHDHInput.checked = parsed.signAllKHDH;
+                    updateTaskListVisibility(parsed.signAllKHDH);
+                }
+                if (parsed.soKetConfigV2) applySoKetConfig(parsed.soKetConfigV2);
+                if (parsed.vneduConfig) {
+                    loaiGiaoAnInput.value = parsed.vneduConfig.loaiGiaoAn || '';
+                    toChuyenMonInput.value = parsed.vneduConfig.toChuyenMon || '';
+                    doLechTuanInput.value = parsed.vneduConfig.doLechTuan || '';
+                }
+                if (Array.isArray(parsed.vneduRows)) renderUpGaRows(parsed.vneduRows);
+                if (typeof parsed.upGaEnabled === 'boolean') {
+                    upGaEnabledToggle.checked = parsed.upGaEnabled;
+                }
+                if (parsed.lbgConfig) applyLbgConfig(parsed.lbgConfig);
+                if (parsed.savedStudentsByClass && typeof parsed.savedStudentsByClass === 'object') {
+                    await storageSet({ savedStudentsByClass: parsed.savedStudentsByClass });
+                    updateStudentSummary(parsed.savedStudentsByClass);
+                }
+
+                await Promise.all([saveAutoSignData(), saveSoKetConfig(), saveUpGaData(false), saveLbgConfig()]);
+                showToast('📂 Đã nạp cấu hình thành công!');
+            } catch (err) {
+                showToast('❌ File cấu hình không hợp lệ!', true);
+            }
+            importFileInput.value = '';
+        };
+        reader.readAsText(file);
+    });
+
+    // ==================== AUTO-SAVE & STUDENT LISTENERS (MODULE 1) ====================
+    function populateAutoSignKhdhWeeks(khdhData, schoolWeeksList) {
+        if (!autoSignKhdhWeekSelect) return;
+        const prev = autoSignKhdhWeekSelect.value || 'CURRENT';
+        const wkSet = new Set();
+        (khdhData?.lessons || []).forEach(l => {
+            const wn = parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10);
+            if (wn >= 1 && wn <= 40) wkSet.add(wn);
+        });
+        (schoolWeeksList || []).forEach(w => {
+            if (w && w.tuan >= 1 && w.tuan <= 40) wkSet.add(Number(w.tuan));
+        });
+        const sorted = Array.from(wkSet).sort((a, b) => a - b);
+
+        let curWk = 0;
+        const nowMs = Date.now();
+        const matched = (schoolWeeksList || []).find(w => nowMs >= w.startMs && nowMs <= (w.endMs + 86400000));
+        if (matched) curWk = Number(matched.tuan);
+        else if (sorted.length > 0) curWk = sorted[sorted.length - 1];
+
+        let optsHtml = `<option value="CURRENT">Tuần hiện tại${curWk ? ' (Tuần ' + curWk + ')' : ''}</option>`;
+        optsHtml += '<option value="ALL">Tất cả tuần</option>';
+        sorted.forEach(w => {
+            optsHtml += `<option value="${w}">Tuần ${w}</option>`;
+        });
+        autoSignKhdhWeekSelect.innerHTML = optsHtml;
+        if (prev === 'CURRENT' || prev === 'ALL' || sorted.includes(Number(prev))) {
+            autoSignKhdhWeekSelect.value = prev;
+        }
+    }
+
+    function applyKhdhToSignTasks(khdhData, schoolWeeksList) {
+        const lessons = khdhData?.lessons || [];
+        if (!lessons.length) return 0;
+
+        let targetWeek = autoSignKhdhWeekSelect ? autoSignKhdhWeekSelect.value : 'CURRENT';
+        if (targetWeek === 'CURRENT') {
+            const nowMs = Date.now();
+            const matched = (schoolWeeksList || []).find(w => nowMs >= w.startMs && nowMs <= (w.endMs + 86400000));
+            if (matched) {
+                targetWeek = String(matched.tuan);
+            } else {
+                let maxW = 0;
+                lessons.forEach(l => {
+                    const wn = parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10);
+                    if (wn > maxW) maxW = wn;
+                });
+                targetWeek = maxW > 0 ? String(maxW) : 'ALL';
+            }
+        }
+
+        const filtered = targetWeek === 'ALL'
+            ? lessons
+            : lessons.filter(l => {
+                const wn = parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10);
+                return String(wn) === String(targetWeek);
+            });
+
+        const pairSet = new Map();
+        filtered.forEach(l => {
+            const lop = String(l.lop || '').trim().toUpperCase();
+            const mon = String(l.mon || '').trim();
+            if (!lop || !mon) return;
+            const key = `${lop}||${mon.toLowerCase()}`;
+            if (!pairSet.has(key)) pairSet.set(key, { lop, mon });
+        });
+
+        const tasks = Array.from(pairSet.values()).sort((a, b) =>
+            a.lop.localeCompare(b.lop, undefined, { numeric: true }) || a.mon.localeCompare(b.mon, 'vi')
+        );
+        if (tasks.length === 0) return 0;
+
+        renderTaskRows(tasks);
+        if (signAllKHDHInput && signAllKHDHInput.checked) {
+            signAllKHDHInput.checked = false;
+            updateTaskListVisibility(false);
+        }
+        saveAutoSignData();
+        return { count: tasks.length, weekLabel: targetWeek === 'ALL' ? 'Tất cả tuần' : `Tuần ${targetWeek}` };
+    }
+
+    if (syncTasksFromKhdhBtn) {
+        syncTasksFromKhdhBtn.addEventListener('click', () => {
+            const resSync = applyKhdhToSignTasks(cachedKhdhData, cachedSchoolWeeksForOt);
+            if (resSync && resSync.count > 0) {
+                showToast(`✅ Đã cập nhật ${resSync.count} lớp-môn từ KHDH (${resSync.weekLabel})!`);
+                return;
+            }
+            if (!cachedKhdhData || !cachedKhdhData.lessons || cachedKhdhData.lessons.length === 0) {
+                syncTasksFromKhdhBtn.disabled = true;
+                syncTasksFromKhdhBtn.textContent = '⏳ Đang tải...';
+                if (hasChromeRuntime) {
+                    chrome.runtime.sendMessage({ action: 'SYNC_UPGA_FROM_LBG', hocKy: '1' }, () => {
+                        syncTasksFromKhdhBtn.disabled = false;
+                        syncTasksFromKhdhBtn.textContent = '🔄 Theo KHDH';
+                        storageGet(['lbgKhdhData', 'schoolWeeks']).then(st => {
+                            if (st.schoolWeeks) cachedSchoolWeeksForOt = st.schoolWeeks;
+                            if (st.lbgKhdhData) {
+                                cachedKhdhData = st.lbgKhdhData;
+                                populateAutoSignKhdhWeeks(cachedKhdhData, cachedSchoolWeeksForOt);
+                                const r2 = applyKhdhToSignTasks(cachedKhdhData, cachedSchoolWeeksForOt);
+                                if (r2 && r2.count > 0) {
+                                    showToast(`✅ Đã cập nhật ${r2.count} lớp-môn từ KHDH (${r2.weekLabel})!`);
+                                    return;
+                                }
+                            }
+                            showToast('⚠️ Chưa có tiết nào trong KHDH cho tuần đã chọn!', true);
+                        });
+                    });
+                } else {
+                    syncTasksFromKhdhBtn.disabled = false;
+                    syncTasksFromKhdhBtn.textContent = '🔄 Theo KHDH';
+                }
+            } else {
+                showToast('⚠️ Tuần đã chọn không có tiết nào trong KHDH!', true);
+            }
+        });
+    }
+
+    function setupAutoSignListeners() {
+        [
+            nhanXetInput, nhanXetKiemTraInput, dauHieuNhanBietInput, diemInput,
+            chuNhiemLopInput, yKienNhanXetInput, tenGiaoVienInput,
+            ktMinHsInput, ktMaxHsInput, ktMinDiemInput, ktMaxDiemInput, ktTyLeKhongInput
+        ].forEach(el => {
+            if (el) el.addEventListener('input', () => saveAutoSignData());
+        });
+
+        doMoGiaoDienInput.addEventListener('input', () => {
+            applyOpacityPreview(doMoGiaoDienInput.value);
+            saveAutoSignData();
+        });
+
+        if (autoSignOnLoadChk) {
+        autoSignOnLoadChk.addEventListener('change', async () => {
+            const isAuto = autoSignOnLoadChk.checked;
+            if (runApiSignBtn) {
+                runApiSignBtn.disabled = isAuto;
+                runApiSignBtn.style.opacity = isAuto ? '0.55' : '1';
+            }
+            await saveAutoSignData();
+            if (isAuto && hasChromeRuntime) {
+                chrome.runtime.sendMessage({ action: 'TRIGGER_SILENT_AUTO_SIGN' }, () => { void chrome.runtime.lastError; });
+            }
+            showToast(isAuto ? '🤖 Đã BẬT & chạy Ký tự động SĐB!' : '✋ Đã TẮT Ký tự động SĐB');
+        });
+    }
+    [xepLoaiInput, tocDoChayInput, ghiDeSdbInput, ghiDeGVCNInput, autoCheckThongKeInput, amBaoHoanTatInput, autoFilterDsSdbInput, autoLoadStudentsChk, ktKieuTenInput].forEach(el => {
+            if (el) el.addEventListener('change', () => saveAutoSignData());
+        });
+
+        if (kiemTraMiengInput) {
+            kiemTraMiengInput.addEventListener('change', () => {
+                const ktMode = kiemTraMiengInput.value || 'Không';
+                const isRand = ktMode === 'RANDOM';
+                updateKtRandomUI(isRand);
+                if (kiemTraMiengCustomInput) {
+                    kiemTraMiengCustomInput.classList.toggle('hidden', ktMode !== 'CUSTOM');
+                    if (ktMode === 'CUSTOM') kiemTraMiengCustomInput.focus();
+                }
+                saveAutoSignData();
+                if (isRand && cachedStudentsCount === 0) {
+                    showToast('Đang chờ tải DS học sinh từ vnEdu (hoặc bấm "🔄 Tải lại DS")!', true);
+                }
+            });
+        }
+        if (kiemTraMiengCustomInput) {
+            kiemTraMiengCustomInput.addEventListener('input', saveAutoSignData);
+        }
+
+        if (reloadStudentsBtn) {
+            reloadStudentsBtn.addEventListener('click', () => {
+                reloadStudentsBtn.disabled = true;
+                reloadStudentsBtn.textContent = '⏳ Đang tải...';
+                if (hasChromeRuntime) {
+                    chrome.runtime.sendMessage({ action: 'REFRESH_STUDENTS' }, (response) => {
+                        reloadStudentsBtn.disabled = false;
+                        reloadStudentsBtn.textContent = '🔄 Tải lại DS';
+                        if (chrome.runtime.lastError || !response || !response.success) {
+                            showToast('❌ ' + (chrome.runtime.lastError?.message || response?.error || 'Không tải được DS'), true);
+                            return;
+                        }
+                        const r = response.result;
+                        if (r && r.ok) {
+                            showToast(`✅ Đã tải ${r.totalHs} HS (${r.classCount} lớp)!`);
+                        } else {
+                            showToast('❌ ' + (r?.error || 'Không tải được DS học sinh'), true);
+                        }
+                    });
+                } else {
+                    reloadStudentsBtn.disabled = false;
+                    reloadStudentsBtn.textContent = '🔄 Tải lại DS';
+                }
+            });
+        }
+        if (modalCopyTsvBtn) {
+            modalCopyTsvBtn.addEventListener('click', async () => {
+                if (!cachedStudentsMap) return;
+                const lines = [];
+                Object.keys(cachedStudentsMap).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).forEach(cls => {
+                    (cachedStudentsMap[cls] || []).forEach(name => lines.push(`${name}\t${cls}`));
+                });
+                try {
+                    await navigator.clipboard.writeText(lines.join('\n'));
+                    showToast('📋 Đã copy Họ tên + Lớp (Excel)!');
+                } catch (e) {}
+            });
+        }
+        if (modalCopyJsonBtn) {
+            modalCopyJsonBtn.addEventListener('click', async () => {
+                if (!cachedStudentsMap) return;
+                const arr = [];
+                Object.keys(cachedStudentsMap).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).forEach(cls => {
+                    (cachedStudentsMap[cls] || []).forEach(name => arr.push({ ho_ten: name, lop: cls }));
+                });
+                try {
+                    await navigator.clipboard.writeText(JSON.stringify(arr));
+                    showToast('📋 Đã copy JSON danh sách HS!');
+                } catch (e) {}
+            });
+        }
+
+        if (studentDataSummary) {
+            studentDataSummary.addEventListener('click', openStudentModal);
+        }
+        if (studentModalClose) {
+            studentModalClose.addEventListener('click', closeStudentModal);
+        }
+        if (studentModalBackdrop) {
+            studentModalBackdrop.addEventListener('click', (e) => {
+                if (e.target === studentModalBackdrop) closeStudentModal();
+            });
+        }
+        if (studentModalClassFilter) {
+            studentModalClassFilter.addEventListener('change', renderStudentModalRows);
+        }
+        if (studentModalSearch) {
+            studentModalSearch.addEventListener('input', renderStudentModalRows);
+        }
+
+        if (signAllKHDHInput) signAllKHDHInput.addEventListener('change', () => {
+            if (signAllKHDHInput) updateTaskListVisibility(signAllKHDHInput.checked);
+            saveAutoSignData();
+        });
+
+        if (taskBody) taskBody.addEventListener('input', () => saveAutoSignData());
+        configSection.addEventListener('toggle', () => saveAutoSignData());
+        if (taskListSection) taskListSection.addEventListener('toggle', () => saveAutoSignData());
+    }
+
+    // ==================== MODULE 5: KHĐH (LỊCH BÁO GIẢNG & CẢNH BÁO NHẢY TIẾT) ====================
+    const khdhSummaryPill = document.getElementById('khdhSummaryPill');
+    const khdhHocKy = document.getElementById('khdhHocKy');
+    const khdhReloadBtn = document.getElementById('khdhReloadBtn');
+    const khdhCopyReportBtn = document.getElementById('khdhCopyReportBtn');
+    const khdhMinConsecutiveWeeks = document.getElementById('khdhMinConsecutiveWeeks');
+    const khdhAnalysisList = document.getElementById('khdhAnalysisList');
+    const khdhSkippedDetails = document.getElementById('khdhSkippedDetails');
+    const khdhSkippedSummary = document.getElementById('khdhSkippedSummary');
+    const khdhSkippedList = document.getElementById('khdhSkippedList');
+    const khdhTableTitle = document.getElementById('khdhTableTitle');
+    const khdhOnlyErrorChk = document.getElementById('khdhOnlyErrorChk');
+    const khdhFilterMon = document.getElementById('khdhFilterMon');
+    const khdhFilterLop = document.getElementById('khdhFilterLop');
+    const khdhFilterTuan = document.getElementById('khdhFilterTuan');
+    const khdhSearchInput = document.getElementById('khdhSearchInput');
+    const khdhLessonsTbody = document.getElementById('khdhLessonsTbody');
+
+    let cachedKhdhData = null;
+
+    function escKhdh(s) {
+        return String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function parseLessonDateMsForSort(ls) {
+        const raw = String(ls?.ngayFull || ls?.ngay || '').trim();
+        if (raw) {
+            const mFull = raw.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+            if (mFull) {
+                const dd = parseInt(mFull[1], 10);
+                const mm = parseInt(mFull[2], 10);
+                let yy = parseInt(mFull[3], 10);
+                if (yy < 100) yy += 2000;
+                if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+                    return new Date(yy, mm - 1, dd).getTime();
+                }
+            }
+            const mIso = raw.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+            if (mIso) {
+                return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10)).getTime();
+            }
+            const mShort = raw.match(/(\d{1,2})[\/\-.](\d{1,2})/);
+            if (mShort) {
+                const dd = parseInt(mShort[1], 10);
+                const mm = parseInt(mShort[2], 10);
+                if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+                    const now = new Date();
+                    const syStart = (now.getMonth() + 1) >= 8 ? now.getFullYear() : (now.getFullYear() - 1);
+                    const yy = mm >= 8 ? syStart : (syStart + 1);
+                    return new Date(yy, mm - 1, dd).getTime();
+                }
+            }
+        }
+        return 0;
+    }
+
+    function compareLessonsRecentDateThenClass(a, b) {
+        const la = a.ls || a;
+        const lb = b.ls || b;
+        const da = parseLessonDateMsForSort(la);
+        const db = parseLessonDateMsForSort(lb);
+        if (da !== db) return db - da;
+
+        const wa = parseInt(String(la.weekKey || la.weekLabel || '').replace(/\D/g, ''), 10) || 0;
+        const wb = parseInt(String(lb.weekKey || lb.weekLabel || '').replace(/\D/g, ''), 10) || 0;
+        if (wa !== wb) return wb - wa;
+
+        const parseThu = (x) => {
+            if (x.thuNum) return parseInt(x.thuNum, 10) || 0;
+            const s = String(x.thu || '').toLowerCase();
+            if (/chủ\s*nhật|chu\s*nhat|\bcn\b/.test(s)) return 8;
+            const m = s.match(/\b([2-8])\b/);
+            return m ? parseInt(m[1], 10) : 0;
+        };
+        const ta = parseThu(la);
+        const tb = parseThu(lb);
+        if (ta !== tb) return tb - ta;
+
+        const lopCmp = String(la.lop || '').localeCompare(String(lb.lop || ''), 'vi', { numeric: true, sensitivity: 'base' });
+        if (lopCmp !== 0) return lopCmp;
+
+        return String(la.tietTkb || '').localeCompare(String(lb.tietTkb || ''), 'vi', { numeric: true, sensitivity: 'base' });
+    }
+
+    function renderKhdhLessonsTable() {
+        if (!khdhLessonsTbody) return;
+        const lessons = cachedKhdhData?.lessons || [];
+        const issueMap = cachedKhdhData?.analysis?.lessonIssuesMap || {};
+
+        if (!lessons.length) {
+            khdhTableTitle.textContent = '📋 Chi tiết Lịch báo giảng (0 tiết)';
+            khdhLessonsTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:10px;">Chưa có dữ liệu Lịch báo giảng</td></tr>';
+            return;
+        }
+
+        const fMon = khdhFilterMon ? khdhFilterMon.value : '';
+        const fLop = khdhFilterLop ? khdhFilterLop.value : '';
+        const fTuan = khdhFilterTuan ? khdhFilterTuan.value : '';
+        const q = (khdhSearchInput ? khdhSearchInput.value : '').trim().toLowerCase();
+        const onlyErr = khdhOnlyErrorChk ? khdhOnlyErrorChk.checked : false;
+
+        const filtered = [];
+        for (let i = 0; i < lessons.length; i++) {
+            const ls = lessons[i];
+            const label = ls.phanMon ? `${ls.mon} (${ls.phanMon})` : ls.mon;
+            const errs = issueMap[i] || [];
+            if (fMon && label !== fMon) continue;
+            if (fLop && ls.lop !== fLop) continue;
+            if (fTuan && (ls.weekLabel || '') !== fTuan) continue;
+            if (onlyErr && errs.length === 0) continue;
+            if (q) {
+                const hay = `${ls.tenBai || ''} ${ls.ghiChu || ''} ${label} ${ls.lop || ''} ${ls.ppctRaw || ''}`.toLowerCase();
+                if (!hay.includes(q)) continue;
+            }
+            filtered.push({ ls, label, errs });
+        }
+
+        filtered.sort(compareLessonsRecentDateThenClass);
+        khdhTableTitle.textContent = `📋 Chi tiết Lịch báo giảng (${filtered.length}/${lessons.length} tiết)`;
+        if (!filtered.length) {
+            khdhLessonsTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:10px;">Không có dòng nào khớp bộ lọc</td></tr>';
+            return;
+        }
+
+        khdhLessonsTbody.innerHTML = filtered.slice(0, 500).map(({ ls, label, errs }) => {
+            const hasErr = errs.length > 0;
+            const dayCell = [ls.thu, ls.ngay ? ls.ngay.slice(0, 5) : ''].filter(Boolean).join(' ');
+            const errHtml = hasErr ? errs.map(e => `<span class="khdh-row-err-tag">⚠️ ${escKhdh(e)}</span>`).join('') : '';
+            const noteHtml = ls.ghiChu ? ` <span style="color:#64748b;">[${escKhdh(ls.ghiChu)}]</span>` : '';
+            return `<tr class="${hasErr ? 'khdh-row-err' : ''}">` +
+                `<td style="white-space:nowrap;">${escKhdh(ls.weekLabel || '')}</td>` +
+                `<td style="white-space:nowrap;">${escKhdh(dayCell)}</td>` +
+                `<td style="text-align:center;">${escKhdh(ls.tietTkb || '')}</td>` +
+                `<td style="font-weight:700;color:#1d4ed8;">${escKhdh(ls.lop || '')}</td>` +
+                `<td>${escKhdh(label)}</td>` +
+                `<td style="text-align:center;font-weight:700;">${escKhdh(ls.ppctRaw || '—')}</td>` +
+                `<td>${escKhdh(ls.tenBai || '')}${noteHtml}${errHtml}</td>` +
+                `</tr>`;
+        }).join('');
+    }
+
+    function renderKhdhData(data) {
+        cachedKhdhData = data || null;
+        if (!khdhSummaryPill || !khdhAnalysisList) return;
+
+        khdhSummaryPill.classList.remove('ok', 'warn');
+        if (!data || !Array.isArray(data.lessons) || data.lessons.length === 0) {
+            khdhSummaryPill.textContent = '⏳ Chưa có dữ liệu LBG — Bấm "Tải LBG"';
+            khdhAnalysisList.innerHTML = '<div class="khdh-empty">Bấm <b>🔄 Tải LBG</b> hoặc tải lại trang vnEdu để phân tích nhảy tiết PPCT.</div>';
+            if (khdhSkippedDetails) khdhSkippedDetails.style.display = 'none';
+            renderKhdhLessonsTable();
+            return;
+        }
+
+        if (khdhHocKy && data.hocKy) khdhHocKy.value = data.hocKy;
+        const an = data.analysis || { analyzed: [], skipped: [], totalIssues: 0, totalLessons: data.lessons.length };
+        const errGroups = (an.analyzed || []).filter(g => g.issues && g.issues.length > 0).length;
+
+        if (an.totalIssues > 0) {
+            khdhSummaryPill.classList.add('warn');
+            khdhSummaryPill.textContent = `⚠️ ${an.totalIssues} lỗi (${errGroups}/${an.analyzed.length} môn-lớp) • ${data.lessons.length} tiết`;
+        } else {
+            khdhSummaryPill.classList.add('ok');
+            khdhSummaryPill.textContent = `✅ Chuẩn 0 lỗi (${an.analyzed.length} môn-lớp • ${data.lessons.length} tiết)`;
+        }
+
+        if (!an.analyzed || an.analyzed.length === 0) {
+            khdhAnalysisList.innerHTML = '<div class="khdh-empty">Không có môn/lớp nào đủ từ 2 tuần liên tục trở lên.</div>';
+        } else {
+            khdhAnalysisList.innerHTML = an.analyzed.map(g => {
+                const hasErr = g.issues && g.issues.length > 0;
+                const rangeTxt = (g.firstPpct !== null && g.lastPpct !== null) ? `PPCT ${g.firstPpct}→${g.lastPpct}` : 'Chưa rõ PPCT';
+                const badge = hasErr
+                    ? `<span class="khdh-badge-err">⚠️ ${g.issues.length} lỗi</span>`
+                    : `<span class="khdh-badge-ok">✅ Chuẩn</span>`;
+                const errListHtml = hasErr
+                    ? `<ul class="khdh-err-lines">${g.issues.map(it => `<li>${escKhdh(it.text)}</li>`).join('')}</ul>`
+                    : '';
+                return `<div class="khdh-grp-item ${hasErr ? 'has-err' : ''}" data-mon="${escKhdh(g.label)}" data-lop="${escKhdh(g.lop)}" title="Bấm để lọc bảng LBG bên dưới theo môn và lớp này">` +
+                    `<div class="khdh-grp-head">` +
+                    `<div><span class="khdh-grp-title">${escKhdh(g.lop)} — ${escKhdh(g.label)}</span> <span class="khdh-grp-meta">(${g.lessonCount} tiết • ${g.distinctWeeks} tuần • ${rangeTxt})</span></div>` +
+                    `${badge}</div>${errListHtml}</div>`;
+            }).join('');
+        }
+
+        if (khdhSkippedDetails && an.skipped && an.skipped.length > 0) {
+            khdhSkippedDetails.style.display = '';
+            const minW = Math.max(1, parseInt(khdhMinConsecutiveWeeks?.value, 10) || 2);
+            khdhSkippedSummary.textContent = `⏭️ Đã bỏ qua ${an.skipped.length} môn-lớp dưới ${minW} tuần liên tục (có khả năng dạy thay)`;
+            khdhSkippedList.innerHTML = an.skipped.map(s =>
+                `• <b>${escKhdh(s.lop)} — ${escKhdh(s.label)}</b>: ${escKhdh(s.reason)}`
+            ).join('<br>');
+        } else if (khdhSkippedDetails) {
+            khdhSkippedDetails.style.display = 'none';
+        }
+
+        if (sdbFetchDetailBox && Array.isArray(data.classBreakdown) && data.classBreakdown.length > 0) {
+            const byKhoi = new Map();
+            let classesWithData = 0;
+            data.classBreakdown.forEach(c => {
+                if (c.count > 0) classesWithData++;
+                const k = c.khoi || 'Khác';
+                if (!byKhoi.has(k)) byKhoi.set(k, []);
+                byKhoi.get(k).push(c);
+            });
+            sdbFetchDetailBox.style.display = '';
+            sdbFetchDetailSummary.textContent = `📊 Chi tiết tải: ${classesWithData}/${data.classBreakdown.length} lớp có tiết • Tuần ${data.tuTuan || 1}–${data.denTuan || '?'} (${data.fetchedRequests || 0} mới, ${data.cacheHits || 0} đệm • ${data.elapsedSec || '?'}s)`;
+            const khoiLines = Array.from(byKhoi.entries())
+                .sort((a, b) => (parseInt(a[0], 10) || 99) - (parseInt(b[0], 10) || 99))
+                .map(([k, list]) => {
+                    const tot = list.reduce((s, x) => s + x.count, 0);
+                    const chips = list.map(x => x.count > 0
+                        ? `<b style="color:#047857;">${escKhdh(x.tenLop)} (${x.count})</b>`
+                        : `<span style="color:#94a3b8;">${escKhdh(x.tenLop)} (0)</span>`
+                    ).join(', ');
+                    return `<b>Khối ${escKhdh(k)}</b> [${tot} tiết]: ${chips}`;
+                });
+            sdbFetchDetailBody.innerHTML = `<div><b>GV lọc:</b> ${escKhdh(data.teacherName || '—')} | <b>Cập nhật:</b> ${escKhdh(data.updatedAt || '')}</div>` + khoiLines.join('<br>');
+        } else if (sdbFetchDetailBox) {
+            sdbFetchDetailBox.style.display = 'none';
+        }
+
+                const mons = Array.from(new Set(data.lessons.map(l => l.phanMon ? `${l.mon} (${l.phanMon})` : l.mon))).sort((a, b) => a.localeCompare(b, 'vi'));
+        const lops = Array.from(new Set(data.lessons.map(l => l.lop))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        const tuans = Array.from(new Set(data.lessons.map(l => l.weekLabel).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+
+        const prevMon = khdhFilterMon.value, prevLop = khdhFilterLop.value, prevTuan = khdhFilterTuan.value;
+        khdhFilterMon.innerHTML = '<option value="">Tất cả môn</option>' + mons.map(m => `<option value="${escKhdh(m)}">${escKhdh(m)}</option>`).join('');
+        khdhFilterLop.innerHTML = '<option value="">Tất cả lớp</option>' + lops.map(l => `<option value="${escKhdh(l)}">${escKhdh(l)}</option>`).join('');
+        khdhFilterTuan.innerHTML = '<option value="">Tất cả tuần</option>' + tuans.map(t => `<option value="${escKhdh(t)}">${escKhdh(t)}</option>`).join('');
+        if (mons.includes(prevMon)) khdhFilterMon.value = prevMon;
+        if (lops.includes(prevLop)) khdhFilterLop.value = prevLop;
+        if (tuans.includes(prevTuan)) khdhFilterTuan.value = prevTuan;
+
+        renderKhdhLessonsTable();
+    }
+
+    function reanalyzeKhdhLocally() {
+        const minW = Math.max(1, parseInt(khdhMinConsecutiveWeeks?.value, 10) || 2);
+        storageSet({ khdhMinWeeks: String(minW) });
+        if (!cachedKhdhData || !Array.isArray(cachedKhdhData.lessons) || cachedKhdhData.lessons.length === 0) return;
+        if (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function') {
+            const newAnalysis = window.VnEduExcelReader.analyzeLbgLessons(cachedKhdhData.lessons, cachedKhdhData.hocKy || '1', minW);
+            const updated = { ...cachedKhdhData, analysis: newAnalysis };
+            renderKhdhData(updated);
+            storageSet({ lbgKhdhData: updated });
+        }
+    }
+    if (khdhMinConsecutiveWeeks) {
+        khdhMinConsecutiveWeeks.addEventListener('input', reanalyzeKhdhLocally);
+        khdhMinConsecutiveWeeks.addEventListener('change', reanalyzeKhdhLocally);
+    }
+
+    if (khdhAnalysisList) {
+        khdhAnalysisList.addEventListener('click', (e) => {
+            const card = e.target.closest('.khdh-grp-item');
+            if (!card) return;
+            const mon = card.dataset.mon || '';
+            const lop = card.dataset.lop || '';
+            if (khdhFilterMon) khdhFilterMon.value = mon;
+            if (khdhFilterLop) khdhFilterLop.value = lop;
+            if (khdhFilterTuan) khdhFilterTuan.value = '';
+            renderKhdhLessonsTable();
+        });
+    }
+
+    [khdhFilterMon, khdhFilterLop, khdhFilterTuan, khdhOnlyErrorChk].forEach(el => {
+        if (el) el.addEventListener('change', renderKhdhLessonsTable);
+    });
+    if (khdhSearchInput) khdhSearchInput.addEventListener('input', renderKhdhLessonsTable);
+
+    if (khdhReloadBtn) {
+        khdhReloadBtn.addEventListener('click', () => {
+            const hk = khdhHocKy ? khdhHocKy.value : '1';
+            khdhReloadBtn.disabled = true;
+            khdhReloadBtn.textContent = '⏳ Đang tải...';
+            if (hasChromeRuntime) {
+                chrome.runtime.sendMessage({ action: 'SYNC_UPGA_FROM_LBG', hocKy: hk }, (response) => {
+                    khdhReloadBtn.disabled = false;
+                    khdhReloadBtn.textContent = '🔄 Tải LBG';
+                    if (chrome.runtime.lastError || !response || !response.success || !response.result?.ok) {
+                        const msg = chrome.runtime.lastError?.message || response?.result?.error || response?.error || 'Không tải được LBG';
+                        showToast('⚠️ ' + msg, true);
+                    } else {
+                        showToast(`✅ Đã cập nhật LBG HK${hk} (${response.result.lessonCount || response.result.totalRawRows || 0} tiết • ${response.result.count || 0} môn/khối)`);
+                    }
+                });
+            } else {
+                khdhReloadBtn.disabled = false;
+                khdhReloadBtn.textContent = '🔄 Tải LBG';
+            }
+        });
+    }
+
+    if (khdhCopyReportBtn) {
+        khdhCopyReportBtn.addEventListener('click', () => {
+            const an = cachedKhdhData?.analysis;
+            if (!an || !an.analyzed) {
+                showToast('⚠️ Chưa có dữ liệu phân tích LBG', true);
+                return;
+            }
+            const errGroups = an.analyzed.filter(g => g.issues && g.issues.length > 0);
+            if (!errGroups.length) {
+                showToast('✅ Không có lỗi nhảy tiết nào để copy!');
+                return;
+            }
+            const lines = [`BÁO CÁO KIỂM TRA NHẢY TIẾT LBG (HK${cachedKhdhData.hocKy || '1'})`];
+            errGroups.forEach(g => {
+                lines.push(`\n• ${g.lop} - ${g.label} (${g.issues.length} lỗi):`);
+                g.issues.forEach(it => lines.push(`  - ${it.text}`));
+            });
+            navigator.clipboard?.writeText(lines.join('\n')).then(() => showToast('📋 Đã copy báo cáo lỗi nhảy tiết!'));
+        });
+    }
+
+    // ==================== MODULE 6: SĐB (TIẾT ĐÃ KÝ & TÍNH THỪA GIỜ) ====================
+    const sdbSummaryPill = document.getElementById('sdbSummaryPill');
+    const sdbProgressWrap = document.getElementById('sdbProgressWrap');
+    const sdbProgressFill = document.getElementById('sdbProgressFill');
+    const sdbProgressMeta = document.getElementById('sdbProgressMeta');
+    const sdbErrorSummaryPill = document.getElementById('sdbErrorSummaryPill');
+    const sdbReloadBtn = document.getElementById('sdbReloadBtn');
+    const sdbForceReloadBtn = document.getElementById('sdbForceReloadBtn');
+    const sdbStopBtn = document.getElementById('sdbStopBtn');
+    const sdbOvertimeStatBtn = document.getElementById('sdbOvertimeStatBtn');
+    const sdbCopyReportBtn = document.getElementById('sdbCopyReportBtn');
+    const sdbOvertimeModal = document.getElementById('sdbOvertimeModal');
+    const closeSdbOtModalBtn = document.getElementById('closeSdbOtModalBtn');
+    const sdbOtModalMeta = document.getElementById('sdbOtModalMeta');
+    const sdbOtPreviewWrap = document.getElementById('sdbOtPreviewWrap');
+    const sdbOtCopyBtn = document.getElementById('sdbOtCopyBtn');
+    const sdbOtExportExcelBtn = document.getElementById('sdbOtExportExcelBtn');
+    const sdbRangeMode = document.getElementById('sdbRangeMode');
+    const sdbWeekRangeBox = document.getElementById('sdbWeekRangeBox');
+    const sdbTuTuan = document.getElementById('sdbTuTuan');
+    const sdbDenTuan = document.getElementById('sdbDenTuan');
+    const sdbConcurrency = document.getElementById('sdbConcurrency');
+    const sdbAutoLoadBg = document.getElementById('sdbAutoLoadBg');
+    const sdbScanAllSchool = null;
+    const sdbFetchDetailBox = document.getElementById('sdbFetchDetailBox');
+    const sdbFetchDetailSummary = document.getElementById('sdbFetchDetailSummary');
+    const sdbFetchDetailBody = document.getElementById('sdbFetchDetailBody');
+
+    const sdbDinhMuc = document.getElementById('sdbDinhMuc');
+    const sdbKiemNhiem = document.getElementById('sdbKiemNhiem');
+    const sdbSoTuanTinh = document.getElementById('sdbSoTuanTinh');
+    const sdbHangGv = document.getElementById('sdbHangGv');
+    const sdbBacLuong = document.getElementById('sdbBacLuong');
+    const sdbLuongCoSo = document.getElementById('sdbLuongCoSo');
+    const sdbPcThamNien = document.getElementById('sdbPcThamNien');
+    const sdbPcChucVu = document.getElementById('sdbPcChucVu');
+    const sdbPcKhac = document.getElementById('sdbPcKhac');
+    const sdbTyLeThuaGio = document.getElementById('sdbTyLeThuaGio');
+    const sdbResOtPctLbl = document.getElementById('sdbResOtPctLbl');
+    const sdbHeSoDisplay = document.getElementById('sdbHeSoDisplay');
+
+    const sdbResSigned = document.getElementById('sdbResSigned');
+    const sdbResQuota = document.getElementById('sdbResQuota');
+    const sdbResOvertime = document.getElementById('sdbResOvertime');
+    const sdbResUnitStd = document.getElementById('sdbResUnitStd');
+    const sdbResUnitOt = document.getElementById('sdbResUnitOt');
+    const sdbResTotalMoney = document.getElementById('sdbResTotalMoney');
+    const sdbResCapWarn = document.getElementById('sdbResCapWarn');
+
+    const sdbSalaryDetails = document.getElementById('sdbSalaryDetails');
+    const sdbAnalysisDetails = document.getElementById('sdbAnalysisDetails');
+    const sdbMinConsecutiveWeeks = document.getElementById('sdbMinConsecutiveWeeks');
+    const sdbAnalysisList = document.getElementById('sdbAnalysisList');
+    const sdbSkippedDetails = document.getElementById('sdbSkippedDetails');
+    const sdbSkippedSummary = document.getElementById('sdbSkippedSummary');
+    const sdbSkippedList = document.getElementById('sdbSkippedList');
+    const sdbTableTitle = document.getElementById('sdbTableTitle');
+    const sdbOnlyErrorChk = document.getElementById('sdbOnlyErrorChk');
+    const sdbFilterMon = document.getElementById('sdbFilterMon');
+    const sdbFilterLop = document.getElementById('sdbFilterLop');
+    const sdbFilterTuan = document.getElementById('sdbFilterTuan');
+    const sdbSearchInput = document.getElementById('sdbSearchInput');
+    const sdbLessonsTbody = document.getElementById('sdbLessonsTbody');
+
+    const GV_SALARY_SCALES = {
+        III: [2.34, 2.67, 3.00, 3.33, 3.66, 3.99, 4.32, 4.65, 4.98],
+        II:  [4.00, 4.34, 4.68, 5.02, 5.36, 5.70, 6.04, 6.38],
+        I:   [4.40, 4.74, 5.08, 5.42, 5.76, 6.10, 6.44, 6.78]
+    };
+
+    let cachedSdbData = null;
+
+    function fmtVnd(n) {
+        return Math.round(n || 0).toLocaleString('vi-VN') + ' đ';
+    }
+
+    function populateBacLuongOptions(hang, selectedBac = 1) {
+        if (!sdbBacLuong) return;
+        const arr = GV_SALARY_SCALES[hang] || GV_SALARY_SCALES.III;
+        const bacIdx = Math.min(Math.max(1, parseInt(selectedBac, 10) || 1), arr.length);
+        sdbBacLuong.innerHTML = arr.map((hs, i) =>
+            `<option value="${i + 1}">Bậc ${i + 1} (${hs.toFixed(2)})</option>`
+        ).join('');
+        sdbBacLuong.value = String(bacIdx);
+    }
+
+    function getCurrentSalaryHeSo() {
+        const hang = sdbHangGv ? sdbHangGv.value : 'III';
+        const arr = GV_SALARY_SCALES[hang] || GV_SALARY_SCALES.III;
+        const bac = parseInt(sdbBacLuong ? sdbBacLuong.value : '1', 10) || 1;
+        return arr[Math.min(Math.max(0, bac - 1), arr.length - 1)] || 2.34;
+    }
+
+    function getSdbSelectedRange() {
+        const isRange = sdbRangeMode?.value === 'range';
+        if (!isRange) return { isRange: false, tu: 0, den: 0 };
+        let tu = parseInt(sdbTuTuan?.value, 10) || 1;
+        let den = parseInt(sdbDenTuan?.value, 10) || tu;
+        if (den < tu) { const tmp = tu; tu = den; den = tmp; }
+        return { isRange: true, tu, den };
+    }
+
+    function getActiveSdbScope() {
+        const allLessons = Array.isArray(cachedSdbData?.lessons) ? cachedSdbData.lessons : [];
+        const rng = getSdbSelectedRange();
+        if (!rng.isRange) {
+            const tu = parseInt(cachedSdbData?.tuTuan, 10) || 1;
+            const den = parseInt(cachedSdbData?.denTuan, 10) || tu;
+            return {
+                isRange: false,
+                tuTuan: tu,
+                denTuan: den,
+                lessons: allLessons,
+                analysis: cachedSdbData?.analysis || { analyzed: [], skipped: [], totalIssues: 0, totalLessons: allLessons.length, lessonIssuesMap: {} }
+            };
+        }
+        const scopedLessons = allLessons.filter(l => {
+            const wn = parseInt(String(l.weekKey || l.weekLabel || '').replace(/\D/g, ''), 10) || 0;
+            return wn >= rng.tu && wn <= rng.den;
+        });
+        const hk = rng.tu > 18 ? '2' : '1';
+        const minW = Math.max(1, parseInt(sdbMinConsecutiveWeeks?.value, 10) || 2);
+        const analysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
+            ? window.VnEduExcelReader.analyzeLbgLessons(scopedLessons, hk, minW)
+            : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: scopedLessons.length, lessonIssuesMap: {} };
+        return {
+            isRange: true,
+            tuTuan: rng.tu,
+            denTuan: rng.den,
+            lessons: scopedLessons,
+            analysis
+        };
+    }
+
+    function recalculateSdbOvertime() {
+        if (!sdbResSigned) return;
+        const scope = getActiveSdbScope();
+        const signedCount = scope.lessons.length;
+        const dinhMuc = Math.max(1, parseFloat(sdbDinhMuc?.value) || 19);
+        const kiemNhiem = Math.max(0, parseFloat(sdbKiemNhiem?.value) || 0);
+        const soTuan = Math.max(1, parseFloat(sdbSoTuanTinh?.value) || 1);
+        const heSo = getCurrentSalaryHeSo();
+        const luongCoSo = Math.max(0, parseFloat(sdbLuongCoSo?.value) || 2530000);
+        const pcTnPct = Math.max(0, parseFloat(sdbPcThamNien?.value) || 0);
+        const pcCv = Math.max(0, parseFloat(sdbPcChucVu?.value) || 0);
+        const pcKhac = Math.max(0, parseFloat(sdbPcKhac?.value) || 0);
+        const tyLeThuaPct = Math.max(1, parseFloat(sdbTyLeThuaGio?.value) || 150);
+        const tyLeThuaMul = tyLeThuaPct / 100;
+
+        if (sdbHeSoDisplay) sdbHeSoDisplay.textContent = `HS: ${heSo.toFixed(2)}`;
+        if (sdbResOtPctLbl) sdbResOtPctLbl.textContent = String(tyLeThuaPct);
+
+        // Phụ cấp thâm niên nhà giáo tính trên (hệ số lương + phụ cấp chức vụ lãnh đạo nếu có)
+        const tongHeSoThang = (heSo + pcCv) * (1 + pcTnPct / 100) + pcKhac;
+        const tongLuong12Thang = tongHeSoThang * luongCoSo * 12;
+        const tien1TietChuan = tongLuong12Thang / (dinhMuc * 52);
+        const tien1TietThem = tien1TietChuan * tyLeThuaMul;
+
+        const dinhMucThuc = Math.max(0, (dinhMuc - kiemNhiem) * soTuan);
+        const chenhLech = signedCount - dinhMucThuc;
+        const soTietThua = Math.max(0, chenhLech);
+        const soTietThanhToan = Math.min(soTietThua, 200);
+        const tongTien = soTietThanhToan * tien1TietThem;
+
+        sdbResSigned.textContent = String(signedCount);
+        sdbResQuota.textContent = Number.isInteger(dinhMucThuc) ? String(dinhMucThuc) : dinhMucThuc.toFixed(1);
+        if (chenhLech > 0) {
+            sdbResOvertime.textContent = `+${Number.isInteger(chenhLech) ? chenhLech : chenhLech.toFixed(1)}`;
+            sdbResOvertime.style.color = '#047857';
+        } else if (chenhLech < 0) {
+            sdbResOvertime.textContent = `${Number.isInteger(chenhLech) ? chenhLech : chenhLech.toFixed(1)} (thiếu)`;
+            sdbResOvertime.style.color = '#b91c1c';
+        } else {
+            sdbResOvertime.textContent = '0';
+            sdbResOvertime.style.color = '#334155';
+        }
+        sdbResUnitStd.textContent = fmtVnd(tien1TietChuan);
+        sdbResUnitOt.textContent = fmtVnd(tien1TietThem);
+        sdbResTotalMoney.textContent = fmtVnd(tongTien);
+
+        const hsFormulaStr = `(${heSo.toFixed(2)} + ${pcCv.toFixed(2)}) × (1 + ${pcTnPct}%) + ${pcKhac.toFixed(2)} = ${tongHeSoThang.toFixed(4)}`;
+        const luong12Str = `${tongHeSoThang.toFixed(4)} × ${fmtVnd(luongCoSo)} × 12 = ${fmtVnd(tongLuong12Thang)}`;
+        const stdTip =
+            `Công thức 1 tiết chuẩn (TT 21/2025/TT-BGDĐT):
+` +
+            `• Tổng HS tháng = (HS + PC CV) × (1 + Thâm niên%) + PC khác
+` +
+            `  = ${hsFormulaStr}
+` +
+            `• Tổng lương 12 tháng = ${luong12Str}
+` +
+            `• 1 tiết chuẩn = Tổng lương 12 tháng ÷ (${dinhMuc} tiết × 52 tuần)
+` +
+            `  = ${fmtVnd(tongLuong12Thang)} ÷ ${dinhMuc * 52} = ${fmtVnd(tien1TietChuan)}`;
+        const otTip =
+            `Công thức 1 tiết dạy thêm (TT 21/2025/TT-BGDĐT):
+` +
+            `• 1 tiết thêm = 1 tiết chuẩn × ${tyLeThuaPct}%
+` +
+            `  = ${fmtVnd(tien1TietChuan)} × ${tyLeThuaMul.toFixed(2)} = ${fmtVnd(tien1TietThem)}`;
+        const dinhMucThucStr = Number.isInteger(dinhMucThuc) ? String(dinhMucThuc) : dinhMucThuc.toFixed(1);
+        const tietTtStr = Number.isInteger(soTietThanhToan) ? String(soTietThanhToan) : soTietThanhToan.toFixed(1);
+        const totalTip =
+            `Công thức tổng tiền thừa giờ (TT 21/2025/TT-BGDĐT):
+` +
+            `• Định mức thực = (${dinhMuc} - ${kiemNhiem}) × ${soTuan} tuần = ${dinhMucThucStr} tiết
+` +
+            `• Số tiết thừa = max(0, ${signedCount} - ${dinhMucThucStr}) = ${Number.isInteger(soTietThua) ? soTietThua : soTietThua.toFixed(1)} tiết${soTietThua > 200 ? ' (áp trần 200 tiết/năm)' : ''}
+` +
+            `• Tổng HS tháng = ${hsFormulaStr}
+` +
+            `• 1 tiết thêm = [${fmtVnd(tongLuong12Thang)} ÷ (${dinhMuc} × 52)] × ${tyLeThuaPct}% = ${fmtVnd(tien1TietThem)}
+` +
+            `• Thành tiền = ${tietTtStr} tiết × ${fmtVnd(tien1TietThem)} = ${fmtVnd(tongTien)}`;
+
+        const applyTip = (el, tip) => {
+            if (!el) return;
+            el.title = tip;
+            el.style.cursor = 'help';
+            el.style.textDecoration = 'underline dotted';
+            el.style.textUnderlineOffset = '2px';
+            if (el.parentElement) el.parentElement.title = tip;
+        };
+        applyTip(sdbResUnitStd, stdTip);
+        applyTip(sdbResUnitOt, otTip);
+        applyTip(sdbResTotalMoney, totalTip);
+
+        if (sdbResCapWarn) {
+            if (soTietThua > 200) {
+                sdbResCapWarn.style.display = 'inline';
+                sdbResCapWarn.textContent = '(Trần 200 tiết/năm theo TT 21/2025)';
+            } else {
+                sdbResCapWarn.style.display = 'none';
+            }
+        }
+    }
+
+    const sdbRefreshBaseSalaryBtn = document.getElementById('sdbRefreshBaseSalaryBtn');
+
+    function syncBaseSalaryOnline(force = false) {
+        if (!sdbLuongCoSo || typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return;
+        if (force && sdbRefreshBaseSalaryBtn) {
+            sdbRefreshBaseSalaryBtn.disabled = true;
+            sdbRefreshBaseSalaryBtn.textContent = '⏳';
+        }
+        chrome.runtime.sendMessage({ action: 'FETCH_BASE_SALARY_ONLINE', force }, (res) => {
+            if (force && sdbRefreshBaseSalaryBtn) {
+                sdbRefreshBaseSalaryBtn.disabled = false;
+                sdbRefreshBaseSalaryBtn.textContent = '🔄';
+            }
+            if (chrome.runtime.lastError || !res || !res.ok || !res.value) return;
+            const curVal = parseInt(sdbLuongCoSo.value, 10) || 0;
+            const newVal = parseInt(res.value, 10) || 2530000;
+            const note = `Lương cơ sở ${newVal.toLocaleString('vi-VN')} đ${res.decree ? ` (NĐ ${res.decree})` : ''}${res.source ? ` • Nguồn: ${res.source}` : ''}`;
+            sdbLuongCoSo.title = note;
+            if (sdbRefreshBaseSalaryBtn) sdbRefreshBaseSalaryBtn.title = `${note} — Bấm để kiểm tra lại online`;
+            if (force || curVal === 0 || curVal === 2340000 || newVal > curVal) {
+                if (curVal !== newVal) {
+                    sdbLuongCoSo.value = String(newVal);
+                    saveSdbSalaryConfig();
+                    if (typeof renderSdbData === 'function' && cachedSdbData) renderSdbData(cachedSdbData, false);
+                }
+            }
+            if (force && sdbRefreshBaseSalaryBtn) {
+                sdbRefreshBaseSalaryBtn.textContent = '✅';
+                setTimeout(() => { sdbRefreshBaseSalaryBtn.textContent = '🔄'; }, 1600);
+            }
+        });
+    }
+
+    if (sdbRefreshBaseSalaryBtn) {
+        sdbRefreshBaseSalaryBtn.addEventListener('click', () => syncBaseSalaryOnline(true));
+    }
+    setTimeout(() => syncBaseSalaryOnline(false), 1200);
+
+    function saveSdbSalaryConfig() {
+        const cfg = {
+            rangeMode: sdbRangeMode?.value || 'all',
+            tuTuan: sdbTuTuan?.value || '1',
+            denTuan: sdbDenTuan?.value || '18',
+            concurrency: sdbConcurrency?.value || '8',
+            autoLoadBg: sdbAutoLoadBg?.checked === true,
+            scanAllSchool: sdbScanAllSchool?.checked === true,
+            dinhMuc: sdbDinhMuc?.value || '19',
+            kiemNhiem: sdbKiemNhiem?.value || '4',
+            soTuanTinh: sdbSoTuanTinh?.value || '14',
+            hangGv: sdbHangGv?.value || 'III',
+            bacLuong: sdbBacLuong?.value || '1',
+            luongCoSo: sdbLuongCoSo?.value || '2530000',
+            pcThamNien: sdbPcThamNien?.value || '0',
+            pcChucVu: sdbPcChucVu?.value || '0',
+            pcKhac: sdbPcKhac?.value || '0',
+            tyLeThuaGio: sdbTyLeThuaGio?.value || '150',
+            minConsecutiveWeeks: sdbMinConsecutiveWeeks?.value || '2',
+            salaryOpen: sdbSalaryDetails ? sdbSalaryDetails.open : true,
+            analysisOpen: sdbAnalysisDetails ? sdbAnalysisDetails.open : true
+        };
+        storageSet({ sdbSalaryConfig: cfg });
+        recalculateSdbOvertime();
+    }
+
+    function applySdbSalaryConfig(cfg) {
+        const c = cfg || {};
+        if (sdbRangeMode) sdbRangeMode.value = c.rangeMode || 'all';
+        if (sdbWeekRangeBox) sdbWeekRangeBox.style.display = (sdbRangeMode?.value === 'range') ? 'flex' : 'none';
+        if (sdbTuTuan && c.tuTuan) sdbTuTuan.value = c.tuTuan;
+        if (sdbDenTuan && c.denTuan) sdbDenTuan.value = c.denTuan;
+        if (sdbConcurrency && c.concurrency) sdbConcurrency.value = String(c.concurrency);
+        if (sdbAutoLoadBg) sdbAutoLoadBg.checked = c.autoLoadBg === true;
+        if (sdbScanAllSchool) sdbScanAllSchool.checked = c.scanAllSchool === true;
+        if (sdbDinhMuc && c.dinhMuc !== undefined) sdbDinhMuc.value = c.dinhMuc;
+        if (sdbKiemNhiem && c.kiemNhiem !== undefined) sdbKiemNhiem.value = c.kiemNhiem;
+        if (sdbSoTuanTinh && c.soTuanTinh !== undefined) sdbSoTuanTinh.value = c.soTuanTinh;
+        if (sdbRangeMode?.value === 'range') syncSoTuanFromSelectedRange();
+        const hang = c.hangGv || 'III';
+        if (sdbHangGv) sdbHangGv.value = hang;
+        populateBacLuongOptions(hang, c.bacLuong || 1);
+        if (sdbLuongCoSo && c.luongCoSo && String(c.luongCoSo) !== '2340000') sdbLuongCoSo.value = c.luongCoSo;
+        if (sdbPcThamNien && c.pcThamNien !== undefined) sdbPcThamNien.value = c.pcThamNien;
+        if (sdbPcChucVu && c.pcChucVu !== undefined) sdbPcChucVu.value = c.pcChucVu;
+        if (sdbPcKhac && c.pcKhac !== undefined) sdbPcKhac.value = c.pcKhac;
+        if (sdbTyLeThuaGio && c.tyLeThuaGio !== undefined) sdbTyLeThuaGio.value = c.tyLeThuaGio;
+        if (sdbMinConsecutiveWeeks && c.minConsecutiveWeeks !== undefined) sdbMinConsecutiveWeeks.value = c.minConsecutiveWeeks;
+        if (sdbSalaryDetails && c.salaryOpen !== undefined) sdbSalaryDetails.open = c.salaryOpen !== false;
+        if (sdbAnalysisDetails && c.analysisOpen !== undefined) sdbAnalysisDetails.open = c.analysisOpen !== false;
+        recalculateSdbOvertime();
+    }
+
+    function formatDurationShort(secVal) {
+        const sec = parseFloat(secVal);
+        if (isNaN(sec) || sec <= 0) return '';
+        if (sec < 60) return `${sec.toFixed(1).replace(/\.0$/, '')}s`;
+        const total = Math.round(sec);
+        if (total < 3600) {
+            const m = Math.floor(total / 60);
+            const s = total % 60;
+            return s > 0 ? `${m}p ${s}s` : `${m} phút`;
+        }
+        const h = Math.floor(total / 3600);
+        const m = Math.floor((total % 3600) / 60);
+        return m > 0 ? `${h}g ${m}p` : `${h} giờ`;
+    }
+
+    let sdbProgressTimerId = null;
+    let sdbLatestProg = null;
+
+    function formatEtaVi(secInput) {
+        const sec = Math.max(0, Math.round(secInput));
+        if (sec < 60) return `Còn ~${sec} giây`;
+        if (sec < 3600) {
+            const m = Math.floor(sec / 60);
+            const s = sec % 60;
+            return s > 0 ? `Còn ~${m} phút ${s} giây` : `Còn ~${m} phút`;
+        }
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        return m > 0 ? `Còn ~${h} giờ ${m} phút` : `Còn ~${h} giờ`;
+    }
+
+    function updateSdbProgressTick() {
+        const prog = sdbLatestProg;
+        if (!prog || typeof prog !== 'object') return;
+        const pct = Math.max(0, Math.min(100, Number(prog.pct) || 0));
+        if (sdbProgressFill) sdbProgressFill.style.width = `${pct}%`;
+
+        let etaText = prog.etaText || '';
+        if (prog.estRemainingMs > 0 && prog.updatedAtEpoch) {
+            const sinceUpdateMs = Math.max(0, Date.now() - prog.updatedAtEpoch);
+            // Tự cân đối và đếm lùi từng giây 1
+            const remainSec = Math.max(1, Math.round((prog.estRemainingMs - sinceUpdateMs) / 1000));
+            etaText = formatEtaVi(remainSec);
+        } else if (prog.done > 0 && prog.total > prog.done && prog.startedAtEpoch) {
+            const elapsedMs = Math.max(500, Date.now() - prog.startedAtEpoch);
+            const totalEstMs = (elapsedMs / prog.done) * prog.total;
+            const remainSec = Math.max(1, Math.round((totalEstMs - elapsedMs) / 1000));
+            etaText = formatEtaVi(remainSec);
+        }
+        if (sdbProgressMeta) {
+            sdbProgressMeta.textContent = etaText ? `${pct}% • ${etaText}` : `${pct}%`;
+        }
+    }
+
+    function stopSdbProgressTimer() {
+        if (sdbProgressTimerId) {
+            clearInterval(sdbProgressTimerId);
+            sdbProgressTimerId = null;
+        }
+        sdbLatestProg = null;
+    }
+
+    function renderSdbProgressState(prog) {
+        if (!prog || typeof prog !== 'object') {
+            stopSdbProgressTimer();
+            if (sdbProgressWrap) sdbProgressWrap.style.display = 'none';
+            return;
+        }
+        sdbLatestProg = prog;
+        if (sdbSummaryPill) {
+            sdbSummaryPill.classList.remove('ok', 'warn');
+            sdbSummaryPill.textContent = prog.msg || '⏳ Đang tải SĐB...';
+        }
+        if (sdbProgressWrap) sdbProgressWrap.style.display = 'flex';
+        updateSdbProgressTick();
+        if (!sdbProgressTimerId) {
+            sdbProgressTimerId = setInterval(updateSdbProgressTick, 1000);
+        }
+    }
+
+    function renderSdbLessonsTable() {
+        if (!sdbLessonsTbody) return;
+        const scope = getActiveSdbScope();
+        const lessons = scope.lessons;
+        const issueMap = scope.analysis?.lessonIssuesMap || {};
+
+        if (!lessons.length) {
+            sdbTableTitle.textContent = '📖 Danh sách tiết đã ký SĐB (0 tiết)';
+            sdbLessonsTbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#94a3b8;padding:10px;">Chưa có dữ liệu tiết đã ký SĐB</td></tr>';
+            return;
+        }
+
+        const fMon = sdbFilterMon ? sdbFilterMon.value : '';
+        const fLop = sdbFilterLop ? sdbFilterLop.value : '';
+        const fTuan = sdbFilterTuan ? sdbFilterTuan.value : '';
+        const q = (sdbSearchInput ? sdbSearchInput.value : '').trim().toLowerCase();
+        const onlyErr = sdbOnlyErrorChk ? sdbOnlyErrorChk.checked : false;
+
+        const filtered = [];
+        for (let i = 0; i < lessons.length; i++) {
+            const ls = lessons[i];
+            const label = ls.phanMon ? `${ls.mon} (${ls.phanMon})` : ls.mon;
+            const errs = issueMap[i] || [];
+            if (fMon && label !== fMon) continue;
+            if (fLop && ls.lop !== fLop) continue;
+            if (fTuan && (ls.weekLabel || '') !== fTuan) continue;
+            if (onlyErr && errs.length === 0) continue;
+            if (q) {
+                const hay = `${ls.tenBai || ''} ${ls.xepLoai || ''} ${label} ${ls.lop || ''} ${ls.ppctRaw || ''}`.toLowerCase();
+                if (!hay.includes(q)) continue;
+            }
+            filtered.push({ ls, label, errs });
+        }
+
+        filtered.sort(compareLessonsRecentDateThenClass);
+        sdbTableTitle.textContent = `📖 Danh sách tiết đã ký SĐB (${filtered.length}/${lessons.length} tiết)`;
+        if (!filtered.length) {
+            sdbLessonsTbody.innerHTML = '<tr><td colspan="9" style="text-align:center;color:#94a3b8;padding:10px;">Không có dòng nào khớp bộ lọc</td></tr>';
+            return;
+        }
+
+        sdbLessonsTbody.innerHTML = filtered.slice(0, 500).map(({ ls, label, errs }, rowIdx) => {
+            const hasErr = errs.length > 0;
+            const errHtml = hasErr ? errs.map(e => `<span class="khdh-row-err-tag">⚠️ ${escKhdh(e)}</span>`).join('') : '';
+            return `<tr class="${hasErr ? 'khdh-row-err' : ''}">` +
+                `<td style="text-align:center;color:#64748b;font-weight:600;">${rowIdx + 1}</td>` +
+                `<td style="white-space:nowrap;">${escKhdh(ls.weekLabel || '')}</td>` +
+                `<td style="white-space:nowrap;">${escKhdh(ls.ngay ? ls.ngay.slice(0, 5) : ls.thu || '')}</td>` +
+                `<td style="text-align:center;">${escKhdh(ls.tietTkb || '')}</td>` +
+                `<td style="font-weight:700;color:#1d4ed8;">${escKhdh(ls.lop || '')}</td>` +
+                `<td>${escKhdh(label)}</td>` +
+                `<td style="text-align:center;font-weight:700;">${escKhdh(ls.ppctRaw || '—')}</td>` +
+                `<td>${escKhdh(ls.tenBai || '')}${errHtml}</td>` +
+                `<td style="text-align:center;font-weight:600;color:#047857;white-space:nowrap;">${escKhdh(ls.xepLoai || '')}</td>` +
+                `</tr>`;
+        }).join('');
+    }
+
+    function renderSdbData(data, autoUpdateWeeks = false) {
+        cachedSdbData = data || null;
+        if (!sdbSummaryPill || !sdbAnalysisList) return;
+
+        sdbSummaryPill.classList.remove('ok', 'warn');
+        if (!data || !Array.isArray(data.lessons) || data.lessons.length === 0) {
+            sdbSummaryPill.textContent = '⏳ Chưa có tiết SĐB nào — Bấm "Tải SĐB"';
+            if (sdbErrorSummaryPill) sdbErrorSummaryPill.style.display = 'none';
+            if (sdbProgressWrap) sdbProgressWrap.style.display = 'none';
+            sdbAnalysisList.innerHTML = '<div class="khdh-empty">Bấm <b>🔄 Tải SĐB</b> để quét các tiết đã ký (PPCT ≠ 0 &amp; đã xếp loại).</div>';
+            if (sdbSkippedDetails) sdbSkippedDetails.style.display = 'none';
+            if (sdbFetchDetailBox && data && Array.isArray(data.classBreakdown)) {
+                sdbFetchDetailBox.style.display = '';
+                sdbFetchDetailBox.open = true;
+                sdbFetchDetailSummary.textContent = `📊 Đã quét ${data.scannedClassesCount || 0} lớp (Tuần ${data.tuTuan || 1}–${data.denTuan || '?'}) — 0 tiết khớp GV "${data.teacherName || 'trống'}"`;
+                sdbFetchDetailBody.innerHTML = `<b>GV lọc:</b> ${escKhdh(data.teacherName || '(chưa có tên GV)')} | <b>Lượt mới:</b> ${data.fetchedRequests || 0}, <b>Đệm:</b> ${data.cacheHits || 0} (${data.elapsedSec || '?'}s)<br>` +
+                    data.classBreakdown.map(c => `${escKhdh(c.tenLop)} (${c.count})`).join(', ');
+            } else if (sdbFetchDetailBox) {
+                sdbFetchDetailBox.style.display = 'none';
+            }
+            renderSdbLessonsTable();
+            recalculateSdbOvertime();
+            return;
+        }
+
+        const scope = getActiveSdbScope();
+        const scopedLessons = scope.lessons;
+
+        if (autoUpdateWeeks && sdbSoTuanTinh) {
+            const spanWeeks = (scope.tuTuan && scope.denTuan && scope.denTuan >= scope.tuTuan)
+                ? (scope.denTuan - scope.tuTuan + 1)
+                : (data.distinctWeeksCount || 0);
+            if (spanWeeks > 0) {
+                sdbSoTuanTinh.value = String(spanWeeks);
+            }
+        }
+
+        const an = scope.analysis || { analyzed: [], skipped: [], totalIssues: 0 };
+        const errGroups = (an.analyzed || []).filter(g => g.issues && g.issues.length > 0).length;
+
+        // Top pill: hiển thị đúng phạm vi khoảng tuần đang chọn (hoặc toàn bộ)
+        const isInProgress = data.updatedAt === 'Đang tải...';
+        if (isInProgress) {
+            sdbSummaryPill.textContent = `⏳ Đang tải SĐB... (${scopedLessons.length} tiết)`;
+        } else {
+            sdbSummaryPill.classList.add('ok');
+            const wkSpan = (scope.tuTuan && scope.denTuan) ? `Tuần ${scope.tuTuan}–${scope.denTuan}` : `${data.distinctWeeksCount || 0} tuần`;
+            sdbSummaryPill.textContent = `✅ Đã tải xong ${scopedLessons.length} tiết (${data.scannedClassesCount || 0} lớp • ${wkSpan}${data.elapsedSec ? ' • ' + formatDurationShort(data.elapsedSec) : ''})`;
+            stopSdbProgressTimer();
+            if (sdbProgressWrap) sdbProgressWrap.style.display = 'none';
+        }
+
+        // Error pill: chuyển xuống ngay trên phần Cảnh báo ký thiếu / ký thừa
+        if (sdbErrorSummaryPill) {
+            sdbErrorSummaryPill.style.display = '';
+            sdbErrorSummaryPill.classList.remove('warn');
+            if (an.totalIssues > 0) {
+                sdbErrorSummaryPill.classList.add('warn');
+                sdbErrorSummaryPill.textContent = `⚠️ Phát hiện ${an.totalIssues} lỗi ký thiếu/thừa ở ${errGroups}/${an.analyzed.length} môn-lớp`;
+            } else {
+                sdbErrorSummaryPill.textContent = `✅ Đã ký đủ 0 lỗi trên ${an.analyzed.length} môn-lớp`;
+            }
+        }
+
+        if (!an.analyzed || an.analyzed.length === 0) {
+            sdbAnalysisList.innerHTML = '<div class="khdh-empty">Không có môn/lớp nào đủ từ 2 tuần liên tục trở lên.</div>';
+        } else {
+            sdbAnalysisList.innerHTML = an.analyzed.map(g => {
+                const hasErr = g.issues && g.issues.length > 0;
+                const rangeTxt = (g.firstPpct !== null && g.lastPpct !== null) ? `PPCT ${g.firstPpct}→${g.lastPpct}` : '';
+                const badge = hasErr
+                    ? `<span class="khdh-badge-err">⚠️ ${g.issues.length} lỗi</span>`
+                    : `<span class="khdh-badge-ok">✅ Đủ</span>`;
+                const errListHtml = hasErr
+                    ? `<ul class="khdh-err-lines">${g.issues.map(it => `<li>${escKhdh(it.text)}</li>`).join('')}</ul>`
+                    : '';
+                return `<div class="khdh-grp-item ${hasErr ? 'has-err' : ''}" data-mon="${escKhdh(g.label)}" data-lop="${escKhdh(g.lop)}">` +
+                    `<div class="khdh-grp-head">` +
+                    `<div><span class="khdh-grp-title">${escKhdh(g.lop)} — ${escKhdh(g.label)}</span> <span class="khdh-grp-meta">(${g.lessonCount} tiết • ${g.distinctWeeks} tuần${rangeTxt ? ' • ' + rangeTxt : ''})</span></div>` +
+                    `${badge}</div>${errListHtml}</div>`;
+            }).join('');
+        }
+
+        if (sdbSkippedDetails && an.skipped && an.skipped.length > 0) {
+            sdbSkippedDetails.style.display = '';
+            const minW = Math.max(1, parseInt(sdbMinConsecutiveWeeks?.value, 10) || 2);
+            sdbSkippedSummary.textContent = `⏭️ Đã bỏ qua ${an.skipped.length} môn-lớp dưới ${minW} tuần liên tục (dạy thay)`;
+            sdbSkippedList.innerHTML = an.skipped.map(s => `• <b>${escKhdh(s.lop)} — ${escKhdh(s.label)}</b>: ${escKhdh(s.reason)}`).join('<br>');
+        } else if (sdbSkippedDetails) {
+            sdbSkippedDetails.style.display = 'none';
+        }
+
+        const mons = Array.from(new Set(scopedLessons.map(l => l.phanMon ? `${l.mon} (${l.phanMon})` : l.mon))).sort((a, b) => a.localeCompare(b, 'vi'));
+        const lops = Array.from(new Set(scopedLessons.map(l => l.lop))).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+        const tuans = Array.from(new Set(scopedLessons.map(l => l.weekLabel).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'vi', { numeric: true }));
+
+        const prevMon = sdbFilterMon.value, prevLop = sdbFilterLop.value, prevTuan = sdbFilterTuan.value;
+        sdbFilterMon.innerHTML = '<option value="">Tất cả môn</option>' + mons.map(m => `<option value="${escKhdh(m)}">${escKhdh(m)}</option>`).join('');
+        sdbFilterLop.innerHTML = '<option value="">Tất cả lớp</option>' + lops.map(l => `<option value="${escKhdh(l)}">${escKhdh(l)}</option>`).join('');
+        sdbFilterTuan.innerHTML = '<option value="">Tất cả tuần</option>' + tuans.map(t => `<option value="${escKhdh(t)}">${escKhdh(t)}</option>`).join('');
+        if (mons.includes(prevMon)) sdbFilterMon.value = prevMon;
+        if (lops.includes(prevLop)) sdbFilterLop.value = prevLop;
+        if (tuans.includes(prevTuan)) sdbFilterTuan.value = prevTuan;
+
+        renderSdbLessonsTable();
+        recalculateSdbOvertime();
+    }
+
+    function syncSoTuanFromSelectedRange() {
+        if (!sdbSoTuanTinh) return;
+        if (sdbRangeMode?.value === 'range') {
+            const tu = parseInt(sdbTuTuan?.value, 10) || 1;
+            const den = parseInt(sdbDenTuan?.value, 10) || tu;
+            sdbSoTuanTinh.value = String(Math.max(1, Math.abs(den - tu) + 1));
+        } else if (cachedSdbData && cachedSdbData.tuTuan && cachedSdbData.denTuan && cachedSdbData.denTuan >= cachedSdbData.tuTuan) {
+            sdbSoTuanTinh.value = String(cachedSdbData.denTuan - cachedSdbData.tuTuan + 1);
+        }
+    }
+
+    const onSdbRangeChanged = () => {
+        if (sdbWeekRangeBox) sdbWeekRangeBox.style.display = sdbRangeMode?.value === 'range' ? 'flex' : 'none';
+        syncSoTuanFromSelectedRange();
+        saveSdbSalaryConfig();
+        if (cachedSdbData) renderSdbData(cachedSdbData, false);
+    };
+    if (sdbRangeMode) {
+        sdbRangeMode.addEventListener('change', onSdbRangeChanged);
+    }
+    [sdbTuTuan, sdbDenTuan].forEach(el => {
+        if (el) {
+            el.addEventListener('input', onSdbRangeChanged);
+            el.addEventListener('change', onSdbRangeChanged);
+        }
+    });
+    if (sdbHangGv) {
+        sdbHangGv.addEventListener('change', () => {
+            populateBacLuongOptions(sdbHangGv.value, sdbBacLuong?.value || 1);
+            saveSdbSalaryConfig();
+        });
+    }
+    [sdbConcurrency, sdbAutoLoadBg, sdbScanAllSchool, sdbDinhMuc, sdbKiemNhiem, sdbSoTuanTinh, sdbBacLuong, sdbLuongCoSo, sdbPcThamNien, sdbPcChucVu, sdbPcKhac, sdbTyLeThuaGio].forEach(el => {
+        if (el) {
+            el.addEventListener('input', saveSdbSalaryConfig);
+            el.addEventListener('change', saveSdbSalaryConfig);
+        }
+    });
+
+    if (sdbAnalysisList) {
+        sdbAnalysisList.addEventListener('click', (e) => {
+            const card = e.target.closest('.khdh-grp-item');
+            if (!card) return;
+            if (sdbFilterMon) sdbFilterMon.value = card.dataset.mon || '';
+            if (sdbFilterLop) sdbFilterLop.value = card.dataset.lop || '';
+            if (sdbFilterTuan) sdbFilterTuan.value = '';
+            renderSdbLessonsTable();
+        });
+    }
+    [sdbFilterMon, sdbFilterLop, sdbFilterTuan, sdbOnlyErrorChk].forEach(el => {
+        if (el) el.addEventListener('change', renderSdbLessonsTable);
+    });
+    if (sdbSearchInput) sdbSearchInput.addEventListener('input', renderSdbLessonsTable);
+
+    function reanalyzeSdbLocally() {
+        saveSdbSalaryConfig();
+        if (!cachedSdbData || !Array.isArray(cachedSdbData.lessons) || cachedSdbData.lessons.length === 0) return;
+        if (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function') {
+            const minW = Math.max(1, parseInt(sdbMinConsecutiveWeeks?.value, 10) || 2);
+            const hk = (cachedSdbData.tuTuan && cachedSdbData.tuTuan > 18) ? '2' : '1';
+            const newAnalysis = window.VnEduExcelReader.analyzeLbgLessons(cachedSdbData.lessons, hk, minW);
+            const updated = { ...cachedSdbData, analysis: newAnalysis };
+            renderSdbData(updated, false);
+            storageSet({ sdbSignedData: updated });
+        }
+    }
+    [sdbSalaryDetails, sdbAnalysisDetails].forEach(det => {
+        if (det) det.addEventListener('toggle', saveSdbSalaryConfig);
+    });
+    if (sdbMinConsecutiveWeeks) {
+        sdbMinConsecutiveWeeks.addEventListener('click', (e) => e.stopPropagation());
+    }
+    if (sdbMinConsecutiveWeeks) {
+        sdbMinConsecutiveWeeks.addEventListener('input', reanalyzeSdbLocally);
+        sdbMinConsecutiveWeeks.addEventListener('change', reanalyzeSdbLocally);
+    }
+
+    // ==================== THỐNG KÊ THỪA GIỜ THEO TUẦN & THÁNG (MẪU EXCEL) ====================
+    let cachedSchoolWeeksForOt = [];
+    let cachedHomeroomForOt = '';
+
+    function buildOvertimeMatrixReport() {
+        const scope = getActiveSdbScope();
+        const lessons = scope.lessons;
+        if (!lessons.length && !scope.isRange) return null;
+        if (!cachedSdbData?.lessons?.length) return null;
+
+        const teacherName = cachedSdbData?.teacherName || tenGiaoVienInput?.value?.trim() || 'Giáo viên';
+        const homeroomLop = cachedHomeroomForOt || chuNhiemLopInput?.value?.trim() || '';
+        const dinhMucTuan = Math.max(1, parseFloat(sdbDinhMuc?.value) || 19);
+        const totalKiemNhiem = Math.max(0, parseFloat(sdbKiemNhiem?.value) || 0);
+        const cnPerWeek = homeroomLop ? Math.min(4, totalKiemNhiem) : 0;
+        const knPerWeek = Math.max(0, totalKiemNhiem - cnPerWeek);
+
+        // Xác định danh sách tuần đúng theo phạm vi khoảng tuần đang chọn
+        const tu = scope.tuTuan || 1;
+        const den = scope.denTuan || tu;
+        const weekSet = new Set();
+        for (let w = tu; w <= den; w++) weekSet.add(w);
+        if (!scope.isRange) {
+            lessons.forEach(l => {
+                const wn = parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10);
+                if (wn >= 1 && wn <= 40) weekSet.add(wn);
+            });
+        }
+        const weekNums = Array.from(weekSet).sort((a, b) => a - b);
+
+        // Xác định tháng của từng tuần từ schoolWeeks hoặc ngày học thực tế trong tuần
+        const monthByWeek = new Map();
+        const swMap = new Map();
+        (cachedSchoolWeeksForOt || []).forEach(w => {
+            if (w && w.tuan) swMap.set(Number(w.tuan), w);
+        });
+        for (const wn of weekNums) {
+            let mNum = 0;
+            const sw = swMap.get(wn);
+            if (sw && sw.startMs) {
+                const midMs = sw.startMs + 3 * 86400000; // Thứ 5 trong tuần để xác định chính xác tháng
+                mNum = new Date(midMs).getUTCMonth() + 1;
+            }
+            if (!mNum) {
+                const sample = lessons.find(l => parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10) === wn && l.ngay);
+                if (sample) {
+                    const dm = String(sample.ngay).match(/\d{1,2}[\/\-.](\d{1,2})/);
+                    if (dm) mNum = parseInt(dm[1], 10);
+                }
+            }
+            if (!mNum) mNum = 8 + Math.floor((wn - 1) / 4);
+            if (mNum > 12) mNum -= 12;
+            monthByWeek.set(wn, mNum);
+        }
+
+        // Nhóm các cột tuần liên tiếp theo tháng để merge header tháng
+        const monthGroups = [];
+        for (const wn of weekNums) {
+            const m = monthByWeek.get(wn);
+            const last = monthGroups[monthGroups.length - 1];
+            if (last && last.month === m) {
+                last.weeks.push(wn);
+            } else {
+                monthGroups.push({ month: m, weeks: [wn] });
+            }
+        }
+
+        // Gom theo (Môn dạy, Lớp)
+        const pairMap = new Map();
+        lessons.forEach(l => {
+            const monLabel = l.phanMon ? `${l.mon} (${l.phanMon})` : l.mon;
+            const lop = String(l.lop || '').toUpperCase();
+            const wn = parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10);
+            const key = `${monLabel}||${lop}`;
+            if (!pairMap.has(key)) {
+                pairMap.set(key, { mon: monLabel, lop, weekCounts: new Map(), total: 0 });
+            }
+            const g = pairMap.get(key);
+            g.weekCounts.set(wn, (g.weekCounts.get(wn) || 0) + 1);
+            g.total++;
+        });
+
+        const rows = Array.from(pairMap.values()).sort((a, b) =>
+            a.mon.localeCompare(b.mon, 'vi') || a.lop.localeCompare(b.lop, undefined, { numeric: true })
+        );
+
+        // Tính tổng hợp từng tuần (gồm dạy thực + Chủ nhiệm + Kiêm nhiệm)
+        const weekTotals = new Map();
+        for (const wn of weekNums) {
+            let sum = cnPerWeek + knPerWeek;
+            rows.forEach(r => { sum += (r.weekCounts.get(wn) || 0); });
+            weekTotals.set(wn, sum);
+        }
+
+        const totalTeachingAndExtra = Array.from(weekTotals.values()).reduce((s, v) => s + v, 0);
+        const totalQuota = dinhMucTuan * weekNums.length;
+        const totalOvertime = totalTeachingAndExtra - totalQuota;
+
+        // Tổng hợp theo tháng (bên phải)
+        const monthlyMap = new Map();
+        for (const wn of weekNums) {
+            const m = monthByWeek.get(wn);
+            if (!monthlyMap.has(m)) monthlyMap.set(m, { month: m, weekCount: 0, actual: 0, quota: 0, overtime: 0 });
+            const mm = monthlyMap.get(m);
+            mm.weekCount++;
+            mm.quota += dinhMucTuan;
+            mm.actual += (weekTotals.get(wn) || 0);
+            mm.overtime = mm.actual - mm.quota;
+        }
+        const monthlySummary = Array.from(monthlyMap.values());
+
+        return {
+            teacherName,
+            homeroomLop,
+            dinhMucTuan,
+            cnPerWeek,
+            knPerWeek,
+            weekNums,
+            monthGroups,
+            rows,
+            weekTotals,
+            totalTeachingAndExtra,
+            totalQuota,
+            totalOvertime,
+            monthlySummary
+        };
+    }
+
+    function buildOvertimeHtmlTables(rep, forExcel = false) {
+        if (!rep) return '';
+        const br = forExcel ? '<br style="mso-data-placement:same-cell;">' : '<br>';
+        const bdr = forExcel ? 'border:.5pt solid #000000;' : 'border:1px solid #334155;';
+        const tdStyle = forExcel
+            ? `${bdr}padding:4px 6px;font-family:"Times New Roman",serif;font-size:11pt;vertical-align:middle;`
+            : `${bdr}padding:3px 6px;vertical-align:middle;`;
+        const spacerStyle = forExcel
+            ? 'border-top:none !important;border-bottom:none !important;width:24px;background:#ffffff;'
+            : 'border-top:none !important;border-bottom:none !important;width:16px;background:transparent;';
+        const emptyRightStyle = forExcel
+            ? 'border:.5pt solid #d9d9d9;background:#ffffff;'
+            : 'border:1px solid #e2e8f0;background:#ffffff;';
+        const hdrBeige = forExcel ? `${tdStyle}background:#e8e4d8;font-weight:bold;text-align:center;` : 'class="ot-hdr-beige"';
+        const hdrBlue = forExcel ? `${tdStyle}background:#cfe2f3;font-weight:bold;text-align:center;` : 'class="ot-hdr-blue"';
+
+        const totalTeacherRowspan = rep.rows.length + 2;
+        const rightColCount = rep.monthlySummary.length + 3;
+
+        const monSpans = [];
+        for (let i = 0; i < rep.rows.length; i++) {
+            if (i > 0 && rep.rows[i].mon === rep.rows[i - 1].mon) {
+                monSpans.push(0);
+            } else {
+                let sp = 1;
+                while (i + sp < rep.rows.length && rep.rows[i + sp].mon === rep.rows[i].mon) sp++;
+                monSpans.push(sp);
+            }
+        }
+
+        const monthHdrCells = rep.monthGroups.map((mg, idx) => {
+            const label = (idx === 0 && mg.weeks.length === 1) ? `T${mg.month}` : `Tháng ${mg.month}`;
+            return `<th colspan="${mg.weeks.length}" ${forExcel ? `style="${hdrBeige}"` : hdrBeige}>${label}</th>`;
+        }).join('');
+
+        const weekHdrCells = rep.weekNums.map(wn =>
+            `<th ${forExcel ? `style="${hdrBeige}"` : hdrBeige}>${wn}</th>`
+        ).join('');
+
+        const mCols = rep.monthlySummary.map(m => `<th ${forExcel ? `style="${hdrBlue}"` : hdrBlue}>T${m.month}</th>`).join('');
+        const mQuotaCells = rep.monthlySummary.map(m => `<th ${forExcel ? `style="${hdrBlue}"` : hdrBlue}>${m.quota}</th>`).join('');
+
+        const headerHtml =
+            `<tr>` +
+            `<th rowspan="3" ${forExcel ? `style="${hdrBeige}"` : hdrBeige}>HỌ VÀ TÊN GIÁO VIÊN</th>` +
+            `<th rowspan="3" ${forExcel ? `style="${hdrBeige}"` : hdrBeige}>MÔN DẠY</th>` +
+            `<th rowspan="3" ${forExcel ? `style="${hdrBeige}"` : hdrBeige}>LỚP</th>` +
+            `<th colspan="${rep.weekNums.length}" ${forExcel ? `style="${hdrBeige}"` : hdrBeige}>SỐ TIẾT THỰC DẠY THEO TUẦN</th>` +
+            `<th rowspan="3" ${forExcel ? `style="${hdrBeige}"` : hdrBeige}>TỔNG SỐ${br}TIẾT THỰC${br}DẠY</th>` +
+            `<th rowspan="3" ${forExcel ? `style="${hdrBeige}"` : hdrBeige}>TỔNG SỐ${br}TIẾT ĐỊNH${br}MỨC</th>` +
+            `<th rowspan="3" ${forExcel ? `style="${hdrBeige}color:#dc2626;"` : 'class="ot-hdr-beige ot-red"'}>SỐ TIẾT${br}ĐỀ NGHỊ${br}THANH TOÁN</th>` +
+            `<th rowspan="3" class="ot-spacer" style="${spacerStyle}"></th>` +
+            `<th colspan="${rightColCount}" ${forExcel ? `style="${hdrBlue}"` : hdrBlue}>TỔNG HỢP THEO THÁNG</th>` +
+            `</tr>` +
+            `<tr>${monthHdrCells}<th ${forExcel ? `style="${hdrBlue}"` : hdrBlue}>Tháng</th>${mCols}<th ${forExcel ? `style="${hdrBlue}"` : hdrBlue}>Tổng</th><th rowspan="2" ${forExcel ? `style="${hdrBlue}"` : hdrBlue}>Họ và${br}tên</th></tr>` +
+            `<tr>${weekHdrCells}<th ${forExcel ? `style="${hdrBlue}"` : hdrBlue}>Số tiết dạy định mức</th>${mQuotaCells}<th ${forExcel ? `style="${hdrBlue}"` : hdrBlue}>${rep.totalQuota}</th></tr>`;
+
+        const blankRightCells = Array.from({ length: rightColCount }, () => `<td class="ot-ghost" style="${emptyRightStyle}"></td>`).join('');
+
+        const bodyRowsHtml = rep.rows.map((r, idx) => {
+            const gvCell = idx === 0
+                ? `<td rowspan="${totalTeacherRowspan}" style="text-align:center;font-weight:600;background:#ffffff;${tdStyle}">${escKhdh(rep.teacherName)}</td>`
+                : '';
+            const monCell = monSpans[idx] > 0
+                ? `<td rowspan="${monSpans[idx]}" style="text-align:center;background:#ffffff;${tdStyle}">${escKhdh(r.mon)}</td>`
+                : '';
+            const weekCells = rep.weekNums.map(wn => {
+                const cnt = r.weekCounts.get(wn) || 0;
+                return `<td style="text-align:center;background:#ffffff;${tdStyle}">${cnt > 0 ? cnt : ''}</td>`;
+            }).join('');
+
+            const summaryTailCells = idx === 0
+                ? `<td rowspan="${totalTeacherRowspan}" style="text-align:center;font-weight:700;background:#f8fafc;${tdStyle}">${rep.totalTeachingAndExtra}</td>` +
+                  `<td rowspan="${totalTeacherRowspan}" style="text-align:center;font-weight:700;background:#f8fafc;${tdStyle}">${rep.totalQuota}</td>` +
+                  `<td rowspan="${totalTeacherRowspan}" style="text-align:center;font-weight:700;color:#dc2626;background:#fef2f2;${tdStyle}">${rep.totalOvertime}</td>`
+                : '';
+
+            return `<tr>${gvCell}${monCell}<td style="text-align:center;background:#ffffff;${tdStyle}">${escKhdh(r.lop)}</td>${weekCells}${summaryTailCells}<td class="ot-spacer" style="${spacerStyle}"></td>${blankRightCells}</tr>`;
+        }).join('');
+
+        const cnWeekCells = rep.weekNums.map(() => `<td style="text-align:center;color:#b91c1c;background:#e8e4d8;font-weight:600;${tdStyle}">${rep.cnPerWeek}</td>`).join('');
+        const knWeekCells = rep.weekNums.map(() => `<td style="text-align:center;color:#b91c1c;background:#ffffff;font-weight:600;${tdStyle}">${rep.knPerWeek}</td>`).join('');
+        const cnRow = `<tr class="ot-cn-row"><td style="text-align:center;color:#b91c1c;background:#e8e4d8;font-weight:600;${tdStyle}">Chủ nhiệm</td><td style="text-align:center;color:#b91c1c;background:#e8e4d8;${tdStyle}">${escKhdh(rep.homeroomLop || '—')}</td>${cnWeekCells}<td class="ot-spacer" style="${spacerStyle}"></td>${blankRightCells}</tr>`;
+        const knRow = `<tr class="ot-kn-row"><td colspan="2" style="text-align:center;color:#b91c1c;background:#ffffff;font-weight:600;${tdStyle}">Kiêm nhiệm</td>${knWeekCells}<td class="ot-spacer" style="${spacerStyle}"></td>${blankRightCells}</tr>`;
+
+        const totalWeekCells = rep.weekNums.map(wn =>
+            `<td rowspan="2" style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">${rep.weekTotals.get(wn) || 0}</td>`
+        ).join('');
+        const mActualCells = rep.monthlySummary.map(m => `<td style="text-align:center;font-weight:700;background:#e2e8f0;${tdStyle}">${m.actual}</td>`).join('');
+        const mOtCells = rep.monthlySummary.map(m => `<td style="text-align:center;color:#dc2626;background:#ffffff;font-weight:700;${tdStyle}">${m.overtime}</td>`).join('');
+
+        const bottomRow1 =
+            `<tr class="ot-total-row">` +
+            `<td colspan="3" rowspan="2" style="text-align:center;font-weight:700;background:#e8e4d8;${tdStyle}">TỔNG</td>` +
+            `${totalWeekCells}` +
+            `<td rowspan="2" style="background:#e8e4d8;${tdStyle}">&nbsp;</td>` +
+            `<td rowspan="2" style="background:#e8e4d8;${tdStyle}">&nbsp;</td>` +
+            `<td rowspan="2" style="background:#e8e4d8;${tdStyle}">&nbsp;</td>` +
+            `<td rowspan="2" class="ot-spacer" style="${spacerStyle}"></td>` +
+            `<td style="font-weight:700;background:#e2e8f0;${tdStyle}">Số tiết thực dạy</td>${mActualCells}` +
+            `<td style="text-align:center;font-weight:700;background:#e2e8f0;${tdStyle}">${rep.totalTeachingAndExtra}</td>` +
+            `<td rowspan="2" style="text-align:center;font-weight:600;background:#ffffff;${tdStyle}">${escKhdh(rep.teacherName)}</td>` +
+            `</tr>`;
+
+        const bottomRow2 =
+            `<tr>` +
+            `<td style="font-weight:700;color:#dc2626;background:#ffffff;${tdStyle}">Số tiết thừa</td>${mOtCells}` +
+            `<td style="text-align:center;font-weight:700;color:#dc2626;background:#ffffff;${tdStyle}">${rep.totalOvertime}</td>` +
+            `</tr>`;
+
+        return `<table class="ot-table" ${forExcel ? 'cellspacing="0" cellpadding="4" style="border-collapse:collapse;mso-table-lspace:0pt;mso-table-rspace:0pt;"' : ''}>` +
+            `<thead>${headerHtml}</thead>` +
+            `<tbody>${bodyRowsHtml}${cnRow}${knRow}${bottomRow1}${bottomRow2}</tbody>` +
+            `</table>`;
+    }
+
+    function openSdbOvertimeModal() {
+        const rep = buildOvertimeMatrixReport();
+        if (!rep) {
+            showToast('⚠️ Chưa có dữ liệu tiết đã ký SĐB. Hãy bấm Tải SĐB trước!', true);
+            return;
+        }
+        const metaText = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${rep.totalTeachingAndExtra} • Định mức: ${rep.totalQuota} • Thừa giờ: ${rep.totalOvertime}`;
+        const previewHtml = buildOvertimeHtmlTables(rep, false);
+        const excelCopyCss = `<style>table{border-collapse:collapse;}th,td{border:.5pt solid #000000;font-family:"Times New Roman",serif;font-size:12pt;vertical-align:middle;padding:4px 6px;}td.ot-spacer,th.ot-spacer{border-top:none !important;border-bottom:none !important;background:#ffffff !important;}td.ot-ghost{border:.5pt solid #d9d9d9 !important;background:#ffffff !important;}</style>`;
+        const excelHtml = excelCopyCss + buildOvertimeHtmlTables(rep, true);
+        const filename = `Thong_ke_thua_gio_${rep.teacherName.replace(/\s+/g, '_')}.xlsx`;
+
+        if (hasChromeRuntime) {
+            chrome.runtime.sendMessage({
+                action: 'OPEN_OVERTIME_MODAL',
+                payload: { metaText, previewHtml, excelHtml, filename, reportData: { teacherName: rep.teacherName, homeroomLop: rep.homeroomLop, cnPerWeek: rep.cnPerWeek, knPerWeek: rep.knPerWeek, weekNums: rep.weekNums, monthGroups: rep.monthGroups, rows: rep.rows.map(r => ({ mon: r.mon, lop: r.lop, weekEntries: Array.from(r.weekCounts.entries()) })), weekTotalsEntries: Array.from(rep.weekTotals.entries()), totalTeachingAndExtra: rep.totalTeachingAndExtra, totalQuota: rep.totalQuota, totalOvertime: rep.totalOvertime, monthlySummary: rep.monthlySummary } }
+            }, (resp) => {
+                if (!chrome.runtime.lastError && resp && resp.success) return;
+                // Fallback mở trong panel nếu không kết nối được tab vnEdu
+                if (sdbOtModalMeta) sdbOtModalMeta.textContent = metaText;
+                if (sdbOtPreviewWrap) sdbOtPreviewWrap.innerHTML = previewHtml;
+                if (sdbOvertimeModal) sdbOvertimeModal.style.display = 'flex';
+            });
+        } else {
+            if (sdbOtModalMeta) sdbOtModalMeta.textContent = metaText;
+            if (sdbOtPreviewWrap) sdbOtPreviewWrap.innerHTML = previewHtml;
+            if (sdbOvertimeModal) sdbOvertimeModal.style.display = 'flex';
+        }
+    }
+
+    if (sdbOvertimeStatBtn) sdbOvertimeStatBtn.addEventListener('click', openSdbOvertimeModal);
+    if (closeSdbOtModalBtn) closeSdbOtModalBtn.addEventListener('click', () => { sdbOvertimeModal.style.display = 'none'; });
+    if (sdbOvertimeModal) sdbOvertimeModal.addEventListener('click', (e) => { if (e.target === sdbOvertimeModal) sdbOvertimeModal.style.display = 'none'; });
+
+    if (sdbOtCopyBtn) {
+        sdbOtCopyBtn.addEventListener('click', async () => {
+            const rep = buildOvertimeMatrixReport();
+            if (!rep) return;
+            const htmlStr = `<style>table{border-collapse:collapse;}th,td{border:.5pt solid #000000;font-family:"Times New Roman",serif;font-size:12pt;vertical-align:middle;padding:4px 6px;}td.ot-spacer,th.ot-spacer{border-top:none !important;border-bottom:none !important;background:#ffffff !important;}td.ot-ghost{border:.5pt solid #d9d9d9 !important;background:#ffffff !important;}</style>` + buildOvertimeHtmlTables(rep, true);
+            const tableEl = sdbOtPreviewWrap ? sdbOtPreviewWrap.querySelector('table') : null;
+            const tsv = tableEl
+                ? Array.from(tableEl.rows).map(tr => Array.from(tr.cells).map(c => (c.innerText || '').replace(/\s+/g, ' ').trim()).join('\t')).join('\n')
+                : '';
+            let copiedDual = false;
+            let copied = false;
+            try {
+                if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && window.ClipboardItem) {
+                    const itemData = {
+                        'text/html': new Blob([htmlStr], { type: 'text/html' })
+                    };
+                    if (tableEl && window.VnEduExcelReader?.renderDomTableToPngBlob) {
+                        itemData['image/png'] = window.VnEduExcelReader.renderDomTableToPngBlob(tableEl).then(b => {
+                            if (!b) throw new Error('PNG null');
+                            copiedDual = true;
+                            return b;
+                        });
+                    }
+                    await navigator.clipboard.write([new ClipboardItem(itemData)]);
+                    copied = true;
+                }
+            } catch (e) {
+                console.warn('⚠️ [VnEdu Tools - DNT] Copy Thừa giờ ClipboardItem lỗi:', e);
+                copiedDual = false;
+                copied = false;
+            }
+            if (!copied) {
+                const host = document.createElement('div');
+                host.style.cssText = 'position:fixed;left:-99999px;top:0;opacity:0;';
+                host.innerHTML = htmlStr;
+                document.body.appendChild(host);
+                try {
+                    const sel = window.getSelection();
+                    const range = document.createRange();
+                    range.selectNodeContents(host);
+                    sel.removeAllRanges();
+                    sel.addRange(range);
+                    copied = document.execCommand('copy');
+                    sel.removeAllRanges();
+                } catch (_) {
+                    copied = false;
+                } finally {
+                    host.remove();
+                }
+            }
+            if (copiedDual) {
+                showToast('📋 Đã copy bảng Thống kê thừa giờ (dán Excel thành bảng, Zalo thành ảnh)!');
+            } else if (copied) {
+                showToast('📋 Đã copy bảng Thống kê thừa giờ — dán trực tiếp vào Excel (Ctrl+V)!');
+            } else {
+                showToast('⚠️ Trình duyệt chặn copy HTML, hãy dùng nút Xuất file Excel (.xlsx)!', true);
+            }
+        });
+    }
+
+    async function downloadOvertimeExcelFile() {
+        const rep = buildOvertimeMatrixReport();
+        if (!rep) {
+            showToast('⚠️ Chưa có dữ liệu tiết đã ký SĐB. Hãy bấm Tải SĐB trước!', true);
+            return;
+        }
+        const bytes = await window.VnEduExcelReader.buildOvertimeXlsxBytes(rep);
+        const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `Thong_ke_thua_gio_${rep.teacherName.replace(/\s+/g, '_')}.xlsx`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1500);
+        showToast('📥 Đã tải xuống file Excel (.xlsx) chuẩn!');
+    }
+
+    if (sdbOtExportExcelBtn) sdbOtExportExcelBtn.addEventListener('click', downloadOvertimeExcelFile);
+
+    function setSdbFetchingUi(isBusy) {
+        if (sdbReloadBtn) {
+            sdbReloadBtn.disabled = isBusy;
+            sdbReloadBtn.textContent = isBusy ? '⏳ Đang tải...' : '🔄 Tải SĐB';
+        }
+        if (sdbForceReloadBtn) sdbForceReloadBtn.disabled = isBusy;
+        if (sdbStopBtn) sdbStopBtn.style.display = isBusy ? '' : 'none';
+    }
+
+    if (sdbStopBtn) {
+        sdbStopBtn.addEventListener('click', () => {
+            if (hasChromeRuntime) {
+                chrome.runtime.sendMessage({ action: 'STOP_FETCH_SDB' }, () => {
+                    stopSdbProgressTimer();
+                    if (sdbProgressWrap) sdbProgressWrap.style.display = 'none';
+                    setSdbFetchingUi(false);
+                    if (sdbSummaryPill) sdbSummaryPill.textContent = '⏹️ Đã dừng tải SĐB — bạn có thể dùng vnEdu bình thường';
+                    showToast('⏹️ Đã dừng tải SĐB');
+                });
+            }
+        });
+    }
+
+    function triggerFetchSdb(forceFullRescan = false) {
+        setSdbFetchingUi(true);
+        renderSdbProgressState({ msg: forceFullRescan ? '♻️ Đang quét mới toàn bộ SĐB...' : '⏳ Đang tải SĐB...', pct: 2, etaText: 'Đang ước tính...' });
+        const opts = {
+            rangeMode: sdbRangeMode?.value || 'all',
+            tuTuan: sdbTuTuan?.value || '1',
+            denTuan: sdbDenTuan?.value || '18',
+            concurrency: sdbConcurrency?.value || '8',
+            autoLoadBg: sdbAutoLoadBg?.checked === true,
+            scanAllSchool: sdbScanAllSchool?.checked === true,
+            concurrency: sdbConcurrency?.value || '8',
+            minConsecutiveWeeks: Math.max(1, parseInt(sdbMinConsecutiveWeeks?.value, 10) || 2),
+            forceFullRescan
+        };
+        if (hasChromeRuntime) {
+            chrome.runtime.sendMessage({ action: 'FETCH_SDB_SIGNED', options: opts }, (response) => {
+                setSdbFetchingUi(false);
+                if (chrome.runtime.lastError || !response || !response.success || !response.result?.ok) {
+                    const msg = chrome.runtime.lastError?.message || response?.result?.error || response?.error || 'Không tải được SĐB';
+                    if (sdbSummaryPill) sdbSummaryPill.textContent = '⚠️ ' + msg;
+                    showToast('⚠️ ' + msg, true);
+                } else {
+                    const r = response.result;
+                    showToast(`✅ Đã tải ${r.count} tiết SĐB trong ${r.elapsedSec || '?'}s`);
+                }
+            });
+        } else {
+            if (sdbReloadBtn) { sdbReloadBtn.disabled = false; sdbReloadBtn.textContent = '🔄 Tải SĐB'; }
+            if (sdbForceReloadBtn) sdbForceReloadBtn.disabled = false;
+        }
+    }
+    if (sdbReloadBtn) sdbReloadBtn.addEventListener('click', () => triggerFetchSdb(false));
+    if (sdbForceReloadBtn) {
+        sdbForceReloadBtn.addEventListener('click', async () => {
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                await new Promise(resolve => chrome.storage.local.remove(['sdbSignedData', 'sdbWeekCache', 'sdbSignedProgress'], resolve));
+            }
+            cachedSdbData = null;
+            renderSdbProgressState(null);
+            renderSdbData(null, false);
+            showToast('🗑️ Đã xoá dữ liệu & bộ nhớ đệm SĐB!');
+        });
+    }
+
+    if (sdbCopyReportBtn) {
+        sdbCopyReportBtn.addEventListener('click', () => {
+            const an = cachedSdbData?.analysis;
+            if (!an || !an.analyzed) return showToast('⚠️ Chưa có dữ liệu SĐB', true);
+            const errGroups = an.analyzed.filter(g => g.issues && g.issues.length > 0);
+            if (!errGroups.length) return showToast('✅ Không có lỗi ký thiếu/thừa nào!');
+            const lines = ['BÁO CÁO KIỂM TRA KÝ SỔ ĐẦU BÀI (THIẾU / THỪA TIẾT PPCT)'];
+            errGroups.forEach(g => {
+                lines.push(`\n• ${g.lop} - ${g.label} (${g.issues.length} lỗi):`);
+                g.issues.forEach(it => lines.push(`  - ${it.text}`));
+            });
+            navigator.clipboard?.writeText(lines.join('\n')).then(() => showToast('📋 Đã copy báo cáo lỗi SĐB!'));
+        });
+    }
+
+
+    // ==================== CÁC TIẾT CHƯA KÝ (TUẦN TRƯỚC & TUẦN HIỆN TẠI) ====================
+    const unsignedAlertsTitle = document.getElementById('unsignedAlertsTitle');
+    const unsignedAlertsTbody = document.getElementById('unsignedAlertsTbody');
+    const refreshUnsignedAlertsBtn = document.getElementById('refreshUnsignedAlertsBtn');
+
+    function renderUnsignedAlerts(data) {
+        if (!unsignedAlertsTbody || !unsignedAlertsTitle) return;
+        if (!data) {
+            unsignedAlertsTitle.textContent = '🔔 Các tiết chưa ký (đến hôm nay)';
+            unsignedAlertsTitle.style.color = '#334155';
+            unsignedAlertsTbody.innerHTML = '<tr><td colspan="7" style="text-align:center;color:#64748b;padding:12px;">⏳ Đang chờ tự động kiểm tra tuần trước &amp; tuần hiện tại...</td></tr>';
+            return;
+        }
+        const items = Array.isArray(data.items) ? data.items : [];
+        const total = Number(data.totalTiet) || 0;
+        const wkLabel = data.prevWeek ? `T${data.prevWeek} &amp; T${data.curWeek}` : `T${data.curWeek || '?'}`;
+        if (total === 0) {
+            unsignedAlertsTitle.innerHTML = `✅ Đã ký đủ đến hôm nay (${wkLabel})`;
+            unsignedAlertsTitle.style.color = '#047857';
+            unsignedAlertsTbody.innerHTML = `<tr><td colspan="7" style="text-align:center;color:#059669;font-weight:700;padding:14px;">🎉 Không có tiết nào chưa ký trong Tuần ${data.prevWeek ? `${data.prevWeek} &amp; ` : ''}${data.curWeek || ''} tính đến ${data.todayStr || 'hôm nay'}!</td></tr>`;
+            return;
+        }
+        unsignedAlertsTitle.innerHTML = `🔔 Các tiết chưa ký (${total} tiết • ${wkLabel})`;
+        unsignedAlertsTitle.style.color = '#dc2626';
+        unsignedAlertsTbody.innerHTML = items.map(it => `
+            <tr style="background:#fef2f2;">
+                <td style="font-weight:700;color:#b91c1c;text-align:center;">T${it.tuan}</td>
+                <td style="font-weight:600;text-align:center;">${escapeAttr(it.ngay || '—')}</td>
+                <td style="text-align:center;white-space:nowrap;">${escapeAttr(it.thuBuoi || '—')}</td>
+                <td style="text-align:center;font-weight:600;">${escapeAttr(it.tiet || '—')}</td>
+                <td style="text-align:center;font-weight:700;color:#1d4ed8;">${escapeAttr(it.lop || '—')}</td>
+                <td style="font-weight:600;">${escapeAttr(it.mon || '—')}</td>
+                <td style="text-align:center;font-weight:700;color:#dc2626;">${it.soTiet}</td>
+            </tr>
+        `).join('');
+    }
+
+    if (refreshUnsignedAlertsBtn) {
+        refreshUnsignedAlertsBtn.addEventListener('click', () => {
+            if (!hasChromeRuntime) return;
+            refreshUnsignedAlertsBtn.disabled = true;
+            refreshUnsignedAlertsBtn.textContent = '⏳ Đang quét...';
+            chrome.runtime.sendMessage({ action: 'REFRESH_UNSIGNED_ALERTS' }, (resp) => {
+                refreshUnsignedAlertsBtn.disabled = false;
+                refreshUnsignedAlertsBtn.textContent = '🔄 Quét lại';
+                const r = resp?.result;
+                if (chrome.runtime.lastError || !resp?.success || !r?.ok) {
+                    showToast('⚠️ ' + (chrome.runtime.lastError?.message || resp?.error || r?.error || 'Không quét được tiết chưa ký'), true);
+                } else {
+                    renderUnsignedAlerts(r);
+                    showToast(r.totalTiet > 0 ? `🔔 Còn ${r.totalTiet} tiết chưa ký đến hôm nay` : '✅ Đã ký đủ 100% đến hôm nay!');
+                }
+            });
+        });
+    }
+
+
+    // Tự động làm mới tuần hiện tại & giao diện nếu để mở qua ngày mới
+    let lastPanelDateKey = new Date().toDateString();
+    setInterval(() => {
+        const curKey = new Date().toDateString();
+        if (curKey !== lastPanelDateKey) {
+            lastPanelDateKey = curKey;
+            populateAutoSignKhdhWeeks(cachedKhdhData, cachedSchoolWeeksForOt);
+            if (hasChromeRuntime) {
+                chrome.runtime.sendMessage({ action: 'REFRESH_UNSIGNED_ALERTS' }, () => { void chrome.runtime.lastError; });
+            }
+        }
+    }, 60 * 1000);
+
+    // ==================== INITIAL LOAD ====================
+    storageGet([
+        'activeTab',
+        'savedConfig', 'savedTasks', 'signAllKHDH', 'configOpen', 'taskListOpen',
+        'autoLogs', 'currentStatus', 'isRunning', 'progressData',
+        'soKetConfigV2',
+        'vneduConfig', 'vneduRows', 'upGaEnabled', 'lbgSyncMeta', 'lbgKhdhData', 'khdhMinWeeks', 'sdbSignedData', 'sdbSalaryConfig', 'schoolWeeks',
+        'lbgConfig',
+        'lbgKySoFolders',
+        'lbgApprovalStatus',
+        'schoolWeeks',
+        'savedStudentsByClass', 'studentClassStats', 'unsignedAlertsData',
+        'loginInfo',
+        'schoolClassesInfo'
+    ]).then((res) => {
+        if (res.activeTab && ['autosign', 'soket', 'upga', 'lbg', 'khdh', 'sdb', 'info'].includes(res.activeTab)) {
+            switchTab(res.activeTab, false);
+        }
+
+        // Load Module 1
+        const defaultCfg = {
+            nhanXet: 'Lớp học chú ý',
+            nhanXetKiemTra: 'Lớp nghiêm túc',
+            dauHieuNhanBiet: 'Kiểm tra',
+            diem: '9',
+            xepLoai: 'Tốt',
+            kiemTraMieng: 'Không',
+            randomKTMieng: false,
+            ktMinHs: '1',
+            ktMaxHs: '3',
+            ktMinDiem: '5',
+            ktMaxDiem: '9',
+            ktTyLeKhong: '50',
+            ktKieuTen: 'ten',
+            chuNhiemLop: '7A1',
+            yKienNhanXet: DEFAULT_GVCN_COMMENT,
+            tocDoChay: '1.0',
+            doMoGiaoDien: 92,
+            ghiDeSdb: false,
+            ghiDeGVCN: false,
+            autoCheckThongKe: true,
+            amBaoHoanTat: true,
+            autoFilterDsSdb: true,
+            tenGiaoVien: 'Dương Ngọc Tú'
+        };
+        applyAutoSignConfig(res.savedConfig || defaultCfg);
+
+        if (signAllKHDHInput) signAllKHDHInput.checked = res.signAllKHDH === true;
+        if (signAllKHDHInput) updateTaskListVisibility(signAllKHDHInput.checked);
+
+        if (res.configOpen !== undefined) configSection.open = res.configOpen;
+        if (taskListSection && res.taskListOpen !== undefined) taskListSection.open = res.taskListOpen;
+
+        if (Array.isArray(res.autoLogs) && res.autoLogs.length > 0) {
+            logBox.textContent = res.autoLogs.join('\n');
+            logBox.scrollTop = logBox.scrollHeight;
+        }
+        if (res.currentStatus) statusEl.textContent = res.currentStatus;
+        if (res.progressData) renderProgress(res.progressData);
+        updateAutoSignUIState(res.isRunning === true);
+
+        const tasks = Array.isArray(res.savedTasks) && res.savedTasks.length > 0
+            ? res.savedTasks
+            : defaultAutoSignTasks;
+        renderTaskRows(tasks);
+        setupAutoSignListeners();
+
+        // Load Module 2
+        applySoKetConfig(res.soKetConfigV2 || soKetDefaults);
+
+        // Load Module 3
+        upGaEnabledToggle.checked = res.upGaEnabled !== false;
+        if (res.vneduConfig) {
+            loaiGiaoAnInput.value = res.vneduConfig.loaiGiaoAn || '';
+            toChuyenMonInput.value = res.vneduConfig.toChuyenMon || '';
+            doLechTuanInput.value = res.vneduConfig.doLechTuan || '';
+        }
+        renderUpGaRows(res.vneduRows || []);
+        renderLbgSyncBadge(res.lbgSyncMeta || null);
+        if (khdhMinConsecutiveWeeks && res.khdhMinWeeks !== undefined) khdhMinConsecutiveWeeks.value = String(res.khdhMinWeeks);
+        populateAutoSignKhdhWeeks(res.lbgKhdhData || null, res.schoolWeeks || []);
+        renderKhdhData(res.lbgKhdhData || null);
+        applySdbSalaryConfig(res.sdbSalaryConfig || null);
+        if (Array.isArray(res.schoolWeeks)) cachedSchoolWeeksForOt = res.schoolWeeks;
+        if (res.schoolClassesInfo?.homeroomClasses?.[0]?.tenLop) cachedHomeroomForOt = res.schoolClassesInfo.homeroomClasses[0].tenLop;
+        renderSdbData(res.sdbSignedData || null, false);
+        renderUnsignedAlerts(res.unsignedAlertsData || null);
+
+        // Load Module 4
+        cachedSchoolWeeksForLbg = Array.isArray(res.schoolWeeks) ? res.schoolWeeks : (res.schoolWeeks?.weeks || []);
+        if (res.lbgApprovalStatus) {
+            applyLbgApprovalStatusUI(res.lbgApprovalStatus, false);
+        }
+        setTimeout(() => {
+            if (!hasAutoLoadedKySoRoot && kySoRootIds.length === 0) {
+                loadKySoFolderNode('0', false);
+            }
+            if (!hasAutoCheckedLbgApproval) {
+                checkLbgApprovalStatus(false);
+            }
+        }, 900);
+        applyLbgConfig(res.lbgConfig || lbgDefaults);
+        if (lbgKetChuyenTuan && !res.lbgConfig?.ketChuyenTuan) {
+            const nowMs = Date.now();
+            const curSw = cachedSchoolWeeksForLbg.find(w => w?.startMs && w?.endMs && nowMs >= w.startMs && nowMs <= w.endMs + 86400000);
+            if (curSw?.tuan) {
+                lbgKetChuyenTuan.value = String(curSw.tuan);
+                syncLbgKetChuyenDateForWeek(curSw.tuan);
+            }
+        } else if (lbgKetChuyenTuan && lbgKetChuyenNgay && !lbgKetChuyenNgay.value) {
+            syncLbgKetChuyenDateForWeek(lbgKetChuyenTuan.value);
+        }
+
+        // Load saved student list summary
+        updateStudentSummary(res.savedStudentsByClass || null);
+
+        // Load Module 5 (Info)
+        renderLoginInfo(res.loginInfo || null);
+        if (res.studentClassStats) cachedStudentClassStats = res.studentClassStats;
+        renderSchoolClassesInfo(res.schoolClassesInfo || null);
+    });
+
+    // ==================== REALTIME STORAGE SYNC ====================
+    if (hasChromeStorage && chrome.storage.onChanged) {
+        chrome.storage.onChanged.addListener((changes, area) => {
+            if (area !== 'local') return;
+            if (changes.currentStatus) {
+                const text = changes.currentStatus.newValue || '';
+                statusEl.textContent = text;
+                if (text.includes('Hoàn thành') || text.includes('Hoàn tất')) {
+                    statusEl.style.color = '#047857';
+                    updateAutoSignUIState(false);
+                } else if (text.includes('Dừng')) {
+                    statusEl.style.color = '#dc2626';
+                    updateAutoSignUIState(false);
+                } else {
+                    statusEl.style.color = '#1d4ed8';
+                }
+            }
+            if (changes.autoLogs) {
+                const logs = changes.autoLogs.newValue || [];
+                logBox.textContent = logs.join('\n');
+                logBox.scrollTop = logBox.scrollHeight;
+            }
+            if (changes.progressData && changes.progressData.newValue) {
+                renderProgress(changes.progressData.newValue);
+            }
+            if (changes.isRunning) {
+                updateAutoSignUIState(changes.isRunning.newValue === true);
+            }
+            if (changes.loginInfo) {
+                renderLoginInfo(changes.loginInfo.newValue || null);
+            }
+            if (changes.schoolClassesInfo) {
+                if (changes.schoolClassesInfo.newValue?.homeroomClasses?.[0]?.tenLop) cachedHomeroomForOt = changes.schoolClassesInfo.newValue.homeroomClasses[0].tenLop;
+                renderSchoolClassesInfo(changes.schoolClassesInfo.newValue || null);
+            }
+            if (changes.schoolWeeks && Array.isArray(changes.schoolWeeks.newValue)) {
+                cachedSchoolWeeksForOt = changes.schoolWeeks.newValue;
+                populateAutoSignKhdhWeeks(cachedKhdhData, cachedSchoolWeeksForOt);
+            }
+            if (changes.savedStudentsByClass) {
+                updateStudentSummary(changes.savedStudentsByClass.newValue || null);
+            }
+            if (changes.studentClassStats) {
+                cachedStudentClassStats = changes.studentClassStats.newValue || {};
+                renderSchoolClassesInfo(latestSchoolClassesInfo);
+            }
+            if (changes.vneduRows && Array.isArray(changes.vneduRows.newValue)) {
+                renderUpGaRows(changes.vneduRows.newValue);
+            }
+            if (changes.lbgSyncMeta) {
+                renderLbgSyncBadge(changes.lbgSyncMeta.newValue || null);
+            }
+            if (changes.lbgKhdhData) {
+                populateAutoSignKhdhWeeks(changes.lbgKhdhData.newValue || null, cachedSchoolWeeksForOt);
+                renderKhdhData(changes.lbgKhdhData.newValue || null);
+            }
+            if (changes.unsignedAlertsData) {
+                renderUnsignedAlerts(changes.unsignedAlertsData.newValue || null);
+            }
+            if (changes.sdbSignedData) {
+                renderSdbData(changes.sdbSignedData.newValue || null, true);
+            }
+            if (changes.sdbSignedProgress) {
+                renderSdbProgressState(changes.sdbSignedProgress.newValue || null);
+            }
+            if (changes.vneduConfig && changes.vneduConfig.newValue) {
+                const vc = changes.vneduConfig.newValue;
+                if (vc.loaiGiaoAn !== undefined) loaiGiaoAnInput.value = vc.loaiGiaoAn;
+                if (vc.toChuyenMon !== undefined) toChuyenMonInput.value = vc.toChuyenMon;
+                if (vc.doLechTuan !== undefined) doLechTuanInput.value = vc.doLechTuan;
+            }
+            if (changes.studentsLoading && studentDataSummary) {
+                if (changes.studentsLoading.newValue === true && cachedStudentsCount === 0) {
+                    studentDataSummary.textContent = '⏳ Đang tải DS...';
+                }
+            }
+        });
+    }
+});

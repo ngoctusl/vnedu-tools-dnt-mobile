@@ -1,0 +1,1070 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VnEdu Tools - DNT</title>
+    <link rel="stylesheet" href="panel.css">
+</head>
+<body>
+<div class="app-shell">
+    <!-- Header (vùng kéo di chuyển bảng nổi) -->
+    <header class="app-header">
+        <div class="brand">
+            <div class="brand-icon">⚡</div>
+            <h1 class="brand-title" id="appTitle">VnEdu Tools - DNT</h1>
+            <span class="version-badge" id="versionBadge">v2.69</span>
+        </div>
+<span class="drag-hint">✥ Kéo</span>
+    </header>
+
+    <!-- Thanh điều hướng 4 chức năng + Xuất/Nạp cấu hình chung -->
+    <nav class="tab-bar" role="tablist">
+        <div class="tab-list">
+            <button type="button" class="tab-btn active" data-tab="autosign" role="tab" aria-selected="true">
+                <span>✍️ Ký SĐB</span>
+                <span class="running-dot" id="runningDot"></span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="lbg" role="tab" aria-selected="false">
+                <span>📅 Xuất LBG</span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="soket" role="tab" aria-selected="false">
+                <span>📊 GVCN</span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="upga" role="tab" aria-selected="false">
+                <span>📚 Giáo Án</span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="khdh" role="tab" aria-selected="false">
+                <span>📋 KHDH</span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="sdb" role="tab" aria-selected="false">
+                <span>📖 SĐB</span>
+            </button>
+            <button type="button" class="tab-btn" data-tab="info" role="tab" aria-selected="false">
+                <span>ℹ️ Info</span>
+            </button>
+        </div>
+
+    </nav>
+
+    <main class="tab-content-wrap">
+        <!-- ==================== TAB 1: KÝ SỔ ĐẦU BÀI ==================== -->
+        <section class="tab-panel active" id="tab-autosign" role="tabpanel">
+            <details class="section" id="configSection">
+                <summary class="section-title">
+                    ⚙️ Cấu hình Ký sổ &amp; GVCN
+                    <span class="hint-text">(Ngăn cách bằng ; để lấy ngẫu nhiên)</span>
+                </summary>
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label for="nhanXet">Nhận xét thường</label>
+                        <input type="text" id="nhanXet" value="Lớp học chú ý" placeholder="VD: Lớp học chú ý; Học sinh tích cực">
+                    </div>
+                    <div class="form-group">
+                        <label for="kiemTraMieng">Điểm kiểm tra</label>
+                        <select id="kiemTraMieng">
+                            <option value="Không">Không</option>
+                            <option value="EMPTY">Để trống</option>
+                            <option value="CUSTOM">Tự nhập nội dung...</option>
+                            <option value="RANDOM">Tùy chọn nâng cao (Ngẫu nhiên)</option>
+                        </select>
+                        <input type="text" id="kiemTraMiengCustom" class="hidden" placeholder="Nhập nội dung (ngăn cách ; nếu muốn ngẫu nhiên)" style="margin-top:5px;">
+                    </div>
+                    <div class="kt-random-box hidden" id="ktRandomBox">
+                        <div class="kt-random-head">
+                            <span style="font-size:11.5px;font-weight:700;color:#1e293b;">📋 DS học sinh:</span>
+                            <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;justify-content:flex-end;">
+                                <span class="kt-badge clickable" id="studentDataSummary" title="Bấm để xem danh sách học sinh toàn trường">Đang chờ tải DS...</span>
+                                <button type="button" class="kt-mini-btn" id="reloadStudentsBtn" title="Tải lại danh sách học sinh trực tiếp từ hệ thống vnEdu">🔄 Tải lại DS</button>
+                                <label title="Tự động cập nhật danh sách học sinh khi mở hoặc F5 trang vnEdu" style="display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;color:#334155;cursor:pointer;margin:0;white-space:nowrap;">
+                                    <input type="checkbox" id="autoLoadStudentsChk" checked style="width:auto;margin:0;cursor:pointer;"> Tải tự động
+                                </label>
+                            </div>
+                        </div>
+                        <div class="kt-random-controls" id="ktRandomControls" style="flex-direction:column;gap:6px;">
+                            <div class="kt-random-row">
+                                <div class="kt-mini-group" title="Xác suất điền 'Không' (0% = luôn nhập điểm, 50% = nửa số tiết ghi 'Không', 100% = luôn ghi 'Không')">
+                                    <label>Tỷ lệ điền "Không":</label>
+                                    <input type="text" id="ktTyLeKhong" value="50" style="width:42px;">
+                                    <span class="range-sep" style="font-weight:700;color:#475569;">%</span>
+                                </div>
+                            </div>
+                            <div class="kt-random-row">
+                                <div class="kt-mini-group" title="Đặt Từ = 0 nếu muốn có tiết ghi số 0">
+                                    <label>Số HS:</label>
+                                    <input type="text" id="ktMinHs" value="1">
+                                    <span class="range-sep">–</span>
+                                    <input type="text" id="ktMaxHs" value="3">
+                                </div>
+                                <div class="kt-mini-group">
+                                    <label>Điểm:</label>
+                                    <input type="text" id="ktMinDiem" value="5">
+                                    <span class="range-sep">–</span>
+                                    <input type="text" id="ktMaxDiem" value="9">
+                                </div>
+                                <div class="kt-mini-group">
+                                    <label>Cách ghi:</label>
+                                    <select id="ktKieuTen">
+                                        <option value="ten">Chỉ tên</option>
+                                        <option value="hoten">Họ và tên</option>
+                                    </select>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label for="nhanXetKiemTra">Nhận xét kiểm tra</label>
+                        <input type="text" id="nhanXetKiemTra" value="Lớp nghiêm túc" placeholder="VD: Lớp làm bài nghiêm túc">
+                    </div>
+                    <div class="form-group">
+                        <label for="dauHieuNhanBiet">Dấu hiệu nhận biết</label>
+                        <input type="text" id="dauHieuNhanBiet" value="Kiểm tra" placeholder="VD: Kiểm tra">
+                    </div>
+                    <div class="form-group">
+                        <label for="diem">Điểm tiết học</label>
+                        <input type="text" id="diem" value="9" placeholder="VD: 9">
+                    </div>
+                    <div class="form-group">
+                        <label for="xepLoai">Xếp loại</label>
+                        <select id="xepLoai">
+                            <option value="Tốt">Tốt</option>
+                            <option value="Khá">Khá</option>
+                            <option value="Đạt">Đạt</option>
+                            <option value="Yếu">Yếu</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="chuNhiemLop">Lớp chủ nhiệm (nếu có)</label>
+                        <input type="text" id="chuNhiemLop" value="" placeholder="VD: 7A1 (hoặc 7A1, 7A2)">
+                    </div>
+                    <div class="form-group">
+                        <label for="yKienNhanXet">Ý kiến nhận xét GVCN</label>
+                        <input type="text" id="yKienNhanXet" value="Nhất trí với ý kiến nhận xét, đánh giá của GVBM." placeholder="Nhận xét của giáo viên chủ nhiệm">
+                    </div>
+                    <div class="form-group">
+                        <label for="tenGiaoVien" style="color: var(--primary-dark);">Họ và tên giáo viên</label>
+                        <input type="text" id="tenGiaoVien" value="Dương Ngọc Tú" placeholder="VD: Dương Ngọc Tú">
+                    </div>
+
+                    <div class="options-row">
+                        <div class="checkbox-item" title="Cho phép ký đè (cập nhật lại) các tiết sổ đầu bài đã ký của bạn theo cấu hình hiện tại (chỉ áp dụng khi bấm Ký SĐB thủ công, không ghi đè tiết của GV khác)">
+                            <input type="checkbox" id="ghiDeSdb">
+                            <label for="ghiDeSdb">Ghi đè SĐB</label>
+                        </div>
+                        <div class="checkbox-item">
+                            <input type="checkbox" id="ghiDeGVCN">
+                            <label for="ghiDeGVCN">Ghi đè GVCN</label>
+                        </div>
+                        <div class="checkbox-item">
+                            <input type="checkbox" id="autoCheckThongKe" checked>
+                            <label for="autoCheckThongKe">Auto thống kê</label>
+                        </div>
+                        <div class="checkbox-item">
+                            <input type="checkbox" id="amBaoHoanTat" checked>
+                            <label for="amBaoHoanTat">🔔 Âm báo</label>
+                        </div>
+                        <div class="checkbox-item" title="Khi mở Danh sách sổ đầu bài tự chọn Khối/Lớp/Tuần = Tất cả, Vai trò ký = GVBM">
+                            <input type="checkbox" id="autoFilterDsSdb" checked>
+                            <label for="autoFilterDsSdb">📋 DS ký SĐB</label>
+                        </div>
+                    </div>
+                </div>
+            </details>
+
+            <div class="card khdh-table-card" id="unsignedAlertsCard" style="min-height:150px;">
+                <div class="card-title" style="flex-wrap:wrap;gap:4px;">
+                    <span id="unsignedAlertsTitle" style="color:#b91c1c;">🔔 Các tiết chưa ký (đến hôm nay)</span>
+                    <button type="button" class="small-btn" id="refreshUnsignedAlertsBtn" title="Quét lại các tiết chưa ký của Tuần trước &amp; Tuần hiện tại đến hôm nay">🔄 Quét lại</button>
+                </div>
+                <div class="khdh-table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:42px;">Tuần</th>
+                                <th style="width:66px;">Ngày</th>
+                                <th style="width:74px;">Thứ/Buổi</th>
+                                <th style="width:44px;">Tiết</th>
+                                <th style="width:42px;">Lớp</th>
+                                <th>Môn học</th>
+                                <th style="width:30px;text-align:center;">SL</th>
+                            </tr>
+                        </thead>
+                        <tbody id="unsignedAlertsTbody">
+                            <tr><td colspan="7" style="text-align:center;color:#64748b;padding:12px;">⏳ Đang chờ tự động kiểm tra tuần trước &amp; tuần hiện tại...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:7px;flex:0 0 auto;">
+                <label for="autoSignKhdhWeekSelect" style="font-size:12px;font-weight:700;color:#1e293b;margin:0;white-space:nowrap;">📅 Tuần ký &amp; thống kê:</label>
+                <select id="autoSignKhdhWeekSelect" style="flex:1;max-width:210px;padding:3px 6px;font-size:12px;font-weight:600;height:26px;" title="Mặc định tự cập nhật theo Tuần hiện tại; dùng chung cho Ký SĐB và Thống kê">
+                    <option value="CURRENT">Tuần hiện tại</option>
+                    <option value="ALL">Tất cả tuần</option>
+                </select>
+            </div>
+
+            <div class="btn-row" style="align-items:center;">
+                <label title="Ký tự động SĐB khi mở/F5 trang vnEdu nếu có tiết chưa ký đến hôm nay (khi bật sẽ khoá nút Ký SĐB thủ công)" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:#047857;background:#ecfdf5;border:1px solid #a7f3d0;padding:6px 8px;border-radius:7px;cursor:pointer;margin:0;white-space:nowrap;user-select:none;">
+                    <input type="checkbox" id="autoSignOnLoadChk" style="width:auto;margin:0;cursor:pointer;"> Ký tự động
+                </label>
+                <button type="button" class="btn btn-primary" id="runApiSignBtn" style="flex: 1.25; background: linear-gradient(135deg, #059669, #10b981);" title="Ký SĐB trực tiếp qua API siêu tốc theo LBG/KHDH (tự đồng bộ điểm danh &amp; nhận xét GVCN)">⚡ Ký SĐB</button>
+                <button type="button" class="btn btn-teal" id="statsBtn" style="flex: 0.95;" title="Thống kê sổ đầu bài siêu tốc qua API theo tuần đã chọn">📊 Thống kê</button>
+                <button type="button" class="btn btn-danger" id="stopBtn" style="flex: 0.72;" title="Dừng quá trình đang chạy">🛑 Dừng</button>
+            </div>
+
+            <div class="progress-card" id="autoSignProgressCard" style="cursor:pointer;" title="Bấm để mở lại / thu gọn bảng tiến độ Ký SĐB qua API">
+                <div class="progress-top">
+                    <span id="progressLabel">Tiến độ: Sẵn sàng</span>
+                    <span id="progressPercent">0%</span>
+                </div>
+                <div class="progress-track">
+                    <div class="progress-fill" id="progressFill"></div>
+                </div>
+            </div>
+
+            <details class="card sdb-collapsible" id="autoLogDetails" style="padding:5px 8px;">
+                <summary class="sdb-collapsible-summary" style="font-size:12px;">
+                    <span id="status" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px;font-weight:600;color:#334155;">Trạng thái: Sẵn sàng</span>
+                    <div style="display:flex;align-items:center;gap:5px;">
+                        <button type="button" class="small-btn" id="clearLogBtn" title="Xóa lịch sử nhật ký" style="padding:1px 6px;font-size:11.5px;">🧹 Xóa</button>
+                        <span class="sdb-caret">▾</span>
+                    </div>
+                </summary>
+                <div class="log-container" id="logBox" style="margin-top:6px;max-height:130px;min-height:70px;">Nhật ký hoạt động sẽ hiển thị ở đây...</div>
+            </details>
+        </section>
+
+        <!-- ==================== TAB 2: SƠ KẾT GVCN ==================== -->
+        <section class="tab-panel" id="tab-soket" role="tabpanel">
+            <div class="toggle-banner teal-banner">
+                <div class="toggle-info">
+                    <span class="toggle-title">⚡ Tự động điền khi mở bảng Sơ kết hàng tuần</span>
+                    <span class="toggle-desc">💡 Vị trí điền: <b>Sổ chủ nhiệm → Kế hoạch tháng → Sơ kết hàng tuần</b></span>
+                </div>
+                <label class="switch teal" title="Bật/Tắt tự động điền Sơ kết hàng tuần">
+                    <input type="checkbox" id="soKetAutoEnabled" checked>
+                    <span class="slider"></span>
+                </label>
+            </div>
+            <div class="card" style="padding: 6px 9px;">
+                <div class="soket-top-row">
+                    <div class="inline-field">
+                        <label for="tuTuan">Từ tuần:</label>
+                        <select id="tuTuan">
+                            <option value="1">1</option>
+                            <option value="2">2</option>
+                            <option value="3">3</option>
+                            <option value="4">4</option>
+                            <option value="5">5</option>
+                        </select>
+                        <span class="hint-text">đến</span>
+                        <select id="denTuan">
+                            <option value="1">1</option>
+                            <option value="2">2</option>
+                            <option value="3">3</option>
+                            <option value="4" selected>4</option>
+                            <option value="5">5</option>
+                        </select>
+                    </div>
+                    <div class="inline-field">
+                        <label for="xepLoaiChung">Xếp loại:</label>
+                        <select id="xepLoaiChung" style="min-width: 92px;">
+                            <option value="Tốt">Tốt</option>
+                            <option value="Khá">Khá</option>
+                            <option value="Đạt">Đạt</option>
+                            <option value="Chưa đạt">Chưa đạt</option>
+                        </select>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card soket-card">
+                <div class="card-title">
+                    <span>🎲 Khoảng số ngẫu nhiên theo chỉ tiêu (Từ – Đến)</span>
+                </div>
+                <div class="soket-grid">
+                    <div class="metric-row">
+                        <label>HS đi muộn</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_di_muon" value="0">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_di_muon" value="3">
+                        </div>
+                    </div>
+                    <div class="metric-row positive">
+                        <label>Số điểm tốt</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_diem_tot" value="3">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_diem_tot" value="7">
+                        </div>
+                    </div>
+
+                    <div class="metric-row">
+                        <label>HS bỏ tiết</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_bo_tiet" value="0">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_bo_tiet" value="1">
+                        </div>
+                    </div>
+                    <div class="metric-row positive">
+                        <label>Số việc tốt</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_viec_tot" value="2">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_viec_tot" value="6">
+                        </div>
+                    </div>
+
+                    <div class="metric-row">
+                        <label>Không chuẩn bị bài</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_chuan_bi" value="0">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_chuan_bi" value="2">
+                        </div>
+                    </div>
+                    <div class="metric-row positive">
+                        <label>HS được khen</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_khen" value="1">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_khen" value="5">
+                        </div>
+                    </div>
+
+                    <div class="metric-row">
+                        <label>Dưới 5.0 / Nhận xét</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_duoi_5" value="0">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_duoi_5" value="3">
+                        </div>
+                    </div>
+                    <div class="metric-row positive">
+                        <label>Tiết tự quản tốt</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_tu_quan" value="0">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_tu_quan" value="3">
+                        </div>
+                    </div>
+
+                    <div class="metric-row">
+                        <label>Yếu, kém</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_yeu_kem" value="0">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_yeu_kem" value="1">
+                        </div>
+                    </div>
+                    <div class="metric-row">
+                        <label>HS bị phê bình</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_phe_binh" value="0">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_phe_binh" value="4">
+                        </div>
+                    </div>
+
+                    <div class="metric-row">
+                        <label>Mắc thái độ sai</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_thai_do" value="0">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_thai_do" value="2">
+                        </div>
+                    </div>
+                    <div class="metric-row">
+                        <label>Số tiết trống</label>
+                        <div class="range-inputs">
+                            <input type="text" id="min_tiet_trong" value="0">
+                            <span class="range-sep">–</span>
+                            <input type="text" id="max_tiet_trong" value="2">
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="btn-row">
+                <button type="button" class="btn btn-teal" id="soKetBtn" style="flex: 2;">🚀 Tự động điền Sơ kết</button>
+                <button type="button" class="btn btn-secondary" id="soKetOpenKhtBtn" style="flex: 1.05;" title="Mở thẳng Sổ chủ nhiệm → Kế hoạch tháng trên trang vnEdu">📂 Mở Kế hoạch tháng</button>
+            </div>
+            <div class="status-pill teal" id="soKetStatus">Sẵn sàng — Mở bảng Sơ kết hàng tuần trên vnEdu rồi bấm điền.</div>
+        </section>
+
+        <!-- ==================== TAB 3: UP GIÁO ÁN ==================== -->
+        <section class="tab-panel" id="tab-upga" role="tabpanel">
+            <div class="toggle-banner">
+                <div class="toggle-info">
+                    <span class="toggle-title">📥 Hộp kéo thả giáo án nhanh (tự điền form thông tin)</span>
+                    <span class="toggle-desc">Tên file VD: <b>Tin học 7 Tiết 1+2.docx</b> — tự điền form &amp; chuyển PDF.</span>
+                </div>
+                <label class="switch" title="Bật/Tắt hộp kéo thả nhanh">
+                    <input type="checkbox" id="upGaEnabledToggle" checked>
+                    <span class="slider"></span>
+                </label>
+            </div>
+
+            <div class="card">
+                <div class="card-title">
+                    <span>⚙️ Thông tin chung Giáo án</span>
+                </div>
+                <div class="grid-3">
+                    <div class="form-group">
+                        <label for="loaiGiaoAn">Loại giáo án</label>
+                        <input type="text" id="loaiGiaoAn" placeholder="VD: Giáo án điện tử">
+                    </div>
+                    <div class="form-group">
+                        <label for="toChuyenMon">Tổ chuyên môn</label>
+                        <input type="text" id="toChuyenMon" placeholder="VD: Khoa học Tự nhiên">
+                    </div>
+                    <div class="form-group">
+                        <label for="doLechTuan">Độ lệch tuần</label>
+                        <input type="text" id="doLechTuan" placeholder="0 hoặc 1">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card upga-table-card">
+                <div class="card-title">
+                    <span>📋 Bảng phân công giảng dạy</span>
+                    <div style="display:flex;align-items:center;gap:4px;">
+                        <select id="upGaSyncHocKy" style="width:auto;padding:2px 5px;font-size:12px;font-weight:600;" title="Chọn học kỳ để lấy Lịch báo giảng">
+                            <option value="1">HK1</option>
+                            <option value="2">HK2</option>
+                            <option value="ALL">Cả năm</option>
+                        </select>
+                        <button type="button" class="small-btn" id="syncUpGaFromLbgBtn" title="Tự động tải Lịch báo giảng từ vnEdu và ghi đè bảng phân công">🔄 Lấy từ LBG</button>
+                        <button type="button" class="small-btn" id="upGaAddRowBtn" title="Thêm 1 dòng phân công">➕</button>
+                    </div>
+                </div>
+                <div class="lbg-sync-bar">
+                    <span class="lbg-sync-badge" id="lbgSyncSummary" title="Bấm để xem chi tiết dữ liệu Lịch báo giảng đã tải">📅 LBG: Chưa tải — Bấm để xem chi tiết</span>
+                </div>
+                <div class="table-wrap lg">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width: 24px;">#</th>
+                                <th style="width: 24%;">Môn</th>
+                                <th style="width: 22%;">Phân môn</th>
+                                <th style="width: 34px;">Khối</th>
+                                <th style="width: 24%;">Lớp dạy</th>
+                                <th style="width: 42px;" title="Số tiết/tuần">Tiết</th>
+                                <th style="width: 22px;"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="upga-table-body"></tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="btn-row">
+                <button type="button" class="btn btn-emerald" id="upGaSaveBtn">💾 Lưu thông tin Giáo án</button>
+            </div>
+            <div class="status-pill emerald" id="upGaStatus">Sẵn sàng — Dữ liệu tự động lưu khi bạn chỉnh sửa.</div>
+        </section>
+
+        <!-- ==================== TAB 4: XUẤT LỊCH BÁO GIẢNG ==================== -->
+        <section class="tab-panel" id="tab-lbg" role="tabpanel">
+            <div class="toggle-banner violet-banner">
+                <div class="toggle-info">
+                    <span class="toggle-title">⚡ Tự động điền khi mở "Xuất lịch báo giảng"</span>
+                    <span class="toggle-desc">💡 Nhập xuất → Xuất Lịch báo giảng → <b>Xuất ra PDF KHDH - Tuần / Học kỳ</b></span>
+                </div>
+                <label class="switch violet" title="Bật/Tắt tự động điền Xuất lịch báo giảng">
+                    <input type="checkbox" id="lbgAutoEnabled" checked>
+                    <span class="slider"></span>
+                </label>
+            </div>
+
+            <div class="card">
+                <div class="card-title">
+                    <span>🖊️ Thông tin người ký duyệt</span>
+                    <span class="hint-text">Tự động lưu</span>
+                </div>
+                <div class="grid-2">
+                    <div class="form-group">
+                        <label for="lbgChucVuBGH">Chức vụ BGH ký</label>
+                        <input type="text" id="lbgChucVuBGH" value="Phó Hiệu trưởng" placeholder="VD: Phó Hiệu trưởng">
+                    </div>
+                    <div class="form-group">
+                        <label for="lbgTenBGH">Tên BGH ký</label>
+                        <input type="text" id="lbgTenBGH" value="Nguyễn Văn Khang" placeholder="VD: Nguyễn Văn Khang">
+                    </div>
+                    <div class="form-group">
+                        <label for="lbgChucVuTCM">Chức vụ TCM</label>
+                        <input type="text" id="lbgChucVuTCM" value="Tổ trưởng chuyên môn" placeholder="VD: Tổ trưởng chuyên môn">
+                    </div>
+                    <div class="form-group">
+                        <label for="lbgTenTCM">Tên người ký (TCM)</label>
+                        <input type="text" id="lbgTenTCM" value="Nguyễn Văn Ngọc" placeholder="VD: Nguyễn Văn Ngọc">
+                    </div>
+                </div>
+            </div>
+
+            <div class="card lbg-card">
+                <div class="card-title">
+                    <span>☑️ Tùy chọn hiển thị trên Lịch báo giảng</span>
+                </div>
+                <div class="lbg-checklist">
+                    <label class="lbg-check-card">
+                        <input type="checkbox" id="lbg_cb_bo_buoi" checked>
+                        <span>Bỏ các các buổi không có tiết</span>
+                    </label>
+                    <label class="lbg-check-card">
+                        <input type="checkbox" id="lbg_cb_an_phan_mon">
+                        <span>Ẩn cột phân môn</span>
+                    </label>
+                    <label class="lbg-check-card">
+                        <input type="checkbox" id="lbg_cb_gv_ky" checked>
+                        <span>Hiển thị phần Giáo viên ký</span>
+                    </label>
+                    <label class="lbg-check-card">
+                        <input type="checkbox" id="lbg_cb_tcm_ky" checked>
+                        <span>Hiển thị phần TCM ký</span>
+                    </label>
+                    <label class="lbg-check-card">
+                        <input type="checkbox" id="lbg_cb_ld_ky" checked>
+                        <span>Hiển thị phần Lãnh đạo ký</span>
+                    </label>
+                    <label class="lbg-check-card">
+                        <input type="checkbox" id="lbg_cb_nx_ld" checked>
+                        <span>Nhận xét của Lãnh đạo</span>
+                    </label>
+                    <label class="lbg-check-card full-span">
+                        <input type="checkbox" id="lbg_cb_nx_tcm" checked>
+                        <span>Hiển thị phần nhận xét của Tổ chuyên môn</span>
+                    </label>
+                </div>
+            </div>
+
+            <div class="card" style="border-color:#c4b5fd;background:#faf5ff;">
+                <div class="card-title" style="flex-wrap:wrap;gap:4px;">
+                    <span style="color:#6d28d9;">📤 Kết chuyển Lịch báo giảng (Ký số API)</span>
+                    <div style="display:inline-flex;gap:4px;">
+                        <button type="button" class="small-btn" id="lbgCheckApprovalBtn" title="Kiểm tra BGH đã duyệt Lịch báo giảng tới tuần nào">✅ Kiểm tra duyệt</button>
+                        <button type="button" class="small-btn" id="lbgLoadFoldersBtn" title="Tải lại cây thư mục hồ sơ ký số từ vnEdu">🔄 Thư mục</button>
+                    </div>
+                </div>
+                <div id="lbgApprovalBanner" style="font-size:12px;font-weight:600;color:#475569;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:4px 8px;margin-bottom:7px;">⏳ Đang kiểm tra trạng thái duyệt LBG của BGH...</div>
+                <div class="grid-2" style="gap:8px;margin-bottom:8px;">
+                    <div class="form-group" style="margin:0;">
+                        <label for="lbgKetChuyenTuan">Tuần Lịch báo giảng</label>
+                        <select id="lbgKetChuyenTuan"></select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label for="lbgKetChuyenNgay">Ngày ký / xuất (dd/mm/yyyy)</label>
+                        <input type="text" id="lbgKetChuyenNgay" placeholder="Tự lấy thứ 2 của tuần">
+                    </div>
+                </div>
+                <div class="form-group" style="margin:0 0 8px 0;">
+                    <div style="display:flex;align-items:stretch;gap:5px;margin-bottom:6px;">
+                        <div id="lbgSelectedFolderBar" class="lbg-folder-selected" style="flex:1;margin-bottom:0;cursor:pointer;user-select:none;" title="Bấm để thu gọn / mở rộng cây thư mục">📁 Chưa chọn thư mục — bấm vào tên thư mục bên dưới để chọn</div>
+                        <button type="button" class="small-btn" id="lbgOpenFolderBtn" title="Mở xem danh sách hồ sơ đang có trong thư mục đã chọn" style="white-space:nowrap;padding:4px 8px;font-weight:700;color:#1d4ed8;border-color:#93c5fd;background:#eff6ff;">📂 Mở thư mục</button>
+                    </div>
+                    <button type="button" class="btn btn-primary" id="lbgKetChuyenBtn" style="width:100%;margin-bottom:8px;background:linear-gradient(135deg,#059669,#10b981);">📤 Kết chuyển Lịch báo giảng</button>
+                    <div id="lbgFolderPickerBody">
+                        <input type="text" id="lbgFolderSearch" placeholder="🔍 Lọc nhanh tên thư mục đã mở (VD: Dương Ngọc Tú, Lịch báo giảng)..." style="margin-bottom:5px;padding:4px 8px;font-size:12px;">
+                        <div id="lbgFolderTree" class="lbg-folder-tree">
+                            <div class="lbg-tree-empty">⏳ Đang chờ tải cây thư mục ký số...</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <div class="status-pill violet" id="lbgStatus">Sẵn sàng — Bật công tắc trên để tự điền khi mở form Lịch báo giảng.</div>
+        </section>
+
+        <!-- ==================== TAB 5: INFO ĐĂNG NHẬP ==================== -->
+                <!-- ==================== TAB 5: KHDH (PHÂN TÍCH LBG & NHẢY TIẾT) ==================== -->
+        <section class="tab-panel" id="tab-khdh" role="tabpanel">
+            <div class="card khdh-toolbar-card">
+                <div class="khdh-toolbar">
+                    <div class="khdh-summary-pill" id="khdhSummaryPill">⏳ Chưa có dữ liệu LBG</div>
+                    <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                        <select id="khdhHocKy" style="width:auto;padding:3px 6px;font-size:12px;font-weight:600;" title="Chọn học kỳ">
+                            <option value="1">HK1</option>
+                            <option value="2">HK2</option>
+                            <option value="ALL">Cả năm</option>
+                        </select>
+                        <button type="button" class="small-btn" id="khdhReloadBtn" title="Tải lại Lịch báo giảng từ vnEdu">🔄 Tải LBG</button>
+                        <button type="button" class="small-btn" id="khdhCopyReportBtn" title="Copy danh sách lỗi nhảy tiết">📋 Copy lỗi</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="card khdh-analysis-card">
+                <div class="card-title">
+                    <span>🚨 Phân tích nhảy tiết PPCT theo Môn – Lớp</span>
+                    <label style="display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;color:#475569;margin:0;" title="Môn/lớp phải dạy đủ số tuần liên tục này trở lên mới tính cảnh báo">
+                        <span>≥</span>
+                        <input type="number" id="khdhMinConsecutiveWeeks" min="1" max="40" value="2" style="width:36px;padding:1px 3px;font-size:12px;height:21px;text-align:center;">
+                        <span>tuần liên tục</span>
+                    </label>
+                </div>
+                <div class="khdh-analysis-list" id="khdhAnalysisList">
+                    <div class="khdh-empty">Bấm <b>🔄 Tải LBG</b> hoặc tải lại trang vnEdu để phân tích.</div>
+                </div>
+                <details id="khdhSkippedDetails" style="display:none;margin-top:6px;">
+                    <summary style="font-size:12px;color:#64748b;cursor:pointer;font-weight:600;" id="khdhSkippedSummary"></summary>
+                    <div id="khdhSkippedList" style="font-size:12px;color:#475569;padding:4px 6px;background:#f8fafc;border-radius:5px;margin-top:4px;line-height:1.45;"></div>
+                </details>
+            </div>
+
+            <div class="card khdh-table-card">
+                <div class="card-title" style="flex-wrap:wrap;gap:4px;">
+                    <span id="khdhTableTitle">📋 Chi tiết Lịch báo giảng</span>
+                    <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;color:#b91c1c;cursor:pointer;margin:0;">
+                        <input type="checkbox" id="khdhOnlyErrorChk" style="width:auto;margin:0;"> Chỉ dòng lỗi
+                    </label>
+                </div>
+                <div class="khdh-filters">
+                    <select id="khdhFilterMon"><option value="">Tất cả môn</option></select>
+                    <select id="khdhFilterLop"><option value="">Tất cả lớp</option></select>
+                    <select id="khdhFilterTuan"><option value="">Tất cả tuần</option></select>
+                    <input type="text" id="khdhSearchInput" placeholder="Tìm bài dạy, ghi chú...">
+                </div>
+                <div class="khdh-table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:46px;">Tuần</th>
+                                <th style="width:68px;">Thứ/Ngày</th>
+                                <th style="width:30px;">Tiết</th>
+                                <th style="width:42px;">Lớp</th>
+                                <th style="width:86px;">Môn</th>
+                                <th style="width:38px;">PPCT</th>
+                                <th>Tên bài dạy / Ghi chú</th>
+                            </tr>
+                        </thead>
+                        <tbody id="khdhLessonsTbody">
+                            <tr><td colspan="7" style="text-align:center;color:#94a3b8;padding:10px;">Chưa có dữ liệu</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+                <!-- ==================== TAB 6: SĐB (THỐNG KÊ TIẾT ĐÃ KÝ & TÍNH THỪA GIỜ) ==================== -->
+        <section class="tab-panel" id="tab-sdb" role="tabpanel">
+            <div class="card khdh-toolbar-card">
+                <div class="khdh-toolbar" style="margin-bottom:4px;">
+                    <div class="khdh-summary-pill" id="sdbSummaryPill">⏳ Chưa tải Sổ đầu bài</div>
+                    <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+                        <button type="button" class="small-btn" id="sdbReloadBtn" title="Tải nhanh SĐB (dùng đệm tuần cũ, chỉ tải mới 1 tuần gần nhất)">🔄 Tải SĐB</button>
+                        <button type="button" class="small-btn" id="sdbForceReloadBtn" title="Xoá dữ liệu SĐB &amp; bộ nhớ đệm (lần tải sau sẽ quét mới toàn bộ)">🗑️ Xoá dữ liệu</button>
+                        <button type="button" class="small-btn" id="sdbStopBtn" style="display:none;background:#dc2626;color:#fff;border-color:#dc2626;" title="Dừng tải SĐB ngay để thao tác việc khác trên vnEdu">⏹️ Dừng</button>
+                        <button type="button" class="small-btn" id="sdbOvertimeStatBtn" title="Xem trước &amp; xuất Excel Thống kê thừa giờ theo mẫu">📊 Thống kê thừa giờ</button>
+                        <button type="button" class="small-btn" id="sdbCopyReportBtn" title="Copy cảnh báo ký thiếu/thừa">📋 Copy lỗi</button>
+                    </div>
+                </div>
+                <div class="sdb-progress-wrap" id="sdbProgressWrap" style="display:none;">
+                    <div class="sdb-progress-track">
+                        <div class="sdb-progress-fill" id="sdbProgressFill" style="width:0%;"></div>
+                    </div>
+                    <span class="sdb-progress-meta" id="sdbProgressMeta">0%</span>
+                </div>
+                <div class="sdb-fetch-opts" style="flex-wrap:wrap;gap:6px;">
+                    <select id="sdbRangeMode" style="width:auto;padding:2px 5px;font-size:12px;font-weight:600;">
+                        <option value="all">Từ đầu năm → Tuần hiện tại</option>
+                        <option value="range">Theo khoảng tuần</option>
+                    </select>
+                    <div id="sdbWeekRangeBox" style="display:none;align-items:center;gap:3px;font-size:12px;">
+                        <span>Từ</span>
+                        <input type="number" id="sdbTuTuan" min="1" max="40" value="1" style="width:40px;padding:2px 3px;font-size:12px;">
+                        <span>đến</span>
+                        <input type="number" id="sdbDenTuan" min="1" max="40" value="18" style="width:40px;padding:2px 3px;font-size:12px;">
+                    </div>
+                    <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;color:#475569;cursor:pointer;margin:0;" title="Tự động tải ngầm SĐB ngay khi mở hoặc F5 trang vnEdu">
+                        <input type="checkbox" id="sdbAutoLoadBg" style="width:auto;margin:0;"> Tự tải nền
+                    </label>
+                    <div style="display:inline-flex;align-items:center;gap:4px;margin-left:auto;">
+                        <label for="sdbConcurrency" style="font-size:12px;font-weight:600;color:#475569;margin:0;white-space:nowrap;">Luồng:</label>
+                        <select id="sdbConcurrency" style="width:auto;padding:2px 5px;font-size:12px;font-weight:600;" title="Số luồng tải đồng thời (mặc định 8 luồng kèm ra-đa tự lọc toàn trường)">
+                            <option value="1">1 luồng</option>
+                            <option value="2">2 luồng</option>
+                            <option value="4">4 luồng</option>
+                            <option value="8" selected>8 luồng (Khuyên dùng)</option>
+                            <option value="16">16 luồng (Tối đa)</option>
+                        </select>
+                    </div>
+                </div>
+                <details id="sdbFetchDetailBox" style="display:none;margin-top:5px;">
+                    <summary id="sdbFetchDetailSummary" style="font-size:12px;font-weight:600;color:#1d4ed8;cursor:pointer;">📊 Chi tiết các lớp &amp; khối đã tải</summary>
+                    <div id="sdbFetchDetailBody" style="margin-top:4px;padding:5px 7px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;font-size:11.5px;line-height:1.5;color:#334155;"></div>
+                </details>
+            </div>
+
+            <details class="card sdb-salary-card sdb-collapsible" id="sdbSalaryDetails" open>
+                <summary class="card-title sdb-summary-toggle">
+                    <span><span class="sdb-caret">▾</span> 💰 Tính tiết thừa giờ &amp; tiền dự kiến (TT 21/2025)</span>
+                    <span class="hint-text" id="sdbHeSoDisplay" style="font-weight:700;color:#1d4ed8;">HS: 2.34</span>
+                </summary>
+                <div class="sdb-calc-grid">
+                    <div class="form-group">
+                        <label for="sdbDinhMuc">Định mức (tiết/tuần)</label>
+                        <input type="number" id="sdbDinhMuc" step="0.5" min="1" value="19">
+                    </div>
+                    <div class="form-group">
+                        <label for="sdbKiemNhiem">Kiêm nhiệm (tiết/tuần)</label>
+                        <input type="number" id="sdbKiemNhiem" step="0.5" min="0" value="4" title="VD: GVCN = 4 tiết/tuần, Tổ trưởng = 3 tiết/tuần">
+                    </div>
+                    <div class="form-group">
+                        <label for="sdbSoTuanTinh">Số tuần tính</label>
+                        <input type="number" id="sdbSoTuanTinh" step="1" min="1" max="40" value="14" title="Tự điền theo số tuần thực tế đã ký, có thể sửa tay">
+                    </div>
+                    <div class="form-group">
+                        <label for="sdbHangGv">Hạng Giáo viên</label>
+                        <select id="sdbHangGv">
+                            <option value="III">Hạng III (A1)</option>
+                            <option value="II">Hạng II (A2.2)</option>
+                            <option value="I">Hạng I (A2.1)</option>
+                        </select>
+                    </div>
+                    <div class="form-group">
+                        <label for="sdbBacLuong">Bậc lương</label>
+                        <select id="sdbBacLuong"></select>
+                    </div>
+                    <div class="form-group">
+                        <label for="sdbLuongCoSo" style="display:flex;align-items:center;justify-content:space-between;gap:4px;">
+                            <span>Lương cơ sở (đ)</span>
+                            <button type="button" id="sdbRefreshBaseSalaryBtn" title="Tra cứu &amp; tự cập nhật mức lương cơ sở mới nhất online theo luật" style="border:none;background:transparent;cursor:pointer;font-size:12px;padding:0 2px;line-height:1;">🔄</button>
+                        </label>
+                        <input type="number" id="sdbLuongCoSo" step="10000" value="2530000" title="Mức lương cơ sở theo NĐ 161/2026/NĐ-CP (tự cập nhật online)">
+                    </div>
+                    <div style="grid-column: 1 / -1; display: grid; grid-template-columns: 1.2fr 1.15fr 1fr 0.72fr; gap: 6px; align-items: end;">
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="sdbPcThamNien" style="font-size:12px;white-space:nowrap;">PC thâm niên (%)</label>
+                            <input type="number" id="sdbPcThamNien" step="1" min="0" max="100" value="0" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="sdbPcChucVu" style="font-size:12px;white-space:nowrap;">PC chức vụ (HS)</label>
+                            <input type="number" id="sdbPcChucVu" step="0.05" min="0" value="0" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="sdbPcKhac" style="font-size:12px;white-space:nowrap;">PC khác (HS)</label>
+                            <input type="number" id="sdbPcKhac" step="0.05" min="0" value="0" title="PC khu vực / chênh lệch bảo lưu tính tăng giờ (không cộng phụ cấp ưu đãi nghề)" style="width:100%;min-width:0;padding:5px 7px;font-size:13px;box-sizing:border-box;">
+                        </div>
+                        <div class="form-group" style="margin:0;min-width:0;">
+                            <label for="sdbTyLeThuaGio" style="font-size:12px;white-space:nowrap;">Tỷ lệ TG (%)</label>
+                            <input type="number" id="sdbTyLeThuaGio" title="Tỷ lệ thanh toán 1 tiết dạy thêm so với 1 tiết chuẩn (mặc định 150% theo TT 21/2025/TT-BGDĐT; có thể đổi 100% để đối chiếu)" step="10" min="50" max="300" value="150" style="width:100%;max-width:64px;min-width:0;padding:5px 6px;font-size:13px;box-sizing:border-box;">
+                        </div>
+                    </div>
+                </div>
+                <div class="sdb-result-box" id="sdbCalcResultBox">
+                    <div class="sdb-res-row">
+                        <span>Đã ký SĐB: <b id="sdbResSigned">0</b> tiết</span>
+                        <span>Định mức: <b id="sdbResQuota">0</b> tiết</span>
+                        <span>Thừa/Thiếu: <b id="sdbResOvertime">0</b> tiết</span>
+                    </div>
+                    <div class="sdb-res-row" style="margin-top:3px;">
+                        <span>1 tiết chuẩn: <b id="sdbResUnitStd">0 đ</b></span>
+                        <span>1 tiết thừa (<span id="sdbResOtPctLbl">150</span>%): <b id="sdbResUnitOt">0 đ</b></span>
+                    </div>
+                    <div class="sdb-res-total">
+                        💵 Tiền thừa giờ dự kiến: <b id="sdbResTotalMoney">0 đ</b>
+                        <span id="sdbResCapWarn" style="display:none;color:#b91c1c;font-size:11.5px;font-weight:700;margin-left:4px;"></span>
+                    </div>
+                </div>
+            </details>
+
+            <details class="card khdh-analysis-card sdb-collapsible" id="sdbAnalysisDetails" open>
+                <summary class="card-title sdb-summary-toggle">
+                    <span><span class="sdb-caret">▾</span> 🚨 Cảnh báo ký thiếu / ký thừa PPCT theo Môn – Lớp</span>
+                    <label style="display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;color:#475569;margin:0;" title="Môn/lớp phải dạy đủ số tuần liên tục này trở lên mới tính cảnh báo">
+                        <span>≥</span>
+                        <input type="number" id="sdbMinConsecutiveWeeks" min="1" max="40" value="2" style="width:36px;padding:1px 3px;font-size:12px;height:21px;text-align:center;">
+                        <span>tuần liên tục</span>
+                    </label>
+                </summary>
+                <div class="sdb-err-banner" id="sdbErrorSummaryPill" style="display:none;"></div>
+                <div class="khdh-analysis-list" id="sdbAnalysisList" style="max-height:115px;">
+                    <div class="khdh-empty">Bấm <b>🔄 Tải SĐB</b> để quét các tiết đã ký và kiểm tra thiếu/thừa.</div>
+                </div>
+                <details id="sdbSkippedDetails" style="display:none;margin-top:5px;">
+                    <summary style="font-size:12px;color:#64748b;cursor:pointer;font-weight:600;" id="sdbSkippedSummary"></summary>
+                    <div id="sdbSkippedList" style="font-size:12px;color:#475569;padding:4px 6px;background:#f8fafc;border-radius:5px;margin-top:4px;line-height:1.45;"></div>
+                </details>
+            </details>
+
+            <div class="card khdh-table-card">
+                <div class="card-title" style="flex-wrap:wrap;gap:4px;">
+                    <span id="sdbTableTitle">📖 Danh sách tiết đã ký SĐB</span>
+                    <label style="display:inline-flex;align-items:center;gap:3px;font-size:12px;font-weight:600;color:#b91c1c;cursor:pointer;margin:0;">
+                        <input type="checkbox" id="sdbOnlyErrorChk" style="width:auto;margin:0;"> Chỉ dòng lỗi
+                    </label>
+                </div>
+                <div class="khdh-filters">
+                    <select id="sdbFilterMon"><option value="">Tất cả môn</option></select>
+                    <select id="sdbFilterLop"><option value="">Tất cả lớp</option></select>
+                    <select id="sdbFilterTuan"><option value="">Tất cả tuần</option></select>
+                    <input type="text" id="sdbSearchInput" placeholder="Tìm tên bài, xếp loại...">
+                </div>
+                <div class="khdh-table-wrap sdb-table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:28px;text-align:center;">#</th>
+                                <th style="width:44px;">Tuần</th>
+                                <th style="width:52px;">Ngày</th>
+                                <th style="width:26px;">Tiết</th>
+                                <th style="width:38px;">Lớp</th>
+                                <th style="width:76px;">Môn</th>
+                                <th style="width:34px;">PPCT</th>
+                                <th>Tên bài dạy</th>
+                                <th style="width:48px;">XL</th>
+                            </tr>
+                        </thead>
+                        <tbody id="sdbLessonsTbody">
+                            <tr><td colspan="9" style="text-align:center;color:#94a3b8;padding:10px;">Chưa có dữ liệu</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </section>
+
+        <section class="tab-panel" id="tab-info" role="tabpanel">
+            <details class="card sdb-collapsible info-session-card" id="infoSessionDetails">
+                <summary class="sdb-collapsible-summary">
+                    <span style="color:#0369a1;">🔐 Thông tin phiên đăng nhập vnEdu</span>
+                    <div style="display:flex;align-items:center;gap:5px;">
+                        <span class="info-time-badge" id="infoUpdatedAt">Chưa quét</span>
+                        <button type="button" class="small-btn" id="quickRefreshLoginInfoBtn" title="Quét nhanh lại thông tin đăng nhập &amp; danh sách lớp" style="padding:2px 6px;font-size:12px;line-height:1.2;">🔄</button>
+                        <span class="sdb-caret">▾</span>
+                    </div>
+                </summary>
+                <div class="info-list" style="gap: 6px; margin-top: 8px;">
+                    <div class="grid-2">
+                        <div class="info-row">
+                            <label><span>👤 Họ và tên</span><span class="hint-text">full_name</span></label>
+                            <div class="info-field-wrap">
+                                <input type="text" id="infoHoTen" readonly placeholder="---">
+                                <button type="button" class="info-mini-btn info-copy-btn" data-copy="infoHoTen" title="Sao chép Họ và tên">📋</button>
+                            </div>
+                        </div>
+                        <div class="info-row">
+                            <label><span>📅 Năm học / Mã trường</span></label>
+                            <div class="info-field-wrap">
+                                <input type="text" id="infoNamHoc" readonly placeholder="Năm" style="width:58px;flex:0 0 58px;text-align:center;">
+                                <input type="text" id="infoTruongId" class="mono" readonly placeholder="Mã trường">
+                                <button type="button" class="info-mini-btn info-copy-btn" data-copy="infoTruongId" title="Sao chép Mã trường">📋</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid-2">
+                        <div class="info-row">
+                            <label><span>🆔 User ID</span><span class="hint-text">myUserId</span></label>
+                            <div class="info-field-wrap">
+                                <input type="text" id="infoUserId" class="mono" readonly placeholder="---">
+                                <button type="button" class="info-mini-btn info-copy-btn" data-copy="infoUserId" title="Sao chép User ID">📋</button>
+                            </div>
+                        </div>
+                        <div class="info-row">
+                            <label><span>👨‍🏫 ID Giáo viên</span><span class="hint-text">phpviet_gv_id</span></label>
+                            <div class="info-field-wrap">
+                                <input type="text" id="infoGiaoVienId" class="mono" readonly placeholder="---">
+                                <button type="button" class="info-mini-btn info-copy-btn" data-copy="infoGiaoVienId" title="Sao chép ID Giáo viên">📋</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid-2">
+                        <div class="info-row">
+                            <label><span>👑 Lớp chủ nhiệm</span></label>
+                            <div class="info-field-wrap">
+                                <input type="text" id="infoLopCN" readonly placeholder="(Không chủ nhiệm)">
+                                <button type="button" class="info-mini-btn info-copy-btn" data-copy="infoLopCN" title="Sao chép Lớp chủ nhiệm">📋</button>
+                            </div>
+                        </div>
+                        <div class="info-row">
+                            <label><span>🏷️ ID Lớp chủ nhiệm</span></label>
+                            <div class="info-field-wrap">
+                                <input type="text" id="infoLopCNId" class="mono" readonly placeholder="---">
+                                <button type="button" class="info-mini-btn info-copy-btn" data-copy="infoLopCNId" title="Sao chép ID Lớp chủ nhiệm">📋</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="grid-2">
+                        <div class="info-row">
+                            <label><span>🧩 Tổ chuyên môn</span></label>
+                            <div class="info-field-wrap">
+                                <input type="text" id="infoToChuyenMon" readonly placeholder="---">
+                                <button type="button" class="info-mini-btn info-copy-btn" data-copy="infoToChuyenMon" title="Sao chép Tổ chuyên môn">📋</button>
+                            </div>
+                        </div>
+                        <div class="info-row">
+                            <label><span>🆔 ID Tổ chuyên môn</span></label>
+                            <div class="info-field-wrap">
+                                <input type="text" id="infoToChuyenMonId" class="mono" readonly placeholder="---">
+                                <button type="button" class="info-mini-btn info-copy-btn" data-copy="infoToChuyenMonId" title="Sao chép ID Tổ chuyên môn">📋</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="info-row">
+                        <label><span>🔑 Token phiên đăng nhập</span><span class="hint-text">myToken</span></label>
+                        <div class="info-field-wrap">
+                            <input type="password" id="infoMyToken" class="mono" readonly placeholder="---" style="flex:1;padding:4px 6px;border:1px solid var(--border);border-radius:5px;background:#f8fafc;">
+                            <button type="button" class="info-mini-btn" id="toggleTokenVisBtn" title="Hiện / Ẩn Token">👁️</button>
+                            <button type="button" class="info-mini-btn info-copy-btn" data-copy="infoMyToken" title="Sao chép Token">📋</button>
+                        </div>
+                    </div>
+                </div>
+            </details>
+
+            <div class="card info-classes-card">
+                <div class="card-title">
+                    <span id="infoClassesTitle">🏫 Toàn bộ Lớp &amp; ID (0 lớp)</span>
+                    <button type="button" class="small-btn" id="copyClassesListBtn" title="Sao chép danh sách Tên lớp + ID + thống kê">📋 Copy DS Lớp</button>
+                </div>
+                <div class="info-classes-table-wrap">
+                    <table>
+                        <thead>
+                            <tr>
+                                <th style="width:26px;">#</th>
+                                <th style="width:48px;">Lớp</th>
+                                <th>ID lớp</th>
+                                <th style="width:28%;">GVCN</th>
+                                <th style="width:32px;" title="Tổng số học sinh">TS</th>
+                                <th style="width:32px;" title="Học sinh nữ">Nữ</th>
+                                <th style="width:32px;" title="Học sinh bán trú">BT</th>
+                                <th style="width:42px;" title="Học sinh bán trú nữ">BT Nữ</th>
+                                <th style="width:30px;" title="Học sinh khuyết tật">KT</th>
+                                <th style="width:42px;" title="Học sinh hộ nghèo">Nghèo</th>
+                                <th style="width:50px;" title="Học sinh cận nghèo">C.Nghèo</th>
+                                <th style="width:28px;"></th>
+                            </tr>
+                        </thead>
+                        <tbody id="infoClassesTbody">
+                            <tr><td colspan="12" style="padding:12px;color:#64748b;">Đang chờ tải danh sách lớp từ vnEdu...</td></tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+
+            <div class="btn-row">
+                <button type="button" class="btn btn-sky" id="refreshLoginInfoBtn" style="flex: 1.3;">🔄 Cập nhật dữ liệu</button>
+                <button type="button" class="btn btn-secondary" id="copyLoginInfoJsonBtn" style="flex: 0.9;">📋 Copy JSON</button>
+                <button type="button" class="btn btn-primary" id="syncNameToAutoSignBtn" style="flex: 1;" title="Chép Họ tên sang mục Ký SĐB">✍️ Dùng cho Ký SĐB</button>
+            </div>
+            <div class="status-pill sky" id="infoStatus">Tự động cập nhật ngay khi bạn mở hoặc tải lại trang vnEdu.</div>
+        </section>
+    </main>
+
+    <!-- Footer chung: chỉnh độ mờ bảng nổi -->
+    <footer class="app-footer">
+        <div class="opacity-control">
+            <label for="doMoGiaoDien">🌗 Hiển thị:</label>
+            <input type="range" id="doMoGiaoDien" min="20" max="100" step="5" value="92" style="width:68px;">
+            <span id="doMoValueText">92%</span>
+        </div>
+        <div class="font-size-picker" title="Điều chỉnh kích thước chữ toàn giao diện (85% – 125%)">
+            <button type="button" id="fontDecBtn" class="fs-btn" title="Giảm cỡ chữ">A-</button>
+            <span id="fontScaleVal" class="fs-val" title="Bấm để về mặc định 100%">100%</span>
+            <button type="button" id="fontIncBtn" class="fs-btn" title="Tăng cỡ chữ">A+</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;margin-left:auto;">
+            <div class="footer-toast" id="globalToast"></div>
+            <div class="global-actions">
+                <button type="button" class="icon-btn" id="exportConfigBtn" title="Xuất toàn bộ cấu hình ra file JSON">💾</button>
+                <button type="button" class="icon-btn" id="importConfigBtn" title="Nạp cấu hình từ file JSON">📂</button>
+                <input type="file" id="importFileInput" accept=".json" style="display: none;">
+            </div>
+        </div>
+    </footer>
+
+    <!-- Modal xem danh sách học sinh đã nạp -->
+    <div class="student-modal-backdrop" id="studentModalBackdrop">
+        <div class="student-modal">
+            <div class="student-modal-header">
+                <span class="student-modal-title" id="studentModalTitle">📋 Danh sách học sinh đã nạp</span>
+                <button type="button" class="student-modal-close" id="studentModalClose" title="Đóng">✕</button>
+            </div>
+            <div class="student-modal-toolbar">
+                <select id="studentModalClassFilter">
+                    <option value="">Tất cả các lớp</option>
+                </select>
+                <input type="text" id="studentModalSearch" placeholder="🔍 Tìm tên học sinh...">
+            </div>
+            <div class="student-modal-body">
+                <table>
+                    <thead>
+                        <tr>
+                            <th style="width: 44px;">STT</th>
+                            <th style="width: 68px;">Lớp</th>
+                            <th style="text-align:left;padding-left:10px;">Họ và tên</th>
+                        </tr>
+                    </thead>
+                    <tbody id="studentModalTbody"></tbody>
+                </table>
+            </div>
+            <div class="student-modal-footer" style="align-items:center;">
+                <span id="studentModalFooterCount">0 học sinh</span>
+                <div style="display:flex;gap:5px;">
+                    <button type="button" class="kt-mini-btn" id="modalCopyTsvBtn" title="Copy dạng bảng dán vào Excel">📋 Copy Excel</button>
+                    <button type="button" class="kt-mini-btn" id="modalCopyJsonBtn" title="Copy dạng JSON">📋 JSON</button>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script src="libs/excel-reader.js"></script>
+<script src="panel.js"></script>
+
+    <!-- Modal xem chi tiết Lịch báo giảng đã tải -->
+    <div id="lbgViewerModal" class="student-modal-overlay" style="display:none;">
+        <div class="student-modal-card">
+            <div class="student-modal-header">
+                <span id="lbgModalTitle">📅 Chi tiết Lịch báo giảng</span>
+                <button type="button" class="student-modal-close" id="closeLbgModalBtn" title="Đóng">✕</button>
+            </div>
+            <div class="student-modal-body" style="display:flex;flex-direction:column;gap:8px;padding:10px;">
+                <div id="lbgModalMeta" style="font-size:12px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:6px;padding:7px 9px;line-height:1.45;"></div>
+                <div style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="small-btn" id="lbgModalApplyBtn" style="background:#059669;color:#fff;border-color:#059669;">📥 Áp dụng vào bảng Giáo án</button>
+                    <button type="button" class="small-btn" id="lbgModalCopyJsonBtn">📋 Copy JSON gốc (40 dòng đầu)</button>
+                </div>
+                <div style="font-size:12px;font-weight:700;color:#334155;">Phân công rút trích từ LBG:</div>
+                <div style="max-height:130px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px;">
+                    <table style="width:100%;border-collapse:collapse;font-size:12px;">
+                        <thead><tr style="background:#f1f5f9;"><th>Môn</th><th>Phân môn</th><th>Khối</th><th>Lớp</th><th>Tiết</th></tr></thead>
+                        <tbody id="lbgModalParsedBody"></tbody>
+                    </table>
+                </div>
+                <div style="font-size:12px;font-weight:700;color:#334155;">Xem trước dữ liệu LBG gốc (40 dòng đầu):</div>
+                <div id="lbgModalRawWrap" style="max-height:170px;overflow:auto;border:1px solid #e2e8f0;border-radius:6px;background:#fff;">
+                    <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+                        <tbody id="lbgModalRawBody"></tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Modal xem trước & xuất Excel Thống kê thừa giờ -->
+    <div id="sdbOvertimeModal" class="student-modal-overlay" style="display:none;">
+        <div class="student-modal-card" style="width:94%;max-width:960px;max-height:88vh;">
+            <div class="student-modal-header">
+                <span id="sdbOtModalTitle">📊 Thống kê thừa giờ (Theo tuần &amp; tháng)</span>
+                <button type="button" class="student-modal-close" id="closeSdbOtModalBtn" title="Đóng">✕</button>
+            </div>
+            <div class="student-modal-body" style="display:flex;flex-direction:column;gap:8px;padding:10px;overflow:hidden;">
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+                    <span id="sdbOtModalMeta" style="font-size:12px;color:#475569;font-weight:600;"></span>
+                    <div style="display:flex;gap:6px;">
+                        <button type="button" class="small-btn" id="sdbOtCopyBtn">📋 Copy vào Excel</button>
+                        <button type="button" class="small-btn" id="sdbOtExportExcelBtn" style="background:#047857;color:#fff;border-color:#047857;">📥 Xuất file Excel (.xlsx)</button>
+                    </div>
+                </div>
+                <div id="sdbOtPreviewWrap" style="flex:1;overflow:auto;border:1px solid #cbd5e1;border-radius:6px;background:#fff;padding:6px;"></div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

@@ -1,0 +1,5267 @@
+(function() {
+    if (window.__vneduFloatingLoaderInitialized) return;
+    window.__vneduFloatingLoaderInitialized = true;
+
+    let manuallyClosedWhileModuleOpen = false;
+    let lastModuleOpenState = false;
+
+    const DEFAULT_WIDTH = 540;
+    const DEFAULT_HEIGHT = 630;
+    const MIN_WIDTH = 380;
+    const MIN_HEIGHT = 420;
+
+
+    try {
+        if (window.location?.origin && /vnedu\.vn$/i.test(window.location.hostname) && typeof chrome !== 'undefined' && chrome.storage?.local) {
+            chrome.storage.local.set({ lastVnEduUrl: window.location.origin + '/v5/' });
+        }
+    } catch (_) {}
+
+    function isExtContextAlive() {
+        try { return Boolean(typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.id); } catch (_) { return false; }
+    }
+    function safeStorageGet(keys, cb) {
+        if (!isExtContextAlive() || !chrome.storage || !chrome.storage.local) {
+            if (typeof cb === 'function') cb({});
+            return;
+        }
+        try {
+            chrome.storage.local.get(keys, (res) => {
+                try { void chrome.runtime?.lastError; } catch (_) {}
+                if (typeof cb === 'function') cb(res || {});
+            });
+        } catch (_) {
+            if (typeof cb === 'function') cb({});
+        }
+    }
+    function safeStorageSet(obj, cb) {
+        if (!isExtContextAlive() || !chrome.storage || !chrome.storage.local) {
+            if (typeof cb === 'function') cb();
+            return;
+        }
+        try {
+            chrome.storage.local.set(obj, () => {
+                try { void chrome.runtime?.lastError; } catch (_) {}
+                if (typeof cb === 'function') cb();
+            });
+        } catch (_) {
+            if (typeof cb === 'function') cb();
+        }
+    }
+
+    let latestLoginInfoFromPage = null;
+    let isFetchingStudents = false;
+    let hasAutoFetchedStudentsThisLoad = false;
+
+    async function fetchStudentsFromVnEdu(token, namHoc, forceRefresh = false, userId = '') {
+        if (isFetchingStudents) return { ok: false, error: 'Đang tải danh sách học sinh...' };
+        if (!token) return { ok: false, error: 'Chưa có token đăng nhập vnEdu.' };
+        if (!window.VnEduExcelReader || typeof window.VnEduExcelReader.parseStudentArrayBuffer !== 'function') {
+            return { ok: false, error: 'Thiếu bộ đọc Excel.' };
+        }
+
+        const year = String(namHoc || new Date().getFullYear()).trim();
+
+        // Nếu không phải tải lại thủ công và đã có cache đúng năm học thì dùng luôn
+        if (!forceRefresh && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+            const existing = await new Promise(resolve => safeStorageGet(['savedStudentsByClass', 'studentClassStats', 'studentsMeta'], resolve));
+            if (
+                existing.savedStudentsByClass &&
+                Object.keys(existing.savedStudentsByClass).length > 0 &&
+                existing.studentClassStats &&
+                Object.keys(existing.studentClassStats).length > 0 &&
+                existing.studentsMeta &&
+                existing.studentsMeta.namHoc === year
+            ) {
+                return {
+                    ok: true,
+                    cached: true,
+                    totalHs: existing.studentsMeta.totalHs || 0,
+                    classCount: existing.studentsMeta.classCount || Object.keys(existing.savedStudentsByClass).length
+                };
+            }
+        }
+
+        isFetchingStudents = true;
+        const t0 = performance.now();
+        try {
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                safeStorageSet({ studentsLoading: true });
+            }
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'https://vnedu.vn';
+
+            async function downloadAndParse(qsParams) {
+                const apiUrl = `${origin}/v5/?${new URLSearchParams(qsParams).toString()}`;
+                const resp = await fetch(apiUrl, { credentials: 'include' });
+                const buf = await resp.arrayBuffer();
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const headText = new TextDecoder().decode(buf.slice(0, 300)).trim();
+                if (headText.startsWith('{') || (headText.startsWith('<') && !/<table[\s>]|<html|<tr[\s>]/i.test(headText))) {
+                    throw new Error(`API không trả file Excel: ${headText.substring(0, 120)}`);
+                }
+                return (typeof window.VnEduExcelReader.parseStudentDetailsFromArrayBuffer === 'function')
+                    ? await window.VnEduExcelReader.parseStudentDetailsFromArrayBuffer(buf)
+                    : { map: await window.VnEduExcelReader.parseStudentArrayBuffer(buf), stats: {} };
+            }
+
+            async function fetchViaGetHocSinhByClass() {
+                const stCtx = await new Promise(resolve => safeStorageGet(['loginInfo', 'schoolClassesInfo'], resolve));
+                const uid = String(userId || latestLoginInfoFromPage?.myUserId || stCtx.loginInfo?.myUserId || '').trim();
+                let allSchoolClasses = stCtx.schoolClassesInfo?.classes || [];
+                if (allSchoolClasses.length === 0) {
+                    const clsRes = await fetchAllClassesFromVnEdu({
+                        ...(stCtx.loginInfo || {}),
+                        ...(latestLoginInfoFromPage || {}),
+                        myToken: token,
+                        myUserId: uid,
+                        namHoc: year
+                    });
+                    allSchoolClasses = clsRes?.classes || [];
+                }
+                if (allSchoolClasses.length === 0) throw new Error('Chưa có danh sách lớp từ edu.lop_hoc.getLop');
+
+                const map = {};
+                const stats = {};
+                const normVal = (v) => String(v ?? '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').trim();
+                const isTruthy = (v) => {
+                    if (v === true || v === 1) return true;
+                    const n = normVal(v);
+                    return Boolean(n && n !== '0' && n !== 'false' && n !== 'khong' && n !== 'khong co' && n !== 'no' && n !== 'null' && n !== '-');
+                };
+
+                let cursor = 0;
+                const CONCURRENCY = Math.min(8, allSchoolClasses.length);
+                const workers = Array.from({ length: CONCURRENCY }, async () => {
+                    while (cursor < allSchoolClasses.length) {
+                        const cls = allSchoolClasses[cursor++];
+                        if (!cls || !cls.id || !cls.tenLop) continue;
+                        const lopUp = String(cls.tenLop).trim().toUpperCase();
+                        try {
+                            const qsObj = {
+                                call: 'edu.hoc_sinh.getHocSinh',
+                                nam_hoc: year,
+                                app_nam_hoc: year,
+                                my_token: token,
+                                lop_hoc_id: String(cls.id),
+                                lop_id: String(cls.id),
+                                page: '1',
+                                start: '0',
+                                limit: '200'
+                            };
+                            if (uid) qsObj.my_user_id = uid;
+                            const resp = await fetch(`${origin}/v5/?${new URLSearchParams(qsObj).toString()}`, { credentials: 'include' });
+                            if (!resp.ok) continue;
+                            const data = await resp.json();
+                            const list = Array.isArray(data) ? data : (data?.aRoot || data?.data || data?.rows || data?.result || []);
+                            if (!Array.isArray(list) || list.length === 0) continue;
+
+                            const names = [];
+                            const st = { total: 0, female: 0, boarding: 0, boardingFemale: 0, disabled: 0, poor: 0, nearPoor: 0 };
+                            const seen = new Set();
+
+                            for (const item of list) {
+                                if (!item || typeof item !== 'object') continue;
+                                let ten = String(item.full_name ?? item.ho_va_ten ?? item.ho_ten ?? item.ten_hoc_sinh ?? item.ten_hs ?? item.name ?? '').replace(/\s+/g, ' ').trim();
+                                if (!ten) {
+                                    const ho = String(item.ho_dem ?? item.ho ?? item.last_name ?? '').trim();
+                                    const t = String(item.ten ?? item.first_name ?? '').trim();
+                                    ten = `${ho} ${t}`.replace(/\s+/g, ' ').trim();
+                                }
+                                if (!ten) continue;
+                                const hsKey = String(item.id ?? item.hoc_sinh_id ?? ten);
+                                if (seen.has(hsKey)) continue;
+                                seen.add(hsKey);
+
+                                names.push(ten);
+                                st.total++;
+
+                                const gtRaw = item.gioi_tinh ?? item.gioi_tinh_id ?? item.sex ?? item.gender ?? '';
+                                const gtNorm = normVal(gtRaw);
+                                const isFemale = (gtNorm === 'nu' || gtNorm === 'female' || gtNorm === '0' || gtNorm === 'f' || isTruthy(item.nu) || isTruthy(item.is_nu));
+                                const isBoarding = isTruthy(item.ban_tru ?? item.is_ban_tru ?? item.hs_ban_tru ?? item.noi_tru ?? item.is_noi_tru);
+                                const isDisabled = isTruthy(item.khuyet_tat ?? item.is_khuyet_tat ?? item.loai_khuyet_tat);
+                                const ngheoNorm = normVal(item.ho_ngheo ?? item.dien_ngheo ?? item.ngheo ?? item.dien_chinh_sach ?? item.dien_uu_tien ?? '');
+                                const isNearPoor = isTruthy(item.can_ngheo ?? item.is_can_ngheo ?? item.ho_can_ngheo) || ngheoNorm.includes('can ngheo');
+                                const isPoor = !isNearPoor && (isTruthy(item.ho_ngheo ?? item.is_ho_ngheo ?? item.ngheo) || ngheoNorm.includes('ho ngheo') || ngheoNorm === 'ngheo');
+
+                                if (isFemale) st.female++;
+                                if (isBoarding) {
+                                    st.boarding++;
+                                    if (isFemale) st.boardingFemale++;
+                                }
+                                if (isDisabled) st.disabled++;
+                                if (isPoor) st.poor++;
+                                if (isNearPoor) st.nearPoor++;
+                            }
+                            if (names.length > 0) {
+                                map[lopUp] = names;
+                                stats[lopUp] = st;
+                            }
+                        } catch (_) {}
+                    }
+                });
+                await Promise.all(workers);
+                return { map, stats };
+            }
+
+            let sourceUsed = 'edu.hoc_sinh.getHocSinh';
+            let parsedDetails = null;
+            try {
+                parsedDetails = await fetchViaGetHocSinhByClass();
+                if (!parsedDetails || Object.keys(parsedDetails.map || {}).length === 0) {
+                    throw new Error('edu.hoc_sinh.getHocSinh trống');
+                }
+            } catch (eGetHs) {
+                console.warn('⚠️ [VnEdu Tools - DNT] edu.hoc_sinh.getHocSinh lỗi, thử fallback MOET:', eGetHs);
+                sourceUsed = 'export_all_by_lop_moet';
+                parsedDetails = await downloadAndParse({
+                    call: 'app.csdl.service.thongke.export_all_by_lop_moet',
+                    nam_hoc: year,
+                    my_token: token,
+                    app_nam_hoc: year
+                });
+            }
+            const parsedMap = parsedDetails.map;
+            const studentClassStats = parsedDetails.stats || {};
+            const classCount = Object.keys(parsedMap).length;
+            const totalHs = Object.values(parsedMap).reduce((s, arr) => s + arr.length, 0);
+            if (classCount === 0 || totalHs === 0) {
+                throw new Error('File Excel trả về không có dữ liệu học sinh.');
+            }
+
+            const meta = {
+                namHoc: year,
+                source: sourceUsed,
+                totalHs,
+                classCount,
+                updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
+                elapsedMs: Math.round(performance.now() - t0)
+            };
+
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                await new Promise(resolve => safeStorageSet({
+                    savedStudentsByClass: parsedMap,
+                    studentClassStats,
+                    studentsMeta: meta,
+                    studentsLoading: false
+                }, resolve));
+            }
+            console.log(`✅ [VnEdu Tools - DNT] Đã tải tự động ${totalHs} HS (${classCount} lớp) trong ${meta.elapsedMs}ms`);
+            return { ok: true, totalHs, classCount, elapsedMs: meta.elapsedMs };
+        } catch (err) {
+            if (!isExtContextAlive() || /Extension context invalidated/i.test(String(err?.message || ''))) return { ok: false, error: 'Tiện ích vừa được tải lại — hãy F5 trang vnEdu.' };
+            console.warn('⚠️ [VnEdu Tools - DNT] Lỗi tải DS học sinh từ API:', err);
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                safeStorageSet({ studentsLoading: false });
+            }
+            return { ok: false, error: err.message || 'Không tải được DS học sinh' };
+        } finally {
+            isFetchingStudents = false;
+        }
+    }
+
+
+
+    let isFetchingMau3 = false;
+    async function fetchBoardingFromMau3(token, namHoc) {
+        if (isFetchingMau3) return { ok: false, error: 'Đang tải file Mẫu 3...' };
+        if (!token) return { ok: false, error: 'Chưa có token đăng nhập vnEdu.' };
+        if (!window.VnEduExcelReader || typeof window.VnEduExcelReader.parseStudentDetailsFromArrayBuffer !== 'function') {
+            return { ok: false, error: 'Thiếu bộ đọc Excel.' };
+        }
+        isFetchingMau3 = true;
+        const t0 = performance.now();
+        try {
+            const year = String(namHoc || new Date().getFullYear()).trim();
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'https://vnedu.vn';
+            const qs = new URLSearchParams({
+                call: 'edu.hoc_sinh.exportAllMau3',
+                khoiId: '0',
+                exportByLop: '0',
+                nam_hoc: year,
+                name: 'học sinh toàn trường',
+                my_token: token,
+                app_nam_hoc: year
+            }).toString();
+            const resp = await fetch(`${origin}/v5/?${qs}`, { credentials: 'include' });
+            const buf = await resp.arrayBuffer();
+            if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+            const headText = new TextDecoder().decode(buf.slice(0, 300)).trim();
+            if (headText.startsWith('{') || (headText.startsWith('<') && !/<table[\s>]|<html|<tr[\s>]/i.test(headText))) {
+                throw new Error(`API Mẫu 3 không trả file Excel: ${headText.substring(0, 120)}`);
+            }
+            const parsedDetails = await window.VnEduExcelReader.parseStudentDetailsFromArrayBuffer(buf, { preferColBA: true });
+            const stats = parsedDetails?.stats || {};
+            const classCount = Object.keys(stats).length;
+            if (classCount === 0) throw new Error('Không đọc được dữ liệu lớp từ file Mẫu 3.');
+            const totalBt = Object.values(stats).reduce((s, x) => s + (x.boarding || 0), 0);
+            const totalBtNu = Object.values(stats).reduce((s, x) => s + (x.boardingFemale || 0), 0);
+            const totalKt = Object.values(stats).reduce((s, x) => s + (x.disabled || 0), 0);
+            const totalNgheo = Object.values(stats).reduce((s, x) => s + (x.poor || 0), 0);
+            const totalCanNgheo = Object.values(stats).reduce((s, x) => s + (x.nearPoor || 0), 0);
+            const elapsedMs = Math.round(performance.now() - t0);
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                await new Promise(resolve => safeStorageSet({
+                    studentClassStats: stats,
+                    ...(parsedDetails.map && Object.keys(parsedDetails.map).length > 0 ? { savedStudentsByClass: parsedDetails.map } : {})
+                }, resolve));
+            }
+            console.log(`✅ [VnEdu Tools - DNT] Đã tải Mẫu 3 (${classCount} lớp, BT=${totalBt}, KT=${totalKt}, Nghèo=${totalNgheo}, C.Nghèo=${totalCanNgheo}) trong ${elapsedMs}ms`);
+            return { ok: true, classCount, totalBt, totalBtNu, totalKt, totalNgheo, totalCanNgheo, elapsedMs };
+        } catch (err) {
+            console.warn('⚠️ [VnEdu Tools - DNT] Lỗi tải exportAllMau3:', err);
+            return { ok: false, error: err.message || 'Không tải được file Mẫu 3' };
+        } finally {
+            isFetchingMau3 = false;
+        }
+    }
+
+    let isFetchingToChuyenMon = false;
+    let hasAutoFetchedTcmThisLoad = false;
+
+    async function fetchToChuyenMonFromVnEdu(info) {
+        if (isFetchingToChuyenMon) return null;
+        const token = info?.myToken || '';
+        const uid = info?.myUserId || '';
+        const year = String(info?.namHoc || new Date().getFullYear()).trim();
+        if (!token || !uid) return null;
+
+        isFetchingToChuyenMon = true;
+        try {
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null') ? window.location.origin : 'https://vnedu.vn';
+            const tryGvIds = ['0'];
+            if (info?.giaoVienId && info.giaoVienId !== '0') tryGvIds.push(String(info.giaoVienId));
+
+            let picked = null;
+            for (const gId of tryGvIds) {
+                const qs = new URLSearchParams({
+                    call: 'edu.gadt.listToChuyenMonGv',
+                    _dc: String(Date.now()),
+                    my_user_id: String(uid),
+                    app_nam_hoc: year,
+                    my_token: token,
+                    gv_id: gId,
+                    page: '1',
+                    start: '0',
+                    limit: '25'
+                }).toString();
+                const resp = await fetch(`${origin}/v5/?${qs}`, { credentials: 'include' });
+                if (!resp.ok) continue;
+                const data = await resp.json().catch(() => null);
+                const rawList = Array.isArray(data) ? data : (data?.data || data?.rows || data?.items || data?.list || []);
+                if (!Array.isArray(rawList)) continue;
+                for (const item of rawList) {
+                    if (!item || typeof item !== 'object') continue;
+                    const ten = String(item.ten ?? item.ten_to ?? item.ten_to_chuyen_mon ?? item.name ?? item.text ?? '').replace(/\s+/g, ' ').trim();
+                    const id = String(item.to_chuyen_mon ?? item.to_chuyen_mon_id ?? item.id ?? item.ma_to ?? '').trim();
+                    if (ten.length >= 4) {
+                        picked = { toChuyenMonTen: ten, toChuyenMonId: id };
+                        break;
+                    }
+                }
+                if (picked) break;
+            }
+
+            if (picked) {
+                latestLoginInfoFromPage = { ...(latestLoginInfoFromPage || {}), ...picked };
+                safeStorageGet(['loginInfo', 'vneduConfig'], (st) => {
+                    const nextLogin = { ...(st.loginInfo || {}), ...picked };
+                    const updates = { loginInfo: nextLogin };
+                    if (st.vneduConfig && !st.vneduConfig.toChuyenMon) {
+                        updates.vneduConfig = { ...st.vneduConfig, toChuyenMon: picked.toChuyenMonTen };
+                    }
+                    safeStorageSet(updates);
+                });
+                console.log(`✅ [VnEdu Tools - DNT] Tổ chuyên môn: ${picked.toChuyenMonTen} (ID: ${picked.toChuyenMonId})`);
+            }
+            return picked;
+        } catch (err) {
+            console.warn('⚠️ [VnEdu Tools - DNT] Lỗi tải Tổ chuyên môn:', err);
+            return null;
+        } finally {
+            isFetchingToChuyenMon = false;
+        }
+    }
+
+    let isFetchingClassesInfo = false;
+    let hasAutoFetchedClassesThisLoad = false;
+                hasAutoFetchedTcmThisLoad = false;
+
+    function findFirstObjectArray(obj, depth = 0) {
+        if (!obj || typeof obj !== 'object' || depth > 4) return null;
+        if (Array.isArray(obj) && obj.length && typeof obj[0] === 'object') return obj;
+        for (const v of Object.values(obj)) {
+            const found = findFirstObjectArray(v, depth + 1);
+            if (found) return found;
+        }
+        return null;
+    }
+
+    function normVnStr(s) {
+        return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ').trim();
+    }
+
+    async function fetchAllClassesFromVnEdu(info) {
+        if (isFetchingClassesInfo) return null;
+        const token = info?.myToken || '';
+        const uid = info?.myUserId || '';
+        const gvId = info?.giaoVienId || '';
+        const hoTenNorm = normVnStr(info?.hoTen || '');
+        const year = String(info?.namHoc || new Date().getFullYear()).trim();
+
+        if (!token || !uid) return null;
+
+        isFetchingClassesInfo = true;
+        try {
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'https://vnedu.vn';
+
+            const safeFetchJsonArr = async (url) => {
+                try {
+                    const res = await fetch(url, { credentials: 'include' });
+                    if (!res.ok) return [];
+                    const txt = await res.text();
+                    const trimmed = txt.trim();
+                    if (!trimmed || (trimmed[0] !== '{' && trimmed[0] !== '[')) return [];
+                    const data = JSON.parse(trimmed);
+                    return findFirstObjectArray(data) || [];
+                } catch (_) {
+                    return [];
+                }
+            };
+
+            const queryKhoi = async (khoiId) => {
+                const qs = new URLSearchParams({
+                    call: 'app.sochunhiem.serv.lop.getLopHocByCondition',
+                    caps: '(2,3)',
+                    mau: 'thcs',
+                    _dc: String(Date.now()),
+                    my_user_id: uid,
+                    app_nam_hoc: year,
+                    my_token: token,
+                    diem_truong_id: '0',
+                    khoi_id: String(khoiId),
+                    cuoi_cap: '0',
+                    page: '1',
+                    start: '0',
+                    limit: '100'
+                }).toString();
+                return safeFetchJsonArr(`${origin}/v5/?${qs}`);
+            };
+
+            // Ưu tiên lấy toàn bộ lớp & GVCN qua edu.lop_hoc.getLop (không cần quyền quản trị)
+            const getLopQs = new URLSearchParams({
+                call: 'edu.lop_hoc.getLop',
+                nam_hoc: year,
+                _dc: String(Date.now()),
+                my_user_id: uid,
+                app_nam_hoc: year,
+                my_token: token,
+                page: '1',
+                start: '0',
+                limit: '10000'
+            }).toString();
+            let rawList = await safeFetchJsonArr(`${origin}/v5/?${getLopQs}`);
+            if (!rawList || rawList.length === 0) {
+                rawList = await queryKhoi(0);
+            }
+            if (!rawList || rawList.length === 0) {
+                const results = await Promise.all([6, 7, 8, 9].map(k => queryKhoi(k)));
+                rawList = results.flat();
+            }
+            if (!rawList || rawList.length === 0) {
+                const sdbQs = new URLSearchParams({
+                    call: 'app.sodaubai.serv.so_dau_bai.getDanhSachLopByCap',
+                    ma_quyen: 'view_detail,export,ket_chuyen,van_thu',
+                    _dc: String(Date.now()),
+                    my_user_id: uid,
+                    app_nam_hoc: year,
+                    my_token: token,
+                    cap_hoc: '2',
+                    tuan_hoc: '1',
+                    diem_truong_id: '0',
+                    page: '1',
+                    start: '0',
+                    limit: '100'
+                }).toString();
+                rawList = await safeFetchJsonArr(`${origin}/v5/?${sdbQs}`);
+            }
+
+            const seenIds = new Set();
+            const classes = [];
+            const homeroomClasses = [];
+
+            for (const item of rawList) {
+                if (!item || typeof item !== 'object') continue;
+                const id = String(item.id ?? item.lop_hoc_id ?? item.lopId ?? '').trim();
+                const tenLop = String(item.ten_lop ?? item.tenLop ?? item.ten ?? item.name ?? item.ma_lop ?? '').trim();
+                if (!tenLop) continue;
+                const dedupKey = id || tenLop.toUpperCase();
+                if (seenIds.has(dedupKey)) continue;
+                seenIds.add(dedupKey);
+
+                const gvcnId = String(item.chu_nhiem_id ?? item.gv_id ?? item.gvcn_id ?? item.giao_vien_cn_id ?? item.gv_chu_nhiem_id ?? item.giao_vien_id ?? '').trim();
+                const gvcn2Id = String(item.chu_nhiem2_id ?? '').trim();
+                const tenGvcn = String(item.hotengv ?? item.full_name ?? item.ten_gvcn ?? item.ho_ten_gvcn ?? item.gvcn_ten ?? item.gvcn_name ?? item.ten_chu_nhiem ?? item.chu_nhiem_name ?? item.ten_giao_vien ?? item.gvcn ?? '').trim();
+                const khoi = String(item.khoi ?? item.khoi_id ?? (tenLop.match(/^\d+/)?.[0] || '')).trim();
+                const siSo = item.sy_so ?? item.si_so ?? item.si_so_hien_tai ?? item.siso ?? '';
+
+                classes.push({ id, tenLop, khoi, gvcnId, gvcn2Id, tenGvcn, siSo });
+
+                // Kiểm tra khớp lớp chủ nhiệm theo chu_nhiem_id / chu_nhiem2_id (khớp phpviet_gv_id) hoặc full_name (khớp họ tên)
+                let isHomeroom = false;
+                if (gvId && ((gvcnId && gvcnId === gvId) || (gvcn2Id && gvcn2Id === gvId))) isHomeroom = true;
+                else if (uid && ((gvcnId && gvcnId === uid) || (gvcn2Id && gvcn2Id === uid))) isHomeroom = true;
+                else if (hoTenNorm && tenGvcn && (normVnStr(tenGvcn) === hoTenNorm || normVnStr(tenGvcn).includes(hoTenNorm))) isHomeroom = true;
+
+                if (isHomeroom) {
+                    homeroomClasses.push({ id, tenLop });
+                }
+            }
+
+            classes.sort((a, b) => a.tenLop.localeCompare(b.tenLop, undefined, { numeric: true, sensitivity: 'base' }));
+            homeroomClasses.sort((a, b) => a.tenLop.localeCompare(b.tenLop, undefined, { numeric: true, sensitivity: 'base' }));
+
+            const payload = {
+                classes,
+                homeroomClasses,
+                updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false })
+            };
+
+            if (classes.length > 0 && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                safeStorageSet({ schoolClassesInfo: payload });
+            }
+            console.log(`✅ [VnEdu Tools - DNT] Đã lấy ${classes.length} lớp | Lớp CN:`, homeroomClasses);
+            return payload;
+        } catch (err) {
+            console.warn('⚠️ [VnEdu Tools - DNT] Lỗi lấy danh sách lớp & lớp CN:', err);
+            return null;
+        } finally {
+            isFetchingClassesInfo = false;
+        }
+    }
+
+    let cachedSchoolWeeks = [];
+    let isFetchingSchoolWeeks = false;
+
+    async function fetchSchoolWeeksFromVnEdu(info, forceRefresh = false) {
+        if (!forceRefresh && cachedSchoolWeeks.length > 0) return cachedSchoolWeeks;
+        if (isFetchingSchoolWeeks) return cachedSchoolWeeks;
+
+        const token = info?.myToken || '';
+        const uid = info?.myUserId || '';
+        const year = String(info?.namHoc || new Date().getFullYear()).trim();
+        if (!token || !uid) return cachedSchoolWeeks;
+
+        isFetchingSchoolWeeks = true;
+        try {
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'https://vnedu.vn';
+
+            // 1. Lấy danh sách cấp học của trường (edu.lich_bao_giang.getCapHoc2)
+            let capsToTry = [];
+            try {
+                const capQs = new URLSearchParams({
+                    call: 'edu.lich_bao_giang.getCapHoc2',
+                    _dc: String(Date.now()),
+                    my_user_id: uid,
+                    app_nam_hoc: year,
+                    my_token: token,
+                    page: '1',
+                    start: '0',
+                    limit: '25'
+                }).toString();
+                const capRes = await fetch(`${origin}/v5/?${capQs}`, { credentials: 'include' });
+                if (capRes.ok) {
+                    const capData = await capRes.json();
+                    const capArr = findFirstObjectArray(capData) || [];
+                    for (const c of capArr) {
+                        const v = String(c.cap ?? c.id ?? c.cap_id ?? c.value ?? '').trim();
+                        if (v && !capsToTry.includes(v)) capsToTry.push(v);
+                    }
+                }
+            } catch (_) {}
+
+            // Luôn thêm fallback cap=2 (THCS) và cap=0 (chung)
+            for (const fb of ['2', '0']) {
+                if (!capsToTry.includes(fb)) capsToTry.push(fb);
+            }
+
+            // 2. Lấy danh sách tuần học (edu.phan_phoi_chuong_trinh_tuan.getList)
+            let rawWeeks = [];
+            for (const cap of capsToTry) {
+                try {
+                    const wkQs = new URLSearchParams({
+                        call: 'edu.phan_phoi_chuong_trinh_tuan.getList',
+                        _dc: String(Date.now()),
+                        my_user_id: uid,
+                        app_nam_hoc: year,
+                        my_token: token,
+                        nam_hoc: year,
+                        cap: String(cap),
+                        page: '1',
+                        start: '0',
+                        limit: '100'
+                    }).toString();
+                    const wkRes = await fetch(`${origin}/v5/?${wkQs}`, { credentials: 'include' });
+                    if (!wkRes.ok) continue;
+                    const wkData = await wkRes.json();
+                    const arr = findFirstObjectArray(wkData) || [];
+                    if (arr.length > 0) {
+                        rawWeeks = arr;
+                        break;
+                    }
+                } catch (_) {}
+            }
+
+            if (rawWeeks.length > 0 && window.VnEduExcelReader && typeof window.VnEduExcelReader.normalizeSchoolWeeks === 'function') {
+                const normalized = window.VnEduExcelReader.normalizeSchoolWeeks(rawWeeks);
+                if (normalized.length > 0) {
+                    cachedSchoolWeeks = normalized;
+                    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                        safeStorageSet({ schoolWeeks: normalized });
+                    }
+                    console.log(`✅ [VnEdu Tools - DNT] Đã tải ${normalized.length} tuần học chính thức từ PPCT tuần.`);
+                }
+            }
+            return cachedSchoolWeeks;
+        } catch (err) {
+            console.warn('⚠️ [VnEdu Tools - DNT] Lỗi tải danh sách tuần học:', err);
+            return cachedSchoolWeeks;
+        } finally {
+            isFetchingSchoolWeeks = false;
+        }
+    }
+
+    let isFetchingLbgUpGa = false;
+    let hasAutoSyncedLbgThisLoad = false;
+
+    async function fetchLbgAssignmentsFromVnEdu(info, hocKy = '1', forceOverwrite = false) {
+        if (isFetchingLbgUpGa) return { ok: false, error: 'Đang đồng bộ Lịch báo giảng...' };
+        const storedCtx = (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local)
+            ? await new Promise(resolve => safeStorageGet(['loginInfo', 'schoolClassesInfo'], resolve))
+            : {};
+        const mergedInfo = { ...(storedCtx.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+        if (info && typeof info === 'object') {
+            for (const [k, v] of Object.entries(info)) {
+                if (v !== undefined && v !== null && String(v).trim() !== '') mergedInfo[k] = v;
+            }
+        }
+        const token = mergedInfo.myToken || '';
+        let gvId = mergedInfo.giaoVienId || '';
+        // Nếu trang hiện tại chưa lộ phpviet_gv_id, tự dò từ danh sách lớp chủ nhiệm (chu_nhiem_id khớp họ tên)
+        const classesForLookup = storedCtx.schoolClassesInfo?.classes || [];
+        const hoTenNorm = normVnStr(mergedInfo.hoTen || '');
+        let gvIdFromClasses = '';
+        if (hoTenNorm && classesForLookup.length > 0) {
+            const matchedCls = classesForLookup.find(c => c.gvcnId && c.tenGvcn && (normVnStr(c.tenGvcn) === hoTenNorm || normVnStr(c.tenGvcn).includes(hoTenNorm)));
+            if (matchedCls) gvIdFromClasses = String(matchedCls.gvcnId).trim();
+        }
+        if (!gvId && gvIdFromClasses) {
+            gvId = gvIdFromClasses;
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                safeStorageSet({ loginInfo: { ...mergedInfo, giaoVienId: gvId } });
+            }
+        }
+        if (!gvId) gvId = mergedInfo.myUserId || '';
+        const year = String(mergedInfo.namHoc || new Date().getFullYear()).trim();
+
+        const saveMeta = (meta) => {
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                safeStorageSet({ lbgSyncMeta: meta });
+            }
+        };
+
+        if (!token) {
+            const msg = 'Chưa có token đăng nhập vnEdu.';
+            saveMeta({ status: 'error', hocKy: String(hocKy), gvId, year, message: msg, updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }) });
+            return { ok: false, error: msg };
+        }
+        if (!gvId) {
+            const msg = 'Chưa tìm thấy ID giáo viên (phpviet_gv_id).';
+            saveMeta({ status: 'error', hocKy: String(hocKy), gvId, year, message: msg, updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }) });
+            return { ok: false, error: msg };
+        }
+        if (!window.VnEduExcelReader || typeof window.VnEduExcelReader.parseLbgArrayBuffer !== 'function') {
+            return { ok: false, error: 'Thiếu bộ đọc Excel LBG.' };
+        }
+
+        isFetchingLbgUpGa = true;
+        saveMeta({ status: 'loading', hocKy: String(hocKy), gvId, year, message: `Đang tải LBG HK${hocKy}...`, updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }) });
+
+        try {
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'https://vnedu.vn';
+            const hkList = String(hocKy) === 'ALL' ? ['1', '2'] : [String(hocKy || '1')];
+            const mergedMap = new Map();
+            let detectedToChuyenMon = '';
+            let totalRawRows = 0;
+            let totalBytes = 0;
+            let lastStatus = 0;
+            let lastFormat = '';
+            let rawPreview = [];
+            let allLessons = [];
+            let jsonNotice = '';
+
+            const schoolWeeks = await fetchSchoolWeeksFromVnEdu(mergedInfo, forceOverwrite);
+
+            for (const hk of hkList) {
+                const qs = new URLSearchParams({
+                    call: 'edu.lich_bao_giang.exportLbgGvByHocKy',
+                    nam_hoc: year,
+                    giao_vien_id: gvId,
+                    hoc_ky: hk,
+                    my_token: token,
+                    app_nam_hoc: year
+                }).toString();
+                const apiUrl = `${origin}/v5/?${qs}`;
+                const resp = await fetch(apiUrl, { credentials: 'include' });
+                lastStatus = resp.status;
+                const buf = await resp.arrayBuffer();
+                totalBytes += buf.byteLength;
+                if (!resp.ok) continue;
+
+                const headText = new TextDecoder().decode(buf.slice(0, 300)).trim();
+                if (headText.startsWith('{') || headText.startsWith('[')) {
+                    lastFormat = 'JSON';
+                    jsonNotice = new TextDecoder().decode(buf).slice(0, 200);
+                    continue;
+                }
+
+                let one = await window.VnEduExcelReader.parseLbgArrayBuffer(buf, schoolWeeks);
+                if ((!one.vneduRows || one.vneduRows.length === 0) && gvIdFromClasses && gvIdFromClasses !== gvId) {
+                    const qsAlt = new URLSearchParams({
+                        call: 'edu.lich_bao_giang.exportLbgGvByHocKy',
+                        nam_hoc: year,
+                        giao_vien_id: gvIdFromClasses,
+                        hoc_ky: hk,
+                        my_token: token,
+                        app_nam_hoc: year
+                    }).toString();
+                    const respAlt = await fetch(`${origin}/v5/?${qsAlt}`, { credentials: 'include' });
+                    if (respAlt.ok) {
+                        const bufAlt = await respAlt.arrayBuffer();
+                        const headAlt = new TextDecoder().decode(bufAlt.slice(0, 300)).trim();
+                        if (!headAlt.startsWith('{') && !headAlt.startsWith('[')) {
+                            const oneAlt = await window.VnEduExcelReader.parseLbgArrayBuffer(bufAlt, schoolWeeks);
+                            if (oneAlt.vneduRows && oneAlt.vneduRows.length > 0) {
+                                one = oneAlt;
+                                gvId = gvIdFromClasses;
+                                totalBytes = bufAlt.byteLength;
+                            }
+                        }
+                    }
+                }
+                lastFormat = one.format || lastFormat;
+                totalRawRows += (one.totalLbgRows || 0);
+                if (rawPreview.length === 0 && Array.isArray(one.rawPreview)) {
+                    rawPreview = one.rawPreview;
+                }
+                if (Array.isArray(one.lessons)) allLessons.push(...one.lessons);
+                if (one.toChuyenMon && !detectedToChuyenMon) detectedToChuyenMon = one.toChuyenMon;
+                (one.vneduRows || []).forEach(r => {
+                    const key = `${r.mon.toLowerCase()}||${(r.phanMon || '').toLowerCase()}||${r.khoi}`;
+                    if (!mergedMap.has(key)) {
+                        mergedMap.set(key, {
+                            mon: r.mon,
+                            phanMon: r.phanMon || '',
+                            khoi: r.khoi || '',
+                            classes: new Set((r.lopDay || '').split(',').map(s => s.trim()).filter(Boolean)),
+                            soTiet: parseInt(r.soTiet, 10) || 1
+                        });
+                    } else {
+                        const prev = mergedMap.get(key);
+                        (r.lopDay || '').split(',').map(s => s.trim()).filter(Boolean).forEach(c => prev.classes.add(c));
+                        prev.soTiet = Math.max(prev.soTiet, parseInt(r.soTiet, 10) || 1);
+                    }
+                });
+            }
+
+            const parsed = {
+                toChuyenMon: detectedToChuyenMon,
+                vneduRows: Array.from(mergedMap.values()).map(x => ({
+                    mon: x.mon,
+                    phanMon: x.phanMon,
+                    khoi: x.khoi,
+                    lopDay: Array.from(x.classes).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })).join(','),
+                    soTiet: String(x.soTiet)
+                })).sort((a, b) => (parseInt(a.khoi, 10) || 99) - (parseInt(b.khoi, 10) || 99) || a.mon.localeCompare(b.mon, 'vi'))
+            };
+
+            const nowStr = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+
+            if (!parsed.vneduRows || parsed.vneduRows.length === 0) {
+                const detail = jsonNotice
+                    ? `API trả về JSON: ${jsonNotice}`
+                    : `Đọc ${totalRawRows} dòng (${lastFormat || 'rỗng'}, ${totalBytes}B, HTTP ${lastStatus}) nhưng chưa thấy cột Môn/Lớp.`;
+                saveMeta({
+                    status: 'empty',
+                    hocKy: String(hocKy),
+                    gvId,
+                    year,
+                    httpStatus: lastStatus,
+                    bytes: totalBytes,
+                    format: lastFormat,
+                    totalRawRows,
+                    assignmentCount: 0,
+                    assignments: [],
+                    rawPreview,
+                    message: detail,
+                    updatedAt: nowStr
+                });
+                throw new Error(detail);
+            }
+
+            let addedCount = 0;
+            let modeUsed = 'overwrite';
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                const cur = await new Promise(resolve => safeStorageGet(['vneduConfig', 'vneduRows', 'khdhMinWeeks'], resolve));
+                const nextConfig = { ...(cur.vneduConfig || {}) };
+                if (parsed.toChuyenMon && !nextConfig.toChuyenMon) {
+                    nextConfig.toChuyenMon = parsed.toChuyenMon;
+                }
+
+                let finalRows = parsed.vneduRows;
+                const existingRows = Array.isArray(cur.vneduRows) ? cur.vneduRows.filter(r => (r.mon || '').trim() || (r.lopDay || '').trim()) : [];
+                if (!forceOverwrite && existingRows.length > 0) {
+                    // Chế độ tự động: giữ các dòng đã có và tự bổ sung các môn/khối mới từ LBG
+                    modeUsed = 'merge';
+                    const existingKeys = new Set(existingRows.map(r => `${(r.mon || '').trim().toLowerCase()}||${(r.phanMon || '').trim().toLowerCase()}||${(r.khoi || '').trim()}`));
+                    finalRows = [...existingRows];
+                    for (const r of parsed.vneduRows) {
+                        const k = `${(r.mon || '').trim().toLowerCase()}||${(r.phanMon || '').trim().toLowerCase()}||${(r.khoi || '').trim()}`;
+                        if (!existingKeys.has(k)) {
+                            finalRows.push(r);
+                            existingKeys.add(k);
+                            addedCount++;
+                        }
+                    }
+                } else {
+                    addedCount = parsed.vneduRows.length;
+                }
+
+                const khdhAnalysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
+                    ? window.VnEduExcelReader.analyzeLbgLessons(allLessons, hocKy, Math.max(1, parseInt(cur.khdhMinWeeks, 10) || 2))
+                    : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: allLessons.length, lessonIssuesMap: {} };
+
+                await new Promise(resolve => safeStorageSet({
+                    lbgKhdhData: {
+                        hocKy: String(hocKy),
+                        updatedAt: nowStr,
+                        format: lastFormat,
+                        totalRawRows,
+                        lessons: allLessons,
+                        analysis: khdhAnalysis
+                    },
+                    vneduRows: finalRows,
+                    vneduConfig: nextConfig,
+                    lbgSyncMeta: {
+                        status: 'ok',
+                        hocKy: String(hocKy),
+                        gvId,
+                        year,
+                        httpStatus: lastStatus,
+                        bytes: totalBytes,
+                        format: lastFormat,
+                        totalRawRows,
+                        assignmentCount: parsed.vneduRows.length,
+                        addedCount,
+                        modeUsed,
+                        assignments: parsed.vneduRows,
+                        rawPreview,
+                        message: `Đã tải LBG HK${hocKy} (${lastFormat}, ${totalRawRows} dòng gốc → ${parsed.vneduRows.length} dòng phân công)`,
+                        updatedAt: nowStr
+                    }
+                }, resolve));
+            }
+            console.log(`✅ [VnEdu Tools - DNT] LBG HK${hocKy}: ${totalRawRows} dòng gốc -> ${parsed.vneduRows.length} phân công (mode=${modeUsed}, +${addedCount})`);
+            return { ok: true, count: parsed.vneduRows.length, lessonCount: allLessons.length, totalRawRows, format: lastFormat, hocKy: String(hocKy), toChuyenMon: parsed.toChuyenMon };
+        } catch (err) {
+            if (!isExtContextAlive() || /Extension context invalidated/i.test(String(err?.message || ''))) return { ok: false, error: 'Tiện ích vừa được tải lại — hãy F5 trang vnEdu.' };
+            console.warn('⚠️ [VnEdu Tools - DNT] Lỗi đồng bộ LBG -> Giáo án:', err);
+            return { ok: false, error: err.message || 'Không tải được Lịch báo giảng' };
+        } finally {
+            isFetchingLbgUpGa = false;
+        }
+    }
+
+    let isFetchingSdbSigned = false;
+    let activeSdbFetchPromise = null;
+    let sdbAbortController = null;
+    let hasAutoFetchedSdbThisLoad = false;
+
+    async function fetchCurrentWeekFromVnEdu(origin, token, year, schoolWeeks = [], lbgLessons = []) {
+        // 1. Ưu tiên tìm tuần chứa ngày hôm nay trong danh sách schoolWeeks chính thức
+        const nowMs = Date.now();
+        if (Array.isArray(schoolWeeks) && schoolWeeks.length > 0) {
+            const cur = schoolWeeks.find(w => nowMs >= w.startMs && nowMs <= (w.endMs + 86400000));
+            if (cur && cur.tuan >= 1 && cur.tuan <= 40) return cur.tuan;
+        }
+        // 2. Gọi API getTuanHienTai (chỉ bắt đúng key tuan/tuan_hoc/tuan_thu, không bắt nhầm id/ngày)
+        try {
+            const qs = new URLSearchParams({
+                call: 'edu.phan_phoi_chuong_trinh_tuan.getTuanHienTai',
+                app_nam_hoc: year,
+                my_token: token
+            }).toString();
+            const r = await fetch(`${origin}/v5/?${qs}`, { credentials: 'include' });
+            if (r.ok) {
+                const txt = await r.text();
+                const m = txt.match(/"(?:tuan_hien_tai|tuan_hoc|tuan_thu|so_tuan|tuan)"\s*:\s*"?(\d{1,2})"?/i)
+                    || txt.match(/^\s*"?(\d{1,2})"?\s*$/);
+                if (m) {
+                    const n = parseInt(m[1], 10);
+                    if (n >= 1 && n <= 40) return n;
+                }
+            }
+        } catch (_) {}
+        // 3. Dự phòng: lấy tuần lớn nhất đã có trong LBG
+        let maxLbgWk = 0;
+        (lbgLessons || []).forEach(l => {
+            const wk = parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10);
+            if (wk > maxLbgWk && wk <= 40) maxLbgWk = wk;
+        });
+        return maxLbgWk >= 1 ? maxLbgWk : 18;
+    }
+
+
+    // ==================== TẢI THƯ MỤC KÝ SỐ & KẾT CHUYỂN LỊCH BÁO GIẢNG (API) ====================
+    async function fetchKySoFoldersFromVnEdu(nodeId = '0') {
+        const st = await new Promise(r => safeStorageGet(['loginInfo'], r));
+        const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+        const token = info?.myToken || '';
+        const uid = info?.myUserId || '';
+        const year = String(info?.namHoc || new Date().getFullYear()).trim();
+        if (!token || !uid) return { ok: false, error: 'Chưa có token đăng nhập vnEdu. Hãy F5 trang vnEdu.' };
+
+        const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+            ? window.location.origin
+            : 'https://vnedu.vn';
+
+        const extractNodes = (data) => {
+            if (!data) return [];
+            if (Array.isArray(data)) return data;
+            if (Array.isArray(data.data)) return data.data;
+            if (Array.isArray(data.children)) return data.children;
+            if (Array.isArray(data.aRoot)) return data.aRoot;
+            if (Array.isArray(data.root)) return data.root;
+            if (data.data && Array.isArray(data.data.children)) return data.data.children;
+            return [];
+        };
+
+        const mapNode = (n) => {
+            const id = String(n.id ?? n.folder_id ?? n.thumuc_id ?? '').trim();
+            const name = String(n.text ?? n.ten ?? n.name ?? n.title ?? '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+            const parentId = String(n.parent_id ?? n.parentId ?? n.pid ?? '').trim();
+            const rawChildren = Array.isArray(n.children) ? n.children : null;
+            const children = rawChildren ? rawChildren.filter(c => c && typeof c === 'object').map(mapNode).filter(c => c.id && c.name) : null;
+            const leaf = n.leaf === true || n.leaf === 'true' || n.is_leaf === 1 || (children !== null && children.length === 0);
+            return { id, name, parentId, leaf, children };
+        };
+
+        try {
+            const qs = new URLSearchParams({
+                call: 'app.kyso.serv.thumuc.getList3',
+                _dc: String(Date.now()),
+                my_user_id: String(uid),
+                app_nam_hoc: year,
+                my_token: token,
+                node: String(nodeId || '0'),
+                itype: '2'
+            });
+            const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+                method: 'GET',
+                credentials: 'include',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            if (!resp.ok) return { ok: false, error: `Lỗi HTTP ${resp.status} khi tải thư mục.` };
+            const txt = await resp.text();
+            let rawList = [];
+            try {
+                rawList = extractNodes(JSON.parse(txt));
+            } catch (_) {
+                return { ok: false, error: 'Phản hồi thư mục ký số không hợp lệ.' };
+            }
+            const nodes = rawList
+                .filter(n => n && typeof n === 'object')
+                .map(mapNode)
+                .filter(n => n.id && n.name);
+
+            return { ok: true, nodeId: String(nodeId || '0'), nodes };
+        } catch (err) {
+            return { ok: false, error: err?.message || 'Lỗi tải cây thư mục ký số.' };
+        }
+    }
+
+    async function checkLbgApprovalStatusFromVnEdu(options = {}) {
+        const st = await new Promise(r => safeStorageGet(['loginInfo', 'schoolClassesInfo', 'schoolWeeks', 'lbgKhdhData', 'lbgConfig'], r));
+        const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+        const token = info?.myToken || '';
+        const uid = info?.myUserId || '';
+        const year = String(info?.namHoc || new Date().getFullYear()).trim();
+        if (!token || !uid) return { ok: false, error: 'Chưa có token đăng nhập vnEdu. Hãy F5 trang vnEdu.' };
+
+        let gvId = String(info?.giaoVienId || '').trim();
+        if (!gvId) {
+            const hr = st.schoolClassesInfo?.homeroomClasses || [];
+            if (hr[0]?.gvId) gvId = String(hr[0].gvId).trim();
+        }
+        if (!gvId) return { ok: false, error: 'Chưa có mã giáo viên (giaoVienId).' };
+
+        const allCls = st.schoolClassesInfo?.classes || [];
+        const firstKhoi = parseInt(String(allCls[0]?.khoi || '6'), 10) || 6;
+        const capHoc = firstKhoi >= 10 ? '3' : (firstKhoi <= 5 ? '1' : '2');
+
+        const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+            ? window.location.origin
+            : 'https://vnedu.vn';
+
+        // Quét ngược từ (tuần hiện tại + 1) lùi về Tuần 1 — gặp tuần đầu tiên BGH đã duyệt là DỪNG NGAY!
+        let maxWeek = parseInt(options.maxWeek, 10) || 0;
+        if (!maxWeek) {
+            const sw = await fetchSchoolWeeksFromVnEdu(info, false);
+            const curWk = await fetchCurrentWeekFromVnEdu(origin, token, year, sw, st.lbgKhdhData?.lessons || []);
+            maxWeek = Math.min(38, Math.max(curWk + 1, 1));
+        }
+
+        const url = `${origin}/v5/?load=edu.lich_bao_giang.lich_bao_giang&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+        const weekStatusMap = {};
+
+        const parseApprovalFromHtml = (html) => {
+            const raw = String(html || '');
+            let bghComment = '';
+            let tcmComment = '';
+
+            try {
+                const doc = new DOMParser().parseFromString(raw, 'text/html');
+                doc.querySelectorAll('script, style').forEach(el => el.remove());
+                const extractAfterLabel = (labelRe) => {
+                    const allEls = Array.from(doc.querySelectorAll('td, div, p, span, b, strong, label'));
+                    for (const el of allEls) {
+                        const ownTxt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+                        if (!labelRe.test(ownTxt) || ownTxt.length > 300) continue;
+                        const box = el.closest('td, div') || el.parentElement || el;
+                        const boxTxt = (box.textContent || '').replace(/\s+/g, ' ').trim();
+                        const m = boxTxt.match(new RegExp(labelRe.source + '\\s*(.*)$', 'i'));
+                        if (m && m[1]) {
+                            const val = m[1].split(/Duyệt\s*của\s*(?:BGH|TCM)\s*:/i)[0].replace(/^[.:\-–—\s]+|[\s]+$/g, '').trim();
+                            if (val.length > 0) return val;
+                        }
+                        const nextEl = el.nextElementSibling;
+                        if (nextEl) {
+                            const nextTxt = (nextEl.textContent || '').replace(/\s+/g, ' ').trim();
+                            if (nextTxt && !/^Duyệt\s*của\s*(?:BGH|TCM)/i.test(nextTxt)) return nextTxt;
+                        }
+                    }
+                    return '';
+                };
+                bghComment = extractAfterLabel(/Duyệt\s*của\s*(?:BGH|Lãnh\s*đạo|Ban\s*giám\s*hiệu)\s*:/i);
+                tcmComment = extractAfterLabel(/Duyệt\s*của\s*(?:TCM|TTCM|Tổ\s*chuyên\s*môn|Tổ\s*trưởng)\s*:/i);
+            } catch (_) {}
+
+            const plain = raw
+                .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+                .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+                .replace(/<[^>]+>/g, ' ')
+                .replace(/&nbsp;/gi, ' ')
+                .replace(/\s+/g, ' ')
+                .trim();
+
+            if (!bghComment) {
+                const mBgh = plain.match(/Duyệt\s*của\s*(?:BGH|Lãnh\s*đạo|Ban\s*giám\s*hiệu)\s*:([\s\S]{1,250})$/i);
+                if (mBgh) bghComment = mBgh[1].split(/Duyệt\s*của\s*TCM\s*:/i)[0].replace(/^[.:\-–—\s]+|[\s]+$/g, '').trim();
+            }
+            if (!tcmComment) {
+                const mTcm = plain.match(/Duyệt\s*của\s*(?:TCM|TTCM|Tổ\s*chuyên\s*môn)\s*:([\s\S]*?)(?=Duyệt\s*của\s*(?:BGH|Lãnh\s*đạo)|$)/i);
+                if (mTcm) tcmComment = mTcm[1].replace(/^[.:\-–—\s]+|[\s]+$/g, '').trim();
+            }
+
+            const isRealApprovalText = (txt) => {
+                const t = String(txt || '').replace(/[._\-–—…\s]+/g, ' ').trim();
+                if (t.length < 2) return false;
+                if (/^(?:chưa\s*duyệt|chưa\s*có|không\s*có|trống|null|undefined)$/i.test(t)) return false;
+                return true;
+            };
+
+            const hasBghFlag = /\b(?:is_?bgh_?duyet|bgh_?duyet|duyet_?bgh|trang_?thai_?bgh|ld_?duyet|duyet_?ld)\b\s*[:=]\s*["']?(?:1|true)\b/i.test(raw);
+            const hasTcmFlag = /\b(?:is_?tcm_?duyet|tcm_?duyet|ttcm_?duyet|duyet_?tcm|trang_?thai_?tcm)\b\s*[:=]\s*["']?(?:1|true)\b/i.test(raw);
+
+            const bghApproved = hasBghFlag || isRealApprovalText(bghComment);
+            const tcmApproved = hasTcmFlag || isRealApprovalText(tcmComment);
+
+            let statusText = 'Chưa duyệt';
+            if (bghApproved) statusText = 'BGH đã duyệt';
+            else if (tcmApproved) statusText = 'TCM đã duyệt';
+            return { bghApproved, tcmApproved, statusText, bghComment: bghComment.slice(0, 120), tcmComment: tcmComment.slice(0, 120) };
+        };
+
+        let maxBghWeek = 0;
+        let maxTcmWeek = 0;
+
+        // Quét ngược từng tuần từ maxWeek -> 1, gặp tuần BGH đã duyệt đầu tiên thì suy ra toàn bộ tuần trước đã duyệt & dừng ngay!
+        for (let w = maxWeek; w >= 1; w--) {
+            const body = new URLSearchParams({
+                my_token: token,
+                my_user_id: String(uid),
+                app_nam_hoc: year,
+                winId: '1',
+                namHoc: year,
+                capHoc,
+                giaoVienId: gvId,
+                tuanHoc: String(w),
+                iNgayTacDung: '',
+                diemTruongKHDH: '0',
+                isEdit: '0'
+            });
+            try {
+                const resp = await fetch(url, {
+                    method: 'POST',
+                    credentials: 'include',
+                    headers: {
+                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                        'X-Requested-With': 'XMLHttpRequest'
+                    },
+                    body: body.toString()
+                });
+                if (!resp.ok) continue;
+                const html = await resp.text();
+                const parsed = parseApprovalFromHtml(html);
+                weekStatusMap[w] = parsed;
+                if (parsed.tcmApproved && w > maxTcmWeek) maxTcmWeek = w;
+                if (parsed.bghApproved) {
+                    maxBghWeek = w;
+                    if (w > maxTcmWeek) maxTcmWeek = w;
+                    // Tự hiểu tất cả các tuần trước đó (1 -> w-1) đều đã được BGH duyệt -> dừng quét ngay!
+                    for (let prev = 1; prev < w; prev++) {
+                        weekStatusMap[prev] = { bghApproved: true, tcmApproved: true, statusText: 'BGH đã duyệt', inferred: true };
+                    }
+                    break;
+                }
+            } catch (_) {}
+        }
+
+        // Kiểm tra thêm thư mục kết chuyển đã chọn để nhắc nếu chưa kết chuyển đủ tới tuần BGH đã duyệt
+        const folderId = String(options.folderId || st.lbgConfig?.ketChuyenFolderId || '').trim();
+        let maxTransferredWeek = 0;
+        let transferredWeeksChecked = false;
+        let missingTransferWeeks = [];
+        if (folderId && maxBghWeek > 0) {
+            try {
+                const fQs = new URLSearchParams({
+                    call: 'app.kyso.serv.file.getList',
+                    _dc: String(Date.now()),
+                    my_user_id: String(uid),
+                    app_nam_hoc: year,
+                    my_token: token,
+                    folder_id: folderId,
+                    page: '1',
+                    start: '0',
+                    limit: '50'
+                });
+                const fResp = await fetch(`${origin}/v5/?${fQs.toString()}`, {
+                    method: 'GET',
+                    credentials: 'include',
+                    headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                });
+                if (fResp.ok) {
+                    const fj = await fResp.json();
+                    const fRows = Array.isArray(fj) ? fj : (Array.isArray(fj?.data) ? fj.data : (Array.isArray(fj?.aRoot) ? fj.aRoot : []));
+                    const foundWeeks = new Set();
+                    for (const r of fRows) {
+                        const nm = String(r?.ten_file || r?.file_name || r?.name || r?.ten || r?.title || '');
+                        const mW = nm.match(/tuần\s*(\d{1,2})\b/i);
+                        if (mW) {
+                            const wn = parseInt(mW[1], 10);
+                            if (wn >= 1 && wn <= 40) {
+                                foundWeeks.add(wn);
+                                if (wn > maxTransferredWeek) maxTransferredWeek = wn;
+                            }
+                        }
+                    }
+                    transferredWeeksChecked = true;
+                    for (let wk = 1; wk <= maxBghWeek; wk++) {
+                        if (!foundWeeks.has(wk)) missingTransferWeeks.push(wk);
+                    }
+                }
+            } catch (_) {}
+        }
+
+        const result = {
+            ok: true,
+            maxCheckedWeek: maxWeek,
+            maxBghWeek,
+            maxTcmWeek,
+            folderId,
+            transferredWeeksChecked,
+            maxTransferredWeek,
+            missingTransferWeeks,
+            weekStatusMap,
+            checkedAt: Date.now()
+        };
+        await new Promise(r => safeStorageSet({ lbgApprovalStatus: result }, r));
+        return result;
+    }
+
+    async function openKySoFolderFilesFromVnEdu(options = {}) {
+        const st = await new Promise(r => safeStorageGet(['loginInfo', 'savedConfig', 'kySoSmartCaConfig'], r));
+        const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+        const token = info?.myToken || '';
+        const uid = info?.myUserId || '';
+        const year = String(info?.namHoc || new Date().getFullYear()).trim();
+        const myFullName = String(info?.hoTen || st.savedConfig?.tenGiaoVien || '').trim();
+        const myNameNorm = normVnStr(myFullName);
+        if (!token || !uid) return { ok: false, error: 'Chưa có token đăng nhập vnEdu. Hãy F5 trang vnEdu.' };
+
+        const folderId = String(options.folderId || '').trim();
+        const folderPath = String(options.folderPath || ('ID ' + folderId)).trim();
+        if (!folderId) return { ok: false, error: 'Chưa chọn thư mục để mở.' };
+
+        const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+            ? window.location.origin
+            : 'https://vnedu.vn';
+
+        const extractRows = (j) => {
+            if (Array.isArray(j)) return j;
+            if (Array.isArray(j?.data)) return j.data;
+            if (Array.isArray(j?.aRoot)) return j.aRoot;
+            if (Array.isArray(j?.rows)) return j.rows;
+            if (Array.isArray(j?.items)) return j.items;
+            return [];
+        };
+
+        const fetchList = async () => {
+            const qs = new URLSearchParams({
+                call: 'app.kyso.serv.file.getList',
+                _dc: String(Date.now()),
+                my_user_id: String(uid),
+                app_nam_hoc: year,
+                my_token: token,
+                folder_id: folderId,
+                page: '1',
+                start: '0',
+                limit: '50'
+            });
+            const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+                method: 'GET',
+                credentials: 'include',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            if (!resp.ok) throw new Error(`Lỗi HTTP ${resp.status} khi tải danh sách hồ sơ.`);
+            const j = await resp.json();
+            const rows = extractRows(j);
+            return { rows, total: j?.total ?? j?.totalCount ?? rows.length };
+        };
+
+        const fetchFileHistory = async (fileId) => {
+            const qs = new URLSearchParams({
+                call: 'app.kyso.serv.file.getHistory',
+                file_id: String(fileId),
+                _dc: String(Date.now()),
+                my_user_id: String(uid),
+                app_nam_hoc: year,
+                my_token: token,
+                page: '1',
+                start: '0',
+                limit: '999999'
+            });
+            const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+                method: 'GET',
+                credentials: 'include',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            });
+            if (!resp.ok) return [];
+            const j = await resp.json();
+            return extractRows(j);
+        };
+
+        const callSignFileKySo = async (fileId) => {
+            const url = `${origin}/v5/?call=app.kyso.serv.file.getFileKySo&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+            const numId = /^\d+$/.test(String(fileId)) ? Number(fileId) : String(fileId);
+            const body = new URLSearchParams({
+                my_token: token,
+                my_user_id: String(uid),
+                app_nam_hoc: year,
+                list_id: JSON.stringify([numId]),
+                roleUserKs: '1'
+            });
+            const resp = await fetch(url, {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: body.toString()
+            });
+            const txt = await resp.text();
+            let parsed = null;
+            try { parsed = JSON.parse(txt); } catch (_) {}
+            return { ok: resp.ok, status: resp.status, parsed, raw: txt };
+        };
+
+        const detectSmartCaFromBrowser = () => {
+            let userid = '';
+            let seri = '';
+            const scanStore = (store) => {
+                if (!store) return;
+                try {
+                    for (let i = 0; i < store.length; i++) {
+                        const k = String(store.key(i) || '');
+                        const v = String(store.getItem(k) || '').trim();
+                        if (!v) continue;
+                        if (!userid && /smartca.*user|user.*smartca|kyso.*user|cccd/i.test(k) && /^[0-9A-Za-z._-]{6,32}$/.test(v)) {
+                            userid = v;
+                        }
+                        if (!seri && /smartca.*seri|seri.*smartca|kyso.*seri|cert.*seri/i.test(k) && /^[0-9a-fA-F]{16,64}$/.test(v)) {
+                            seri = v;
+                        }
+                        if (v.startsWith('{') && v.endsWith('}')) {
+                            try {
+                                const obj = JSON.parse(v);
+                                if (!userid && obj?.userid) userid = String(obj.userid).trim();
+                                if (!seri && (obj?.seri || obj?.serial || obj?.serialNumber)) {
+                                    seri = String(obj.seri || obj.serial || obj.serialNumber).trim();
+                                }
+                            } catch (_) {}
+                        }
+                    }
+                } catch (_) {}
+            };
+            scanStore(window.localStorage);
+            scanStore(window.sessionStorage);
+            return { userid, seri };
+        };
+
+        const fetchSmartCaCredentialsFromVnEdu = async () => {
+            const pickDeep = (obj, found = { userid: '', seri: '' }) => {
+                if (!obj || typeof obj !== 'object') return found;
+                if (Array.isArray(obj)) {
+                    for (const item of obj) pickDeep(item, found);
+                    return found;
+                }
+                for (const [k, v] of Object.entries(obj)) {
+                    if (v && typeof v === 'object') {
+                        pickDeep(v, found);
+                    } else if (v !== null && v !== undefined) {
+                        const s = String(v).trim();
+                        if (!s) continue;
+                        const kl = k.toLowerCase();
+                        // TUYỆT ĐỐI không nhận nhầm my_user_id của vnEdu làm Tài khoản SmartCA (CCCD 12 số)!
+                        const isVnEduInternalUid = (s === String(uid));
+                        if (!isVnEduInternalUid) {
+                            if (/^0\d{11}$/.test(s) && !/id_truong|school|lop|folder|file/.test(kl)) {
+                                found.userid = s;
+                            } else if (!found.userid && /^(?:userid|user_id_smartca|smartca_user|smartca_id|cccd|cmnd|mst|so_cccd|so_dinh_danh|ma_thue_bao|thue_bao|username_smartca)$/.test(kl)) {
+                                found.userid = s;
+                            }
+                        }
+                        if (!found.seri && (
+                            /^(?:seri|serial|serial_number|serialnumber|cert_serial|serial_cts|so_seri|credential_id|tai_khoan_ky_so)$/.test(kl)
+                            || (/^[0-9a-f]{24,64}$/i.test(s) && !/token|hash|sign|session/.test(kl))
+                        )) {
+                            found.seri = s;
+                        }
+                    }
+                }
+                return found;
+            };
+
+            const variants = [
+                `call=app.kyso.serv.base.checkCredentials&type=smartca&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`,
+                `call=app.kyso.serv.base.checkCredentials&type=1&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`,
+                `call=app.kyso.serv.base.checkCredentials&type=2&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`,
+                `call=app.kyso.serv.base.checkCredentials&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`
+            ];
+            for (const q of variants) {
+                try {
+                    const postBody = new URLSearchParams({
+                        my_token: token,
+                        my_user_id: String(uid),
+                        app_nam_hoc: year
+                    });
+                    const resp = await fetch(`${origin}/v5/?${q}`, {
+                        method: 'POST',
+                        credentials: 'include',
+                        headers: {
+                            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                            'X-Requested-With': 'XMLHttpRequest'
+                        },
+                        body: postBody.toString()
+                    });
+                    if (!resp.ok) continue;
+                    const txt = await resp.text();
+                    let j = null;
+                    try { j = JSON.parse(txt); } catch (_) {}
+                    if (j) {
+                        console.log('[VnEdu Tools - DNT] checkCredentials:', q, j);
+                        const got = pickDeep(j);
+                        if (got.userid || got.seri) return got;
+                    }
+                } catch (_) {}
+            }
+            return { userid: '', seri: '' };
+        };
+
+        const openTemplateKySoSmartCA = (fileMeta, smartCaCfg, onCloseCallback = null) => {
+            const fid = String(fileMeta.id || '');
+            const pdfSameOriginUrl = String(fileMeta.url_file || '').trim();
+            const pdfObjUrl = String(fileMeta.url_obj || '').trim();
+            const listFilePayload = JSON.stringify([{
+                id: fid,
+                version: String(fileMeta.version ?? '0'),
+                itype: String(fileMeta.itype || 'pdf')
+            }]);
+
+            document.getElementById('vnedu-dnt-smartca-modal')?.remove();
+            const iframeName = 'vnedu_dnt_smartca_frame_' + Date.now();
+
+            const scOverlay = document.createElement('div');
+            scOverlay.id = 'vnedu-dnt-smartca-modal';
+            scOverlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.72);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:14px;font-family:"Segoe UI",Arial,sans-serif;';
+
+            const scCard = document.createElement('div');
+            scCard.style.cssText = 'background:#ffffff;border-radius:10px;width:97vw;height:94vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,0.48);overflow:hidden;border:2px solid #2563eb;';
+
+            const scEsc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+            scCard.innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:linear-gradient(135deg,#1d4ed8,#2563eb);color:#fff;gap:10px;flex-shrink:0;">
+                    <div style="min-width:0;font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">✍️ Ký số SmartCA — ${scEsc(fileMeta.name || ('Tệp ID ' + fid))}</div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                        <span id="vnedu-dnt-smartca-status" style="font-size:12px;color:#e0f2fe;font-weight:600;"></span>
+                        <button type="button" id="vnedu-dnt-smartca-autoplace" style="background:#059669;color:#fff;border:none;padding:5px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;" title="Tự tìm tên của bạn trên PDF và đặt chữ ký ngay phía trên">🎯 Tự đặt chữ ký</button>
+                        <button type="button" id="vnedu-dnt-smartca-close" style="background:#dc2626;color:#fff;border:none;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">✕ Đóng &amp; Cập nhật</button>
+                    </div>
+                </div>
+                <iframe name="${iframeName}" id="${iframeName}" style="flex:1;width:100%;height:100%;border:none;background:#f8fafc;"></iframe>
+            `;
+            scOverlay.appendChild(scCard);
+            document.body.appendChild(scOverlay);
+
+            const iframeEl = scCard.querySelector(`#${iframeName}`);
+            const statusEl = scCard.querySelector('#vnedu-dnt-smartca-status');
+            const autoPlaceBtn = scCard.querySelector('#vnedu-dnt-smartca-autoplace');
+
+            const setScStatus = (txt) => { if (statusEl) statusEl.textContent = txt; };
+
+            const injectHelperIntoSmartCaFrame = () => {
+                return new Promise((resolve) => {
+                    try {
+                        const iDoc = iframeEl?.contentDocument;
+                        const iWin = iframeEl?.contentWindow;
+                        if (!iDoc || !iWin) return resolve(false);
+                        const href = String(iWin.location?.href || '');
+                        if (!href || href === 'about:blank') return resolve(false);
+                        if (iDoc.getElementById('vnedu-dnt-smartca-helper-script')) return resolve(true);
+                        const sc = iDoc.createElement('script');
+                        sc.id = 'vnedu-dnt-smartca-helper-script';
+                        sc.src = chrome.runtime.getURL('scripts/smartca-autoplace.js');
+                        sc.onload = () => resolve(true);
+                        sc.onerror = () => resolve(false);
+                        (iDoc.head || iDoc.documentElement).appendChild(sc);
+                    } catch (_) {
+                        resolve(false);
+                    }
+                });
+            };
+
+            const showSmartCaConfirmModal = (destroyArgs = []) => {
+                document.getElementById('vnedu-dnt-smartca-confirm')?.remove();
+                const cfOverlay = document.createElement('div');
+                cfOverlay.id = 'vnedu-dnt-smartca-confirm';
+                cfOverlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.62);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:20px;font-family:"Segoe UI",Arial,sans-serif;';
+
+                const cfBox = document.createElement('div');
+                cfBox.style.cssText = 'background:#ffffff;border-radius:10px;width:420px;max-width:92vw;box-shadow:0 20px 50px rgba(0,0,0,0.42);overflow:hidden;border:2px solid #2563eb;';
+                cfBox.innerHTML = `
+                    <div style="padding:10px 14px;background:linear-gradient(135deg,#1d4ed8,#2563eb);color:#fff;font-weight:700;font-size:14px;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+                        <span>📱 Chờ xác nhận trên SmartCA</span>
+                        <button type="button" id="vnedu-dnt-cf-x" title="Đóng" style="background:rgba(255,255,255,0.18);color:#fff;border:none;width:24px;height:24px;border-radius:50%;cursor:pointer;font-weight:700;font-size:13px;line-height:1;">✕</button>
+                    </div>
+                    <div style="padding:18px 18px 20px 18px;text-align:center;font-size:13.5px;color:#1e293b;line-height:1.55;">
+                        <div>Vui lòng mở ứng dụng <b>VNPT SmartCA</b> trên điện thoại để xác nhận ký số.</div>
+                        <div id="vnedu-dnt-cf-status" style="margin-top:10px;font-size:12.5px;font-weight:600;color:#1d4ed8;">🔄 Đang chờ xác nhận trên SmartCA...</div>
+                    </div>
+                `;
+                cfOverlay.appendChild(cfBox);
+                document.body.appendChild(cfOverlay);
+
+                const closeXBtn = cfBox.querySelector('#vnedu-dnt-cf-x');
+                const cfStatus = cfBox.querySelector('#vnedu-dnt-cf-status');
+
+                let pollTimer = null;
+                let isClosed = false;
+                let isChecking = false;
+                let pollCount = 0;
+                const MAX_POLLS = 45; // ~90 giây (mỗi 2 giây)
+                let initialSignedCount = -1;
+
+                const countRealSigned = (hRows) => {
+                    if (!Array.isArray(hRows)) return 0;
+                    return hRows.filter(h => {
+                        const verRaw = h.version ?? h.phien_ban ?? h.ver ?? '';
+                        const verNum = verRaw !== '' && /^\d+$/.test(String(verRaw).trim()) ? parseInt(String(verRaw).trim(), 10) : -1;
+                        const sNote = String(h.ghi_chu || h.note || h.hanh_dong || '').trim();
+                        const sSeri = String(h.tai_khoan_ky_so || h.seri || h.serial || '').trim();
+                        const sSys = String(h.he_thong_ky_so || '').trim();
+                        const isDef = (verNum === 0) || /phiên\s*bản\s*mặc\s*định/i.test(sNote);
+                        const isDel = /đã\s*xóa|xóa\s*phiên\s*bản|hủy/i.test(sNote);
+                        return !isDef && !isDel && (verNum > 0 || Boolean(sSeri) || Boolean(sSys) || /ký\s*số\s*thành\s*công/i.test(sNote));
+                    }).length;
+                };
+
+                const stopPolling = () => {
+                    if (pollTimer) { clearTimeout(pollTimer); pollTimer = null; }
+                };
+
+                const closeAndRefresh = () => {
+                    isClosed = true;
+                    stopPolling();
+                    cfOverlay.remove();
+                    if (typeof onCloseCallback === 'function') onCloseCallback();
+                };
+
+                closeXBtn.addEventListener('click', closeAndRefresh);
+
+                const runCheckOnce = async () => {
+                    if (isClosed || isChecking) return;
+                    isChecking = true;
+                    stopPolling();
+                    try {
+                        if (initialSignedCount < 0) {
+                            try {
+                                const initHist = await fetchFileHistory(fid);
+                                initialSignedCount = countRealSigned(initHist);
+                            } catch (_) { initialSignedCount = 0; }
+                        }
+
+                        const checkUrl = `${origin}/v5/?call=app.kyso.serv.file.checkFileKySo&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+                        const checkParams = new URLSearchParams({
+                            my_token: token,
+                            my_user_id: String(uid),
+                            app_nam_hoc: year,
+                            id: String(fid)
+                        });
+                        const resp = await fetch(checkUrl, {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: checkParams.toString()
+                        });
+                        const txt = await resp.text();
+                        let j = null;
+                        try { j = JSON.parse(txt); } catch (_) {}
+
+                        let getRes = null;
+                        try { getRes = await callSignFileKySo(fid); } catch (_) {}
+                        const fArr = Array.isArray(getRes?.parsed?.data?.data) ? getRes.parsed.data.data : [];
+                        const waitConfirm = String(fArr[0]?.wait_confirm ?? '0');
+
+                        let curSignedCount = initialSignedCount;
+                        try {
+                            const hNow = await fetchFileHistory(fid);
+                            curSignedCount = countRealSigned(hNow);
+                        } catch (_) {}
+
+                        const checkOk = resp.ok && !(j && (j.success === false || j.ok === false));
+                        if (checkOk && waitConfirm !== '1' && curSignedCount > initialSignedCount) {
+                            cfStatus.style.color = '#047857';
+                            cfStatus.textContent = '✅ Đã xác nhận trên SmartCA & tải file ký số thành công!';
+                            setTimeout(closeAndRefresh, 650);
+                            return;
+                        }
+
+                        pollCount++;
+                        if (pollCount < MAX_POLLS && !isClosed) {
+                            const remSec = Math.max(0, (MAX_POLLS - pollCount) * 2);
+                            cfStatus.style.color = '#1d4ed8';
+                            cfStatus.textContent = `🔄 Đang chờ xác nhận trên SmartCA... (còn ${remSec}s)`;
+                            pollTimer = setTimeout(() => runCheckOnce(), 2000);
+                        } else if (!isClosed) {
+                            cfStatus.style.color = '#b45309';
+                            cfStatus.textContent = '⏱️ Đã hết 90 giây chờ xác nhận trên SmartCA.';
+                        }
+                    } catch (err) {
+                        if (!isClosed) {
+                            cfStatus.style.color = '#dc2626';
+                            cfStatus.textContent = '❌ Lỗi kiểm tra: ' + (err?.message || 'Không kết nối được');
+                            if (pollCount < MAX_POLLS) {
+                                pollCount++;
+                                pollTimer = setTimeout(() => runCheckOnce(), 2000);
+                            }
+                        }
+                    } finally {
+                        isChecking = false;
+                    }
+                };
+
+                pollTimer = setTimeout(() => runCheckOnce(), 2000);
+            };
+
+            const onSmartCaMsg = (e) => {
+                if (!e.data) return;
+                if (e.data.type === 'VNEDU_DNT_AUTOPLACE_RESULT') {
+                    if (e.data.msg) setScStatus(e.data.msg);
+                } else if (e.data.type === 'VNEDU_DNT_KYSO_FINISHED') {
+                    setScStatus('📱 Đã gửi lệnh ký về App SmartCA — hãy xác nhận trên điện thoại...');
+                    window.removeEventListener('message', onSmartCaMsg);
+                    scOverlay.remove();
+                    showSmartCaConfirmModal(e.data.args || []);
+                }
+            };
+            window.addEventListener('message', onSmartCaMsg);
+
+            let cachedPdfBase64 = '';
+            const fetchPdfBase64ViaBg = async () => {
+                if (cachedPdfBase64) return cachedPdfBase64;
+                if (!pdfObjUrl || typeof chrome === 'undefined' || !chrome.runtime?.sendMessage) return '';
+                return await new Promise((resolve) => {
+                    chrome.runtime.sendMessage({ action: 'FETCH_PDF_BASE64', url: pdfObjUrl }, (res) => {
+                        if (!chrome.runtime.lastError && res?.ok && res.base64) {
+                            cachedPdfBase64 = res.base64;
+                            resolve(res.base64);
+                        } else {
+                            resolve('');
+                        }
+                    });
+                });
+            };
+
+            const autoPlaceSignatureByName = async (clickFinishAfter = false) => {
+                if (!myFullName) {
+                    setScStatus('⚠️ Không rõ họ tên giáo viên để tìm vị trí ký.');
+                    return false;
+                }
+                const ready = await injectHelperIntoSmartCaFrame();
+                if (!ready || !iframeEl?.contentWindow) {
+                    setScStatus('⏳ Khung ký số đang tải, vui lòng đợi thêm 1 giây rồi bấm lại.');
+                    return false;
+                }
+                setScStatus('📥 Đang nạp dữ liệu PDF để dò vị trí ký...');
+                const pdfBase64 = await fetchPdfBase64ViaBg();
+                iframeEl.contentWindow.postMessage({
+                    type: 'VNEDU_DNT_AUTOPLACE_SIG',
+                    teacherName: myFullName,
+                    pdfUrl: pdfSameOriginUrl,
+                    pdfObjUrl: pdfObjUrl,
+                    pdfBase64,
+                    clickFinish: clickFinishAfter === true
+                }, '*');
+                return true;
+            };
+
+            autoPlaceBtn.addEventListener('click', () => autoPlaceSignatureByName(false));
+
+            let hasTriggeredInitialAutoPlace = false;
+            iframeEl.addEventListener('load', () => {
+                try {
+                    const href = String(iframeEl.contentWindow?.location?.href || '');
+                    if (!href || href === 'about:blank') return;
+                } catch (_) {}
+                if (hasTriggeredInitialAutoPlace) return;
+                hasTriggeredInitialAutoPlace = true;
+                setScStatus('⏳ Đang tải trang PDF ký số...');
+                setTimeout(() => { autoPlaceSignatureByName(false); }, 800);
+            });
+
+            const closeModal = () => {
+                window.removeEventListener('message', onSmartCaMsg);
+                scOverlay.remove();
+                if (typeof onCloseCallback === 'function') onCloseCallback();
+            };
+            scCard.querySelector('#vnedu-dnt-smartca-close').addEventListener('click', closeModal);
+
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = `${origin}/v5/?call=app.kyso.serv.file.templateKySoSmartCA`;
+            form.target = iframeName;
+            form.style.display = 'none';
+            const fields = {
+                my_token: token,
+                id: fid,
+                list_file: listFilePayload,
+                src: '',
+                nam_hoc: year,
+                userid: String(smartCaCfg?.userid || '').trim(),
+                seri: String(smartCaCfg?.seri || '').trim(),
+                roleUserKs: '1'
+            };
+            Object.entries(fields).forEach(([k, v]) => {
+                const inp = document.createElement('input');
+                inp.type = 'hidden';
+                inp.name = k;
+                inp.value = v;
+                form.appendChild(inp);
+            });
+            document.body.appendChild(form);
+            form.submit();
+            setTimeout(() => form.remove(), 1500);
+        };
+
+        try {
+            const data = await fetchList();
+            const doc = document;
+            doc.getElementById('vnedu-dnt-kyso-files-modal')?.remove();
+
+            const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+
+            const overlay = doc.createElement('div');
+            overlay.id = 'vnedu-dnt-kyso-files-modal';
+            overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;font-family:"Segoe UI",Arial,sans-serif;';
+
+            const card = doc.createElement('div');
+            card.style.cssText = 'background:#ffffff;border-radius:10px;width:95vw;max-width:1180px;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.38);overflow:hidden;border:2px solid #6d28d9;';
+
+            const getRowId = (r) => String(r?.id ?? r?.file_id ?? r?.ho_so_id ?? '').trim();
+
+            const renderHistoryCellHtml = (histRows) => {
+                if (!Array.isArray(histRows) || histRows.length === 0) {
+                    return '<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11.5px;font-weight:700;background:#fef3c7;color:#b45309;border:1px solid #fde68a;">⏳ Chưa ký</span>';
+                }
+                const signers = [];
+                const seen = new Set();
+                let userSigned = false;
+                const tooltipLines = [];
+                for (const h of histRows) {
+                    const verRaw = h.version ?? h.phien_ban ?? h.ver ?? '';
+                    const verNum = verRaw !== '' && /^\d+$/.test(String(verRaw).trim()) ? parseInt(String(verRaw).trim(), 10) : -1;
+                    const sName = String(
+                        h.ten_nguoi_ky || h.nguoi_ky || h.full_name || h.fullname || h.ho_ten ||
+                        h.ten_giao_vien || h.giao_vien || h.user_name || h.ten_gv || h.ten_nguoi_thuc_hien || h.created_by_name || h.nguoi_tao || ''
+                    ).replace(/<[^>]+>/g, '').trim();
+                    const sNote = String(h.ghi_chu || h.note || h.hanh_dong || h.action || h.noi_dung || h.mo_ta || h.trang_thai || '').replace(/<[^>]+>/g, '').trim();
+                    const sSeri = String(h.tai_khoan_ky_so || h.seri || h.serial || h.serial_number || h.cert_serial || '').trim();
+                    const sSys = String(h.he_thong_ky_so || h.system || h.provider || '').trim();
+                    const sTime = String(h.thoi_gian_ky || h.ngay_ky || h.thoi_gian || h.created_at || h.ngay_tao || h.date || '').trim();
+                    const sUid = String(h.user_id ?? h.nguoi_ky_id ?? h.created_by ?? '').trim();
+
+                    // Phiên bản 0 / "Phiên bản mặc định" là bản gốc mới tải lên -> CHƯA KÝ!
+                    const isDefaultVer = (verNum === 0) || /phiên\s*bản\s*mặc\s*định/i.test(sNote);
+                    const isDeleted = /đã\s*xóa|xóa\s*phiên\s*bản|hủy/i.test(sNote);
+                    const isRealSigned = !isDefaultVer && !isDeleted && (
+                        verNum > 0 || Boolean(sSeri) || Boolean(sSys) || /ký\s*số\s*thành\s*công|đã\s*ký/i.test(sNote)
+                    );
+
+                    if (sName || sNote) {
+                        const verLbl = verNum >= 0 ? `v${verNum}` : '';
+                        tooltipLines.push([verLbl, sName, sSys, sTime, sNote].filter(Boolean).join(' • '));
+                    }
+
+                    if (isRealSigned) {
+                        const isMe = (sUid && sUid === String(uid)) || (myNameNorm && sName && normVnStr(sName).includes(myNameNorm));
+                        if (isMe) {
+                            userSigned = true;
+                            // Tự học Serial CTS từ chính lịch sử đã ký của người dùng nếu ô seri đang trống!
+                            if (sSeri && smartCaSeriInput && !smartCaSeriInput.value.trim()) {
+                                smartCaSeriInput.value = sSeri;
+                                persistSmartCa();
+                            }
+                        }
+                        if (sName && !seen.has(sName)) {
+                            seen.add(sName);
+                            signers.push(sName);
+                        }
+                    }
+                }
+                const tipAttr = esc(tooltipLines.join('\n'));
+                if (signers.length === 0 && !userSigned) {
+                    return `<div title="${tipAttr}" style="cursor:help;"><span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#fef3c7;color:#b45309;border:1px solid #fde68a;">⏳ Chưa ai ký</span></div>`;
+                }
+                const userBadge = userSigned
+                    ? '<span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#dcfce7;color:#15803d;border:1px solid #86efac;">✅ Bạn đã ký</span>'
+                    : '<span style="display:inline-block;padding:2px 7px;border-radius:999px;font-size:11px;font-weight:700;background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;">⏳ Bạn chưa ký</span>';
+                const namesHtml = signers.length > 0
+                    ? `<div style="font-size:11.5px;color:#047857;font-weight:600;margin-top:2px;">🔑 ${esc(signers.join(', '))}</div>`
+                    : '';
+                return `<div title="${tipAttr}" style="cursor:help;">${userBadge}${namesHtml}</div>`;
+            };
+
+            const renderRowsHtml = (rows) => {
+                if (!rows || rows.length === 0) {
+                    return '<tr><td colspan="6" style="text-align:center;color:#64748b;padding:20px;">Thư mục này chưa có tệp hồ sơ nào.</td></tr>';
+                }
+                return rows.map((r, idx) => {
+                    const fileId = getRowId(r);
+                    const name = r.ten_file || r.file_name || r.ten_ho_so || r.ten || r.name || r.title || '(Không tên)';
+                    const ngay = r.ngay_upload || r.upload_date || r.date_create || r.create_time || r.created_date || r.ngay_tao || r.created_at || r.ngay_gui || r.ngay_cap_nhat || r.thoi_gian || r.date || '—';
+                    const nguoi = r.fullname || r.full_name || r.ten_nguoi_upload || r.nguoi_upload || r.user_create || r.created_by_name || r.ten_nguoi_tao || r.nguoi_tao || r.ho_ten || r.ten_gv || r.created_by || '—';
+                    const rawUrl = r.url || r.file_url || r.link || r.path_file || '';
+                    const safeUrl = rawUrl && /^https?:\/\//i.test(rawUrl) ? rawUrl : (rawUrl && rawUrl.startsWith('/') ? `${origin}${rawUrl}` : '');
+                    const nameCell = `<a href="#" class="vnedu-kyso-preview-link" data-preview-id="${esc(fileId)}" data-preview-name="${esc(name)}" data-preview-url="${esc(safeUrl)}" style="color:#1d4ed8;font-weight:600;text-decoration:none;cursor:pointer;" title="Bấm để xem nhanh file PDF trong khung">📄 ${esc(name)}</a>`;
+                    return `<tr style="border-bottom:1px solid #e2e8f0;" data-file-id="${esc(fileId)}">` +
+                        `<td style="padding:7px 8px;text-align:center;color:#64748b;">${idx + 1}</td>` +
+                        `<td style="padding:7px 8px;">${nameCell}</td>` +
+                        `<td style="padding:7px 8px;white-space:nowrap;text-align:center;color:#475569;">${esc(ngay)}</td>` +
+                        `<td style="padding:7px 8px;text-align:center;white-space:nowrap;">` +
+                            `<button type="button" class="vnedu-kyso-sign-btn" data-sign-id="${esc(fileId)}" style="background:#eff6ff;color:#1d4ed8;border:1.5px solid #93c5fd;min-width:108px;justify-content:center;padding:6px 14px;white-space:nowrap;border-radius:7px;cursor:pointer;font-weight:700;font-size:13.5px;display:inline-flex;align-items:center;gap:7px;box-shadow:0 1px 2px rgba(37,99,235,0.12);" title="Mở ký số SmartCA cho tệp này"><svg width="22" height="22" viewBox="0 0 32 32" fill="none" style="flex-shrink:0;vertical-align:middle;"><g transform="rotate(-14 15 17)"><rect x="5" y="9" width="14" height="17" rx="1.6" fill="#527aa0" stroke="#355573" stroke-width="1.2"/></g><g transform="rotate(-8 16 16)"><rect x="8.5" y="6.5" width="15" height="19" rx="1.5" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/><path d="M11.5 11H18.5M11.5 14.5H17M11.5 18H16" stroke="#cbd5e1" stroke-width="1.3" stroke-linecap="round"/></g><path d="M23.2 5.2L26.2 6.8L19.6 19.4L16.6 17.8L23.2 5.2Z" fill="#527fa8" stroke="#2c4c6b" stroke-width="1.1" stroke-linejoin="round"/><path d="M24.2 3.3L27.2 4.9L26.2 6.8L23.2 5.2L24.2 3.3Z" fill="#c75c63" stroke="#8f363d" stroke-width="1"/><path d="M16.6 17.8L19.6 19.4L16.3 22.3L16.6 17.8Z" fill="#e8cfa8" stroke="#9a7b4f" stroke-width="0.9" stroke-linejoin="round"/><path d="M16.4 21.1L17.4 21.6L16.3 22.3L16.4 21.1Z" fill="#334155"/></svg><span>Ký số</span></button>` +
+                        `</td>` +
+                        `<td class="vnedu-kyso-hist-cell" data-hist-id="${esc(fileId)}" style="padding:7px 8px;">` +
+                            `<span style="font-size:11.5px;color:#64748b;">⏳ Đang kiểm tra...</span>` +
+                        `</td>` +
+                        `<td style="padding:7px 8px;text-align:center;white-space:nowrap;">` +
+                            `<button type="button" class="vnedu-kyso-del-btn" data-del-id="${esc(fileId)}" data-del-name="${esc(name)}" style="background:#fee2e2;color:#b91c1c;border:1px solid #fca5a5;padding:2px 7px;border-radius:4px;cursor:pointer;font-weight:600;font-size:11px;" title="Xoá tệp này khỏi thư mục ký số">Xoá</button>` +
+                        `</td>` +
+                        `</tr>`;
+                }).join('');
+            };
+
+            const loadAllHistories = async (rows) => {
+                const ids = (rows || []).map(getRowId).filter(Boolean);
+                let cursor = 0;
+                const worker = async () => {
+                    while (cursor < ids.length) {
+                        const fid = ids[cursor++];
+                        try {
+                            const hRows = await fetchFileHistory(fid);
+                            const cell = card.querySelector(`.vnedu-kyso-hist-cell[data-hist-id="${CSS.escape(fid)}"]`);
+                            if (cell) cell.innerHTML = renderHistoryCellHtml(hRows);
+                        } catch (_) {
+                            const cell = card.querySelector(`.vnedu-kyso-hist-cell[data-hist-id="${CSS.escape(fid)}"]`);
+                            if (cell) cell.innerHTML = '<span style="font-size:11.5px;color:#94a3b8;">—</span>';
+                        }
+                    }
+                };
+                await Promise.all(Array.from({ length: Math.min(6, ids.length) }, worker));
+            };
+
+            card.innerHTML = `
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;background:linear-gradient(135deg,#6d28d9,#4f46e5);color:#fff;gap:10px;">
+                    <div style="min-width:0;">
+                        <div style="font-size:15px;font-weight:700;">📂 Hồ sơ trong thư mục ký số</div>
+                        <div style="font-size:12px;opacity:0.92;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" title="${esc(folderPath)}">${esc(folderPath)}</div>
+                    </div>
+                    <div style="display:flex;align-items:center;gap:8px;flex-shrink:0;">
+                        <button type="button" id="vnedu-kyso-refresh" style="background:#059669;color:#fff;border:none;padding:6px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">🔄 Làm mới</button>
+                        <button type="button" id="vnedu-kyso-close" style="background:#dc2626;color:#fff;border:none;padding:6px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">✕ Đóng</button>
+                    </div>
+                </div>
+                <div id="vnedu-kyso-meta" style="padding:7px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12.5px;font-weight:600;color:#334155;">Tổng cộng: ${data.rows.length} / ${data.total} tệp (ID thư mục: ${esc(folderId)})</div>
+                <div style="padding:6px 16px;background:#f5f3ff;border-bottom:1px solid #ddd6fe;display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;">
+                    <span style="font-weight:700;color:#6d28d9;white-space:nowrap;">🔑 SmartCA:</span>
+                    <input type="text" id="vnedu-smartca-userid" placeholder="Tài khoản SmartCA (CCCD)" style="width:165px;padding:3px 7px;border:1px solid #c4b5fd;border-radius:5px;font-size:12px;background:#fff;">
+                    <input type="text" id="vnedu-smartca-seri" placeholder="Serial CTS (tự nhớ sau khi nhập)" style="flex:1;min-width:210px;padding:3px 7px;border:1px solid #c4b5fd;border-radius:5px;font-size:12px;background:#fff;">
+                    <span style="color:#64748b;font-size:11.5px;">(Tự động lưu cho các lần ký sau)</span>
+                </div>
+                <div style="flex:1;overflow:auto;padding:12px 16px;background:#fff;">
+                    <table style="width:100%;border-collapse:collapse;font-size:13px;">
+                        <thead>
+                            <tr style="background:#f1f5f9;border-bottom:2px solid #cbd5e1;text-align:left;">
+                                <th style="padding:8px;width:42px;text-align:center;">STT</th>
+                                <th style="padding:8px;">Tên tệp / Hồ sơ</th>
+                                <th style="padding:8px;width:148px;text-align:center;">Ngày upload</th>
+                                <th style="padding:8px;width:128px;text-align:center;">Ký số</th>
+                                <th style="padding:8px;width:260px;">Lịch sử ký</th>
+                                <th style="padding:8px;width:60px;text-align:center;">Xoá</th>
+                            </tr>
+                        </thead>
+                        <tbody id="vnedu-kyso-tbody">${renderRowsHtml(data.rows)}</tbody>
+                    </table>
+                </div>`;
+
+            overlay.appendChild(card);
+            doc.body.appendChild(overlay);
+
+            loadAllHistories(data.rows);
+
+            overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+            card.querySelector('#vnedu-kyso-close').addEventListener('click', () => overlay.remove());
+
+            const tbodyEl = card.querySelector('#vnedu-kyso-tbody');
+            const metaEl = card.querySelector('#vnedu-kyso-meta');
+            const smartCaUserInput = card.querySelector('#vnedu-smartca-userid');
+            const smartCaSeriInput = card.querySelector('#vnedu-smartca-seri');
+
+            const detectedSc = detectSmartCaFromBrowser();
+            const savedSc = st.kySoSmartCaConfig || {};
+            const cleanSavedUid = (savedSc.userid && String(savedSc.userid).trim() !== String(uid)) ? String(savedSc.userid).trim() : '';
+            const cleanDetUid = (detectedSc.userid && String(detectedSc.userid).trim() !== String(uid)) ? String(detectedSc.userid).trim() : '';
+            if (smartCaUserInput) smartCaUserInput.value = cleanSavedUid || cleanDetUid || '';
+            if (smartCaSeriInput) smartCaSeriInput.value = savedSc.seri || detectedSc.seri || '';
+            const persistSmartCa = () => {
+                safeStorageSet({
+                    kySoSmartCaConfig: {
+                        userid: (smartCaUserInput?.value || '').trim(),
+                        seri: (smartCaSeriInput?.value || '').trim()
+                    }
+                });
+            };
+            if (smartCaUserInput) smartCaUserInput.addEventListener('input', persistSmartCa);
+            if (smartCaSeriInput) smartCaSeriInput.addEventListener('input', persistSmartCa);
+
+            const ensureSmartCaCredentials = async () => {
+                let u = (smartCaUserInput?.value || '').trim();
+                let s = (smartCaSeriInput?.value || '').trim();
+                if (!u || !s) {
+                    const fromApi = await fetchSmartCaCredentialsFromVnEdu();
+                    if (!u && fromApi.userid) { u = fromApi.userid; if (smartCaUserInput) smartCaUserInput.value = u; }
+                    if (!s && fromApi.seri) { s = fromApi.seri; if (smartCaSeriInput) smartCaSeriInput.value = s; }
+                    if (u || s) persistSmartCa();
+                }
+                return { userid: u, seri: s };
+            };
+            // Tự động tải thông tin thuê bao SmartCA từ vnEdu ngay khi mở cửa sổ
+            ensureSmartCaCredentials();
+
+            const openQuickPdfPreviewModal = async (fid, fileName, fallbackUrl = '') => {
+                doc.getElementById('vnedu-dnt-pdf-preview-modal')?.remove();
+                const pvOverlay = doc.createElement('div');
+                pvOverlay.id = 'vnedu-dnt-pdf-preview-modal';
+                pvOverlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.72);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:16px;font-family:"Segoe UI",Arial,sans-serif;';
+
+                const pvCard = doc.createElement('div');
+                pvCard.style.cssText = 'background:#ffffff;border-radius:10px;width:95vw;height:92vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,0.48);overflow:hidden;border:2px solid #0284c7;';
+                pvCard.innerHTML = `
+                    <div style="display:flex;align-items:center;justify-content:space-between;padding:8px 14px;background:linear-gradient(135deg,#0369a1,#0284c7);color:#fff;gap:10px;flex-shrink:0;">
+                        <div style="min-width:0;font-size:13.5px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">📄 Xem nhanh PDF — ${esc(fileName || ('ID ' + fid))}</div>
+                        <button type="button" id="vnedu-dnt-pv-close" style="background:#dc2626;color:#fff;border:none;padding:5px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;flex-shrink:0;">✕ Đóng</button>
+                    </div>
+                    <div id="vnedu-dnt-pv-loading" style="padding:18px;text-align:center;font-size:13px;color:#475569;font-weight:600;">⏳ Đang tải file PDF để xem nhanh...</div>
+                    <iframe id="vnedu-dnt-pv-iframe" style="display:none;flex:1;width:100%;height:100%;border:none;background:#525659;"></iframe>
+                `;
+                pvOverlay.appendChild(pvCard);
+                doc.body.appendChild(pvOverlay);
+
+                let blobUrlToRevoke = '';
+                const closePv = () => {
+                    if (blobUrlToRevoke) { try { URL.revokeObjectURL(blobUrlToRevoke); } catch (_) {} }
+                    pvOverlay.remove();
+                };
+                pvOverlay.addEventListener('click', (ev) => { if (ev.target === pvOverlay) closePv(); });
+                pvCard.querySelector('#vnedu-dnt-pv-close').addEventListener('click', closePv);
+
+                const loadEl = pvCard.querySelector('#vnedu-dnt-pv-loading');
+                const ifrEl = pvCard.querySelector('#vnedu-dnt-pv-iframe');
+
+                try {
+                    // Đồng bộ trạng thái ký số SmartCA nếu tệp vừa được duyệt trên điện thoại
+                    try {
+                        await fetch(`${origin}/v5/?call=app.kyso.serv.file.checkFileKySo&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`, {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: new URLSearchParams({ my_token: token, my_user_id: String(uid), app_nam_hoc: year, id: String(fid) }).toString()
+                        });
+                    } catch (_) {}
+                    const res = await callSignFileKySo(fid);
+                    const fileList = Array.isArray(res.parsed?.data?.data)
+                        ? res.parsed.data.data
+                        : (Array.isArray(res.parsed?.data) ? res.parsed.data : []);
+                    const fm = fileList[0] || {};
+                    const objUrl = String(fm.url_obj || '').trim();
+                    const fileUrl = String(fm.url_file || fallbackUrl || '').trim();
+
+                    let shown = false;
+                    if (objUrl && typeof chrome !== 'undefined' && chrome.runtime?.sendMessage) {
+                        const b64Res = await new Promise((resolve) => {
+                            chrome.runtime.sendMessage({ action: 'FETCH_PDF_BASE64', url: objUrl }, (r) => {
+                                resolve(!chrome.runtime.lastError && r?.ok && r.base64 ? r.base64 : '');
+                            });
+                        });
+                        if (b64Res) {
+                            const bin = atob(b64Res);
+                            const u8 = new Uint8Array(bin.length);
+                            for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+                            const blob = new Blob([u8], { type: 'application/pdf' });
+                            blobUrlToRevoke = URL.createObjectURL(blob);
+                            ifrEl.src = blobUrlToRevoke;
+                            ifrEl.style.display = 'block';
+                            loadEl.style.display = 'none';
+                            shown = true;
+                        }
+                    }
+                    if (!shown && fileUrl) {
+                        ifrEl.src = fileUrl;
+                        ifrEl.style.display = 'block';
+                        loadEl.style.display = 'none';
+                        shown = true;
+                    }
+                    if (!shown) {
+                        loadEl.style.color = '#dc2626';
+                        loadEl.textContent = '❌ Không tìm thấy đường dẫn file PDF để xem nhanh.';
+                    }
+                } catch (err) {
+                    loadEl.style.color = '#dc2626';
+                    loadEl.textContent = '❌ Lỗi tải PDF: ' + (err?.message || 'Không xác định');
+                }
+            };
+
+            tbodyEl.addEventListener('click', async (e) => {
+                const pvLink = e.target.closest('.vnedu-kyso-preview-link');
+                if (pvLink) {
+                    e.preventDefault();
+                    const fid = pvLink.getAttribute('data-preview-id');
+                    const fname = pvLink.getAttribute('data-preview-name') || '';
+                    const furl = pvLink.getAttribute('data-preview-url') || '';
+                    if (fid) openQuickPdfPreviewModal(fid, fname, furl);
+                    return;
+                }
+                const delBtn = e.target.closest('.vnedu-kyso-del-btn');
+                if (delBtn && !delBtn.disabled) {
+                    const fid = delBtn.getAttribute('data-del-id');
+                    const fname = delBtn.getAttribute('data-del-name') || ('ID ' + fid);
+                    if (!fid) return;
+                    if (!window.confirm(`Bạn có chắc muốn xoá tệp "${fname}" khỏi thư mục ký số không?`)) return;
+                    delBtn.disabled = true;
+                    delBtn.textContent = '⏳...';
+                    try {
+                        const numId = /^\d+$/.test(fid) ? Number(fid) : fid;
+                        const delUrl = `${origin}/v5/?call=app.kyso.serv.file.delete&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+                        const delBody = new URLSearchParams({
+                            my_token: token,
+                            my_user_id: String(uid),
+                            app_nam_hoc: year,
+                            list_id: JSON.stringify([numId]),
+                            folder_id: folderId
+                        });
+                        const dResp = await fetch(delUrl, {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: delBody.toString()
+                        });
+                        const dTxt = await dResp.text();
+                        let dJson = null;
+                        try { dJson = JSON.parse(dTxt); } catch (_) {}
+                        if (dResp.ok && !(dJson && (dJson.success === false || dJson.ok === false || dJson.error))) {
+                            const rowEl = delBtn.closest('tr');
+                            if (rowEl) rowEl.remove();
+                            const remain = tbodyEl.querySelectorAll('tr[data-file-id]').length;
+                            metaEl.textContent = `✅ Đã xoá "${fname}" • Còn lại: ${remain} tệp (ID thư mục: ${folderId})`;
+                        } else {
+                            const errMsg = dJson?.msg || dJson?.message || dJson?.error || `Xoá thất bại (HTTP ${dResp.status})`;
+                            metaEl.textContent = `❌ ${errMsg}`;
+                            delBtn.disabled = false;
+                            delBtn.textContent = 'Xoá';
+                        }
+                    } catch (err) {
+                        metaEl.textContent = `❌ Lỗi xoá tệp: ${err?.message || 'Không xác định'}`;
+                        delBtn.disabled = false;
+                        delBtn.textContent = 'Xoá';
+                    }
+                    return;
+                }
+                const btn = e.target.closest('.vnedu-kyso-sign-btn');
+                if (!btn || btn.disabled) return;
+                const fid = btn.getAttribute('data-sign-id');
+                if (!fid) return;
+                btn.disabled = true;
+                btn.textContent = '⏳...';
+                try {
+                    const res = await callSignFileKySo(fid);
+                    const fileList = Array.isArray(res.parsed?.data?.data)
+                        ? res.parsed.data.data
+                        : (Array.isArray(res.parsed?.data) ? res.parsed.data : []);
+                    const fileMeta = fileList[0] || { id: fid, version: '0', itype: 'pdf' };
+                    if (res.ok && res.parsed?.success !== false) {
+                        const scCfg = await ensureSmartCaCredentials();
+                        if (!scCfg.userid || !scCfg.seri) {
+                            btn.textContent = '⚠️ Thiếu SmartCA';
+                            btn.style.background = '#d97706'; btn.style.color = '#fff';
+                            metaEl.textContent = '⚠️ Thiếu Tài khoản SmartCA (CCCD) hoặc Serial CTS — hãy điền vào 2 ô màu tím phía trên rồi bấm Ký lại.';
+                            if (!scCfg.userid && smartCaUserInput) smartCaUserInput.focus();
+                            else if (!scCfg.seri && smartCaSeriInput) smartCaSeriInput.focus();
+                        } else {
+                            persistSmartCa();
+                            openTemplateKySoSmartCA(fileMeta, scCfg, async () => {
+                                try {
+                                    const hRows = await fetchFileHistory(fid);
+                                    const cell = card.querySelector(`.vnedu-kyso-hist-cell[data-hist-id="${CSS.escape(fid)}"]`);
+                                    if (cell) cell.innerHTML = renderHistoryCellHtml(hRows);
+                                } catch (_) {}
+                            });
+                            btn.textContent = '✅ Đã mở ký';
+                            btn.style.background = '#059669'; btn.style.color = '#fff';
+                            metaEl.textContent = `✍️ Đã mở giao diện ký số SmartCA cho "${fileMeta.name || ('ID ' + fid)}". Sau khi ký xong bấm "✕ Đóng & Cập nhật".`;
+                        }
+                    } else {
+                        const errMsg = res.parsed?.msg || res.parsed?.message || res.parsed?.error || `Lỗi tải thông tin ký số (HTTP ${res.status})`;
+                        btn.textContent = '❌ Lỗi';
+                        btn.style.background = '#dc2626'; btn.style.color = '#fff';
+                        metaEl.textContent = `❌ ${errMsg}`;
+                    }
+                } catch (err) {
+                    btn.textContent = '❌ Lỗi';
+                    btn.style.background = '#dc2626'; btn.style.color = '#fff';
+                    metaEl.textContent = `❌ ${err?.message || 'Lỗi kết nối ký số.'}`;
+                }
+                setTimeout(() => {
+                    btn.disabled = false;
+                    btn.innerHTML = '<svg width="22" height="22" viewBox="0 0 32 32" fill="none" style="flex-shrink:0;vertical-align:middle;"><g transform="rotate(-14 15 17)"><rect x="5" y="9" width="14" height="17" rx="1.6" fill="#527aa0" stroke="#355573" stroke-width="1.2"/></g><g transform="rotate(-8 16 16)"><rect x="8.5" y="6.5" width="15" height="19" rx="1.5" fill="#ffffff" stroke="#94a3b8" stroke-width="1.2"/><path d="M11.5 11H18.5M11.5 14.5H17M11.5 18H16" stroke="#cbd5e1" stroke-width="1.3" stroke-linecap="round"/></g><path d="M23.2 5.2L26.2 6.8L19.6 19.4L16.6 17.8L23.2 5.2Z" fill="#527fa8" stroke="#2c4c6b" stroke-width="1.1" stroke-linejoin="round"/><path d="M24.2 3.3L27.2 4.9L26.2 6.8L23.2 5.2L24.2 3.3Z" fill="#c75c63" stroke="#8f363d" stroke-width="1"/><path d="M16.6 17.8L19.6 19.4L16.3 22.3L16.6 17.8Z" fill="#e8cfa8" stroke="#9a7b4f" stroke-width="0.9" stroke-linejoin="round"/><path d="M16.4 21.1L17.4 21.6L16.3 22.3L16.4 21.1Z" fill="#334155"/></svg><span>Ký số</span>';
+                    btn.style.background = '#eff6ff';
+                    btn.style.color = '#1d4ed8';
+                }, 2000);
+            });
+
+            const refreshBtn = card.querySelector('#vnedu-kyso-refresh');
+            refreshBtn.addEventListener('click', async () => {
+                refreshBtn.disabled = true;
+                refreshBtn.textContent = '⏳ Đang tải...';
+                try {
+                    const fresh = await fetchList();
+                    tbodyEl.innerHTML = renderRowsHtml(fresh.rows);
+                    metaEl.textContent = `Tổng cộng: ${fresh.rows.length} / ${fresh.total} tệp (ID thư mục: ${folderId}) • Cập nhật lúc ${new Date().toLocaleTimeString('vi-VN', { hour12: false })}`;
+                    loadAllHistories(fresh.rows);
+                } catch (_) {}
+                refreshBtn.disabled = false;
+                refreshBtn.textContent = '🔄 Làm mới';
+            });
+
+            return { ok: true, count: data.rows.length, total: data.total };
+        } catch (err) {
+            return { ok: false, error: err?.message || 'Lỗi mở danh sách tệp trong thư mục.' };
+        }
+    }
+
+    async function ketChuyenLbgToKySo(options = {}) {
+        const st = await new Promise(r => safeStorageGet(['loginInfo', 'schoolClassesInfo', 'schoolWeeks', 'lbgKhdhData', 'lbgConfig'], r));
+        const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+        const token = info?.myToken || '';
+        const uid = info?.myUserId || '';
+        const year = String(info?.namHoc || new Date().getFullYear()).trim();
+        if (!token || !uid) return { ok: false, error: 'Chưa có token đăng nhập vnEdu. Hãy F5 trang vnEdu.' };
+
+        const folderId = String(options.folderId || '').trim();
+        const tuanHoc = parseInt(options.tuanHoc, 10) || 0;
+        if (!folderId) return { ok: false, error: 'Vui lòng chọn thư mục kết chuyển trước.' };
+        if (!tuanHoc || tuanHoc < 1) return { ok: false, error: 'Vui lòng chọn tuần Lịch báo giảng hợp lệ.' };
+
+        let gvId = String(info?.giaoVienId || '').trim();
+        if (!gvId) {
+            const hr = st.schoolClassesInfo?.homeroomClasses || [];
+            if (hr[0]?.gvId) gvId = String(hr[0].gvId).trim();
+        }
+        if (!gvId) return { ok: false, error: 'Chưa có mã giáo viên (giaoVienId). Hãy vào tab Info bấm "Quét lại thông tin".' };
+
+        const allCls = st.schoolClassesInfo?.classes || [];
+        const firstKhoi = parseInt(String(allCls[0]?.khoi || '6'), 10) || 6;
+        const capHoc = firstKhoi >= 10 ? '3' : (firstKhoi <= 5 ? '1' : '2');
+
+        // Xác định ngày ký/xuất (ưu tiên người dùng nhập -> Thứ 2 của tuần từ schoolWeeks/LBG -> hôm nay)
+        const fmtDate = (d) => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+        let ngayKy = String(options.ngayKy || '').trim();
+        if (!/^\d{2}\/\d{2}\/\d{4}$/.test(ngayKy)) {
+            const swList = Array.isArray(st.schoolWeeks) ? st.schoolWeeks : (st.schoolWeeks?.weeks || []);
+            const swMatch = swList.find(w => Number(w?.tuan || w?.week || w?.id) === tuanHoc);
+            if (swMatch?.tuNgay && /^\d{2}\/\d{2}\/\d{4}$/.test(String(swMatch.tuNgay).trim())) {
+                ngayKy = String(swMatch.tuNgay).trim();
+            } else if (swMatch?.startMs) {
+                const d = new Date(swMatch.startMs);
+                ngayKy = `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+            } else {
+                const lbgMatch = (st.lbgKhdhData?.lessons || []).find(l => parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10) === tuanHoc && l.ngayFull);
+                ngayKy = lbgMatch?.ngayFull || fmtDate(new Date());
+            }
+        }
+
+        const cfg = options.lbgConfig || st.lbgConfig || {};
+        const cb = cfg.checkboxes || {};
+        const flag = (label, defVal) => (cb[label] !== undefined ? (cb[label] ? '1' : '0') : (defVal ? '1' : '0'));
+
+        const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+            ? window.location.origin
+            : 'https://vnedu.vn';
+
+        const qs = new URLSearchParams({
+            call: 'edu.lich_bao_giang.exportPDF',
+            namHoc: year,
+            capHoc,
+            giaoVienId: gvId,
+            tuanHoc: String(tuanHoc),
+            kieu: '2',
+            size: '0',
+            buoi: '0',
+            orientation: '0',
+            ngay_bgh: ngayKy,
+            ngay_xuat: ngayKy,
+            chuc_vu: cfg.chucVuBGH || 'Phó Hiệu trưởng',
+            chuc_vu_cm: cfg.chucVuTCM || 'Tổ trưởng chuyên môn',
+            ngay_ttcm: ngayKy,
+            ho_ten_ky: cfg.tenBGH || '',
+            ho_ten_ky_cm: cfg.tenTCM || '',
+            isAllKhoi: 'true',
+            isBoCacBuoiKhongCoTiet: flag('Bỏ các các buổi không có tiết', true),
+            isAnCotPhanMon: flag('Ẩn cột phân môn', false),
+            isHienThiNhanXetLD: flag('Hiển thị phần nhận xét của Lãnh đạo', true),
+            isHienThiNhanXetTCM: flag('Hiển thị phần nhận xét của Tổ chuyên môn', true),
+            isHienThiGVKy: flag('Hiển thị phần Giáo viên ký', true),
+            isHienThiTCMKy: flag('Hiển thị phần TCM ký', true),
+            isHienThiLDKy: flag('Hiển thị phần Lãnh đạo ký', true),
+            app_nam_hoc: year,
+            my_token: token
+        });
+
+        const postBody = new URLSearchParams({
+            my_token: token,
+            my_user_id: String(uid),
+            app_nam_hoc: year,
+            folder_id: folderId,
+            ket_chuyen: '1'
+        });
+
+        try {
+            const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: postBody.toString()
+            });
+            const rawTxt = await resp.text();
+            if (!resp.ok) {
+                return { ok: false, error: `Máy chủ vnEdu trả lỗi HTTP ${resp.status}.` };
+            }
+            let parsed = null;
+            try { parsed = JSON.parse(rawTxt); } catch (_) {}
+            if (parsed && (parsed.success === false || parsed.ok === false || parsed.error)) {
+                return { ok: false, error: parsed.msg || parsed.message || parsed.error || 'Kết chuyển thất bại.' };
+            }
+            if (!parsed && /"success"\s*:\s*false|lỗi|error/i.test(rawTxt.slice(0, 180))) {
+                return { ok: false, error: rawTxt.replace(/<[^>]+>/g, '').trim().slice(0, 140) || 'Kết chuyển thất bại.' };
+            }
+            const msg = parsed?.msg || parsed?.message || `Đã kết chuyển LBG Tuần ${tuanHoc} (${ngayKy}) thành công!`;
+            return { ok: true, message: msg, tuanHoc, ngayKy, folderId };
+        } catch (err) {
+            return { ok: false, error: err?.message || 'Lỗi kết nối khi kết chuyển Lịch báo giảng.' };
+        }
+    }
+
+    async function fetchSignedSdbFromVnEdu(options = {}) {
+        if (isFetchingSdbSigned && activeSdbFetchPromise && !options.forceFullRescan) {
+            return await activeSdbFetchPromise;
+        }
+        if (isFetchingSdbSigned) return { ok: false, error: 'Đang tải Sổ đầu bài...' };
+        const info = latestLoginInfoFromPage || (await new Promise(r => safeStorageGet(['loginInfo'], d => r(d.loginInfo || null))));
+        const token = info?.myToken || '';
+        const year = String(info?.namHoc || new Date().getFullYear()).trim();
+        if (!token) return { ok: false, error: 'Chưa có token đăng nhập vnEdu. Hãy F5 trang vnEdu.' };
+
+        const st = await new Promise(r => safeStorageGet(['schoolClassesInfo', 'lbgKhdhData', 'vneduRows', 'savedConfig', 'sdbWeekCache', 'sdbSalaryConfig'], r));
+        let allClasses = st.schoolClassesInfo?.classes || [];
+        if (allClasses.length === 0 && info?.myUserId) {
+            const fetched = await fetchAllClassesFromVnEdu(info);
+            allClasses = fetched?.classes || [];
+        }
+        if (allClasses.length === 0) {
+            return { ok: false, error: 'Chưa có danh sách lớp & ID lớp. Hãy vào tab Info bấm "Quét lại thông tin".' };
+        }
+
+        const teacherName = (options.teacherName || info?.hoTen || st.savedConfig?.tenGiaoVien || '').trim();
+        const scanAllSchool = options.scanAllSchool === true;
+        const forceFullRescan = options.forceFullRescan === true;
+        const rangeMode = options.rangeMode || 'all';
+        const weekCache = (!forceFullRescan && st.sdbWeekCache && typeof st.sdbWeekCache === 'object') ? { ...st.sdbWeekCache } : {};
+
+        isFetchingSdbSigned = true;
+        sdbAbortController = new AbortController();
+        const abortSignal = sdbAbortController.signal;
+        const tStart = performance.now();
+        const startedAtEpoch = Date.now();
+        const runFetch = (async () => {
+        try {
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'https://vnedu.vn';
+
+            let tuTuan = parseInt(options.tuTuan, 10) || 1;
+            let denTuan = parseInt(options.denTuan, 10) || 18;
+            const sw = await fetchSchoolWeeksFromVnEdu(info, false);
+            if (rangeMode !== 'range') {
+                tuTuan = 1;
+                denTuan = await fetchCurrentWeekFromVnEdu(origin, token, year, sw, st.lbgKhdhData?.lessons || []);
+            }
+            if (denTuan < tuTuan) { const tmp = tuTuan; tuTuan = denTuan; denTuan = tmp; }
+
+            // Helper phân tích ngày dd/mm/yyyy hoặc dd/mm sang mốc 00:00 địa phương để so khớp ngày ký cuối cùng
+            const schoolYearStart = parseInt(String(year || '').match(/\d{4}/)?.[0] || '', 10) || new Date().getFullYear();
+            const nowLocal = new Date();
+            const todayStartMs = new Date(nowLocal.getFullYear(), nowLocal.getMonth(), nowLocal.getDate()).getTime();
+            const parseVnDateDayMs = (raw) => {
+                const s = String(raw || '').trim();
+                if (!s) return 0;
+                const mFull = s.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+                if (mFull) {
+                    const dd = parseInt(mFull[1], 10);
+                    const mm = parseInt(mFull[2], 10);
+                    let yy = parseInt(mFull[3], 10);
+                    if (yy < 100) yy += 2000;
+                    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+                        return new Date(yy, mm - 1, dd).getTime();
+                    }
+                }
+                const mIso = s.match(/(\d{4})-(\d{1,2})-(\d{1,2})/);
+                if (mIso) {
+                    return new Date(parseInt(mIso[1], 10), parseInt(mIso[2], 10) - 1, parseInt(mIso[3], 10)).getTime();
+                }
+                const mShort = s.match(/(\d{1,2})[\/\-.](\d{1,2})/);
+                if (mShort) {
+                    const dd = parseInt(mShort[1], 10);
+                    const mm = parseInt(mShort[2], 10);
+                    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+                        const yy = mm >= 8 ? schoolYearStart : (schoolYearStart + 1);
+                        return new Date(yy, mm - 1, dd).getTime();
+                    }
+                }
+                return 0;
+            };
+            const parseThuNumLocal = (raw) => {
+                const s = String(raw || '').toLowerCase();
+                if (/chủ\s*nhật|chu\s*nhat|\bcn\b/.test(s)) return 8;
+                const m = s.match(/\b([2-8])\b/);
+                return m ? parseInt(m[1], 10) : 0;
+            };
+
+            // Tối ưu 1: Lập danh sách (Lớp, Tuần) & ngày cuối LBG từng tuần để kiểm tra tuần cũ đã tải đủ chưa
+            const lbgPairs = new Set();
+            const lbgClassSet = new Set();
+            const lbgMaxDateByWeek = {};
+            const lbgMaxThuByWeek = {};
+            const lbgCountByWeek = {};
+            (st.lbgKhdhData?.lessons || []).forEach(l => {
+                const lop = String(l.lop || '').trim().toUpperCase();
+                const wk = parseInt(String(l.weekKey || '').replace(/\D/g, ''), 10);
+                if (lop) {
+                    lbgClassSet.add(lop);
+                    if (wk >= 1 && wk <= 40) {
+                        lbgPairs.add(`${lop}||${wk}`);
+                        lbgCountByWeek[wk] = (lbgCountByWeek[wk] || 0) + 1;
+                        const dMs = parseVnDateDayMs(l.ngayFull || l.ngay);
+                        if (dMs > (lbgMaxDateByWeek[wk] || 0)) lbgMaxDateByWeek[wk] = dMs;
+                        const tNum = parseInt(l.thuNum, 10) || parseThuNumLocal(l.thu);
+                        if (tNum > (lbgMaxThuByWeek[wk] || 0)) lbgMaxThuByWeek[wk] = tNum;
+                    }
+                }
+            });
+            const swEndMsByWeek = {};
+            (sw?.weeks || []).forEach(wObj => {
+                const wn = parseInt(wObj.tuan || wObj.week || wObj.id, 10);
+                const endMs = parseVnDateDayMs(wObj.denNgay || wObj.endDate || wObj.to || '');
+                if (wn >= 1 && endMs > 0) swEndMsByWeek[wn] = endMs;
+            });
+            const homeroomSet = new Set((st.schoolClassesInfo?.homeroomClasses || []).map(h => String(h.tenLop || '').toUpperCase()));
+            const extraConfigClasses = new Set();
+            (st.vneduRows || []).forEach(r => {
+                String(r.lopDay || '').split(',').map(s => s.trim().toUpperCase()).filter(Boolean).forEach(c => extraConfigClasses.add(c));
+            });
+
+            let targetClasses = allClasses;
+            if (!scanAllSchool) {
+                const myClassSet = new Set([...lbgClassSet, ...homeroomSet, ...extraConfigClasses]);
+                if (myClassSet.size > 0) {
+                    const filtered = allClasses.filter(c => myClassSet.has(String(c.tenLop || '').toUpperCase()));
+                    if (filtered.length > 0) targetClasses = filtered;
+                }
+            }
+
+            // Tối ưu 2 (Ra-đa MAU_2): Quét song song thongke.exportExcel (mau=2, ~130ms/tuần) để biết chính xác
+            // các cặp (Lớp x Tuần) thực sự có tiết của giáo viên -> bỏ qua toàn bộ lớp/tuần trống!
+            const radarPairs = new Set();       // "LOP||TUAN"
+            const radarVerifiedWeeks = new Set();
+            const uidForRadar = String(info?.myUserId || '').trim();
+            const teacherNormForRadar = normVnStr(teacherName);
+
+            // Xác định các tuần cần tải tươi:
+            // - Luôn tải tuần hiện tại (denTuan)
+            // - Với các tuần trước (< denTuan): kiểm tra cache đã đủ lớp chưa & ngày ký cuối cùng đã khớp
+            //   ngày cuối LBG của tuần đó (hoặc ngày hiện tại) chưa. Nếu khớp rồi -> dùng cache, không tải lại!
+            const isBgAuto = options.isBgAuto === true;
+            const weekNeedsRefresh = new Set();
+            const weeksToRadar = [];
+            for (let w = tuTuan; w <= denTuan; w++) {
+                // Thủ công: luôn tải tươi tuần hiện tại (denTuan). Tự tải nền (isBgAuto): kiểm tra cả tuần hiện tại!
+                let needWeek = forceFullRescan || (!isBgAuto && w >= denTuan);
+                if (!needWeek) {
+                    let missingCache = false;
+                    let maxSignedDateMs = 0;
+                    let maxSignedThu = 0;
+                    let cachedCount = 0;
+                    for (const cls of targetClasses) {
+                        const ck = `v2|${year}|${cls.id}|${w}|${teacherName.toLowerCase()}`;
+                        if (!Array.isArray(weekCache[ck])) { missingCache = true; break; }
+                        for (const item of weekCache[ck]) {
+                            cachedCount++;
+                            const dMs = parseVnDateDayMs(item.ngayFull || item.ngay);
+                            if (dMs > maxSignedDateMs) maxSignedDateMs = dMs;
+                            const tNum = parseThuNumLocal(item.thu);
+                            if (tNum > maxSignedThu) maxSignedThu = tNum;
+                        }
+                    }
+                    if (missingCache) {
+                        needWeek = true;
+                    } else {
+                        const lbgCnt = lbgCountByWeek[w] || 0;
+                        if (lbgCnt > 0) {
+                            const lbgMaxDate = lbgMaxDateByWeek[w] || 0;
+                            const lbgMaxThu = lbgMaxThuByWeek[w] || 0;
+                            if (lbgMaxDate > 0) {
+                                const targetDateMs = Math.min(lbgMaxDate, todayStartMs);
+                                if (maxSignedDateMs < targetDateMs) needWeek = true;
+                            } else if (lbgMaxThu > 0) {
+                                if (maxSignedThu < lbgMaxThu || cachedCount < lbgCnt) needWeek = true;
+                            }
+                        } else if (w >= denTuan) {
+                            // Tự tải nền tuần hiện tại khi chưa có LBG: chỉ bỏ qua nếu ngày ký cuối >= hôm nay
+                            if (maxSignedDateMs < todayStartMs) needWeek = true;
+                        } else if (w === denTuan - 1) {
+                            // Không có LBG cho tuần trước: kiểm tra xem tuần trước đã được tải sau khi hết tuần (hoặc khớp hôm nay) chưa
+                            const metaKey = `__meta|${year}|${w}|${teacherName.toLowerCase()}`;
+                            const metaFetchedAt = Number(weekCache[metaKey]?.fetchedAtMs || 0);
+                            const wkEndMs = swEndMsByWeek[w] || 0;
+                            if (maxSignedDateMs < todayStartMs) {
+                                if (!metaFetchedAt || (wkEndMs > 0 && metaFetchedAt < wkEndMs + 86400000)) {
+                                    needWeek = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (needWeek) {
+                    weekNeedsRefresh.add(w);
+                    weeksToRadar.push(w);
+                }
+            }
+
+            // Tự tải nền: nếu tất cả các tuần (kể cả tuần hiện tại) đều đã khớp ngày cuối LBG hoặc bằng hôm nay -> bỏ qua luôn!
+            if (isBgAuto && !forceFullRescan && weekNeedsRefresh.size === 0) {
+                console.log('⏭️ [VnEdu Tools - DNT] Tự tải nền SĐB: bỏ qua vì ngày ký cuối cùng đã khớp ngày cuối LBG tuần hiện tại hoặc hôm nay.');
+                return { ok: true, skippedBgAuto: true, reason: 'up_to_date' };
+            }
+
+            if (teacherNormForRadar && uidForRadar && weeksToRadar.length > 0 && !abortSignal.aborted) {
+                safeStorageSet({
+                    sdbSignedProgress: {
+                        msg: `📡 Đang dò tiết dạy toàn trường (${weeksToRadar.length} tuần)...`,
+                        done: 0, total: weeksToRadar.length, pct: 5,
+                        startedAtEpoch, updatedAtEpoch: Date.now(), elapsedMs: 0, estRemainingMs: 0
+                    }
+                });
+                const tkUrl = `${origin}/v5/?call=app.sodaubai.serv.thongke.exportExcel&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+                let rCur = 0;
+                const radarWorkers = Array.from({ length: Math.min(8, weeksToRadar.length) }, async () => {
+                    while (rCur < weeksToRadar.length && !abortSignal.aborted) {
+                        const w = weeksToRadar[rCur++];
+                        try {
+                            const rBody = new URLSearchParams({
+                                my_token: token,
+                                my_user_id: uidForRadar,
+                                app_nam_hoc: year,
+                                winId: '1',
+                                type: 'html',
+                                mau: '2',
+                                orient: 'true',
+                                cap_hoc: '2',
+                                diem_truong_id: '0',
+                                khoi: '0',
+                                lop_id: '0',
+                                tuan_hoc: String(w)
+                            });
+                            const resp = await fetch(tkUrl, {
+                                method: 'POST',
+                                credentials: 'include',
+                                signal: abortSignal,
+                                headers: {
+                                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                    'X-Requested-With': 'XMLHttpRequest'
+                                },
+                                body: rBody.toString()
+                            });
+                            if (!resp.ok) continue;
+                            const htmlTxt = await resp.text();
+                            const doc = new DOMParser().parseFromString(htmlTxt, 'text/html');
+                            let parsedRows = 0;
+                            doc.querySelectorAll('table tr').forEach(tr => {
+                                const cells = Array.from(tr.cells).map(c => (c.innerText || '').replace(/\s+/g, ' ').trim());
+                                if (cells.length < 5 || !/^\d+$/.test(cells[0])) return;
+                                parsedRows++;
+                                const gvName = normVnStr(cells[1] || '');
+                                const totTiet = parseInt(cells[4], 10) || 0;
+                                if (totTiet > 0 && gvName.includes(teacherNormForRadar)) {
+                                    String(cells[3] || '').split(/[,;/]+/).map(s => s.trim().toUpperCase()).filter(Boolean).forEach(lopUp => {
+                                        radarPairs.add(`${lopUp}||${w}`);
+                                    });
+                                }
+                            });
+                            if (parsedRows > 0) radarVerifiedWeeks.add(w);
+                        } catch (_) {}
+                    }
+                });
+                await Promise.all(radarWorkers);
+            }
+
+            // Nếu ra-đa phát hiện giáo viên có ký dạy thay ở lớp ngoài LBG, tự động thêm lớp đó vào targetClasses
+            if (!scanAllSchool && radarPairs.size > 0) {
+                const extraRadarLops = new Set();
+                radarPairs.forEach(p => extraRadarLops.add(p.split('||')[0]));
+                const curIds = new Set(targetClasses.map(c => c.id));
+                allClasses.forEach(c => {
+                    if (!curIds.has(c.id) && extraRadarLops.has(String(c.tenLop || '').toUpperCase())) {
+                        targetClasses = [...targetClasses, c];
+                        curIds.add(c.id);
+                    }
+                });
+            }
+
+            const tasks = [];
+            const allLessons = [];
+            let cacheHits = 0;
+            let radarSkipped = 0;
+
+            for (const cls of targetClasses) {
+                const tenLopUp = String(cls.tenLop || '').toUpperCase();
+                const khoiNum = String(cls.khoi || (tenLopUp.match(/^\d+/)?.[0] || '6')).trim();
+                const capHoc = parseInt(khoiNum, 10) >= 10 ? '3' : (parseInt(khoiNum, 10) <= 5 ? '1' : '2');
+                const useLbgPruning = !scanAllSchool && lbgPairs.size > 0 && lbgClassSet.has(tenLopUp) && !homeroomSet.has(tenLopUp);
+
+                for (let w = tuTuan; w <= denTuan; w++) {
+                    const cacheKey = `v2|${year}|${cls.id}|${w}|${teacherName.toLowerCase()}`;
+                    // Nếu ra-đa MAU_2 đã xác minh tuần w nhưng giáo viên KHÔNG có tiết ở lớp này -> bỏ qua & lưu cache rỗng
+                    if (radarVerifiedWeeks.has(w) && !radarPairs.has(`${tenLopUp}||${w}`)) {
+                        weekCache[cacheKey] = [];
+                        radarSkipped++;
+                        continue;
+                    }
+                    // Dự phòng nếu ra-đa chưa xác minh tuần w: dùng LBG pruning
+                    if (!radarVerifiedWeeks.has(w) && useLbgPruning && !weekNeedsRefresh.has(w) && !lbgPairs.has(`${tenLopUp}||${w}`)) {
+                        continue;
+                    }
+                    // Dùng cache cho các tuần đã đủ theo LBG / ngày hiện tại; chỉ tải lại tuần chưa đủ & tuần mới nhất
+                    if (!forceFullRescan && !weekNeedsRefresh.has(w) && Array.isArray(weekCache[cacheKey])) {
+                        allLessons.push(...weekCache[cacheKey]);
+                        cacheHits++;
+                        continue;
+                    }
+                    tasks.push({ cls, khoiNum, capHoc, tuan: w, cacheKey });
+                }
+            }
+
+            let doneCount = 0;
+            let cursor = 0;
+            const totalTasks = tasks.length;
+
+            let smoothedTotalMs = 0;
+            const setProgress = (msg, done = 0, total = 0) => {
+                if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+                    const elapsedMs = performance.now() - tStart;
+                    let estRemainingMs = 0;
+                    if (done >= 1 && total > done) {
+                        // Tổng thời gian dự kiến = (thời gian đã tải / số lượt đã xong) * tổng số lượt, làm mượt bằng EMA
+                        const rawTotalMs = (elapsedMs / done) * total;
+                        smoothedTotalMs = smoothedTotalMs > 0
+                            ? (smoothedTotalMs * 0.65 + rawTotalMs * 0.35)
+                            : rawTotalMs;
+                        estRemainingMs = Math.max(1000, smoothedTotalMs - elapsedMs);
+                    }
+                    safeStorageSet({
+                        sdbSignedProgress: {
+                            msg,
+                            done,
+                            total,
+                            pct,
+                            startedAtEpoch,
+                            updatedAtEpoch: Date.now(),
+                            elapsedMs: Math.round(elapsedMs),
+                            estRemainingMs: Math.round(estRemainingMs)
+                        }
+                    });
+                }
+            };
+
+            if (totalTasks > 0) {
+                const CONCURRENCY = Math.max(1, Math.min(32, parseInt(options.concurrency ?? st.sdbSalaryConfig?.concurrency, 10) || 8));
+                const yieldMs = 0;
+                let lastProgMs = 0;
+                setProgress(`⚡ Đang tải ${totalTasks} trang có tiết (${CONCURRENCY} luồng${radarSkipped ? `, bỏ ${radarSkipped} trống` : ''}${cacheHits ? `, đệm ${cacheHits}` : ''})...`, 0, totalTasks);
+                const worker = async () => {
+                    while (cursor < totalTasks && !abortSignal.aborted) {
+                        const job = tasks[cursor++];
+                        const qs = new URLSearchParams({
+                            load: 'app.sodaubai.serv.so_dau_bai',
+                            capHoc: job.capHoc,
+                            lopHoc: String(job.cls.id),
+                            khoiHoc: job.khoiNum,
+                            tuanHoc: String(job.tuan),
+                            diem_truong_id: '0',
+                            app_nam_hoc: year,
+                            my_token: token
+                        }).toString();
+                        try {
+                            const res = await fetch(`${origin}/v5/?${qs}`, { credentials: 'include', signal: abortSignal });
+                            if (res.ok) {
+                                const htmlTxt = await res.text();
+                                let found = [];
+                                // Lọc nhanh bằng chuỗi trước khi gọi DOMParser để tránh parse 72 dòng HTML không cần thiết
+                                const teacherLastWord = teacherName ? teacherName.trim().split(/\s+/).pop() : '';
+                                const maybeHasTeacher = !teacherLastWord
+                                    || htmlTxt.includes(teacherName)
+                                    || htmlTxt.includes(teacherLastWord);
+                                if (htmlTxt && htmlTxt.includes('chitiet_id=') && maybeHasTeacher) {
+                                    const parsed = window.VnEduExcelReader.parseSdbFastHtml(htmlTxt, {
+                                        tenLop: job.cls.tenLop,
+                                        khoi: job.khoiNum,
+                                        tuanHoc: job.tuan,
+                                        teacherName
+                                    });
+                                    found = parsed.lessons || [];
+                                }
+                                weekCache[job.cacheKey] = found;
+                                if (found.length > 0) allLessons.push(...found);
+                            }
+                        } catch (_) {}
+                        doneCount++;
+                        if (!abortSignal.aborted && yieldMs > 0) await new Promise(r => setTimeout(r, yieldMs));
+                        const nowProgMs = performance.now();
+                        if (nowProgMs - lastProgMs >= 250 || doneCount === totalTasks) {
+                            lastProgMs = nowProgMs;
+                            setProgress(`⚡ Đang tải SĐB: ${doneCount}/${totalTasks} trang • ${allLessons.length} tiết`, doneCount, totalTasks);
+                        }
+                        if (doneCount % 24 === 0 && doneCount < totalTasks && allLessons.length > 0 && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                            const snapLessons = allLessons.slice();
+                            safeStorageSet({
+                                sdbSignedData: {
+                                    teacherName, rangeMode, tuTuan, denTuan, scanAllSchool,
+                                    scannedClassesCount: targetClasses.length,
+                                    distinctWeeksCount: new Set(snapLessons.map(l => l.weekKey).filter(Boolean)).size,
+                                    elapsedSec: ((performance.now() - tStart) / 1000).toFixed(1),
+                                    updatedAt: 'Đang tải...',
+                                    lessons: snapLessons,
+                                    analysis: { analyzed: [], skipped: [], totalIssues: 0, totalLessons: snapLessons.length, lessonIssuesMap: {} }
+                                }
+                            });
+                        }
+                    }
+                };
+                await Promise.all(Array.from({ length: Math.min(CONCURRENCY, totalTasks) }, worker));
+            }
+
+            allLessons.sort((a, b) => {
+                const wa = parseInt(String(a.weekKey || '').replace(/\D/g, ''), 10) || 0;
+                const wb = parseInt(String(b.weekKey || '').replace(/\D/g, ''), 10) || 0;
+                if (wa !== wb) return wa - wb;
+                const ta = parseInt(String(a.thu || '').replace(/\D/g, ''), 10) || 0;
+                const tb = parseInt(String(b.thu || '').replace(/\D/g, ''), 10) || 0;
+                if (ta !== tb) return ta - tb;
+                return String(a.tietTkb || '').localeCompare(String(b.tietTkb || ''), undefined, { numeric: true })
+                    || String(a.lop || '').localeCompare(String(b.lop || ''), undefined, { numeric: true });
+            });
+
+            const hocKyForAnalysis = (tuTuan > 18) ? '2' : '1';
+            const minConsecutiveWeeks = Math.max(1, parseInt(options.minConsecutiveWeeks ?? st.sdbSalaryConfig?.minConsecutiveWeeks, 10) || 2);
+            const analysis = (window.VnEduExcelReader && typeof window.VnEduExcelReader.analyzeLbgLessons === 'function')
+                ? window.VnEduExcelReader.analyzeLbgLessons(allLessons, hocKyForAnalysis, minConsecutiveWeeks)
+                : { analyzed: [], skipped: [], totalIssues: 0, totalLessons: allLessons.length, lessonIssuesMap: {} };
+
+            // Thống kê chi tiết số tiết tải được theo từng lớp & khối
+            const countByClass = {};
+            allLessons.forEach(l => {
+                const k = String(l.lop || '').toUpperCase();
+                countByClass[k] = (countByClass[k] || 0) + 1;
+            });
+            const classBreakdown = targetClasses.map(c => ({
+                tenLop: String(c.tenLop || '').toUpperCase(),
+                khoi: String(c.khoi || (String(c.tenLop || '').match(/^\d+/)?.[0] || '')),
+                id: String(c.id || ''),
+                count: countByClass[String(c.tenLop || '').toUpperCase()] || 0
+            })).sort((a, b) => a.tenLop.localeCompare(b.tenLop, undefined, { numeric: true }));
+
+            const distinctWeeksSet = new Set(allLessons.map(l => l.weekKey).filter(Boolean));
+            const elapsedSec = ((performance.now() - tStart) / 1000).toFixed(1);
+            const payload = {
+                teacherName,
+                rangeMode,
+                tuTuan,
+                denTuan,
+                scanAllSchool,
+                scannedClassesCount: targetClasses.length,
+                distinctWeeksCount: distinctWeeksSet.size,
+                elapsedSec,
+                cacheHits,
+                fetchedRequests: totalTasks,
+                classBreakdown,
+                updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false }),
+                lessons: allLessons,
+                analysis
+            };
+
+            // Ghi dấu thời điểm tải tươi cho các tuần vừa quét (phục vụ kiểm tra cache khi chưa có LBG)
+            const finishedAtMs = Date.now();
+            weekNeedsRefresh.forEach(w => {
+                weekCache[`__meta|${year}|${w}|${teacherName.toLowerCase()}`] = { fetchedAtMs: finishedAtMs };
+            });
+
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                await new Promise(resolve => safeStorageSet({
+                    sdbSignedData: payload,
+                    sdbWeekCache: weekCache,
+                    sdbSignedProgress: null
+                }, resolve));
+            }
+            console.log(`✅ [VnEdu Tools - DNT] SĐB v1.17: ${allLessons.length} tiết (${totalTasks} lượt mới, ${cacheHits} lượt đệm) trong ${elapsedSec}s.`);
+            return { ok: true, count: allLessons.length, scannedClasses: targetClasses.length, distinctWeeks: distinctWeeksSet.size, elapsedSec, totalIssues: analysis.totalIssues };
+        } catch (err) {
+            if (!isExtContextAlive() || /Extension context invalidated/i.test(String(err?.message || ''))) return { ok: false, error: 'Tiện ích vừa được tải lại — hãy F5 trang vnEdu.' };
+            console.warn('⚠️ [VnEdu Tools - DNT] Lỗi tải SĐB đã ký:', err);
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                safeStorageSet({ sdbSignedProgress: null });
+            }
+            return { ok: false, error: err.message || 'Lỗi tải Sổ đầu bài' };
+        } finally {
+            isFetchingSdbSigned = false;
+            activeSdbFetchPromise = null;
+            sdbAbortController = null;
+        }
+        })();
+        activeSdbFetchPromise = runFetch;
+        return await runFetch;
+    }
+
+
+    // ==================== KÝ SỔ ĐẦU BÀI TRỰC TIẾP QUA API (SIÊU TỐC) ====================
+    let isRunningApiSign = false;
+
+    const DEFAULT_SUBJECT_ID_MAP = [
+        { mon: 'tin hoc', phanMon: '', mon_hoc_id: '11', phan_mon_id: '0' },
+        { mon: 'gdcd', phanMon: '', mon_hoc_id: '9', phan_mon_id: '0' },
+        { mon: 'giao duc cong dan', phanMon: '', mon_hoc_id: '9', phan_mon_id: '0' },
+        { mon: 'cong nghe', phanMon: '', mon_hoc_id: '10', phan_mon_id: '0' },
+        { mon: 'ngu van', phanMon: '', mon_hoc_id: '2', phan_mon_id: '0' },
+        { mon: 'ngoai ngu', phanMon: '', mon_hoc_id: '8', phan_mon_id: '0' },
+        { mon: 'tieng anh', phanMon: '', mon_hoc_id: '8', phan_mon_id: '0' },
+        { mon: 'giao duc the chat', phanMon: '', mon_hoc_id: '97', phan_mon_id: '0' },
+        { mon: 'hoat dong trai nghiem', phanMon: '', mon_hoc_id: '102', phan_mon_id: '0' },
+        { mon: 'noi dung giao duc cua dia phuong', phanMon: '', mon_hoc_id: '104', phan_mon_id: '0' },
+        { mon: 'giao duc dia phuong', phanMon: '', mon_hoc_id: '104', phan_mon_id: '0' },
+        { mon: 'nghe thuat', phanMon: 'am nhac', mon_hoc_id: '64', phan_mon_id: '641' },
+        { mon: 'nghe thuat', phanMon: 'mi thuat', mon_hoc_id: '64', phan_mon_id: '642' },
+        { mon: 'nghe thuat', phanMon: 'my thuat', mon_hoc_id: '64', phan_mon_id: '642' },
+        { mon: 'toan', phanMon: 'dai so', mon_hoc_id: '1', phan_mon_id: '2' },
+        { mon: 'toan', phanMon: 'hinh hoc', mon_hoc_id: '1', phan_mon_id: '5' },
+        { mon: 'toan', phanMon: '', mon_hoc_id: '1', phan_mon_id: '2' },
+        { mon: 'lich su va dia li', phanMon: 'lich su', mon_hoc_id: '53', phan_mon_id: '16' },
+        { mon: 'lich su va dia li', phanMon: 'dia l', mon_hoc_id: '53', phan_mon_id: '17' },
+        { mon: 'khoa hoc tu nhien', phanMon: 'vat l', mon_hoc_id: '81', phan_mon_id: '483309560' },
+        { mon: 'khoa hoc tu nhien', phanMon: 'hoa hoc', mon_hoc_id: '81', phan_mon_id: '483309624' },
+        { mon: 'khoa hoc tu nhien', phanMon: 'sinh hoc', mon_hoc_id: '81', phan_mon_id: '483309674' }
+    ];
+
+    function showCornerAutoSignToast(message) {
+        try {
+            const doc = document;
+            const old = doc.getElementById('vnedu-dnt-corner-toast');
+            if (old) old.remove();
+            const box = doc.createElement('div');
+            box.id = 'vnedu-dnt-corner-toast';
+            box.style.cssText = 'position:fixed;top:16px;right:18px;z-index:2147483647;background:linear-gradient(135deg,#047857,#059669);color:#fff;padding:10px 14px;border-radius:9px;box-shadow:0 10px 28px rgba(0,0,0,0.28);font-family:"Segoe UI",Arial,sans-serif;font-size:13px;font-weight:600;display:flex;align-items:center;gap:10px;max-width:360px;border:1px solid #34d399;transition:opacity 0.25s ease;';
+            box.innerHTML = `<span style="line-height:1.35;">${String(message).replace(/[<>&]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;'}[c]))}</span><button type="button" style="background:rgba(255,255,255,0.2);color:#fff;border:none;border-radius:5px;padding:2px 7px;cursor:pointer;font-weight:700;font-size:12px;">✕</button>`;
+            box.querySelector('button').onclick = () => box.remove();
+            doc.body.appendChild(box);
+        } catch (_) {}
+    }
+
+    function createApiSignLiveModal(titleText, rowsMeta) {
+        const doc = document;
+        const old = doc.getElementById('vnedu-dnt-apisign-modal');
+        if (old) old.remove();
+
+        const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        const overlay = doc.createElement('div');
+        overlay.id = 'vnedu-dnt-apisign-modal';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.52);z-index:2147483646;display:flex;align-items:center;justify-content:center;padding:18px;font-family:"Segoe UI",Arial,sans-serif;';
+
+        const card = doc.createElement('div');
+        card.style.cssText = 'background:#fff;border-radius:10px;width:94vw;max-width:1180px;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.35);overflow:hidden;border:2px solid #059669;';
+
+        const thS = 'border:1px solid #cbd5e1;padding:6px 7px;background:#f1f5f9;font-weight:700;text-align:center;white-space:nowrap;';
+        const tdC = 'border:1px solid #e2e8f0;padding:5px 7px;text-align:center;vertical-align:middle;white-space:nowrap;';
+        const tdL = 'border:1px solid #e2e8f0;padding:5px 7px;text-align:left;vertical-align:middle;';
+
+        const rowsHtml = rowsMeta.map((r, i) => `
+            <tr id="vnedu-apisign-row-${i}" data-future="${r.isFuture ? '1' : '0'}" style="${i % 2 ? 'background:#f8fafc;' : ''}${r.isFuture ? 'display:none;' : ''}">
+                <td style="${tdC}color:#64748b;font-weight:700;">${i + 1}</td>
+                <td style="${tdC}font-weight:600;">${esc(r.ngay || '—')}</td>
+                <td style="${tdC}">${esc(r.thuLabel || '—')}</td>
+                <td style="${tdC}" class="col-buoi">${esc(r.buoiLabel || '—')}</td>
+                <td style="${tdC}font-weight:600;">${esc(r.tiet || '—')}</td>
+                <td style="${tdC}font-weight:700;color:#1d4ed8;">${esc(r.lop || '')}</td>
+                <td style="${tdL}font-weight:600;">${esc(r.mon || '')}</td>
+                <td style="${tdC}font-weight:700;">${esc(r.ppct || '')}</td>
+                <td style="${tdL}max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(r.tenBai || '')}">${esc(r.tenBai || '')}</td>
+                <td style="${tdL}white-space:nowrap;font-weight:600;color:#64748b;" class="col-status">⏳ Chờ kiểm tra</td>
+            </tr>
+        `).join('');
+
+        card.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:linear-gradient(135deg,#059669,#10b981);color:#fff;gap:10px;">
+                <strong id="vnedu-apisign-title" style="font-size:14.5px;">⚡ ${esc(titleText)}</strong>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;background:rgba(255,255,255,0.18);padding:4px 9px;border-radius:6px;cursor:pointer;margin:0;user-select:none;">
+                        <input type="checkbox" id="vnedu-apisign-only-today" checked style="margin:0;cursor:pointer;"> Chỉ hiển thị tới hôm nay
+                    </label>
+                    <button type="button" id="vnedu-apisign-stop" style="background:#f59e0b;color:#fff;border:none;padding:5px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">🛑 Dừng</button>
+                    <button type="button" id="vnedu-apisign-min" style="background:#0284c7;color:#fff;border:none;padding:5px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;" title="Thu gọn bảng (bấm vào thanh tiến trình để mở lại)">➖ Thu gọn</button>
+                    <button type="button" id="vnedu-apisign-close" style="background:#dc2626;color:#fff;border:none;padding:5px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">✕ Đóng</button>
+                </div>
+            </div>
+            <div style="padding:8px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
+                <div style="display:flex;justify-content:space-between;align-items:center;font-size:12.5px;font-weight:600;color:#334155;margin-bottom:5px;">
+                    <span id="vnedu-apisign-status">Đang khởi tạo...</span>
+                    <span id="vnedu-apisign-pct" style="color:#059669;font-weight:700;">0%</span>
+                </div>
+                <div style="height:9px;background:#e2e8f0;border-radius:999px;overflow:hidden;">
+                    <div id="vnedu-apisign-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#059669,#10b981);transition:width 0.18s ease;"></div>
+                </div>
+            </div>
+            <div style="flex:1;overflow:auto;padding:10px 14px;">
+                <table style="width:100%;border-collapse:collapse;font-size:12px;color:#0f172a;">
+                    <thead>
+                        <tr>
+                            <th style="${thS}width:34px;">#</th>
+                            <th style="${thS}">Ngày</th>
+                            <th style="${thS}">Thứ</th>
+                            <th style="${thS}">Buổi</th>
+                            <th style="${thS}">Tiết</th>
+                            <th style="${thS}">Lớp</th>
+                            <th style="${thS}">Môn học</th>
+                            <th style="${thS}">PPCT</th>
+                            <th style="${thS}">Tên bài dạy</th>
+                            <th style="${thS}">Trạng thái</th>
+                        </tr>
+                    </thead>
+                    <tbody>${rowsHtml}</tbody>
+                </table>
+            </div>
+        `;
+        overlay.appendChild(card);
+        doc.body.appendChild(overlay);
+
+        const applyOnlyTodayFilter = () => {
+            const onlyToday = card.querySelector('#vnedu-apisign-only-today')?.checked === true;
+            card.querySelectorAll('tbody tr[data-future="1"]').forEach(tr => {
+                tr.style.display = onlyToday ? 'none' : '';
+            });
+        };
+        const onlyTodayChk = card.querySelector('#vnedu-apisign-only-today');
+        if (onlyTodayChk) onlyTodayChk.addEventListener('change', applyOnlyTodayFilter);
+
+        const minimize = () => { overlay.style.display = 'none'; };
+        card.querySelector('#vnedu-apisign-min').onclick = minimize;
+        card.querySelector('#vnedu-apisign-close').onclick = minimize;
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) minimize(); });
+        card.querySelector('#vnedu-apisign-stop').onclick = () => {
+            safeStorageSet({ stopAuto: true });
+            const stEl = card.querySelector('#vnedu-apisign-status');
+            if (stEl) stEl.textContent = '🛑 Đang dừng theo yêu cầu...';
+        };
+
+        return {
+            setProgress(pct, text) {
+                const p = Math.max(0, Math.min(100, Math.round(pct)));
+                const bar = card.querySelector('#vnedu-apisign-bar');
+                const pctEl = card.querySelector('#vnedu-apisign-pct');
+                const stEl = card.querySelector('#vnedu-apisign-status');
+                if (bar) bar.style.width = `${p}%`;
+                if (pctEl) pctEl.textContent = `${p}%`;
+                if (stEl && text) stEl.textContent = text;
+            },
+            setTitle(text) {
+                const tEl = card.querySelector('#vnedu-apisign-title');
+                if (tEl) tEl.textContent = text;
+            },
+            updateRow(idx, statusText, color, bg, buoiLabel, isFutureFlag) {
+                const tr = card.querySelector(`#vnedu-apisign-row-${idx}`);
+                if (!tr) return;
+                if (isFutureFlag === true) {
+                    tr.dataset.future = '1';
+                    applyOnlyTodayFilter();
+                }
+                if (bg) tr.style.background = bg;
+                if (buoiLabel) {
+                    const bTd = tr.querySelector('.col-buoi');
+                    if (bTd) bTd.textContent = buoiLabel;
+                }
+                const sTd = tr.querySelector('.col-status');
+                if (sTd) {
+                    sTd.textContent = statusText;
+                    sTd.style.color = color || '#334155';
+                }
+            },
+            appendExtraRow(ngayTxt, thuTxt, lopTxt, monTxt, tenBaiTxt, statusTxt, color, bg) {
+                const tbody = card.querySelector('tbody');
+                if (!tbody) return;
+                const tr = doc.createElement('tr');
+                tr.style.background = bg || '#f0fdf4';
+                tr.innerHTML = `
+                    <td style="${tdC}font-weight:700;color:#b45309;">👑</td>
+                    <td style="${tdC}font-weight:600;">${esc(ngayTxt)}</td>
+                    <td style="${tdC}font-weight:700;color:#b45309;">${esc(thuTxt)}</td>
+                    <td style="${tdC}">—</td>
+                    <td style="${tdC}">—</td>
+                    <td style="${tdC}font-weight:700;color:#1d4ed8;">${esc(lopTxt)}</td>
+                    <td style="${tdL}font-weight:700;color:#b45309;">${esc(monTxt)}</td>
+                    <td style="${tdC}">—</td>
+                    <td style="${tdL}max-width:280px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;" title="${esc(tenBaiTxt)}">${esc(tenBaiTxt)}</td>
+                    <td style="${tdL}white-space:nowrap;font-weight:700;color:${color || '#047857'};">${esc(statusTxt)}</td>
+                `;
+                tbody.appendChild(tr);
+            },
+            hideStopBtn() {
+                const sb = card.querySelector('#vnedu-apisign-stop');
+                if (sb) sb.style.display = 'none';
+            },
+            show() { overlay.style.display = 'flex'; },
+            close() { overlay.remove(); }
+        };
+    }
+
+    async function runApiSignSdb(options = {}) {
+        if (isRunningApiSign) return { ok: false, error: 'Đang chạy Ký SĐB bằng API...' };
+        isRunningApiSign = true;
+
+        const appendLog = (text) => new Promise(resolve => {
+            safeStorageGet(['autoLogs'], (res) => {
+                let logs = Array.isArray(res.autoLogs) ? res.autoLogs : [];
+                const tStr = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+                logs.push(`[${tStr}] ${text}`);
+                if (logs.length > 150) logs = logs.slice(-150);
+                safeStorageSet({ autoLogs: logs, currentStatus: text }, resolve);
+            });
+        });
+        const setProg = (current, total, label, pctOverride = null) => new Promise(resolve => {
+            const percent = pctOverride !== null ? pctOverride : (total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0);
+            safeStorageSet({ progressData: { current, total, percent, label } }, resolve);
+        });
+        const isStopped = () => new Promise(resolve => safeStorageGet(['stopAuto'], r => resolve(r.stopAuto === true)));
+
+        try {
+            await new Promise(resolve => safeStorageSet({ isRunning: true, stopAuto: false }, resolve));
+            await setProg(0, 0, '⚡ Khởi tạo Ký SĐB qua API...', 3);
+            await appendLog('⚡ Bắt đầu Ký SĐB trực tiếp qua API (tự đồng bộ điểm danh)...');
+
+            const st = await new Promise(resolve => safeStorageGet([
+                'loginInfo', 'schoolClassesInfo', 'lbgKhdhData', 'schoolWeeks',
+                'savedConfig', 'savedTasks', 'signAllKHDH', 'savedStudentsByClass'
+            ], resolve));
+
+            const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+            const token = info.myToken || '';
+            const uid = info.myUserId || '';
+            const year = String(info.namHoc || new Date().getFullYear()).trim();
+            if (!token || !uid) throw new Error('Thiếu myToken hoặc myUserId. Hãy F5 trang vnEdu!');
+
+            let allClasses = st.schoolClassesInfo?.classes || [];
+            if (allClasses.length === 0) {
+                const fetchedCls = await fetchAllClassesFromVnEdu(info);
+                allClasses = fetchedCls?.classes || [];
+            }
+            if (allClasses.length === 0) throw new Error('Chưa có danh sách lớp & ID lớp.');
+
+            let khdhData = st.lbgKhdhData;
+            if (!khdhData || !Array.isArray(khdhData.lessons) || khdhData.lessons.length === 0 || !khdhData.lessons.some(l => l.ngayFull)) {
+                await appendLog('🔄 Đang tải Lịch báo giảng (KHDH) để lấy đủ ngày/tiết/tên bài...');
+                const syncRes = await fetchLbgAssignmentsFromVnEdu(info, '1', false);
+                if (!syncRes || !syncRes.ok) throw new Error(syncRes?.error || 'Không tải được Lịch báo giảng.');
+                const st2 = await new Promise(resolve => safeStorageGet(['lbgKhdhData'], resolve));
+                khdhData = st2.lbgKhdhData;
+            }
+
+            const lessonsAll = Array.isArray(khdhData?.lessons) ? khdhData.lessons : [];
+            if (lessonsAll.length === 0) throw new Error('Lịch báo giảng chưa có tiết nào.');
+
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null') ? window.location.origin : 'https://vnedu.vn';
+            const cfg = st.savedConfig || {};
+            const signAllKHDH = true;
+            const tasks = Array.isArray(st.savedTasks) ? st.savedTasks : [];
+            const studentsByClass = st.savedStudentsByClass || {};
+
+            // Xác định tuần cần ký
+            let targetWeek = String(options.weekFilter || 'CURRENT').trim();
+            if (targetWeek === 'CURRENT') {
+                const detectedCur = await fetchCurrentWeekFromVnEdu(origin, token, year, st.schoolWeeks || [], lessonsAll);
+                targetWeek = String(detectedCur || '');
+            }
+            await appendLog(`📅 Phạm vi tuần cần ký: ${targetWeek === 'ALL' ? 'Tất cả tuần' : `Tuần ${targetWeek}`}`);
+
+            const isRestText = (txt) => /^(nghi|nghi le|nghi tet|nghi day|tam nghi|khong day|day bu)/i.test(normVnStr(txt));
+            const taskFilterSet = new Set();
+            tasks.forEach(t => {
+                const l = String(t.lop || '').trim().toUpperCase();
+                const m = normVnStr(t.mon || '');
+                if (l && m) taskFilterSet.add(`${l}||${m}`);
+            });
+
+            const candidates = lessonsAll.filter(ls => {
+                const wMatch = String(ls.weekKey || ls.weekLabel || '').match(/\d+/);
+                const wNum = wMatch ? wMatch[0] : '';
+                if (targetWeek && targetWeek !== 'ALL' && wNum !== targetWeek) return false;
+                if (isRestText(ls.tenBai) || isRestText(ls.trangThai) || isRestText(ls.ghiChu)) return false;
+                const ppct = Array.isArray(ls.ppctNums) && ls.ppctNums.length > 0 ? ls.ppctNums[0] : parseInt(ls.ppctRaw, 10);
+                if (!ppct || ppct <= 0) return false;
+                if (signAllKHDH || taskFilterSet.size === 0) return true;
+                const lopUp = String(ls.lop || '').trim().toUpperCase();
+                const fullMonNorm = normVnStr(ls.phanMon ? `${ls.mon} (${ls.phanMon})` : ls.mon);
+                const monNorm = normVnStr(ls.mon);
+                for (const key of taskFilterSet) {
+                    const [tLop, tMon] = key.split('||');
+                    if (tLop === lopUp && (fullMonNorm.includes(tMon) || monNorm.includes(tMon) || tMon.includes(monNorm))) {
+                        return true;
+                    }
+                }
+                return false;
+            });
+
+            if (candidates.length === 0) {
+                await setProg(1, 1, 'Không có tiết nào cần ký theo tuần/bộ lọc hiện tại', 100);
+                await appendLog('ℹ️ Không tìm thấy tiết nào trong KHDH khớp tuần & danh sách lớp-môn.');
+                return { ok: true, signed: 0, skipped: 0, errors: 0 };
+            }
+
+            const classByName = new Map();
+            allClasses.forEach(c => classByName.set(String(c.tenLop || '').trim().toUpperCase(), c));
+
+            // Gán chỉ số dòng cho từng tiết và mở ngay bảng trực quan tiến độ Ký SĐB qua API
+            const _nowInit = new Date();
+            const _todayEndInit = new Date(_nowInit.getFullYear(), _nowInit.getMonth(), _nowInit.getDate(), 23, 59, 59, 999).getTime();
+            const rowsMeta = candidates.map((ls, idx) => {
+                ls.__rowIdx = idx;
+                const ppct = Array.isArray(ls.ppctNums) && ls.ppctNums.length > 0 ? String(ls.ppctNums[0]) : String(parseInt(ls.ppctRaw, 10) || '');
+                const tietM = String(ls.tietTkb || '').match(/\d+/);
+                const thuNum = ls.thuNum || parseInt(String(ls.thu || '').match(/\d/)?.[0] || '0', 10);
+                let isFuture = false;
+                const dm = String(ls.ngayFull || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+                if (dm) {
+                    const dMs = new Date(parseInt(dm[3], 10), parseInt(dm[2], 10) - 1, parseInt(dm[1], 10), 12, 0, 0).getTime();
+                    if (!isNaN(dMs) && dMs > _todayEndInit) isFuture = true;
+                }
+                return {
+                    ngay: ls.ngayFull || ls.ngay || '—',
+                    thuLabel: thuNum ? `Thứ ${thuNum}` : (ls.thu || '—'),
+                    buoiLabel: ls.buoi === '2' ? 'Chiều' : (ls.buoi === '1' ? 'Sáng' : '—'),
+                    tiet: tietM ? `Tiết ${tietM[0]}` : (ls.tietTkb || '—'),
+                    lop: String(ls.lop || '').toUpperCase(),
+                    mon: ls.phanMon ? `${ls.mon} (${ls.phanMon})` : (ls.mon || ''),
+                    ppct,
+                    tenBai: ls.tenBai || '',
+                    isFuture
+                };
+            });
+            const isSilentAuto = options.silentAuto === true;
+            const allowOverwriteSdb = cfg.ghiDeSdb === true && !isSilentAuto;
+            const currentTeacherNorm = normVnStr(info?.hoTen || cfg.tenGiaoVien || '');
+            if (allowOverwriteSdb) {
+                await appendLog('♻️ Chế độ Ghi đè SĐB đang BẬT: sẽ ký đè các tiết đã ký của bạn theo cấu hình mới.');
+            }
+            const liveModal = isSilentAuto
+                ? { setProgress() {}, setTitle() {}, updateRow() {}, appendExtraRow() {}, hideStopBtn() {}, show() {}, close() {} }
+                : createApiSignLiveModal(
+                    `Ký SĐB trực tiếp qua API — ${targetWeek === 'ALL' ? 'Tất cả tuần' : `Tuần ${targetWeek}`} (${candidates.length} tiết theo LBG)`,
+                    rowsMeta
+                );
+
+            // Nhóm theo (lop||tuan) để mỗi lớp-tuần chỉ tải HTML SĐB 1 lần
+            const groupByLopWeek = new Map();
+            candidates.forEach(ls => {
+                const lopUp = String(ls.lop || '').trim().toUpperCase();
+                const wMatch = String(ls.weekKey || ls.weekLabel || '').match(/\d+/);
+                const wNum = wMatch ? wMatch[0] : targetWeek;
+                const gKey = `${lopUp}||${wNum}`;
+                if (!groupByLopWeek.has(gKey)) groupByLopWeek.set(gKey, { lop: lopUp, tuan: wNum, lessons: [] });
+                groupByLopWeek.get(gKey).lessons.push(ls);
+            });
+
+            // Helper random KT miệng giống auto-sign.js
+            const getRandInt = (a, b) => {
+                const mn = Math.min(a, b), mx = Math.max(a, b);
+                return Math.floor(Math.random() * (mx - mn + 1)) + mn;
+            };
+            const genKtMieng = (tenLop) => {
+                if (cfg.kiemTraMiengMode === 'EMPTY') return '';
+                if (cfg.kiemTraMiengMode === 'CUSTOM') {
+                    const raw = String(cfg.kiemTraMiengCustom !== undefined ? cfg.kiemTraMiengCustom : (cfg.kiemTraMieng || '')).trim();
+                    if (!raw) return '';
+                    const parts = raw.split(';').map(s => s.trim()).filter(Boolean);
+                    return parts.length ? parts[Math.floor(Math.random() * parts.length)] : '';
+                }
+                if (!cfg.randomKTMieng) {
+                    return cfg.kiemTraMieng !== undefined ? String(cfg.kiemTraMieng) : 'Không';
+                }
+                const tyLeKhong = Number(cfg.ktTyLeKhong) || 0;
+                if (tyLeKhong > 0 && Math.random() * 100 < tyLeKhong) return 'Không';
+                const list = studentsByClass[String(tenLop || '').toUpperCase()];
+                if (!Array.isArray(list) || list.length === 0) {
+                    return cfg.kiemTraMieng !== undefined ? String(cfg.kiemTraMieng) : 'Không';
+                }
+                const cnt = getRandInt(Number(cfg.ktMinHs) || 1, Number(cfg.ktMaxHs) || 2);
+                if (cnt <= 0) return 'Không';
+                const pool = list.slice();
+                for (let i = pool.length - 1; i > 0; i--) {
+                    const j = Math.floor(Math.random() * (i + 1));
+                    [pool[i], pool[j]] = [pool[j], pool[i]];
+                }
+                const picked = pool.slice(0, Math.min(cnt, pool.length));
+                const useFull = cfg.ktKieuTen === 'hoten';
+                const minD = Number(cfg.ktMinDiem) || 7, maxD = Number(cfg.ktMaxDiem) || 9;
+                return picked.map(full => {
+                    const parts = full.trim().split(/\s+/);
+                    const disp = useFull ? full.trim() : (parts[parts.length - 1] || full.trim());
+                    return `${disp} ${getRandInt(minD, maxD)}đ`;
+                }).join(', ');
+            };
+            const pickComment = (raw, fb = 'Lớp chú ý') => {
+                const lines = String(raw || fb).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+                return lines.length ? lines[Math.floor(Math.random() * lines.length)] : fb;
+            };
+            const mapXepLoaiId = (xl) => {
+                const n = normVnStr(xl || 'tot');
+                if (n.includes('kha')) return '2';
+                if (n.includes('trung binh') || n === 'tb') return '3';
+                if (n.includes('yeu')) return '4';
+                return '1';
+            };
+
+            const learnedSubjectMap = [];
+            const resolveSubjectIds = (monRaw, phanMonRaw) => {
+                const mNorm = normVnStr(monRaw);
+                const pmNorm = normVnStr(phanMonRaw);
+                const searchList = [...learnedSubjectMap, ...DEFAULT_SUBJECT_ID_MAP];
+                if (pmNorm) {
+                    const exact = searchList.find(x => (x.mon === mNorm || mNorm.includes(x.mon) || x.mon.includes(mNorm)) && x.phanMon && (x.phanMon === pmNorm || pmNorm.includes(x.phanMon) || x.phanMon.includes(pmNorm)));
+                    if (exact) return exact;
+                }
+                const byMon = searchList.find(x => (x.mon === mNorm || mNorm.includes(x.mon) || x.mon.includes(mNorm)) && (!pmNorm || !x.phanMon));
+                if (byMon) return byMon;
+                return searchList.find(x => mNorm.includes(x.mon) || x.mon.includes(mNorm)) || null;
+            };
+
+            let signed = 0, overwritten = 0, skipped = 0, skippedFuture = 0, errors = 0, processed = 0;
+            const totalLessons = candidates.length;
+            const saveUrl = `${origin}/v5/?call=app.sodaubai.serv.so_dau_bai.save&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+            const tRunStart = performance.now();
+
+            // Ngày hiện tại (00:00:00 local) để lọc sớm các tiết chưa đến ngày dạy (tránh gửi POST bị vnEdu từ chối)
+            const nowDate = new Date();
+            const todayEndMs = new Date(nowDate.getFullYear(), nowDate.getMonth(), nowDate.getDate(), 23, 59, 59, 999).getTime();
+            const parseVnDateMs = (dStr) => {
+                const m = String(dStr || '').match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+                if (!m) return NaN;
+                return new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10), 12, 0, 0).getTime();
+            };
+
+            // Bộ đệm log giúp không phải await chrome.storage cho từng dòng bỏ qua
+            let pendingLogs = [];
+            let flushTimer = null;
+            const flushLogsNow = () => new Promise(resolve => {
+                if (flushTimer) { clearTimeout(flushTimer); flushTimer = null; }
+                if (pendingLogs.length === 0) return resolve();
+                const batch = pendingLogs;
+                pendingLogs = [];
+                safeStorageGet(['autoLogs'], (res) => {
+                    let logs = Array.isArray(res.autoLogs) ? res.autoLogs : [];
+                    logs.push(...batch);
+                    if (logs.length > 150) logs = logs.slice(-150);
+                    safeStorageSet({ autoLogs: logs, currentStatus: batch[batch.length - 1] }, resolve);
+                });
+            });
+            const pushLogFast = (text) => {
+                const tStr = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+                pendingLogs.push(`[${tStr}] ${text}`);
+                if (!flushTimer) flushTimer = setTimeout(() => { flushLogsNow(); }, 180);
+            };
+
+            // Lọc trước các lớp-tuần có ít nhất 1 tiết <= hôm nay; các tiết tương lai bỏ qua ngay không cần tải SĐB
+            const activeGroups = [];
+            for (const grp of groupByLopWeek.values()) {
+                const eligible = [];
+                for (const ls of grp.lessons) {
+                    const dMs = parseVnDateMs(ls.ngayFull);
+                    if (!isNaN(dMs) && dMs > todayEndMs) {
+                        skippedFuture++;
+                        processed++;
+                        liveModal.updateRow(ls.__rowIdx, '📅 Chưa đến ngày', '#64748b', '#f8fafc', undefined, true);
+                        pushLogFast(`📅 [${grp.lop} T${grp.tuan}] ${ls.mon} (${ls.ngayFull}) chưa đến ngày dạy → bỏ qua.`);
+                    } else {
+                        eligible.push(ls);
+                    }
+                }
+                if (eligible.length > 0) {
+                    activeGroups.push({ ...grp, lessons: eligible });
+                }
+            }
+
+            // Chạy song song 6 luồng theo từng lớp-tuần để tốc độ nhanh gấp 5–6 lần
+            const API_SIGN_CONCURRENCY = Math.min(6, Math.max(1, activeGroups.length));
+            let grpCursor = 0;
+            let lastProgUpdate = 0;
+            const updateProgThrottled = (force = false) => {
+                const nowMs = performance.now();
+                if (!force && nowMs - lastProgUpdate < 180) return;
+                lastProgUpdate = nowMs;
+                const pctNow = totalLessons > 0 ? Math.round((processed / totalLessons) * 100) : 0;
+                const progText = `⚡ Ký API (${API_SIGN_CONCURRENCY} luồng): ${processed}/${totalLessons} tiết (Ký ${signed}${overwritten ? ` • Đè ${overwritten}` : ''} | Đã ký sẵn ${skipped}${skippedFuture ? ` | Chưa đến ngày ${skippedFuture}` : ''})`;
+                setProg(processed, totalLessons, progText);
+                liveModal.setProgress(pctNow, progText);
+            };
+            updateProgThrottled(true);
+
+            const processGroup = async (grp) => {
+                if (await isStopped()) return;
+                const clsObj = classByName.get(grp.lop);
+                if (!clsObj || !clsObj.id) {
+                    pushLogFast(`⚠️ Bỏ qua lớp ${grp.lop}: không tìm thấy ID lớp.`);
+                    errors += grp.lessons.length;
+                    processed += grp.lessons.length;
+                    updateProgThrottled();
+                    return;
+                }
+                const khoiNum = String(clsObj.khoi || (grp.lop.match(/^\d+/)?.[0] || '6')).trim();
+                const capHoc = parseInt(khoiNum, 10) >= 10 ? '3' : (parseInt(khoiNum, 10) <= 5 ? '1' : '2');
+
+                const occupiedSlots = new Set();
+                const occupiedSlotMap = new Map();
+                const signedMonPpct = new Set();
+                const signedMonPpctMap = new Map();
+                let countSang = 0, countChieu = 0;
+                const dateByThu = new Map();
+                try {
+                    const sdbUrl = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${capHoc}&lopHoc=${clsObj.id}&khoiHoc=${khoiNum}&tuanHoc=${grp.tuan}&my_token=${encodeURIComponent(token)}&app_nam_hoc=${year}`;
+                    const rHtml = await fetch(sdbUrl, { credentials: 'include' });
+                    if (rHtml.ok) {
+                        const docHtml = new DOMParser().parseFromString(await rHtml.text(), 'text/html');
+                        docHtml.querySelectorAll('tr').forEach(tr => {
+                            const txt = tr.innerText || '';
+                            const dm = txt.match(/(\d{2}\/\d{2}\/\d{4})/);
+                            const td = tr.querySelector('td[chitiet_id]');
+                            if (dm && td && td.getAttribute('thu')) {
+                                dateByThu.set(String(td.getAttribute('thu')).trim(), dm[1]);
+                            }
+                        });
+                        docHtml.querySelectorAll('td[chitiet_id]').forEach(td => {
+                            const ctId = (td.getAttribute('chitiet_id') || '').trim();
+                            const diem = (td.getAttribute('diem') || '').trim();
+                            const mId = (td.getAttribute('mon_hoc_id') || '').trim();
+                            const pmId = (td.getAttribute('phan_mon_id') || '0').trim();
+                            const thu = (td.getAttribute('thu') || '').trim();
+                            const buoi = (td.getAttribute('buoi') || '').trim();
+                            const tiet = (td.getAttribute('tiet') || '').trim();
+                            const ppct = (td.getAttribute('tiet_ppct') || '').trim();
+                            const gvKyThay = (td.getAttribute('gv_ky_thay') || '').trim();
+                            if (ctId && (diem || mId)) {
+                                const tr = td.closest('tr');
+                                const cells = tr ? Array.from(tr.children) : [];
+                                const lastCell = cells.length > 0 ? cells[cells.length - 1] : null;
+                                const gvText = [
+                                    lastCell?.innerText || '',
+                                    lastCell?.getAttribute?.('title') || '',
+                                    gvKyThay
+                                ].filter(Boolean).join(' ');
+                                const gvNorm = normVnStr(gvText);
+                                const slotMeta = { ctId, mId, pmId, ppct, thu, buoi, tiet, gvNorm };
+                                occupiedSlots.add(`${thu}|${buoi}|${tiet}`);
+                                occupiedSlotMap.set(`${thu}|${buoi}|${tiet}`, slotMeta);
+                                if (buoi === '1') countSang++;
+                                else if (buoi === '2') countChieu++;
+                                if (mId && ppct) {
+                                    signedMonPpct.add(`${mId}|${pmId}|${ppct}`);
+                                    signedMonPpctMap.set(`${mId}|${pmId}|${ppct}`, slotMeta);
+                                }
+                                if (mId) {
+                                    const monTxt = (cells[cells.indexOf(td) + 2]?.innerText || '').replace(/\s+/g, ' ').trim();
+                                    if (monTxt) {
+                                        const pmM = monTxt.match(/^(.+?)\s*\(([^)]+)\)$/);
+                                        const mName = normVnStr(pmM ? pmM[1] : monTxt);
+                                        const pmName = normVnStr(pmM ? pmM[2] : '');
+                                        if (!learnedSubjectMap.some(x => x.mon_hoc_id === mId && x.phan_mon_id === pmId)) {
+                                            learnedSubjectMap.push({ mon: mName, phanMon: pmName, mon_hoc_id: mId, phan_mon_id: pmId });
+                                        }
+                                    }
+                                }
+                            }
+                        });
+                    }
+                } catch (_) {}
+
+                const defaultBuoi = countChieu > countSang ? '2' : '1';
+                let clsSkipped = 0;
+
+                for (const ls of grp.lessons) {
+                    if (await isStopped()) break;
+                    processed++;
+                    const sub = resolveSubjectIds(ls.mon, ls.phanMon);
+                    if (!sub) {
+                        errors++;
+                        pushLogFast(`⚠️ [${grp.lop}] Không rõ mã môn "${ls.mon}${ls.phanMon ? ' (' + ls.phanMon + ')' : ''}", bỏ qua.`);
+                        updateProgThrottled();
+                        continue;
+                    }
+                    const ppct = Array.isArray(ls.ppctNums) && ls.ppctNums.length > 0 ? String(ls.ppctNums[0]) : String(parseInt(ls.ppctRaw, 10) || '');
+                    const tietNumMatch = String(ls.tietTkb || '').match(/\d+/);
+                    const tiet = tietNumMatch ? tietNumMatch[0] : '1';
+                    const thu = String(ls.thuNum || (String(ls.thu || '').match(/\d/)?.[0]) || '2');
+                    const ngay = ls.ngayFull || dateByThu.get(thu) || '';
+                    if (!ngay) {
+                        errors++;
+                        pushLogFast(`⚠️ [${grp.lop}] Thiếu ngày dạy cho ${ls.mon} PPCT ${ppct}, bỏ qua.`);
+                        updateProgThrottled();
+                        continue;
+                    }
+                    const dMs = parseVnDateMs(ngay);
+                    if (!isNaN(dMs) && dMs > todayEndMs) {
+                        skippedFuture++;
+                        pushLogFast(`📅 [${grp.lop} T${grp.tuan}] ${ls.mon} (${ngay}) chưa đến ngày dạy → bỏ qua.`);
+                        updateProgThrottled();
+                        continue;
+                    }
+
+                    let recordId = '0';
+                    let isOverwriteAction = false;
+                    let thuToSave = thu;
+                    let tietToSave = tiet;
+                    let buoi = ls.buoi || '';
+
+                    const isOwnExisting = (ex) => {
+                        if (!ex) return false;
+                        if (ex.mId && ex.mId === sub.mon_hoc_id) return true;
+                        if (currentTeacherNorm && ex.gvNorm && (ex.gvNorm.includes(currentTeacherNorm) || currentTeacherNorm.includes(ex.gvNorm))) return true;
+                        return false;
+                    };
+
+                    const ppctKey = `${sub.mon_hoc_id}|${sub.phan_mon_id}|${ppct}`;
+                    if (signedMonPpct.has(ppctKey)) {
+                        const ex = signedMonPpctMap.get(ppctKey);
+                        if (!allowOverwriteSdb || !ex || !ex.ctId) {
+                            skipped++;
+                            clsSkipped++;
+                            liveModal.updateRow(ls.__rowIdx, '✅ Đã ký từ trước', '#15803d', '#f0fdf4', ls.buoi === '2' ? 'Chiều' : (ls.buoi === '1' ? 'Sáng' : undefined));
+                            updateProgThrottled();
+                            continue;
+                        }
+                        if (!isOwnExisting(ex)) {
+                            skipped++;
+                            clsSkipped++;
+                            liveModal.updateRow(ls.__rowIdx, '⚠️ Tiết của GV khác', '#b45309', '#fef3c7', ex.buoi === '2' ? 'Chiều' : 'Sáng');
+                            updateProgThrottled();
+                            continue;
+                        }
+                        recordId = ex.ctId;
+                        isOverwriteAction = true;
+                        if (ex.thu) thuToSave = ex.thu;
+                        if (ex.buoi) buoi = ex.buoi;
+                        if (ex.tiet) tietToSave = ex.tiet;
+                    }
+
+                    if (!buoi) {
+                        const altBuoi = defaultBuoi === '1' ? '2' : '1';
+                        if (!occupiedSlots.has(`${thuToSave}|${defaultBuoi}|${tietToSave}`)) buoi = defaultBuoi;
+                        else if (!occupiedSlots.has(`${thuToSave}|${altBuoi}|${tietToSave}`)) buoi = altBuoi;
+                        else buoi = defaultBuoi;
+                    }
+
+                    if (!isOverwriteAction && occupiedSlots.has(`${thuToSave}|${buoi}|${tietToSave}`)) {
+                        const exSlot = occupiedSlotMap.get(`${thuToSave}|${buoi}|${tietToSave}`);
+                        if (!allowOverwriteSdb || !exSlot || !exSlot.ctId) {
+                            skipped++;
+                            clsSkipped++;
+                            liveModal.updateRow(ls.__rowIdx, '✅ Đã ký từ trước', '#15803d', '#f0fdf4', buoi === '2' ? 'Chiều' : 'Sáng');
+                            updateProgThrottled();
+                            continue;
+                        }
+                        if (!isOwnExisting(exSlot)) {
+                            skipped++;
+                            clsSkipped++;
+                            liveModal.updateRow(ls.__rowIdx, '⚠️ Tiết của GV khác', '#b45309', '#fef3c7', buoi === '2' ? 'Chiều' : 'Sáng');
+                            updateProgThrottled();
+                            continue;
+                        }
+                        recordId = exSlot.ctId;
+                        isOverwriteAction = true;
+                    }
+
+                    const ktVal = genKtMieng(grp.lop);
+                    const isTestLesson = Boolean(cfg.dauHieuNhanBiet && normVnStr(ls.tenBai || '').includes(normVnStr(cfg.dauHieuNhanBiet)));
+                    const nxVal = isTestLesson ? pickComment(cfg.nhanXetKiemTra, 'Lớp nghiêm túc') : pickComment(cfg.nhanXet, 'Lớp chú ý');
+                    const diemVal = String(cfg.diem || '9').trim();
+                    const xlId = mapXepLoaiId(cfg.xepLoai || 'Tốt');
+
+                    const body = new URLSearchParams({
+                        my_token: token,
+                        my_user_id: String(uid),
+                        app_nam_hoc: year,
+                        mon_hoc_id: sub.mon_hoc_id,
+                        phan_mon_id: sub.phan_mon_id,
+                        thu: thuToSave,
+                        id: recordId,
+                        tiet: tietToSave,
+                        ngay,
+                        tiet_ppct: ppct,
+                        soluong_nghi: '0',
+                        noi_dung: ls.tenBai || '',
+                        dia_diem: '',
+                        kiem_tra_mieng: ktVal,
+                        nhan_xet: nxVal,
+                        diem: diemVal,
+                        xep_loai: xlId,
+                        dong_bo_diem_danh: '1',
+                        cap_hoc: capHoc,
+                        lop_hoc_id: String(clsObj.id),
+                        tuan_hoc: String(grp.tuan),
+                        buoi_hoc: buoi
+                    });
+
+                    try {
+                        const resp = await fetch(saveUrl, {
+                            method: 'POST',
+                            credentials: 'include',
+                            headers: {
+                                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                'X-Requested-With': 'XMLHttpRequest'
+                            },
+                            body: body.toString()
+                        });
+                        const respText = await resp.text();
+                        const okResp = resp.ok && !/error|false|lỗi/i.test(respText.slice(0, 120));
+                        if (okResp) {
+                            signed++;
+                            if (isOverwriteAction) overwritten++;
+                            occupiedSlots.add(`${thuToSave}|${buoi}|${tietToSave}`);
+                            signedMonPpct.add(ppctKey);
+                            if (isOverwriteAction) {
+                                liveModal.updateRow(ls.__rowIdx, `♻️ Đã ký đè (${ktVal || 'trống'})`, '#1d4ed8', '#dbeafe', buoi === '2' ? 'Chiều' : 'Sáng');
+                                pushLogFast(`♻️ [${grp.lop} T${grp.tuan}] Ký đè ${ls.mon} (PPCT ${ppct}, T${thuToSave} ${buoi === '2' ? 'C' : 'S'}${tietToSave}) • KT: ${ktVal}`);
+                            } else {
+                                liveModal.updateRow(ls.__rowIdx, `✅ Đã ký (${ktVal || 'trống'})`, '#047857', '#dcfce7', buoi === '2' ? 'Chiều' : 'Sáng');
+                                pushLogFast(`✅ [${grp.lop} T${grp.tuan}] ${ls.mon} (PPCT ${ppct}, T${thuToSave} ${buoi === '2' ? 'C' : 'S'}${tietToSave}) • KT: ${ktVal}`);
+                            }
+                        } else {
+                            errors++;
+                            liveModal.updateRow(ls.__rowIdx, `❌ Lỗi: ${respText.replace(/<[^>]+>/g, '').slice(0, 42)}`, '#dc2626', '#fef2f2', buoi === '2' ? 'Chiều' : 'Sáng');
+                            pushLogFast(`❌ [${grp.lop} T${grp.tuan}] Lỗi ký ${ls.mon} PPCT ${ppct}: ${respText.slice(0, 110)}`);
+                        }
+                    } catch (ePost) {
+                        errors++;
+                        pushLogFast(`❌ [${grp.lop} T${grp.tuan}] Lỗi mạng khi ký ${ls.mon}: ${ePost.message}`);
+                    }
+                    updateProgThrottled();
+                }
+
+                if (clsSkipped > 0) {
+                    pushLogFast(`⏭️ [${grp.lop} T${grp.tuan}] Đã bỏ qua ${clsSkipped} tiết đã ký sẵn.`);
+                }
+            };
+
+            const workers = Array.from({ length: API_SIGN_CONCURRENCY }, async () => {
+                while (grpCursor < activeGroups.length) {
+                    if (await isStopped()) break;
+                    const idx = grpCursor++;
+                    await processGroup(activeGroups[idx]);
+                }
+            });
+            await Promise.all(workers);
+
+            // Tự động điền nhận xét GVCN qua API (app.sodaubai.serv.so_dau_bai.saveYkienGVCN)
+            let gvcnSigned = 0;
+            if (!(await isStopped())) {
+                const rawHrStr = String(cfg.chuNhiemLop || '').trim();
+                const hrLops = rawHrStr
+                    ? rawHrStr.split(/[,;\s]+/).map(s => s.trim().toUpperCase()).filter(Boolean)
+                    : (st.schoolClassesInfo?.homeroomClasses || []).map(x => String(x.tenLop || '').trim().toUpperCase()).filter(Boolean);
+                const gvcnTextRaw = String(cfg.yKienNhanXet || cfg.noiDungGVCN || 'Lớp ngoan, tích cực học tập. Duy trì tốt nề nếp.').trim();
+                const ghiDeGVCN = cfg.ghiDeGVCN === true;
+
+                if (hrLops.length > 0 && gvcnTextRaw) {
+                    const gvcnWeeks = (targetWeek && targetWeek !== 'ALL')
+                        ? [targetWeek]
+                        : Array.from(new Set(Array.from(groupByLopWeek.values()).map(g => g.tuan))).filter(Boolean);
+                    const saveGvcnUrl = `${origin}/v5/?call=app.sodaubai.serv.so_dau_bai.saveYkienGVCN&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+
+                    for (const hrLop of hrLops) {
+                        const clsObj = classByName.get(hrLop);
+                        if (!clsObj || !clsObj.id) continue;
+                        const khoiNum = String(clsObj.khoi || (hrLop.match(/^\d+/)?.[0] || '6')).trim();
+                        const capHoc = parseInt(khoiNum, 10) >= 10 ? '3' : (parseInt(khoiNum, 10) <= 5 ? '1' : '2');
+
+                        for (const wNum of gvcnWeeks) {
+                            if (await isStopped()) break;
+                            let alreadyHasYkien = false;
+                            if (!ghiDeGVCN) {
+                                try {
+                                    const sdbUrl = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${capHoc}&lopHoc=${clsObj.id}&khoiHoc=${khoiNum}&tuanHoc=${wNum}&my_token=${encodeURIComponent(token)}&app_nam_hoc=${year}`;
+                                    const rHtml = await fetch(sdbUrl, { credentials: 'include' });
+                                    if (rHtml.ok) {
+                                        const dHtml = new DOMParser().parseFromString(await rHtml.text(), 'text/html');
+                                        const ykEl = dHtml.querySelector('p.ykien_gvcn, .ykien_gvcn');
+                                        const ykTxt = (ykEl?.innerText || '')
+                                            .replace(/ý kiến (nhận xét )?(của )?(giáo viên chủ nhiệm|gvcn)\s*:?/gi, '')
+                                            .replace(/nhận xét (của )?(giáo viên chủ nhiệm|gvcn)\s*:?/gi, '')
+                                            .replace(/[._\-…\s]+/g, '').trim();
+                                        if (ykTxt.length > 2) alreadyHasYkien = true;
+                                    }
+                                } catch (_) {}
+                            }
+
+                            if (alreadyHasYkien && !ghiDeGVCN) {
+                                pushLogFast(`👑 [${hrLop} T${wNum}] Đã có nhận xét GVCN → bỏ qua.`);
+                                if (liveModal && typeof liveModal.appendExtraRow === 'function') {
+                                    liveModal.appendExtraRow(`Tuần ${wNum}`, 'GVCN', hrLop, 'Nhận xét GVCN', '(Đã có nhận xét)', '✅ Đã có từ trước', '#15803d', '#f0fdf4');
+                                }
+                                continue;
+                            }
+
+                            const ykienContent = pickComment(gvcnTextRaw, gvcnTextRaw);
+                            const gBody = new URLSearchParams({
+                                my_token: token,
+                                my_user_id: String(uid),
+                                app_nam_hoc: year,
+                                cap_hoc: capHoc,
+                                lop_hoc: String(clsObj.id),
+                                tuan_hoc: String(wNum),
+                                ykien_gvcn: ykienContent
+                            });
+                            try {
+                                const gResp = await fetch(saveGvcnUrl, {
+                                    method: 'POST',
+                                    credentials: 'include',
+                                    headers: {
+                                        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                                        'X-Requested-With': 'XMLHttpRequest'
+                                    },
+                                    body: gBody.toString()
+                                });
+                                const gTxt = await gResp.text();
+                                if (gResp.ok && !/error|false|lỗi/i.test(gTxt.slice(0, 120))) {
+                                    gvcnSigned++;
+                                    pushLogFast(`👑 [${hrLop} T${wNum}] Đã lưu nhận xét GVCN qua API: "${ykienContent.slice(0, 45)}${ykienContent.length > 45 ? '...' : ''}"`);
+                                    if (liveModal && typeof liveModal.appendExtraRow === 'function') {
+                                        liveModal.appendExtraRow(`Tuần ${wNum}`, 'GVCN', hrLop, 'Nhận xét GVCN', ykienContent, '✅ Đã lưu nhận xét GVCN', '#047857', '#dcfce7');
+                                    }
+                                } else {
+                                    errors++;
+                                    pushLogFast(`❌ [${hrLop} T${wNum}] Lỗi lưu nhận xét GVCN: ${gTxt.slice(0, 100)}`);
+                                }
+                            } catch (eG) {
+                                errors++;
+                                pushLogFast(`❌ [${hrLop} T${wNum}] Lỗi mạng khi lưu GVCN: ${eG.message}`);
+                            }
+                        }
+                    }
+                }
+            }
+
+            await flushLogsNow();
+            const elapsedSec = ((performance.now() - tRunStart) / 1000).toFixed(1);
+
+            // Xoá cache tuần vừa ký trong sdbWeekCache để Tab SĐB tự cập nhật tươi khi tải lại
+            if (signed > 0 && isExtContextAlive()) {
+                await new Promise(resolve => safeStorageGet(['sdbWeekCache'], (cRes) => {
+                    const wc = cRes.sdbWeekCache;
+                    if (wc && typeof wc === 'object') {
+                        const nextWc = { ...wc };
+                        for (const grp of groupByLopWeek.values()) {
+                            const clsObj = classByName.get(grp.lop);
+                            if (!clsObj || !clsObj.id) continue;
+                            const prefix = `v2|${year}|${clsObj.id}|${grp.tuan}|`;
+                            Object.keys(nextWc).forEach(k => { if (k.startsWith(prefix)) delete nextWc[k]; });
+                        }
+                        safeStorageSet({ sdbWeekCache: nextWc }, resolve);
+                    } else {
+                        resolve();
+                    }
+                }));
+            }
+            const summary = `⚡ Xong lượt ký chính trong ${elapsedSec}s: Đã ký ${signed} tiết${gvcnSigned ? ` | GVCN ${gvcnSigned}` : ''} | Đã ký sẵn ${skipped}${skippedFuture ? ` | Chưa đến ngày ${skippedFuture}` : ''}${errors ? ` | Lỗi ${errors}` : ''}`;
+            await appendLog(summary);
+            liveModal.setProgress(95, '📊 Đang kiểm tra thống kê SĐB để rà soát tiết bỏ sót...');
+
+            let finalStatsRes = null;
+            if (!(await isStopped())) {
+                finalStatsRes = await runApiStatsSdb({ weekFilter: targetWeek, autoOpenModal: false, manualOpen: false });
+
+                // Nếu thống kê phát hiện còn tiết bỏ sót (<= hôm nay), tự động ký lại tối đa 3 lần
+                for (let retryRound = 1; retryRound <= 3; retryRound++) {
+                    if (await isStopped()) break;
+                    const missingList = Array.isArray(finalStatsRes?.myItems) ? finalStatsRes.myItems : [];
+                    if (missingList.length === 0) break;
+
+                    const missTotal = missingList.reduce((s, x) => s + (Number(x.soTiet) || 1), 0);
+                    liveModal.setProgress(96, `🔄 Phát hiện còn sót ${missTotal} tiết — Tự động ký lại (Lần ${retryRound}/3)...`);
+                    await appendLog(`🔄 [Ký lại lần ${retryRound}/3] Phát hiện còn sót ${missTotal} tiết đến hôm nay, đang chủ động ký lại...`);
+
+                    let retrySignedThisRound = 0;
+                    for (const miss of missingList) {
+                        if (await isStopped()) break;
+                        const missLops = String(miss.lop || '').split(/[,;]/).map(s => s.trim().toUpperCase()).filter(Boolean);
+                        const missMonNorm = normVnStr(miss.mon || '');
+                        const missBuoiCode = miss.buoi === 'Chiều' ? '2' : '1';
+
+                        const matchedCandidates = candidates.filter(ls => {
+                            const lLop = String(ls.lop || '').toUpperCase();
+                            if (missLops.length > 0 && !missLops.includes(lLop)) return false;
+                            const lm = normVnStr(ls.mon || '');
+                            if (!(lm === missMonNorm || lm.includes(missMonNorm) || missMonNorm.includes(lm))) return false;
+                            const lThu = ls.thuNum || parseInt(String(ls.thu || '').match(/\d/)?.[0] || '0', 10);
+                            return lThu === miss.thuNum;
+                        });
+
+                        for (const ls of matchedCandidates) {
+                            if (await isStopped()) break;
+                            const lopUp = String(ls.lop || '').toUpperCase();
+                            const clsObj = classByName.get(lopUp);
+                            const sub = resolveSubjectIds(ls.mon, ls.phanMon);
+                            if (!clsObj || !clsObj.id || !sub) continue;
+
+                            const khoiNum = String(clsObj.khoi || (lopUp.match(/^\d+/)?.[0] || '6')).trim();
+                            const capHoc = parseInt(khoiNum, 10) >= 10 ? '3' : (parseInt(khoiNum, 10) <= 5 ? '1' : '2');
+                            const ppct = Array.isArray(ls.ppctNums) && ls.ppctNums.length > 0 ? String(ls.ppctNums[0]) : String(parseInt(ls.ppctRaw, 10) || '');
+                            const tietM = String(ls.tietTkb || '').match(/\d+/);
+                            const tiet = tietM ? tietM[0] : '1';
+                            const ngay = ls.ngayFull || miss.ngay || '';
+                            if (!ngay) continue;
+
+                            liveModal.updateRow(ls.__rowIdx, `🔄 Đang ký lại (${retryRound}/3)...`, '#b45309', '#fef3c7', miss.buoi);
+                            const ktVal = genKtMieng(lopUp);
+                            const nxVal = pickComment(cfg.nhanXet, 'Lớp chú ý');
+                            const body = new URLSearchParams({
+                                my_token: token,
+                                my_user_id: String(uid),
+                                app_nam_hoc: year,
+                                mon_hoc_id: sub.mon_hoc_id,
+                                phan_mon_id: sub.phan_mon_id,
+                                thu: String(miss.thuNum),
+                                id: '0',
+                                tiet,
+                                ngay,
+                                tiet_ppct: ppct,
+                                soluong_nghi: '0',
+                                noi_dung: ls.tenBai || '',
+                                dia_diem: '',
+                                kiem_tra_mieng: ktVal,
+                                nhan_xet: nxVal,
+                                diem: String(cfg.diem || '9').trim(),
+                                xep_loai: mapXepLoaiId(cfg.xepLoai || 'Tốt'),
+                                dong_bo_diem_danh: '1',
+                                cap_hoc: capHoc,
+                                lop_hoc_id: String(clsObj.id),
+                                tuan_hoc: String(finalStatsRes.tuan || targetWeek),
+                                buoi_hoc: missBuoiCode
+                            });
+                            try {
+                                const rRetry = await fetch(saveUrl, {
+                                    method: 'POST',
+                                    credentials: 'include',
+                                    headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+                                    body: body.toString()
+                                });
+                                const rTxt = await rRetry.text();
+                                if (rRetry.ok && !/error|false|lỗi/i.test(rTxt.slice(0, 120))) {
+                                    signed++;
+                                    retrySignedThisRound++;
+                                    liveModal.updateRow(ls.__rowIdx, `✅ Đã ký lại (lần ${retryRound})`, '#047857', '#dcfce7', miss.buoi);
+                                    await appendLog(`✅ [Ký lại ${retryRound}/3] ${lopUp} • ${ls.mon} (${ngay}, ${miss.buoi} T${tiet})`);
+                                } else {
+                                    liveModal.updateRow(ls.__rowIdx, `❌ Thử lại ${retryRound}/3 lỗi`, '#dc2626', '#fef2f2', miss.buoi);
+                                    await appendLog(`⚠️ [Ký lại ${retryRound}/3] ${lopUp} • ${ls.mon}: ${rTxt.slice(0, 90)}`);
+                                }
+                            } catch (eR) {
+                                await appendLog(`⚠️ [Ký lại ${retryRound}/3] Lỗi mạng: ${eR.message}`);
+                            }
+                        }
+                    }
+
+                    // Kiểm tra thống kê lại sau mỗi vòng ký lại
+                    finalStatsRes = await runApiStatsSdb({ weekFilter: targetWeek, autoOpenModal: false, manualOpen: false });
+                    if (retrySignedThisRound === 0 && retryRound >= 3) break;
+                }
+
+                liveModal.hideStopBtn();
+                const remCount = finalStatsRes?.myCount || 0;
+                if (remCount === 0) {
+                    const doneMsg = `🎉 Hoàn thành 100%! Đã ký đủ toàn bộ tiết đến ngày hôm nay (${finalStatsRes?.reportObj?.todayStr || ''}).`;
+                    liveModal.setTitle('🎉 Hoàn thành Ký SĐB qua API (100%)');
+                    liveModal.setProgress(100, doneMsg);
+                    await appendLog(doneMsg);
+                } else {
+                    const warnMsg = `⚠️ Đã thử ký lại 3 lần nhưng vẫn còn ${remCount} tiết bỏ sót — xem chi tiết ở bảng Thống kê.`;
+                    liveModal.setTitle(`⚠️ Ký SĐB xong — Còn sót ${remCount} tiết`);
+                    liveModal.setProgress(100, warnMsg);
+                    await appendLog(warnMsg);
+                }
+                // Tự động cập nhật lại bảng "Các tiết chưa ký" (tuần trước & tuần hiện tại) sau khi ký xong
+                fetchUnsignedAlertsForRecentWeeks().catch(() => {});
+                if (isSilentAuto) {
+                    if (signed > 0 || gvcnSigned > 0) {
+                        const parts = [];
+                        if (signed > 0) parts.push(`${signed} tiết SĐB`);
+                        if (gvcnSigned > 0) parts.push(`${gvcnSigned} nhận xét GVCN`);
+                        showCornerAutoSignToast(`✅ Ký tự động (Tuần ${targetWeek}): đã ký ${parts.join(' & ')}!`);
+                    }
+                } else if (cfg.autoCheckThongKe === true && finalStatsRes?.reportObj) {
+                    // Chỉ hiện bảng kiểm tra thống kê khi ký thủ công và người dùng tích "Auto thống kê"
+                    showApiStatsModal({ ...finalStatsRes.reportObj, manualOpen: false });
+                }
+            } else {
+                liveModal.hideStopBtn();
+                liveModal.setProgress(100, '🛑 Đã dừng theo yêu cầu.');
+                await setProg(totalLessons, totalLessons, summary, 100);
+            }
+            return { ok: true, signed, skipped, errors };
+        } catch (err) {
+            const msg = err.message || 'Lỗi Ký SĐB bằng API';
+            await appendLog('❌ ' + msg);
+            return { ok: false, error: msg };
+        } finally {
+            isRunningApiSign = false;
+            safeStorageSet({ isRunning: false });
+        }
+    }
+
+
+    function showApiStatsModal(report) {
+        const doc = document;
+        const old = doc.getElementById('vnedu-dnt-stats-modal');
+        if (old) old.remove();
+
+        const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        const overlay = doc.createElement('div');
+        overlay.id = 'vnedu-dnt-stats-modal';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.55);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:20px;font-family:"Segoe UI",Arial,sans-serif;';
+
+        const card = doc.createElement('div');
+        card.style.cssText = 'background:#fff;border-radius:10px;width:92vw;max-width:1080px;max-height:88vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.35);overflow:hidden;border:2px solid #0f766e;';
+
+        const myAllWeek = Array.isArray(report.myItemsAllWeek) ? report.myItemsAllWeek : (Array.isArray(report.myItems) ? report.myItems : []);
+        const allAllWeek = Array.isArray(report.allItemsAllWeek) ? report.allItemsAllWeek : (Array.isArray(report.allItems) ? report.allItems : []);
+        let showAll = false;
+        let onlyToday = true;
+
+        const renderTable = () => {
+            const myFiltered = onlyToday ? myAllWeek.filter(x => !x.isFuture) : myAllWeek;
+            const allFiltered = onlyToday ? allAllWeek.filter(x => !x.isFuture) : allAllWeek;
+            const myTotal = myFiltered.reduce((s, x) => s + (Number(x.soTiet) || 0), 0);
+            const allTotal = allFiltered.reduce((s, x) => s + (Number(x.soTiet) || 0), 0);
+            const list = showAll ? allFiltered : myFiltered;
+
+            const thStyle = 'border:1px solid #cbd5e1;padding:6px 8px;background:#f1f5f9;font-weight:700;text-align:center;white-space:nowrap;';
+            const tdC = 'border:1px solid #e2e8f0;padding:6px 8px;text-align:center;vertical-align:middle;white-space:nowrap;';
+            const tdL = 'border:1px solid #e2e8f0;padding:6px 8px;text-align:left;vertical-align:middle;';
+            const headersHtml = `
+                <th style="${thStyle}width:36px;">#</th>
+                <th style="${thStyle}">Ngày</th>
+                <th style="${thStyle}">Thứ</th>
+                <th style="${thStyle}">Buổi</th>
+                <th style="${thStyle}">Tiết</th>
+                <th style="${thStyle}">Lớp</th>
+                <th style="${thStyle}">Môn học</th>
+                <th style="${thStyle}">Số tiết</th>
+                ${showAll ? `<th style="${thStyle}">Giáo viên</th>` : ''}
+            `;
+            const colCount = showAll ? 9 : 8;
+            const bodyHtml = list.length > 0
+                ? list.map((it, idx) => `
+                    <tr style="${it.isFuture ? 'background:#f8fafc;color:#64748b;' : (idx % 2 ? 'background:#f8fafc;' : '')}">
+                        <td style="${tdC}font-weight:700;color:#64748b;">${idx + 1}</td>
+                        <td style="${tdC}font-weight:600;">${esc(it.ngay || '—')}${it.isFuture ? ' <span style="font-size:10px;color:#64748b;">(chưa tới)</span>' : ''}</td>
+                        <td style="${tdC}">${esc(it.thuLabel || '—')}</td>
+                        <td style="${tdC}color:${it.buoi === 'Sáng' ? '#0369a1' : '#b45309'};font-weight:600;">${esc(it.buoi || '—')}</td>
+                        <td style="${tdC}font-weight:600;">${esc(it.tiet || '—')}</td>
+                        <td style="${tdC}font-weight:700;color:#1d4ed8;">${esc(it.lop || '—')}</td>
+                        <td style="${tdL}font-weight:600;">${esc(it.mon || '—')}</td>
+                        <td style="${tdC}font-weight:700;color:${it.isFuture ? '#64748b' : '#dc2626'};">${esc(it.soTiet)}</td>
+                        ${showAll ? `<td style="${tdL}">${esc(it.giaoVien || '—')}</td>` : ''}
+                    </tr>
+                `).join('')
+                : `<tr><td colspan="${colCount}" style="padding:22px;text-align:center;color:#059669;font-weight:700;font-size:14px;">🎉 Không còn tiết nào chưa ký hoặc bỏ sót ${onlyToday ? `đến ngày hôm nay (${esc(report.todayStr)})` : 'trong tuần này'}!</td></tr>`;
+
+            const wrap = card.querySelector('#vnedu-stats-table-wrap');
+            if (wrap) {
+                wrap.innerHTML = `<table style="width:100%;border-collapse:collapse;font-size:12.5px;color:#0f172a;">
+                    <thead><tr>${headersHtml}</tr></thead>
+                    <tbody>${bodyHtml}</tbody>
+                </table>`;
+            }
+            const summaryEl = card.querySelector('#vnedu-stats-summary');
+            if (summaryEl) {
+                summaryEl.innerHTML = `
+                    <b>GV:</b> ${esc(report.teacherName || '---')} •
+                    <span style="color:${myTotal > 0 ? '#dc2626' : '#059669'};font-weight:700;">Còn thiếu: ${myTotal} tiết (${myFiltered.length} mục)</span> •
+                    Toàn trường: <b>${allTotal} tiết</b>
+                    ${onlyToday && report.skippedFuture > 0 ? `• <span style="color:#64748b;">Đang ẩn ${report.skippedFuture} tiết chưa đến ngày dạy</span>` : ''}
+                `;
+            }
+            const btnMine = card.querySelector('#vnedu-stats-tab-mine');
+            const btnAll = card.querySelector('#vnedu-stats-tab-all');
+            if (btnMine) {
+                btnMine.textContent = `👤 Của tôi (${myTotal} tiết)`;
+                btnMine.style.background = !showAll ? '#0f766e' : '#e2e8f0';
+                btnMine.style.color = !showAll ? '#fff' : '#334155';
+            }
+            if (btnAll) {
+                btnAll.textContent = `🏫 Toàn trường (${allTotal} tiết)`;
+                btnAll.style.background = showAll ? '#0f766e' : '#e2e8f0';
+                btnAll.style.color = showAll ? '#fff' : '#334155';
+            }
+        };
+
+        card.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:linear-gradient(135deg,#0f766e,#0d9488);color:#fff;gap:10px;">
+                <strong style="font-size:14.5px;">📊 Thống kê SĐB chưa ký / bỏ sót — Tuần ${esc(report.tuan)} (hôm nay ${esc(report.todayStr)})</strong>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <label style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:600;background:rgba(255,255,255,0.18);padding:4px 9px;border-radius:6px;cursor:pointer;margin:0;user-select:none;">
+                        <input type="checkbox" id="vnedu-stats-only-today" checked style="margin:0;cursor:pointer;"> Chỉ hiển thị tới hôm nay
+                    </label>
+                    <button type="button" id="vnedu-stats-close" style="background:#dc2626;color:#fff;border:none;padding:5px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">✕ Đóng</button>
+                </div>
+            </div>
+            <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:8px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12px;color:#334155;">
+                <div id="vnedu-stats-summary"></div>
+                <div style="display:flex;gap:6px;">
+                    <button type="button" id="vnedu-stats-tab-mine" style="border:none;padding:4px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;"></button>
+                    <button type="button" id="vnedu-stats-tab-all" style="border:none;padding:4px 10px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12px;"></button>
+                </div>
+            </div>
+            <div id="vnedu-stats-table-wrap" style="flex:1;overflow:auto;padding:12px 16px;"></div>
+        `;
+        overlay.appendChild(card);
+        doc.body.appendChild(overlay);
+
+        const close = () => overlay.remove();
+        card.querySelector('#vnedu-stats-close').onclick = close;
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+        card.querySelector('#vnedu-stats-tab-mine').onclick = () => { showAll = false; renderTable(); };
+        card.querySelector('#vnedu-stats-tab-all').onclick = () => { showAll = true; renderTable(); };
+        card.querySelector('#vnedu-stats-only-today').onchange = (e) => { onlyToday = e.target.checked === true; renderTable(); };
+        renderTable();
+    }
+
+    let isFetchingUnsignedAlerts = false;
+    let hasAutoFetchedUnsignedThisLoad = false;
+
+    async function fetchUnsignedAlertsForRecentWeeks() {
+        if (isFetchingUnsignedAlerts) return { ok: false, error: 'Đang kiểm tra các tiết chưa ký...' };
+        isFetchingUnsignedAlerts = true;
+        try {
+            const st = await new Promise(resolve => safeStorageGet(['loginInfo', 'schoolWeeks', 'lbgKhdhData', 'savedConfig'], resolve));
+            const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+            const token = info.myToken || '';
+            const uid = info.myUserId || '';
+            const year = String(info.namHoc || new Date().getFullYear()).trim();
+            if (!token || !uid) return { ok: false, error: 'Chưa có thông tin đăng nhập vnEdu.' };
+
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null') ? window.location.origin : 'https://vnedu.vn';
+            const schoolWeeks = Array.isArray(st.schoolWeeks) && st.schoolWeeks.length > 0
+                ? st.schoolWeeks
+                : await fetchSchoolWeeksFromVnEdu(info, false);
+            const lbgLessons = Array.isArray(st.lbgKhdhData?.lessons) ? st.lbgKhdhData.lessons : [];
+
+            const curWeekNum = parseInt(await fetchCurrentWeekFromVnEdu(origin, token, year, schoolWeeks, lbgLessons), 10) || 1;
+            const targetWeeks = curWeekNum > 1 ? [curWeekNum - 1, curWeekNum] : [curWeekNum];
+
+            const now = new Date();
+            const todayEndMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+            const todayStr = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+            const teacherName = (info.hoTen || st.savedConfig?.tenGiaoVien || '').trim();
+            const teacherNorm = normVnStr(teacherName);
+            const url = `${origin}/v5/?call=app.sodaubai.serv.thongke.exportExcel&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+
+            const scanOneWeek = async (wNum) => {
+                const wStr = String(wNum);
+                let mondayStartMs = NaN;
+                const wkObj = (schoolWeeks || []).find(w => String(w.tuan) === wStr);
+                if (wkObj && wkObj.startMs) {
+                    mondayStartMs = Number(wkObj.startMs);
+                } else {
+                    const sampleLs = lbgLessons.find(l => String(l.weekKey || '').replace(/\D/g, '') === wStr && l.ngayFull);
+                    if (sampleLs) {
+                        const m = sampleLs.ngayFull.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+                        if (m) {
+                            const d = new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10), 12, 0, 0);
+                            const wd = d.getDay();
+                            mondayStartMs = d.getTime() - (wd === 0 ? 6 : wd - 1) * 86400000;
+                        }
+                    }
+                }
+                const weekLbg = lbgLessons.filter(l => String(l.weekKey || '').replace(/\D/g, '') === wStr);
+                const lookupTiet = (lopStr, monStr, thuNum) => {
+                    const lops = String(lopStr || '').split(/[,;]/).map(s => s.trim().toUpperCase()).filter(Boolean);
+                    const mNorm = normVnStr(monStr);
+                    const matched = weekLbg.filter(l => {
+                        const lLop = String(l.lop || '').toUpperCase();
+                        if (lops.length > 0 && !lops.includes(lLop)) return false;
+                        const lm = normVnStr(l.mon);
+                        if (!(lm === mNorm || lm.includes(mNorm) || mNorm.includes(lm))) return false;
+                        const lThu = l.thuNum || parseInt(String(l.thu || '').match(/\d/)?.[0] || '0', 10);
+                        return lThu === thuNum;
+                    });
+                    if (!matched.length) return '—';
+                    return matched.map(l => {
+                        const t = String(l.tietTkb || '').replace(/[^\d]/g, '');
+                        return lops.length > 1 ? `${l.lop}:T${t || '?'}` : (t ? `T${t}` : '');
+                    }).filter(Boolean).join(', ') || '—';
+                };
+
+                const body = new URLSearchParams({
+                    my_token: token, my_user_id: String(uid), app_nam_hoc: year,
+                    winId: '1', type: 'html', mau: '1', orient: 'true',
+                    cap_hoc: '2', diem_truong_id: '0', khoi: '0', lop_id: '0', tuan_hoc: wStr
+                });
+                const resp = await fetch(url, {
+                    method: 'POST', credentials: 'include',
+                    headers: { 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: body.toString()
+                });
+                if (!resp.ok) return [];
+                const doc = new DOMParser().parseFromString(await resp.text(), 'text/html');
+                const found = [];
+                doc.querySelectorAll('table tr').forEach(tr => {
+                    const cells = Array.from(tr.cells).map(c => (c.innerText || '').replace(/\s+/g, ' ').trim());
+                    if (cells.length < 18 || !/^\d+$/.test(cells[0])) return;
+                    const gv = cells[1] || '';
+                    if (!teacherNorm || !normVnStr(gv).includes(teacherNorm)) return;
+                    const mon = cells[2] || '';
+                    const lop = cells[4] || '';
+                    for (let slot = 0; slot < 12; slot++) {
+                        const cnt = parseInt(cells[6 + slot], 10) || 0;
+                        if (cnt <= 0) continue;
+                        const buoi = slot < 6 ? 'Sáng' : 'Chiều';
+                        const thuNum = (slot % 6) + 2;
+                        let ngay = '', dMs = NaN;
+                        if (!isNaN(mondayStartMs)) {
+                            const d = new Date(mondayStartMs + (thuNum - 2) * 86400000);
+                            ngay = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+                            dMs = d.getTime();
+                        }
+                        if (!isNaN(dMs) && dMs > todayEndMs) continue;
+                        found.push({
+                            tuan: wNum,
+                            ngay,
+                            thuNum,
+                            thuBuoi: `T${thuNum} • ${buoi}`,
+                            buoi,
+                            tiet: lookupTiet(lop, mon, thuNum),
+                            lop,
+                            mon,
+                            soTiet: cnt
+                        });
+                    }
+                });
+                return found;
+            };
+
+            const results = await Promise.all(targetWeeks.map(scanOneWeek));
+            const items = results.flat().sort((a, b) => (a.tuan - b.tuan) || (a.thuNum - b.thuNum) || (a.buoi === b.buoi ? 0 : (a.buoi === 'Sáng' ? -1 : 1)));
+            const totalTiet = items.reduce((s, x) => s + (x.soTiet || 0), 0);
+            const payload = {
+                curWeek: curWeekNum,
+                prevWeek: curWeekNum > 1 ? curWeekNum - 1 : 0,
+                todayStr,
+                teacherName,
+                items,
+                totalTiet,
+                updatedAt: new Date().toLocaleTimeString('vi-VN', { hour12: false })
+            };
+            await new Promise(resolve => safeStorageSet({ unsignedAlertsData: payload }, resolve));
+            return { ok: true, ...payload };
+        } catch (err) {
+            return { ok: false, error: err.message || 'Lỗi quét tiết chưa ký' };
+        } finally {
+            isFetchingUnsignedAlerts = false;
+        }
+    }
+
+    async function runApiStatsSdb(options = {}) {
+        const appendLog = (text) => new Promise(resolve => {
+            safeStorageGet(['autoLogs'], (res) => {
+                let logs = Array.isArray(res.autoLogs) ? res.autoLogs : [];
+                const tStr = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+                logs.push(`[${tStr}] ${text}`);
+                if (logs.length > 150) logs = logs.slice(-150);
+                safeStorageSet({ autoLogs: logs, currentStatus: text }, resolve);
+            });
+        });
+        const setProg = (current, total, label, pctOverride = null) => new Promise(resolve => {
+            const percent = pctOverride !== null ? pctOverride : (total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0);
+            safeStorageSet({ progressData: { current, total, percent, label } }, resolve);
+        });
+
+        try {
+            const t0 = performance.now();
+            await setProg(0, 1, '📊 Đang tải Thống kê SĐB qua API...', 25);
+
+            const st = await new Promise(resolve => safeStorageGet(['loginInfo', 'schoolWeeks', 'lbgKhdhData', 'savedConfig'], resolve));
+            const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+            const token = info.myToken || '';
+            const uid = info.myUserId || '';
+            const year = String(info.namHoc || new Date().getFullYear()).trim();
+            if (!token || !uid) throw new Error('Thiếu myToken hoặc myUserId. Hãy F5 trang vnEdu!');
+
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null') ? window.location.origin : 'https://vnedu.vn';
+            const schoolWeeks = Array.isArray(st.schoolWeeks) && st.schoolWeeks.length > 0
+                ? st.schoolWeeks
+                : await fetchSchoolWeeksFromVnEdu(info, false);
+            const lbgLessons = Array.isArray(st.lbgKhdhData?.lessons) ? st.lbgKhdhData.lessons : [];
+
+            let targetWeek = String(options.weekFilter || 'CURRENT').trim();
+            if (!targetWeek || targetWeek === 'CURRENT' || targetWeek === 'ALL') {
+                const detectedCur = await fetchCurrentWeekFromVnEdu(origin, token, year, schoolWeeks, lbgLessons);
+                targetWeek = String(detectedCur || '1');
+            }
+
+            // Tính ngày Thứ 2 đầu tuần của targetWeek từ schoolWeeks (để suy chính xác ngày của từng Thứ 2..Thứ 7)
+            let mondayStartMs = NaN;
+            const wkObj = (schoolWeeks || []).find(w => String(w.tuan) === targetWeek);
+            if (wkObj && wkObj.startMs) {
+                mondayStartMs = Number(wkObj.startMs);
+            } else {
+                // Fallback từ ngày bất kỳ trong lbgLessons của targetWeek
+                const sampleLs = lbgLessons.find(l => String(l.weekKey || '').replace(/\D/g, '') === targetWeek && l.ngayFull);
+                if (sampleLs) {
+                    const m = sampleLs.ngayFull.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+                    if (m) {
+                        const d = new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10), 12, 0, 0);
+                        const wd = d.getDay(); // 0=CN,1=T2..6=T7
+                        const offsetMon = wd === 0 ? 6 : wd - 1;
+                        mondayStartMs = d.getTime() - offsetMon * 86400000;
+                    }
+                }
+            }
+
+            const now = new Date();
+            const todayEndMs = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+            const todayStr = `${String(now.getDate()).padStart(2, '0')}/${String(now.getMonth() + 1).padStart(2, '0')}/${now.getFullYear()}`;
+
+            const formatDateFromThu = (thuNum) => {
+                if (isNaN(mondayStartMs)) return { ngay: '', dMs: NaN };
+                const d = new Date(mondayStartMs + (thuNum - 2) * 86400000);
+                const ngay = `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}/${d.getFullYear()}`;
+                return { ngay, dMs: d.getTime() };
+            };
+
+            // Lập bảng tra cứu nhanh Tiết mấy từ lbgLessons của tuần targetWeek
+            const weekLbg = lbgLessons.filter(l => String(l.weekKey || '').replace(/\D/g, '') === targetWeek);
+            const lookupTietFromLbg = (lopStr, monStr, thuNum) => {
+                const lops = String(lopStr || '').split(/[,;]/).map(s => s.trim().toUpperCase()).filter(Boolean);
+                const mNorm = normVnStr(monStr);
+                const matched = weekLbg.filter(l => {
+                    const lLop = String(l.lop || '').toUpperCase();
+                    if (lops.length > 0 && !lops.includes(lLop)) return false;
+                    const lm = normVnStr(l.mon);
+                    if (!(lm === mNorm || lm.includes(mNorm) || mNorm.includes(lm))) return false;
+                    const lThu = l.thuNum || parseInt(String(l.thu || '').match(/\d/)?.[0] || '0', 10);
+                    return lThu === thuNum;
+                });
+                if (!matched.length) return '';
+                return matched.map(l => {
+                    const t = String(l.tietTkb || '').replace(/[^\d]/g, '');
+                    return lops.length > 1 ? `${l.lop}: T${t || '?'}` : (t ? `Tiết ${t}` : '');
+                }).filter(Boolean).join(', ');
+            };
+
+            const teacherName = (info.hoTen || st.savedConfig?.tenGiaoVien || '').trim();
+            const teacherNorm = normVnStr(teacherName);
+            await appendLog(`📊 Đang kiểm tra Thống kê SĐB Tuần ${targetWeek} (đến ngày ${todayStr}) qua API...`);
+
+            const url = `${origin}/v5/?call=app.sodaubai.serv.thongke.exportExcel&app_nam_hoc=${year}&my_token=${encodeURIComponent(token)}`;
+            const body = new URLSearchParams({
+                my_token: token,
+                my_user_id: String(uid),
+                app_nam_hoc: year,
+                winId: '1',
+                type: 'html',
+                mau: '1',
+                orient: 'true',
+                cap_hoc: '2',
+                diem_truong_id: '0',
+                khoi: '0',
+                lop_id: '0',
+                tuan_hoc: targetWeek
+            });
+
+            const resp = await fetch(url, {
+                method: 'POST',
+                credentials: 'include',
+                headers: {
+                    'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                    'X-Requested-With': 'XMLHttpRequest'
+                },
+                body: body.toString()
+            });
+            if (!resp.ok) throw new Error(`HTTP ${resp.status} khi tải thống kê SĐB`);
+            const htmlTxt = await resp.text();
+            const doc = new DOMParser().parseFromString(htmlTxt, 'text/html');
+
+            const allItems = [];
+            const myItems = [];
+            const allItemsAllWeek = [];
+            const myItemsAllWeek = [];
+            let skippedFuture = 0;
+
+            doc.querySelectorAll('table tr').forEach(tr => {
+                const cells = Array.from(tr.cells).map(c => (c.innerText || '').replace(/\s+/g, ' ').trim());
+                if (cells.length < 18) return;
+                const stt = cells[0];
+                if (!/^\d+$/.test(stt)) return;
+
+                const gv = cells[1] || '';
+                const mon = cells[2] || '';
+                const lop = cells[4] || '';
+                const isMine = Boolean(teacherNorm && normVnStr(gv).includes(teacherNorm));
+
+                for (let slot = 0; slot < 12; slot++) {
+                    const cnt = parseInt(cells[6 + slot], 10) || 0;
+                    if (cnt <= 0) continue;
+                    const buoi = slot < 6 ? 'Sáng' : 'Chiều';
+                    const thuNum = (slot % 6) + 2;
+                    const thuLabel = `Thứ ${thuNum}`;
+                    const { ngay, dMs } = formatDateFromThu(thuNum);
+                    const isFuture = !isNaN(dMs) && dMs > todayEndMs;
+
+                    const tietTxt = isMine ? lookupTietFromLbg(lop, mon, thuNum) : '';
+                    const item = {
+                        ngay,
+                        thuNum,
+                        thuLabel,
+                        buoi,
+                        tiet: tietTxt || '—',
+                        lop,
+                        mon,
+                        soTiet: cnt,
+                        giaoVien: gv,
+                        isFuture
+                    };
+                    allItemsAllWeek.push(item);
+                    if (isMine) myItemsAllWeek.push(item);
+                    if (isFuture) {
+                        if (isMine) skippedFuture += cnt;
+                    } else {
+                        allItems.push(item);
+                        if (isMine) myItems.push(item);
+                    }
+                }
+            });
+
+            const sortFn = (a, b) => (a.thuNum - b.thuNum) || (a.buoi === b.buoi ? 0 : (a.buoi === 'Sáng' ? -1 : 1)) || a.lop.localeCompare(b.lop, undefined, { numeric: true });
+            myItems.sort(sortFn);
+            allItems.sort(sortFn);
+            myItemsAllWeek.sort(sortFn);
+            allItemsAllWeek.sort(sortFn);
+
+            const myTotalTiet = myItems.reduce((s, x) => s + x.soTiet, 0);
+            const allTotalTiet = allItems.reduce((s, x) => s + x.soTiet, 0);
+            const elapsed = ((performance.now() - t0) / 1000).toFixed(2);
+            const reportObj = {
+                tuan: targetWeek,
+                todayStr,
+                teacherName,
+                myItems,
+                allItems,
+                myItemsAllWeek,
+                allItemsAllWeek,
+                skippedFuture,
+                elapsed,
+                manualOpen: options.manualOpen === true
+            };
+
+            if (myItems.length > 0) {
+                const batchLines = [
+                    `⚠️ Thống kê Tuần ${targetWeek} (đến ${todayStr}): Còn thiếu ${myTotalTiet} tiết của "${teacherName}"${skippedFuture ? ` (bỏ qua ${skippedFuture} tiết chưa đến ngày)` : ''}:`
+                ];
+                myItems.slice(0, 25).forEach((it, idx) => {
+                    batchLines.push(`   ${idx + 1}. ${it.ngay || ''} (${it.thuLabel} - ${it.buoi}${it.tiet && it.tiet !== '—' ? ', ' + it.tiet : ''}) • ${it.lop} • ${it.mon} (${it.soTiet} tiết)`);
+                });
+                await new Promise(resolve => safeStorageGet(['autoLogs'], (res) => {
+                    let logs = Array.isArray(res.autoLogs) ? res.autoLogs : [];
+                    const tStr = new Date().toLocaleTimeString('vi-VN', { hour12: false });
+                    batchLines.forEach(l => logs.push(`[${tStr}] ${l}`));
+                    if (logs.length > 150) logs = logs.slice(-150);
+                    safeStorageSet({ autoLogs: logs, currentStatus: batchLines[0] }, resolve);
+                }));
+            } else {
+                await appendLog(`🎉 Thống kê Tuần ${targetWeek} (đến ${todayStr}): Bạn đã ký đủ 100%, không còn tiết nào bỏ sót!${skippedFuture ? ` (đã bỏ qua ${skippedFuture} tiết chưa đến ngày)` : ''}`);
+            }
+
+            if (options.manualOpen === true || (options.autoOpenModal === true && myItems.length > 0)) {
+                showApiStatsModal(reportObj);
+            }
+
+            await setProg(1, 1, `📊 Thống kê Tuần ${targetWeek} (đến ${todayStr}): Thiếu ${myTotalTiet} tiết / Toàn trường ${allTotalTiet} tiết`, 100);
+            return { ok: true, tuan: targetWeek, myCount: myTotalTiet, totalRows: allTotalTiet, skippedFuture, elapsed, myItems, reportObj };
+        } catch (err) {
+            const msg = err.message || 'Lỗi tải Thống kê SĐB';
+            await appendLog('❌ ' + msg);
+            return { ok: false, error: msg };
+        }
+    }
+
+    async function checkAndRunSilentAutoSign() {
+        if (!isExtContextAlive() || isRunningApiSign) return;
+        const uRes = await fetchUnsignedAlertsForRecentWeeks().catch(() => null);
+        if (!uRes || !uRes.ok || uRes.totalTiet <= 0 || isRunningApiSign) return;
+        const cfgSt = await new Promise(resolve => safeStorageGet(['savedConfig'], resolve));
+        if (!cfgSt.savedConfig || cfgSt.savedConfig.autoSignOnLoad !== true || isRunningApiSign) return;
+
+        // Ký tự động các tuần có tiết chưa ký (ưu tiên tuần trước nếu còn sót rồi tới tuần hiện tại)
+        const weeksToSign = Array.from(new Set((uRes.items || []).map(it => String(it.tuan)).filter(Boolean)));
+        for (const wk of weeksToSign) {
+            if (!isExtContextAlive() || isRunningApiSign) break;
+            await runApiSignSdb({ weekFilter: wk, silentAuto: true }).catch(() => {});
+        }
+    }
+
+    // Định kỳ mỗi 5 phút: nếu bật "Ký tự động" thì kiểm tra tiết chưa ký và tự động ký
+    setInterval(() => {
+        if (!isExtContextAlive() || !latestLoginInfoFromPage?.myToken || isRunningApiSign) return;
+        safeStorageGet(['savedConfig'], (cfgSt) => {
+            if (cfgSt.savedConfig && cfgSt.savedConfig.autoSignOnLoad === true && !isRunningApiSign) {
+                checkAndRunSilentAutoSign().catch(() => {});
+            }
+        });
+    }, 5 * 60 * 1000);
+
+    // Kiểm tra mỗi phút: nếu qua ngày mới thì tự động làm mới ngày hiện tại, tuần hiện tại & bảng tiết chưa ký
+    let lastPageDateKey = new Date().toDateString();
+    setInterval(() => {
+        if (!isExtContextAlive()) return;
+        const nowKey = new Date().toDateString();
+        if (nowKey !== lastPageDateKey) {
+            lastPageDateKey = nowKey;
+            const info = latestLoginInfoFromPage;
+            if (info && info.myToken) {
+                fetchSchoolWeeksFromVnEdu(info, true)
+                    .then(() => fetchLbgAssignmentsFromVnEdu(info, '1', false).catch(() => {}))
+                    .then(() => checkAndRunSilentAutoSign().catch(() => {}));
+            }
+        }
+    }, 60 * 1000);
+
+    // Cầu nối nhận thông tin đăng nhập từ MAIN world (scripts/login-info-main.js)
+    window.addEventListener('message', (event) => {
+        if (event.source !== window || !event.data) return;
+        if (event.data.type === 'VNEDU_LOGIN_INFO_RESULT' && event.data.info) {
+            const incoming = event.data.info;
+            const prev = latestLoginInfoFromPage || {};
+            const sameAccount = !prev.myUserId || !incoming.myUserId || prev.myUserId === incoming.myUserId;
+            const merged = sameAccount ? { ...prev } : {};
+            for (const [k, v] of Object.entries(incoming)) {
+                if (v !== undefined && v !== null && String(v).trim() !== '') merged[k] = v;
+            }
+            latestLoginInfoFromPage = merged;
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                safeStorageGet(['loginInfo'], (st) => {
+                    const oldSaved = st.loginInfo || {};
+                    const sameSaved = !oldSaved.myUserId || !merged.myUserId || oldSaved.myUserId === merged.myUserId;
+                    const finalInfo = sameSaved ? { ...oldSaved } : {};
+                    for (const [k, v] of Object.entries(merged)) {
+                        if (v !== undefined && v !== null && String(v).trim() !== '') finalInfo[k] = v;
+                    }
+                    latestLoginInfoFromPage = finalInfo;
+                    safeStorageSet({ loginInfo: finalInfo });
+                });
+            }
+            // Tự động cập nhật DS học sinh toàn trường khi khởi động nếu người dùng bật tùy chọn "Tự tải HS"
+            if (!hasAutoFetchedStudentsThisLoad && event.data.info.myToken) {
+                hasAutoFetchedStudentsThisLoad = true;
+                const _tok = event.data.info.myToken, _yr = event.data.info.namHoc, _uid = event.data.info.myUserId;
+                safeStorageGet(['savedConfig'], (cfgRes) => {
+                    const autoHs = cfgRes?.savedConfig?.autoLoadStudents !== false;
+                    if (autoHs) {
+                        fetchStudentsFromVnEdu(_tok, _yr, true, _uid);
+                    }
+                });
+            }
+            const lbgPromise = (!hasAutoSyncedLbgThisLoad && event.data.info.myToken && (event.data.info.giaoVienId || event.data.info.myUserId))
+                ? (hasAutoSyncedLbgThisLoad = true, fetchLbgAssignmentsFromVnEdu(event.data.info, '1', false))
+                : Promise.resolve();
+            const clsPromise = (!hasAutoFetchedClassesThisLoad && event.data.info.myToken && event.data.info.myUserId)
+                ? (hasAutoFetchedClassesThisLoad = true, fetchAllClassesFromVnEdu(event.data.info))
+                : Promise.resolve();
+            if (!hasAutoFetchedTcmThisLoad && event.data.info.myToken && event.data.info.myUserId) {
+                hasAutoFetchedTcmThisLoad = true;
+                fetchToChuyenMonFromVnEdu(event.data.info);
+            }
+            if (!hasAutoFetchedUnsignedThisLoad && event.data.info.myToken && event.data.info.myUserId) {
+                hasAutoFetchedUnsignedThisLoad = true;
+                lbgPromise.then(async () => {
+                    await checkAndRunSilentAutoSign();
+                });
+            }
+            if (!hasAutoFetchedSdbThisLoad && event.data.info.myToken) {
+                hasAutoFetchedSdbThisLoad = true;
+                Promise.all([lbgPromise, clsPromise]).then(() => {
+                    if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                        safeStorageGet(['sdbSalaryConfig'], (st) => {
+                            const cfg = st.sdbSalaryConfig || {};
+                            if (cfg.autoLoadBg === true) {
+                                fetchSignedSdbFromVnEdu({
+                                    rangeMode: cfg.rangeMode || 'all',
+                                    tuTuan: cfg.tuTuan || '1',
+                                    denTuan: cfg.denTuan || '18',
+                                    scanAllSchool: cfg.scanAllSchool === true,
+                                    concurrency: cfg.concurrency || '8',
+                                    minConsecutiveWeeks: cfg.minConsecutiveWeeks || '2',
+                                    forceFullRescan: false,
+                                    isBgAuto: true
+                                });
+                            }
+                        });
+                    }
+                }).catch(() => {});
+            }
+
+        }
+    });
+
+    function openFullPageOvertimeModal(payload = {}) {
+        const doc = document;
+        doc.getElementById('vnedu-dnt-ot-modal')?.remove();
+
+        const overlay = doc.createElement('div');
+        overlay.id = 'vnedu-dnt-ot-modal';
+        overlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.58);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:24px;font-family:"Segoe UI",Arial,sans-serif;';
+
+        const card = doc.createElement('div');
+        card.style.cssText = 'background:#ffffff;border-radius:10px;width:96vw;max-width:1440px;max-height:92vh;display:flex;flex-direction:column;box-shadow:0 20px 50px rgba(0,0,0,0.38);overflow:hidden;border:2px solid #1d4ed8;';
+
+        const esc = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+        const metaText = payload.metaText || '';
+        const previewHtml = payload.previewHtml || '';
+        const excelHtml = payload.excelHtml || previewHtml;
+        const filename = (payload.filename || 'Thong_ke_thua_gio.xlsx').replace(/\.xls$/i, '.xlsx');
+
+        card.innerHTML = `
+            <div style="display:flex;align-items:center;justify-content:space-between;padding:11px 16px;background:linear-gradient(135deg,#1d4ed8,#2563eb);color:#fff;gap:10px;">
+                <strong style="font-size:15px;">📊 Thống kê thừa giờ (Theo tuần &amp; tháng)</strong>
+                <div style="display:flex;align-items:center;gap:8px;">
+                    <iframe id="vnedu-ot-copy-frame" src="${chrome.runtime.getURL('copy-btn.html')}" allow="clipboard-write; clipboard-read" style="width:168px;height:30px;border:none;border-radius:6px;overflow:hidden;vertical-align:middle;background:#f8fafc;"></iframe>
+                    <button type="button" id="vnedu-ot-export" style="background:#059669;color:#fff;border:none;padding:6px 12px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">📥 Xuất file Excel (.xlsx)</button>
+                    <button type="button" id="vnedu-ot-close" style="background:#dc2626;color:#fff;border:none;padding:6px 11px;border-radius:6px;cursor:pointer;font-weight:700;font-size:12.5px;">✕ Đóng</button>
+                </div>
+            </div>
+            <div style="padding:8px 16px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-size:12.5px;font-weight:600;color:#334155;">${esc(metaText)}</div>
+            <div style="flex:1;overflow:auto;padding:16px 20px 26px 16px;background:#fff;">
+                <style>
+                    #vnedu-dnt-ot-modal .ot-preview-flex { display:flex; align-items:flex-start; gap:18px; min-width:max-content; }
+                    #vnedu-dnt-ot-modal .ot-table { border-collapse:collapse; font-size:12.5px; font-family:"Times New Roman",Arial,sans-serif; color:#111827; }
+                    #vnedu-dnt-ot-modal .ot-table th, #vnedu-dnt-ot-modal .ot-table td { border:1px solid #334155 !important; padding:4px 8px !important; white-space:nowrap; }
+                    #vnedu-dnt-ot-modal .ot-table .ot-spacer { border-top:none !important; border-bottom:none !important; background:transparent !important; }
+                    #vnedu-dnt-ot-modal .ot-table .ot-ghost { border:1px solid #e2e8f0 !important; background:#ffffff !important; }
+                    #vnedu-dnt-ot-modal .ot-table td.ot-bottom-top { border-top:1.5px solid #334155 !important; }
+                    #vnedu-dnt-ot-modal .ot-hdr-beige { background:#e8e4d8; font-weight:700; text-align:center; }
+                    #vnedu-dnt-ot-modal .ot-hdr-blue { background:#cfe2f3; font-weight:700; text-align:center; }
+                    #vnedu-dnt-ot-modal .ot-red { color:#dc2626; font-weight:700; }
+                    #vnedu-dnt-ot-modal .ot-cn-row td { background:#e8e4d8; color:#b91c1c; font-weight:600; }
+                    #vnedu-dnt-ot-modal .ot-kn-row td { color:#b91c1c; font-weight:600; }
+                    #vnedu-dnt-ot-modal .ot-total-row td { background:#e8e4d8; font-weight:700; }
+                </style>
+                ${previewHtml}
+            </div>
+        `;
+        overlay.appendChild(card);
+        doc.body.appendChild(overlay);
+
+        const closeModal = () => overlay.remove();
+        doc.getElementById('vnedu-ot-close').onclick = closeModal;
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) closeModal(); });
+
+        let cachedOtPngDataUrl = '';
+        const pushOtPayloadToCopyFrame = () => {
+            const copyFrame = doc.getElementById('vnedu-ot-copy-frame');
+            if (copyFrame && copyFrame.contentWindow) {
+                copyFrame.contentWindow.postMessage({
+                    type: 'SET_OT_COPY_PAYLOAD',
+                    excelHtml,
+                    pngDataUrl: cachedOtPngDataUrl
+                }, '*');
+            }
+        };
+        const onOtCopyFrameMsg = (ev) => {
+            if (ev.data && ev.data.type === 'OT_COPY_BTN_READY') {
+                pushOtPayloadToCopyFrame();
+            }
+        };
+        window.addEventListener('message', onOtCopyFrameMsg);
+        const origCloseModal = closeModal;
+        const wrappedCloseModal = () => {
+            window.removeEventListener('message', onOtCopyFrameMsg);
+            origCloseModal();
+        };
+        doc.getElementById('vnedu-ot-close').onclick = wrappedCloseModal;
+        overlay.addEventListener('click', (e) => { if (e.target === overlay) wrappedCloseModal(); });
+
+        requestAnimationFrame(() => {
+            setTimeout(async () => {
+                try {
+                    const tableEl = card.querySelector('table.ot-table') || card.querySelector('table');
+                    if (tableEl && window.VnEduExcelReader?.renderDomTableToPngBlob) {
+                        const pngBlob = await window.VnEduExcelReader.renderDomTableToPngBlob(tableEl);
+                        if (pngBlob) {
+                            cachedOtPngDataUrl = await new Promise((resolve) => {
+                                const fr = new FileReader();
+                                fr.onload = () => resolve(String(fr.result || ''));
+                                fr.onerror = () => resolve('');
+                                fr.readAsDataURL(pngBlob);
+                            });
+                            pushOtPayloadToCopyFrame();
+                        }
+                    }
+                } catch (err) {
+                    console.warn('⚠️ [VnEdu Tools - DNT] Pre-render OT PNG lỗi:', err);
+                }
+            }, 50);
+        });
+
+        doc.getElementById('vnedu-ot-export').onclick = async () => {
+            const rd = payload.reportData;
+            if (!rd || !window.VnEduExcelReader?.buildOvertimeXlsxBytes) return;
+            const rep = {
+                ...rd,
+                rows: (rd.rows || []).map(r => ({ mon: r.mon, lop: r.lop, weekCounts: new Map(r.weekEntries || []) })),
+                weekTotals: new Map(rd.weekTotalsEntries || [])
+            };
+            const bytes = await window.VnEduExcelReader.buildOvertimeXlsxBytes(rep);
+            const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+            const url = URL.createObjectURL(blob);
+            const a = doc.createElement('a');
+            a.href = url;
+            a.download = filename;
+            doc.body.appendChild(a);
+            a.click();
+            a.remove();
+            setTimeout(() => URL.revokeObjectURL(url), 1500);
+        };
+    }
+
+    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+        chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
+            if (request && request.action === 'REFRESH_LOGIN_INFO') {
+                hasAutoFetchedClassesThisLoad = false;
+                hasAutoFetchedTcmThisLoad = false;
+                window.postMessage({ type: 'VNEDU_REFRESH_LOGIN_INFO' }, '*');
+                sendResponse({ ok: true });
+                return true;
+            }
+            if (request && request.action === 'FETCH_KYSO_FOLDERS') {
+                fetchKySoFoldersFromVnEdu(request.nodeId || '0').then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'CHECK_LBG_APPROVAL_STATUS') {
+                checkLbgApprovalStatusFromVnEdu(request.options || {}).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'OPEN_KYSO_FOLDER_FILES') {
+                openKySoFolderFilesFromVnEdu(request.options || {}).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'OPEN_KE_HOACH_THANG') {
+                (async () => {
+                    const fireClick = (el) => {
+                        if (!el) return;
+                        ['mousedown', 'mouseup', 'click'].forEach(t =>
+                            el.dispatchEvent(new MouseEvent(t, { bubbles: true, cancelable: true }))
+                        );
+                    };
+                    const hasKhtLoaded = () => Array.from(document.querySelectorAll('tr')).some(row => {
+                        const txt = (row.innerText || '').trim();
+                        return (txt.includes('Số học sinh đi muộn') || txt.includes('Xếp loại cả lớp'))
+                            && row.querySelectorAll('input, [contenteditable="true"]').length >= 5;
+                    });
+                    const findKht = () => Array.from(document.querySelectorAll('.x-tree-node-text, .x-grid-cell-inner, span, div, td, a'))
+                        .find(el => {
+                            if (!el.offsetParent) return false;
+                            const txt = (el.textContent || '').replace(/\s+/g, ' ').trim();
+                            return /kế\s*hoạch\s*tháng/i.test(txt) && txt.length < 60 && el.children.length <= 2;
+                        });
+                    const openScnIcon = () => {
+                        const icon = Array.from(document.querySelectorAll('.ux-desktop-shortcut, [class*="shortcut"], img, div, span'))
+                            .find(el => {
+                                const txt = (el.textContent || el.title || el.alt || '').trim();
+                                return /sổ\s*chủ\s*nhiệm/i.test(txt) && txt.length < 40 && el.offsetParent !== null;
+                            });
+                        if (icon) {
+                            const target = icon.closest('.ux-desktop-shortcut, [class*="shortcut"], a') || icon;
+                            fireClick(target);
+                            target.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+                            return true;
+                        }
+                        return false;
+                    };
+
+                    if (hasKhtLoaded()) return { ok: true, alreadyOpen: true };
+
+                    for (let attempt = 1; attempt <= 3; attempt++) {
+                        if (!findKht()) {
+                            openScnIcon();
+                            for (let i = 0; i < 20; i++) {
+                                if (hasKhtLoaded() || findKht()) break;
+                                await new Promise(r => setTimeout(r, 250));
+                            }
+                        }
+                        if (hasKhtLoaded()) return { ok: true };
+                        await new Promise(r => setTimeout(r, 350));
+                        const khtEl = findKht();
+                        if (khtEl) {
+                            const row = khtEl.closest('tr, .x-grid-row, .x-tree-node') || khtEl;
+                            fireClick(khtEl);
+                            fireClick(row);
+                            row.dispatchEvent(new MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+                            for (let w = 0; w < 14; w++) {
+                                if (hasKhtLoaded()) return { ok: true };
+                                await new Promise(r => setTimeout(r, 250));
+                            }
+                        }
+                    }
+                    return { ok: false, error: 'Đã thử 3 lần nhưng Kế hoạch tháng chưa tải xong (kiểm tra mạng vnEdu).' };
+                })().then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'KET_CHUYEN_LBG') {
+                ketChuyenLbgToKySo(request.options || {}).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'FETCH_SDB_SIGNED') {
+                fetchSignedSdbFromVnEdu(request.options || {}).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'OPEN_OVERTIME_MODAL') {
+                openFullPageOvertimeModal(request.payload || {});
+                sendResponse({ ok: true });
+                return true;
+            }
+            if (request && request.action === 'STOP_FETCH_SDB') {
+                if (sdbAbortController) sdbAbortController.abort();
+                if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                    safeStorageSet({ sdbSignedProgress: null });
+                }
+                sendResponse({ ok: true });
+                return true;
+            }
+            if (request && request.action === 'TRIGGER_SILENT_AUTO_SIGN') {
+                sendResponse({ ok: true, started: true });
+                checkAndRunSilentAutoSign().catch(() => {});
+                return true;
+            }
+            if (request && request.action === 'REFRESH_UNSIGNED_ALERTS') {
+                (async () => {
+                    const res = await fetchUnsignedAlertsForRecentWeeks();
+                    sendResponse(res);
+                })();
+                return true;
+            }
+            if (request && request.action === 'TOGGLE_API_SIGN_MODAL') {
+                const modal = document.getElementById('vnedu-dnt-apisign-modal');
+                if (modal) {
+                    modal.style.display = (modal.style.display === 'none') ? 'flex' : 'none';
+                    sendResponse({ ok: true, found: true });
+                } else {
+                    sendResponse({ ok: false, found: false, error: 'Chưa có bảng tiến độ Ký API — hãy bấm ⚡ Ký API trước.' });
+                }
+                return true;
+            }
+            if (request && request.action === 'RUN_API_STATS') {
+                (async () => {
+                    const result = await runApiStatsSdb({ weekFilter: request.weekFilter || 'CURRENT', manualOpen: true, autoOpenModal: true });
+                    sendResponse(result);
+                })();
+                return true;
+            }
+            if (request && request.action === 'RUN_API_SIGN') {
+                if (isRunningApiSign) {
+                    sendResponse({ ok: false, error: 'Đang chạy Ký SĐB bằng API...' });
+                    return true;
+                }
+                sendResponse({ ok: true, started: true });
+                runApiSignSdb({ weekFilter: request.weekFilter || 'CURRENT' }).catch(() => {});
+                return true;
+            }
+            if (request && request.action === 'SYNC_UPGA_FROM_LBG') {
+                (async () => {
+                    const result = await fetchLbgAssignmentsFromVnEdu(latestLoginInfoFromPage, request.hocKy || '1', true);
+                    sendResponse(result);
+                })();
+                return true;
+            }
+            if (request && request.action === 'FETCH_BOARDING_MAU3') {
+                (async () => {
+                    let info = latestLoginInfoFromPage;
+                    if (!info || !info.myToken) {
+                        const stored = await new Promise(resolve => safeStorageGet(['loginInfo'], resolve));
+                        info = stored.loginInfo;
+                    }
+                    const result = await fetchBoardingFromMau3(info?.myToken, info?.namHoc);
+                    sendResponse(result);
+                })();
+                return true;
+            }
+            if (request && request.action === 'REFRESH_STUDENTS') {
+                (async () => {
+                    let info = latestLoginInfoFromPage;
+                    if (!info || !info.myToken) {
+                        const stored = await new Promise(resolve => safeStorageGet(['loginInfo'], resolve));
+                        info = stored.loginInfo;
+                    }
+                    const result = await fetchStudentsFromVnEdu(info?.myToken, info?.namHoc, true, info?.myUserId);
+                    sendResponse(result);
+                })();
+                return true;
+            }
+        });
+    }
+
+    function getNormalizedOpacity(val) {
+        const num = Number(val);
+        if (isNaN(num)) return 0.92;
+        return Math.min(100, Math.max(20, num)) / 100;
+    }
+
+    function clampSize(w, h) {
+        const maxW = Math.max(MIN_WIDTH, Math.min(960, window.innerWidth - 16));
+        const maxH = Math.max(MIN_HEIGHT, window.innerHeight - 24);
+        return {
+            width: Math.round(Math.min(maxW, Math.max(MIN_WIDTH, Number(w) || DEFAULT_WIDTH))),
+            height: Math.round(Math.min(maxH, Math.max(MIN_HEIGHT, Number(h) || DEFAULT_HEIGHT)))
+        };
+    }
+
+    function detectActiveVnEduModule() {
+        const candidates = document.querySelectorAll('.x-window-header-text, .x-panel-header-text, .x-tab-inner, .x-title-text, span, div');
+        for (let i = 0; i < candidates.length; i++) {
+            const el = candidates[i];
+            if (el.offsetParent === null) continue;
+            const text = el.textContent ? el.textContent.trim() : '';
+            if (
+                text === 'Quản lý sổ đầu bài' ||
+                text === 'Chi tiết sổ đầu bài' ||
+                text === 'Thống kê sổ đầu bài' ||
+                (el.classList.contains('x-window-header-text') && text.toLowerCase().includes('sổ đầu bài'))
+            ) {
+                return 'autosign';
+            }
+            if (text === 'Xuất lịch báo giảng') {
+                return 'lbg';
+            }
+            if (text.includes('Quản lý kế hoạch bài dạy: Danh sách giáo án của tôi')) {
+                return 'upga';
+            }
+            if (text.includes('Số học sinh đi muộn') || text.includes('Xếp loại cả lớp')) {
+                return 'soket';
+            }
+        }
+        return null;
+    }
+
+    function createPanel(startAsBubble = true) {
+        let existing = document.getElementById('vnedu-floating-panel-container');
+        if (existing) {
+            existing.style.display = 'block';
+            if (typeof window.__vneduSetBubbleMode === 'function') {
+                window.__vneduSetBubbleMode(startAsBubble);
+            }
+            return existing;
+        }
+
+        let panelSize = clampSize(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+        let savedPanelPos = null;
+
+        const container = document.createElement('div');
+        container.id = 'vnedu-floating-panel-container';
+
+        container.style.cssText = `
+            position: fixed;
+            top: 18px;
+            right: 18px;
+            z-index: 999999;
+            width: ${panelSize.width}px;
+            height: ${panelSize.height}px;
+            box-shadow: 0 14px 34px rgba(15, 23, 42, 0.30);
+            border-radius: 14px;
+            overflow: hidden;
+            border: 1px solid rgba(148, 163, 184, 0.55);
+            background: rgba(248, 250, 252, 0.98);
+            backdrop-filter: blur(10px);
+            opacity: 0.92;
+            transition: opacity 0.2s ease, border-radius 0.25s ease;
+            user-select: none;
+        `;
+
+        const dragBar = document.createElement('div');
+        dragBar.title = 'Giữ và kéo để di chuyển bảng • Nháy đúp để thu gọn';
+        dragBar.addEventListener('dblclick', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (typeof setBubbleMode === 'function') setBubbleMode(true);
+        });
+        dragBar.style.cssText = `
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 68px;
+            height: 42px;
+            z-index: 1000000;
+            cursor: grab;
+            touch-action: none;
+            background: transparent;
+        `;
+
+        const iframe = document.createElement('iframe');
+        iframe.src = chrome.runtime.getURL('panel.html');
+        iframe.allow = 'clipboard-write; clipboard-read';
+        iframe.style.cssText = `
+            width: 100%;
+            height: 100%;
+            border: none;
+            background: transparent;
+            display: block;
+        `;
+
+        // Resize handles: 4 cạnh + 4 góc chéo (n, s, e, w, ne, nw, se, sw)
+        const createHandle = (mode, css, title, innerHTML = '') => {
+            const el = document.createElement('div');
+            el.dataset.resizeMode = mode;
+            el.title = title;
+            el.style.cssText = css;
+            if (innerHTML) el.innerHTML = innerHTML;
+            return el;
+        };
+
+        const gripSE = `<svg width="11" height="11" viewBox="0 0 11 11" style="pointer-events:none;opacity:0.55;"><path d="M9.5 1.5L1.5 9.5M9.5 5.2L5.2 9.5M9.5 8.6L8.6 9.5" stroke="#475569" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+        const gripSW = `<svg width="11" height="11" viewBox="0 0 11 11" style="pointer-events:none;opacity:0.55;"><path d="M1.5 1.5L9.5 9.5M1.5 5.2L5.8 9.5M1.5 8.6L2.4 9.5" stroke="#475569" stroke-width="1.4" stroke-linecap="round"/></svg>`;
+
+        const resizeTop = createHandle('n',
+            'position:absolute;top:0;left:12px;right:70px;height:5px;z-index:1000002;cursor:ns-resize;touch-action:none;',
+            'Kéo cạnh trên để chỉnh chiều cao');
+        const resizeBottom = createHandle('s',
+            'position:absolute;left:18px;right:18px;bottom:0;height:6px;z-index:1000002;cursor:ns-resize;touch-action:none;',
+            'Kéo cạnh dưới để chỉnh chiều cao');
+        const resizeRight = createHandle('e',
+            'position:absolute;top:14px;right:0;bottom:18px;width:6px;z-index:1000002;cursor:ew-resize;touch-action:none;',
+            'Kéo cạnh phải để chỉnh chiều rộng');
+        const resizeLeft = createHandle('w',
+            'position:absolute;top:14px;left:0;bottom:18px;width:6px;z-index:1000002;cursor:ew-resize;touch-action:none;',
+            'Kéo cạnh trái để chỉnh chiều rộng');
+
+        const resizeNW = createHandle('nw',
+            'position:absolute;top:0;left:0;width:12px;height:12px;z-index:1000003;cursor:nwse-resize;touch-action:none;',
+            'Kéo góc trên trái để chỉnh kích cỡ');
+        const resizeNE = createHandle('ne',
+            'position:absolute;top:0;right:0;width:10px;height:10px;z-index:1000003;cursor:nesw-resize;touch-action:none;',
+            'Kéo góc trên phải để chỉnh kích cỡ');
+        const resizeSW = createHandle('sw',
+            'position:absolute;left:0;bottom:0;width:18px;height:18px;z-index:1000003;cursor:nesw-resize;touch-action:none;display:flex;align-items:flex-end;justify-content:flex-start;padding:2px;',
+            'Kéo góc chéo dưới trái để chỉnh kích cỡ • Nhấp đúp để đặt lại mặc định', gripSW);
+        const resizeSE = createHandle('se',
+            'position:absolute;right:0;bottom:0;width:18px;height:18px;z-index:1000003;cursor:nwse-resize;touch-action:none;display:flex;align-items:flex-end;justify-content:flex-end;padding:2px;',
+            'Kéo góc chéo dưới phải để chỉnh kích cỡ • Nhấp đúp để đặt lại mặc định', gripSE);
+
+        const resizeHandles = [resizeTop, resizeBottom, resizeLeft, resizeRight, resizeNW, resizeNE, resizeSW, resizeSE];
+
+        const bubbleView = document.createElement('div');
+        bubbleView.id = 'vnedu-floating-bubble';
+        bubbleView.title = 'Chạm để mở bảng điều khiển VnEdu Tools - DNT • Giữ kéo để di chuyển';
+        bubbleView.style.cssText = `
+            display: none;
+            width: 56px;
+            height: 56px;
+            border-radius: 50%;
+            background: linear-gradient(135deg, #1d4ed8, #0d9488);
+            color: white;
+            align-items: center;
+            justify-content: center;
+            flex-direction: column;
+            cursor: pointer;
+            position: relative;
+            touch-action: none;
+            box-shadow: 0 6px 18px rgba(29, 78, 216, 0.45);
+        `;
+
+        const radius = 24;
+        const circumference = 2 * Math.PI * radius;
+        bubbleView.innerHTML = `
+            <svg width="56" height="56" style="position:absolute;top:0;left:0;transform:rotate(-90deg);pointer-events:none;">
+                <circle cx="28" cy="28" r="${radius}" stroke="rgba(255,255,255,0.24)" stroke-width="4" fill="none" />
+                <circle id="vnedu-bubble-ring" cx="28" cy="28" r="${radius}" stroke="#facc15" stroke-width="4" fill="none"
+                    stroke-dasharray="${circumference}" stroke-dashoffset="${circumference}" stroke-linecap="round"
+                    style="transition: stroke-dashoffset 0.3s ease;" />
+            </svg>
+            <span id="vnedu-bubble-icon" style="font-size:13px;line-height:1;margin-bottom:1px;pointer-events:none;">⚡</span>
+            <span id="vnedu-bubble-text" style="font-size:10.5px;font-weight:800;line-height:1;font-family:system-ui,sans-serif;pointer-events:none;">DNT</span>
+        `;
+
+        let isMinimized = false;
+
+        const minBtn = document.createElement('button');
+        minBtn.innerHTML = '−';
+        minBtn.title = 'Thu gọn thành Bong bóng nổi';
+        minBtn.style.cssText = `
+            position: absolute;
+            top: 9px;
+            right: 38px;
+            z-index: 1000001;
+            background: rgba(255, 255, 255, 0.22);
+            color: white;
+            border: 1px solid rgba(255, 255, 255, 0.35);
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            font-size: 14px;
+            font-weight: bold;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            line-height: 1;
+        `;
+
+        const closeBtn = document.createElement('button');
+        closeBtn.innerHTML = '✕';
+        closeBtn.title = 'Ẩn bảng nổi';
+        closeBtn.style.cssText = `
+            position: absolute;
+            top: 9px;
+            right: 10px;
+            z-index: 1000001;
+            background: rgba(239, 68, 68, 0.9);
+            color: white;
+            border: 1px solid rgba(255, 255, 255, 0.25);
+            width: 24px;
+            height: 24px;
+            border-radius: 50%;
+            font-size: 11px;
+            font-weight: bold;
+            cursor: pointer;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            line-height: 1;
+        `;
+        closeBtn.onclick = (e) => {
+            e.stopPropagation();
+            manuallyClosedWhileModuleOpen = true;
+            container.style.display = 'none';
+        };
+
+        function clampPosition(left, top, width, height) {
+            const maxLeft = Math.max(6, window.innerWidth - width - 6);
+            const maxTop = Math.max(6, window.innerHeight - height - 6);
+            return {
+                left: Math.min(maxLeft, Math.max(6, left)),
+                top: Math.min(maxTop, Math.max(6, top))
+            };
+        }
+
+        function applyPanelDimensions(w, h, persist = false) {
+            panelSize = clampSize(w, h);
+            if (!isMinimized) {
+                container.style.width = `${panelSize.width}px`;
+                container.style.height = `${panelSize.height}px`;
+            }
+            if (persist && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                safeStorageSet({ panelSize });
+            }
+        }
+
+        function savePanelPosition(left, top) {
+            savedPanelPos = { left: Math.round(left), top: Math.round(top) };
+            if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+                safeStorageSet({ panelPos: savedPanelPos });
+            }
+        }
+
+        function setBubbleMode(minimize) {
+            isMinimized = minimize;
+            const rect = container.getBoundingClientRect();
+
+            if (isMinimized) {
+                iframe.style.display = 'none';
+                dragBar.style.display = 'none';
+                minBtn.style.display = 'none';
+                closeBtn.style.display = 'none';
+                resizeHandles.forEach(h => h.style.display = 'none');
+                bubbleView.style.display = 'flex';
+
+                container.style.width = '56px';
+                container.style.height = '56px';
+                container.style.borderRadius = '50%';
+                container.style.background = 'transparent';
+                container.style.border = 'none';
+                container.style.boxShadow = 'none';
+
+                const targetLeft = rect.width > 100 ? (rect.right - 56) : (rect.left || window.innerWidth - 76);
+                const targetTop = rect.top > 0 ? rect.top : 18;
+                const pos = clampPosition(targetLeft, targetTop, 56, 56);
+                container.style.right = 'auto';
+                container.style.left = `${pos.left}px`;
+                container.style.top = `${pos.top}px`;
+            } else {
+                bubbleView.style.display = 'none';
+                iframe.style.display = 'block';
+                dragBar.style.display = 'block';
+                minBtn.style.display = 'flex';
+                closeBtn.style.display = 'flex';
+                resizeHandles.forEach(h => h.style.display = (h === resizeSE || h === resizeSW) ? 'flex' : 'block');
+
+                panelSize = clampSize(panelSize.width, panelSize.height);
+                container.style.width = `${panelSize.width}px`;
+                container.style.height = `${panelSize.height}px`;
+                container.style.borderRadius = '14px';
+                container.style.background = 'rgba(248, 250, 252, 0.98)';
+                container.style.border = '1px solid rgba(148, 163, 184, 0.55)';
+                container.style.boxShadow = '0 14px 34px rgba(15, 23, 42, 0.30)';
+
+                let baseLeft, baseTop;
+                if (savedPanelPos && typeof savedPanelPos.left === 'number' && typeof savedPanelPos.top === 'number') {
+                    baseLeft = savedPanelPos.left;
+                    baseTop = savedPanelPos.top;
+                } else {
+                    baseLeft = rect.width <= 60 ? (rect.left - panelSize.width + 56) : rect.left;
+                    baseTop = rect.top || 18;
+                }
+                const pos = clampPosition(baseLeft, baseTop, panelSize.width, panelSize.height);
+                container.style.right = 'auto';
+                container.style.left = `${pos.left}px`;
+                container.style.top = `${pos.top}px`;
+            }
+        }
+
+        window.__vneduSetBubbleMode = setBubbleMode;
+        window.__vneduIsBubbleMode = () => isMinimized;
+
+        minBtn.onclick = (e) => {
+            e.stopPropagation();
+            setBubbleMode(true);
+        };
+
+        // Resize behavior for left / right / bottom / corner handles
+        function attachResizeBehavior(handleEl, mode) {
+            function startResize(clientX, clientY, isTouch) {
+                const rect = container.getBoundingClientRect();
+                const startX = clientX;
+                const startY = clientY;
+                const startW = rect.width;
+                const startH = rect.height;
+                const startLeft = rect.left;
+                const startTop = rect.top;
+
+                container.style.right = 'auto';
+                container.style.left = `${startLeft}px`;
+                container.style.top = `${startTop}px`;
+                container.style.transition = 'none';
+                iframe.style.pointerEvents = 'none';
+
+                function onMove(cx, cy) {
+                    const dx = cx - startX;
+                    const dy = cy - startY;
+                    let nextW = startW;
+                    let nextH = startH;
+                    let nextLeft = startLeft;
+                    let nextTop = startTop;
+
+                    const hasE = mode.includes('e');
+                    const hasW = mode.includes('w');
+                    const hasS = mode.includes('s');
+                    const hasN = mode.includes('n');
+
+                    if (hasE) nextW = startW + dx;
+                    if (hasW) nextW = startW - dx;
+                    if (hasS) nextH = startH + dy;
+                    if (hasN) nextH = startH - dy;
+
+                    const clamped = clampSize(nextW, nextH);
+                    if (hasW) {
+                        const actualDeltaW = clamped.width - startW;
+                        nextLeft = Math.max(6, startLeft - actualDeltaW);
+                    }
+                    if (hasN) {
+                        const actualDeltaH = clamped.height - startH;
+                        nextTop = Math.max(6, startTop - actualDeltaH);
+                    }
+
+                    const pos = clampPosition(nextLeft, nextTop, clamped.width, clamped.height);
+                    container.style.left = `${pos.left}px`;
+                    container.style.top = `${pos.top}px`;
+                    applyPanelDimensions(clamped.width, clamped.height, false);
+                }
+
+                function onEnd() {
+                    iframe.style.pointerEvents = 'auto';
+                    container.style.transition = 'opacity 0.2s ease, border-radius 0.25s ease';
+                    applyPanelDimensions(panelSize.width, panelSize.height, true);
+                    const rEnd = container.getBoundingClientRect();
+                    savePanelPosition(rEnd.left, rEnd.top);
+                }
+
+                if (isTouch) {
+                    const moveL = (ev) => {
+                        if (ev.touches.length !== 1) return;
+                        ev.preventDefault();
+                        onMove(ev.touches[0].clientX, ev.touches[0].clientY);
+                    };
+                    const endL = () => {
+                        window.removeEventListener('touchmove', moveL);
+                        window.removeEventListener('touchend', endL);
+                        onEnd();
+                    };
+                    window.addEventListener('touchmove', moveL, { passive: false });
+                    window.addEventListener('touchend', endL);
+                } else {
+                    const moveL = (ev) => onMove(ev.clientX, ev.clientY);
+                    const upL = () => {
+                        window.removeEventListener('mousemove', moveL);
+                        window.removeEventListener('mouseup', upL);
+                        onEnd();
+                    };
+                    window.addEventListener('mousemove', moveL);
+                    window.addEventListener('mouseup', upL);
+                }
+            }
+
+            handleEl.addEventListener('mousedown', (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                e.stopPropagation();
+                startResize(e.clientX, e.clientY, false);
+            });
+
+            handleEl.addEventListener('touchstart', (e) => {
+                if (e.touches.length !== 1) return;
+                e.stopPropagation();
+                startResize(e.touches[0].clientX, e.touches[0].clientY, true);
+            }, { passive: true });
+        }
+
+        resizeHandles.forEach(h => attachResizeBehavior(h, h.dataset.resizeMode));
+
+        const resetPanelSize = (e) => {
+            e.stopPropagation();
+            const def = clampSize(DEFAULT_WIDTH, DEFAULT_HEIGHT);
+            applyPanelDimensions(def.width, def.height, true);
+            const rect = container.getBoundingClientRect();
+            const pos = clampPosition(rect.left, rect.top, def.width, def.height);
+            container.style.left = `${pos.left}px`;
+            container.style.top = `${pos.top}px`;
+        };
+        resizeSE.addEventListener('dblclick', resetPanelSize);
+        resizeSW.addEventListener('dblclick', resetPanelSize);
+
+        function attachDragBehavior(handleEl, onTapCallback = null) {
+            let dragging = false;
+            let startX = 0;
+            let startY = 0;
+            let initialLeft = 0;
+            let initialTop = 0;
+            let movedDistance = 0;
+
+            function onPointerDown(clientX, clientY) {
+                dragging = true;
+                movedDistance = 0;
+                startX = clientX;
+                startY = clientY;
+                const rect = container.getBoundingClientRect();
+                initialLeft = rect.left;
+                initialTop = rect.top;
+                container.style.right = 'auto';
+                container.style.left = `${initialLeft}px`;
+                container.style.top = `${initialTop}px`;
+                container.style.transition = 'none';
+                iframe.style.pointerEvents = 'none';
+                if (handleEl === dragBar) dragBar.style.cursor = 'grabbing';
+            }
+
+            function onPointerMove(clientX, clientY) {
+                if (!dragging) return;
+                const dx = clientX - startX;
+                const dy = clientY - startY;
+                movedDistance = Math.hypot(dx, dy);
+
+                const rect = container.getBoundingClientRect();
+                const pos = clampPosition(initialLeft + dx, initialTop + dy, rect.width, rect.height);
+                container.style.left = `${pos.left}px`;
+                container.style.top = `${pos.top}px`;
+            }
+
+            function onPointerUp() {
+                if (!dragging) return;
+                dragging = false;
+                iframe.style.pointerEvents = 'auto';
+                container.style.transition = 'opacity 0.2s ease, border-radius 0.25s ease';
+                if (handleEl === dragBar) dragBar.style.cursor = 'grab';
+                if (movedDistance >= 6 && handleEl === dragBar) {
+                    const rDrop = container.getBoundingClientRect();
+                    savePanelPosition(rDrop.left, rDrop.top);
+                }
+                if (movedDistance < 6 && typeof onTapCallback === 'function') {
+                    onTapCallback();
+                }
+            }
+
+            handleEl.addEventListener('mousedown', (e) => {
+                if (e.button !== 0) return;
+                e.preventDefault();
+                onPointerDown(e.clientX, e.clientY);
+
+                const moveListener = (ev) => onPointerMove(ev.clientX, ev.clientY);
+                const upListener = () => {
+                    window.removeEventListener('mousemove', moveListener);
+                    window.removeEventListener('mouseup', upListener);
+                    onPointerUp();
+                };
+                window.addEventListener('mousemove', moveListener);
+                window.addEventListener('mouseup', upListener);
+            });
+
+            handleEl.addEventListener('touchstart', (e) => {
+                if (e.touches.length !== 1) return;
+                const touch = e.touches[0];
+                onPointerDown(touch.clientX, touch.clientY);
+
+                const moveListener = (ev) => {
+                    if (ev.touches.length !== 1) return;
+                    ev.preventDefault();
+                    onPointerMove(ev.touches[0].clientX, ev.touches[0].clientY);
+                };
+                const endListener = () => {
+                    window.removeEventListener('touchmove', moveListener);
+                    window.removeEventListener('touchend', endListener);
+                    onPointerUp();
+                };
+                window.addEventListener('touchmove', moveListener, { passive: false });
+                window.addEventListener('touchend', endListener);
+            }, { passive: true });
+        }
+
+        attachDragBehavior(dragBar, null);
+        attachDragBehavior(bubbleView, () => setBubbleMode(false));
+
+        function updateBubbleProgress(pData, isRunning) {
+            const ringEl = container.querySelector('#vnedu-bubble-ring');
+            const textEl = container.querySelector('#vnedu-bubble-text');
+            const iconEl = container.querySelector('#vnedu-bubble-icon');
+            if (!ringEl || !textEl) return;
+
+            const pct = Math.min(100, Math.max(0, Number(pData?.percent) || 0));
+            const offset = circumference - (pct / 100) * circumference;
+            ringEl.style.strokeDashoffset = `${offset}`;
+
+            if (isRunning || pct > 0) {
+                textEl.textContent = `${pct}%`;
+                if (iconEl) iconEl.textContent = pct >= 100 ? '✅' : '🔄';
+            } else {
+                textEl.textContent = 'DNT';
+                if (iconEl) iconEl.textContent = '⚡';
+            }
+        }
+
+        function applySavedOpacity(savedConfig) {
+            const op = getNormalizedOpacity(savedConfig?.doMoGiaoDien ?? 92);
+            container.style.opacity = String(op);
+        }
+
+        window.addEventListener('message', (event) => {
+            if (event.data && event.data.type === 'VNEDU_SET_OPACITY') {
+                container.style.opacity = String(getNormalizedOpacity(event.data.value));
+            }
+        });
+
+        window.addEventListener('resize', () => {
+            if (!container || container.style.display === 'none') return;
+            if (!isMinimized) {
+                applyPanelDimensions(panelSize.width, panelSize.height, false);
+                const rect = container.getBoundingClientRect();
+                const pos = clampPosition(rect.left, rect.top, panelSize.width, panelSize.height);
+                container.style.left = `${pos.left}px`;
+                container.style.top = `${pos.top}px`;
+            }
+        });
+
+        if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+            safeStorageGet(['progressData', 'isRunning', 'savedConfig', 'panelSize', 'panelPos'], (res) => {
+                updateBubbleProgress(res.progressData, res.isRunning === true);
+                applySavedOpacity(res.savedConfig);
+                if (res.panelSize && res.panelSize.width && res.panelSize.height) {
+                    applyPanelDimensions(res.panelSize.width, res.panelSize.height, false);
+                }
+                if (res.panelPos && typeof res.panelPos.left === 'number' && typeof res.panelPos.top === 'number') {
+                    savedPanelPos = res.panelPos;
+                    if (!isMinimized) {
+                        const pos = clampPosition(savedPanelPos.left, savedPanelPos.top, panelSize.width, panelSize.height);
+                        container.style.right = 'auto';
+                        container.style.left = `${pos.left}px`;
+                        container.style.top = `${pos.top}px`;
+                    }
+                }
+            });
+            chrome.storage.onChanged.addListener((changes, area) => {
+                if (area === 'local') {
+                    if (changes.progressData || changes.isRunning) {
+                        safeStorageGet(['progressData', 'isRunning'], (res) => {
+                            updateBubbleProgress(res.progressData, res.isRunning === true);
+                        });
+                    }
+                    if (changes.savedConfig && changes.savedConfig.newValue) {
+                        applySavedOpacity(changes.savedConfig.newValue);
+                    }
+                    if (changes.panelSize && changes.panelSize.newValue) {
+                        applyPanelDimensions(changes.panelSize.newValue.width, changes.panelSize.newValue.height, false);
+                    }
+                }
+            });
+        }
+
+        container.appendChild(dragBar);
+        container.appendChild(minBtn);
+        container.appendChild(closeBtn);
+        resizeHandles.forEach(h => container.appendChild(h));
+        container.appendChild(bubbleView);
+        container.appendChild(iframe);
+        document.body.appendChild(container);
+
+        setBubbleMode(startAsBubble);
+        return container;
+    }
+
+    window.__vneduCreateOrShowPanel = createPanel;
+
+    function checkAndAutoShowBubble() {
+        const activeMod = detectActiveVnEduModule();
+        const moduleOpen = Boolean(activeMod);
+
+        if (!moduleOpen && lastModuleOpenState) {
+            manuallyClosedWhileModuleOpen = false;
+        }
+        lastModuleOpenState = moduleOpen;
+
+        if (moduleOpen && !manuallyClosedWhileModuleOpen) {
+            const existing = document.getElementById('vnedu-floating-panel-container');
+            if (!existing) {
+                createPanel(true);
+            } else if (existing.style.display === 'none') {
+                existing.style.display = 'block';
+                if (typeof window.__vneduSetBubbleMode === 'function') {
+                    window.__vneduSetBubbleMode(true);
+                }
+            }
+        }
+    }
+
+    function startModuleWatcher() {
+        checkAndAutoShowBubble();
+        setInterval(checkAndAutoShowBubble, 1200);
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', startModuleWatcher);
+    } else {
+        startModuleWatcher();
+    }
+})();
