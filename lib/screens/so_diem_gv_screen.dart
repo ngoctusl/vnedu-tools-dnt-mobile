@@ -35,6 +35,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   String _selectedClass = '';
   String _selectedSubject = TeacherGradebookService.defaultSubjects.first;
   String _selectedSemester = 'HK1';
+  String _selectedColFilter = 'all'; // 'all' | tx1..tx4, gk, ck
   String _aiTargetCol = 'tx1'; // tx1..tx4, gk, ck
   String _searchQuery = '';
 
@@ -75,13 +76,21 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   Future<void> _loadVoicePrefs() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final filterCol = prefs.getString('dnt_sdgv_col_filter');
       final col = prefs.getString('dnt_sdgv_target_col');
       final confirm = prefs.getBool('dnt_sdgv_voice_confirm');
       final onlyUn = prefs.getBool('dnt_sdgv_voice_only_unscored');
       if (!mounted) return;
       setState(() {
+        if (filterCol != null &&
+            const ['all', 'tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(filterCol)) {
+          _selectedColFilter = filterCol;
+        }
         if (col != null && const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(col)) {
           _aiTargetCol = col;
+        }
+        if (_selectedColFilter != 'all') {
+          _aiTargetCol = _selectedColFilter;
         }
         if (confirm != null) _voiceConfirmBeforeSave = confirm;
         if (onlyUn != null) _voiceOnlyUnscored = onlyUn;
@@ -92,6 +101,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   Future<void> _saveVoicePrefs() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('dnt_sdgv_col_filter', _selectedColFilter);
       await prefs.setString('dnt_sdgv_target_col', _aiTargetCol);
       await prefs.setBool('dnt_sdgv_voice_confirm', _voiceConfirmBeforeSave);
       await prefs.setBool('dnt_sdgv_voice_only_unscored', _voiceOnlyUnscored);
@@ -345,6 +355,11 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       return;
     }
     if (_voiceListening) return;
+    if (_selectedColFilter == 'all') {
+      _toast('Hãy chọn 1 cột điểm cụ thể (TX1..CK) ở danh sách cột trước khi nhập giọng nói.', isError: true);
+      return;
+    }
+    _aiTargetCol = _selectedColFilter;
 
     final colName = _colLabel(_aiTargetCol);
     setState(() => _voiceListening = true);
@@ -2231,8 +2246,11 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     if (sheet == null || index < 0 || index >= sheet.rows.length) return;
     final row = sheet.rows[index];
 
-    String activeCol = 'tx1';
-    final valCtrl = TextEditingController(text: _getRowColumnValue(row, activeCol));
+    String activeCol = _selectedColFilter != 'all' ? _selectedColFilter : 'tx1';
+    final initVal = _getRowColumnValue(row, activeCol);
+    final valCtrl = TextEditingController(text: initVal)
+      ..selection = TextSelection(baseOffset: 0, extentOffset: initVal.length);
+    final valFocus = FocusNode();
     final nxCtrl = TextEditingController(text: row.nhanXet);
     final noteCtrl = TextEditingController(text: row.ghiChuTam);
 
@@ -2245,19 +2263,30 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
-      builder: (ctx) => StatefulBuilder(
+      builder: (ctx) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (valFocus.canRequestFocus && !valFocus.hasFocus) {
+            valFocus.requestFocus();
+          }
+        });
+        return StatefulBuilder(
         builder: (ctx, setModalState) {
           void selectCol(String col) {
+            final nextVal = _getRowColumnValue(row, col);
             setModalState(() {
               activeCol = col;
-              valCtrl.text = _getRowColumnValue(row, col);
+              valCtrl.text = nextVal;
+              valCtrl.selection =
+                  TextSelection(baseOffset: 0, extentOffset: nextVal.length);
             });
+            valFocus.requestFocus();
           }
 
           void setVal(String v) {
             setModalState(() {
               _setRowColumnValue(row, activeCol, v);
               valCtrl.text = v;
+              valCtrl.selection = TextSelection.collapsed(offset: v.length);
             });
           }
 
@@ -2321,10 +2350,15 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       Expanded(
                         child: TextField(
                           controller: valCtrl,
+                          focusNode: valFocus,
+                          autofocus: true,
                           keyboardType: sheet.isCommentOnly
                               ? TextInputType.text
                               : const TextInputType.numberWithOptions(
-                                  decimal: true),
+                                  decimal: true,
+                                  signed: false,
+                                ),
+                          textInputAction: TextInputAction.done,
                           decoration: InputDecoration(
                             labelText: 'Giá trị cột ${_colLabel(activeCol)}',
                             border: const OutlineInputBorder(),
@@ -2335,6 +2369,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                               _setRowColumnValue(
                                   row, activeCol, v.trim().replaceAll(',', '.'));
                             });
+                          },
+                          onSubmitted: (_) async {
+                            row.nhanXet = nxCtrl.text.trim();
+                            row.ghiChuTam = noteCtrl.text.trim();
+                            await _persistSheet();
+                            if (ctx.mounted) Navigator.pop(ctx);
                           },
                         ),
                       ),
@@ -2428,8 +2468,13 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
             ),
           );
         },
-      ),
+      );
+      },
     );
+    valFocus.dispose();
+    valCtrl.dispose();
+    nxCtrl.dispose();
+    noteCtrl.dispose();
   }
 
   Future<void> _addStudentDialog() async {
@@ -2490,6 +2535,127 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     return const Color(0xFFDC2626);
   }
 
+  Future<void> _openVoiceSettingsSheet() async {
+    final sheet = _sheet;
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Tùy chọn nhập điểm & giọng nói',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Xác nhận trước khi nhập',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Hiện hộp thoại họ tên & điểm để kiểm tra trước khi lưu',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: _voiceConfirmBeforeSave,
+                    onChanged: (v) {
+                      setModalState(() => _voiceConfirmBeforeSave = v);
+                      setState(() => _voiceConfirmBeforeSave = v);
+                      _saveVoicePrefs();
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Chỉ nhập HS chưa có điểm',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: const Text(
+                      'Bỏ qua học sinh đã có điểm ở cột đang chọn để tránh trùng tên',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    value: _voiceOnlyUnscored,
+                    onChanged: (v) {
+                      setModalState(() => _voiceOnlyUnscored = v);
+                      setState(() => _voiceOnlyUnscored = v);
+                      _saveVoicePrefs();
+                    },
+                  ),
+                  if (sheet != null)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text(
+                        'Môn đánh giá bằng nhận xét (Đ / CĐ)',
+                        style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        sheet.isCommentOnly
+                            ? 'Đang ở chế độ Đ / CĐ (bàn phím chữ)'
+                            : 'Đang ở chế độ tính điểm số (bàn phím số)',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      value: sheet.isCommentOnly,
+                      onChanged: (v) async {
+                        setModalState(() => sheet.isCommentOnly = v);
+                        setState(() {});
+                        await _persistSheet();
+                      },
+                    ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  InputDecoration _compactFieldDecoration({
+    required String label,
+    required bool isDark,
+    required Color borderColor,
+    Widget? prefixIcon,
+    Widget? suffixIcon,
+  }) {
+    return InputDecoration(
+      labelText: label.isEmpty ? null : label,
+      hintText: label.isEmpty ? null : null,
+      labelStyle: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+      ),
+      isDense: true,
+      filled: true,
+      fillColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+      prefixIcon: prefixIcon,
+      suffixIcon: suffixIcon,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: borderColor),
+      ),
+      enabledBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: BorderSide(color: borderColor),
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(10),
+        borderSide: const BorderSide(color: Color(0xFF0D9488), width: 1.4),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
@@ -2503,13 +2669,36 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       }
     }
 
+    final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final borderColor =
+        isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final mutedText =
+        isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final isSingleCol = _selectedColFilter != 'all';
+
+    int scoredCount = 0;
+    if (isSingleCol) {
+      for (final r in allRows) {
+        if (_getRowColumnValue(r, _selectedColFilter).trim().isNotEmpty) {
+          scoredCount++;
+        }
+      }
+    }
+
     return Column(
       children: [
+        // ── Khối điều khiển gọn đẹp 3 hàng ──
         Container(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
-          color: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
+          margin: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: cardBg,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: borderColor),
+          ),
           child: Column(
             children: [
+              // Hàng 1: Lớp • Môn học • Học kỳ
               Row(
                 children: [
                   Expanded(
@@ -2518,15 +2707,23 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       value: _classes.contains(_selectedClass)
                           ? _selectedClass
                           : null,
-                      isDense: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Lớp',
-                        border: OutlineInputBorder(),
-                        contentPadding:
-                            EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      isExpanded: true,
+                      dropdownColor: cardBg,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                      decoration: _compactFieldDecoration(
+                        label: 'Lớp',
+                        isDark: isDark,
+                        borderColor: borderColor,
                       ),
                       items: _classes
-                          .map((c) => DropdownMenuItem(value: c, child: Text(c)))
+                          .map((c) => DropdownMenuItem(
+                                value: c,
+                                child: Text(c, overflow: TextOverflow.ellipsis),
+                              ))
                           .toList(),
                       onChanged: (v) {
                         if (v != null && v != _selectedClass) {
@@ -2536,7 +2733,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   Expanded(
                     flex: 5,
                     child: DropdownButtonFormField<String>(
@@ -2544,12 +2741,17 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                               .contains(_selectedSubject)
                           ? _selectedSubject
                           : TeacherGradebookService.defaultSubjects.first,
-                      isDense: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Môn học',
-                        border: OutlineInputBorder(),
-                        contentPadding:
-                            EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      isExpanded: true,
+                      dropdownColor: cardBg,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                      decoration: _compactFieldDecoration(
+                        label: 'Môn học',
+                        isDark: isDark,
+                        borderColor: borderColor,
                       ),
                       items: TeacherGradebookService.defaultSubjects
                           .map((m) => DropdownMenuItem(
@@ -2565,17 +2767,22 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 8),
+                  const SizedBox(width: 6),
                   Expanded(
                     flex: 3,
                     child: DropdownButtonFormField<String>(
                       value: _selectedSemester,
-                      isDense: true,
-                      decoration: const InputDecoration(
-                        labelText: 'HK',
-                        border: OutlineInputBorder(),
-                        contentPadding:
-                            EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                      isExpanded: true,
+                      dropdownColor: cardBg,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                      decoration: _compactFieldDecoration(
+                        label: 'HK',
+                        isDark: isDark,
+                        borderColor: borderColor,
                       ),
                       items: const [
                         DropdownMenuItem(value: 'HK1', child: Text('HK1')),
@@ -2592,137 +2799,182 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                 ],
               ),
               const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    _actionPill(
-                      icon: Icons.cloud_download_rounded,
-                      label: 'Tải từ vnEdu 🔒',
-                      color: const Color(0xFF0284C7),
-                      onTap: _syncing ? null : _handleDownloadFromVnEdu,
+
+              // Hàng 2: Chọn cột điểm + Giọng nói + Cài đặt + Menu công cụ
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      value: _selectedColFilter,
+                      isExpanded: true,
+                      dropdownColor: cardBg,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isSingleCol
+                            ? const Color(0xFF14B8A6)
+                            : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                      ),
+                      decoration: _compactFieldDecoration(
+                        label: 'Cột điểm',
+                        isDark: isDark,
+                        borderColor: isSingleCol
+                            ? const Color(0xFF0D9488).withValues(alpha: 0.7)
+                            : borderColor,
+                      ),
+                      items: const [
+                        DropdownMenuItem(
+                            value: 'all', child: Text('Tất cả cột')),
+                        DropdownMenuItem(value: 'tx1', child: Text('Cột TX1')),
+                        DropdownMenuItem(value: 'tx2', child: Text('Cột TX2')),
+                        DropdownMenuItem(value: 'tx3', child: Text('Cột TX3')),
+                        DropdownMenuItem(value: 'tx4', child: Text('Cột TX4')),
+                        DropdownMenuItem(
+                            value: 'gk', child: Text('Giữa kỳ (GK)')),
+                        DropdownMenuItem(
+                            value: 'ck', child: Text('Cuối kỳ (CK)')),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _selectedColFilter = v;
+                          if (v != 'all') _aiTargetCol = v;
+                        });
+                        _saveVoicePrefs();
+                      },
                     ),
-                    const SizedBox(width: 6),
-                    _actionPill(
-                      icon: Icons.cloud_upload_rounded,
-                      label: 'Đẩy lên vnEdu 🔒',
-                      color: const Color(0xFFD97706),
-                      onTap: _syncing ? null : _handleUploadToVnEdu,
+                  ),
+                  const SizedBox(width: 6),
+                  FilledButton.icon(
+                    onPressed: _voiceListening ? null : _startVoiceGradeEntry,
+                    style: FilledButton.styleFrom(
+                      backgroundColor: const Color(0xFF0D9488),
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 11, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
                     ),
-                    const SizedBox(width: 6),
-                    _actionPill(
-                      icon: Icons.offline_bolt_rounded,
-                      label: _offlineHwReady
-                          ? 'AI Offline ✓'
-                          : 'Đáp án & AI Offline',
-                      color: const Color(0xFF7C3AED),
-                      onTap: _openOfflineRubricManager,
+                    icon: const Icon(Icons.mic_rounded, size: 17),
+                    label: Text(
+                      _voiceListening ? 'Nghe...' : 'Đọc điểm',
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w700),
                     ),
-                    const SizedBox(width: 6),
-                    _actionPill(
-                      icon: Icons.auto_fix_high_rounded,
-                      label: 'Tự động NX',
-                      color: const Color(0xFF059669),
-                      onTap: _applyAutoComments,
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
+                    tooltip: 'Tùy chọn giọng nói & kiểu điểm',
+                    onPressed: _openVoiceSettingsSheet,
+                    style: IconButton.styleFrom(
+                      backgroundColor: isDark
+                          ? const Color(0xFF0F172A)
+                          : const Color(0xFFF1F5F9),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(color: borderColor),
+                      ),
+                      padding: const EdgeInsets.all(8),
+                      minimumSize: const Size(38, 38),
                     ),
-                    const SizedBox(width: 6),
-                    _actionPill(
-                      icon: Icons.tune_rounded,
-                      label: 'Mẫu NX',
-                      color: const Color(0xFF475569),
-                      onTap: _openCommentRuleEditor,
-                    ),
-                    const SizedBox(width: 6),
-                    _actionPill(
-                      icon: Icons.table_view_rounded,
-                      label: 'Xuất Excel',
-                      color: const Color(0xFF0F766E),
-                      onTap: _handleExportExcel,
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 8),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    const Text(
-                      'Cột nhập: ',
-                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                    ),
-                    for (final c in const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'])
-                      Padding(
-                        padding: const EdgeInsets.only(right: 5),
-                        child: ChoiceChip(
-                          visualDensity: VisualDensity.compact,
-                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          label: Text(
-                            _colLabel(c),
-                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
-                          ),
-                          selected: _aiTargetCol == c,
-                          selectedColor: const Color(0xFF0D9488).withValues(alpha: 0.25),
-                          onSelected: (_) {
-                            setState(() => _aiTargetCol = c);
-                            _saveVoicePrefs();
-                          },
+                    icon: const Icon(Icons.tune_rounded, size: 18),
+                  ),
+                  const SizedBox(width: 4),
+                  PopupMenuButton<String>(
+                    tooltip: 'Tiện ích sổ điểm',
+                    onSelected: (act) {
+                      switch (act) {
+                        case 'ai':
+                          _openOfflineRubricManager();
+                          break;
+                        case 'auto_nx':
+                          _applyAutoComments();
+                          break;
+                        case 'rule_nx':
+                          _openCommentRuleEditor();
+                          break;
+                        case 'excel':
+                          _handleExportExcel();
+                          break;
+                        case 'add_hs':
+                          _addStudentDialog();
+                          break;
+                      }
+                    },
+                    itemBuilder: (ctx) => [
+                      PopupMenuItem(
+                        value: 'ai',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: const Icon(Icons.offline_bolt_rounded,
+                              color: Color(0xFF7C3AED), size: 20),
+                          title: Text(_offlineHwReady
+                              ? 'Đáp án & AI Offline ✓'
+                              : 'Đáp án & AI Offline'),
                         ),
                       ),
-                    const SizedBox(width: 4),
-                    FilledButton.icon(
-                      onPressed: _voiceListening ? null : _startVoiceGradeEntry,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF0D9488),
-                        foregroundColor: Colors.white,
-                        visualDensity: VisualDensity.compact,
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      const PopupMenuItem(
+                        value: 'auto_nx',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.auto_fix_high_rounded,
+                              color: Color(0xFF059669), size: 20),
+                          title: Text('Tự động nhận xét'),
+                        ),
                       ),
-                      icon: const Icon(Icons.mic_rounded, size: 16),
-                      label: Text(
-                        _voiceListening ? 'Đang nghe...' : 'Giọng nói',
-                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      const PopupMenuItem(
+                        value: 'rule_nx',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.edit_note_rounded,
+                              color: Color(0xFF0284C7), size: 20),
+                          title: Text('Chỉnh mẫu nhận xét'),
+                        ),
                       ),
+                      const PopupMenuItem(
+                        value: 'excel',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.table_view_rounded,
+                              color: Color(0xFF0F766E), size: 20),
+                          title: Text('Xuất file Excel'),
+                        ),
+                      ),
+                      const PopupMenuDivider(),
+                      const PopupMenuItem(
+                        value: 'add_hs',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.person_add_alt_1_rounded,
+                              size: 20),
+                          title: Text('Thêm học sinh thủ công'),
+                        ),
+                      ),
+                    ],
+                    child: Container(
+                      width: 38,
+                      height: 38,
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? const Color(0xFF0F172A)
+                            : const Color(0xFFF1F5F9),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: borderColor),
+                      ),
+                      child: const Icon(Icons.more_vert_rounded, size: 19),
                     ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 4),
-              SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    FilterChip(
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      label: const Text(
-                        'Xác nhận trước khi nhập',
-                        style: TextStyle(fontSize: 11),
-                      ),
-                      selected: _voiceConfirmBeforeSave,
-                      onSelected: (v) {
-                        setState(() => _voiceConfirmBeforeSave = v);
-                        _saveVoicePrefs();
-                      },
-                    ),
-                    const SizedBox(width: 6),
-                    FilterChip(
-                      visualDensity: VisualDensity.compact,
-                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      label: const Text(
-                        'Chỉ nhập HS chưa có điểm',
-                        style: TextStyle(fontSize: 11),
-                      ),
-                      selected: _voiceOnlyUnscored,
-                      onSelected: (v) {
-                        setState(() => _voiceOnlyUnscored = v);
-                        _saveVoicePrefs();
-                      },
-                    ),
-                  ],
-                ),
-              ),
-                            const SizedBox(height: 6),
+              const SizedBox(height: 8),
+
+              // Hàng 3: Tìm học sinh + Nút Tải / Đẩy vnEdu gọn
               Row(
                 children: [
                   Expanded(
@@ -2730,55 +2982,100 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       height: 36,
                       child: TextField(
                         onChanged: (v) => setState(() => _searchQuery = v),
-                        style: const TextStyle(fontSize: 13),
+                        style: const TextStyle(fontSize: 12.5),
                         decoration: InputDecoration(
                           hintText: 'Tìm học sinh (${allRows.length} HS)...',
-                          prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                          hintStyle:
+                              TextStyle(fontSize: 12.5, color: mutedText),
+                          prefixIcon:
+                              const Icon(Icons.search_rounded, size: 17),
                           contentPadding:
                               const EdgeInsets.symmetric(horizontal: 10),
+                          filled: true,
+                          fillColor: isDark
+                              ? const Color(0xFF0F172A)
+                              : const Color(0xFFF8FAFC),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(color: borderColor),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide: BorderSide(color: borderColor),
                           ),
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  if (sheet != null)
-                    FilterChip(
-                      label: Text(
-                        sheet.isCommentOnly ? 'Môn Đ/CĐ' : 'Tính điểm',
-                        style: const TextStyle(fontSize: 12),
-                      ),
-                      selected: sheet.isCommentOnly,
-                      onSelected: (v) async {
-                        sheet.isCommentOnly = v;
-                        await _persistSheet();
-                      },
-                    ),
-                  IconButton(
-                    tooltip: 'Thêm học sinh',
-                    onPressed: _addStudentDialog,
-                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 20),
+                  const SizedBox(width: 6),
+                  _actionPill(
+                    icon: Icons.cloud_download_rounded,
+                    label: 'Tải',
+                    color: const Color(0xFF0284C7),
+                    onTap: _syncing ? null : _handleDownloadFromVnEdu,
+                  ),
+                  const SizedBox(width: 5),
+                  _actionPill(
+                    icon: Icons.cloud_upload_rounded,
+                    label: 'Đẩy',
+                    color: const Color(0xFFD97706),
+                    onTap: _syncing ? null : _handleUploadToVnEdu,
                   ),
                 ],
               ),
-              if (sheet != null && sheet.lastSyncedAt.isNotEmpty)
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: Padding(
-                    padding: const EdgeInsets.only(top: 2),
-                    child: Text(
-                      'Trạng thái đồng bộ: ${sheet.lastSyncedAt}',
-                      style: const TextStyle(
-                          fontSize: 11, color: Color(0xFF64748B)),
-                    ),
-                  ),
-                ),
             ],
           ),
         ),
+
+        // ── Thanh trạng thái siêu gọn 1 dòng ──
+        if (allRows.isNotEmpty || (sheet != null && sheet.lastSyncedAt.isNotEmpty))
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+            child: Row(
+              children: [
+                if (isSingleCol)
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFF0D9488).withValues(alpha: 0.14),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      '${_colLabel(_selectedColFilter)}: $scoredCount/${allRows.length} HS',
+                      style: const TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF14B8A6),
+                      ),
+                    ),
+                  )
+                else
+                  Text(
+                    '${allRows.length} HS • ${sheet?.isCommentOnly == true ? 'Môn Đ/CĐ' : 'Tính điểm'}',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w600,
+                      color: mutedText,
+                    ),
+                  ),
+                const Spacer(),
+                if (sheet != null && sheet.lastSyncedAt.isNotEmpty)
+                  Flexible(
+                    child: Text(
+                      sheet.lastSyncedAt,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: mutedText),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+
         if (_syncing) const LinearProgressIndicator(minHeight: 2.5),
+
+        // ── Danh sách học sinh ──
         Expanded(
           child: _loading
               ? const Center(child: CircularProgressIndicator())
@@ -2789,26 +3086,34 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            const Icon(Icons.assignment_outlined,
-                                size: 48, color: Color(0xFF94A3B8)),
+                            Icon(Icons.assignment_outlined,
+                                size: 46, color: mutedText),
                             const SizedBox(height: 10),
-                            const Text(
-                              'Chưa có danh sách học sinh cho lớp này.\nBấm "Tải từ vnEdu 🔒" hoặc dấu "+" để thêm học sinh.',
+                            Text(
+                              allRows.isEmpty
+                                  ? 'Chưa có danh sách học sinh cho lớp này.
+Bấm "Tải" từ vnEdu hoặc thêm học sinh thủ công.'
+                                  : 'Không tìm thấy học sinh khớp từ khóa.',
                               textAlign: TextAlign.center,
-                              style: TextStyle(color: Color(0xFF64748B)),
+                              style: TextStyle(fontSize: 13, color: mutedText),
                             ),
-                            const SizedBox(height: 12),
-                            OutlinedButton.icon(
-                              onPressed: _addStudentDialog,
-                              icon: const Icon(Icons.person_add_rounded),
-                              label: const Text('Thêm học sinh thủ công'),
-                            ),
+                            if (allRows.isEmpty) ...[
+                              const SizedBox(height: 12),
+                              FilledButton.icon(
+                                onPressed: _syncing
+                                    ? null
+                                    : _handleDownloadFromVnEdu,
+                                icon: const Icon(Icons.cloud_download_rounded,
+                                    size: 18),
+                                label: const Text('Tải bảng điểm từ vnEdu'),
+                              ),
+                            ],
                           ],
                         ),
                       ),
                     )
                   : ListView.builder(
-                      padding: const EdgeInsets.fromLTRB(10, 6, 10, 20),
+                      padding: const EdgeInsets.fromLTRB(10, 4, 10, 20),
                       itemCount: filtered.length,
                       itemBuilder: (ctx, i) {
                         final idx = filtered[i];
@@ -2823,36 +3128,161 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                             : (dtb?.toStringAsFixed(1) ?? '—');
                         final badgeColor = _dtbColor(dtb, rating);
 
-                        return Card(
-                          margin: const EdgeInsets.only(bottom: 8),
-                          elevation: 0.6,
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(12),
-                            side: BorderSide(
-                              color: isDark
-                                  ? const Color(0xFF1E293B)
-                                  : const Color(0xFFE2E8F0),
+                        if (isSingleCol) {
+                          final colVal = _getRowColumnValue(
+                                  row, _selectedColFilter)
+                              .trim();
+                          final hasVal = colVal.isNotEmpty;
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 6),
+                            decoration: BoxDecoration(
+                              color: cardBg,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: borderColor),
                             ),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => _openQuickGradeEditor(idx),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 8),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 26,
+                                      height: 26,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        color: (hasVal
+                                                ? const Color(0xFF0D9488)
+                                                : mutedText)
+                                            .withValues(alpha: 0.14),
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                      child: Text(
+                                        '${idx + 1}',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: hasVal
+                                              ? const Color(0xFF14B8A6)
+                                              : mutedText,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(
+                                            row.hoTen,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                          if (row.ghiChuTam.isNotEmpty)
+                                            Text(
+                                              row.ghiChuTam,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 11,
+                                                fontStyle: FontStyle.italic,
+                                                color: Color(0xFFD97706),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Container(
+                                      constraints:
+                                          const BoxConstraints(minWidth: 64),
+                                      alignment: Alignment.center,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 5),
+                                      decoration: BoxDecoration(
+                                        color: hasVal
+                                            ? const Color(0xFF0D9488)
+                                                .withValues(alpha: 0.16)
+                                            : (isDark
+                                                ? const Color(0xFF0F172A)
+                                                : const Color(0xFFF8FAFC)),
+                                        borderRadius: BorderRadius.circular(9),
+                                        border: Border.all(
+                                          color: hasVal
+                                              ? const Color(0xFF14B8A6)
+                                              : borderColor,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        hasVal ? colVal : '+ Nhập',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: hasVal
+                                              ? const Color(0xFF14B8A6)
+                                              : mutedText,
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 2),
+                                    IconButton(
+                                      visualDensity: VisualDensity.compact,
+                                      tooltip: 'Chấm bài 100% Offline',
+                                      onPressed: () =>
+                                          _startOfflineGradingForStudent(idx),
+                                      icon: const Icon(
+                                        Icons.document_scanner_rounded,
+                                        size: 19,
+                                        color: Color(0xFF7C3AED),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+
+                        // Chế độ "Tất cả cột"
+                        return Container(
+                          margin: const EdgeInsets.only(bottom: 7),
+                          decoration: BoxDecoration(
+                            color: cardBg,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: borderColor),
                           ),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(12),
                             onTap: () => _openQuickGradeEditor(idx),
                             child: Padding(
-                              padding: const EdgeInsets.all(10),
+                              padding: const EdgeInsets.fromLTRB(10, 8, 8, 9),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
                                     children: [
-                                      CircleAvatar(
-                                        radius: 13,
-                                        backgroundColor:
-                                            badgeColor.withValues(alpha: 0.14),
+                                      Container(
+                                        width: 26,
+                                        height: 26,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: badgeColor
+                                              .withValues(alpha: 0.14),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
                                         child: Text(
                                           '${idx + 1}',
                                           style: TextStyle(
-                                            fontSize: 11,
-                                            fontWeight: FontWeight.w700,
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800,
                                             color: badgeColor,
                                           ),
                                         ),
@@ -2861,8 +3291,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                       Expanded(
                                         child: Text(
                                           row.hoTen,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
                                           style: const TextStyle(
-                                            fontSize: 14,
+                                            fontSize: 13.5,
                                             fontWeight: FontWeight.w700,
                                           ),
                                         ),
@@ -2871,20 +3303,23 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                         padding: const EdgeInsets.symmetric(
                                             horizontal: 8, vertical: 3),
                                         decoration: BoxDecoration(
-                                          color: badgeColor.withValues(alpha: 0.14),
+                                          color: badgeColor
+                                              .withValues(alpha: 0.14),
                                           borderRadius:
                                               BorderRadius.circular(8),
                                         ),
                                         child: Text(
-                                          dtbLabel,
+                                          sheet.isCommentOnly
+                                              ? dtbLabel
+                                              : 'TB $dtbLabel',
                                           style: TextStyle(
-                                            fontSize: 13,
+                                            fontSize: 12,
                                             fontWeight: FontWeight.w800,
                                             color: badgeColor,
                                           ),
                                         ),
                                       ),
-                                      const SizedBox(width: 4),
+                                      const SizedBox(width: 2),
                                       IconButton(
                                         visualDensity: VisualDensity.compact,
                                         tooltip: 'Chấm bài 100% Offline',
@@ -2892,7 +3327,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                             _startOfflineGradingForStudent(idx),
                                         icon: const Icon(
                                           Icons.document_scanner_rounded,
-                                          size: 20,
+                                          size: 19,
                                           color: Color(0xFF7C3AED),
                                         ),
                                       ),
@@ -2901,34 +3336,42 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                   const SizedBox(height: 6),
                                   Wrap(
                                     spacing: 5,
-                                    runSpacing: 4,
+                                    runSpacing: 5,
                                     children: [
-                                      _scoreChip('TX1', row.tx[0]),
-                                      _scoreChip('TX2', row.tx[1]),
-                                      _scoreChip('TX3', row.tx[2]),
-                                      _scoreChip('TX4', row.tx[3]),
-                                      _scoreChip('GK', row.gk, highlight: true),
-                                      _scoreChip('CK', row.ck, highlight: true),
+                                      _scoreChip('TX1', row.tx[0],
+                                          isDark: isDark),
+                                      _scoreChip('TX2', row.tx[1],
+                                          isDark: isDark),
+                                      _scoreChip('TX3', row.tx[2],
+                                          isDark: isDark),
+                                      _scoreChip('TX4', row.tx[3],
+                                          isDark: isDark),
+                                      _scoreChip('GK', row.gk,
+                                          highlight: true, isDark: isDark),
+                                      _scoreChip('CK', row.ck,
+                                          highlight: true, isDark: isDark),
                                     ],
                                   ),
                                   if (row.nhanXet.isNotEmpty) ...[
-                                    const SizedBox(height: 6),
+                                    const SizedBox(height: 5),
                                     Text(
                                       'NX: ${row.nhanXet}',
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
-                                      style: const TextStyle(
-                                        fontSize: 12,
-                                        color: Color(0xFF475569),
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        color: mutedText,
                                       ),
                                     ),
                                   ],
                                   if (row.ghiChuTam.isNotEmpty) ...[
-                                    const SizedBox(height: 3),
+                                    const SizedBox(height: 2),
                                     Text(
-                                      'Ghi chú tạm: ${row.ghiChuTam}',
+                                      'Ghi chú: ${row.ghiChuTam}',
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
-                                        fontSize: 11.5,
+                                        fontSize: 11,
                                         fontStyle: FontStyle.italic,
                                         color: Color(0xFFD97706),
                                       ),
@@ -2954,19 +3397,20 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }) {
     return InkWell(
       onTap: onTap,
-      borderRadius: BorderRadius.circular(18),
+      borderRadius: BorderRadius.circular(10),
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        height: 36,
+        padding: const EdgeInsets.symmetric(horizontal: 10),
         decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.12),
-          borderRadius: BorderRadius.circular(18),
-          border: Border.all(color: color.withValues(alpha: 0.35)),
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: color.withValues(alpha: 0.4)),
         ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(icon, size: 15, color: color),
-            const SizedBox(width: 5),
+            const SizedBox(width: 4),
             Text(
               label,
               style: TextStyle(
@@ -2981,31 +3425,46 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     );
   }
 
-  Widget _scoreChip(String label, String val, {bool highlight = false}) {
+  Widget _scoreChip(
+    String label,
+    String val, {
+    bool highlight = false,
+    bool isDark = false,
+  }) {
     final hasVal = val.trim().isNotEmpty;
+    final bg = hasVal
+        ? (highlight
+            ? (isDark
+                ? const Color(0xFF1E3A8A).withValues(alpha: 0.45)
+                : const Color(0xFFDBEAFE))
+            : (isDark
+                ? const Color(0xFF0F172A)
+                : const Color(0xFFF1F5F9)))
+        : Colors.transparent;
+    final bd = hasVal
+        ? (highlight
+            ? const Color(0xFF3B82F6).withValues(alpha: 0.5)
+            : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)))
+        : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
+    final fg = hasVal
+        ? (highlight
+            ? (isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8))
+            : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A)))
+        : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8));
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: hasVal
-            ? (highlight
-                ? const Color(0xFFDBEAFE)
-                : const Color(0xFFF1F5F9))
-            : Colors.transparent,
-        borderRadius: BorderRadius.circular(6),
-        border: Border.all(
-          color: hasVal ? const Color(0xFFCBD5E1) : const Color(0xFFE2E8F0),
-        ),
+        color: bg,
+        borderRadius: BorderRadius.circular(7),
+        border: Border.all(color: bd),
       ),
       child: Text(
-        '$label: ${hasVal ? val : '-'}',
+        '$label: ${hasVal ? val : '—'}',
         style: TextStyle(
           fontSize: 11,
           fontWeight: hasVal ? FontWeight.w700 : FontWeight.w400,
-          color: hasVal
-              ? (highlight
-                  ? const Color(0xFF1D4ED8)
-                  : const Color(0xFF0F172A))
-              : const Color(0xFF94A3B8),
+          color: fg,
         ),
       ),
     );
