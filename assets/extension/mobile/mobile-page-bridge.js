@@ -2535,47 +2535,205 @@
 
   async function lbgGetWeeks() {
     const ctx = await resolveLbgContext();
-    const qs = new URLSearchParams({
-      call: 'edu.lich_bao_giang.getTuanHoc',
-      capHoc: ctx.capHoc,
-      app_nam_hoc: ctx.year,
-      my_token: ctx.token,
-      _dc: String(Date.now()),
-    });
-    const r = await fetch(`${ctx.origin}/v5/?${qs.toString()}`, { credentials: 'include' });
-    const txt = await r.text();
-    let json = null;
-    try { json = JSON.parse(txt); } catch (_) {}
-    const list = extractList(json);
-    const parseVnDateMsLocal = (dStr) => {
-      const s = String(dStr || '').trim();
-      let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
-      if (m) return new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10)).getTime();
-      m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
-      if (m) return new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)).getTime();
+    const parseDateUtc = (raw) => {
+      if (!raw) return NaN;
+      if (typeof raw === 'number' && raw > 1e11) return raw;
+      const s = String(raw).trim();
+      let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (m) return Date.UTC(+m[1], +m[2] - 1, +m[3]);
+      m = s.match(/(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{2,4})/);
+      if (m) {
+        let y = +m[3];
+        if (y < 100) y += 2000;
+        return Date.UTC(y, +m[2] - 1, +m[1]);
+      }
       return NaN;
     };
-    const nowLocal = new Date();
-    const todayMsLocal = new Date(nowLocal.getFullYear(), nowLocal.getMonth(), nowLocal.getDate()).getTime();
+    const fmtVnDate = (ms) => {
+      if (!ms || isNaN(ms)) return '';
+      const d = new Date(ms);
+      return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}/${d.getUTCFullYear()}`;
+    };
+    const fmtShort = (str, msFallback) => {
+      const s = String(str || '').trim();
+      const m = s.match(/(\d{1,2})[\/\-.](\d{1,2})/);
+      if (m) return `${m[1].padStart(2, '0')}/${m[2].padStart(2, '0')}`;
+      const m2 = s.match(/^\d{4}-(\d{1,2})-(\d{1,2})/);
+      if (m2) return `${m2[2].padStart(2, '0')}/${m2[1].padStart(2, '0')}`;
+      if (msFallback && !isNaN(msFallback)) {
+        const d = new Date(msFallback);
+        return `${String(d.getUTCDate()).padStart(2, '0')}/${String(d.getUTCMonth() + 1).padStart(2, '0')}`;
+      }
+      return s;
+    };
+
+    // 1. Đọc schoolWeeks & lbgKhdhData đã lưu từ sync
+    const stored = await storageGet(['schoolWeeks', 'lbgKhdhData']);
+    const swRaw = Array.isArray(stored.schoolWeeks)
+      ? stored.schoolWeeks
+      : (Array.isArray(stored.schoolWeeks?.weeks) ? stored.schoolWeeks.weeks : []);
+    const swByTuan = new Map();
+    for (const sw of swRaw) {
+      const t = parseInt(String(sw?.tuan || sw?.week || sw?.id || '').replace(/\D/g, ''), 10);
+      if (!t || t < 1 || t > 45) continue;
+      const sMs = typeof sw?.startMs === 'number' && sw.startMs > 1e11 ? sw.startMs : parseDateUtc(sw?.tuNgay || sw?.tu_ngay);
+      const eMs = typeof sw?.endMs === 'number' && sw.endMs > 1e11 ? sw.endMs : parseDateUtc(sw?.denNgay || sw?.den_ngay);
+      swByTuan.set(t, {
+        tuNgay: String(sw?.tuNgay || sw?.tu_ngay || (isNaN(sMs) ? '' : fmtVnDate(sMs))).trim(),
+        denNgay: String(sw?.denNgay || sw?.den_ngay || (isNaN(eMs) ? '' : fmtVnDate(eMs))).trim(),
+        startMs: isNaN(sMs) ? 0 : sMs,
+        endMs: isNaN(eMs) ? 0 : eMs,
+      });
+    }
+
+    // 2. Nếu storage chưa có schoolWeeks, gọi trực tiếp edu.phan_phoi_chuong_trinh_tuan.getList
+    if (swByTuan.size === 0 && ctx.token) {
+      for (const cap of [ctx.capHoc || '2', '2', '0']) {
+        try {
+          const wkQs = new URLSearchParams({
+            call: 'edu.phan_phoi_chuong_trinh_tuan.getList',
+            _dc: String(Date.now()),
+            my_user_id: String(ctx.uid || ''),
+            app_nam_hoc: ctx.year,
+            my_token: ctx.token,
+            nam_hoc: ctx.year,
+            cap: String(cap),
+            page: '1',
+            start: '0',
+            limit: '100',
+          });
+          const wkR = await fetch(`${ctx.origin}/v5/?${wkQs.toString()}`, { credentials: 'include' });
+          if (!wkR.ok) continue;
+          const wkJson = JSON.parse(await wkR.text());
+          const arr = extractList(wkJson);
+          if (arr.length > 0) {
+            for (const item of arr) {
+              const t = parseInt(String(item.tuan || item.tuan_hoc || item.so_tuan || item.id || '').replace(/\D/g, ''), 10);
+              if (!t || t < 1 || t > 45) continue;
+              const tuStr = String(item.tu_ngay || item.ngay_bat_dau || item.tuNgay || '').trim();
+              const denStr = String(item.den_ngay || item.ngay_ket_thuc || item.denNgay || '').trim();
+              const sMs = parseDateUtc(tuStr);
+              const eMs = parseDateUtc(denStr);
+              if (!isNaN(sMs)) {
+                swByTuan.set(t, {
+                  tuNgay: tuStr || fmtVnDate(sMs),
+                  denNgay: denStr || fmtVnDate(isNaN(eMs) ? sMs + 6 * 86400000 : eMs),
+                  startMs: sMs,
+                  endMs: isNaN(eMs) ? (sMs + 6 * 86400000) : Math.max(eMs, sMs + 6 * 86400000),
+                });
+              }
+            }
+            if (swByTuan.size > 0) break;
+          }
+        } catch (_) {}
+      }
+    }
+
+    // 3. Gọi edu.lich_bao_giang.getTuanHoc
+    let list = [];
+    try {
+      const qs = new URLSearchParams({
+        call: 'edu.lich_bao_giang.getTuanHoc',
+        capHoc: ctx.capHoc,
+        app_nam_hoc: ctx.year,
+        my_token: ctx.token,
+        _dc: String(Date.now()),
+      });
+      const r = await fetch(`${ctx.origin}/v5/?${qs.toString()}`, { credentials: 'include' });
+      const txt = await r.text();
+      const json = JSON.parse(txt);
+      list = extractList(json);
+    } catch (_) {}
+
+    // Nếu getTuanHoc rỗng nhưng swByTuan có dữ liệu, dựng danh sách từ swByTuan
+    if (list.length === 0 && swByTuan.size > 0) {
+      list = Array.from(swByTuan.entries())
+        .sort((a, b) => a[0] - b[0])
+        .map(([t, info]) => ({
+          tuan: t,
+          ten: `Tuần ${t}`,
+          tu_ngay: info.tuNgay,
+          den_ngay: info.denNgay,
+        }));
+    }
+
+    // Giờ Việt Nam (UTC+7)
+    const vnNow = new Date(Date.now() + 7 * 3600000);
+    const todayUtcMs = Date.UTC(vnNow.getUTCFullYear(), vnNow.getUTCMonth(), vnNow.getUTCDate());
+
     const weeks = list.map((w) => {
-      const tuan = Number(w.tuan || w.id || w.tuan_hoc || 0);
-      const tuNgay = String(w.tu_ngay || w.ngay_bat_dau || w.tuNgay || '').trim();
-      const denNgay = String(w.den_ngay || w.ngay_ket_thuc || w.denNgay || '').trim();
+      const tuan = parseInt(String(w.tuan || w.id || w.tuan_hoc || '').replace(/\D/g, ''), 10) || 0;
+      const sw = swByTuan.get(tuan);
       const ten = String(w.ten || w.ten_tuan || (tuan ? `Tuần ${tuan}` : '')).trim();
-      const sMs = parseVnDateMsLocal(tuNgay);
-      const eMs = parseVnDateMsLocal(denNgay);
-      const isCurrent = !isNaN(sMs) && !isNaN(eMs) && todayMsLocal >= sMs && todayMsLocal <= eMs + 86399999;
-      const fmtShort = (str) => {
-        const m = String(str || '').match(/^(\d{1,2}\/\d{1,2})/);
-        if (m) return m[1];
-        const m2 = String(str || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/);
-        return m2 ? `${m2[3].padStart(2, '0')}/${m2[2].padStart(2, '0')}` : str;
-      };
+      let tuNgay = String(w.tu_ngay || w.ngay_bat_dau || w.tuNgay || (sw ? sw.tuNgay : '')).trim();
+      let denNgay = String(w.den_ngay || w.ngay_ket_thuc || w.denNgay || (sw ? sw.denNgay : '')).trim();
+
+      // Tách ngày nếu nằm trong chuỗi tên (vd: "Tuần 17 (21/12/2026 - 27/12/2026)")
+      if ((!tuNgay || !denNgay) && ten) {
+        const dm = ten.match(/(\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?)\s*[-–]\s*(\d{1,2}[\/\-.]\d{1,2}(?:[\/\-.]\d{2,4})?)/);
+        if (dm) {
+          if (!tuNgay) tuNgay = dm[1];
+          if (!denNgay) denNgay = dm[2];
+        }
+      }
+
+      let sMs = (sw && sw.startMs > 1e11) ? sw.startMs : parseDateUtc(tuNgay);
+      let eMs = (sw && sw.endMs > 1e11) ? sw.endMs : parseDateUtc(denNgay);
+      if (!isNaN(sMs) && (isNaN(eMs) || eMs < sMs)) {
+        eMs = sMs + 6 * 86400000;
+      } else if (!isNaN(sMs) && !isNaN(eMs)) {
+        eMs = Math.max(eMs, sMs + 6 * 86400000);
+      }
+
+      const isCurrent = !isNaN(sMs) && !isNaN(eMs) && todayUtcMs >= sMs && todayUtcMs <= eMs;
       const label = (tuNgay && denNgay)
-        ? `Tuần ${tuan} (${fmtShort(tuNgay)} - ${fmtShort(denNgay)})`
+        ? `Tuần ${tuan} (${fmtShort(tuNgay, sMs)} - ${fmtShort(denNgay, eMs)})`
         : (ten || `Tuần ${tuan}`);
-      return { tuan, ten, label, tu_ngay: tuNgay, den_ngay: denNgay, startMs: isNaN(sMs) ? 0 : sMs, endMs: isNaN(eMs) ? 0 : eMs, isCurrent };
+      return {
+        tuan,
+        ten,
+        label,
+        tu_ngay: tuNgay,
+        den_ngay: denNgay,
+        startMs: isNaN(sMs) ? 0 : sMs,
+        endMs: isNaN(eMs) ? 0 : eMs,
+        isCurrent,
+      };
     }).filter((w) => w.tuan > 0);
+
+    // Fallback 1: Nếu rơi vào khoảng nghỉ giữa 2 tuần, chọn tuần gần nhất đã bắt đầu
+    if (weeks.length > 0 && !weeks.some((w) => w.isCurrent)) {
+      const started = weeks
+        .filter((w) => w.startMs > 1e11 && w.startMs <= todayUtcMs)
+        .sort((a, b) => a.startMs - b.startMs);
+      if (started.length > 0) {
+        started[started.length - 1].isCurrent = true;
+      }
+    }
+
+    // Fallback 2: Suy ra tuần hiện tại từ ngày học trong lbgKhdhData.lessons
+    if (weeks.length > 0 && !weeks.some((w) => w.isCurrent)) {
+      const lessons = Array.isArray(stored.lbgKhdhData?.lessons) ? stored.lbgKhdhData.lessons : [];
+      const byW = new Map();
+      for (const l of lessons) {
+        const wk = parseInt(String(l.weekKey || l.tuan || '').replace(/\D/g, ''), 10);
+        const dMs = parseDateUtc(l.ngayFull || l.ngay);
+        if (!wk || wk < 1 || wk > 45 || isNaN(dMs)) continue;
+        const d = new Date(dMs);
+        const dow = d.getUTCDay();
+        const mon = dMs + (dow === 0 ? -6 : 1 - dow) * 86400000;
+        const sun = mon + 6 * 86400000;
+        if (!byW.has(wk)) byW.set(wk, { tuan: wk, startMs: mon, endMs: sun });
+      }
+      const arrL = Array.from(byW.values()).sort((a, b) => a.startMs - b.startMs);
+      const curL = arrL.find((x) => todayUtcMs >= x.startMs && todayUtcMs <= x.endMs)
+        || arrL.filter((x) => x.startMs <= todayUtcMs).pop();
+      if (curL) {
+        const matchW = weeks.find((w) => w.tuan === curL.tuan);
+        if (matchW) matchW.isCurrent = true;
+      }
+    }
+
     return { ok: true, weeks, capHoc: ctx.capHoc, gvId: ctx.gvId };
   }
 
@@ -5388,11 +5546,8 @@
         const txt = (await r.text()).trim();
         if (!txt || (txt[0] !== '{' && txt[0] !== '[')) return [];
         const j = JSON.parse(txt);
-        if (Array.isArray(j)) return j;
-        if (Array.isArray(j?.data)) return j.data;
-        if (Array.isArray(j?.data?.data)) return j.data.data;
-        if (Array.isArray(j?.items)) return j.items;
-        if (Array.isArray(j?.rows)) return j.rows;
+        const list = extractList(j);
+        if (list.length > 0) return list;
         if (Array.isArray(j?.root)) return j.root;
         return [];
       } catch (_) {
@@ -5416,10 +5571,9 @@
       allClasses = await fetchArrFromUrl(`${origin}/v5/?${qsLop.toString()}`);
     }
 
-    // Nguồn 2: app.sochunhiem.serv.lop.getLopHocByCondition (khối 6-9)
+    // Nguồn 2: app.sochunhiem.serv.lop.getLopHocByCondition (khối 0 -> 6..9)
     if (allClasses.length === 0) {
-      const collected = [];
-      for (const kh of ['6', '7', '8', '9']) {
+      const queryKhoi = async (kh) => {
         const qsK = new URLSearchParams({
           call: 'app.sochunhiem.serv.lop.getLopHocByCondition',
           caps: '(2,3)',
@@ -5429,27 +5583,36 @@
           app_nam_hoc: year,
           my_token: token,
           diem_truong_id: '0',
-          khoi_id: kh,
+          khoi_id: String(kh),
           cuoi_cap: '0',
           page: '1',
           start: '0',
           limit: '200',
         });
-        const arr = await fetchArrFromUrl(`${origin}/v5/?${qsK.toString()}`);
-        if (arr.length > 0) collected.push(...arr);
+        return fetchArrFromUrl(`${origin}/v5/?${qsK.toString()}`);
+      };
+      allClasses = await queryKhoi('0');
+      if (allClasses.length === 0) {
+        const resArr = await Promise.all(['6', '7', '8', '9'].map((kh) => queryKhoi(kh)));
+        allClasses = resArr.flat();
       }
-      if (collected.length > 0) allClasses = collected;
     }
 
     // Nguồn 3: app.sodaubai.serv.so_dau_bai.getDanhSachLopByCap
     if (allClasses.length === 0) {
       const qsSdb = new URLSearchParams({
         call: 'app.sodaubai.serv.so_dau_bai.getDanhSachLopByCap',
+        ma_quyen: 'view_detail,export,ket_chuyen,van_thu',
         cap_hoc: capHoc,
         capHoc: capHoc,
+        tuan_hoc: '1',
+        diem_truong_id: '0',
         my_user_id: String(uid || ''),
         my_token: token,
         app_nam_hoc: year,
+        page: '1',
+        start: '0',
+        limit: '200',
       });
       allClasses = await fetchArrFromUrl(`${origin}/v5/?${qsSdb.toString()}`);
     }
@@ -5458,22 +5621,22 @@
     if (allClasses.length === 0) {
       try {
         const gRes = await gadtGet('edu.gadt.dsLopHoc', { menu_type: 1, page: 1, start: 0, limit: 999 });
-        const list = Array.isArray(gRes?.data) ? gRes.data : (Array.isArray(gRes?.items) ? gRes.items : []);
+        const list = extractList(gRes);
         if (list.length > 0) allClasses = list;
       } catch (_) {}
     }
 
-    // Chuẩn hóa & loại trùng lớp
+    // Chuẩn hóa & loại trùng lớp (hỗ trợ cả tenLop từ schoolClassesInfo lẫn ten_lop/name từ API)
     const normMap = new Map();
     for (const c of allClasses) {
       if (!c) continue;
-      const id = String(c.id || c.lop_hoc_id || c.lop_id || '').trim();
-      const name = String(c.name || c.ten_lop || c.ten || c.lop_hoc || '').trim();
+      const id = String(c.id ?? c.lop_hoc_id ?? c.lop_id ?? c.lopId ?? '').trim();
+      const name = String(c.tenLop ?? c.ten_lop ?? c.name ?? c.ten ?? c.lop_hoc ?? c.lop ?? c.ma_lop ?? '').trim();
       if (!id || !name) continue;
-      const khoiRaw = String(c.khoi || c.khoiHoc || c.khoi_hoc_id || '').trim();
+      const khoiRaw = String(c.khoi ?? c.khoiHoc ?? c.khoi_hoc_id ?? c.khoi_id ?? '').trim();
       const khoiMatch = khoiRaw.match(/\d+/) || name.match(/^\d+/);
       const khoi = khoiMatch ? khoiMatch[0] : khoiRaw;
-      const ch = String(c.cap_hoc || c.capHoc || capHoc || '2').trim() || '2';
+      const ch = String(c.cap_hoc ?? c.capHoc ?? capHoc ?? '2').trim() || '2';
       if (!normMap.has(id)) {
         normMap.set(id, { id, name, khoi, capHoc: ch });
       }
@@ -5554,6 +5717,17 @@
           const dt = String(el.textContent || '').trim();
           if (dt) dayDates[String(d)] = dt;
         }
+      }
+      if (Object.keys(dayDates).length < 6) {
+        doc.querySelectorAll('tr').forEach((tr) => {
+          const txt = tr.textContent || '';
+          const dm = txt.match(/(\d{2}\/\d{2}\/\d{4})/);
+          const td = tr.querySelector('td[thu]');
+          if (dm && td) {
+            const th = String(td.getAttribute('thu') || '').trim();
+            if (th && !dayDates[th]) dayDates[th] = dm[1];
+          }
+        });
       }
 
       const morningFree = [];
