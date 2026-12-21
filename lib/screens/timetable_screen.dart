@@ -383,7 +383,30 @@ class _TimetableScreenState extends State<TimetableScreen> {
     );
   }
 
+  bool _isConfirmedSigned(LessonEntry l) {
+    if (widget.data.signedSlotKeys.isEmpty) return false;
+    final wStr = l.weekKey.replaceAll(RegExp(r'\D'), '');
+    final thuStr = l.thuNum > 0 ? '${l.thuNum}' : l.thu.replaceAll(RegExp(r'\D'), '');
+    final buoiStr = _normBuoiKey(l.buoi);
+    final lopStr = l.lop.trim().toUpperCase();
+    final tiets = _parseTietNums(l.tietTkb);
+    if (wStr.isEmpty || thuStr.isEmpty || lopStr.isEmpty || tiets.isEmpty) {
+      return false;
+    }
+    for (final t in tiets) {
+      if (buoiStr.isNotEmpty &&
+          widget.data.signedSlotKeys.contains('$wStr|$thuStr|$buoiStr|$t|$lopStr')) {
+        return true;
+      }
+      if (widget.data.signedSlotKeys.contains('$wStr|$thuStr|*|$t|$lopStr')) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   String _signStatusText(LessonEntry l) {
+    if (_isConfirmedSigned(l)) return 'Đã ký SĐB';
     if (_isUnsignedLesson(l)) return 'Chưa ký SĐB';
     final d = _parseLessonDate(l.ngayFull);
     final now = DateTime.now();

@@ -256,6 +256,7 @@ class OfflineDashboardData {
   final String lastSyncedAt;
   final List<LessonEntry> lessons;
   final List<UnsignedAlertEntry> unsignedAlerts;
+  final Set<String> signedSlotKeys;
   final List<StudentEntry> students;
   final Map<String, Map<String, dynamic>> classStats;
   final int ppctIssueCount;
@@ -292,6 +293,7 @@ class OfflineDashboardData {
     this.lastSyncedAt = '',
     this.lessons = const [],
     this.unsignedAlerts = const [],
+    this.signedSlotKeys = const <String>{},
     this.students = const [],
     this.classStats = const {},
     this.ppctIssueCount = 0,
@@ -343,6 +345,7 @@ class OfflineCacheService {
       'lbgKhdhData',
       'lbgApprovalStatus',
       'unsignedAlertsData',
+      'sdbSignedData',
       'savedStudentsByClass',
       'savedStudentProfilesByClass',
       'studentClassStats',
@@ -582,6 +585,36 @@ class OfflineCacheService {
       }
     }
 
+    // Signed SĐB slots (nguồn đối chiếu chính xác từ sdbSignedData.lessons)
+    final signedSlotKeys = <String>{};
+    final rawSdbSigned = data['sdbSignedData'] is Map
+        ? Map<String, dynamic>.from(data['sdbSignedData'] as Map)
+        : <String, dynamic>{};
+    if (rawSdbSigned['lessons'] is List) {
+      String normBuoiS(String raw) {
+        final s = normalizeVn(raw);
+        if (s == '2' || s.contains('chieu') || s == 'c') return '2';
+        if (s == '1' || s.contains('sang') || s == 's') return '1';
+        return '';
+      }
+      for (final item in (rawSdbSigned['lessons'] as List)) {
+        if (item is! Map) continue;
+        final wStr = (item['weekKey'] ?? item['tuan'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+        final thuStr = (item['thuNum'] ?? item['thu'] ?? '').toString().replaceAll(RegExp(r'\D'), '');
+        final buoiStr = normBuoiS((item['buoi'] ?? item['buoiKey'] ?? '').toString());
+        final tietRaw = (item['tietTkb'] ?? item['tiet'] ?? '').toString();
+        final lopStr = (item['lop'] ?? '').toString().trim().toUpperCase();
+        if (wStr.isEmpty || thuStr.isEmpty || lopStr.isEmpty) continue;
+        final tietNums = RegExp(r'\d+').allMatches(tietRaw).map((m) => m.group(0)!).toList();
+        for (final tNum in tietNums) {
+          if (buoiStr.isNotEmpty) {
+            signedSlotKeys.add('$wStr|$thuStr|$buoiStr|$tNum|$lopStr');
+          }
+          signedSlotKeys.add('$wStr|$thuStr|*|$tNum|$lopStr');
+        }
+      }
+    }
+
     // Students
     final rawStudents = data['savedStudentsByClass'];
     final rawStudentProfiles = data['savedStudentProfilesByClass'];
@@ -726,6 +759,7 @@ class OfflineCacheService {
       lastSyncedAt: (data[_lastSyncedKey] ?? '').toString(),
       lessons: lessons,
       unsignedAlerts: alerts,
+      signedSlotKeys: signedSlotKeys,
       students: students,
       classStats: classStats,
       ppctIssueCount: ppctIssueCount,
