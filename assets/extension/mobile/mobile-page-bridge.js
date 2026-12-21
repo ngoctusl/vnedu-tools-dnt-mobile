@@ -5326,6 +5326,310 @@
   }
 
 
+
+  // ═══════════════════════════════════════════════════════════════════════════
+  // TÌM TIẾT TRỐNG TOÀN TRƯỜNG (từ SĐB / LBG từng lớp - sáng & chiều)
+  // ═══════════════════════════════════════════════════════════════════════════
+  async function freePeriodsScan(payload = {}) {
+    const origin = getOrigin();
+    const { token, uid, year, info, classes } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy đăng nhập ở tab "vnEdu" trước.' };
+    }
+
+    // 1. Lấy danh sách toàn bộ lớp của trường
+    let allClasses = Array.isArray(classes) ? classes.slice() : [];
+    if (allClasses.length === 0) {
+      try {
+        const st = await storageGet(['schoolClassesInfo']);
+        if (st.schoolClassesInfo && Array.isArray(st.schoolClassesInfo.classes)) {
+          allClasses = st.schoolClassesInfo.classes.slice();
+        }
+      } catch (_) {}
+    }
+
+    let capHoc = String(
+      (payload.capHoc || '') ||
+      __lbgCachedCapHoc ||
+      (info && (info.capHoc || info.cap_hoc)) ||
+      (allClasses[0] && (allClasses[0].cap_hoc || allClasses[0].capHoc)) ||
+      '2'
+    ).trim() || '2';
+
+    if (allClasses.length === 0) {
+      try {
+        const qs = new URLSearchParams({
+          call: 'app.sodaubai.serv.so_dau_bai.getDanhSachLopByCap',
+          cap_hoc: capHoc,
+          my_token: token,
+          app_nam_hoc: year,
+        });
+        const r = await fetch(`${origin}/v5/?${qs.toString()}`, {
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+        });
+        if (r.ok) {
+          const j = await r.json().catch(() => null);
+          const list = Array.isArray(j?.data) ? j.data : (Array.isArray(j) ? j : []);
+          if (list.length > 0) allClasses = list;
+        }
+      } catch (_) {}
+    }
+
+    if (allClasses.length === 0) {
+      try {
+        const gRes = await gadtGet('edu.gadt.dsLopHoc', { menu_type: 1, page: 1, start: 0, limit: 999 });
+        const list = Array.isArray(gRes?.data) ? gRes.data : (Array.isArray(gRes?.items) ? gRes.items : []);
+        if (list.length > 0) allClasses = list;
+      } catch (_) {}
+    }
+
+    // Chuẩn hóa & loại trùng lớp
+    const normMap = new Map();
+    for (const c of allClasses) {
+      if (!c) continue;
+      const id = String(c.id || c.lop_hoc_id || c.lop_id || '').trim();
+      const name = String(c.name || c.ten_lop || c.ten || c.lop_hoc || '').trim();
+      if (!id || !name) continue;
+      const khoiRaw = String(c.khoi || c.khoiHoc || c.khoi_hoc_id || '').trim();
+      const khoiMatch = khoiRaw.match(/\d+/) || name.match(/^\d+/);
+      const khoi = khoiMatch ? khoiMatch[0] : khoiRaw;
+      const ch = String(c.cap_hoc || c.capHoc || capHoc || '2').trim() || '2';
+      if (!normMap.has(id)) {
+        normMap.set(id, { id, name, khoi, capHoc: ch });
+      }
+    }
+    let targetClasses = Array.from(normMap.values());
+    if (targetClasses.length === 0) {
+      return { ok: false, error: 'Chưa lấy được danh sách lớp của trường. Hãy mở Sổ đầu bài hoặc đồng bộ dữ liệu trên tab vnEdu trước.' };
+    }
+
+    // Sắp xếp lớp tự nhiên (6A1 -> 6A2 -> ... -> 9A5)
+    targetClasses.sort((a, b) => {
+      const ka = parseInt(a.khoi, 10) || 0;
+      const kb = parseInt(b.khoi, 10) || 0;
+      if (ka !== kb) return ka - kb;
+      return a.name.localeCompare(b.name, 'vi', { numeric: true });
+    });
+
+    // Lọc theo khối nếu người dùng yêu cầu
+    const filterGrade = String(payload.grade || '').trim();
+    if (filterGrade && filterGrade !== 'all') {
+      const filtered = targetClasses.filter((c) => c.khoi === filterGrade);
+      if (filtered.length > 0) targetClasses = filtered;
+    }
+
+    // 2. Xác định tuần cần quét
+    let tuan = parseInt(String(payload.tuan || '').replace(/\D/g, ''), 10) || 0;
+    let weekLabel = tuan > 0 ? `Tuần ${tuan}` : '';
+    let weeksList = [];
+    try {
+      const wRes = await lbgGetWeeks();
+      if (wRes && wRes.ok && Array.isArray(wRes.weeks) && wRes.weeks.length > 0) {
+        weeksList = wRes.weeks;
+        if (!tuan) {
+          const cur = wRes.weeks.find((w) => w.isCurrent || w.current) || wRes.weeks[0];
+          tuan = parseInt(cur.tuan || cur.value || cur.id || '1', 10) || 1;
+        }
+        const matchedW = wRes.weeks.find((w) => String(w.tuan || w.value || w.id) === String(tuan));
+        if (matchedW) {
+          weekLabel = String(matchedW.label || matchedW.name || matchedW.ten_tuan || `Tuần ${tuan}`);
+        }
+      }
+    } catch (_) {}
+    if (!tuan) tuan = 1;
+    if (!weekLabel) weekLabel = `Tuần ${tuan}`;
+
+    // Helper phát hiện trạng thái nghỉ trên LBG (không nhầm với cột HS nghỉ tiết)
+    const isNghiStatus = (monText, noiDungText, cellText) => {
+      const combined = `${monText} ${noiDungText} ${cellText}`
+        .replace(/\s+/g, ' ')
+        .trim()
+        .toLowerCase();
+      if (!combined) return false;
+      // Loại bỏ cụm chỉ học sinh nghỉ
+      const stripped = combined
+        .replace(/(tên\s+)?(hs|học\s*sinh)\s*(nghỉ|vắng)[^,;.]*/gi, '')
+        .trim();
+      if (!stripped) return false;
+      if (/(gv\s*nghỉ|giáo\s*viên\s*nghỉ|báo\s*nghỉ|tạm\s*nghỉ|nghỉ\s*dạy|nghỉ\s*phép|nghỉ\s*lễ|nghỉ\s*bù|nghỉ\s*tiết|được\s*nghỉ|lớp\s*nghỉ|không\s*dạy|tạm\s*ngừng|ngừng\s*dạy|hoãn\s*dạy|bỏ\s*tiết|trống\s*tiết|chưa\s*có\s*gv)/i.test(stripped)) {
+        return true;
+      }
+      // Nội dung chỉ ghi đúng từ "nghỉ" hoặc bắt đầu bằng "nghỉ:" / "nghỉ -"
+      if (/^(nghỉ|nghi|off|leave)(\s*[:\-–].*)?$/i.test(noiDungText.trim())) {
+        return true;
+      }
+      if (/^(nghỉ|nghi)(\s*[:\-–].*)?$/i.test(monText.trim())) {
+        return true;
+      }
+      return false;
+    };
+
+    const parseSdbHtmlForClass = (htmlText) => {
+      const parser = new DOMParser();
+      const doc = parser.parseFromString(htmlText, 'text/html');
+      const dayDates = {};
+      for (let d = 2; d <= 7; d++) {
+        const el = doc.querySelector(`.thu${d}`);
+        if (el) {
+          const dt = String(el.textContent || '').trim();
+          if (dt) dayDates[String(d)] = dt;
+        }
+      }
+
+      const morningFree = [];
+      const afternoonFree = [];
+      const slotSeen = new Set();
+      let maxMorningTiet = 5;
+      let maxAfternoonTiet = 5;
+      let hasAnySlot = false;
+
+      const tds = doc.querySelectorAll('td[buoi][tiet][thu]');
+      tds.forEach((td) => {
+        const buoi = parseInt(td.getAttribute('buoi') || '', 10);
+        const tiet = parseInt(td.getAttribute('tiet') || '', 10);
+        const thu = parseInt(td.getAttribute('thu') || '', 10);
+        if ((buoi !== 1 && buoi !== 2) || !tiet || tiet < 1 || tiet > 7 || !thu || thu < 2 || thu > 7) {
+          return;
+        }
+        hasAnySlot = true;
+        if (buoi === 1 && tiet > maxMorningTiet) maxMorningTiet = tiet;
+        if (buoi === 2 && tiet > maxAfternoonTiet) maxAfternoonTiet = tiet;
+
+        const key = `${thu}_${buoi}_${tiet}`;
+        if (slotSeen.has(key)) return;
+        slotSeen.add(key);
+
+        const chitietId = String(td.getAttribute('chitiet_id') || '').trim();
+        const monHocId = String(td.getAttribute('mon_hoc_id') || '').trim();
+        const noiDungAttr = String(td.getAttribute('noi_dung') || '').trim();
+        const tr = td.closest('tr');
+        let monText = '';
+        let cellText = '';
+        if (tr) {
+          const cells = Array.from(tr.querySelectorAll('td'));
+          const idx = cells.indexOf(td);
+          // Cấu trúc chuẩn SĐB vnEdu: td(actions), td(tiết), td(môn), td(ppct), ...
+          if (idx >= 0 && cells[idx + 2]) {
+            monText = String(cells[idx + 2].textContent || '').replace(/\s+/g, ' ').trim();
+          }
+          // Thu thập text của ô tên bài / nhận xét (tránh ô tên HS nghỉ tiết)
+          if (idx >= 0 && cells[idx + 6]) {
+            cellText = String(cells[idx + 6].textContent || '').replace(/\s+/g, ' ').trim();
+          }
+        }
+
+        const hasLbgData = !!(chitietId || monHocId || noiDungAttr || monText);
+        if (!hasLbgData) {
+          const entry = { thu, tiet, status: 'no_lbg', mon: '', reason: 'Chưa có GV lên LBG' };
+          if (buoi === 1) morningFree.push(entry);
+          else afternoonFree.push(entry);
+        } else if (isNghiStatus(monText, noiDungAttr, cellText)) {
+          const reason = noiDungAttr || cellText || 'LBG ở trạng thái nghỉ';
+          const entry = { thu, tiet, status: 'nghi', mon: monText, reason: reason.slice(0, 120) };
+          if (buoi === 1) morningFree.push(entry);
+          else afternoonFree.push(entry);
+        }
+      });
+
+      const sortSlots = (arr) => arr.sort((a, b) => (a.thu !== b.thu ? a.thu - b.thu : a.tiet - b.tiet));
+      sortSlots(morningFree);
+      sortSlots(afternoonFree);
+
+      return {
+        hasAnySlot,
+        dayDates,
+        maxMorningTiet,
+        maxAfternoonTiet,
+        morningFree,
+        afternoonFree,
+      };
+    };
+
+    // 3. Quét song song SĐB từng lớp (concurrency = 6 để nhanh và không quá tải vnEdu)
+    const uidPart = uid ? `&my_user_id=${encodeURIComponent(uid)}` : '';
+    const dayDates = {};
+    const classResults = [];
+    let scannedCount = 0;
+    let failedCount = 0;
+
+    const concurrency = 6;
+    let cursor = 0;
+    const worker = async () => {
+      while (cursor < targetClasses.length) {
+        const idx = cursor++;
+        const cls = targetClasses[idx];
+        const khoiNum = String(cls.khoi || (cls.name.match(/^\d+/) || [''])[0] || '6');
+        const url = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${encodeURIComponent(cls.capHoc || capHoc)}&lopHoc=${encodeURIComponent(cls.id)}&khoiHoc=${encodeURIComponent(khoiNum)}&tuanHoc=${encodeURIComponent(String(tuan))}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}${uidPart}`;
+        try {
+          const r = await fetch(url, { credentials: 'include' });
+          if (!r.ok) {
+            failedCount++;
+            continue;
+          }
+          const htmlText = await r.text();
+          if (!htmlText || htmlText.length < 200) {
+            failedCount++;
+            continue;
+          }
+          const parsed = parseSdbHtmlForClass(htmlText);
+          if (!parsed.hasAnySlot) {
+            failedCount++;
+            continue;
+          }
+          for (const [k, v] of Object.entries(parsed.dayDates)) {
+            if (!dayDates[k] && v) dayDates[k] = v;
+          }
+          const allFree = [...parsed.morningFree, ...parsed.afternoonFree];
+          const noLbgCount = allFree.filter((x) => x.status === 'no_lbg').length;
+          const nghiCount = allFree.filter((x) => x.status === 'nghi').length;
+          classResults.push({
+            id: cls.id,
+            name: cls.name,
+            khoi: khoiNum,
+            freeCount: allFree.length,
+            noLbgCount,
+            nghiCount,
+            maxMorningTiet: parsed.maxMorningTiet,
+            maxAfternoonTiet: parsed.maxAfternoonTiet,
+            morningFree: parsed.morningFree,
+            afternoonFree: parsed.afternoonFree,
+          });
+          scannedCount++;
+        } catch (_) {
+          failedCount++;
+        }
+      }
+    };
+
+    const workers = [];
+    for (let i = 0; i < Math.min(concurrency, targetClasses.length); i++) {
+      workers.push(worker());
+    }
+    await Promise.all(workers);
+
+    // Giữ đúng thứ tự lớp
+    classResults.sort((a, b) => {
+      const ka = parseInt(a.khoi, 10) || 0;
+      const kb = parseInt(b.khoi, 10) || 0;
+      if (ka !== kb) return ka - kb;
+      return a.name.localeCompare(b.name, 'vi', { numeric: true });
+    });
+
+    return {
+      ok: true,
+      tuan,
+      weekLabel,
+      totalClasses: targetClasses.length,
+      scannedClasses: scannedCount,
+      failedClasses: failedCount,
+      dayDates,
+      classes: classResults,
+      weeks: weeksList.slice(0, 45),
+      scannedAt: new Date().toISOString(),
+    };
+  }
+
   if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
     chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
       if (!request || !request.action) return;
@@ -5691,6 +5995,13 @@
 
       if (request.action === 'MOBILE_SODIEM_GV_UPLOAD') {
         soDiemGvUpload(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_FREE_PERIODS_SCAN') {
+        freePeriodsScan(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

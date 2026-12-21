@@ -332,7 +332,7 @@ class BackgroundBridgeService {
       final resp = await dispatchToController(
         pageController,
         message,
-        timeout: (action == 'MOBILE_SDTH_SIGN_HASH' || action == 'MOBILE_GADT_SIGN_SMARTCA')
+        timeout: (action == 'MOBILE_SDTH_SIGN_HASH' || action == 'MOBILE_GADT_SIGN_SMARTCA' || action == 'MOBILE_FREE_PERIODS_SCAN')
             ? const Duration(seconds: 360)
             : const Duration(seconds: 90),
       );
@@ -387,6 +387,7 @@ class BackgroundBridgeService {
         'MOBILE_LBG_LOOKUP_PPCT',
         'MOBILE_LBG_LOOKUP_PPCT_BATCH',
         'MOBILE_LBG_SAVE_WEEK',
+        'MOBILE_FREE_PERIODS_SCAN',
       };
 
       if (action == 'OPEN_OVERTIME_MODAL') {
