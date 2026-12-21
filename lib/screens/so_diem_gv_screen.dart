@@ -40,6 +40,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   String _searchQuery = '';
 
   GradebookSheet? _sheet;
+  GradebookSheet? _hk1Sheet;
+  GradebookSheet? _hk2Sheet;
   SubjectCommentRule? _rule;
   bool _loading = true;
   bool _syncing = false;
@@ -658,19 +660,86 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
   Future<void> _loadCurrentSheet() async {
     if (mounted) setState(() => _loading = true);
+    final cached = _cachedStudentsForClass(_selectedClass);
     final sheet = await _svc.loadSheet(
       className: _selectedClass,
       subjectName: _selectedSubject,
       semester: _selectedSemester,
-      cachedStudents: _cachedStudentsForClass(_selectedClass),
+      cachedStudents: cached,
     );
+    GradebookSheet? hk1;
+    GradebookSheet? hk2;
+    if (_selectedSemester == 'CN') {
+      hk1 = await _svc.loadSheet(
+        className: _selectedClass,
+        subjectName: _selectedSubject,
+        semester: 'HK1',
+        cachedStudents: cached,
+      );
+      hk2 = await _svc.loadSheet(
+        className: _selectedClass,
+        subjectName: _selectedSubject,
+        semester: 'HK2',
+        cachedStudents: cached,
+      );
+      sheet.isCommentOnly = hk2.isCommentOnly || hk1.isCommentOnly || sheet.isCommentOnly;
+      // Bổ sung học sinh có ở HK1/HK2 nhưng chưa có ở sổ CN
+      final existing = sheet.rows.map((r) => r.hoTen.trim().toLowerCase()).toSet();
+      for (final src in [...hk1.rows, ...hk2.rows]) {
+        final key = src.hoTen.trim().toLowerCase();
+        if (key.isNotEmpty && !existing.contains(key)) {
+          sheet.rows.add(GradeStudentRow(hoTen: src.hoTen));
+          existing.add(key);
+        }
+      }
+    }
     final rule = await _svc.loadRule(_selectedSubject);
     if (!mounted) return;
     setState(() {
       _sheet = sheet;
+      _hk1Sheet = hk1;
+      _hk2Sheet = hk2;
       _rule = rule;
       _loading = false;
     });
+  }
+
+  GradeStudentRow? _findRowByName(GradebookSheet? sheet, String hoTen) {
+    if (sheet == null) return null;
+    final norm = hoTen.trim().toLowerCase();
+    for (final r in sheet.rows) {
+      if (r.hoTen.trim().toLowerCase() == norm) return r;
+    }
+    return null;
+  }
+
+  /// Tính tổng hợp Cả năm theo Điều 9 Thông tư 22/2021/TT-BGDĐT
+  Map<String, dynamic> _yearlyMetricsFor(GradeStudentRow cnRow, bool isCommentOnly) {
+    final minTx = TeacherGradebookService.minTxForSubject(_selectedSubject);
+    final r1 = _findRowByName(_hk1Sheet, cnRow.hoTen);
+    final r2 = _findRowByName(_hk2Sheet, cnRow.hoTen);
+    if (isCommentOnly) {
+      final kq1 = r1?.computeCommentRating(requireComplete: false, minTx: minTx) ?? '';
+      final kq2 = r2?.computeCommentRating(requireComplete: false, minTx: minTx) ?? '';
+      final kqCn = GradeStudentRow.computeYearlyCommentRating(kq2);
+      return {
+        'hk1Text': kq1.isEmpty ? '—' : kq1,
+        'hk2Text': kq2.isEmpty ? '—' : kq2,
+        'cnDtb': null,
+        'cnRating': kqCn,
+        'cnText': kqCn.isEmpty ? '—' : kqCn,
+      };
+    }
+    final d1 = r1?.computeDtb(requireComplete: false, minTx: minTx);
+    final d2 = r2?.computeDtb(requireComplete: false, minTx: minTx);
+    final dCn = GradeStudentRow.computeYearlyDtb(d1, d2);
+    return {
+      'hk1Text': d1?.toStringAsFixed(1) ?? '—',
+      'hk2Text': d2?.toStringAsFixed(1) ?? '—',
+      'cnDtb': dCn,
+      'cnRating': '',
+      'cnText': dCn?.toStringAsFixed(1) ?? '—',
+    };
   }
 
   Future<void> _persistSheet() async {
@@ -1066,14 +1135,24 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     if (mode == null) return;
 
     int updated = 0;
+    final isYearly = _selectedSemester == 'CN';
     for (int i = 0; i < sheet.rows.length; i++) {
       final row = sheet.rows[i];
       if (mode == 'empty_only' && row.nhanXet.trim().isNotEmpty) continue;
+      double? overrideDtb;
+      String? overrideRating;
+      if (isYearly) {
+        final ym = _yearlyMetricsFor(row, sheet.isCommentOnly);
+        overrideDtb = ym['cnDtb'] as double?;
+        overrideRating = ym['cnRating'] as String?;
+      }
       final comment = _svc.generateCommentForRow(
         row: row,
         rule: rule,
         isCommentOnly: sheet.isCommentOnly,
         rowIndex: i,
+        overrideDtb: overrideDtb,
+        overrideRating: overrideRating,
       );
       if (comment.isNotEmpty) {
         row.nhanXet = comment;
@@ -1143,10 +1222,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                 style: TextStyle(fontSize: 12, color: Color(0xFF64748B)),
               ),
               const SizedBox(height: 10),
-              _ruleField('Mức Xuất sắc / Tốt (8.5 – 10)', cXs),
-              _ruleField('Mức Khá (6.5 – 8.4)', cKha),
-              _ruleField('Mức Đạt (5.0 – 6.4)', cDat),
-              _ruleField('Mức Chưa đạt (< 5.0)', cCd),
+              _ruleField('Mức Tốt — TT 22/2021 (8.0 – 10)', cXs),
+              _ruleField('Mức Khá — TT 22/2021 (6.5 – 7.9)', cKha),
+              _ruleField('Mức Đạt — TT 22/2021 (5.0 – 6.4)', cDat),
+              _ruleField('Mức Chưa đạt — TT 22/2021 (< 5.0)', cCd),
               _ruleField('Môn nhận xét — Đạt (Đ)', cMonDat),
               _ruleField('Môn nhận xét — Chưa đạt (CĐ)', cMonCd),
               const SizedBox(height: 8),
@@ -2241,20 +2320,21 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   // =========================================================================
   // SỬA ĐIỂM NHANH TỪNG HỌC SINH (BÀN PHÍM CHẠM NHANH)
   // =========================================================================
-  Future<void> _openQuickGradeEditor(int index) async {
+  Future<void> _openQuickGradeEditor(int index, {String? initialCol}) async {
     final sheet = _sheet;
     if (sheet == null || index < 0 || index >= sheet.rows.length) return;
+    if (_selectedSemester == 'CN') {
+      await _openSemesterCommentEditor(index);
+      return;
+    }
     final row = sheet.rows[index];
 
-    String activeCol = _selectedColFilter != 'all' ? _selectedColFilter : 'tx1';
+    String activeCol = initialCol ??
+        (_selectedColFilter != 'all' ? _selectedColFilter : 'tx1');
     final initVal = _getRowColumnValue(row, activeCol);
     final valCtrl = TextEditingController(text: initVal)
       ..selection = TextSelection(baseOffset: 0, extentOffset: initVal.length);
     final valFocus = FocusNode();
-    final nxCtrl = TextEditingController(text: row.nhanXet);
-    final noteCtrl = TextEditingController(text: row.ghiChuTam);
-
-    const scorePresets = ['10', '9.5', '9', '8.5', '8', '7.5', '7', '6.5', '6', '5', '4'];
     const commentPresets = ['Đ', 'CĐ'];
 
     await showModalBottomSheet<void>(
@@ -2270,38 +2350,49 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
           }
         });
         return StatefulBuilder(
-        builder: (ctx, setModalState) {
-          void selectCol(String col) {
-            final nextVal = _getRowColumnValue(row, col);
-            setModalState(() {
-              activeCol = col;
-              valCtrl.text = nextVal;
-              valCtrl.selection =
-                  TextSelection(baseOffset: 0, extentOffset: nextVal.length);
-            });
-            valFocus.requestFocus();
-          }
+          builder: (ctx, setModalState) {
+            void selectCol(String col) {
+              final nextVal = _getRowColumnValue(row, col);
+              setModalState(() {
+                activeCol = col;
+                valCtrl.text = nextVal;
+                valCtrl.selection =
+                    TextSelection(baseOffset: 0, extentOffset: nextVal.length);
+              });
+              valFocus.requestFocus();
+            }
 
-          void setVal(String v) {
-            setModalState(() {
-              _setRowColumnValue(row, activeCol, v);
-              valCtrl.text = v;
-              valCtrl.selection = TextSelection.collapsed(offset: v.length);
-            });
-          }
+            void setVal(String v) {
+              setModalState(() {
+                _setRowColumnValue(row, activeCol, v);
+                valCtrl.text = v;
+                valCtrl.selection = TextSelection.collapsed(offset: v.length);
+              });
+            }
 
-          final dtbText = sheet.isCommentOnly
-              ? (row.computeCommentRating().isEmpty ? '—' : row.computeCommentRating())
-              : (row.computeDtb()?.toStringAsFixed(1) ?? '—');
+            final minTx =
+                TeacherGradebookService.minTxForSubject(_selectedSubject);
+            final isComplete = row.hasCompleteSemesterScores(
+                minTx: minTx, isCommentOnly: sheet.isCommentOnly);
+            final dtbVal = sheet.isCommentOnly ? null : row.computeDtb();
+            final ratingVal = sheet.isCommentOnly
+                ? row.computeCommentRating(minTx: minTx)
+                : '';
+            final dtbText = sheet.isCommentOnly
+                ? (ratingVal.isEmpty ? '—' : ratingVal)
+                : (dtbVal == null
+                    ? '—'
+                    : (isComplete
+                        ? dtbVal.toStringAsFixed(1)
+                        : '~${dtbVal.toStringAsFixed(1)}'));
 
-          return Padding(
-            padding: EdgeInsets.only(
-              left: 16,
-              right: 16,
-              top: 14,
-              bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
-            ),
-            child: SingleChildScrollView(
+            return Padding(
+              padding: EdgeInsets.only(
+                left: 16,
+                right: 16,
+                top: 14,
+                bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+              ),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -2317,33 +2408,38 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       ),
                       Chip(
                         label: Text(
-                          sheet.isCommentOnly ? 'KQ: $dtbText' : 'ĐTB: $dtbText',
+                          sheet.isCommentOnly
+                              ? 'KQ: $dtbText'
+                              : 'ĐTBmhk: $dtbText',
                           style: const TextStyle(fontWeight: FontWeight.w700),
                         ),
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].map((c) {
-                      final selected = activeCol == c;
-                      final v = _getRowColumnValue(row, c);
-                      return ChoiceChip(
-                        label: Text(
-                          '${_colLabel(c)}${v.isNotEmpty ? ': $v' : ''}',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight:
-                                selected ? FontWeight.w700 : FontWeight.w500,
+                  if (_selectedColFilter == 'all') ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children:
+                          ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].map((c) {
+                        final selected = activeCol == c;
+                        final v = _getRowColumnValue(row, c);
+                        return ChoiceChip(
+                          label: Text(
+                            '${_colLabel(c)}${v.isNotEmpty ? ': $v' : ''}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight:
+                                  selected ? FontWeight.w700 : FontWeight.w500,
+                            ),
                           ),
-                        ),
-                        selected: selected,
-                        onSelected: (_) => selectCol(c),
-                      );
-                    }).toList(),
-                  ),
+                          selected: selected,
+                          onSelected: (_) => selectCol(c),
+                        );
+                      }).toList(),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   Row(
                     children: [
@@ -2360,7 +2456,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                 ),
                           textInputAction: TextInputAction.done,
                           decoration: InputDecoration(
-                            labelText: 'Giá trị cột ${_colLabel(activeCol)}',
+                            labelText:
+                                'Điểm cột ${_colLabel(activeCol)} (${sheet.semester})',
                             border: const OutlineInputBorder(),
                             isDense: true,
                           ),
@@ -2371,8 +2468,6 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                             });
                           },
                           onSubmitted: (_) async {
-                            row.nhanXet = nxCtrl.text.trim();
-                            row.ghiChuTam = noteCtrl.text.trim();
                             await _persistSheet();
                             if (ctx.mounted) Navigator.pop(ctx);
                           },
@@ -2385,68 +2480,18 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       ),
                     ],
                   ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: (sheet.isCommentOnly ? commentPresets : scorePresets)
-                        .map((p) => ActionChip(
-                              label: Text(p,
-                                  style: const TextStyle(
-                                      fontWeight: FontWeight.w600)),
-                              onPressed: () => setVal(p),
-                            ))
-                        .toList(),
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      const Text('Nhận xét:',
-                          style: TextStyle(
-                              fontSize: 13, fontWeight: FontWeight.w600)),
-                      const Spacer(),
-                      TextButton.icon(
-                        onPressed: () {
-                          if (_rule == null) return;
-                          final s = _svc.generateCommentForRow(
-                            row: row,
-                            rule: _rule!,
-                            isCommentOnly: sheet.isCommentOnly,
-                            rowIndex: index,
-                          );
-                          if (s.isNotEmpty) {
-                            setModalState(() => nxCtrl.text = s);
-                          }
-                        },
-                        icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
-                        label: const Text('Gợi ý theo điểm'),
-                      ),
-                    ],
-                  ),
-                  TextField(
-                    controller: nxCtrl,
-                    maxLines: 2,
-                    decoration: const InputDecoration(
-                      hintText: 'Nhập nhận xét học sinh...',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  TextField(
-                    controller: noteCtrl,
-                    decoration: const InputDecoration(
-                      labelText: 'Ghi chú tạm (chỉ lưu trên máy, không đẩy lên vnEdu)',
-                      border: OutlineInputBorder(),
-                      isDense: true,
-                    ),
-                  ),
-                  if (row.aiDetail.isNotEmpty) ...[
-                    const SizedBox(height: 6),
-                    Text(
-                      row.aiDetail,
-                      style: const TextStyle(
-                          fontSize: 11.5, color: Color(0xFF6D28D9)),
+                  if (sheet.isCommentOnly) ...[
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: commentPresets
+                          .map((p) => ActionChip(
+                                label: Text(p,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700)),
+                                onPressed: () => setVal(p),
+                              ))
+                          .toList(),
                     ),
                   ],
                   const SizedBox(height: 12),
@@ -2454,25 +2499,166 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     width: double.infinity,
                     child: FilledButton.icon(
                       onPressed: () async {
-                        row.nhanXet = nxCtrl.text.trim();
-                        row.ghiChuTam = noteCtrl.text.trim();
                         await _persistSheet();
                         if (ctx.mounted) Navigator.pop(ctx);
                       },
                       icon: const Icon(Icons.check_rounded, size: 18),
-                      label: const Text('Lưu thay đổi'),
+                      label: const Text('Lưu điểm'),
                     ),
                   ),
                 ],
               ),
-            ),
-          );
-        },
-      );
+            );
+          },
+        );
       },
     );
     valFocus.dispose();
     valCtrl.dispose();
+  }
+
+  /// Hộp thoại Nhận xét cuối kỳ (HK1 / HK2 / Cả năm) theo ĐTBmhk / ĐTBmcn (TT 22/2021)
+  Future<void> _openSemesterCommentEditor(int index) async {
+    final sheet = _sheet;
+    if (sheet == null || index < 0 || index >= sheet.rows.length) return;
+    final row = sheet.rows[index];
+    final isYearly = _selectedSemester == 'CN';
+    final nxCtrl = TextEditingController(text: row.nhanXet);
+    final noteCtrl = TextEditingController(text: row.ghiChuTam);
+
+    double? dtb;
+    String rating = '';
+    String summarySubtitle = '';
+    if (isYearly) {
+      final ym = _yearlyMetricsFor(row, sheet.isCommentOnly);
+      dtb = ym['cnDtb'] as double?;
+      rating = ym['cnRating'] as String? ?? '';
+      summarySubtitle =
+          'HK1: ${ym['hk1Text']}  •  HK2: ${ym['hk2Text']}  •  Cả năm: ${ym['cnText']}';
+    } else {
+      final minTx = TeacherGradebookService.minTxForSubject(_selectedSubject);
+      dtb = sheet.isCommentOnly ? null : row.computeDtb();
+      rating = sheet.isCommentOnly ? row.computeCommentRating(minTx: minTx) : '';
+      final lvl = sheet.isCommentOnly
+          ? (rating.isEmpty ? 'Chưa đủ đánh giá' : (rating == 'Đ' ? 'Đạt' : 'Chưa đạt'))
+          : (dtb == null
+              ? 'Chưa có ĐTB'
+              : '${dtb.toStringAsFixed(1)} (${TeacherGradebookService.levelLabelForDtb(dtb)})');
+      summarySubtitle = 'Kết quả ${sheet.semester}: $lvl';
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 14,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  '${index + 1}. ${row.hoTen}',
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w800),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  summarySubtitle,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: _dtbColor(dtb, rating),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Text(
+                      isYearly
+                          ? 'Nhận xét Cả năm (TT 22/2021):'
+                          : 'Nhận xét cuối ${sheet.semester} (TT 22/2021):',
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w700),
+                    ),
+                    const Spacer(),
+                    TextButton.icon(
+                      onPressed: () {
+                        if (_rule == null) return;
+                        final s = _svc.generateCommentForRow(
+                          row: row,
+                          rule: _rule!,
+                          isCommentOnly: sheet.isCommentOnly,
+                          rowIndex: index,
+                          overrideDtb: isYearly ? dtb : null,
+                          overrideRating: isYearly ? rating : null,
+                        );
+                        if (s.isNotEmpty) {
+                          setModalState(() => nxCtrl.text = s);
+                        } else {
+                          _toast(
+                            'Chưa đủ điểm để gợi ý nhận xét theo ĐTB.',
+                            isError: true,
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                      label: const Text('Gợi ý theo ĐTB'),
+                    ),
+                  ],
+                ),
+                TextField(
+                  controller: nxCtrl,
+                  autofocus: true,
+                  maxLines: 3,
+                  decoration: InputDecoration(
+                    hintText: isYearly
+                        ? 'Nhận xét sự tiến bộ, ưu điểm, hạn chế cả năm...'
+                        : 'Nhận xét sự tiến bộ, ưu điểm, hạn chế cuối ${sheet.semester}...',
+                    border: const OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: noteCtrl,
+                  decoration: const InputDecoration(
+                    labelText:
+                        'Ghi chú tạm (chỉ lưu trên máy, không đẩy lên vnEdu)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.icon(
+                    onPressed: () async {
+                      row.nhanXet = nxCtrl.text.trim();
+                      row.ghiChuTam = noteCtrl.text.trim();
+                      await _persistSheet();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                    },
+                    icon: const Icon(Icons.check_rounded, size: 18),
+                    label: Text(
+                        isYearly ? 'Lưu nhận xét cả năm' : 'Lưu nhận xét ${sheet.semester}'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
     nxCtrl.dispose();
     noteCtrl.dispose();
   }
@@ -2529,7 +2715,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     if (rating == 'Đ') return const Color(0xFF059669);
     if (rating == 'CĐ') return const Color(0xFFDC2626);
     if (dtb == null) return const Color(0xFF64748B);
-    if (dtb >= 8.5) return const Color(0xFF059669);
+    // Ngưỡng Thông tư 22/2021/TT-BGDĐT: Tốt >= 8.0, Khá >= 6.5, Đạt >= 5.0, Chưa đạt < 5.0
+    if (dtb >= 8.0) return const Color(0xFF059669);
     if (dtb >= 6.5) return const Color(0xFF0284C7);
     if (dtb >= 5.0) return const Color(0xFFD97706);
     return const Color(0xFFDC2626);
@@ -2787,6 +2974,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       items: const [
                         DropdownMenuItem(value: 'HK1', child: Text('HK1')),
                         DropdownMenuItem(value: 'HK2', child: Text('HK2')),
+                        DropdownMenuItem(value: 'CN', child: Text('Cả năm')),
                       ],
                       onChanged: (v) {
                         if (v != null && v != _selectedSemester) {
@@ -2800,8 +2988,58 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
               ),
               const SizedBox(height: 8),
 
-              // Hàng 2: Chọn cột điểm + Giọng nói + Cài đặt + Menu công cụ
-              Row(
+              // Hàng 2: Chọn cột điểm + Giọng nói (hoặc thanh Cả năm) + Cài đặt + Menu công cụ
+              if (_selectedSemester == 'CN')
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: const Color(0xFF0D9488).withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Text(
+                          sheet?.isCommentOnly == true
+                              ? 'Cả năm (TT 22): Lấy theo kết quả HK2'
+                              : 'ĐTBmcn = (HK1 + 2×HK2) / 3',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF14B8A6),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    FilledButton.icon(
+                      onPressed: _applyAutoComments,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                      label: const Text(
+                        'Tự động NX',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                )
+              else
+                Row(
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<String>(
@@ -3052,7 +3290,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   )
                 else
                   Text(
-                    '${allRows.length} HS • ${sheet?.isCommentOnly == true ? 'Môn Đ/CĐ' : 'Tính điểm'}',
+                    _selectedSemester == 'CN'
+                        ? '${allRows.length} HS • Tổng hợp Cả năm (TT 22/2021)'
+                        : '${allRows.length} HS • ≥${TeacherGradebookService.minTxForSubject(_selectedSubject)} ĐĐGtx • ${sheet?.isCommentOnly == true ? 'Đ/CĐ' : 'TT 22'}',
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
@@ -3117,14 +3357,142 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       itemBuilder: (ctx, i) {
                         final idx = filtered[i];
                         final row = allRows[idx];
+                        final minTx = TeacherGradebookService.minTxForSubject(
+                            _selectedSubject);
+
+                        // Chế độ Cả năm (CN) theo Điều 9 Thông tư 22/2021/TT-BGDĐT
+                        if (_selectedSemester == 'CN') {
+                          final ym =
+                              _yearlyMetricsFor(row, sheet!.isCommentOnly);
+                          final cnDtb = ym['cnDtb'] as double?;
+                          final cnRating = ym['cnRating'] as String? ?? '';
+                          final badgeColor = _dtbColor(cnDtb, cnRating);
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 7),
+                            decoration: BoxDecoration(
+                              color: cardBg,
+                              borderRadius: BorderRadius.circular(12),
+                              border: Border.all(color: borderColor),
+                            ),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onTap: () => _openSemesterCommentEditor(idx),
+                              child: Padding(
+                                padding:
+                                    const EdgeInsets.fromLTRB(10, 8, 10, 9),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Container(
+                                          width: 26,
+                                          height: 26,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: badgeColor
+                                                .withValues(alpha: 0.14),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: Text(
+                                            '${idx + 1}',
+                                            style: TextStyle(
+                                              fontSize: 11.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: badgeColor,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Text(
+                                            row.hoTen,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 9, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: badgeColor
+                                                .withValues(alpha: 0.16),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: Text(
+                                            sheet.isCommentOnly
+                                                ? 'CN: ${ym['cnText']}'
+                                                : 'CN ${ym['cnText']}',
+                                            style: TextStyle(
+                                              fontSize: 12.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: badgeColor,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        _scoreChip('HK1', '${ym['hk1Text']}',
+                                            isDark: isDark),
+                                        _scoreChip('HK2', '${ym['hk2Text']}',
+                                            highlight: true, isDark: isDark),
+                                        if (cnDtb != null)
+                                          _scoreChip(
+                                            'Mức',
+                                            TeacherGradebookService
+                                                .levelLabelForDtb(cnDtb),
+                                            highlight: true,
+                                            isDark: isDark,
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Text(
+                                      row.nhanXet.isNotEmpty
+                                          ? 'NX CN: ${row.nhanXet}'
+                                          : 'Chạm để nhập nhận xét cả năm...',
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontSize: 11.5,
+                                        fontStyle: row.nhanXet.isEmpty
+                                            ? FontStyle.italic
+                                            : FontStyle.normal,
+                                        color: mutedText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+
+                        final isComplete = row.hasCompleteSemesterScores(
+                            minTx: minTx, isCommentOnly: sheet!.isCommentOnly);
                         final dtb =
-                            sheet!.isCommentOnly ? null : row.computeDtb();
+                            sheet.isCommentOnly ? null : row.computeDtb();
                         final rating = sheet.isCommentOnly
-                            ? row.computeCommentRating()
+                            ? row.computeCommentRating(minTx: minTx)
                             : '';
                         final dtbLabel = sheet.isCommentOnly
                             ? (rating.isEmpty ? '—' : rating)
-                            : (dtb?.toStringAsFixed(1) ?? '—');
+                            : (dtb == null
+                                ? '—'
+                                : (isComplete
+                                    ? dtb.toStringAsFixed(1)
+                                    : '~${dtb.toStringAsFixed(1)}'));
                         final badgeColor = _dtbColor(dtb, rating);
 
                         if (isSingleCol) {
@@ -3298,23 +3666,39 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                           ),
                                         ),
                                       ),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 8, vertical: 3),
-                                        decoration: BoxDecoration(
-                                          color: badgeColor
-                                              .withValues(alpha: 0.14),
-                                          borderRadius:
-                                              BorderRadius.circular(8),
-                                        ),
-                                        child: Text(
-                                          sheet.isCommentOnly
-                                              ? dtbLabel
-                                              : 'TB $dtbLabel',
-                                          style: TextStyle(
-                                            fontSize: 12,
-                                            fontWeight: FontWeight.w800,
-                                            color: badgeColor,
+                                      InkWell(
+                                        borderRadius: BorderRadius.circular(8),
+                                        onTap: () =>
+                                            _openSemesterCommentEditor(idx),
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 8, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: badgeColor
+                                                .withValues(alpha: 0.14),
+                                            borderRadius:
+                                                BorderRadius.circular(8),
+                                          ),
+                                          child: Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Text(
+                                                sheet.isCommentOnly
+                                                    ? dtbLabel
+                                                    : 'TB $dtbLabel',
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: badgeColor,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 3),
+                                              Icon(
+                                                Icons.comment_outlined,
+                                                size: 13,
+                                                color: badgeColor,
+                                              ),
+                                            ],
                                           ),
                                         ),
                                       ),
@@ -3338,17 +3722,37 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                     runSpacing: 5,
                                     children: [
                                       _scoreChip('TX1', row.tx[0],
-                                          isDark: isDark),
+                                          isDark: isDark,
+                                          onTap: () => _openQuickGradeEditor(
+                                              idx,
+                                              initialCol: 'tx1')),
                                       _scoreChip('TX2', row.tx[1],
-                                          isDark: isDark),
+                                          isDark: isDark,
+                                          onTap: () => _openQuickGradeEditor(
+                                              idx,
+                                              initialCol: 'tx2')),
                                       _scoreChip('TX3', row.tx[2],
-                                          isDark: isDark),
+                                          isDark: isDark,
+                                          onTap: () => _openQuickGradeEditor(
+                                              idx,
+                                              initialCol: 'tx3')),
                                       _scoreChip('TX4', row.tx[3],
-                                          isDark: isDark),
+                                          isDark: isDark,
+                                          onTap: () => _openQuickGradeEditor(
+                                              idx,
+                                              initialCol: 'tx4')),
                                       _scoreChip('GK', row.gk,
-                                          highlight: true, isDark: isDark),
+                                          highlight: true,
+                                          isDark: isDark,
+                                          onTap: () => _openQuickGradeEditor(
+                                              idx,
+                                              initialCol: 'gk')),
                                       _scoreChip('CK', row.ck,
-                                          highlight: true, isDark: isDark),
+                                          highlight: true,
+                                          isDark: isDark,
+                                          onTap: () => _openQuickGradeEditor(
+                                              idx,
+                                              initialCol: 'ck')),
                                     ],
                                   ),
                                   if (row.nhanXet.isNotEmpty) ...[
@@ -3429,6 +3833,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     String val, {
     bool highlight = false,
     bool isDark = false,
+    VoidCallback? onTap,
   }) {
     final hasVal = val.trim().isNotEmpty;
     final bg = hasVal
@@ -3451,8 +3856,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
             : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A)))
         : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8));
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+    final box = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
       decoration: BoxDecoration(
         color: bg,
         borderRadius: BorderRadius.circular(7),
@@ -3466,6 +3871,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
           color: fg,
         ),
       ),
+    );
+    if (onTap == null) return box;
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(7),
+      child: box,
     );
   }
 }

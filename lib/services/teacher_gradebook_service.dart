@@ -40,34 +40,81 @@ class GradeStudentRow {
     return v;
   }
 
-  /// Tính ĐTBmhk theo Thông tư 22/2021/TT-BGDĐT:
-  /// (Tổng ĐĐGtx + 2 * ĐĐGgk + 3 * ĐĐGck) / (số ĐĐGtx + trọng số đã nhập)
-  double? computeDtb() {
+  /// Làm tròn chuẩn 1 chữ số thập phân (half-up) theo Điều 9 TT 22/2021/TT-BGDĐT
+  static double round1(double val) {
+    return ((val * 10.0) + 1e-9).round() / 10.0;
+  }
+
+  int get filledTxCount {
+    int c = 0;
+    for (final s in tx) {
+      if (s.trim().isNotEmpty) c++;
+    }
+    return c;
+  }
+
+  int get numericTxCount {
+    int c = 0;
+    for (final s in tx) {
+      if (parseScore(s) != null) c++;
+    }
+    return c;
+  }
+
+  /// Đủ đầu điểm chính thức học kì theo TT 22/2021: >= minTx ĐĐGtx + ĐĐGgk + ĐĐGck
+  bool hasCompleteSemesterScores({int minTx = 2, bool isCommentOnly = false}) {
+    if (isCommentOnly) {
+      return filledTxCount >= minTx &&
+          gk.trim().isNotEmpty &&
+          ck.trim().isNotEmpty;
+    }
+    return numericTxCount >= minTx &&
+        parseScore(gk) != null &&
+        parseScore(ck) != null;
+  }
+
+  /// Tính ĐTBmhk theo điểm b khoản 1 Điều 9 Thông tư 22/2021/TT-BGDĐT:
+  /// ĐTBmhk = (TĐĐGtx + 2 * ĐĐGgk + 3 * ĐĐGck) / (Số ĐĐGtx + 5)
+  /// Khi requireComplete = false (mặc định), vẫn tính tạm theo các cột đã nhập.
+  double? computeDtb({bool requireComplete = false, int minTx = 2}) {
     double sum = 0;
-    int weight = 0;
+    int txCount = 0;
     for (final s in tx) {
       final v = parseScore(s);
       if (v != null) {
         sum += v;
-        weight += 1;
+        txCount += 1;
       }
     }
     final vGk = parseScore(gk);
+    final vCk = parseScore(ck);
+    if (requireComplete) {
+      if (txCount < minTx || vGk == null || vCk == null) return null;
+      return round1((sum + vGk * 2.0 + vCk * 3.0) / (txCount + 5));
+    }
+    int weight = txCount;
     if (vGk != null) {
-      sum += vGk * 2;
+      sum += vGk * 2.0;
       weight += 2;
     }
-    final vCk = parseScore(ck);
     if (vCk != null) {
-      sum += vCk * 3;
+      sum += vCk * 3.0;
       weight += 3;
     }
     if (weight == 0) return null;
-    return double.parse((sum / weight).toStringAsFixed(1));
+    return round1(sum / weight);
   }
 
-  /// Xếp loại cho môn nhận xét (Đ / CĐ)
-  String computeCommentRating() {
+  /// Tính ĐTBmcn (Cả năm) theo điểm b khoản 1 Điều 9 TT 22/2021/TT-BGDĐT:
+  /// ĐTBmcn = (ĐTBmhkI + 2 * ĐTBmhkII) / 3 (làm tròn 1 chữ số thập phân)
+  static double? computeYearlyDtb(double? hk1, double? hk2) {
+    if (hk1 == null || hk2 == null) return null;
+    return round1((hk1 + 2.0 * hk2) / 3.0);
+  }
+
+  /// Xếp loại môn nhận xét (Đ / CĐ) theo điểm a khoản 1 Điều 9 TT 22/2021/TT-BGDĐT:
+  /// Đạt (Đ): có đủ số lần kiểm tra, đánh giá (>= minTx + GK + CK) và tất cả đều Đ.
+  String computeCommentRating({bool requireComplete = false, int minTx = 2}) {
     final all = [...tx, gk, ck]
         .map((e) => e.trim().toUpperCase())
         .where((e) => e.isNotEmpty)
@@ -76,7 +123,18 @@ class GradeStudentRow {
     if (all.any((e) => e == 'CĐ' || e == 'CD' || e == 'KĐ' || e == 'CHƯA ĐẠT')) {
       return 'CĐ';
     }
+    if (requireComplete &&
+        !hasCompleteSemesterScores(minTx: minTx, isCommentOnly: true)) {
+      return '';
+    }
     return 'Đ';
+  }
+
+  /// Kết quả cả năm môn nhận xét theo TT 22/2021: lấy theo kết quả Học kì II
+  static String computeYearlyCommentRating(String hk2Rating) {
+    final r = hk2Rating.trim().toUpperCase();
+    if (r == 'Đ' || r == 'CĐ') return r;
+    return '';
   }
 
   int countFilledCells() {
@@ -311,6 +369,38 @@ class TeacherGradebookService {
         s.contains('mỹ thuật');
   }
 
+  /// Số ĐĐGtx tối thiểu mỗi học kì theo khoản 2 Điều 6 Thông tư 22/2021/TT-BGDĐT:
+  /// - Môn <= 35 tiết/năm: 2 ĐĐGtx (Tin học, Công nghệ, GDCD, GDĐP, Nghệ thuật...)
+  /// - Môn > 35 đến 70 tiết/năm: 3 ĐĐGtx (GDTC, HĐTN...)
+  /// - Môn > 70 tiết/năm: 4 ĐĐGtx (Toán, Ngữ văn, Tiếng Anh, KHTN, LS&ĐL...)
+  static int minTxForSubject(String subject) {
+    final s = subject.toLowerCase();
+    if (s.contains('toán') ||
+        s.contains('văn') ||
+        s.contains('anh') ||
+        s.contains('ngoại ngữ') ||
+        s.contains('tự nhiên') ||
+        s.contains('khtn') ||
+        s.contains('lịch sử') ||
+        s.contains('địa lí') ||
+        s.contains('địa lý')) {
+      return 4;
+    }
+    if (s.contains('thể chất') || s.contains('hđtn') || s.contains('công nghệ')) {
+      return 3;
+    }
+    return 2;
+  }
+
+  /// Mức đánh giá kết quả môn học theo khoản 2 Điều 9 TT 22/2021/TT-BGDĐT
+  static String levelLabelForDtb(double? dtb) {
+    if (dtb == null) return '';
+    if (dtb >= 8.0) return 'Tốt';
+    if (dtb >= 6.5) return 'Khá';
+    if (dtb >= 5.0) return 'Đạt';
+    return 'Chưa đạt';
+  }
+
   static SubjectCommentRule defaultRuleForSubject(String subject) {
     final s = subject.toLowerCase();
     if (s.contains('tin học')) {
@@ -457,19 +547,24 @@ class TeacherGradebookService {
     required SubjectCommentRule rule,
     required bool isCommentOnly,
     required int rowIndex,
+    double? overrideDtb,
+    String? overrideRating,
   }) {
     String pool = '';
     String dtbStr = '';
     if (isCommentOnly) {
-      final rating = row.computeCommentRating();
+      final rating = (overrideRating != null && overrideRating.isNotEmpty)
+          ? overrideRating
+          : row.computeCommentRating();
       if (rating.isEmpty) return '';
       pool = rating == 'CĐ' ? rule.monChuaDat : rule.monDat;
       dtbStr = rating;
     } else {
-      final dtb = row.computeDtb();
+      final dtb = overrideDtb ?? row.computeDtb();
       if (dtb == null) return '';
       dtbStr = dtb.toStringAsFixed(1);
-      if (dtb >= 8.5) {
+      // Ngưỡng chuẩn Thông tư 22/2021/TT-BGDĐT: Tốt >= 8.0, Khá >= 6.5, Đạt >= 5.0, Chưa đạt < 5.0
+      if (dtb >= 8.0) {
         pool = rule.xuatSac;
       } else if (dtb >= 6.5) {
         pool = rule.kha;
