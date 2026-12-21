@@ -5491,7 +5491,15 @@
                             body: body.toString()
                         });
                         const respText = await resp.text();
-                        const okResp = resp.ok && !/error|false|lỗi/i.test(respText.slice(0, 120));
+                        let okResp = false;
+                        if (resp.ok) {
+                            try {
+                                const j = JSON.parse(respText);
+                                okResp = j && (j.success === true || j.success === 1 || j.success === 'true');
+                            } catch (_) {
+                                okResp = respText.trim().length > 0 && !/error|false|lỗi|thất bại|không thành công|chưa đến/i.test(respText.slice(0, 200));
+                            }
+                        }
                         if (okResp) {
                             signed++;
                             if (isOverwriteAction) overwritten++;
@@ -5611,7 +5619,16 @@
                                     body: gBody.toString()
                                 });
                                 const gTxt = await gResp.text();
-                                if (gResp.ok && !/error|false|lỗi/i.test(gTxt.slice(0, 120))) {
+                                let gOk = false;
+                                if (gResp.ok) {
+                                    try {
+                                        const gj = JSON.parse(gTxt);
+                                        gOk = gj && (gj.success === true || gj.success === 1 || gj.success === 'true');
+                                    } catch (_) {
+                                        gOk = gTxt.trim().length > 0 && !/error|false|lỗi|thất bại|không thành công/i.test(gTxt.slice(0, 200));
+                                    }
+                                }
+                                if (gOk) {
                                     gvcnSigned++;
                                     pushLogFast(`👑 [${hrLop} T${wNum}] Đã lưu nhận xét GVCN qua API: "${ykienContent.slice(0, 45)}${ykienContent.length > 45 ? '...' : ''}"`);
                                     if (liveModal && typeof liveModal.appendExtraRow === 'function') {

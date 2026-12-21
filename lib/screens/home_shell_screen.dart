@@ -797,16 +797,20 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       await safeStep({'action': 'REFRESH_LOGIN_INFO'}, 10);
 
       if (scope == 'tkb') {
-        await safeStep(
-            {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 18);
-        await safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 16);
-        await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 25);
-        await safeStep({
-          'action': 'FETCH_SDB_SIGNED',
-          'options': {'backgroundAuto': true},
-        }, 20);
+        // Chạy song song để load nhanh tab TKB; không chặn UI bởi lượt tự ký ngầm
+        await Future.wait([
+          if (_dashboardData.lessons.isEmpty)
+            safeStep(
+                {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 12),
+          safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 12),
+          safeStep({
+            'action': 'FETCH_SDB_SIGNED',
+            'options': {'backgroundAuto': true},
+          }, 14),
+        ]);
         await _offlineCache.markSyncedNow();
         await _reloadOfflineCache(rescheduleAlarms: true);
+        unawaited(safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 25));
       } else if (scope == 'lbg') {
         await safeStep(
             {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 18);

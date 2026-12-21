@@ -316,10 +316,41 @@ class _TimetableScreenState extends State<TimetableScreen> {
     _selectedWeek = weeks.last;
   }
 
+  String _normBuoiKey(String raw) {
+    final s = OfflineCacheService.normalizeVn(raw);
+    if (s == '2' || s.contains('chieu') || s == 'c') return '2';
+    if (s == '1' || s.contains('sang') || s == 's') return '1';
+    return '';
+  }
+
+  Set<int> _parseTietNums(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return const <int>{};
+    final out = <int>{};
+    final rangeMatch = RegExp(r'(\d+)\s*[-–]\s*(\d+)').firstMatch(s);
+    if (rangeMatch != null) {
+      final start = int.tryParse(rangeMatch.group(1)!) ?? 0;
+      final end = int.tryParse(rangeMatch.group(2)!) ?? 0;
+      if (start > 0 && end >= start && end - start <= 7) {
+        for (int i = start; i <= end; i++) {
+          out.add(i);
+        }
+        return out;
+      }
+    }
+    for (final m in RegExp(r'\d+').allMatches(s)) {
+      final v = int.tryParse(m.group(0)!);
+      if (v != null && v > 0 && v <= 10) out.add(v);
+    }
+    return out;
+  }
+
   bool _isUnsignedLesson(LessonEntry l) {
     final wNum = int.tryParse(l.weekKey.replaceAll(RegExp(r'\D'), '')) ?? -1;
     final lLop = l.lop.trim().toUpperCase();
     final lMon = OfflineCacheService.normalizeVn(l.mon);
+    final lBuoi = _normBuoiKey(l.buoi);
+    final lTiets = _parseTietNums(l.tietTkb);
     for (final a in widget.data.unsignedAlerts) {
       if (wNum > 0 && a.tuan != wNum) continue;
       if (a.thuNum > 0 && l.thuNum > 0 && a.thuNum != l.thuNum) continue;
@@ -330,9 +361,14 @@ class _TimetableScreenState extends State<TimetableScreen> {
           .toList();
       if (aLops.isNotEmpty && !aLops.contains(lLop)) continue;
       final aMon = OfflineCacheService.normalizeVn(a.mon);
-      if (lMon == aMon || lMon.contains(aMon) || aMon.contains(lMon)) {
-        return true;
+      if (!(lMon == aMon || lMon.contains(aMon) || aMon.contains(lMon))) continue;
+      final aBuoi = _normBuoiKey(a.buoi.isNotEmpty ? a.buoi : a.thuBuoi);
+      if (aBuoi.isNotEmpty && lBuoi.isNotEmpty && aBuoi != lBuoi) continue;
+      final aTiets = _parseTietNums(a.tiet);
+      if (aTiets.isNotEmpty && lTiets.isNotEmpty && aTiets.intersection(lTiets).isEmpty) {
+        continue;
       }
+      return true;
     }
     return false;
   }
