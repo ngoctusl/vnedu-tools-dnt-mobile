@@ -2218,25 +2218,6 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     }
   }
 
-  String _colLabel(String col) {
-    switch (col) {
-      case 'tx1':
-        return 'TX1';
-      case 'tx2':
-        return 'TX2';
-      case 'tx3':
-        return 'TX3';
-      case 'tx4':
-        return 'TX4';
-      case 'gk':
-        return 'GK';
-      case 'ck':
-        return 'CK';
-      default:
-        return col.toUpperCase();
-    }
-  }
-
   String _formatCleanNum(double v) {
     if (v == v.roundToDouble()) return v.toInt().toString();
     return v.toStringAsFixed(2).replaceAll(RegExp(r'0+$'), '').replaceAll(RegExp(r'\.$'), '');
