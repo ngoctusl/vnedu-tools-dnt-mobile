@@ -2547,12 +2547,34 @@
     let json = null;
     try { json = JSON.parse(txt); } catch (_) {}
     const list = extractList(json);
+    const parseVnDateMsLocal = (dStr) => {
+      const s = String(dStr || '').trim();
+      let m = s.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})/);
+      if (m) return new Date(parseInt(m[3], 10), parseInt(m[2], 10) - 1, parseInt(m[1], 10)).getTime();
+      m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      if (m) return new Date(parseInt(m[1], 10), parseInt(m[2], 10) - 1, parseInt(m[3], 10)).getTime();
+      return NaN;
+    };
+    const nowLocal = new Date();
+    const todayMsLocal = new Date(nowLocal.getFullYear(), nowLocal.getMonth(), nowLocal.getDate()).getTime();
     const weeks = list.map((w) => {
       const tuan = Number(w.tuan || w.id || w.tuan_hoc || 0);
       const tuNgay = String(w.tu_ngay || w.ngay_bat_dau || w.tuNgay || '').trim();
       const denNgay = String(w.den_ngay || w.ngay_ket_thuc || w.denNgay || '').trim();
       const ten = String(w.ten || w.ten_tuan || (tuan ? `Tuần ${tuan}` : '')).trim();
-      return { tuan, ten, tu_ngay: tuNgay, den_ngay: denNgay };
+      const sMs = parseVnDateMsLocal(tuNgay);
+      const eMs = parseVnDateMsLocal(denNgay);
+      const isCurrent = !isNaN(sMs) && !isNaN(eMs) && todayMsLocal >= sMs && todayMsLocal <= eMs + 86399999;
+      const fmtShort = (str) => {
+        const m = String(str || '').match(/^(\d{1,2}\/\d{1,2})/);
+        if (m) return m[1];
+        const m2 = String(str || '').match(/^\d{4}-(\d{1,2})-(\d{1,2})/);
+        return m2 ? `${m2[3].padStart(2, '0')}/${m2[2].padStart(2, '0')}` : str;
+      };
+      const label = (tuNgay && denNgay)
+        ? `Tuần ${tuan} (${fmtShort(tuNgay)} - ${fmtShort(denNgay)})`
+        : (ten || `Tuần ${tuan}`);
+      return { tuan, ten, label, tu_ngay: tuNgay, den_ngay: denNgay, startMs: isNaN(sMs) ? 0 : sMs, endMs: isNaN(eMs) ? 0 : eMs, isCurrent };
     }).filter((w) => w.tuan > 0);
     return { ok: true, weeks, capHoc: ctx.capHoc, gvId: ctx.gvId };
   }
@@ -5356,26 +5378,83 @@
       '2'
     ).trim() || '2';
 
-    if (allClasses.length === 0) {
+    const fetchArrFromUrl = async (url) => {
       try {
-        const qs = new URLSearchParams({
-          call: 'app.sodaubai.serv.so_dau_bai.getDanhSachLopByCap',
-          cap_hoc: capHoc,
-          my_token: token,
-          app_nam_hoc: year,
-        });
-        const r = await fetch(`${origin}/v5/?${qs.toString()}`, {
+        const r = await fetch(url, {
           credentials: 'include',
           headers: { 'X-Requested-With': 'XMLHttpRequest' },
         });
-        if (r.ok) {
-          const j = await r.json().catch(() => null);
-          const list = Array.isArray(j?.data) ? j.data : (Array.isArray(j) ? j : []);
-          if (list.length > 0) allClasses = list;
-        }
-      } catch (_) {}
+        if (!r.ok) return [];
+        const txt = (await r.text()).trim();
+        if (!txt || (txt[0] !== '{' && txt[0] !== '[')) return [];
+        const j = JSON.parse(txt);
+        if (Array.isArray(j)) return j;
+        if (Array.isArray(j?.data)) return j.data;
+        if (Array.isArray(j?.data?.data)) return j.data.data;
+        if (Array.isArray(j?.items)) return j.items;
+        if (Array.isArray(j?.rows)) return j.rows;
+        if (Array.isArray(j?.root)) return j.root;
+        return [];
+      } catch (_) {
+        return [];
+      }
+    };
+
+    // Nguồn 1 (ưu tiên nhất, không cần quyền admin): edu.lop_hoc.getLop
+    if (allClasses.length === 0) {
+      const qsLop = new URLSearchParams({
+        call: 'edu.lop_hoc.getLop',
+        nam_hoc: year,
+        _dc: String(Date.now()),
+        my_user_id: String(uid || ''),
+        app_nam_hoc: year,
+        my_token: token,
+        page: '1',
+        start: '0',
+        limit: '10000',
+      });
+      allClasses = await fetchArrFromUrl(`${origin}/v5/?${qsLop.toString()}`);
     }
 
+    // Nguồn 2: app.sochunhiem.serv.lop.getLopHocByCondition (khối 6-9)
+    if (allClasses.length === 0) {
+      const collected = [];
+      for (const kh of ['6', '7', '8', '9']) {
+        const qsK = new URLSearchParams({
+          call: 'app.sochunhiem.serv.lop.getLopHocByCondition',
+          caps: '(2,3)',
+          mau: 'thcs',
+          _dc: String(Date.now()),
+          my_user_id: String(uid || ''),
+          app_nam_hoc: year,
+          my_token: token,
+          diem_truong_id: '0',
+          khoi_id: kh,
+          cuoi_cap: '0',
+          page: '1',
+          start: '0',
+          limit: '200',
+        });
+        const arr = await fetchArrFromUrl(`${origin}/v5/?${qsK.toString()}`);
+        if (arr.length > 0) collected.push(...arr);
+      }
+      if (collected.length > 0) allClasses = collected;
+    }
+
+    // Nguồn 3: app.sodaubai.serv.so_dau_bai.getDanhSachLopByCap
+    if (allClasses.length === 0) {
+      const qsSdb = new URLSearchParams({
+        call: 'app.sodaubai.serv.so_dau_bai.getDanhSachLopByCap',
+        cap_hoc: capHoc,
+        capHoc: capHoc,
+        my_user_id: String(uid || ''),
+        my_token: token,
+        app_nam_hoc: year,
+      });
+      allClasses = await fetchArrFromUrl(`${origin}/v5/?${qsSdb.toString()}`);
+    }
+
+    // Nguồn 4: edu.gadt.dsLopHoc
     if (allClasses.length === 0) {
       try {
         const gRes = await gadtGet('edu.gadt.dsLopHoc', { menu_type: 1, page: 1, start: 0, limit: 999 });

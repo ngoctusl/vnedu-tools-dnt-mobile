@@ -517,6 +517,7 @@ class MainActivity : FlutterActivity() {{
     private var pendingAuthStrictResult: MethodChannel.Result? = null
     private var pendingPickExamImageResult: MethodChannel.Result? = null
     private var pendingPickRubricFileResult: MethodChannel.Result? = null
+    private var pendingSpeechResult: MethodChannel.Result? = null
     private var pendingCameraPhotoUri: android.net.Uri? = null
     private val reqDeviceAuth = 4099
     private val reqFaceScan = 4100
@@ -529,6 +530,7 @@ class MainActivity : FlutterActivity() {{
     private val reqPickExamImage = 4106
     private val reqCaptureExamImage = 4107
     private val reqPickRubricFile = 4108
+    private val reqSpeechVi = 4109
     private val faceExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
@@ -1620,6 +1622,26 @@ class MainActivity : FlutterActivity() {{
                             result.success(mapOf("ok" to false, "error" to (e.message ?: "Không mở được máy ảnh/thư viện")))
                         }}
                     }}
+                    "recognizeSpeechVi" -> {{
+                        try {{
+                            pendingSpeechResult?.success(mapOf("ok" to false, "cancelled" to true))
+                            pendingSpeechResult = result
+                            val promptText = call.argument<String>("prompt") ?: "Đọc họ tên và điểm (VD: An 8 phẩy 5)"
+                            val intent = Intent(android.speech.RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {{
+                                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_MODEL, android.speech.RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
+                                putExtra(android.speech.RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "vi-VN")
+                                putExtra(android.speech.RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, "vi-VN")
+                                putExtra(android.speech.RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                                putExtra(android.speech.RecognizerIntent.EXTRA_PROMPT, promptText)
+                            }}
+                            @Suppress("DEPRECATION")
+                            startActivityForResult(intent, reqSpeechVi)
+                        }} catch (e: Throwable) {{
+                            pendingSpeechResult = null
+                            result.success(mapOf("ok" to false, "error" to "Thiết bị chưa hỗ trợ nhận diện giọng nói tiếng Việt."))
+                        }}
+                    }}
                     "pickRubricFile" -> {{
                         try {{
                             pendingPickRubricFileResult?.success(null)
@@ -1946,6 +1968,17 @@ class MainActivity : FlutterActivity() {{
                     mainHandler.post {{ pending?.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi xử lý ảnh bài làm"))) }}
                 }}
             }}
+            return
+        }}
+        if (requestCode == reqSpeechVi) {{
+            val pending = pendingSpeechResult
+            pendingSpeechResult = null
+            if (resultCode != Activity.RESULT_OK || data == null) {{
+                pending?.success(mapOf("ok" to false, "cancelled" to true))
+                return
+            }}
+            val matches = data.getStringArrayListExtra(android.speech.RecognizerIntent.EXTRA_RESULTS) ?: arrayListOf()
+            pending?.success(mapOf("ok" to true, "matches" to matches))
             return
         }}
         if (requestCode == reqPickRubricFile) {{

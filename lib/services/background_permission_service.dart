@@ -897,4 +897,27 @@ class BackgroundPermissionService {
     }
     return checkStatus();
   }
+
+  Future<Map<String, dynamic>> recognizeSpeechVi({
+    String prompt = 'Đọc tên/họ tên và điểm (VD: An 8 phẩy 5)',
+  }) async {
+    if (!Platform.isAndroid) {
+      return {'ok': false, 'error': 'Chỉ hỗ trợ nhập giọng nói trên Android.'};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'recognizeSpeechVi',
+        {'prompt': prompt},
+      );
+      if (res == null) {
+        return {'ok': false, 'cancelled': true};
+      }
+      return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {
+        'ok': false,
+        'error': 'Không mở được nhận diện giọng nói: $e',
+      };
+    }
+  }
 }

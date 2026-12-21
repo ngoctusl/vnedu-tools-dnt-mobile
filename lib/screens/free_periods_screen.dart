@@ -29,11 +29,8 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
   bool _loading = false;
   bool _loadingWeeks = false;
   String? _error;
-  String _searchQuery = '';
-  final TextEditingController _searchCtrl = TextEditingController();
-
   // Filters
-  String _selectedGrade = 'all'; // 'all' | '6' | '7' | '8' | '9' ...
+  String _selectedClass = 'all'; // 'all' | class name
   String _selectedSession = 'all'; // 'all' | 'morning' | 'afternoon'
   int _selectedThu = 0; // 0 = all, 2..7
   String _selectedStatus = 'all'; // 'all' | 'no_lbg' | 'nghi'
@@ -43,6 +40,7 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
   List<Map<String, dynamic>> _weeks = [];
   int _selectedTuan = 0;
   String _weekLabel = '';
+  bool _userPickedWeek = false;
 
   // Scan result
   List<Map<String, dynamic>> _classes = [];
@@ -57,23 +55,23 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
   void initState() {
     super.initState();
     _loadCache();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !_initialized) {
+        _initialized = true;
+        _loadWeeks();
+      }
+    });
   }
 
   @override
   void didUpdateWidget(covariant FreePeriodsScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.openTrigger != oldWidget.openTrigger && !_initialized) {
+    if (widget.openTrigger != oldWidget.openTrigger) {
       _initialized = true;
-      _loadWeeks();
-    } else if (widget.openTrigger != oldWidget.openTrigger && _weeks.isEmpty) {
-      _loadWeeks();
+      if (_weeks.isEmpty || !_userPickedWeek) {
+        _loadWeeks();
+      }
     }
-  }
-
-  @override
-  void dispose() {
-    _searchCtrl.dispose();
-    super.dispose();
   }
 
   Map<String, dynamic> _unwrap(Map<String, dynamic> raw) {
@@ -103,6 +101,69 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
     } catch (_) {}
   }
 
+  DateTime? _parseVnDate(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is num) {
+      final ms = raw.toInt();
+      if (ms > 100000000000) {
+        final d = DateTime.fromMillisecondsSinceEpoch(ms);
+        return DateTime(d.year, d.month, d.day);
+      }
+      return null;
+    }
+    final s = raw.toString().trim();
+    if (s.isEmpty) return null;
+    final m1 = RegExp(r'^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})').firstMatch(s);
+    if (m1 != null) {
+      final d = int.tryParse(m1.group(1)!);
+      final mo = int.tryParse(m1.group(2)!);
+      final y = int.tryParse(m1.group(3)!);
+      if (d != null && mo != null && y != null) return DateTime(y, mo, d);
+    }
+    final m2 = RegExp(r'^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})').firstMatch(s);
+    if (m2 != null) {
+      final y = int.tryParse(m2.group(1)!);
+      final mo = int.tryParse(m2.group(2)!);
+      final d = int.tryParse(m2.group(3)!);
+      if (d != null && mo != null && y != null) return DateTime(y, mo, d);
+    }
+    return null;
+  }
+
+  String _formatWeekLabel(Map<String, dynamic> w, int tuan) {
+    final lbl = '${w['label'] ?? ''}'.trim();
+    if (lbl.isNotEmpty) return lbl;
+    final ten = '${w['name'] ?? w['ten'] ?? w['ten_tuan'] ?? ''}'.trim();
+    final tu = '${w['tu_ngay'] ?? ''}'.trim();
+    final den = '${w['den_ngay'] ?? ''}'.trim();
+    final base = ten.isNotEmpty ? ten : 'Tuần $tuan';
+    if (tu.isNotEmpty && den.isNotEmpty) {
+      final sTu = tu.length >= 5 ? tu.substring(0, 5) : tu;
+      final sDen = den.length >= 5 ? den.substring(0, 5) : den;
+      if (!base.contains('(')) return '$base ($sTu - $sDen)';
+    }
+    return base;
+  }
+
+  bool _isWeekCurrent(Map<String, dynamic> w) {
+    if (w['isCurrent'] == true || w['current'] == true) return true;
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final start = _parseVnDate(w['startMs'] ?? w['tu_ngay']);
+    final end = _parseVnDate(w['endMs'] ?? w['den_ngay']);
+    if (start != null && end != null) {
+      return !today.isBefore(start) && !today.isAfter(end);
+    }
+    return false;
+  }
+
+  Map<String, dynamic> _findCurrentWeek(List<Map<String, dynamic>> list) {
+    for (final w in list) {
+      if (_isWeekCurrent(w)) return w;
+    }
+    return list.first;
+  }
+
   Future<void> _loadWeeks() async {
     if (_loadingWeeks) return;
     setState(() => _loadingWeeks = true);
@@ -117,16 +178,12 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
         if (mounted && list.isNotEmpty) {
           setState(() {
             _weeks = list;
-            if (_selectedTuan == 0) {
-              final cur = list.firstWhere(
-                (w) => w['isCurrent'] == true || w['current'] == true,
-                orElse: () => list.first,
-              );
+            if (!_userPickedWeek || _selectedTuan == 0) {
+              final cur = _findCurrentWeek(list);
               _selectedTuan =
                   int.tryParse('${cur['tuan'] ?? cur['value'] ?? cur['id'] ?? 1}') ??
                       1;
-              _weekLabel =
-                  '${cur['label'] ?? cur['name'] ?? cur['ten_tuan'] ?? 'Tuần $_selectedTuan'}';
+              _weekLabel = _formatWeekLabel(cur, _selectedTuan);
             }
           });
         }
@@ -169,9 +226,25 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
       _classes = list;
       _dayDates = dd;
       _weeks = wks;
-      _selectedTuan =
-          int.tryParse('${res['tuan'] ?? _selectedTuan}') ?? _selectedTuan;
-      _weekLabel = '${res['weekLabel'] ?? _weekLabel}';
+      final scannedTuan = int.tryParse('${res['tuan'] ?? 0}') ?? 0;
+      if (save && scannedTuan > 0) {
+        _selectedTuan = scannedTuan;
+        final wl = '${res['weekLabel'] ?? ''}'.trim();
+        if (wl.isNotEmpty) _weekLabel = wl;
+      } else if (_selectedTuan == 0 && scannedTuan > 0) {
+        _selectedTuan = scannedTuan;
+        final wl = '${res['weekLabel'] ?? ''}'.trim();
+        if (wl.isNotEmpty) _weekLabel = wl;
+      } else if (_selectedTuan == 0 && wks.isNotEmpty) {
+        final cur = _findCurrentWeek(wks);
+        _selectedTuan =
+            int.tryParse('${cur['tuan'] ?? cur['value'] ?? cur['id'] ?? 1}') ?? 1;
+        _weekLabel = _formatWeekLabel(cur, _selectedTuan);
+      }
+      final validNames = list.map((c) => '${c['name'] ?? ''}'.trim()).toSet();
+      if (_selectedClass != 'all' && !validNames.contains(_selectedClass)) {
+        _selectedClass = 'all';
+      }
       _totalClasses = (res['totalClasses'] as num?)?.toInt() ?? list.length;
       _scannedClasses = (res['scannedClasses'] as num?)?.toInt() ?? list.length;
       _failedClasses = (res['failedClasses'] as num?)?.toInt() ?? 0;
@@ -227,14 +300,13 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
     );
   }
 
-  List<String> get _availableGrades {
+  List<String> get _availableClasses {
     final s = <String>{};
     for (final c in _classes) {
-      final k = '${c['khoi'] ?? ''}'.trim();
-      if (k.isNotEmpty) s.add(k);
+      final name = '${c['name'] ?? ''}'.trim();
+      if (name.isNotEmpty) s.add(name);
     }
-    final list = s.toList()
-      ..sort((a, b) => (int.tryParse(a) ?? 0).compareTo(int.tryParse(b) ?? 0));
+    final list = s.toList()..sort((a, b) => a.compareTo(b));
     return list;
   }
 
@@ -260,12 +332,9 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
   }
 
   List<Map<String, dynamic>> get _filteredClasses {
-    final q = _searchQuery.trim().toLowerCase();
     return _classes.where((c) {
-      final grade = '${c['khoi'] ?? ''}'.trim();
-      final name = '${c['name'] ?? ''}'.toLowerCase();
-      if (_selectedGrade != 'all' && grade != _selectedGrade) return false;
-      if (q.isNotEmpty && !name.contains(q)) return false;
+      final name = '${c['name'] ?? ''}'.trim();
+      if (_selectedClass != 'all' && name != _selectedClass) return false;
       final m = _selectedSession == 'afternoon'
           ? const <Map<String, dynamic>>[]
           : _slotsFor(c, 'morning');
@@ -499,8 +568,13 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
 
   Widget _buildTopControls(bool isDark, ColorScheme cs) {
     final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final fieldBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
     final border = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
-    final grades = _availableGrades;
+    final classNames = _availableClasses;
+    final effectiveClass =
+        (_selectedClass != 'all' && classNames.contains(_selectedClass))
+            ? _selectedClass
+            : 'all';
 
     return Container(
       margin: const EdgeInsets.fromLTRB(12, 8, 12, 6),
@@ -522,12 +596,10 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
                   child: Container(
                     padding: const EdgeInsets.symmetric(
                       horizontal: 10,
-                      vertical: 8,
+                      vertical: 9,
                     ),
                     decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF0F172A)
-                          : const Color(0xFFF1F5F9),
+                      color: fieldBg,
                       borderRadius: BorderRadius.circular(10),
                       border: Border.all(color: border),
                     ),
@@ -545,7 +617,9 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
                                 ? _weekLabel
                                 : (_selectedTuan > 0
                                     ? 'Tuần $_selectedTuan'
-                                    : 'Tuần hiện tại'),
+                                    : (_loadingWeeks
+                                        ? 'Đang tải tuần...'
+                                        : 'Tuần hiện tại')),
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
@@ -598,42 +672,157 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
           Row(
             children: [
               Expanded(
-                child: SizedBox(
-                  height: 36,
-                  child: TextField(
-                    controller: _searchCtrl,
-                    onChanged: (v) => setState(() => _searchQuery = v),
-                    style: const TextStyle(fontSize: 12.5),
-                    decoration: InputDecoration(
-                      hintText: 'Tìm lớp (vd: 7A1, 9A)...',
-                      prefixIcon: const Icon(Icons.search_rounded, size: 17),
-                      suffixIcon: _searchQuery.isNotEmpty
-                          ? IconButton(
-                              icon: const Icon(Icons.close_rounded, size: 15),
-                              onPressed: () {
-                                _searchCtrl.clear();
-                                setState(() => _searchQuery = '');
-                              },
-                            )
-                          : null,
-                      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-                      filled: true,
-                      fillColor: isDark
-                          ? const Color(0xFF0F172A)
-                          : const Color(0xFFF8FAFC),
-                      border: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide(color: border),
-                      ),
-                      enabledBorder: OutlineInputBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        borderSide: BorderSide(color: border),
-                      ),
+                child: DropdownButtonFormField<String>(
+                  value: effectiveClass,
+                  isExpanded: true,
+                  dropdownColor: cardBg,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: cs.onSurface,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: 'Lớp',
+                    labelStyle: const TextStyle(fontSize: 11.5),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    filled: true,
+                    fillColor: fieldBg,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: border),
                     ),
                   ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: 'all',
+                      child: Text('Tất cả lớp', overflow: TextOverflow.ellipsis),
+                    ),
+                    for (final cname in classNames)
+                      DropdownMenuItem(
+                        value: cname,
+                        child: Text(
+                          'Lớp $cname',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _selectedClass = v);
+                  },
                 ),
               ),
               const SizedBox(width: 8),
+              Expanded(
+                child: DropdownButtonFormField<int>(
+                  value: _selectedThu,
+                  isExpanded: true,
+                  dropdownColor: cardBg,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: cs.onSurface,
+                  ),
+                  decoration: InputDecoration(
+                    labelText: 'Thứ',
+                    labelStyle: const TextStyle(fontSize: 11.5),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 8,
+                    ),
+                    filled: true,
+                    fillColor: fieldBg,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: border),
+                    ),
+                    enabledBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(10),
+                      borderSide: BorderSide(color: border),
+                    ),
+                  ),
+                  items: [
+                    const DropdownMenuItem(
+                      value: 0,
+                      child: Text('Tất cả thứ', overflow: TextOverflow.ellipsis),
+                    ),
+                    for (int d = 2; d <= 7; d++)
+                      DropdownMenuItem(
+                        value: d,
+                        child: Text(
+                          (_dayDates['$d'] ?? '').isNotEmpty
+                              ? 'Thứ $d (${_dayDates['$d']})'
+                              : 'Thứ $d',
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _selectedThu = v);
+                  },
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _chip(
+                        label: 'Cả ngày',
+                        selected: _selectedSession == 'all',
+                        onTap: () => setState(() => _selectedSession = 'all'),
+                      ),
+                      _chip(
+                        label: 'Sáng',
+                        selected: _selectedSession == 'morning',
+                        color: const Color(0xFFF59E0B),
+                        onTap: () =>
+                            setState(() => _selectedSession = 'morning'),
+                      ),
+                      _chip(
+                        label: 'Chiều',
+                        selected: _selectedSession == 'afternoon',
+                        color: const Color(0xFF6366F1),
+                        onTap: () =>
+                            setState(() => _selectedSession = 'afternoon'),
+                      ),
+                      const SizedBox(width: 4),
+                      _chip(
+                        label: 'Tất cả',
+                        selected: _selectedStatus == 'all',
+                        onTap: () => setState(() => _selectedStatus = 'all'),
+                      ),
+                      _chip(
+                        label: 'Chưa lên LBG',
+                        selected: _selectedStatus == 'no_lbg',
+                        color: const Color(0xFF0EA5E9),
+                        onTap: () =>
+                            setState(() => _selectedStatus = 'no_lbg'),
+                      ),
+                      _chip(
+                        label: 'GV nghỉ',
+                        selected: _selectedStatus == 'nghi',
+                        color: const Color(0xFFEF4444),
+                        onTap: () => setState(() => _selectedStatus = 'nghi'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 6),
               SegmentedButton<String>(
                 showSelectedIcon: false,
                 style: const ButtonStyle(
@@ -643,11 +832,11 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
                 segments: const [
                   ButtonSegment(
                     value: 'class',
-                    label: Text('Lớp', style: TextStyle(fontSize: 11.5)),
+                    label: Text('Lớp', style: TextStyle(fontSize: 11)),
                   ),
                   ButtonSegment(
                     value: 'day',
-                    label: Text('Thứ', style: TextStyle(fontSize: 11.5)),
+                    label: Text('Thứ', style: TextStyle(fontSize: 11)),
                   ),
                 ],
                 selected: {_viewMode},
@@ -655,83 +844,6 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
                     setState(() => _viewMode = s.first),
               ),
             ],
-          ),
-          const SizedBox(height: 8),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _chip(
-                  label: 'Cả ngày',
-                  selected: _selectedSession == 'all',
-                  onTap: () => setState(() => _selectedSession = 'all'),
-                ),
-                _chip(
-                  label: 'Sáng',
-                  selected: _selectedSession == 'morning',
-                  color: const Color(0xFFF59E0B),
-                  onTap: () => setState(() => _selectedSession = 'morning'),
-                ),
-                _chip(
-                  label: 'Chiều',
-                  selected: _selectedSession == 'afternoon',
-                  color: const Color(0xFF6366F1),
-                  onTap: () => setState(() => _selectedSession = 'afternoon'),
-                ),
-                const SizedBox(width: 6),
-                _chip(
-                  label: 'Tất cả trống',
-                  selected: _selectedStatus == 'all',
-                  onTap: () => setState(() => _selectedStatus = 'all'),
-                ),
-                _chip(
-                  label: 'Chưa lên LBG',
-                  selected: _selectedStatus == 'no_lbg',
-                  color: const Color(0xFF0EA5E9),
-                  onTap: () => setState(() => _selectedStatus = 'no_lbg'),
-                ),
-                _chip(
-                  label: 'GV nghỉ',
-                  selected: _selectedStatus == 'nghi',
-                  color: const Color(0xFFEF4444),
-                  onTap: () => setState(() => _selectedStatus = 'nghi'),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _chip(
-                  label: 'Mọi thứ',
-                  selected: _selectedThu == 0,
-                  onTap: () => setState(() => _selectedThu = 0),
-                ),
-                for (int d = 2; d <= 7; d++)
-                  _chip(
-                    label: 'T$d',
-                    selected: _selectedThu == d,
-                    onTap: () => setState(() => _selectedThu = d),
-                  ),
-                if (grades.isNotEmpty) ...[
-                  const SizedBox(width: 6),
-                  _chip(
-                    label: 'Mọi khối',
-                    selected: _selectedGrade == 'all',
-                    onTap: () => setState(() => _selectedGrade = 'all'),
-                  ),
-                  for (final g in grades)
-                    _chip(
-                      label: 'K$g',
-                      selected: _selectedGrade == g,
-                      color: const Color(0xFF10B981),
-                      onTap: () => setState(() => _selectedGrade = g),
-                    ),
-                ],
-              ],
-            ),
           ),
         ],
       ),
@@ -1286,14 +1398,15 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
             final tuan =
                 int.tryParse('${w['tuan'] ?? w['value'] ?? w['id'] ?? i + 1}') ??
                     (i + 1);
-            final lbl = '${w['label'] ?? w['name'] ?? w['ten_tuan'] ?? 'Tuần $tuan'}';
+            final lbl = _formatWeekLabel(w, tuan);
             final isSel = tuan == _selectedTuan;
+            final isCur = _isWeekCurrent(w);
             return ListTile(
               dense: true,
               title: Text(
-                lbl,
+                isCur ? '$lbl • Tuần hiện tại' : lbl,
                 style: TextStyle(
-                  fontWeight: isSel ? FontWeight.w800 : FontWeight.w500,
+                  fontWeight: (isSel || isCur) ? FontWeight.w800 : FontWeight.w500,
                   color: isSel ? const Color(0xFF14B8A6) : null,
                 ),
               ),
@@ -1308,6 +1421,7 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
     );
     if (picked != null && mounted) {
       setState(() {
+        _userPickedWeek = true;
         _selectedTuan = picked['tuan'] as int;
         _weekLabel = picked['label'] as String;
       });

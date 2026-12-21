@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/background_permission_service.dart';
 import '../services/offline_cache_service.dart';
 import '../services/teacher_gradebook_service.dart';
@@ -44,6 +45,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   bool _offlineHwReady = false;
   double _offlineHwSizeMb = 0.0;
   bool _downloadingOcr = false;
+  bool _voiceListening = false;
+  bool _voiceConfirmBeforeSave = true;
+  bool _voiceOnlyUnscored = true;
 
   @override
   void initState() {
@@ -63,8 +67,542 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   Future<void> _initData() async {
+    _loadVoicePrefs();
     _refreshOfflineOcrStatus();
     _refreshClassList(loadFirst: true);
+  }
+
+  Future<void> _loadVoicePrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final col = prefs.getString('dnt_sdgv_target_col');
+      final confirm = prefs.getBool('dnt_sdgv_voice_confirm');
+      final onlyUn = prefs.getBool('dnt_sdgv_voice_only_unscored');
+      if (!mounted) return;
+      setState(() {
+        if (col != null && const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(col)) {
+          _aiTargetCol = col;
+        }
+        if (confirm != null) _voiceConfirmBeforeSave = confirm;
+        if (onlyUn != null) _voiceOnlyUnscored = onlyUn;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveVoicePrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('dnt_sdgv_target_col', _aiTargetCol);
+      await prefs.setBool('dnt_sdgv_voice_confirm', _voiceConfirmBeforeSave);
+      await prefs.setBool('dnt_sdgv_voice_only_unscored', _voiceOnlyUnscored);
+    } catch (_) {}
+  }
+
+  String _colLabel(String colKey) {
+    switch (colKey) {
+      case 'tx1':
+        return 'TX1';
+      case 'tx2':
+        return 'TX2';
+      case 'tx3':
+        return 'TX3';
+      case 'tx4':
+        return 'TX4';
+      case 'gk':
+        return 'GK';
+      case 'ck':
+        return 'CK';
+      default:
+        return colKey.toUpperCase();
+    }
+  }
+
+  String _getScoreForCol(GradeStudentRow row, String colKey) {
+    switch (colKey) {
+      case 'tx1':
+        return row.tx.isNotEmpty ? row.tx[0] : '';
+      case 'tx2':
+        return row.tx.length > 1 ? row.tx[1] : '';
+      case 'tx3':
+        return row.tx.length > 2 ? row.tx[2] : '';
+      case 'tx4':
+        return row.tx.length > 3 ? row.tx[3] : '';
+      case 'gk':
+        return row.gk;
+      case 'ck':
+        return row.ck;
+      default:
+        return '';
+    }
+  }
+
+  void _setScoreForCol(GradeStudentRow row, String colKey, String value) {
+    while (row.tx.length < 4) {
+      row.tx.add('');
+    }
+    switch (colKey) {
+      case 'tx1':
+        row.tx[0] = value;
+        break;
+      case 'tx2':
+        row.tx[1] = value;
+        break;
+      case 'tx3':
+        row.tx[2] = value;
+        break;
+      case 'tx4':
+        row.tx[3] = value;
+        break;
+      case 'gk':
+        row.gk = value;
+        break;
+      case 'ck':
+        row.ck = value;
+        break;
+    }
+  }
+
+  Map<String, dynamic>? _parseVoiceGradeCommand(String rawText, {required bool isCommentOnly}) {
+    var t = rawText.trim().toLowerCase();
+    if (t.isEmpty) return null;
+
+    if (isCommentOnly) {
+      String? rating;
+      String namePart = t;
+      final cdMatch = RegExp(r'(chưa\s*đạt|chua\s*dat|không\s*đạt|khong\s*dat|\bcđ\b|\bcd\b)\s*$').firstMatch(t);
+      final dMatch = RegExp(r'(đạt|dat|\bđ\b)\s*$').firstMatch(t);
+      if (cdMatch != null) {
+        rating = 'CĐ';
+        namePart = t.substring(0, cdMatch.start).trim();
+      } else if (dMatch != null) {
+        rating = 'Đ';
+        namePart = t.substring(0, dMatch.start).trim();
+      }
+      if (rating == null) return null;
+      namePart = _cleanSpokenName(namePart);
+      if (namePart.isEmpty) return null;
+      return {'name': namePart, 'score': rating, 'raw': rawText};
+    }
+
+    // Chuẩn hóa số tiếng Việt nói ra ở cuối câu
+    var s = t
+        .replaceAll(RegExp(r'\s+(phẩy|phay|chấm|cham)\s+'), '.')
+        .replaceAll(RegExp(r'\s*,\s*'), '.')
+        .replaceAll(RegExp(r'\s+điểm\s*$'), '')
+        .replaceAll(RegExp(r'\s+diem\s*$'), '')
+        .trim();
+
+    final wordMap = <String, String>{
+      'mười': '10',
+      'muoi': '10',
+      'chín': '9',
+      'chin': '9',
+      'tám': '8',
+      'tam': '8',
+      'bảy': '7',
+      'bay': '7',
+      'sáu': '6',
+      'sau': '6',
+      'năm': '5',
+      'nam': '5',
+      'lăm': '5',
+      'bốn': '4',
+      'bon': '4',
+      'tư': '4',
+      'ba': '3',
+      'hai': '2',
+      'một': '1',
+      'mot': '1',
+      'mốt': '1',
+      'không': '0',
+      'khong': '0',
+    };
+
+    // Trường hợp "X rưỡi" (vd: "tám rưỡi", "8 rưỡi")
+    String? scoreStr;
+    String namePart = s;
+    final ruoiMatch = RegExp(r'([\p{L}0-9]+)\s+(rưỡi|ruoi)$', unicode: true).firstMatch(s);
+    if (ruoiMatch != null) {
+      final baseRaw = ruoiMatch.group(1)!;
+      final baseNum = double.tryParse(wordMap[baseRaw] ?? baseRaw);
+      if (baseNum != null && baseNum >= 0 && baseNum < 10) {
+        scoreStr = _formatVoiceScore(baseNum + 0.5);
+        namePart = s.substring(0, ruoiMatch.start).trim();
+      }
+    }
+
+    // Trường hợp số thập phân/nguyên dạng chữ số ở cuối (vd: "an 8.5", "nguyễn văn an 8")
+    if (scoreStr == null) {
+      final numMatch = RegExp(r'(\d+(?:\.\d+)?)$').firstMatch(s);
+      if (numMatch != null) {
+        final v = double.tryParse(numMatch.group(1)!);
+        if (v != null && v >= 0 && v <= 10) {
+          scoreStr = _formatVoiceScore(v);
+          namePart = s.substring(0, numMatch.start).trim();
+        }
+      }
+    }
+
+    // Trường hợp đọc cả chữ "tám.năm" hoặc "tám" ở cuối
+    if (scoreStr == null) {
+      final decWord = RegExp(r'([\p{L}]+)\.([\p{L}0-9]+)$', unicode: true).firstMatch(s);
+      if (decWord != null) {
+        final a = wordMap[decWord.group(1)!];
+        final bRaw = decWord.group(2)!;
+        final b = wordMap[bRaw] ?? (RegExp(r'^\d+$').hasMatch(bRaw) ? bRaw : null);
+        if (a != null && b != null) {
+          final v = double.tryParse('$a.$b');
+          if (v != null && v >= 0 && v <= 10) {
+            scoreStr = _formatVoiceScore(v);
+            namePart = s.substring(0, decWord.start).trim();
+          }
+        }
+      }
+    }
+
+    if (scoreStr == null) {
+      final lastWordMatch = RegExp(r'([\p{L}]+)$', unicode: true).firstMatch(s);
+      if (lastWordMatch != null && wordMap.containsKey(lastWordMatch.group(1)!)) {
+        scoreStr = wordMap[lastWordMatch.group(1)!];
+        namePart = s.substring(0, lastWordMatch.start).trim();
+      }
+    }
+
+    if (scoreStr == null) return null;
+    namePart = _cleanSpokenName(namePart);
+    if (namePart.isEmpty) return null;
+    return {'name': namePart, 'score': scoreStr, 'raw': rawText};
+  }
+
+  String _formatVoiceScore(double v) {
+    if ((v - v.roundToDouble()).abs() < 0.001) {
+      return v.round().toString();
+    }
+    return v.toStringAsFixed(1);
+  }
+
+  String _cleanSpokenName(String raw) {
+    var s = raw.trim().toLowerCase();
+    s = s.replaceAll(RegExp(r'^(em|bạn|ban|học sinh|hoc sinh|hs|cho|ghi|nhập|nhap)\s+'), '');
+    s = s.replaceAll(RegExp(r'\s+(được|duoc|là|la|điểm|diem|cho|chấm|cham)$'), '');
+    s = s.replaceAll(RegExp(r'[^\p{L}\s]', unicode: true), ' ');
+    return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  List<int> _matchStudentsBySpokenName(
+    List<GradeStudentRow> rows,
+    String spokenName,
+  ) {
+    final normQuery = OfflineCacheService.normalizeVn(spokenName).trim();
+    if (normQuery.isEmpty) return const [];
+    final qTokens = normQuery.split(' ').where((e) => e.isNotEmpty).toList();
+    final exactAccentQ = spokenName.trim().toLowerCase();
+
+    final scored = <MapEntry<int, int>>[];
+    for (int i = 0; i < rows.length; i++) {
+      final r = rows[i];
+      if (_voiceOnlyUnscored && _getScoreForCol(r, _aiTargetCol).trim().isNotEmpty) {
+        continue;
+      }
+      final fullRaw = r.hoTen.trim().toLowerCase();
+      final fullNorm = OfflineCacheService.normalizeVn(fullRaw).trim();
+      if (fullNorm.isEmpty) continue;
+      final rTokens = fullNorm.split(' ').where((e) => e.isNotEmpty).toList();
+      final lastToken = rTokens.isNotEmpty ? rTokens.last : '';
+      final lastTwo = rTokens.length >= 2
+          ? '${rTokens[rTokens.length - 2]} $lastToken'
+          : lastToken;
+
+      int score = 0;
+      if (fullRaw == exactAccentQ) {
+        score = 100;
+      } else if (fullNorm == normQuery) {
+        score = 92;
+      } else if (fullRaw.endsWith(' $exactAccentQ') || fullRaw == exactAccentQ) {
+        score = 88;
+      } else if (lastTwo == normQuery) {
+        score = 84;
+      } else if (lastToken == normQuery) {
+        score = 78;
+      } else if (qTokens.length >= 2 && fullNorm.contains(normQuery)) {
+        score = 72;
+      } else if (qTokens.length == 1 && lastToken.startsWith(normQuery)) {
+        score = 60;
+      }
+      if (score > 0) scored.add(MapEntry(i, score));
+    }
+    if (scored.isEmpty) return const [];
+    scored.sort((a, b) => b.value.compareTo(a.value));
+    final best = scored.first.value;
+    // Giữ lại các ứng viên cùng điểm khớp cao (ví dụ 2 HS cùng tên "An")
+    return scored.where((e) => e.value >= best - 2).map((e) => e.key).toList();
+  }
+
+  Future<void> _startVoiceGradeEntry() async {
+    final sheet = _sheet;
+    if (sheet == null || sheet.rows.isEmpty) {
+      _toast('Chưa có danh sách học sinh để nhập điểm.', isError: true);
+      return;
+    }
+    if (_voiceListening) return;
+
+    final colName = _colLabel(_aiTargetCol);
+    setState(() => _voiceListening = true);
+    try {
+      final res = await _bg.recognizeSpeechVi(
+        prompt: _voiceOnlyUnscored
+            ? 'Cột $colName (chỉ HS chưa có điểm): Đọc tên + điểm'
+            : 'Cột $colName: Đọc tên hoặc họ tên + điểm',
+      );
+      if (!mounted) return;
+      if (res['ok'] != true) {
+        if (res['cancelled'] != true) {
+          _toast((res['error'] ?? 'Không nhận diện được giọng nói.').toString(), isError: true);
+        }
+        return;
+      }
+      final rawMatches = (res['matches'] is List)
+          ? (res['matches'] as List).map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
+          : <String>[];
+      if (rawMatches.isEmpty) {
+        _toast('Không nghe rõ. Vui lòng đọc lại (vd: "An 8 phẩy 5").', isError: true);
+        return;
+      }
+
+      // Thử tất cả phương án nhận diện mà Android trả về
+      Map<String, dynamic>? parsed;
+      List<int> matchedIndices = const [];
+      for (final cand in rawMatches) {
+        final p = _parseVoiceGradeCommand(cand, isCommentOnly: sheet.isCommentOnly);
+        if (p == null) continue;
+        parsed ??= p;
+        final idxs = _matchStudentsBySpokenName(sheet.rows, p['name'] as String);
+        if (idxs.isNotEmpty) {
+          parsed = p;
+          matchedIndices = idxs;
+          break;
+        }
+      }
+
+      if (parsed == null) {
+        _toast(
+          'Nghe được: "${rawMatches.first}" nhưng chưa tách được điểm (0–10). Hãy đọc rõ "Tên + điểm".',
+          isError: true,
+        );
+        return;
+      }
+
+      final scoreStr = parsed['score'] as String;
+      final spokenName = parsed['name'] as String;
+
+      if (matchedIndices.isEmpty) {
+        _toast(
+          _voiceOnlyUnscored
+              ? 'Không tìm thấy HS chưa có điểm cột $colName khớp tên "$spokenName" (điểm $scoreStr).'
+              : 'Không tìm thấy học sinh khớp tên "$spokenName" (điểm $scoreStr).',
+          isError: true,
+        );
+        return;
+      }
+
+      int targetIdx = matchedIndices.first;
+      if (matchedIndices.length > 1) {
+        final picked = await _showPickStudentDialog(
+          sheet.rows,
+          matchedIndices,
+          spokenName,
+          scoreStr,
+          colName,
+        );
+        if (picked == null) return;
+        targetIdx = picked;
+      }
+
+      final row = sheet.rows[targetIdx];
+      final oldVal = _getScoreForCol(row, _aiTargetCol).trim();
+
+      if (_voiceConfirmBeforeSave || matchedIndices.length > 1) {
+        final action = await _showConfirmVoiceGradeDialog(
+          studentName: row.hoTen,
+          colName: colName,
+          oldScore: oldVal,
+          initialScore: scoreStr,
+          rawSpoken: (parsed['raw'] ?? '').toString(),
+          isCommentOnly: sheet.isCommentOnly,
+        );
+        if (action == null) return;
+        if (action['retry'] == true) {
+          await _startVoiceGradeEntry();
+          return;
+        }
+        final finalScore = (action['score'] ?? scoreStr).toString().trim();
+        if (finalScore.isEmpty) return;
+        _setScoreForCol(row, _aiTargetCol, finalScore);
+        await _persistSheet();
+        _toast('Đã lưu ${row.hoTen} • $colName: $finalScore');
+        if (action['continueNext'] == true && mounted) {
+          await _startVoiceGradeEntry();
+        }
+      } else {
+        // Lưu trực tiếp khi tắt xác nhận và khớp duy nhất 1 học sinh
+        _setScoreForCol(row, _aiTargetCol, scoreStr);
+        await _persistSheet();
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Đã nhập ${row.hoTen} • $colName: $scoreStr'),
+            backgroundColor: const Color(0xFF0F766E),
+            behavior: SnackBarBehavior.floating,
+            action: SnackBarAction(
+              label: 'Hoàn tác',
+              textColor: Colors.amberAccent,
+              onPressed: () async {
+                _setScoreForCol(row, _aiTargetCol, oldVal);
+                await _persistSheet();
+              },
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _voiceListening = false);
+    }
+  }
+
+  Future<int?> _showPickStudentDialog(
+    List<GradeStudentRow> rows,
+    List<int> indices,
+    String spokenName,
+    String scoreStr,
+    String colName,
+  ) {
+    return showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Có ${indices.length} HS khớp "$spokenName"'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: ListView.separated(
+            shrinkWrap: true,
+            itemCount: indices.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (ctx, i) {
+              final rIdx = indices[i];
+              final r = rows[rIdx];
+              final cur = _getScoreForCol(r, _aiTargetCol).trim();
+              return ListTile(
+                dense: true,
+                title: Text(
+                  r.hoTen,
+                  style: const TextStyle(fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  cur.isEmpty ? 'Cột $colName: chưa có điểm' : 'Cột $colName hiện tại: $cur',
+                ),
+                trailing: Text(
+                  '→ $scoreStr',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0D9488),
+                  ),
+                ),
+                onTap: () => Navigator.pop(ctx, rIdx),
+              );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, null),
+            child: const Text('Hủy'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<Map<String, dynamic>?> _showConfirmVoiceGradeDialog({
+    required String studentName,
+    required String colName,
+    required String oldScore,
+    required String initialScore,
+    required String rawSpoken,
+    required bool isCommentOnly,
+  }) {
+    final scoreCtrl = TextEditingController(text: initialScore);
+    return showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Row(
+          children: [
+            Icon(Icons.mic_rounded, color: Color(0xFF0D9488)),
+            SizedBox(width: 8),
+            Text('Xác nhận nhập điểm', style: TextStyle(fontSize: 17)),
+          ],
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              studentName,
+              style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800),
+            ),
+            const SizedBox(height: 6),
+            Text(
+              oldScore.isEmpty
+                  ? 'Cột $colName (chưa có điểm)'
+                  : 'Cột $colName (điểm cũ: $oldScore)',
+              style: const TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+            ),
+            if (rawSpoken.isNotEmpty) ...[
+              const SizedBox(height: 4),
+              Text(
+                'Nghe được: "$rawSpoken"',
+                style: const TextStyle(fontSize: 11.5, fontStyle: FontStyle.italic, color: Color(0xFF94A3B8)),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: scoreCtrl,
+              keyboardType: isCommentOnly
+                  ? TextInputType.text
+                  : const TextInputType.numberWithOptions(decimal: true),
+              autofocus: false,
+              style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w800),
+              decoration: InputDecoration(
+                labelText: 'Điểm nhập vào cột $colName',
+                border: const OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, null),
+            child: const Text('Hủy'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, {'retry': true}),
+            child: const Text('Đọc lại'),
+          ),
+          OutlinedButton(
+            onPressed: () => Navigator.pop(ctx, {
+              'score': scoreCtrl.text.trim(),
+              'continueNext': true,
+            }),
+            child: const Text('Lưu & Tiếp'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, {
+              'score': scoreCtrl.text.trim(),
+              'continueNext': false,
+            }),
+            child: const Text('Xác nhận'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _refreshOfflineOcrStatus() async {
@@ -2123,7 +2661,87 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   ],
                 ),
               ),
-              const SizedBox(height: 6),
+              const SizedBox(height: 8),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    const Text(
+                      'Cột nhập: ',
+                      style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                    ),
+                    for (final c in const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 5),
+                        child: ChoiceChip(
+                          visualDensity: VisualDensity.compact,
+                          materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          label: Text(
+                            _colLabel(c),
+                            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                          ),
+                          selected: _aiTargetCol == c,
+                          selectedColor: const Color(0xFF0D9488).withValues(alpha: 0.25),
+                          onSelected: (_) {
+                            setState(() => _aiTargetCol = c);
+                            _saveVoicePrefs();
+                          },
+                        ),
+                      ),
+                    const SizedBox(width: 4),
+                    FilledButton.icon(
+                      onPressed: _voiceListening ? null : _startVoiceGradeEntry,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        foregroundColor: Colors.white,
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                      ),
+                      icon: const Icon(Icons.mic_rounded, size: 16),
+                      label: Text(
+                        _voiceListening ? 'Đang nghe...' : 'Giọng nói',
+                        style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 4),
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    FilterChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      label: const Text(
+                        'Xác nhận trước khi nhập',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      selected: _voiceConfirmBeforeSave,
+                      onSelected: (v) {
+                        setState(() => _voiceConfirmBeforeSave = v);
+                        _saveVoicePrefs();
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    FilterChip(
+                      visualDensity: VisualDensity.compact,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      label: const Text(
+                        'Chỉ nhập HS chưa có điểm',
+                        style: TextStyle(fontSize: 11),
+                      ),
+                      selected: _voiceOnlyUnscored,
+                      onSelected: (v) {
+                        setState(() => _voiceOnlyUnscored = v);
+                        _saveVoicePrefs();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+                            const SizedBox(height: 6),
               Row(
                 children: [
                   Expanded(
