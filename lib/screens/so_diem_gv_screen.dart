@@ -3091,8 +3091,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                             const SizedBox(height: 10),
                             Text(
                               allRows.isEmpty
-                                  ? 'Chưa có danh sách học sinh cho lớp này.
-Bấm "Tải" từ vnEdu hoặc thêm học sinh thủ công.'
+                                  ? 'Chưa có danh sách học sinh cho lớp này.\nBấm "Tải" từ vnEdu hoặc thêm học sinh thủ công.'
                                   : 'Không tìm thấy học sinh khớp từ khóa.',
                               textAlign: TextAlign.center,
                               style: TextStyle(fontSize: 13, color: mutedText),
