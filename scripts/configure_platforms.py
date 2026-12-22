@@ -1829,6 +1829,204 @@ class MainActivity : FlutterActivity() {{
                             }}
                         }}
                     }}
+                    "autoCropDoubleSheetPage" -> {{
+                        val b64 = call.argument<String>("base64") ?: ""
+                        val side = (call.argument<String>("side") ?: "left").lowercase()
+                        val targetRatio = (call.argument<Double>("aspectRatio") ?: 0.707).coerceIn(0.50, 0.90)
+                        if (b64.isBlank()) {{
+                            result.success(mapOf("ok" to false, "error" to "Thiếu dữ liệu ảnh"))
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                    val bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                                    if (bmp == null) {{
+                                        mainHandler.post {{ result.success(mapOf("ok" to false, "error" to "Không đọc được ảnh")) }}
+                                        return@execute
+                                    }}
+                                    val origW = bmp.width
+                                    val origH = bmp.height
+                                    val sw = 240
+                                    val sh = ((sw.toDouble() * origH.toDouble()) / origW.toDouble().coerceAtLeast(1.0)).toInt().coerceIn(120, 480)
+                                    val small = android.graphics.Bitmap.createScaledBitmap(bmp, sw, sh, true)
+                                    val pixels = IntArray(sw * sh)
+                                    small.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+                                    if (small !== bmp) small.recycle()
+
+                                    val lum = IntArray(sw * sh)
+                                    for (i in pixels.indices) {{
+                                        val c = pixels[i]
+                                        val r = (c shr 16) and 0xFF
+                                        val g = (c shr 8) and 0xFF
+                                        val b = c and 0xFF
+                                        lum[i] = (r * 30 + g * 59 + b * 11) / 100
+                                    }}
+
+                                    // Ước lượng độ sáng nền giấy (vùng giữa) và mặt bàn (viền ngoài)
+                                    val centerSamples = ArrayList<Int>(4096)
+                                    val borderSamples = ArrayList<Int>(2048)
+                                    val x1c = (sw * 0.25).toInt()
+                                    val x2c = (sw * 0.75).toInt()
+                                    val y1c = (sh * 0.25).toInt()
+                                    val y2c = (sh * 0.75).toInt()
+                                    val bx = (sw * 0.06).toInt().coerceAtLeast(2)
+                                    val by = (sh * 0.06).toInt().coerceAtLeast(2)
+                                    for (y in 0 until sh step 2) {{
+                                        val rowOff = y * sw
+                                        for (x in 0 until sw step 2) {{
+                                            val v = lum[rowOff + x]
+                                            if (x in x1c..x2c && y in y1c..y2c) {{
+                                                centerSamples.add(v)
+                                            }} else if (x < bx || x >= sw - bx || y < by || y >= sh - by) {{
+                                                borderSamples.add(v)
+                                            }}
+                                        }}
+                                    }}
+                                    centerSamples.sort()
+                                    borderSamples.sort()
+                                    val paperBright = if (centerSamples.isNotEmpty()) centerSamples[(centerSamples.size * 0.72).toInt().coerceIn(0, centerSamples.size - 1)] else 200
+                                    val bgDark = if (borderSamples.isNotEmpty()) borderSamples[(borderSamples.size * 0.25).toInt().coerceIn(0, borderSamples.size - 1)] else 80
+                                    val paperThr = (bgDark + ((paperBright - bgDark) * 0.45)).toInt().coerceIn(95, 195)
+
+                                    // Tìm mép trên/dưới bằng dải giữa 20%..80% (chống nhiễu góc rách/gấp)
+                                    val mx1 = (sw * 0.20).toInt()
+                                    val mx2 = (sw * 0.80).toInt().coerceAtLeast(mx1 + 1)
+                                    val mSpan = (mx2 - mx1).toDouble()
+                                    fun rowPaperRatio(y: Int): Double {{
+                                        var cnt = 0
+                                        val off = y * sw
+                                        for (x in mx1 until mx2) {{
+                                            if (lum[off + x] >= paperThr) cnt++
+                                        }}
+                                        return cnt / mSpan
+                                    }}
+
+                                    var topY = (sh * 0.02).toInt()
+                                    for (y in 0 until (sh * 0.45).toInt()) {{
+                                        if (rowPaperRatio(y) >= 0.45 && rowPaperRatio((y + 1).coerceAtMost(sh - 1)) >= 0.45 && rowPaperRatio((y + 2).coerceAtMost(sh - 1)) >= 0.45) {{
+                                            topY = y
+                                            break
+                                        }}
+                                    }}
+                                    var botY = (sh * 0.98).toInt()
+                                    for (y in (sh - 1) downTo (sh * 0.55).toInt()) {{
+                                        if (rowPaperRatio(y) >= 0.45 && rowPaperRatio((y - 1).coerceAtLeast(0)) >= 0.45 && rowPaperRatio((y - 2).coerceAtLeast(0)) >= 0.45) {{
+                                            botY = y
+                                            break
+                                        }}
+                                    }}
+                                    var pageH = (botY - topY).toDouble()
+                                    if (pageH < sh * 0.45) {{
+                                        topY = (sh * 0.03).toInt()
+                                        botY = (sh * 0.97).toInt()
+                                        pageH = (botY - topY).toDouble()
+                                    }}
+
+                                    val expectedW = (pageH * targetRatio).coerceIn(sw * 0.35, sw.toDouble())
+                                    val my1 = (topY + pageH * 0.20).toInt().coerceIn(0, sh - 1)
+                                    val my2 = (botY - pageH * 0.20).toInt().coerceIn(my1 + 1, sh)
+                                    val mySpan = (my2 - my1).toDouble()
+                                    fun colPaperRatio(x: Int): Double {{
+                                        var cnt = 0
+                                        for (y in my1 until my2) {{
+                                            if (lum[y * sw + x] >= paperThr) cnt++
+                                        }}
+                                        return cnt / mySpan
+                                    }}
+                                    fun colAvgLum(x: Int): Double {{
+                                        var sum = 0L
+                                        for (y in my1 until my2) {{
+                                            sum += lum[y * sw + x]
+                                        }}
+                                        return sum.toDouble() / mySpan
+                                    }}
+
+                                    var cropL: Double
+                                    var cropR: Double
+                                    if (side == "right") {{
+                                        // Trang 3: mép ngoài bên PHẢI, gáy giữa bên TRÁI
+                                        var outerR = (sw * 0.98).toDouble()
+                                        for (x in (sw - 1) downTo (sw / 2)) {{
+                                            if (colPaperRatio(x) >= 0.45 && colPaperRatio((x - 1).coerceAtLeast(0)) >= 0.45) {{
+                                                outerR = x.toDouble()
+                                                break
+                                            }}
+                                        }}
+                                        val estSpine = (outerR - expectedW).coerceIn(0.0, (sw - 1).toDouble())
+                                        val sMin = (estSpine - expectedW * 0.12).toInt().coerceIn(0, sw - 1)
+                                        val sMax = (estSpine + expectedW * 0.12).toInt().coerceIn(sMin, sw - 1)
+                                        var minLum = 999.0
+                                        var darkX = estSpine
+                                        for (x in sMin..sMax) {{
+                                            val al = colAvgLum(x)
+                                            if (al < minLum) {{
+                                                minLum = al
+                                                darkX = x.toDouble()
+                                            }}
+                                        }}
+                                        val spineX = if (minLum < paperBright - 12.0) (estSpine * 0.55 + darkX * 0.45) else estSpine
+                                        cropL = (spineX - expectedW * 0.03).coerceAtLeast(0.0)
+                                        cropR = (outerR + expectedW * 0.03).coerceAtMost(sw.toDouble())
+                                    }} else {{
+                                        // Trang 2: mép ngoài bên TRÁI, gáy giữa bên PHẢI
+                                        var outerL = (sw * 0.02).toDouble()
+                                        for (x in 0 until (sw / 2)) {{
+                                            if (colPaperRatio(x) >= 0.45 && colPaperRatio((x + 1).coerceAtMost(sw - 1)) >= 0.45) {{
+                                                outerL = x.toDouble()
+                                                break
+                                            }}
+                                        }}
+                                        val estSpine = (outerL + expectedW).coerceIn(1.0, sw.toDouble())
+                                        val sMin = (estSpine - expectedW * 0.12).toInt().coerceIn(0, sw - 1)
+                                        val sMax = (estSpine + expectedW * 0.12).toInt().coerceIn(sMin, sw - 1)
+                                        var minLum = 999.0
+                                        var darkX = estSpine
+                                        for (x in sMin..sMax) {{
+                                            val al = colAvgLum(x)
+                                            if (al < minLum) {{
+                                                minLum = al
+                                                darkX = x.toDouble()
+                                            }}
+                                        }}
+                                        val spineX = if (minLum < paperBright - 12.0) (estSpine * 0.55 + darkX * 0.45) else estSpine
+                                        cropL = (outerL - expectedW * 0.03).coerceAtLeast(0.0)
+                                        cropR = (spineX + expectedW * 0.03).coerceAtMost(sw.toDouble())
+                                    }}
+
+                                    val cropT = (topY - pageH * 0.03).coerceAtLeast(0.0)
+                                    val cropB = (botY + pageH * 0.03).coerceAtMost(sh.toDouble())
+
+                                    val nl = (cropL / sw.toDouble()).coerceIn(0.0, 0.90)
+                                    val nt = (cropT / sh.toDouble()).coerceIn(0.0, 0.90)
+                                    val nw = ((cropR - cropL) / sw.toDouble()).coerceIn(0.10, 1.0 - nl)
+                                    val nh = ((cropB - cropT) / sh.toDouble()).coerceIn(0.10, 1.0 - nt)
+
+                                    val cx = (nl * origW).toInt().coerceIn(0, (origW - 1).coerceAtLeast(0))
+                                    val cy = (nt * origH).toInt().coerceIn(0, (origH - 1).coerceAtLeast(0))
+                                    val cw = (nw * origW).toInt().coerceIn(1, origW - cx)
+                                    val ch = (nh * origH).toInt().coerceIn(1, origH - cy)
+                                    val cropped = android.graphics.Bitmap.createBitmap(bmp, cx, cy, cw, ch)
+                                    val baos = java.io.ByteArrayOutputStream()
+                                    cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, baos)
+                                    val outW = cropped.width
+                                    val outH = cropped.height
+                                    if (cropped !== bmp) cropped.recycle()
+                                    bmp.recycle()
+                                    val outB64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                                    mainHandler.post {{
+                                        result.success(mapOf(
+                                            "ok" to true,
+                                            "base64" to outB64,
+                                            "width" to outW,
+                                            "height" to outH
+                                        ))
+                                    }}
+                                }} catch (e: Throwable) {{
+                                    mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi tự cắt trang giấy đôi"))) }}
+                                }}
+                            }}
+                        }}
+                    }}
                     "applyScanFilter" -> {{
                         val b64 = call.argument<String>("base64") ?: ""
                         val mode = (call.argument<String>("mode") ?: "original").lowercase()

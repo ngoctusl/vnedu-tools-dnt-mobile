@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/background_permission_service.dart';
@@ -233,10 +234,34 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     _toast('Đã quét tự động $added trang (đã cắt phẳng & khử bóng)!');
   }
 
+  Future<double?> _decodeAspectRatio(Uint8List bytes) async {
+    try {
+      final codec = await ui.instantiateImageCodec(bytes);
+      final frame = await codec.getNextFrame();
+      final w = frame.image.width;
+      final h = frame.image.height;
+      frame.image.dispose();
+      codec.dispose();
+      if (w > 0 && h > 0) {
+        return (w / h).clamp(0.50, 0.90);
+      }
+    } catch (_) {}
+    return null;
+  }
+
   Future<void> _openDoubleSheetWizard() async {
     final slotB64 = List<String?>.filled(4, null);
     final slotBytes = List<Uint8List?>.filled(4, null);
+    final rawSlotB64 = List<String?>.filled(4, null);
+    final rawSlotBytes = List<Uint8List?>.filled(4, null);
     double lockedRatio = _doubleSheetRatio;
+    bool autoRunning = false;
+    bool cancelAuto = false;
+    bool skipWait = false;
+    int flipDelaySec = 2;
+    int? activeAutoIdx;
+    int countdownLeft = 0;
+    String autoStatusText = '';
 
     const stepLabels = [
       'T1 — Bìa (điểm & lời phê)',
@@ -244,6 +269,49 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
       'T3 — Lia phải (nửa phải • gáy trái)',
       'T4 — Lật mặt sau như ban đầu',
     ];
+    const transitionHints = [
+      'Chuẩn bị chụp T1 (Bìa ngoài)...',
+      'Mở phẳng tờ giấy đôi, hướng máy vào nửa TRÁI (T2)...',
+      'Giữ nguyên tờ giấy, lia máy sang nửa PHẢI (T3)...',
+      'Lật mặt sau tờ giấy như ban đầu để chụp T4...',
+    ];
+
+    Future<Map<String, dynamic>?> grabPhoto({
+      required bool useMlKit,
+      required bool fromGallery,
+    }) async {
+      if (useMlKit) {
+        final res = await _bg.scanDocumentPages(maxPages: 1, allowGallery: true);
+        if (res != null && res['ok'] == true && res['pages'] is List) {
+          final pages = res['pages'] as List;
+          if (pages.isNotEmpty && pages.first is Map) {
+            final raw = (pages.first['base64'] ?? '').toString();
+            if (raw.isNotEmpty) {
+              return {'b64': raw, 'bytes': base64Decode(raw), 'fromMlKit': true};
+            }
+          }
+        } else if (res != null && res['fallback'] == true) {
+          final cam = await _bg.pickExamImage(source: 'camera');
+          if (cam != null && cam['ok'] == true) {
+            final raw = (cam['base64'] ?? '').toString();
+            if (raw.isNotEmpty) {
+              return {'b64': raw, 'bytes': base64Decode(raw), 'fromMlKit': false};
+            }
+          }
+        }
+        return null;
+      }
+      final img = await _bg.pickExamImage(
+        source: fromGallery ? 'gallery' : 'camera',
+      );
+      if (img != null && img['ok'] == true) {
+        final raw = (img['base64'] ?? '').toString();
+        if (raw.isNotEmpty) {
+          return {'b64': raw, 'bytes': base64Decode(raw), 'fromMlKit': false};
+        }
+      }
+      return null;
+    }
 
     Future<void> captureForSlot(
       BuildContext sheetCtx,
@@ -252,44 +320,10 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
       required bool useMlKit,
       required bool fromGallery,
     }) async {
-      String? b64;
-      Uint8List? bytes;
-
-      if (useMlKit) {
-        final res = await _bg.scanDocumentPages(maxPages: 1, allowGallery: true);
-        if (res != null && res['ok'] == true && res['pages'] is List) {
-          final pages = res['pages'] as List;
-          if (pages.isNotEmpty && pages.first is Map) {
-            final raw = (pages.first['base64'] ?? '').toString();
-            if (raw.isNotEmpty) {
-              b64 = raw;
-              bytes = base64Decode(raw);
-            }
-          }
-        } else if (res != null && res['fallback'] == true) {
-          final cam = await _bg.pickExamImage(source: 'camera');
-          if (cam != null && cam['ok'] == true) {
-            final raw = (cam['base64'] ?? '').toString();
-            if (raw.isNotEmpty) {
-              b64 = raw;
-              bytes = base64Decode(raw);
-            }
-          }
-        }
-      } else {
-        final img = await _bg.pickExamImage(
-          source: fromGallery ? 'gallery' : 'camera',
-        );
-        if (img != null && img['ok'] == true) {
-          final raw = (img['base64'] ?? '').toString();
-          if (raw.isNotEmpty) {
-            b64 = raw;
-            bytes = base64Decode(raw);
-          }
-        }
-      }
-
-      if (b64 == null || bytes == null || !sheetCtx.mounted) return;
+      final photo = await grabPhoto(useMlKit: useMlKit, fromGallery: fromGallery);
+      if (photo == null || !sheetCtx.mounted) return;
+      final b64 = photo['b64'] as String;
+      final bytes = photo['bytes'] as Uint8List;
 
       // Mở dialog căn khung cắt: T1 giúp lấy/khóa tỉ lệ chuẩn, T2–T4 khóa đúng tỉ lệ T1
       final cropped = await showDialog<DoubleSheetCropResult>(
@@ -297,8 +331,8 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
         barrierDismissible: false,
         builder: (_) => DoubleSheetCropDialog(
           pageStep: idx + 1,
-          rawBase64: b64!,
-          rawBytes: bytes!,
+          rawBase64: b64,
+          rawBytes: bytes,
           lockedAspectRatio: lockedRatio,
           bg: _bg,
         ),
@@ -306,12 +340,112 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
       if (cropped == null || !sheetCtx.mounted) return;
 
       setSheetState(() {
+        rawSlotB64[idx] = b64;
+        rawSlotBytes[idx] = bytes;
         slotB64[idx] = cropped.base64;
         slotBytes[idx] = cropped.bytes;
         if (idx == 0) {
           lockedRatio = cropped.aspectRatio.clamp(0.50, 0.90);
           _doubleSheetRatio = lockedRatio;
         }
+      });
+    }
+
+    Future<void> runAutoSequence(
+      BuildContext sheetCtx,
+      StateSetter setSheetState,
+    ) async {
+      if (autoRunning) return;
+      cancelAuto = false;
+      skipWait = false;
+      setSheetState(() {
+        autoRunning = true;
+        autoStatusText = 'Đang khởi chạy quét tự động T1 → T4...';
+      });
+
+      bool capturedAny = false;
+      for (int idx = 0; idx < 4; idx++) {
+        if (cancelAuto || !sheetCtx.mounted) break;
+        if (slotB64[idx] != null) continue;
+
+        // Giữa các trang (từ trang thứ 2 đã chụp trở đi): đếm ngược ngắn để kịp mở/lật giấy
+        if (capturedAny && flipDelaySec > 0) {
+          skipWait = false;
+          for (int s = flipDelaySec; s >= 1; s--) {
+            if (cancelAuto || skipWait || !sheetCtx.mounted) break;
+            setSheetState(() {
+              activeAutoIdx = idx;
+              countdownLeft = s;
+              autoStatusText = '${transitionHints[idx]} (tự mở sau ${s}s)';
+            });
+            await Future.delayed(const Duration(seconds: 1));
+          }
+          if (cancelAuto || !sheetCtx.mounted) break;
+        }
+
+        setSheetState(() {
+          activeAutoIdx = idx;
+          countdownLeft = 0;
+          autoStatusText = 'Đang quét T${idx + 1}/4...';
+        });
+
+        final useMlKit = (idx == 0 || idx == 3);
+        final photo = await grabPhoto(useMlKit: useMlKit, fromGallery: false);
+        if (photo == null || !sheetCtx.mounted) {
+          // Người dùng bấm hủy/Back ở camera -> dừng chuỗi tự động, giữ nguyên các trang đã chụp
+          cancelAuto = true;
+          break;
+        }
+
+        final rawB64 = photo['b64'] as String;
+        final rawBytes = photo['bytes'] as Uint8List;
+        String finalB64 = rawB64;
+        Uint8List finalBytes = rawBytes;
+
+        if (idx == 0) {
+          final r = await _decodeAspectRatio(rawBytes);
+          if (r != null) {
+            lockedRatio = r;
+            _doubleSheetRatio = r;
+          }
+        } else if (idx == 1 || idx == 2) {
+          setSheetState(() {
+            autoStatusText = 'Đang tự dò mép giấy & gáy giữa cho T${idx + 1}...';
+          });
+          final autoCrop = await _bg.autoCropDoubleSheetPage(
+            base64: rawB64,
+            side: idx == 1 ? 'left' : 'right',
+            aspectRatio: lockedRatio,
+          );
+          if (autoCrop != null &&
+              autoCrop['ok'] == true &&
+              (autoCrop['base64'] ?? '').toString().isNotEmpty) {
+            finalB64 = autoCrop['base64'].toString();
+            finalBytes = base64Decode(finalB64);
+          }
+        }
+
+        if (!sheetCtx.mounted) break;
+        setSheetState(() {
+          rawSlotB64[idx] = rawB64;
+          rawSlotBytes[idx] = rawBytes;
+          slotB64[idx] = finalB64;
+          slotBytes[idx] = finalBytes;
+        });
+        capturedAny = true;
+      }
+
+      if (!sheetCtx.mounted) return;
+      final doneCount = slotB64.where((e) => e != null).length;
+      setSheetState(() {
+        autoRunning = false;
+        activeAutoIdx = null;
+        countdownLeft = 0;
+        autoStatusText = doneCount == 4
+            ? 'Đã tự động quét đủ 4 trang T1 → T4! Xem nhanh hoặc bấm Cắt lại nếu cần.'
+            : (cancelAuto
+                ? 'Đã tạm dừng ở $doneCount/4 trang. Bấm Tiếp tục tự động để quét nốt.'
+                : '');
       });
     }
 
@@ -327,8 +461,9 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
       builder: (sheetCtx) => StatefulBuilder(
         builder: (sheetCtx, setSheetState) {
           final count = slotB64.where((e) => e != null).length;
+          final remaining = 4 - count;
           return SafeArea(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -379,12 +514,176 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                   ),
                   const SizedBox(height: 4),
                   Text(
-                    'Không cần gấp ngược giấy. Sau khi xong T1, app tự khóa tỉ lệ khung và bật vạch gáy giữa cho T2/T3 (an toàn cả giấy rách/gấp góc).',
+                    'Bấm 1 chạm để quét tự động liền mạch T1 → T4 (không cần chọn từng trang hay cắt tay). T1 & T4 tự nhận khung bằng ML Kit; T2 & T3 tự dò mép giấy & gáy giữa theo tỉ lệ T1.',
                     style: TextStyle(
                       fontSize: 11.5,
-                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                      color: isDark
+                          ? const Color(0xFF94A3B8)
+                          : const Color(0xFF64748B),
                     ),
                   ),
+                  const SizedBox(height: 10),
+                  // Thanh điều khiển Quét tự động liên tục 1 chạm
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: (autoRunning || remaining == 0)
+                              ? null
+                              : () => runAutoSequence(sheetCtx, setSheetState),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: const Color(0xFF0F766E),
+                            foregroundColor: Colors.white,
+                            padding: const EdgeInsets.symmetric(vertical: 11),
+                          ),
+                          icon: Icon(
+                            autoRunning
+                                ? Icons.autorenew_rounded
+                                : Icons.play_circle_filled_rounded,
+                            size: 18,
+                          ),
+                          label: Text(
+                            autoRunning
+                                ? 'Đang quét tự động...'
+                                : (count == 0
+                                    ? 'Quét tự động T1 → T4 (1 chạm)'
+                                    : (remaining == 0
+                                        ? 'Đã đủ 4 trang T1 → T4'
+                                        : 'Tiếp tục tự động (còn $remaining trang)')),
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      InkWell(
+                        onTap: autoRunning
+                            ? null
+                            : () {
+                                setSheetState(() {
+                                  flipDelaySec = flipDelaySec == 2 ? 0 : 2;
+                                });
+                              },
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 9),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0D9488)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: const Color(0xFF0D9488)
+                                  .withValues(alpha: 0.4),
+                            ),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.timer_outlined,
+                                  size: 14, color: Color(0xFF14B8A6)),
+                              const SizedBox(width: 4),
+                              Text(
+                                flipDelaySec > 0 ? 'Chờ ${flipDelaySec}s' : 'Ngay',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF14B8A6),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (autoStatusText.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: (autoRunning
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFF0D9488))
+                            .withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                          color: (autoRunning
+                                  ? const Color(0xFFF59E0B)
+                                  : const Color(0xFF0D9488))
+                              .withValues(alpha: 0.45),
+                        ),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(
+                            autoRunning
+                                ? Icons.bolt_rounded
+                                : Icons.check_circle_outline_rounded,
+                            size: 16,
+                            color: autoRunning
+                                ? const Color(0xFFF59E0B)
+                                : const Color(0xFF14B8A6),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              autoStatusText,
+                              style: const TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                          if (autoRunning && countdownLeft > 0) ...[
+                            const SizedBox(width: 4),
+                            TextButton(
+                              onPressed: () {
+                                skipWait = true;
+                              },
+                              style: TextButton.styleFrom(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 2),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text(
+                                'Chụp ngay',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                          ],
+                          if (autoRunning)
+                            TextButton(
+                              onPressed: () {
+                                cancelAuto = true;
+                              },
+                              style: TextButton.styleFrom(
+                                foregroundColor: const Color(0xFFEF4444),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6, vertical: 2),
+                                minimumSize: Size.zero,
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                              child: const Text(
+                                'Dừng',
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ],
                   const SizedBox(height: 10),
                   for (int i = 0; i < 4; i++) ...[
                     Container(
@@ -396,11 +695,14 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                             : const Color(0xFFF8FAFC),
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
-                          color: slotB64[i] != null
-                              ? const Color(0xFF0D9488)
-                              : (isDark
-                                  ? const Color(0xFF334155)
-                                  : const Color(0xFFE2E8F0)),
+                          color: activeAutoIdx == i
+                              ? const Color(0xFFF59E0B)
+                              : (slotB64[i] != null
+                                  ? const Color(0xFF0D9488)
+                                  : (isDark
+                                      ? const Color(0xFF334155)
+                                      : const Color(0xFFE2E8F0))),
+                          width: activeAutoIdx == i ? 1.8 : 1.0,
                         ),
                       ),
                       child: Row(
@@ -450,15 +752,17 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                                   spacing: 6,
                                   children: [
                                     _miniWizardBtn(
-                                      label: i == 0 ? 'ML Kit' : 'Camera',
-                                      icon: i == 0
+                                      label: (i == 0 || i == 3)
+                                          ? 'ML Kit'
+                                          : 'Camera',
+                                      icon: (i == 0 || i == 3)
                                           ? Icons.document_scanner_rounded
                                           : Icons.photo_camera_rounded,
                                       onTap: () => captureForSlot(
                                         sheetCtx,
                                         setSheetState,
                                         i,
-                                        useMlKit: i == 0,
+                                        useMlKit: (i == 0 || i == 3),
                                         fromGallery: false,
                                       ),
                                     ),
@@ -478,23 +782,32 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                                         label: 'Cắt lại',
                                         icon: Icons.crop_rounded,
                                         onTap: () async {
-                                          final re = await showDialog<DoubleSheetCropResult>(
+                                          final srcB64 =
+                                              rawSlotB64[i] ?? slotB64[i]!;
+                                          final srcBytes =
+                                              rawSlotBytes[i] ?? slotBytes[i]!;
+                                          final re = await showDialog<
+                                              DoubleSheetCropResult>(
                                             context: sheetCtx,
                                             barrierDismissible: false,
-                                            builder: (_) => DoubleSheetCropDialog(
+                                            builder: (_) =>
+                                                DoubleSheetCropDialog(
                                               pageStep: i + 1,
-                                              rawBase64: slotB64[i]!,
-                                              rawBytes: slotBytes[i]!,
+                                              rawBase64: srcB64,
+                                              rawBytes: srcBytes,
                                               lockedAspectRatio: lockedRatio,
                                               bg: _bg,
                                             ),
                                           );
-                                          if (re == null || !sheetCtx.mounted) return;
+                                          if (re == null || !sheetCtx.mounted) {
+                                            return;
+                                          }
                                           setSheetState(() {
                                             slotB64[i] = re.base64;
                                             slotBytes[i] = re.bytes;
                                             if (i == 0) {
-                                              lockedRatio = re.aspectRatio.clamp(0.50, 0.90);
+                                              lockedRatio = re.aspectRatio
+                                                  .clamp(0.50, 0.90);
                                               _doubleSheetRatio = lockedRatio;
                                             }
                                           });
@@ -513,13 +826,14 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
-                      onPressed: count == 0
+                      onPressed: (count == 0 || autoRunning)
                           ? null
                           : () {
                               final newB64 = <String>[];
                               final newBytes = <Uint8List>[];
                               for (int i = 0; i < 4; i++) {
-                                if (slotB64[i] != null && slotBytes[i] != null) {
+                                if (slotB64[i] != null &&
+                                    slotBytes[i] != null) {
                                   newB64.add(slotB64[i]!);
                                   newBytes.add(slotBytes[i]!);
                                 }
@@ -533,7 +847,8 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                                   ..addAll(newBytes);
                               });
                               Navigator.pop(sheetCtx);
-                              _toast('Đã nạp $count trang giấy đôi đúng thứ tự T1 → T$count!');
+                              _toast(
+                                  'Đã nạp $count trang giấy đôi đúng thứ tự T1 → T$count!');
                             },
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF0D9488),
@@ -543,7 +858,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                       icon: const Icon(Icons.check_circle_rounded, size: 18),
                       label: Text(
                         count == 0
-                            ? 'Chụp ít nhất 1 trang để đưa vào quét'
+                            ? 'Bấm Quét tự động T1 → T4 ở trên để bắt đầu'
                             : 'Đưa $count trang vào danh sách quét',
                         style: const TextStyle(fontWeight: FontWeight.w800),
                       ),

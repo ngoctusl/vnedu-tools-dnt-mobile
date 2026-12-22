@@ -695,6 +695,29 @@ class BackgroundPermissionService {
     return null;
   }
 
+  /// Tự động dò mép giấy + đường gáy giữa theo tỉ lệ khóa từ Trang 1 để cắt T2/T3 không cần kéo tay.
+  Future<Map<String, dynamic>?> autoCropDoubleSheetPage({
+    required String base64,
+    required String side, // 'left' (T2) | 'right' (T3)
+    double aspectRatio = 0.707,
+  }) async {
+    if (!Platform.isAndroid || base64.isEmpty) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'autoCropDoubleSheetPage',
+        {
+          'base64': base64,
+          'side': side,
+          'aspectRatio': aspectRatio,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
   /// Chụp ảnh hoặc chọn ảnh bài làm học sinh (JPEG nén <= 1600px, base64).
   Future<Map<String, dynamic>?> pickExamImage({
     String source = 'gallery', // 'camera' | 'gallery'
