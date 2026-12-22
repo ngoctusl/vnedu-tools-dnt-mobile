@@ -67,11 +67,28 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
     }
   }
 
+  bool _appInForeground = true;
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    _appInForeground = state == AppLifecycleState.resumed;
     if (state == AppLifecycleState.resumed && _signing) {
       _triggerImmediateStatusCheck();
     }
+  }
+
+  String _friendlySmartCaHint(String raw, {required int elapsedSec}) {
+    final lower = raw.toLowerCase();
+    if (lower.contains('transaction expired') ||
+        lower.contains('not completed before') ||
+        lower.contains('chưa hoàn tất') ||
+        lower.contains('đang chờ')) {
+      if (elapsedSec < 180) {
+        return 'Đang chờ bạn bấm xác nhận ký trên ứng dụng VNPT SmartCA...';
+      }
+      return 'Giao dịch SmartCA chưa hoàn tất hoặc đã hết hạn. Hãy kiểm tra app SmartCA rồi bấm "Cập nhật".';
+    }
+    return raw;
   }
 
   void _triggerImmediateStatusCheck() {
@@ -712,6 +729,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         final pendingByRole = <int, List<String>>{
           for (final e in submittedByRole.entries) e.key: List<String>.from(e.value),
         };
+        final pollStart = DateTime.now();
 
         for (int round = 0; round < 60; round++) {
           if (_cancelRequested || !mounted) break;
@@ -720,13 +738,16 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
           if (!_forceCheckNow) {
             _pollWakeup = Completer<void>();
+            // Vòng đầu chờ 8s để giáo viên kịp mở SmartCA; các vòng sau kiểm tra mỗi 5s (nếu đang ở SmartCA thì giãn 7s)
+            final waitSec = round == 0 ? 8 : (_appInForeground ? 5 : 7);
             await Future.any([
-              Future.delayed(const Duration(seconds: 5)),
+              Future.delayed(Duration(seconds: waitSec)),
               _pollWakeup!.future,
             ]);
           }
           _forceCheckNow = false;
           if (_cancelRequested || !mounted) break;
+          final elapsedSec = DateTime.now().difference(pollStart).inSeconds;
 
           for (final role in pendingByRole.keys.toList()) {
             final rolePending = pendingByRole[role]!;
@@ -748,7 +769,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
             if (_cancelRequested || !mounted) break;
 
             if (updateRes['ok'] == true) {
-              // vnEdu trả {"success":true,"msg":"Thành Công","data":0} -> đã ký xong
+              // vnEdu trả {"success":true,"msg":"Thành Công","data":0} -> đã ký xong toàn bộ nhóm
               for (final fid in List<String>.from(rolePending)) {
                 rolePending.remove(fid);
                 signedIds.add(int.tryParse(fid) ?? fid);
@@ -758,15 +779,42 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
               }
               continue;
             } else {
-              final hint = (updateRes['error'] ?? '').toString().trim();
-              if (hint.isNotEmpty && mounted) {
-                setState(() => _lastServerHint = hint);
+              final rawHint = (updateRes['error'] ?? '').toString().trim();
+              if (rawHint.isNotEmpty && mounted) {
+                setState(() => _lastServerHint =
+                    _friendlySmartCaHint(rawHint, elapsedSec: elapsedSec));
+              }
+
+              // Nếu gửi cả lô bị báo lỗi 1 phần (VD: "Transaction expired or not completed before"),
+              // chốt riêng từng tệp để các sổ đã duyệt trên SmartCA không bị 1 sổ lỗi chặn lại!
+              if (rolePending.length > 1) {
+                for (final fid in List<String>.from(rolePending)) {
+                  if (_cancelRequested || !mounted) break;
+                  final singleRes = await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
+                    'listId': [int.tryParse(fid) ?? fid],
+                    'check': '1',
+                    'role': role,
+                    'smartcaaccount': acc,
+                  });
+                  if (singleRes['ok'] == true) {
+                    rolePending.remove(fid);
+                    signedIds.add(int.tryParse(fid) ?? fid);
+                  }
+                }
+                if (rolePending.isEmpty) {
+                  if (mounted) {
+                    setState(() => _lastServerHint = 'vnEdu xác nhận đã ký thành công.');
+                  }
+                  continue;
+                }
               }
             }
 
             // Gọi getFileKySoSmartCa với check=1 & smartcaaccount giống F12 để kích hoạt cập nhật version PDF
+            final remainingIds =
+                rolePending.map((e) => int.tryParse(e) ?? e).toList();
             await widget.onBridgeCall('MOBILE_SDTH_GET_FILES', {
-              'listId': listIdsForUpdate,
+              'listId': remainingIds,
               'check': '1',
               'role': role,
               'objectType': '33',
@@ -802,8 +850,13 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
 
           if (mounted) {
             final left = pendingByRole.values.fold<int>(0, (s, l) => s + l.length);
+            final signedSet = signedIds.map((e) => e.toString()).toSet();
             setState(() {
               _signDone = signedIds.length;
+              if (_trangThaiKy == 1 && signedSet.isNotEmpty) {
+                _items.removeWhere((m) => signedSet.contains(_itemId(m)));
+                _selectedIds.removeWhere((k) => signedSet.any((id) => k.endsWith('_$id')));
+              }
               _signProgressText = left == 0
                   ? 'Đã ký số và cập nhật xong ${signedIds.length}/$totalSubmitted tệp!'
                   : 'Đang chờ xác nhận SmartCA (${signedIds.length}/$totalSubmitted đã hoàn tất)...';
@@ -874,12 +927,23 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
       for (final entry in waitingByRole.entries) {
         if (!mounted) break;
         await widget.onBridgeCall('MOBILE_SDTH_CHECK_FILE', {'id': entry.value.first.toString()});
-        await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
+        final batchRes = await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
           'listId': entry.value,
           'check': '1',
           'role': entry.key,
           'smartcaaccount': acc,
         });
+        if (batchRes['ok'] != true && entry.value.length > 1) {
+          for (final fid in entry.value) {
+            if (!mounted) break;
+            await widget.onBridgeCall('MOBILE_SDTH_UPDATE_STATUS', {
+              'listId': [fid],
+              'check': '1',
+              'role': entry.key,
+              'smartcaaccount': acc,
+            });
+          }
+        }
         await widget.onBridgeCall('MOBILE_SDTH_GET_FILES', {
           'listId': entry.value,
           'check': '1',

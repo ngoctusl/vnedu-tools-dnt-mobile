@@ -148,13 +148,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       if (!mounted) return;
       setState(() {
         if (filterCol != null &&
-            const ['all', 'tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(filterCol)) {
+            const ['all', 'tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck', 'dtb', 'nx']
+                .contains(filterCol)) {
           _selectedColFilter = filterCol;
         }
         if (col != null && const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(col)) {
           _aiTargetCol = col;
         }
-        if (_selectedColFilter != 'all') {
+        if (const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(_selectedColFilter)) {
           _aiTargetCol = _selectedColFilter;
         }
         if (confirm != null) _voiceConfirmBeforeSave = confirm;
@@ -199,6 +200,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         return 'GK';
       case 'ck':
         return 'CK';
+      case 'dtb':
+        return 'ĐTB';
+      case 'nx':
+        return 'NX';
       default:
         return colKey.toUpperCase();
     }
@@ -218,6 +223,15 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         return row.gk;
       case 'ck':
         return row.ck;
+      case 'dtb':
+        final minTx = TeacherGradebookService.minTxForSubject(_selectedSubject);
+        if (_sheet?.isCommentOnly == true) {
+          return row.computeCommentRating(requireComplete: true, minTx: minTx);
+        }
+        final dtb = row.computeDtb(requireComplete: true, minTx: minTx);
+        return dtb == null ? '' : dtb.toStringAsFixed(1);
+      case 'nx':
+        return row.nhanXet;
       default:
         return '';
     }
@@ -1807,10 +1821,13 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
           ? 'Kết quả cả năm'
           : 'Điểm TB cả năm';
     }
-    if (_selectedColFilter == 'all') {
+    if (_selectedColFilter == 'all' || _selectedColFilter == 'dtb') {
       return _sheet?.isCommentOnly == true
           ? 'Kết quả $_selectedSemester'
           : 'Điểm TB $_selectedSemester';
+    }
+    if (_selectedColFilter == 'nx') {
+      return 'Nhận xét $_selectedSemester';
     }
     return 'Cột ${_colLabel(_selectedColFilter)}';
   }
@@ -1826,12 +1843,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       final cnDtb = ym['cnDtb'] as double?;
       return cnDtb == null ? '' : cnDtb.toStringAsFixed(1);
     }
-    if (_selectedColFilter == 'all') {
+    if (_selectedColFilter == 'all' || _selectedColFilter == 'dtb') {
       final minTx = TeacherGradebookService.minTxForSubject(_selectedSubject);
       if (sheet.isCommentOnly) {
-        return row.computeCommentRating(requireComplete: false, minTx: minTx);
+        return row.computeCommentRating(requireComplete: true, minTx: minTx);
       }
-      final dtb = row.computeDtb(requireComplete: false, minTx: minTx);
+      final dtb = row.computeDtb(requireComplete: true, minTx: minTx);
       return dtb == null ? '' : dtb.toStringAsFixed(1);
     }
     return _getRowColumnValue(row, _selectedColFilter).trim();
@@ -1839,6 +1856,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
   String _scoreToSpeechVi(String rawVal, {required bool isCommentOnly}) {
     final v = rawVal.trim();
+    if (_selectedColFilter == 'nx' && _selectedSemester != 'CN') {
+      return v.isEmpty ? 'chưa có nhận xét' : v;
+    }
     if (v.isEmpty) return 'chưa có điểm';
     final upper = v.toUpperCase();
     if (isCommentOnly || upper == 'Đ' || upper == 'D' || upper == 'CĐ' || upper == 'CD') {
@@ -4071,7 +4091,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     final row = sheet.rows[index];
 
     String activeCol = initialCol ??
-        (_selectedColFilter != 'all' ? _selectedColFilter : 'tx1');
+        (const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(_selectedColFilter)
+            ? _selectedColFilter
+            : 'tx1');
     HapticFeedback.selectionClick();
     if (mounted) {
       setState(() {
@@ -5132,22 +5154,24 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                             : borderColor,
                       ),
                       items: const [
-                        DropdownMenuItem(
-                            value: 'all', child: Text('Tất cả cột')),
+                        DropdownMenuItem(value: 'all', child: Text('Tất cả')),
                         DropdownMenuItem(value: 'tx1', child: Text('Cột TX1')),
                         DropdownMenuItem(value: 'tx2', child: Text('Cột TX2')),
                         DropdownMenuItem(value: 'tx3', child: Text('Cột TX3')),
                         DropdownMenuItem(value: 'tx4', child: Text('Cột TX4')),
-                        DropdownMenuItem(
-                            value: 'gk', child: Text('Giữa kỳ (GK)')),
-                        DropdownMenuItem(
-                            value: 'ck', child: Text('Cuối kỳ (CK)')),
+                        DropdownMenuItem(value: 'gk', child: Text('Giữa kỳ')),
+                        DropdownMenuItem(value: 'ck', child: Text('Cuối kỳ')),
+                        DropdownMenuItem(value: 'dtb', child: Text('ĐTB')),
+                        DropdownMenuItem(value: 'nx', child: Text('NX')),
                       ],
                       onChanged: (v) {
                         if (v == null) return;
                         setState(() {
                           _selectedColFilter = v;
-                          if (v != 'all') _aiTargetCol = v;
+                          if (const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck']
+                              .contains(v)) {
+                            _aiTargetCol = v;
+                          }
                         });
                         _saveVoicePrefs();
                       },
@@ -5856,7 +5880,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                     .withValues(alpha: 0.25),
                                 highlightColor: const Color(0xFF14B8A6)
                                     .withValues(alpha: 0.12),
-                                onTap: () => _openQuickGradeEditor(idx),
+                                onTap: () => _selectedColFilter == 'nx' ? _openSemesterCommentEditor(idx) : _openQuickGradeEditor(idx),
                                 child: Padding(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 10, vertical: 8),
@@ -5910,6 +5934,28 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                                   color: mutedText,
                                                 ),
                                               ),
+                                            if (_selectedColFilter == 'nx')
+                                              Padding(
+                                                padding: const EdgeInsets.only(top: 2),
+                                                child: Text(
+                                                  row.nhanXet.trim().isNotEmpty
+                                                      ? row.nhanXet.trim()
+                                                      : 'Chạm để nhập nhận xét...',
+                                                  maxLines: 2,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontStyle: row.nhanXet.trim().isEmpty
+                                                        ? FontStyle.italic
+                                                        : FontStyle.normal,
+                                                    color: row.nhanXet.trim().isNotEmpty
+                                                        ? (isDark
+                                                            ? const Color(0xFFE2E8F0)
+                                                            : const Color(0xFF1E293B))
+                                                        : mutedText,
+                                                  ),
+                                                ),
+                                              ),
                                             if (row.ghiChuTam.isNotEmpty)
                                               Text(
                                                 row.ghiChuTam,
@@ -5925,7 +5971,68 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                         ),
                                       ),
                                       const SizedBox(width: 8),
-                                      if (sheet!.isCommentOnly)
+                                      if (_selectedColFilter == 'nx')
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 9, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: hasVal
+                                                ? const Color(0xFF0D9488)
+                                                    .withValues(alpha: 0.16)
+                                                : (isDark
+                                                    ? const Color(0xFF0F172A)
+                                                    : const Color(0xFFF8FAFC)),
+                                            borderRadius:
+                                                BorderRadius.circular(9),
+                                            border: Border.all(
+                                              color: hasVal
+                                                  ? const Color(0xFF14B8A6)
+                                                  : borderColor,
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            hasVal
+                                                ? Icons.edit_note_rounded
+                                                : Icons.add_comment_outlined,
+                                            size: 18,
+                                            color: hasVal
+                                                ? const Color(0xFF14B8A6)
+                                                : mutedText,
+                                          ),
+                                        )
+                                      else if (_selectedColFilter == 'dtb')
+                                        Container(
+                                          constraints:
+                                              const BoxConstraints(minWidth: 56),
+                                          alignment: Alignment.center,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 6),
+                                          decoration: BoxDecoration(
+                                            color: hasVal
+                                                ? badgeColor.withValues(alpha: 0.16)
+                                                : (isDark
+                                                    ? const Color(0xFF0F172A)
+                                                    : const Color(0xFFF8FAFC)),
+                                            borderRadius:
+                                                BorderRadius.circular(9),
+                                            border: Border.all(
+                                              color: hasVal
+                                                  ? badgeColor
+                                                  : borderColor,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            hasVal ? colVal : '—',
+                                            style: TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: hasVal
+                                                  ? badgeColor
+                                                  : mutedText,
+                                            ),
+                                          ),
+                                        )
+                                      else if (sheet!.isCommentOnly)
                                         _buildQuickCommentButtons(
                                           rowIdx: idx,
                                           colKey: _selectedColFilter,
