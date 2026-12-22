@@ -18,6 +18,7 @@ import '../services/background_permission_service.dart';
 import '../services/face_recognition_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/offline_cache_service.dart';
+import '../services/shared_sync_hub_service.dart';
 import 'accounts_screen.dart';
 import '../services/attendance_schedule_service.dart';
 import '../services/auto_activity_log_service.dart';
@@ -1568,11 +1569,22 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     });
 
     try {
-      Future<void> safeStep(Map<String, dynamic> msg, int timeoutSec) async {
+      Future<void> safeStep(
+        Map<String, dynamic> msg,
+        int timeoutSec, {
+        bool forceRefresh = false,
+      }) async {
         try {
-          await _bridge
-              .handleRuntimeMessage(source: 'panel', message: msg)
-              .timeout(Duration(seconds: timeoutSec), onTimeout: () => null);
+          final act = (msg['action'] ?? '').toString();
+          await SharedSyncHubService.instance.runRawOrDedupe(
+            action: act,
+            message: msg,
+            forceRefresh: forceRefresh,
+            fetcher: () => _bridge
+                .handleRuntimeMessage(source: 'panel', message: msg)
+                .timeout(Duration(seconds: timeoutSec), onTimeout: () => null),
+          );
+          SharedSyncHubService.instance.notifyMutation(act);
         } catch (e) {
           debugPrint('Quick sync [$scope] ${msg['action']} warning: $e');
         }
@@ -2696,12 +2708,24 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       return {'ok': false, 'error': 'Không kết nối được phiên vnEdu.'};
     }
 
-    var result = await invokeOnce();
-    if (_isAuthOrResourceError(result)) {
-      final relogged = await _ensureVnEduLoggedInSilently(forceReload: true);
-      if (relogged && mounted) {
-        result = await invokeOnce();
+    Future<Map<String, dynamic>> invokeWithAuthRetry() async {
+      var res = await invokeOnce();
+      if (_isAuthOrResourceError(res)) {
+        final relogged = await _ensureVnEduLoggedInSilently(forceReload: true);
+        if (relogged && mounted) {
+          res = await invokeOnce();
+        }
       }
+      return res;
+    }
+
+    final result = await SharedSyncHubService.instance.runOrDedupe(
+      action: action,
+      payload: payload,
+      fetcher: invokeWithAuthRetry,
+    );
+    if (result['ok'] == true || result['success'] == true) {
+      SharedSyncHubService.instance.notifyMutation(action);
     }
     return result;
   }
@@ -4176,8 +4200,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                   _settings = settings;
                 });
               },
-              onLoginNow: (clearCookies) =>
-                  _openSsoLogin(clearCookiesFirst: clearCookies),
+              onLoginNow: (clearCookies) {
+                if (clearCookies) {
+                  SharedSyncHubService.instance.clearAll();
+                }
+                _openSsoLogin(clearCookiesFirst: clearCookies);
+              },
             ),
 
             // 5: Chức năng mở rộng tích hợp
