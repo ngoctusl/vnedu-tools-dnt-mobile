@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -51,20 +52,37 @@ class BackgroundPermissionService {
 
   void Function(String tab)? _onOpenTab;
   bool _handlerRegistered = false;
+  final StreamController<Map<String, dynamic>> _speechEventController =
+      StreamController<Map<String, dynamic>>.broadcast();
+
+  Stream<Map<String, dynamic>> get speechEvents => _speechEventController.stream;
+
+  void _ensureChannelHandler() {
+    if (_handlerRegistered) return;
+    _handlerRegistered = true;
+    _channel.setMethodCallHandler((call) async {
+      if (call.method == 'onOpenTab') {
+        final tab = (call.arguments ?? '').toString().trim();
+        if (tab.isNotEmpty) {
+          _onOpenTab?.call(tab);
+        }
+      } else if (call.method == 'onSpeechEvent') {
+        if (call.arguments is Map) {
+          final map = <String, dynamic>{};
+          (call.arguments as Map).forEach((k, v) {
+            map[k.toString()] = v;
+          });
+          if (!_speechEventController.isClosed) {
+            _speechEventController.add(map);
+          }
+        }
+      }
+    });
+  }
 
   void setOnOpenTabListener(void Function(String tab)? listener) {
     _onOpenTab = listener;
-    if (!_handlerRegistered) {
-      _handlerRegistered = true;
-      _channel.setMethodCallHandler((call) async {
-        if (call.method == 'onOpenTab') {
-          final tab = (call.arguments ?? '').toString().trim();
-          if (tab.isNotEmpty) {
-            _onOpenTab?.call(tab);
-          }
-        }
-      });
-    }
+    _ensureChannelHandler();
   }
 
   Future<String?> consumePendingOpenTab() async {
@@ -896,6 +914,34 @@ class BackgroundPermissionService {
       await openAppNotificationSettings();
     }
     return checkStatus();
+  }
+
+  Future<Map<String, dynamic>> startLiveSpeechVi() async {
+    if (!Platform.isAndroid) {
+      return {'ok': false, 'error': 'Chỉ hỗ trợ nhập giọng nói trên Android.'};
+    }
+    _ensureChannelHandler();
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'startLiveSpeechVi',
+      );
+      if (res == null) {
+        return {'ok': false, 'error': 'Không khởi động được nhận diện giọng nói.'};
+      }
+      return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {
+        'ok': false,
+        'error': 'Không mở được micro nhận diện giọng nói: $e',
+      };
+    }
+  }
+
+  Future<void> stopLiveSpeechVi({bool cancel = false}) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _channel.invokeMethod('stopLiveSpeechVi', {'cancel': cancel});
+    } catch (_) {}
   }
 
   Future<Map<String, dynamic>> recognizeSpeechVi({

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -338,10 +339,45 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
   String _cleanSpokenName(String raw) {
     var s = raw.trim().toLowerCase();
-    s = s.replaceAll(RegExp(r'^(em|bạn|ban|học sinh|hoc sinh|hs|cho|ghi|nhập|nhap)\s+'), '');
-    s = s.replaceAll(RegExp(r'\s+(được|duoc|là|la|điểm|diem|cho|chấm|cham)$'), '');
     s = s.replaceAll(RegExp(r'[^\p{L}\s]', unicode: true), ' ');
+    s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
+    s = s.replaceAll(
+      RegExp(
+        r'^(?:(?:và|va|rồi|roi|tiếp theo|tiep theo|tiếp|tiep|còn|con|em|bạn|ban|học sinh|hoc sinh|hs|cho|ghi|nhập|nhap)\s+)+',
+      ),
+      '',
+    );
+    s = s.replaceAll(
+      RegExp(r'(?:\s+(?:được|duoc|là|la|điểm|diem|cho|chấm|cham))+$'),
+      '',
+    );
     return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  bool _isEditDistanceAtMost1(String a, String b) {
+    final la = a.length;
+    final lb = b.length;
+    if ((la - lb).abs() > 1) return false;
+    int i = 0, j = 0, edits = 0;
+    while (i < la && j < lb) {
+      if (a.codeUnitAt(i) == b.codeUnitAt(j)) {
+        i++;
+        j++;
+      } else {
+        edits++;
+        if (edits > 1) return false;
+        if (la > lb) {
+          i++;
+        } else if (lb > la) {
+          j++;
+        } else {
+          i++;
+          j++;
+        }
+      }
+    }
+    if (i < la || j < lb) edits++;
+    return edits <= 1;
   }
 
   List<int> _matchStudentsBySpokenName(
@@ -385,6 +421,21 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         score = 60;
       }
       if (score > 0) scored.add(MapEntry(i, score));
+    }
+    if (scored.isEmpty && qTokens.length == 1 && normQuery.length >= 2) {
+      for (int i = 0; i < rows.length; i++) {
+        final r = rows[i];
+        if (_voiceOnlyUnscored && _getScoreForCol(r, _aiTargetCol).trim().isNotEmpty) {
+          continue;
+        }
+        final fullNorm = OfflineCacheService.normalizeVn(r.hoTen.trim().toLowerCase()).trim();
+        if (fullNorm.isEmpty) continue;
+        final rTokens = fullNorm.split(' ').where((e) => e.isNotEmpty).toList();
+        final lastToken = rTokens.isNotEmpty ? rTokens.last : '';
+        if (lastToken.length >= 2 && _isEditDistanceAtMost1(normQuery, lastToken)) {
+          scored.add(MapEntry(i, 50));
+        }
+      }
     }
     if (scored.isEmpty) return const [];
     scored.sort((a, b) => b.value.compareTo(a.value));
@@ -547,11 +598,45 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     }
 
     final drafts = <_VoiceDraftEntry>[];
+    final scrollCtrl = ScrollController();
     String lastTranscript = '';
+    String livePartialText = '';
     bool listening = false;
+    bool continuousMode = false;
     bool didAutoListen = false;
+    bool sheetClosed = false;
+    int utteranceId = 0;
+    double micLevel = 0.0;
+    Timer? restartTimer;
+    StreamSubscription<Map<String, dynamic>>? speechSub;
+    StateSetter? modalSetState;
 
-    void appendParsedFromMatches(List<String> rawMatches, StateSetter setModalState) {
+    void safeModalUpdate(VoidCallback fn) {
+      if (sheetClosed) return;
+      fn();
+      try {
+        modalSetState?.call(() {});
+      } catch (_) {}
+    }
+
+    void scrollDraftsToBottom() {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (sheetClosed || !scrollCtrl.hasClients) return;
+        try {
+          scrollCtrl.animateTo(
+            scrollCtrl.position.maxScrollExtent,
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOut,
+          );
+        } catch (_) {}
+      });
+    }
+
+    void syncLiveUtterance(
+      List<String> rawMatches, {
+      required bool isFinal,
+    }) {
+      if (rawMatches.isEmpty) return;
       List<Map<String, String>> bestEntries = const [];
       String bestRaw = rawMatches.first;
       for (final cand in rawMatches) {
@@ -564,86 +649,220 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
           bestRaw = cand;
         }
       }
-      lastTranscript = bestRaw;
-      if (bestEntries.isEmpty) {
-        _toast(
-          'Nghe được: "$bestRaw" nhưng chưa tách được cặp Tên + điểm.',
-          isError: true,
-        );
-        setModalState(() {});
-        return;
+
+      if (isFinal) {
+        lastTranscript = bestRaw;
+        livePartialText = '';
+      } else {
+        livePartialText = bestRaw;
       }
 
-      // Dùng cột hiện đang chọn trong bảng
+      bool addedNewRow = false;
       final prevTarget = _aiTargetCol;
       _aiTargetCol = targetCol;
-      for (final item in bestEntries) {
+
+      for (int slotIdx = 0; slotIdx < bestEntries.length; slotIdx++) {
+        final item = bestEntries[slotIdx];
         final spoken = item['name'] ?? '';
         final score = item['score'] ?? '';
         final cands = _matchStudentsBySpokenName(sheet.rows, spoken);
         final int? pickedIdx = cands.isNotEmpty ? cands.first : null;
-        // Nếu học sinh đã có trong bảng nháp thì cập nhật điểm mới thay vì tạo dòng trùng
+
+        // 1) Nếu đã có dòng live của đúng lượt nói & vị trí này -> cập nhật tại chỗ (tránh trùng dòng khi ASR chỉnh lại)
+        final liveIdx = drafts.indexWhere(
+          (d) => d.utteranceId == utteranceId && d.slotIndex == slotIdx,
+        );
+        if (liveIdx >= 0) {
+          final d = drafts[liveIdx];
+          if (!d.userEdited) {
+            d.spokenName = spoken;
+            d.candidates = cands;
+            d.studentIdx = pickedIdx;
+            if (d.scoreCtrl.text != score) {
+              d.scoreCtrl.text = score;
+            }
+            d.selected = pickedIdx != null;
+          }
+          continue;
+        }
+
+        // 2) Nếu học sinh đã có từ lượt nói trước (chưa sửa tay) -> cập nhật điểm mới
         final existingIdx = pickedIdx != null
             ? drafts.indexWhere((d) => d.studentIdx == pickedIdx)
             : -1;
         if (existingIdx >= 0) {
-          drafts[existingIdx].scoreCtrl.text = score;
-          drafts[existingIdx].selected = true;
-        } else {
-          drafts.add(
-            _VoiceDraftEntry(
-              spokenName: spoken,
-              candidates: cands,
-              studentIdx: pickedIdx,
-              initialScore: score,
-              selected: pickedIdx != null,
-            ),
+          final d = drafts[existingIdx];
+          if (!d.userEdited) {
+            d.scoreCtrl.text = score;
+            d.selected = true;
+          }
+          continue;
+        }
+
+        // 3) Thêm ngay học sinh mới vào bảng tạm ngay khi vừa đọc xong tên + điểm!
+        drafts.add(
+          _VoiceDraftEntry(
+            spokenName: spoken,
+            candidates: cands,
+            studentIdx: pickedIdx,
+            initialScore: score,
+            selected: pickedIdx != null,
+            utteranceId: utteranceId,
+            slotIndex: slotIdx,
+          ),
+        );
+        addedNewRow = true;
+      }
+
+      // Nếu đang partial và ASR gộp lại ít cặp hơn, dọn bớt slot thừa chưa sửa của lượt hiện tại
+      if (!isFinal) {
+        for (int k = drafts.length - 1; k >= 0; k--) {
+          final d = drafts[k];
+          if (d.utteranceId == utteranceId &&
+              d.slotIndex >= bestEntries.length &&
+              !d.userEdited) {
+            d.dispose();
+            drafts.removeAt(k);
+          }
+        }
+      }
+
+      _aiTargetCol = prevTarget;
+      safeModalUpdate(() {});
+      if (addedNewRow) {
+        scrollDraftsToBottom();
+      }
+    }
+
+    Future<void> beginListeningSegment() async {
+      if (sheetClosed || !mounted) return;
+      restartTimer?.cancel();
+      utteranceId++;
+      safeModalUpdate(() {
+        listening = true;
+        livePartialText = '';
+        micLevel = 0.0;
+      });
+      if (mounted) setState(() => _voiceListening = true);
+
+      final res = await _bg.startLiveSpeechVi();
+      if (sheetClosed || !mounted) {
+        await _bg.stopLiveSpeechVi(cancel: true);
+        return;
+      }
+      if (res['ok'] != true) {
+        continuousMode = false;
+        safeModalUpdate(() {
+          listening = false;
+          micLevel = 0.0;
+        });
+        if (mounted) setState(() => _voiceListening = false);
+        if (res['cancelled'] != true) {
+          _toast(
+            (res['error'] ?? 'Không khởi động được micro nhận diện giọng nói.')
+                .toString(),
+            isError: true,
           );
         }
       }
-      _aiTargetCol = prevTarget;
-      setModalState(() {});
+    }
+
+    Future<void> stopListeningNow() async {
+      restartTimer?.cancel();
+      continuousMode = false;
+      safeModalUpdate(() {
+        listening = false;
+        livePartialText = '';
+        micLevel = 0.0;
+      });
+      if (mounted) setState(() => _voiceListening = false);
+      await _bg.stopLiveSpeechVi(cancel: true);
     }
 
     Future<void> triggerMic(StateSetter setModalState) async {
-      if (listening) return;
-      setModalState(() => listening = true);
-      if (mounted) setState(() => _voiceListening = true);
-      try {
-        final colName = _colLabel(targetCol);
-        final res = await _bg.recognizeSpeechVi(
-          prompt: sheet.isCommentOnly
-              ? 'Cột $colName: Đọc nhiều HS (VD: Anh đạt, Tấn chưa đạt)'
-              : 'Cột $colName: Đọc nhiều HS (VD: Anh 8, Tấn 6 phẩy 5, Dương 7)',
-        );
-        if (!mounted) return;
-        if (res['ok'] != true) {
-          if (res['cancelled'] != true) {
-            _toast(
-              (res['error'] ?? 'Không nhận diện được giọng nói.').toString(),
-              isError: true,
-            );
-          }
-          return;
-        }
-        final rawMatches = (res['matches'] is List)
-            ? (res['matches'] as List)
+      modalSetState = setModalState;
+      if (listening || continuousMode) {
+        await stopListeningNow();
+        return;
+      }
+      continuousMode = true;
+      await beginListeningSegment();
+    }
+
+    speechSub = _bg.speechEvents.listen((ev) {
+      if (sheetClosed || !mounted) return;
+      final type = (ev['type'] ?? '').toString();
+      if (type == 'ready') {
+        safeModalUpdate(() => listening = true);
+      } else if (type == 'rms') {
+        final rawRms = (ev['rms'] is num) ? (ev['rms'] as num).toDouble() : 0.0;
+        final norm = ((rawRms + 2.0) / 12.0).clamp(0.0, 1.0);
+        safeModalUpdate(() => micLevel = norm);
+      } else if (type == 'partial') {
+        final rawMatches = (ev['matches'] is List)
+            ? (ev['matches'] as List)
                 .map((e) => e.toString().trim())
                 .where((e) => e.isNotEmpty)
                 .toList()
             : <String>[];
-        if (rawMatches.isEmpty) {
-          _toast('Không nghe rõ. Hãy bấm micro để đọc lại.', isError: true);
+        if (rawMatches.isEmpty && (ev['text'] ?? '').toString().trim().isNotEmpty) {
+          rawMatches.add(ev['text'].toString().trim());
+        }
+        syncLiveUtterance(rawMatches, isFinal: false);
+      } else if (type == 'final') {
+        final rawMatches = (ev['matches'] is List)
+            ? (ev['matches'] as List)
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
+            : <String>[];
+        if (rawMatches.isEmpty && (ev['text'] ?? '').toString().trim().isNotEmpty) {
+          rawMatches.add(ev['text'].toString().trim());
+        }
+        if (rawMatches.isNotEmpty) {
+          syncLiveUtterance(rawMatches, isFinal: true);
+        }
+        if (continuousMode && !sheetClosed) {
+          restartTimer?.cancel();
+          restartTimer = Timer(const Duration(milliseconds: 220), () {
+            if (continuousMode && !sheetClosed) {
+              beginListeningSegment();
+            }
+          });
+        } else {
+          safeModalUpdate(() {
+            listening = false;
+            micLevel = 0.0;
+          });
+          if (mounted) setState(() => _voiceListening = false);
+        }
+      } else if (type == 'error') {
+        final code = (ev['code'] is num) ? (ev['code'] as num).toInt() : -1;
+        // ERROR_NO_MATCH (7) hoặc ERROR_SPEECH_TIMEOUT (6): tự nghe tiếp nếu chưa bấm Dừng
+        if ((code == 6 || code == 7) && continuousMode && !sheetClosed) {
+          safeModalUpdate(() {
+            livePartialText = '';
+            micLevel = 0.0;
+          });
+          restartTimer?.cancel();
+          restartTimer = Timer(const Duration(milliseconds: 300), () {
+            if (continuousMode && !sheetClosed) {
+              beginListeningSegment();
+            }
+          });
           return;
         }
-        appendParsedFromMatches(rawMatches, setModalState);
-      } finally {
-        if (mounted) {
-          setState(() => _voiceListening = false);
-          setModalState(() => listening = false);
-        }
+        continuousMode = false;
+        safeModalUpdate(() {
+          listening = false;
+          livePartialText = '';
+          micLevel = 0.0;
+        });
+        if (mounted) setState(() => _voiceListening = false);
+        final msg = (ev['message'] ?? 'Lỗi nhận diện giọng nói.').toString();
+        _toast(msg, isError: true);
       }
-    }
+    });
 
     Future<int?> pickAnyStudent(BuildContext sheetCtx, String spokenName) async {
       String q = '';
@@ -765,10 +984,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
         return StatefulBuilder(
           builder: (ctx, setModalState) {
+            modalSetState = setModalState;
             if (!didAutoListen) {
               didAutoListen = true;
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (ctx.mounted) triggerMic(setModalState);
+                if (ctx.mounted && !sheetClosed) {
+                  continuousMode = true;
+                  beginListeningSegment();
+                }
               });
             }
 
@@ -873,31 +1096,71 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       ),
                     ),
 
-                    // ── Câu vừa nghe được (nếu có) ──
-                    if (lastTranscript.isNotEmpty)
+                    // ── Thanh trạng thái nghe trực tiếp (không hiện popup Google) ──
+                    if (listening ||
+                        continuousMode ||
+                        livePartialText.isNotEmpty ||
+                        lastTranscript.isNotEmpty)
                       Container(
                         margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
                         padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 7),
+                            horizontal: 10, vertical: 8),
                         decoration: BoxDecoration(
-                          color: cardBg,
+                          color: (listening || continuousMode)
+                              ? const Color(0xFF0D9488).withValues(alpha: 0.14)
+                              : cardBg,
                           borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: borderColor),
+                          border: Border.all(
+                            color: (listening || continuousMode)
+                                ? const Color(0xFF14B8A6).withValues(
+                                    alpha: 0.45 + micLevel * 0.45)
+                                : borderColor,
+                          ),
                         ),
                         child: Row(
                           children: [
-                            Icon(Icons.graphic_eq_rounded,
-                                size: 15, color: mutedText),
-                            const SizedBox(width: 6),
+                            Container(
+                              width: 24,
+                              height: 24,
+                              decoration: BoxDecoration(
+                                shape: BoxShape.circle,
+                                color: (listening || continuousMode)
+                                    ? const Color(0xFF14B8A6).withValues(
+                                        alpha: 0.18 + micLevel * 0.35)
+                                    : Colors.transparent,
+                              ),
+                              child: Icon(
+                                (listening || continuousMode)
+                                    ? Icons.graphic_eq_rounded
+                                    : Icons.history_rounded,
+                                size: 15,
+                                color: (listening || continuousMode)
+                                    ? const Color(0xFF14B8A6)
+                                    : mutedText,
+                              ),
+                            ),
+                            const SizedBox(width: 8),
                             Expanded(
                               child: Text(
-                                '"$lastTranscript"',
+                                livePartialText.isNotEmpty
+                                    ? '"$livePartialText..."'
+                                    : ((listening || continuousMode)
+                                        ? 'Đang nghe trực tiếp... Đọc tên và điểm (VD: Minh Anh 8, Ánh 7, Cử 6)'
+                                        : '"$lastTranscript"'),
                                 maxLines: 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: TextStyle(
                                   fontSize: 12,
-                                  fontStyle: FontStyle.italic,
-                                  color: mutedText,
+                                  fontStyle: livePartialText.isNotEmpty ||
+                                          !(listening || continuousMode)
+                                      ? FontStyle.italic
+                                      : FontStyle.normal,
+                                  fontWeight: livePartialText.isNotEmpty
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: (listening || continuousMode)
+                                      ? const Color(0xFF2DD4BF)
+                                      : mutedText,
                                 ),
                               ),
                             ),
@@ -910,6 +1173,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                   }
                                   drafts.clear();
                                   lastTranscript = '';
+                                  livePartialText = '';
                                   setModalState(() {});
                                 },
                                 child: Padding(
@@ -1002,9 +1266,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                   children: [
                                     InkWell(
                                       borderRadius: BorderRadius.circular(44),
-                                      onTap: listening
-                                          ? null
-                                          : () => triggerMic(setModalState),
+                                      onTap: () => triggerMic(setModalState),
                                       child: Container(
                                         width: 82,
                                         height: 82,
@@ -1054,6 +1316,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                               ),
                             )
                           : ListView.separated(
+                              controller: scrollCtrl,
                               padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
                               itemCount: drafts.length,
                               separatorBuilder: (_, __) =>
@@ -1098,8 +1361,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                           visualDensity: VisualDensity.compact,
                                           onChanged: isUnmatched
                                               ? null
-                                              : (v) => setModalState(
-                                                  () => d.selected = v ?? false),
+                                              : (v) => setModalState(() {
+                                                    d.selected = v ?? false;
+                                                    d.userEdited = true;
+                                                  }),
                                         ),
                                       ),
                                       const SizedBox(width: 6),
@@ -1120,6 +1385,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                                     setModalState(() {
                                                       d.studentIdx = picked;
                                                       d.selected = true;
+                                                      d.userEdited = true;
                                                     });
                                                   }
                                                 },
@@ -1178,6 +1444,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                                     setModalState(() {
                                                       d.studentIdx = v;
                                                       d.selected = true;
+                                                      d.userEdited = true;
                                                     });
                                                   },
                                                 ),
@@ -1192,6 +1459,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                                     setModalState(() {
                                                       d.studentIdx = picked;
                                                       d.selected = true;
+                                                      d.userEdited = true;
                                                     });
                                                   }
                                                 },
@@ -1248,6 +1516,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                                   .toUpperCase();
                                               d.scoreCtrl.text =
                                                   cur == 'Đ' ? 'CĐ' : 'Đ';
+                                              d.userEdited = true;
                                             });
                                           },
                                           child: Container(
@@ -1316,8 +1585,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                                     BorderRadius.circular(8),
                                               ),
                                             ),
-                                            onChanged: (_) =>
-                                                setModalState(() {}),
+                                            onChanged: (_) => setModalState(() {
+                                                  d.userEdited = true;
+                                                }),
                                           ),
                                         ),
                                       SizedBox(
@@ -1353,10 +1623,16 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         children: [
                           Expanded(
                             child: OutlinedButton.icon(
-                              onPressed: listening
-                                  ? null
-                                  : () => triggerMic(setModalState),
+                              onPressed: () => triggerMic(setModalState),
                               style: OutlinedButton.styleFrom(
+                                foregroundColor: (listening || continuousMode)
+                                    ? Colors.red.shade400
+                                    : const Color(0xFF14B8A6),
+                                side: BorderSide(
+                                  color: (listening || continuousMode)
+                                      ? Colors.red.shade400
+                                      : const Color(0xFF14B8A6),
+                                ),
                                 padding:
                                     const EdgeInsets.symmetric(vertical: 12),
                                 shape: RoundedRectangleBorder(
@@ -1364,14 +1640,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                 ),
                               ),
                               icon: Icon(
-                                listening
-                                    ? Icons.hearing_rounded
+                                (listening || continuousMode)
+                                    ? Icons.stop_circle_outlined
                                     : Icons.mic_rounded,
                                 size: 18,
                               ),
                               label: Text(
-                                listening
-                                    ? 'Đang nghe...'
+                                (listening || continuousMode)
+                                    ? 'Dừng nghe'
                                     : (drafts.isEmpty
                                         ? 'Bấm đọc điểm'
                                         : 'Đọc thêm'),
@@ -1435,6 +1711,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       },
     );
 
+    sheetClosed = true;
+    restartTimer?.cancel();
+    await speechSub.cancel();
+    await _bg.stopLiveSpeechVi(cancel: true);
+    if (mounted && _voiceListening) {
+      setState(() => _voiceListening = false);
+    }
+    scrollCtrl.dispose();
     for (final d in drafts) {
       d.dispose();
     }
@@ -5838,10 +6122,13 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
 
 class _VoiceDraftEntry {
-  final String spokenName;
-  final List<int> candidates;
+  String spokenName;
+  List<int> candidates;
   int? studentIdx;
   bool selected;
+  final int utteranceId;
+  final int slotIndex;
+  bool userEdited;
   final TextEditingController scoreCtrl;
 
   _VoiceDraftEntry({
@@ -5850,6 +6137,9 @@ class _VoiceDraftEntry {
     required this.studentIdx,
     required String initialScore,
     required this.selected,
+    this.utteranceId = 0,
+    this.slotIndex = 0,
+    this.userEdited = false,
   }) : scoreCtrl = TextEditingController(text: initialScore);
 
   void dispose() {

@@ -108,7 +108,8 @@ def configure_android():
                 '    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>\n'
                 '    <uses-permission android:name="android.permission.VIBRATE"/>\n'
                 '    <uses-permission android:name="android.permission.WAKE_LOCK"/>\n'
-                '    <uses-permission android:name="android.permission.CAMERA"/>\n\n'
+                '    <uses-permission android:name="android.permission.CAMERA"/>\n'
+                '    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n\n'
                 "    <application",
                 1,
             )
@@ -149,6 +150,9 @@ def configure_android():
                 '        <intent>\n'
                 '            <action android:name="android.intent.action.TTS_SERVICE" />\n'
                 '        </intent>\n'
+                '        <intent>\n'
+                '            <action android:name="android.speech.RecognitionService" />\n'
+                '        </intent>\n'
                 '    </queries>\n'
                 '</manifest>'
             )
@@ -157,6 +161,21 @@ def configure_android():
             text = text.replace(
                 "<application",
                 '    <uses-permission android:name="android.permission.CAMERA"/>\n    <application',
+                1,
+            )
+        if "android.permission.RECORD_AUDIO" not in text:
+            text = text.replace(
+                "<application",
+                '    <uses-permission android:name="android.permission.RECORD_AUDIO"/>\n    <application',
+                1,
+            )
+        if "android.speech.RecognitionService" not in text and "</queries>" in text:
+            text = text.replace(
+                "</queries>",
+                '        <intent>\n'
+                '            <action android:name="android.speech.RecognitionService" />\n'
+                '        </intent>\n'
+                '    </queries>',
                 1,
             )
         if "FaceScanActivity" not in text:
@@ -497,8 +516,12 @@ import androidx.core.content.ContextCompat
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.speech.RecognitionListener
+import android.speech.RecognizerIntent
+import android.speech.SpeechRecognizer
 import org.json.JSONObject
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -518,6 +541,10 @@ class MainActivity : FlutterActivity() {{
     private var pendingPickExamImageResult: MethodChannel.Result? = null
     private var pendingPickRubricFileResult: MethodChannel.Result? = null
     private var pendingSpeechResult: MethodChannel.Result? = null
+    private var pendingAudioPermResult: MethodChannel.Result? = null
+    private var liveSpeechRecognizer: SpeechRecognizer? = null
+    private var liveSpeechActive: Boolean = false
+    private var liveSpeechLastRmsMs: Long = 0L
     private var pendingCameraPhotoUri: android.net.Uri? = null
     private val reqDeviceAuth = 4099
     private val reqFaceScan = 4100
@@ -531,12 +558,130 @@ class MainActivity : FlutterActivity() {{
     private val reqCaptureExamImage = 4107
     private val reqPickRubricFile = 4108
     private val reqSpeechVi = 4109
+    private val reqRecordAudio = 4110
     private val faceExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
     private var faceEmbedder: FaceEmbedder? = null
     @Volatile
     private var offlineOcrEngine: OfflineExamOcrEngine? = null
+
+    private fun emitSpeechEvent(payload: Map<String, Any?>) {{
+        mainHandler.post {{
+            try {{
+                methodChannel?.invokeMethod("onSpeechEvent", payload)
+            }} catch (_: Throwable) {{}}
+        }}
+    }}
+
+    private fun destroyLiveSpeech() {{
+        try {{
+            liveSpeechRecognizer?.cancel()
+        }} catch (_: Throwable) {{}}
+        try {{
+            liveSpeechRecognizer?.destroy()
+        }} catch (_: Throwable) {{}}
+        liveSpeechRecognizer = null
+        liveSpeechActive = false
+    }}
+
+    private fun startLiveSpeechInternal(result: MethodChannel.Result?) {{
+        try {{
+            if (!SpeechRecognizer.isRecognitionAvailable(this)) {{
+                result?.success(mapOf("ok" to false, "error" to "Thiết bị chưa bật dịch vụ nhận diện giọng nói Google."))
+                return
+            }}
+            destroyLiveSpeech()
+            val sr = SpeechRecognizer.createSpeechRecognizer(this)
+            sr.setRecognitionListener(object : RecognitionListener {{
+                override fun onReadyForSpeech(params: Bundle?) {{
+                    liveSpeechActive = true
+                    emitSpeechEvent(mapOf("type" to "ready"))
+                }}
+
+                override fun onBeginningOfSpeech() {{
+                    emitSpeechEvent(mapOf("type" to "speech_start"))
+                }}
+
+                override fun onRmsChanged(rmsdB: Float) {{
+                    val now = System.currentTimeMillis()
+                    if (now - liveSpeechLastRmsMs >= 90L) {{
+                        liveSpeechLastRmsMs = now
+                        emitSpeechEvent(mapOf("type" to "rms", "rms" to rmsdB.toDouble()))
+                    }}
+                }}
+
+                override fun onBufferReceived(buffer: ByteArray?) {{}}
+
+                override fun onEndOfSpeech() {{
+                    emitSpeechEvent(mapOf("type" to "speech_end"))
+                }}
+
+                override fun onError(error: Int) {{
+                    liveSpeechActive = false
+                    val msg = when (error) {{
+                        SpeechRecognizer.ERROR_NO_MATCH -> "Không nghe rõ giọng nói."
+                        SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Hết thời gian chờ giọng nói."
+                        SpeechRecognizer.ERROR_AUDIO -> "Lỗi thu âm micro."
+                        SpeechRecognizer.ERROR_NETWORK,
+                        SpeechRecognizer.ERROR_NETWORK_TIMEOUT -> "Lỗi mạng khi nhận diện giọng nói."
+                        SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Chưa cấp quyền Micro cho ứng dụng."
+                        SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "Bộ nhận diện giọng nói đang bận."
+                        else -> "Lỗi nhận diện giọng nói ($error)."
+                    }}
+                    emitSpeechEvent(mapOf("type" to "error", "code" to error, "message" to msg))
+                }}
+
+                override fun onResults(results: Bundle?) {{
+                    liveSpeechActive = false
+                    val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.map {{ it.trim() }}
+                        ?.filter {{ it.isNotEmpty() }}
+                        ?: emptyList()
+                    emitSpeechEvent(mapOf(
+                        "type" to "final",
+                        "text" to (matches.firstOrNull() ?: ""),
+                        "matches" to matches
+                    ))
+                }}
+
+                override fun onPartialResults(partialResults: Bundle?) {{
+                    val matches = partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
+                        ?.map {{ it.trim() }}
+                        ?.filter {{ it.isNotEmpty() }}
+                        ?: emptyList()
+                    if (matches.isNotEmpty()) {{
+                        emitSpeechEvent(mapOf(
+                            "type" to "partial",
+                            "text" to matches.first(),
+                            "matches" to matches
+                        ))
+                    }}
+                }}
+
+                override fun onEvent(eventType: Int, params: Bundle?) {{}}
+            }})
+
+            val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {{
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE, "vi-VN")
+                putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "vi-VN")
+                putExtra(RecognizerIntent.EXTRA_ONLY_RETURN_LANGUAGE_PREFERENCE, true)
+                putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
+                putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+                putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+            }}
+            liveSpeechRecognizer = sr
+            liveSpeechActive = true
+            sr.startListening(intent)
+            result?.success(mapOf("ok" to true))
+        }} catch (e: Throwable) {{
+            destroyLiveSpeech()
+            result?.success(mapOf("ok" to false, "error" to (e.message ?: "Không khởi động được micro nhận diện giọng nói.")))
+        }}
+    }}
 
     private fun launchApkInstallerDirect(path: String): String {{
         return try {{
@@ -1622,6 +1767,37 @@ class MainActivity : FlutterActivity() {{
                             result.success(mapOf("ok" to false, "error" to (e.message ?: "Không mở được máy ảnh/thư viện")))
                         }}
                     }}
+                    "startLiveSpeechVi" -> {{
+                        mainHandler.post {{
+                            val hasPerm = Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+                                ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (!hasPerm) {{
+                                pendingAudioPermResult?.success(mapOf("ok" to false, "cancelled" to true))
+                                pendingAudioPermResult = result
+                                ActivityCompat.requestPermissions(
+                                    this,
+                                    arrayOf(Manifest.permission.RECORD_AUDIO),
+                                    reqRecordAudio
+                                )
+                            }} else {{
+                                startLiveSpeechInternal(result)
+                            }}
+                        }}
+                    }}
+                    "stopLiveSpeechVi" -> {{
+                        val cancel = call.argument<Boolean>("cancel") ?: false
+                        mainHandler.post {{
+                            if (cancel) {{
+                                destroyLiveSpeech()
+                            }} else {{
+                                try {{
+                                    liveSpeechRecognizer?.stopListening()
+                                }} catch (_: Throwable) {{}}
+                                liveSpeechActive = false
+                            }}
+                            result.success(true)
+                        }}
+                    }}
                     "recognizeSpeechVi" -> {{
                         try {{
                             pendingSpeechResult?.success(mapOf("ok" to false, "cancelled" to true))
@@ -2064,6 +2240,30 @@ class MainActivity : FlutterActivity() {{
             return
         }}
         super.onActivityResult(requestCode, resultCode, data)
+    }}
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {{
+        if (requestCode == reqRecordAudio) {{
+            val pending = pendingAudioPermResult
+            pendingAudioPermResult = null
+            val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+            if (granted) {{
+                startLiveSpeechInternal(pending)
+            }} else {{
+                pending?.success(mapOf("ok" to false, "error" to "Bạn cần cấp quyền Micro để nhập điểm bằng giọng nói."))
+            }}
+            return
+        }}
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    }}
+
+    override fun onDestroy() {{
+        destroyLiveSpeech()
+        super.onDestroy()
     }}
 }}
 """
