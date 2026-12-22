@@ -5804,67 +5804,448 @@
       };
     };
 
-    // 3. Quét song song SĐB từng lớp (concurrency = 6 để nhanh và không quá tải vnEdu)
+    // 3. Quét TRỰC TIẾP Lịch báo giảng (LBG) toàn trường của toàn bộ giáo viên
     const uidPart = uid ? `&my_user_id=${encodeURIComponent(uid)}` : '';
     const dayDates = {};
+    const normClassKey = (s) => String(s || '').trim().toUpperCase().replace(/^LỚP\s+/i, '').replace(/\s+/g, '');
+    const normVnSimple = (s) => String(s || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/Đ/g, 'D')
+      .toLowerCase()
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    const expandTableMatrix = (table) => {
+      const matrix = [];
+      const rows = Array.from(table.querySelectorAll('tr'));
+      for (let r = 0; r < rows.length; r++) {
+        if (!matrix[r]) matrix[r] = [];
+        const cells = Array.from(rows[r].children).filter((el) => el.tagName === 'TD' || el.tagName === 'TH');
+        let cIdx = 0;
+        for (const cell of cells) {
+          while (matrix[r][cIdx] !== undefined) cIdx++;
+          const rs = Math.max(1, parseInt(cell.getAttribute('rowspan') || '1', 10) || 1);
+          const cs = Math.max(1, parseInt(cell.getAttribute('colspan') || '1', 10) || 1);
+          const val = String(cell.textContent || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+          for (let dr = 0; dr < rs; dr++) {
+            if (!matrix[r + dr]) matrix[r + dr] = [];
+            for (let dc = 0; dc < cs; dc++) {
+              matrix[r + dr][cIdx + dc] = val;
+            }
+          }
+          cIdx += cs;
+        }
+      }
+      return matrix;
+    };
+
+    const parseThuVal = (raw) => {
+      const s = normVnSimple(raw);
+      if (!s) return 0;
+      if (/chu\s*nhat|\bcn\b/.test(s)) return 8;
+      const m = s.match(/(?:thu|t)\s*([2-7])\b/) || s.match(/^([2-7])$/);
+      return m ? parseInt(m[1], 10) : 0;
+    };
+
+    const parseTeacherLbgHtml = (html, gvName) => {
+      const out = [];
+      try {
+        const doc = new DOMParser().parseFromString(String(html || ''), 'text/html');
+        doc.querySelectorAll('script, style').forEach((el) => el.remove());
+        const tables = Array.from(doc.querySelectorAll('table'));
+        let bestTable = null;
+        let bestScore = -1;
+        for (const tbl of tables) {
+          const txt = normVnSimple(tbl.textContent || '');
+          let score = 0;
+          if (/\bthu\b/.test(txt)) score += 3;
+          if (/\btiet\b/.test(txt)) score += 3;
+          if (/\blop\b/.test(txt)) score += 2;
+          if (/\bmon\b/.test(txt)) score += 2;
+          if (/ten\s*bai|noi\s*dung|ppct/.test(txt)) score += 2;
+          const trCount = tbl.querySelectorAll('tr').length;
+          if (trCount >= 6) score += 2;
+          if (score > bestScore || (score === bestScore && bestTable && trCount > bestTable.querySelectorAll('tr').length)) {
+            bestScore = score;
+            bestTable = tbl;
+          }
+        }
+        if (!bestTable || bestScore < 4) return out;
+        const grid = expandTableMatrix(bestTable);
+        if (grid.length < 2) return out;
+
+        let headerRowIdx = -1;
+        let colThu = -1, colNgay = -1, colBuoi = -1, colTiet = -1, colLop = -1, colMon = -1, colTenBai = -1, colGhiChu = -1;
+        for (let r = 0; r < Math.min(6, grid.length); r++) {
+          const row = grid[r] || [];
+          let fThu = -1, fNgay = -1, fBuoi = -1, fTiet = -1, fLop = -1, fMon = -1, fTen = -1, fGc = -1;
+          for (let c = 0; c < row.length; c++) {
+            const h = normVnSimple(row[c] || '');
+            if (!h) continue;
+            if (fThu < 0 && /(^|\b)thu(\b|\/|\s*ngay)/.test(h)) fThu = c;
+            if (fNgay < 0 && /\bngay\b/.test(h) && !/thu/.test(h)) fNgay = c;
+            if (fBuoi < 0 && /\bbuoi\b/.test(h)) fBuoi = c;
+            if (fTiet < 0 && /\btiet\b/.test(h) && !/ppct|ct|tuan|tong/.test(h)) fTiet = c;
+            if (fLop < 0 && /\blop\b/.test(h)) fLop = c;
+            if (fMon < 0 && /\bmon\b/.test(h)) fMon = c;
+            if (fTen < 0 && /ten\s*bai|noi\s*dung|bai\s*day/.test(h)) fTen = c;
+            if (fGc < 0 && /ghi\s*chu|trang\s*thai|dieu\s*chinh/.test(h)) fGc = c;
+          }
+          if (fTiet >= 0 && (fLop >= 0 || fMon >= 0 || fThu >= 0)) {
+            headerRowIdx = r;
+            colThu = fThu; colNgay = fNgay; colBuoi = fBuoi; colTiet = fTiet;
+            colLop = fLop; colMon = fMon; colTenBai = fTen; colGhiChu = fGc;
+            break;
+          }
+        }
+        if (headerRowIdx < 0) return out;
+
+        const cleanVal = (v) => {
+          const s = String(v || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+          return (!s || /^[\-–—._]+$/.test(s)) ? '' : s;
+        };
+        let lastThu = 0;
+        let lastBuoi = 1;
+        let prevTiet = 0;
+
+        for (let r = headerRowIdx + 1; r < grid.length; r++) {
+          const row = grid[r] || [];
+          const rowJoined = normVnSimple(row.join(' '));
+          if (/duyet\s*cua\s*(bgh|tcm)|tong\s*so\s*tiet|ky\s*ten/.test(rowJoined)) continue;
+
+          const thuCell = colThu >= 0 ? cleanVal(row[colThu]) : '';
+          const ngayCell = colNgay >= 0 ? cleanVal(row[colNgay]) : '';
+          const buoiCell = colBuoi >= 0 ? cleanVal(row[colBuoi]) : '';
+          const tietCell = colTiet >= 0 ? cleanVal(row[colTiet]) : '';
+          const lop = colLop >= 0 ? cleanVal(row[colLop]) : '';
+          const mon = colMon >= 0 ? cleanVal(row[colMon]) : '';
+          const tenBai = colTenBai >= 0 ? cleanVal(row[colTenBai]) : '';
+          const ghiChu = colGhiChu >= 0 ? cleanVal(row[colGhiChu]) : '';
+
+          let thu = parseThuVal(thuCell) || parseThuVal(ngayCell);
+          if (thu >= 2 && thu <= 7) {
+            if (thu !== lastThu) {
+              lastThu = thu;
+              lastBuoi = 1;
+              prevTiet = 0;
+            }
+          } else {
+            thu = lastThu;
+          }
+          if (thu < 2 || thu > 7) continue;
+
+          const dm = (ngayCell || thuCell).match(/(\d{1,2}\/\d{1,2}\/\d{4})/);
+          if (dm && !dayDates[String(thu)]) dayDates[String(thu)] = dm[1];
+
+          let buoi = lastBuoi;
+          const bNorm = normVnSimple(buoiCell);
+          if (/chieu|^c\d*/.test(bNorm) || /^c\s*\d/i.test(tietCell)) buoi = 2;
+          else if (/sang|^s\d*/.test(bNorm) || /^s\s*\d/i.test(tietCell)) buoi = 1;
+
+          const tietMatch = tietCell.match(/(\d+)/);
+          let tiet = tietMatch ? parseInt(tietMatch[1], 10) : 0;
+          if (!tiet || tiet < 1 || tiet > 10) continue;
+          if (tiet > 5) {
+            buoi = 2;
+            tiet = tiet - 5;
+          } else if (colBuoi < 0 && !/^[sc]/i.test(tietCell) && tiet <= prevTiet && prevTiet >= 4) {
+            buoi = 2;
+          }
+          lastBuoi = buoi;
+          prevTiet = tiet;
+
+          if (!lop && !mon && !tenBai) continue;
+          out.push({
+            thu,
+            buoi,
+            tiet,
+            lop,
+            mon,
+            tenBai,
+            ghiChu,
+            gvName,
+          });
+        }
+      } catch (_) {}
+      return out;
+    };
+
+    // Bước 3a: Lấy danh sách toàn bộ giáo viên của trường
+    const teacherMap = new Map();
+    const addTeacher = (t) => {
+      if (!t) return;
+      const id = String(t.id ?? t.giao_vien_id ?? t.gv_id ?? t.giaoVienId ?? '').trim();
+      const name = String(t.ho_ten ?? t.ten_gv ?? t.name ?? t.ten ?? t.hoTen ?? '').trim();
+      if (!id || id === '0') return;
+      if (!teacherMap.has(id)) teacherMap.set(id, { id, name: name || `GV ${id}` });
+    };
+
+    try {
+      const stMeta = await storageGet(['dayThayMeta']);
+      if (stMeta.dayThayMeta && Array.isArray(stMeta.dayThayMeta.teachers)) {
+        for (const t of stMeta.dayThayMeta.teachers) addTeacher(t);
+      }
+    } catch (_) {}
+
+    if (teacherMap.size < 3) {
+      const teacherEndpoints = [
+        { call: 'edu.lich_bao_giang.getGiaoVien', namHoc: year, capHoc, toChuyenMon: '0', diemTruongKHDH: '0', page: '1', start: '0', limit: '1000' },
+        { call: 'edu.lich_bao_giang.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+        { call: 'edu.giao_vien.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' },
+        { call: 'edu.giao_vien.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+        { call: 'edu.gadt.listGiaoVien', nam_hoc: year, to_chuyen_mon_id: '0', page: '1', start: '0', limit: '1000' },
+        { call: 'app.sodaubai.serv.so_dau_bai.getGiaoVien', cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+      ];
+      for (const ep of teacherEndpoints) {
+        const qsT = new URLSearchParams({
+          ...ep,
+          _dc: String(Date.now()),
+          my_user_id: String(uid || ''),
+          app_nam_hoc: year,
+          my_token: token,
+        });
+        const arr = await fetchArrFromUrl(`${origin}/v5/?${qsT.toString()}`);
+        if (arr.length > 0) {
+          for (const t of arr) addTeacher(t);
+          if (teacherMap.size >= 3) break;
+        }
+      }
+    }
+
+    const teachers = Array.from(teacherMap.values());
+    const lbgByClassSlot = new Map(); // normClass -> Map(`${thu}_${buoi}_${tiet}`, entry)
+    let lbgTeachersScanned = 0;
+    let lbgLessonsFound = 0;
+    let hasAnyAfternoonLbg = false;
+
+    const recordLbgLesson = (item) => {
+      const clsKey = normClassKey(item.lop);
+      if (!clsKey) return;
+      if (!lbgByClassSlot.has(clsKey)) lbgByClassSlot.set(clsKey, new Map());
+      const slotMap = lbgByClassSlot.get(clsKey);
+      const key = `${item.thu}_${item.buoi}_${item.tiet}`;
+      const nghi = isNghiStatus(item.mon || '', item.tenBai || '', item.ghiChu || '');
+      if (item.buoi === 2) hasAnyAfternoonLbg = true;
+      const existing = slotMap.get(key);
+      if (!existing || (!nghi && existing.nghi)) {
+        slotMap.set(key, {
+          mon: item.mon || '',
+          gv: item.gvName || '',
+          tenBai: item.tenBai || '',
+          ghiChu: item.ghiChu || '',
+          nghi,
+          reason: nghi ? (item.tenBai || item.ghiChu || `GV ${item.gvName} báo nghỉ`) : '',
+        });
+      }
+      lbgLessonsFound++;
+    };
+
+    // Bước 3b: Quét song song LBG tuần của toàn bộ giáo viên (concurrency = 10)
+    if (teachers.length > 0) {
+      const lbgUrl = `${origin}/v5/?load=edu.lich_bao_giang.lich_bao_giang&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
+      let tCursor = 0;
+      const tWorker = async () => {
+        while (tCursor < teachers.length) {
+          const gv = teachers[tCursor++];
+          try {
+            const body = new URLSearchParams({
+              my_token: token,
+              my_user_id: String(uid || ''),
+              app_nam_hoc: year,
+              winId: '1',
+              namHoc: year,
+              capHoc: String(capHoc || '2'),
+              giaoVienId: String(gv.id),
+              tuanHoc: String(tuan),
+              iNgayTacDung: '',
+              diemTruongKHDH: '0',
+              isEdit: '0',
+            });
+            const resp = await fetch(lbgUrl, {
+              method: 'POST',
+              credentials: 'include',
+              headers: {
+                'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+                'X-Requested-With': 'XMLHttpRequest',
+              },
+              body: body.toString(),
+            });
+            if (resp.ok) {
+              const html = await resp.text();
+              if (html && html.length > 150) {
+                const parsedLessons = parseTeacherLbgHtml(html, gv.name);
+                for (const l of parsedLessons) recordLbgLesson(l);
+                lbgTeachersScanned++;
+              }
+            }
+          } catch (_) {}
+        }
+      };
+      const tWorkers = [];
+      for (let i = 0; i < Math.min(10, teachers.length); i++) tWorkers.push(tWorker());
+      await Promise.all(tWorkers);
+    }
+
+    // Bước 3c: Dựng kết quả theo từng lớp (ưu tiên LBG toàn trường; fallback SĐB nếu không lấy được LBG)
     const classResults = [];
     let scannedCount = 0;
     let failedCount = 0;
 
-    const concurrency = 6;
-    let cursor = 0;
-    const worker = async () => {
-      while (cursor < targetClasses.length) {
-        const idx = cursor++;
-        const cls = targetClasses[idx];
-        const khoiNum = String(cls.khoi || (cls.name.match(/^\d+/) || [''])[0] || '6');
-        const url = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${encodeURIComponent(cls.capHoc || capHoc)}&lopHoc=${encodeURIComponent(cls.id)}&khoiHoc=${encodeURIComponent(khoiNum)}&tuanHoc=${encodeURIComponent(String(tuan))}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}${uidPart}`;
-        try {
-          const r = await fetch(url, { credentials: 'include' });
-          if (!r.ok) {
-            failedCount++;
-            continue;
+    if (lbgLessonsFound > 0) {
+      // Suy ra ngày của Thứ 2..7 từ weeksList nếu HTML LBG chưa điền đủ
+      const matchedW = weeksList.find((w) => String(w.tuan || w.value || w.id) === String(tuan));
+      if (matchedW && matchedW.startMs > 1e11) {
+        for (let d = 2; d <= 7; d++) {
+          if (!dayDates[String(d)]) {
+            const dt = new Date(matchedW.startMs + (d - 2) * 86400000);
+            dayDates[String(d)] = `${String(dt.getUTCDate()).padStart(2, '0')}/${String(dt.getUTCMonth() + 1).padStart(2, '0')}/${dt.getUTCFullYear()}`;
           }
-          const htmlText = await r.text();
-          if (!htmlText || htmlText.length < 200) {
-            failedCount++;
-            continue;
-          }
-          const parsed = parseSdbHtmlForClass(htmlText);
-          if (!parsed.hasAnySlot) {
-            failedCount++;
-            continue;
-          }
-          for (const [k, v] of Object.entries(parsed.dayDates)) {
-            if (!dayDates[k] && v) dayDates[k] = v;
-          }
-          const allFree = [...parsed.morningFree, ...parsed.afternoonFree];
-          const noLbgCount = allFree.filter((x) => x.status === 'no_lbg').length;
-          const nghiCount = allFree.filter((x) => x.status === 'nghi').length;
-          classResults.push({
-            id: cls.id,
-            name: cls.name,
-            khoi: khoiNum,
-            freeCount: allFree.length,
-            noLbgCount,
-            nghiCount,
-            maxMorningTiet: parsed.maxMorningTiet,
-            maxAfternoonTiet: parsed.maxAfternoonTiet,
-            morningFree: parsed.morningFree,
-            afternoonFree: parsed.afternoonFree,
-          });
-          scannedCount++;
-        } catch (_) {
-          failedCount++;
         }
       }
-    };
 
-    const workers = [];
-    for (let i = 0; i < Math.min(concurrency, targetClasses.length); i++) {
-      workers.push(worker());
+      for (const cls of targetClasses) {
+        const khoiNum = String(cls.khoi || (cls.name.match(/^\d+/) || [''])[0] || '6');
+        const clsKey = normClassKey(cls.name);
+        const slotMap = lbgByClassSlot.get(clsKey) || new Map();
+
+        let maxMorningTiet = 5;
+        let maxAfternoonTiet = hasAnyAfternoonLbg ? 4 : 0;
+        let clsHasAfternoon = false;
+        for (const k of slotMap.keys()) {
+          const [_, bStr, tStr] = k.split('_');
+          const b = parseInt(bStr, 10);
+          const t = parseInt(tStr, 10);
+          if (b === 1 && t > maxMorningTiet) maxMorningTiet = t;
+          if (b === 2) {
+            clsHasAfternoon = true;
+            if (t > maxAfternoonTiet) maxAfternoonTiet = t;
+          }
+        }
+        if (clsHasAfternoon && maxAfternoonTiet < 4) maxAfternoonTiet = 4;
+
+        const morningFree = [];
+        const afternoonFree = [];
+        for (let thu = 2; thu <= 7; thu++) {
+          for (let tiet = 1; tiet <= maxMorningTiet; tiet++) {
+            const infoSlot = slotMap.get(`${thu}_1_${tiet}`);
+            if (!infoSlot) {
+              morningFree.push({
+                thu,
+                tiet,
+                status: 'no_lbg',
+                mon: '',
+                reason: 'Chưa có GV lên LBG',
+              });
+            } else if (infoSlot.nghi) {
+              morningFree.push({
+                thu,
+                tiet,
+                status: 'nghi',
+                mon: infoSlot.mon || infoSlot.gv,
+                reason: String(infoSlot.reason || 'GV báo nghỉ').slice(0, 120),
+              });
+            }
+          }
+          if (clsHasAfternoon) {
+            for (let tiet = 1; tiet <= maxAfternoonTiet; tiet++) {
+              const infoSlot = slotMap.get(`${thu}_2_${tiet}`);
+              if (!infoSlot) {
+                afternoonFree.push({
+                  thu,
+                  tiet,
+                  status: 'no_lbg',
+                  mon: '',
+                  reason: 'Chưa có GV lên LBG',
+                });
+              } else if (infoSlot.nghi) {
+                afternoonFree.push({
+                  thu,
+                  tiet,
+                  status: 'nghi',
+                  mon: infoSlot.mon || infoSlot.gv,
+                  reason: String(infoSlot.reason || 'GV báo nghỉ').slice(0, 120),
+                });
+              }
+            }
+          }
+        }
+
+        const allFree = [...morningFree, ...afternoonFree];
+        const noLbgCount = allFree.filter((x) => x.status === 'no_lbg').length;
+        const nghiCount = allFree.filter((x) => x.status === 'nghi').length;
+        classResults.push({
+          id: cls.id,
+          name: cls.name,
+          khoi: khoiNum,
+          freeCount: allFree.length,
+          noLbgCount,
+          nghiCount,
+          maxMorningTiet,
+          maxAfternoonTiet: clsHasAfternoon ? maxAfternoonTiet : 0,
+          morningFree,
+          afternoonFree,
+        });
+        scannedCount++;
+      }
+    } else {
+      // Fallback: Quét SĐB từng lớp nếu tài khoản không có quyền xem LBG giáo viên toàn trường
+      const concurrency = 6;
+      let cursor = 0;
+      const worker = async () => {
+        while (cursor < targetClasses.length) {
+          const idx = cursor++;
+          const cls = targetClasses[idx];
+          const khoiNum = String(cls.khoi || (cls.name.match(/^\d+/) || [''])[0] || '6');
+          const url = `${origin}/v5/?load=app.sodaubai.serv.so_dau_bai&capHoc=${encodeURIComponent(cls.capHoc || capHoc)}&lopHoc=${encodeURIComponent(cls.id)}&khoiHoc=${encodeURIComponent(khoiNum)}&tuanHoc=${encodeURIComponent(String(tuan))}&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}${uidPart}`;
+          try {
+            const r = await fetch(url, { credentials: 'include' });
+            if (!r.ok) {
+              failedCount++;
+              continue;
+            }
+            const htmlText = await r.text();
+            if (!htmlText || htmlText.length < 200) {
+              failedCount++;
+              continue;
+            }
+            const parsed = parseSdbHtmlForClass(htmlText);
+            if (!parsed.hasAnySlot) {
+              failedCount++;
+              continue;
+            }
+            for (const [k, v] of Object.entries(parsed.dayDates)) {
+              if (!dayDates[k] && v) dayDates[k] = v;
+            }
+            const allFree = [...parsed.morningFree, ...parsed.afternoonFree];
+            const noLbgCount = allFree.filter((x) => x.status === 'no_lbg').length;
+            const nghiCount = allFree.filter((x) => x.status === 'nghi').length;
+            classResults.push({
+              id: cls.id,
+              name: cls.name,
+              khoi: khoiNum,
+              freeCount: allFree.length,
+              noLbgCount,
+              nghiCount,
+              maxMorningTiet: parsed.maxMorningTiet,
+              maxAfternoonTiet: parsed.maxAfternoonTiet,
+              morningFree: parsed.morningFree,
+              afternoonFree: parsed.afternoonFree,
+            });
+            scannedCount++;
+          } catch (_) {
+            failedCount++;
+          }
+        }
+      };
+
+      const workers = [];
+      for (let i = 0; i < Math.min(concurrency, targetClasses.length); i++) {
+        workers.push(worker());
+      }
+      await Promise.all(workers);
     }
-    await Promise.all(workers);
 
     // Giữ đúng thứ tự lớp
     classResults.sort((a, b) => {
@@ -5881,6 +6262,9 @@
       totalClasses: targetClasses.length,
       scannedClasses: scannedCount,
       failedClasses: failedCount,
+      lbgTeachersScanned,
+      lbgLessonsFound,
+      source: lbgLessonsFound > 0 ? 'lbg' : 'sdb',
       dayDates,
       classes: classResults,
       weeks: weeksList.slice(0, 45),

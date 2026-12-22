@@ -63,6 +63,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   bool _ttsPaused = false;
   bool _ttsReadFullName = true;
   bool _ttsSkipEmpty = true;
+  bool _ttsSayWordDiem = true;
   double _ttsSpeechRate = 0.45;
   int _ttsSessionId = 0;
   List<int> _ttsQueue = [];
@@ -110,6 +111,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       final filterUn = prefs.getBool('dnt_sdgv_filter_only_unscored');
       final ttsFull = prefs.getBool('dnt_sdgv_tts_full_name');
       final ttsSkip = prefs.getBool('dnt_sdgv_tts_skip_empty');
+      final ttsSayDiem = prefs.getBool('dnt_sdgv_tts_say_diem');
       final ttsRate = prefs.getDouble('dnt_sdgv_tts_rate');
       if (!mounted) return;
       setState(() {
@@ -128,6 +130,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         if (filterUn != null) _filterOnlyUnscored = filterUn;
         if (ttsFull != null) _ttsReadFullName = ttsFull;
         if (ttsSkip != null) _ttsSkipEmpty = ttsSkip;
+        if (ttsSayDiem != null) _ttsSayWordDiem = ttsSayDiem;
         if (ttsRate != null && ttsRate >= 0.25 && ttsRate <= 0.75) {
           _ttsSpeechRate = ttsRate;
         }
@@ -145,6 +148,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       await prefs.setBool('dnt_sdgv_filter_only_unscored', _filterOnlyUnscored);
       await prefs.setBool('dnt_sdgv_tts_full_name', _ttsReadFullName);
       await prefs.setBool('dnt_sdgv_tts_skip_empty', _ttsSkipEmpty);
+      await prefs.setBool('dnt_sdgv_tts_say_diem', _ttsSayWordDiem);
       await prefs.setDouble('dnt_sdgv_tts_rate', _ttsSpeechRate);
     } catch (_) {}
   }
@@ -1530,11 +1534,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     final norm = v.replaceAll(',', '.');
     final numVal = double.tryParse(norm);
     if (numVal == null) return v;
+    final suffix = _ttsSayWordDiem ? ' điểm' : '';
     if ((numVal - numVal.roundToDouble()).abs() < 0.001) {
-      return '${numVal.round()} điểm';
+      return '${numVal.round()}$suffix';
     }
     final parts = numVal.toStringAsFixed(1).split('.');
-    return '${parts[0]} phẩy ${parts[1]} điểm';
+    return '${parts[0]} phẩy ${parts[1]}$suffix';
   }
 
   Future<void> _openReadScoresDialog() async {
@@ -1663,6 +1668,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   const SizedBox(height: 6),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
+                    dense: true,
                     title: const Text(
                       'Bỏ qua học sinh chưa có điểm',
                       style:
@@ -1675,6 +1681,28 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       _saveVoicePrefs();
                     },
                   ),
+                  if (!sheet.isCommentOnly)
+                    SwitchListTile(
+                      contentPadding: EdgeInsets.zero,
+                      dense: true,
+                      title: const Text(
+                        'Đọc kèm chữ "điểm"',
+                        style: TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        _ttsSayWordDiem
+                            ? 'VD: "8 phẩy 5 điểm"'
+                            : 'VD: "8 phẩy 5"',
+                        style: const TextStyle(fontSize: 11.5),
+                      ),
+                      value: _ttsSayWordDiem,
+                      onChanged: (v) {
+                        setModalState(() => _ttsSayWordDiem = v);
+                        setState(() => _ttsSayWordDiem = v);
+                        _saveVoicePrefs();
+                      },
+                    ),
                   const SizedBox(height: 10),
                   SizedBox(
                     width: double.infinity,

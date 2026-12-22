@@ -269,8 +269,12 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
       final res = _unwrap(raw);
       if (res['ok'] == true) {
         _applyScanResult(res, save: true);
+        final lbgGv = (res['lbgTeachersScanned'] as num?)?.toInt() ?? 0;
+        final lbgLessons = (res['lbgLessonsFound'] as num?)?.toInt() ?? 0;
         _showSnack(
-          'Đã quét xong ${_scannedClasses}/$_totalClasses lớp (Tuần $_selectedTuan)',
+          lbgLessons > 0
+              ? 'Đã tải LBG $lbgGv GV ($lbgLessons tiết) • $_scannedClasses/$_totalClasses lớp (Tuần $_selectedTuan)'
+              : 'Đã quét xong $_scannedClasses/$_totalClasses lớp (Tuần $_selectedTuan)',
         );
       } else {
         final msg = (res['error'] ??
