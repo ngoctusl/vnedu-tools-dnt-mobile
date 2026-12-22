@@ -104,6 +104,8 @@ class AppUpdateService {
       'dnt_update_last_ready_ver';
   static const String _prefDismissedVersion = 'dnt_update_dismissed_ver';
   static const String _prefAutoDownload = 'dnt_update_auto_download';
+  static const String _prefApiEtag = 'dnt_update_api_etag';
+  static const String _prefApiCachedJson = 'dnt_update_api_cached_json';
   static const int _updateNotifId = 8950;
   static const int _updateProgressNotifId = 8951;
   static const String _updateChannelId = 'dnt_app_update_v1';
@@ -341,72 +343,167 @@ class AppUpdateService {
     );
   }
 
+  /// Dự phòng không tốn hạn mức GitHub API (tránh lỗi 403 Rate Limit trên IP di động/CGNAT):
+  /// Theo dõi chuyển hướng từ github.com/.../releases/latest -> /releases/tag/vX.Y.Z
+  /// và kiểm tra HEAD tới tệp APK chuẩn VnEduToolsDNT-v<ver>-Android.apk.
+  Future<AppUpdateInfo?> _checkViaGitHubWebRedirect() async {
+    final client = http.Client();
+    try {
+      final latestWeb = Uri.parse(
+        'https://github.com/$_repoOwner/$_repoName/releases/latest',
+      );
+      final req = http.Request('GET', latestWeb)..followRedirects = false;
+      req.headers['User-Agent'] = 'VnEdu-Tools-DNT-Mobile/$kAppVersion';
+      final resp = await client.send(req).timeout(const Duration(seconds: 12));
+      try {
+        await resp.stream.drain<void>();
+      } catch (_) {}
+
+      final loc = resp.headers['location'] ?? '';
+      final m = RegExp(r'/releases/tag/[vV]?([0-9]+(?:\.[0-9]+){1,2})').firstMatch(loc);
+      if (m == null) return null;
+      final verClean = m.group(1)!.trim();
+      if (verClean.isEmpty || !isNewerVersion(verClean, kAppVersion)) {
+        return null;
+      }
+
+      final fileName = 'VnEduToolsDNT-v$verClean-Android.apk';
+      final apkUrl =
+          'https://github.com/$_repoOwner/$_repoName/releases/download/v$verClean/$fileName';
+      int apkSize = 0;
+      try {
+        final headReq = http.Request('HEAD', Uri.parse(apkUrl))
+          ..followRedirects = true;
+        headReq.headers['User-Agent'] = 'VnEdu-Tools-DNT-Mobile/$kAppVersion';
+        final headResp =
+            await client.send(headReq).timeout(const Duration(seconds: 12));
+        try {
+          await headResp.stream.drain<void>();
+        } catch (_) {}
+        if (headResp.statusCode != 200) return null;
+        apkSize = headResp.contentLength ?? 0;
+      } catch (_) {
+        // Nếu HEAD bị chặn nhưng URL hợp lệ, vẫn cho phép tải (apkSize = 0)
+      }
+
+      return AppUpdateInfo(
+        version: verClean,
+        title: 'VnEdu Tools - DNT Mobile v$verClean',
+        notes: 'Cải thiện hiệu năng, sửa lỗi và nâng cao độ ổn định của ứng dụng.',
+        noteItems: const [
+          'Cải thiện hiệu năng, sửa lỗi và nâng cao độ ổn định của ứng dụng.',
+        ],
+        apkDownloadUrl: apkUrl,
+        apkFileName: fileName,
+        apkSizeBytes: apkSize,
+        publishedAt: '',
+      );
+    } catch (_) {
+      return null;
+    } finally {
+      client.close();
+    }
+  }
+
   /// Kiểm tra bản phát hành mới nhất (trả về null nếu đã là bản mới nhất hoặc không có mạng).
   Future<AppUpdateInfo?> checkForUpdate({bool notifyIfNew = true}) async {
     try {
+      final prefs = await SharedPreferences.getInstance();
+      final savedEtag = prefs.getString(_prefApiEtag) ?? '';
+      final savedJson = prefs.getString(_prefApiCachedJson) ?? '';
+
       final headers = <String, String>{
         'Accept': 'application/vnd.github+json',
         'User-Agent': 'VnEdu-Tools-DNT-Mobile/$kAppVersion',
       };
+      if (savedEtag.isNotEmpty && savedJson.isNotEmpty) {
+        headers['If-None-Match'] = savedEtag;
+      }
 
       AppUpdateInfo? candidate;
+      bool rateLimited = false;
       final latestUri = Uri.parse(
         'https://api.github.com/repos/$_repoOwner/$_repoName/releases/latest',
       );
-      final res = await http
-          .get(latestUri, headers: headers)
-          .timeout(const Duration(seconds: 12));
-      if (res.statusCode == 200) {
-        final decoded = jsonDecode(res.body);
-        if (decoded is Map<String, dynamic>) {
-          candidate = _parseReleaseMap(decoded);
-        }
-      }
-
-      if (candidate == null) {
-        final listUri = Uri.parse(
-          'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=5',
-        );
-        final listRes = await http
-            .get(listUri, headers: headers)
+      try {
+        final res = await http
+            .get(latestUri, headers: headers)
             .timeout(const Duration(seconds: 12));
-        if (listRes.statusCode == 200) {
-          final decoded = jsonDecode(listRes.body);
-          if (decoded is List) {
-            for (final item in decoded) {
-              if (item is Map<String, dynamic>) {
-                final parsed = _parseReleaseMap(item);
-                if (parsed != null) {
-                  candidate = parsed;
-                  break;
+        if (res.statusCode == 304 && savedJson.isNotEmpty) {
+          final decoded = jsonDecode(savedJson);
+          if (decoded is Map<String, dynamic>) {
+            candidate = _parseReleaseMap(decoded);
+          }
+        } else if (res.statusCode == 200) {
+          final decoded = jsonDecode(res.body);
+          if (decoded is Map<String, dynamic>) {
+            candidate = _parseReleaseMap(decoded);
+            final newEtag = res.headers['etag'] ?? '';
+            if (newEtag.isNotEmpty) {
+              await prefs.setString(_prefApiEtag, newEtag);
+              await prefs.setString(_prefApiCachedJson, res.body);
+            }
+          }
+        } else if (res.statusCode == 403 || res.statusCode == 429) {
+          rateLimited = true;
+        }
+      } catch (_) {}
+
+      if (candidate == null && !rateLimited) {
+        try {
+          final listUri = Uri.parse(
+            'https://api.github.com/repos/$_repoOwner/$_repoName/releases?per_page=5',
+          );
+          final listHeaders = <String, String>{
+            'Accept': 'application/vnd.github+json',
+            'User-Agent': 'VnEdu-Tools-DNT-Mobile/$kAppVersion',
+          };
+          final listRes = await http
+              .get(listUri, headers: listHeaders)
+              .timeout(const Duration(seconds: 12));
+          if (listRes.statusCode == 200) {
+            final decoded = jsonDecode(listRes.body);
+            if (decoded is List) {
+              for (final item in decoded) {
+                if (item is Map<String, dynamic>) {
+                  final parsed = _parseReleaseMap(item);
+                  if (parsed != null) {
+                    candidate = parsed;
+                    break;
+                  }
                 }
               }
             }
           }
-        }
+        } catch (_) {}
       }
+
+      // Dự phòng không giới hạn rate-limit qua chuyển hướng trang Releases của GitHub
+      candidate ??= await _checkViaGitHubWebRedirect();
 
       if (candidate == null) return null;
       if (!isNewerVersion(candidate.version, kAppVersion)) {
         _cachedUpdate = null;
+        unawaited(_cleanupOldApkFiles());
         return null;
       }
 
       _cachedUpdate = candidate;
       final readyPath = await getDownloadedApkPathIfReady(candidate);
       if (readyPath != null && !downloadState.value.isDownloading) {
+        final fLen = File(readyPath).lengthSync();
         downloadState.value = AppUpdateDownloadState(
           isDownloading: false,
           version: candidate.version,
-          receivedBytes: candidate.apkSizeBytes,
-          totalBytes: candidate.apkSizeBytes,
+          receivedBytes: fLen > 0 ? fLen : candidate.apkSizeBytes,
+          totalBytes: fLen > 0 ? fLen : candidate.apkSizeBytes,
           progress: 1.0,
           downloadedPath: readyPath,
         );
       }
 
       if (notifyIfNew) {
-        await _notifyNewVersionOnce(candidate);
+        await notifyNewVersionOnce(candidate);
       }
       return candidate;
     } catch (_) {
@@ -431,7 +528,7 @@ class AppUpdateService {
     } catch (_) {}
   }
 
-  Future<void> _notifyNewVersionOnce(AppUpdateInfo info) async {
+  Future<void> notifyNewVersionOnce(AppUpdateInfo info) async {
     try {
       final prefs = await SharedPreferences.getInstance();
       final lastNotified = prefs.getString(_prefLastNotifiedVersion) ?? '';
@@ -459,18 +556,49 @@ class AppUpdateService {
     } catch (_) {}
   }
 
-  Future<String> _getUpdateApkPath(AppUpdateInfo info) async {
-    Directory baseDir;
+  Future<Directory> _getPersistentUpdateDir() async {
     if (Platform.isAndroid) {
-      final extCaches = await getExternalCacheDirectories();
-      baseDir = (extCaches != null && extCaches.isNotEmpty)
-          ? extCaches.first
-          : await getTemporaryDirectory();
-    } else {
-      baseDir = await getTemporaryDirectory();
+      try {
+        return await getApplicationSupportDirectory();
+      } catch (_) {}
     }
+    return await getTemporaryDirectory();
+  }
+
+  Future<String> _getUpdateApkPath(AppUpdateInfo info) async {
+    final baseDir = await _getPersistentUpdateDir();
     final safeVer = info.version.replaceAll(RegExp(r'[^0-9A-Za-z._-]'), '_');
     return '${baseDir.path}/vnedu_tools_dnt_v$safeVer.apk';
+  }
+
+  Future<void> _cleanupOldApkFiles({String? keepFileName}) async {
+    try {
+      final dirs = <Directory>[await _getPersistentUpdateDir()];
+      if (Platform.isAndroid) {
+        try {
+          final extCaches = await getExternalCacheDirectories();
+          if (extCaches != null && extCaches.isNotEmpty) {
+            dirs.add(extCaches.first);
+          }
+        } catch (_) {}
+      }
+      for (final d in dirs) {
+        if (!d.existsSync()) continue;
+        for (final ent in d.listSync()) {
+          if (ent is! File) continue;
+          final name = ent.uri.pathSegments.isNotEmpty ? ent.uri.pathSegments.last : '';
+          if (!name.startsWith('vnedu_tools_dnt_v')) continue;
+          if (!name.endsWith('.apk') && !name.endsWith('.apk.part')) continue;
+          if (keepFileName != null &&
+              (name == keepFileName || name == '$keepFileName.part')) {
+            continue;
+          }
+          try {
+            await ent.delete();
+          } catch (_) {}
+        }
+      }
+    } catch (_) {}
   }
 
   Future<String?> getDownloadedApkPathIfReady(AppUpdateInfo info) async {
@@ -583,6 +711,8 @@ class AppUpdateService {
 
   Future<String?> _doSharedDownload(AppUpdateInfo info) async {
     final finalPath = await _getUpdateApkPath(info);
+    final keepName = File(finalPath).uri.pathSegments.last;
+    unawaited(_cleanupOldApkFiles(keepFileName: keepName));
     final partFile = File('$finalPath.part');
     int totalBytes = info.apkSizeBytes;
 
@@ -624,6 +754,12 @@ class AppUpdateService {
         }
         final streamed =
             await client.send(req).timeout(const Duration(seconds: 30));
+        if (streamed.statusCode == 416) {
+          try {
+            if (partFile.existsSync()) await partFile.delete();
+          } catch (_) {}
+          continue;
+        }
         if (streamed.statusCode != 200 && streamed.statusCode != 206) {
           throw Exception('HTTP ${streamed.statusCode}');
         }

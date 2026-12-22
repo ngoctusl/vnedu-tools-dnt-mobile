@@ -1166,7 +1166,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       final readyPath = await AppUpdateService.instance.downloadApkSilently(info);
       if (!mounted) return;
       if (readyPath == null) {
-        await AppUpdateService.instance.checkForUpdate(notifyIfNew: true);
+        await AppUpdateService.instance.notifyNewVersionOnce(info);
       }
       // Khi tự động tải bật: đã gửi thông báo chạm 1 lần để cài đặt + đổi nút trên thanh tiêu đề,
       // không tự bật cửa sổ che màn hình đang làm việc.
@@ -1197,6 +1197,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       _availableUpdate = info;
     });
     if (info != null) {
+      final autoDl = await AppUpdateService.instance.isAutoDownloadEnabled();
+      if (autoDl) {
+        final dlState = AppUpdateService.instance.downloadState.value;
+        if (!dlState.isDownloadingFor(info.version) &&
+            !dlState.isReadyFor(info.version)) {
+          unawaited(AppUpdateService.instance.downloadApkSilently(info));
+        }
+      }
+      if (!mounted) return;
       await AppUpdateService.instance.showUpdateDialog(context, info);
     } else {
       _showToast('Bạn đang dùng phiên bản mới nhất (v$kAppVersion)');

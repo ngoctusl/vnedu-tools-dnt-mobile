@@ -4549,7 +4549,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
         if (!bgUpdateRunning.compareAndSet(false, true)) return
         try {{
             val currentVer = getInstalledVersionName()
-            val baseDir = applicationContext.externalCacheDir ?: applicationContext.cacheDir
+            val baseDir = applicationContext.filesDir
 
             // Only use ETag If-None-Match if cached release is already installed or already fully downloaded
             val savedEtag = prefs.getString("dnt_bg_update_etag", "") ?: ""
@@ -4578,47 +4578,67 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                     setRequestProperty("If-None-Match", savedEtag)
                 }}
             }}
-            val code = apiConn.responseCode
+            var remoteVer = ""
+            var apkUrl = ""
+            var apkSize = 0L
+            val code = try {{ apiConn.responseCode }} catch (_: Throwable) {{ -1 }}
             if (code == 304) {{
                 apiConn.disconnect()
                 return
             }}
-            if (code !in 200..299) {{
+            if (code in 200..299) {{
+                val newEtag = apiConn.getHeaderField("ETag") ?: ""
+                val bodyStr = apiConn.inputStream.bufferedReader().use {{ it.readText() }}
                 apiConn.disconnect()
-                return
-            }}
-            val newEtag = apiConn.getHeaderField("ETag") ?: ""
-            val bodyStr = apiConn.inputStream.bufferedReader().use {{ it.readText() }}
-            apiConn.disconnect()
 
-            val rel = JSONObject(bodyStr)
-            if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) return
-            val tagName = rel.optString("tag_name", "").trim()
-            val remoteVer = tagName.removePrefix("v").removePrefix("V").trim()
-            if (remoteVer.isEmpty()) return
-
-            val assets = rel.optJSONArray("assets") ?: return
-            var apkUrl = ""
-            var apkSize = 0L
-            for (i in 0 until assets.length()) {{
-                val a = assets.optJSONObject(i) ?: continue
-                val name = a.optString("name", "").lowercase()
-                val dl = a.optString("browser_download_url", "").trim()
-                if (!name.endsWith(".apk") || dl.isEmpty()) continue
-                if (apkUrl.isEmpty() || name.contains("arm64") || name.contains("universal")) {{
-                    apkUrl = dl
-                    apkSize = a.optLong("size", 0L)
-                    if (name.contains("arm64")) break
+                val rel = JSONObject(bodyStr)
+                if (rel.optBoolean("draft", false) || rel.optBoolean("prerelease", false)) return
+                val tagName = rel.optString("tag_name", "").trim()
+                remoteVer = tagName.removePrefix("v").removePrefix("V").trim()
+                val assets = rel.optJSONArray("assets")
+                if (assets != null) {{
+                    for (i in 0 until assets.length()) {{
+                        val a = assets.optJSONObject(i) ?: continue
+                        val name = a.optString("name", "").lowercase()
+                        val dl = a.optString("browser_download_url", "").trim()
+                        if (!name.endsWith(".apk") || dl.isEmpty()) continue
+                        if (apkUrl.isEmpty() || name.contains("arm64") || name.contains("universal")) {{
+                            apkUrl = dl
+                            apkSize = a.optLong("size", 0L)
+                            if (name.contains("arm64")) break
+                        }}
+                    }}
                 }}
+                if (newEtag.isNotBlank() && remoteVer.isNotEmpty()) {{
+                    prefs.edit()
+                        .putString("dnt_bg_update_etag", newEtag)
+                        .putString("dnt_bg_update_etag_ver", remoteVer)
+                        .putLong("dnt_bg_update_etag_size", apkSize)
+                        .apply()
+                }}
+            }} else {{
+                try {{ apiConn.disconnect() }} catch (_: Throwable) {{}}
+                // Fallback không giới hạn GitHub API (tránh lỗi 403 Rate Limit): đọc redirect /releases/latest
+                try {{
+                    val webConn = (URL("https://github.com/ngoctusl/vnedu-tools-dnt-mobile/releases/latest").openConnection() as HttpURLConnection).apply {{
+                        requestMethod = "GET"
+                        connectTimeout = 10_000
+                        readTimeout = 12_000
+                        instanceFollowRedirects = false
+                        setRequestProperty("User-Agent", "VnEdu-Tools-DNT-Mobile")
+                    }}
+                    val loc = webConn.getHeaderField("Location") ?: ""
+                    webConn.disconnect()
+                    val m = Regex("/releases/tag/[vV]?([0-9]+(?:[.][0-9]+){{1,2}})").find(loc)
+                    if (m != null) {{
+                        remoteVer = m.groupValues[1].trim()
+                        apkUrl = "https://github.com/ngoctusl/vnedu-tools-dnt-mobile/releases/download/v${{remoteVer}}/VnEduToolsDNT-v${{remoteVer}}-Android.apk"
+                        apkSize = 0L
+                    }}
+                }} catch (_: Throwable) {{}}
             }}
 
-            if (newEtag.isNotBlank()) {{
-                prefs.edit()
-                    .putString("dnt_bg_update_etag", newEtag)
-                    .putString("dnt_bg_update_etag_ver", remoteVer)
-                    .putLong("dnt_bg_update_etag_size", apkSize)
-                    .apply()
-            }}
+            if (remoteVer.isEmpty()) return
 
             if (!isNewerSemver(remoteVer, currentVer)) return
             if (apkUrl.isEmpty()) return
