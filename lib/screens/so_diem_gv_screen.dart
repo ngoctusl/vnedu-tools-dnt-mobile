@@ -53,6 +53,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   bool _voiceListening = false;
   bool _voiceConfirmBeforeSave = true;
   bool _voiceOnlyUnscored = true;
+  bool _filterOnlyUnscored = false;
   int? _activeEditRowIdx;
   String? _activeEditCol;
 
@@ -106,6 +107,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       final col = prefs.getString('dnt_sdgv_target_col');
       final confirm = prefs.getBool('dnt_sdgv_voice_confirm');
       final onlyUn = prefs.getBool('dnt_sdgv_voice_only_unscored');
+      final filterUn = prefs.getBool('dnt_sdgv_filter_only_unscored');
       final ttsFull = prefs.getBool('dnt_sdgv_tts_full_name');
       final ttsSkip = prefs.getBool('dnt_sdgv_tts_skip_empty');
       final ttsRate = prefs.getDouble('dnt_sdgv_tts_rate');
@@ -123,6 +125,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         }
         if (confirm != null) _voiceConfirmBeforeSave = confirm;
         if (onlyUn != null) _voiceOnlyUnscored = onlyUn;
+        if (filterUn != null) _filterOnlyUnscored = filterUn;
         if (ttsFull != null) _ttsReadFullName = ttsFull;
         if (ttsSkip != null) _ttsSkipEmpty = ttsSkip;
         if (ttsRate != null && ttsRate >= 0.25 && ttsRate <= 0.75) {
@@ -139,6 +142,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       await prefs.setString('dnt_sdgv_target_col', _aiTargetCol);
       await prefs.setBool('dnt_sdgv_voice_confirm', _voiceConfirmBeforeSave);
       await prefs.setBool('dnt_sdgv_voice_only_unscored', _voiceOnlyUnscored);
+      await prefs.setBool('dnt_sdgv_filter_only_unscored', _filterOnlyUnscored);
       await prefs.setBool('dnt_sdgv_tts_full_name', _ttsReadFullName);
       await prefs.setBool('dnt_sdgv_tts_skip_empty', _ttsSkipEmpty);
       await prefs.setDouble('dnt_sdgv_tts_rate', _ttsSpeechRate);
@@ -4251,17 +4255,130 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     );
   }
 
+  Future<void> _quickSetCommentScore(
+    int rowIdx,
+    String colKey,
+    String targetVal,
+  ) async {
+    final sheet = _sheet;
+    if (sheet == null || rowIdx < 0 || rowIdx >= sheet.rows.length) return;
+    HapticFeedback.selectionClick();
+    final row = sheet.rows[rowIdx];
+    final cur = _getScoreForCol(row, colKey).trim().toUpperCase();
+    final next = cur == targetVal.toUpperCase() ? '' : targetVal;
+    _setScoreForCol(row, colKey, next);
+    await _persistSheet();
+  }
+
+  Future<void> _quickCycleCommentScore(int rowIdx, String colKey) async {
+    final sheet = _sheet;
+    if (sheet == null || rowIdx < 0 || rowIdx >= sheet.rows.length) return;
+    HapticFeedback.selectionClick();
+    final row = sheet.rows[rowIdx];
+    final cur = _getScoreForCol(row, colKey).trim().toUpperCase();
+    final String next;
+    if (cur.isEmpty) {
+      next = 'Đ';
+    } else if (cur == 'Đ' || cur == 'D') {
+      next = 'CĐ';
+    } else {
+      next = '';
+    }
+    _setScoreForCol(row, colKey, next);
+    await _persistSheet();
+  }
+
+  Widget _buildQuickCommentButtons({
+    required int rowIdx,
+    required String colKey,
+    required String currentVal,
+    required bool isDark,
+    required Color borderColor,
+  }) {
+    final upper = currentVal.trim().toUpperCase();
+    final isD = upper == 'Đ' || upper == 'D';
+    final isCd = upper == 'CĐ' || upper == 'CD';
+
+    Widget pill(String label, bool active, Color color) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: () => _quickSetCommentScore(rowIdx, colKey, label),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 140),
+            constraints: const BoxConstraints(minWidth: 42, minHeight: 34),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: active
+                  ? color
+                  : (isDark
+                      ? const Color(0xFF0F172A)
+                      : const Color(0xFFF8FAFC)),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: active ? color : borderColor,
+                width: active ? 1.5 : 1,
+              ),
+            ),
+            child: Text(
+              label,
+              style: TextStyle(
+                fontSize: 13,
+                fontWeight: FontWeight.w800,
+                color: active
+                    ? Colors.white
+                    : (isDark
+                        ? const Color(0xFFCBD5E1)
+                        : const Color(0xFF334155)),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        pill('Đ', isD, const Color(0xFF059669)),
+        const SizedBox(width: 6),
+        pill('CĐ', isCd, const Color(0xFFDC2626)),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     final sheet = _sheet;
     final allRows = sheet?.rows ?? const <GradeStudentRow>[];
     final q = _searchQuery.trim().toLowerCase();
+    final isSingleCol = _selectedColFilter != 'all';
+    final minTxForFilter =
+        TeacherGradebookService.minTxForSubject(_selectedSubject);
     final filtered = <int>[];
     for (int i = 0; i < allRows.length; i++) {
-      if (q.isEmpty || allRows[i].hoTen.toLowerCase().contains(q)) {
-        filtered.add(i);
+      final row = allRows[i];
+      if (q.isNotEmpty && !row.hoTen.toLowerCase().contains(q)) {
+        continue;
       }
+      if (_filterOnlyUnscored && _selectedSemester != 'CN' && sheet != null) {
+        if (isSingleCol) {
+          if (_getRowColumnValue(row, _selectedColFilter).trim().isNotEmpty) {
+            continue;
+          }
+        } else {
+          if (row.hasCompleteSemesterScores(
+            minTx: minTxForFilter,
+            isCommentOnly: sheet.isCommentOnly,
+          )) {
+            continue;
+          }
+        }
+      }
+      filtered.add(i);
     }
 
     final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
@@ -4269,7 +4386,6 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
     final mutedText =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
-    final isSingleCol = _selectedColFilter != 'all';
 
     int scoredCount = 0;
     if (isSingleCol) {
@@ -4771,7 +4887,66 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     ),
                   ),
                 const Spacer(),
-                if (sheet != null && sheet.lastSyncedAt.isNotEmpty)
+                if (_selectedSemester != 'CN' && allRows.isNotEmpty)
+                  Material(
+                    color: Colors.transparent,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(9),
+                      onTap: () {
+                        HapticFeedback.selectionClick();
+                        setState(() {
+                          _filterOnlyUnscored = !_filterOnlyUnscored;
+                        });
+                        _saveVoicePrefs();
+                      },
+                      child: AnimatedContainer(
+                        duration: const Duration(milliseconds: 140),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: _filterOnlyUnscored
+                              ? const Color(0xFF0D9488)
+                              : (isDark
+                                  ? const Color(0xFF1E293B)
+                                  : const Color(0xFFF1F5F9)),
+                          borderRadius: BorderRadius.circular(9),
+                          border: Border.all(
+                            color: _filterOnlyUnscored
+                                ? const Color(0xFF14B8A6)
+                                : borderColor,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _filterOnlyUnscored
+                                  ? Icons.filter_alt_rounded
+                                  : Icons.filter_alt_outlined,
+                              size: 13,
+                              color: _filterOnlyUnscored
+                                  ? Colors.white
+                                  : mutedText,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _filterOnlyUnscored
+                                  ? 'Chưa có điểm (${filtered.length})'
+                                  : 'Chưa có điểm',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w700,
+                                color: _filterOnlyUnscored
+                                    ? Colors.white
+                                    : mutedText,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  )
+                else if (sheet != null && sheet.lastSyncedAt.isNotEmpty)
                   Flexible(
                     child: Text(
                       sheet.lastSyncedAt,
@@ -4896,16 +5071,36 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         child: Column(
                           mainAxisSize: MainAxisSize.min,
                           children: [
-                            Icon(Icons.assignment_outlined,
-                                size: 46, color: mutedText),
+                            Icon(
+                              _filterOnlyUnscored && allRows.isNotEmpty && q.isEmpty
+                                  ? Icons.check_circle_outline_rounded
+                                  : Icons.assignment_outlined,
+                              size: 46,
+                              color: _filterOnlyUnscored && allRows.isNotEmpty && q.isEmpty
+                                  ? const Color(0xFF10B981)
+                                  : mutedText,
+                            ),
                             const SizedBox(height: 10),
                             Text(
                               allRows.isEmpty
                                   ? 'Chưa có danh sách học sinh cho lớp này.\nBấm "Tải" từ vnEdu hoặc thêm học sinh thủ công.'
-                                  : 'Không tìm thấy học sinh khớp từ khóa.',
+                                  : (_filterOnlyUnscored && q.isEmpty
+                                      ? 'Tất cả học sinh đã có điểm ở mục đang chọn!'
+                                      : 'Không tìm thấy học sinh khớp từ khóa.'),
                               textAlign: TextAlign.center,
                               style: TextStyle(fontSize: 13, color: mutedText),
                             ),
+                            if (_filterOnlyUnscored && allRows.isNotEmpty && q.isEmpty) ...[
+                              const SizedBox(height: 12),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  setState(() => _filterOnlyUnscored = false);
+                                  _saveVoicePrefs();
+                                },
+                                icon: const Icon(Icons.visibility_rounded, size: 17),
+                                label: const Text('Hiện tất cả học sinh'),
+                              ),
+                            ],
                             if (allRows.isEmpty) ...[
                               const SizedBox(height: 12),
                               FilledButton.icon(
@@ -5202,46 +5397,55 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                         ),
                                       ),
                                       const SizedBox(width: 8),
-                                      AnimatedContainer(
-                                        duration:
-                                            const Duration(milliseconds: 160),
-                                        constraints:
-                                            const BoxConstraints(minWidth: 64),
-                                        alignment: Alignment.center,
-                                        padding: const EdgeInsets.symmetric(
-                                            horizontal: 10, vertical: 5),
-                                        decoration: BoxDecoration(
-                                          color: isRowActive
-                                              ? const Color(0xFF0D9488)
-                                              : (hasVal
-                                                  ? const Color(0xFF0D9488)
-                                                      .withValues(alpha: 0.16)
-                                                  : (isDark
-                                                      ? const Color(0xFF0F172A)
-                                                      : const Color(
-                                                          0xFFF8FAFC))),
-                                          borderRadius:
-                                              BorderRadius.circular(9),
-                                          border: Border.all(
-                                            color: isRowActive || hasVal
-                                                ? const Color(0xFF14B8A6)
-                                                : borderColor,
-                                            width: isRowActive ? 1.8 : 1,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          hasVal ? colVal : '+ Nhập',
-                                          style: TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w800,
+                                      if (sheet!.isCommentOnly)
+                                        _buildQuickCommentButtons(
+                                          rowIdx: idx,
+                                          colKey: _selectedColFilter,
+                                          currentVal: colVal,
+                                          isDark: isDark,
+                                          borderColor: borderColor,
+                                        )
+                                      else
+                                        AnimatedContainer(
+                                          duration:
+                                              const Duration(milliseconds: 160),
+                                          constraints:
+                                              const BoxConstraints(minWidth: 64),
+                                          alignment: Alignment.center,
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 10, vertical: 5),
+                                          decoration: BoxDecoration(
                                             color: isRowActive
-                                                ? Colors.white
+                                                ? const Color(0xFF0D9488)
                                                 : (hasVal
-                                                    ? const Color(0xFF14B8A6)
-                                                    : mutedText),
+                                                    ? const Color(0xFF0D9488)
+                                                        .withValues(alpha: 0.16)
+                                                    : (isDark
+                                                        ? const Color(0xFF0F172A)
+                                                        : const Color(
+                                                            0xFFF8FAFC))),
+                                            borderRadius:
+                                                BorderRadius.circular(9),
+                                            border: Border.all(
+                                              color: isRowActive || hasVal
+                                                  ? const Color(0xFF14B8A6)
+                                                  : borderColor,
+                                              width: isRowActive ? 1.8 : 1,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            hasVal ? colVal : '+ Nhập',
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                              color: isRowActive
+                                                  ? Colors.white
+                                                  : (hasVal
+                                                      ? const Color(0xFF14B8A6)
+                                                      : mutedText),
+                                            ),
                                           ),
                                         ),
-                                      ),
                                       const SizedBox(width: 2),
                                       IconButton(
                                         visualDensity: VisualDensity.compact,
@@ -5393,46 +5597,58 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                           isDark: isDark,
                                           isActive: isRowActive &&
                                               _activeEditCol == 'tx1',
-                                          onTap: () => _openQuickGradeEditor(
-                                              idx,
-                                              initialCol: 'tx1')),
+                                          onTap: () => sheet!.isCommentOnly
+                                              ? _quickCycleCommentScore(idx, 'tx1')
+                                              : _openQuickGradeEditor(
+                                                  idx,
+                                                  initialCol: 'tx1')),
                                       _scoreChip('TX2', row.tx[1],
                                           isDark: isDark,
                                           isActive: isRowActive &&
                                               _activeEditCol == 'tx2',
-                                          onTap: () => _openQuickGradeEditor(
-                                              idx,
-                                              initialCol: 'tx2')),
+                                          onTap: () => sheet!.isCommentOnly
+                                              ? _quickCycleCommentScore(idx, 'tx2')
+                                              : _openQuickGradeEditor(
+                                                  idx,
+                                                  initialCol: 'tx2')),
                                       _scoreChip('TX3', row.tx[2],
                                           isDark: isDark,
                                           isActive: isRowActive &&
                                               _activeEditCol == 'tx3',
-                                          onTap: () => _openQuickGradeEditor(
-                                              idx,
-                                              initialCol: 'tx3')),
+                                          onTap: () => sheet!.isCommentOnly
+                                              ? _quickCycleCommentScore(idx, 'tx3')
+                                              : _openQuickGradeEditor(
+                                                  idx,
+                                                  initialCol: 'tx3')),
                                       _scoreChip('TX4', row.tx[3],
                                           isDark: isDark,
                                           isActive: isRowActive &&
                                               _activeEditCol == 'tx4',
-                                          onTap: () => _openQuickGradeEditor(
-                                              idx,
-                                              initialCol: 'tx4')),
+                                          onTap: () => sheet!.isCommentOnly
+                                              ? _quickCycleCommentScore(idx, 'tx4')
+                                              : _openQuickGradeEditor(
+                                                  idx,
+                                                  initialCol: 'tx4')),
                                       _scoreChip('GK', row.gk,
                                           highlight: true,
                                           isDark: isDark,
                                           isActive: isRowActive &&
                                               _activeEditCol == 'gk',
-                                          onTap: () => _openQuickGradeEditor(
-                                              idx,
-                                              initialCol: 'gk')),
+                                          onTap: () => sheet!.isCommentOnly
+                                              ? _quickCycleCommentScore(idx, 'gk')
+                                              : _openQuickGradeEditor(
+                                                  idx,
+                                                  initialCol: 'gk')),
                                       _scoreChip('CK', row.ck,
                                           highlight: true,
                                           isDark: isDark,
                                           isActive: isRowActive &&
                                               _activeEditCol == 'ck',
-                                          onTap: () => _openQuickGradeEditor(
-                                              idx,
-                                              initialCol: 'ck')),
+                                          onTap: () => sheet!.isCommentOnly
+                                              ? _quickCycleCommentScore(idx, 'ck')
+                                              : _openQuickGradeEditor(
+                                                  idx,
+                                                  initialCol: 'ck')),
                                     ],
                                   ),
                                   if (row.nhanXet.isNotEmpty) ...[
