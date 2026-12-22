@@ -7,9 +7,11 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'offline_cache_service.dart';
 
 class GradeStudentRow {
+  static const int maxTxCols = 6;
+
   String hoTen;
   String ngaySinh; // định dạng dd/MM/yyyy
-  List<String> tx; // tối đa 4 cột ĐĐGtx
+  List<String> tx; // tối đa 6 cột ĐĐGtx (hiển thị mặc định theo TT 22/2021)
   String gk;
   String ck;
   String diemThiLai;
@@ -28,12 +30,12 @@ class GradeStudentRow {
     this.ghiChuTam = '',
     this.aiDetail = '',
   })  : ngaySinh = formatDob(ngaySinh),
-        tx = List<String>.from(tx ?? const ['', '', '', '']) {
-    while (this.tx.length < 4) {
+        tx = List<String>.from(tx ?? List<String>.filled(maxTxCols, '')) {
+    while (this.tx.length < maxTxCols) {
       this.tx.add('');
     }
-    if (this.tx.length > 4) {
-      this.tx = this.tx.sublist(0, 4);
+    if (this.tx.length > maxTxCols) {
+      this.tx = this.tx.sublist(0, maxTxCols);
     }
   }
 
@@ -841,7 +843,17 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
     }
   }
 
-  Future<String> exportExcelAndShare(GradebookSheet sheet) async {
+  Future<String> exportExcelAndShare(GradebookSheet sheet, {int? txCols}) async {
+    int txCount = (txCols ?? minTxForSubject(sheet.subjectName))
+        .clamp(1, GradeStudentRow.maxTxCols);
+    for (final r in sheet.rows) {
+      for (int t = r.tx.length - 1; t >= txCount; t--) {
+        if (r.tx[t].trim().isNotEmpty) {
+          txCount = (t + 1).clamp(1, GradeStudentRow.maxTxCols);
+          break;
+        }
+      }
+    }
     final buf = StringBuffer();
     buf.writeln('<html xmlns:o="urn:schemas-microsoft-com:office:office" '
         'xmlns:x="urn:schemas-microsoft-com:office:excel" '
@@ -854,9 +866,13 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
         '</style></head><body>');
     buf.writeln('<h3>SỔ ĐIỂM GIÁO VIÊN — LỚP ${_escHtml(sheet.className)} — '
         'MÔN ${_escHtml(sheet.subjectName)} (${_escHtml(sheet.semester)})</h3>');
+    final txHeaders = List<String>.generate(
+      txCount,
+      (i) => '<th>ĐĐGtx ${i + 1}</th>',
+    ).join();
     buf.writeln('<table><thead><tr>'
         '<th>STT</th><th>Họ và tên</th>'
-        '<th>ĐĐGtx 1</th><th>ĐĐGtx 2</th><th>ĐĐGtx 3</th><th>ĐĐGtx 4</th>'
+        '$txHeaders'
         '<th>ĐĐGgk</th><th>ĐĐGck</th>'
         '<th>${sheet.isCommentOnly ? 'KQ' : 'ĐTBmhk'}</th>'
         '<th>Nhận xét</th><th>Ghi chú tạm</th>'
@@ -866,13 +882,14 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
       final summary = sheet.isCommentOnly
           ? r.computeCommentRating()
           : (r.computeDtb()?.toStringAsFixed(1) ?? '');
+      final txCells = List<String>.generate(
+        txCount,
+        (t) => '<td class="num">${_escHtml(t < r.tx.length ? r.tx[t] : '')}</td>',
+      ).join();
       buf.writeln('<tr>'
           '<td style="text-align:center">${i + 1}</td>'
           '<td>${_escHtml(r.hoTen)}</td>'
-          '<td class="num">${_escHtml(r.tx[0])}</td>'
-          '<td class="num">${_escHtml(r.tx[1])}</td>'
-          '<td class="num">${_escHtml(r.tx[2])}</td>'
-          '<td class="num">${_escHtml(r.tx[3])}</td>'
+          '$txCells'
           '<td class="num">${_escHtml(r.gk)}</td>'
           '<td class="num">${_escHtml(r.ck)}</td>'
           '<td class="num" style="font-weight:bold">${_escHtml(summary)}</td>'

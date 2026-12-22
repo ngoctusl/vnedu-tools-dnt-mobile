@@ -38,8 +38,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   String _selectedClass = '';
   String _selectedSubject = TeacherGradebookService.defaultSubjects.first;
   String _selectedSemester = 'HK1';
-  String _selectedColFilter = 'all'; // 'all' | tx1..tx4, gk, ck
-  String _aiTargetCol = 'tx1'; // tx1..tx4, gk, ck
+  String _selectedColFilter = 'all'; // 'all' | tx1..tx6, gk, ck, dtb, nx
+  String _aiTargetCol = 'tx1'; // tx1..tx6, gk, ck
+  static const String _kPrefTxColsMap = 'dnt_sdgv_tx_cols_map_v1';
+  final Map<String, int> _customTxColsBySubject = <String, int>{};
   String _searchQuery = '';
 
   GradebookSheet? _sheet;
@@ -145,19 +147,41 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       final ttsSkip = prefs.getBool('dnt_sdgv_tts_skip_empty');
       final ttsSayDiem = prefs.getBool('dnt_sdgv_tts_say_diem');
       final ttsRate = prefs.getDouble('dnt_sdgv_tts_rate');
+      final txMapRaw = prefs.getString(_kPrefTxColsMap);
+      final loadedTxMap = <String, int>{};
+      if (txMapRaw != null && txMapRaw.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(txMapRaw);
+          if (decoded is Map) {
+            for (final entry in decoded.entries) {
+              final k = entry.key.toString().trim().toLowerCase();
+              final v = int.tryParse(entry.value.toString());
+              if (k.isNotEmpty && v != null && v >= 1 && v <= GradeStudentRow.maxTxCols) {
+                loadedTxMap[k] = v;
+              }
+            }
+          }
+        } catch (_) {}
+      }
       if (!mounted) return;
       setState(() {
+        _customTxColsBySubject
+          ..clear()
+          ..addAll(loadedTxMap);
         if (filterCol != null &&
-            const ['all', 'tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck', 'dtb', 'nx']
-                .contains(filterCol)) {
+            (filterCol == 'all' ||
+                filterCol == 'dtb' ||
+                filterCol == 'nx' ||
+                _isEditableScoreCol(filterCol))) {
           _selectedColFilter = filterCol;
         }
-        if (col != null && const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(col)) {
+        if (col != null && _isEditableScoreCol(col)) {
           _aiTargetCol = col;
         }
-        if (const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(_selectedColFilter)) {
+        if (_isEditableScoreCol(_selectedColFilter)) {
           _aiTargetCol = _selectedColFilter;
         }
+        _clampSelectedColsForSubject();
         if (confirm != null) _voiceConfirmBeforeSave = confirm;
         if (onlyUn != null) _voiceOnlyUnscored = onlyUn;
         if (filterUn != null) _filterOnlyUnscored = filterUn;
@@ -186,16 +210,149 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     } catch (_) {}
   }
 
+  String _subjectTxKey(String subject) => subject.trim().toLowerCase();
+
+  int get _minTxForCurrentSubject =>
+      TeacherGradebookService.minTxForSubject(_selectedSubject);
+
+  int get _effectiveTxCount {
+    final minTx = _minTxForCurrentSubject;
+    int count = _customTxColsBySubject[_subjectTxKey(_selectedSubject)] ?? minTx;
+    if (count < minTx) count = minTx;
+    final sheet = _sheet;
+    if (sheet != null) {
+      for (final row in sheet.rows) {
+        for (int i = row.tx.length - 1; i >= count; i--) {
+          if (row.tx[i].trim().isNotEmpty) {
+            count = i + 1;
+            break;
+          }
+        }
+      }
+    }
+    return count.clamp(minTx, GradeStudentRow.maxTxCols);
+  }
+
+  List<String> get _txColKeys =>
+      List<String>.generate(_effectiveTxCount, (i) => 'tx${i + 1}');
+
+  List<String> get _editableColKeys => <String>[..._txColKeys, 'gk', 'ck'];
+
+  List<String> get _allFilterColKeys =>
+      <String>['all', ..._txColKeys, 'gk', 'ck', 'dtb', 'nx'];
+
+  int? _parseTxIndex(String colKey) {
+    if (!colKey.startsWith('tx')) return null;
+    final n = int.tryParse(colKey.substring(2));
+    if (n == null || n < 1 || n > GradeStudentRow.maxTxCols) return null;
+    return n - 1;
+  }
+
+  bool _isEditableScoreCol(String colKey) =>
+      _parseTxIndex(colKey) != null || colKey == 'gk' || colKey == 'ck';
+
+  void _clampSelectedColsForSubject() {
+    if (!_allFilterColKeys.contains(_selectedColFilter)) {
+      _selectedColFilter = 'all';
+    }
+    if (!_editableColKeys.contains(_aiTargetCol)) {
+      _aiTargetCol = 'tx1';
+    }
+    if (_activeEditCol != null && !_editableColKeys.contains(_activeEditCol!)) {
+      _activeEditCol = null;
+    }
+  }
+
+  Future<void> _saveCustomTxColsMap() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_kPrefTxColsMap, jsonEncode(_customTxColsBySubject));
+    } catch (_) {}
+  }
+
+  Future<void> _addTxColumn() async {
+    final cur = _effectiveTxCount;
+    if (cur >= GradeStudentRow.maxTxCols) {
+      _toast('Tối đa ${GradeStudentRow.maxTxCols} cột điểm thường xuyên cho mỗi môn.');
+      return;
+    }
+    final next = cur + 1;
+    HapticFeedback.selectionClick();
+    setState(() {
+      _customTxColsBySubject[_subjectTxKey(_selectedSubject)] = next;
+    });
+    await _saveCustomTxColsMap();
+    _toast('Đã thêm cột TX$next cho môn $_selectedSubject ($next cột ĐĐGtx)');
+  }
+
+  Future<void> _removeLastTxColumn() async {
+    final minTx = _minTxForCurrentSubject;
+    final cur = _effectiveTxCount;
+    if (cur <= minTx) {
+      _toast('Môn $_selectedSubject cần tối thiểu $minTx cột ĐĐGtx theo TT 22/2021.');
+      return;
+    }
+    final lastIdx = cur - 1;
+    final sheet = _sheet;
+    int filledCount = 0;
+    if (sheet != null) {
+      for (final r in sheet.rows) {
+        if (lastIdx < r.tx.length && r.tx[lastIdx].trim().isNotEmpty) {
+          filledCount++;
+        }
+      }
+    }
+    if (filledCount > 0) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: Text('Ẩn và xóa điểm cột TX$cur?'),
+          content: Text(
+            'Cột TX$cur hiện đang có điểm của $filledCount học sinh. '
+            'Nếu bớt cột này, điểm trong cột TX$cur của bảng điểm hiện tại sẽ được xóa trắng.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Xóa & bớt cột'),
+            ),
+          ],
+        ),
+      );
+      if (ok != true) return;
+      if (sheet != null) {
+        for (final r in sheet.rows) {
+          if (lastIdx < r.tx.length) {
+            r.tx[lastIdx] = '';
+          }
+        }
+      }
+    }
+    final next = cur - 1;
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (next <= minTx) {
+        _customTxColsBySubject.remove(_subjectTxKey(_selectedSubject));
+      } else {
+        _customTxColsBySubject[_subjectTxKey(_selectedSubject)] = next;
+      }
+      _clampSelectedColsForSubject();
+    });
+    await _saveCustomTxColsMap();
+    if (filledCount > 0 && sheet != null) {
+      await _svc.saveSheet(sheet);
+    }
+    _toast('Đã thu gọn còn $next cột ĐĐGtx cho môn $_selectedSubject');
+  }
+
   String _colLabel(String colKey) {
+    final txIdx = _parseTxIndex(colKey);
+    if (txIdx != null) return 'TX${txIdx + 1}';
     switch (colKey) {
-      case 'tx1':
-        return 'TX1';
-      case 'tx2':
-        return 'TX2';
-      case 'tx3':
-        return 'TX3';
-      case 'tx4':
-        return 'TX4';
       case 'gk':
         return 'GK';
       case 'ck':
@@ -210,15 +367,11 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   String _getScoreForCol(GradeStudentRow row, String colKey) {
+    final txIdx = _parseTxIndex(colKey);
+    if (txIdx != null) {
+      return txIdx < row.tx.length ? row.tx[txIdx] : '';
+    }
     switch (colKey) {
-      case 'tx1':
-        return row.tx.isNotEmpty ? row.tx[0] : '';
-      case 'tx2':
-        return row.tx.length > 1 ? row.tx[1] : '';
-      case 'tx3':
-        return row.tx.length > 2 ? row.tx[2] : '';
-      case 'tx4':
-        return row.tx.length > 3 ? row.tx[3] : '';
       case 'gk':
         return row.gk;
       case 'ck':
@@ -238,22 +391,15 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   void _setScoreForCol(GradeStudentRow row, String colKey, String value) {
-    while (row.tx.length < 4) {
+    while (row.tx.length < GradeStudentRow.maxTxCols) {
       row.tx.add('');
     }
+    final txIdx = _parseTxIndex(colKey);
+    if (txIdx != null) {
+      row.tx[txIdx] = value;
+      return;
+    }
     switch (colKey) {
-      case 'tx1':
-        row.tx[0] = value;
-        break;
-      case 'tx2':
-        row.tx[1] = value;
-        break;
-      case 'tx3':
-        row.tx[2] = value;
-        break;
-      case 'tx4':
-        row.tx[3] = value;
-        break;
       case 'gk':
         row.gk = value;
         break;
@@ -638,7 +784,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     }
 
     String targetCol = _selectedColFilter != 'all' ? _selectedColFilter : _aiTargetCol;
-    if (!const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(targetCol)) {
+    if (!_editableColKeys.contains(targetCol)) {
       targetCol = 'tx1';
     }
 
@@ -1111,20 +1257,20 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                             ),
                             child: DropdownButtonHideUnderline(
                               child: DropdownButton<String>(
-                                value: targetCol,
+                                value: _editableColKeys.contains(targetCol)
+                                    ? targetCol
+                                    : 'tx1',
                                 isDense: true,
                                 style: const TextStyle(
                                   fontSize: 12.5,
                                   fontWeight: FontWeight.w800,
                                   color: Color(0xFF14B8A6),
                                 ),
-                                items: const [
-                                  DropdownMenuItem(value: 'tx1', child: Text('TX1')),
-                                  DropdownMenuItem(value: 'tx2', child: Text('TX2')),
-                                  DropdownMenuItem(value: 'tx3', child: Text('TX3')),
-                                  DropdownMenuItem(value: 'tx4', child: Text('TX4')),
-                                  DropdownMenuItem(value: 'gk', child: Text('GK')),
-                                  DropdownMenuItem(value: 'ck', child: Text('CK')),
+                                items: [
+                                  for (int t = 1; t <= _effectiveTxCount; t++)
+                                    DropdownMenuItem(value: 'tx$t', child: Text('TX$t')),
+                                  const DropdownMenuItem(value: 'gk', child: Text('GK')),
+                                  const DropdownMenuItem(value: 'ck', child: Text('CK')),
                                 ],
                                 onChanged: (v) {
                                   if (v == null) return;
@@ -3213,20 +3359,20 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: DropdownButtonFormField<String>(
-                        value: targetCol,
+                        value: _editableColKeys.contains(targetCol)
+                            ? targetCol
+                            : 'tx1',
                         isDense: true,
                         decoration: const InputDecoration(
                           border: OutlineInputBorder(),
                           contentPadding:
                               EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                         ),
-                        items: const [
-                          DropdownMenuItem(value: 'tx1', child: Text('ĐĐGtx 1')),
-                          DropdownMenuItem(value: 'tx2', child: Text('ĐĐGtx 2')),
-                          DropdownMenuItem(value: 'tx3', child: Text('ĐĐGtx 3')),
-                          DropdownMenuItem(value: 'tx4', child: Text('ĐĐGtx 4')),
-                          DropdownMenuItem(value: 'gk', child: Text('ĐĐGgk (×2)')),
-                          DropdownMenuItem(value: 'ck', child: Text('ĐĐGck (×3)')),
+                        items: [
+                          for (int t = 1; t <= _effectiveTxCount; t++)
+                            DropdownMenuItem(value: 'tx$t', child: Text('ĐĐGtx $t')),
+                          const DropdownMenuItem(value: 'gk', child: Text('ĐĐGgk (×2)')),
+                          const DropdownMenuItem(value: 'ck', child: Text('ĐĐGck (×3)')),
                         ],
                         onChanged: (v) {
                           if (v != null) setModalState(() => targetCol = v);
@@ -3934,19 +4080,19 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: DropdownButtonFormField<String>(
-                        value: targetCol,
+                        value: _editableColKeys.contains(targetCol)
+                            ? targetCol
+                            : 'tx1',
                         isDense: true,
                         decoration: const InputDecoration(
                           labelText: 'Lưu vào cột',
                           border: OutlineInputBorder(),
                         ),
-                        items: const [
-                          DropdownMenuItem(value: 'tx1', child: Text('ĐĐGtx 1')),
-                          DropdownMenuItem(value: 'tx2', child: Text('ĐĐGtx 2')),
-                          DropdownMenuItem(value: 'tx3', child: Text('ĐĐGtx 3')),
-                          DropdownMenuItem(value: 'tx4', child: Text('ĐĐGtx 4')),
-                          DropdownMenuItem(value: 'gk', child: Text('ĐĐGgk')),
-                          DropdownMenuItem(value: 'ck', child: Text('ĐĐGck')),
+                        items: [
+                          for (int t = 1; t <= _effectiveTxCount; t++)
+                            DropdownMenuItem(value: 'tx$t', child: Text('ĐĐGtx $t')),
+                          const DropdownMenuItem(value: 'gk', child: Text('ĐĐGgk')),
+                          const DropdownMenuItem(value: 'ck', child: Text('ĐĐGck')),
                         ],
                         onChanged: (v) {
                           if (v != null) setModalState(() => targetCol = v);
@@ -4032,19 +4178,15 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   void _setRowColumnValue(GradeStudentRow row, String col, String val) {
+    while (row.tx.length < GradeStudentRow.maxTxCols) {
+      row.tx.add('');
+    }
+    final txIdx = _parseTxIndex(col);
+    if (txIdx != null) {
+      row.tx[txIdx] = val;
+      return;
+    }
     switch (col) {
-      case 'tx1':
-        row.tx[0] = val;
-        break;
-      case 'tx2':
-        row.tx[1] = val;
-        break;
-      case 'tx3':
-        row.tx[2] = val;
-        break;
-      case 'tx4':
-        row.tx[3] = val;
-        break;
       case 'gk':
         row.gk = val;
         break;
@@ -4055,15 +4197,11 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   String _getRowColumnValue(GradeStudentRow row, String col) {
+    final txIdx = _parseTxIndex(col);
+    if (txIdx != null) {
+      return txIdx < row.tx.length ? row.tx[txIdx] : '';
+    }
     switch (col) {
-      case 'tx1':
-        return row.tx[0];
-      case 'tx2':
-        return row.tx[1];
-      case 'tx3':
-        return row.tx[2];
-      case 'tx4':
-        return row.tx[3];
       case 'gk':
         return row.gk;
       case 'ck':
@@ -4091,9 +4229,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     final row = sheet.rows[index];
 
     String activeCol = initialCol ??
-        (const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(_selectedColFilter)
+        (_editableColKeys.contains(_selectedColFilter)
             ? _selectedColFilter
             : 'tx1');
+    if (!_editableColKeys.contains(activeCol)) {
+      activeCol = 'tx1';
+    }
     HapticFeedback.selectionClick();
     if (mounted) {
       setState(() {
@@ -4192,8 +4333,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     Wrap(
                       spacing: 6,
                       runSpacing: 6,
-                      children:
-                          ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].map((c) {
+                      children: _editableColKeys.map((c) {
                         final selected = activeCol == c;
                         final v = _getRowColumnValue(row, c);
                         return ChoiceChip(
@@ -4656,7 +4796,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       return;
     }
     try {
-      await _svc.exportExcelAndShare(sheet);
+      await _svc.exportExcelAndShare(sheet, txCols: _effectiveTxCount);
     } catch (e) {
       _toast('Lỗi xuất Excel: $e', isError: true);
     }
@@ -5011,7 +5151,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                           .toList(),
                       onChanged: (v) {
                         if (v != null && v != _selectedSubject) {
-                          _selectedSubject = v;
+                          setState(() {
+                            _selectedSubject = v;
+                            _clampSelectedColsForSubject();
+                          });
                           _loadCurrentSheet();
                         }
                       },
@@ -5136,7 +5279,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                 children: [
                   Expanded(
                     child: DropdownButtonFormField<String>(
-                      value: _selectedColFilter,
+                      value: _allFilterColKeys.contains(_selectedColFilter)
+                          ? _selectedColFilter
+                          : 'all',
                       isExpanded: true,
                       dropdownColor: cardBg,
                       style: TextStyle(
@@ -5153,23 +5298,20 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                             ? const Color(0xFF0D9488).withValues(alpha: 0.7)
                             : borderColor,
                       ),
-                      items: const [
-                        DropdownMenuItem(value: 'all', child: Text('Tất cả')),
-                        DropdownMenuItem(value: 'tx1', child: Text('Cột TX1')),
-                        DropdownMenuItem(value: 'tx2', child: Text('Cột TX2')),
-                        DropdownMenuItem(value: 'tx3', child: Text('Cột TX3')),
-                        DropdownMenuItem(value: 'tx4', child: Text('Cột TX4')),
-                        DropdownMenuItem(value: 'gk', child: Text('Giữa kỳ')),
-                        DropdownMenuItem(value: 'ck', child: Text('Cuối kỳ')),
-                        DropdownMenuItem(value: 'dtb', child: Text('ĐTB')),
-                        DropdownMenuItem(value: 'nx', child: Text('NX')),
+                      items: [
+                        const DropdownMenuItem(value: 'all', child: Text('Tất cả')),
+                        for (int t = 1; t <= _effectiveTxCount; t++)
+                          DropdownMenuItem(value: 'tx$t', child: Text('Cột TX$t')),
+                        const DropdownMenuItem(value: 'gk', child: Text('Giữa kỳ')),
+                        const DropdownMenuItem(value: 'ck', child: Text('Cuối kỳ')),
+                        const DropdownMenuItem(value: 'dtb', child: Text('ĐTB')),
+                        const DropdownMenuItem(value: 'nx', child: Text('NX')),
                       ],
                       onChanged: (v) {
                         if (v == null) return;
                         setState(() {
                           _selectedColFilter = v;
-                          if (const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck']
-                              .contains(v)) {
+                          if (_editableColKeys.contains(v)) {
                             _aiTargetCol = v;
                           }
                         });
@@ -5420,7 +5562,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   Text(
                     _selectedSemester == 'CN'
                         ? '${allRows.length} HS • Tổng hợp Cả năm (TT 22/2021)'
-                        : '${allRows.length} HS • ≥${TeacherGradebookService.minTxForSubject(_selectedSubject)} ĐĐGtx • ${sheet?.isCommentOnly == true ? 'Đ/CĐ' : 'TT 22'}',
+                        : '${allRows.length} HS • $_effectiveTxCount ĐĐGtx (chuẩn $_minTxForCurrentSubject) • ${sheet?.isCommentOnly == true ? 'Đ/CĐ' : 'TT 22'}',
                     style: TextStyle(
                       fontSize: 11.5,
                       fontWeight: FontWeight.w600,
@@ -5428,6 +5570,68 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     ),
                   ),
                 const Spacer(),
+                if (_selectedSemester != 'CN') ...[
+                  if (_effectiveTxCount > _minTxForCurrentSubject) ...[
+                    Tooltip(
+                      message: 'Bớt 1 cột TX (tối thiểu $_minTxForCurrentSubject theo TT 22/2021)',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: _removeLastTxColumn,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 6, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: isDark
+                                ? const Color(0xFF1E293B)
+                                : const Color(0xFFF1F5F9),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(color: borderColor),
+                          ),
+                          child: const Text(
+                            '-TX',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFF59E0B),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                  if (_effectiveTxCount < GradeStudentRow.maxTxCols) ...[
+                    Tooltip(
+                      message: 'Thêm cột điểm thường xuyên (tối đa ${GradeStudentRow.maxTxCols})',
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: _addTxColumn,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 3),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0D9488)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: const Color(0xFF0D9488)
+                                  .withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: const Text(
+                            '+TX',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF14B8A6),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                  ],
+                ],
                 if (_selectedSemester != 'CN' && allRows.isNotEmpty)
                   Material(
                     color: Colors.transparent,
@@ -6228,42 +6432,19 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                     spacing: 5,
                                     runSpacing: 5,
                                     children: [
-                                      _scoreChip('TX1', row.tx[0],
+                                      for (int t = 0; t < _effectiveTxCount; t++)
+                                        _scoreChip(
+                                          'TX${t + 1}',
+                                          t < row.tx.length ? row.tx[t] : '',
                                           isDark: isDark,
                                           isActive: isRowActive &&
-                                              _activeEditCol == 'tx1',
+                                              _activeEditCol == 'tx${t + 1}',
                                           onTap: () => sheet!.isCommentOnly
-                                              ? _quickCycleCommentScore(idx, 'tx1')
+                                              ? _quickCycleCommentScore(idx, 'tx${t + 1}')
                                               : _openQuickGradeEditor(
                                                   idx,
-                                                  initialCol: 'tx1')),
-                                      _scoreChip('TX2', row.tx[1],
-                                          isDark: isDark,
-                                          isActive: isRowActive &&
-                                              _activeEditCol == 'tx2',
-                                          onTap: () => sheet!.isCommentOnly
-                                              ? _quickCycleCommentScore(idx, 'tx2')
-                                              : _openQuickGradeEditor(
-                                                  idx,
-                                                  initialCol: 'tx2')),
-                                      _scoreChip('TX3', row.tx[2],
-                                          isDark: isDark,
-                                          isActive: isRowActive &&
-                                              _activeEditCol == 'tx3',
-                                          onTap: () => sheet!.isCommentOnly
-                                              ? _quickCycleCommentScore(idx, 'tx3')
-                                              : _openQuickGradeEditor(
-                                                  idx,
-                                                  initialCol: 'tx3')),
-                                      _scoreChip('TX4', row.tx[3],
-                                          isDark: isDark,
-                                          isActive: isRowActive &&
-                                              _activeEditCol == 'tx4',
-                                          onTap: () => sheet!.isCommentOnly
-                                              ? _quickCycleCommentScore(idx, 'tx4')
-                                              : _openQuickGradeEditor(
-                                                  idx,
-                                                  initialCol: 'tx4')),
+                                                  initialCol: 'tx${t + 1}'),
+                                        ),
                                       _scoreChip('GK', row.gk,
                                           highlight: true,
                                           isDark: isDark,
@@ -6342,13 +6523,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     const double leftPaneW = sttW + nameW;
 
     const double dobW = 86.0;
-    // Cột Học kỳ (HK1/HK2): Ngày sinh | ĐĐGtx (TX1..TX4) | ĐĐGgk | ĐĐGck | ĐTBmhk | Nhận xét
+    // Cột Học kỳ (HK1/HK2): Ngày sinh | ĐĐGtx (TX1..TX<N> theo TT 22/2021 + thêm) | ĐĐGgk | ĐĐGck | ĐTBmhk | Nhận xét
+    final int txCount = _effectiveTxCount;
     const double txW = 46.0;
     const double gkW = 54.0;
     const double ckW = 54.0;
     const double dtbW = 62.0;
     const double nxW = 220.0;
-    const double semRightW = dobW + txW * 4 + gkW + ckW + dtbW + nxW;
+    final double semRightW = dobW + txW * txCount + gkW + ckW + dtbW + nxW;
 
     // Cột Cả năm (CN): Ngày sinh | TBHK 1 | TBHK 2 | TB Cả năm | Điểm thi lại | Ghi chú (Nhận xét)
     const double tbhkW = 66.0;
@@ -6632,12 +6814,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         children: [
                           headerCell('Ngày sinh', dobW),
                           SizedBox(
-                            width: txW * 4,
+                            width: txW * txCount,
                             height: headerH,
                             child: Column(
                               children: [
                                 Container(
-                                  width: txW * 4,
+                                  width: txW * txCount,
                                   height: 24,
                                   alignment: Alignment.center,
                                   decoration: BoxDecoration(
@@ -6649,11 +6831,59 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                           color: gridLine, width: 0.9),
                                     ),
                                   ),
-                                  child: Text('ĐĐGtx', style: headerTextStyle),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text('ĐĐGtx', style: headerTextStyle),
+                                      if (txCount > minTx) ...[
+                                        const SizedBox(width: 4),
+                                        GestureDetector(
+                                          onTap: _removeLastTxColumn,
+                                          child: Container(
+                                            width: 16,
+                                            height: 16,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFF59E0B)
+                                                  .withValues(alpha: 0.2),
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: const Icon(
+                                              Icons.remove_rounded,
+                                              size: 12,
+                                              color: Color(0xFFF59E0B),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                      if (txCount < GradeStudentRow.maxTxCols) ...[
+                                        const SizedBox(width: 4),
+                                        GestureDetector(
+                                          onTap: _addTxColumn,
+                                          child: Container(
+                                            width: 16,
+                                            height: 16,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF0D9488)
+                                                  .withValues(alpha: 0.22),
+                                              borderRadius: BorderRadius.circular(4),
+                                            ),
+                                            child: const Icon(
+                                              Icons.add_rounded,
+                                              size: 12,
+                                              color: Color(0xFF14B8A6),
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
                                 ),
                                 Row(
                                   children: [
-                                    for (final t in ['TX1', 'TX2', 'TX3', 'TX4'])
+                                    for (int t = 1; t <= txCount; t++)
                                       Container(
                                         width: txW,
                                         height: headerH - 24,
@@ -6667,8 +6897,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                                 color: gridLine, width: 1.1),
                                           ),
                                         ),
-                                        child:
-                                            Text(t, style: subHeaderTextStyle),
+                                        child: Text('TX$t',
+                                            style: subHeaderTextStyle),
                                       ),
                                   ],
                                 ),
@@ -6788,34 +7018,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                   fontSize: 11.5,
                                   textColor: mutedText,
                                 ),
-                                scoreCell(
-                                  value: row.tx[0],
-                                  width: txW,
-                                  isActive:
-                                      isRowActive && _activeEditCol == 'tx1',
-                                  onTap: () => handleCellTap('tx1'),
-                                ),
-                                scoreCell(
-                                  value: row.tx[1],
-                                  width: txW,
-                                  isActive:
-                                      isRowActive && _activeEditCol == 'tx2',
-                                  onTap: () => handleCellTap('tx2'),
-                                ),
-                                scoreCell(
-                                  value: row.tx[2],
-                                  width: txW,
-                                  isActive:
-                                      isRowActive && _activeEditCol == 'tx3',
-                                  onTap: () => handleCellTap('tx3'),
-                                ),
-                                scoreCell(
-                                  value: row.tx[3],
-                                  width: txW,
-                                  isActive:
-                                      isRowActive && _activeEditCol == 'tx4',
-                                  onTap: () => handleCellTap('tx4'),
-                                ),
+                                for (int t = 0; t < txCount; t++)
+                                  scoreCell(
+                                    value: t < row.tx.length ? row.tx[t] : '',
+                                    width: txW,
+                                    isActive: isRowActive &&
+                                        _activeEditCol == 'tx${t + 1}',
+                                    onTap: () => handleCellTap('tx${t + 1}'),
+                                  ),
                                 scoreCell(
                                   value: row.gk,
                                   width: gkW,

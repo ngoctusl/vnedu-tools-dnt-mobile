@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/auto_activity_log_service.dart';
 import '../services/background_permission_service.dart';
+import '../services/extension_storage_service.dart';
 import '../services/offline_cache_service.dart';
 
 class GiaoAnFolderRule {
@@ -1792,7 +1793,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       final missingCur = (_settings.autoCheckMissingWeek && curWeek > 0)
           ? _findMissingSubjectsForWeek(curWeek)
           : <String>[];
-      await OfflineCacheService().saveGiaoAnSummary(
+      await OfflineCacheService(ExtensionStorageService()).saveGiaoAnSummary(
         unsignedGvCount: unsignedGv,
         pendingReviewCount: widget.dashboardData.giaoAnPendingReviewCount,
         rejectedCount: rejected,

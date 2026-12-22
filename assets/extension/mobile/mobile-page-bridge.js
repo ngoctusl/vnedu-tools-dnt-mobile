@@ -4810,12 +4810,12 @@
       if (unknown.length >= 3) {
         ck = unknown.pop();
         gk = unknown.pop();
-        while (unknown.length > 0 && tx.length < 4) tx.push(unknown.shift());
+        while (unknown.length > 0 && tx.length < 6) tx.push(unknown.shift());
       } else {
-        while (unknown.length > 0 && tx.length < 4) tx.push(unknown.shift());
+        while (unknown.length > 0 && tx.length < 6) tx.push(unknown.shift());
       }
     }
-    return { tx: tx.slice(0, 4), gk, ck, thiLai, nx };
+    return { tx: tx.slice(0, 6), gk, ck, thiLai, nx };
   }
 
   function sdgvSetInputValue(el, val) {
