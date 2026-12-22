@@ -22,9 +22,9 @@ class HandwritingScanScreen extends StatefulWidget {
 }
 
 class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
-  final BackgroundPermissionService _bg = BackgroundPermissionService();
+  final BackgroundPermissionService _bg = BackgroundPermissionService.instance;
   final HandwritingDocService _docSvc = HandwritingDocService();
-  final TeacherGradebookService _gradeSvc = TeacherGradebookService();
+  final TeacherGradebookService _gradeSvc = TeacherGradebookService.instance;
 
   final TextEditingController _titleCtrl = TextEditingController();
   final TextEditingController _contentCtrl = TextEditingController();

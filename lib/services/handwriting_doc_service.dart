@@ -129,7 +129,7 @@ class HandwritingDocService {
     if (imagesBase64.isEmpty) {
       throw Exception('Chưa có ảnh nào để nhận diện.');
     }
-    final gradeSvc = TeacherGradebookService();
+    final gradeSvc = TeacherGradebookService.instance;
     final apiKey = (apiKeyOverride ?? await gradeSvc.getGeminiApiKey()).trim();
     if (apiKey.isEmpty) {
       throw Exception(
