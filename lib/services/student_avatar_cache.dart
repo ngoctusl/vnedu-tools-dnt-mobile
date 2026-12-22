@@ -213,36 +213,63 @@ class StudentAvatarCache {
     }
     if (missing.isEmpty) return 0;
 
+    bool isValidImageBytes(List<int> b) {
+      if (b.length < 16) return false;
+      // JPEG (FF D8 FF), PNG (89 50 4E 47), WebP (RIFF), GIF (GIF8)
+      if (b[0] == 0xFF && b[1] == 0xD8 && b[2] == 0xFF) return true;
+      if (b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47) {
+        return true;
+      }
+      if (b[0] == 0x52 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x46) {
+        return true;
+      }
+      if (b[0] == 0x47 && b[1] == 0x49 && b[2] == 0x46 && b[3] == 0x38) {
+        return true;
+      }
+      return false;
+    }
+
     _backfillRunning = true;
     int saved = 0;
     int cursor = 0;
+    final client = http.Client();
     try {
-      const int workers = 4;
+      const int workers = 6;
       Future<void> runWorker() async {
         while (true) {
           final idx = cursor++;
           if (idx >= missing.length) break;
           final it = missing[idx];
           final url = it['photoUrl'] ?? '';
-          try {
-            final resp = await http
-                .get(Uri.parse(url))
-                .timeout(const Duration(seconds: 8));
-            if (resp.statusCode == 200 && resp.bodyBytes.length > 500) {
-              final f = await saveAvatarBytes(
-                hoTen: it['hoTen'] ?? '',
-                lop: it['lop'] ?? '',
-                bytes: resp.bodyBytes,
-                notify: false,
-              );
-              if (f != null) {
-                saved++;
-                if (saved % 12 == 0) {
-                  notifyChanged();
+          for (int attempt = 0; attempt < 2; attempt++) {
+            try {
+              final resp = await client
+                  .get(Uri.parse(url))
+                  .timeout(const Duration(seconds: 8));
+              if (resp.statusCode == 200 &&
+                  resp.bodyBytes.length > 500 &&
+                  isValidImageBytes(resp.bodyBytes)) {
+                final f = await saveAvatarBytes(
+                  hoTen: it['hoTen'] ?? '',
+                  lop: it['lop'] ?? '',
+                  bytes: resp.bodyBytes,
+                  notify: false,
+                );
+                if (f != null) {
+                  saved++;
+                  if (saved % 12 == 0) {
+                    notifyChanged();
+                  }
                 }
+                break;
+              }
+              if (resp.statusCode >= 400 && resp.statusCode < 500) break;
+            } catch (_) {
+              if (attempt == 0) {
+                await Future.delayed(const Duration(milliseconds: 350));
               }
             }
-          } catch (_) {}
+          }
         }
       }
 
@@ -251,6 +278,7 @@ class StudentAvatarCache {
         notifyChanged(immediate: true);
       }
     } finally {
+      client.close();
       _backfillRunning = false;
     }
     return saved;

@@ -5356,7 +5356,18 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                     dlConn.disconnect()
                     dlConn = null
 
-                    if (apkSize > 0L && partFile.length() != apkSize) {{
+                    val validApkHeader = try {{
+                        if (partFile.exists() && partFile.length() >= 5L * 1024L * 1024L) {{
+                            val hdr = ByteArray(4)
+                            java.io.FileInputStream(partFile).use {{ fis -> fis.read(hdr) == 4 }} &&
+                                hdr[0] == 0x50.toByte() && hdr[1] == 0x4B.toByte() &&
+                                hdr[2] == 0x03.toByte() && hdr[3] == 0x04.toByte()
+                        }} else false
+                    }} catch (_: Throwable) {{ false }}
+                    if (!validApkHeader || (apkSize > 0L && partFile.length() != apkSize)) {{
+                        if (!validApkHeader) {{
+                            try {{ partFile.delete() }} catch (_: Throwable) {{}}
+                        }}
                         if (attempt < 2) continue
                         return
                     }}
@@ -13954,37 +13965,87 @@ class OfflineExamOcrEngine(private val ctx: Context) {
         )
     }
 
-    private fun downloadFileAtomic(urlStr: String, dst: File) {
-        val tmp = File(dst.parentFile, dst.name + ".tmp")
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
-            instanceFollowRedirects = true
-            connectTimeout = 20000
-            readTimeout = 90000
-            setRequestProperty("User-Agent", "VnEduToolsDNT-Mobile/1.5")
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw RuntimeException("HTTP $code khi tải ${dst.name}")
-            }
-            conn.inputStream.use { inp ->
-                FileOutputStream(tmp).use { out ->
-                    val buf = ByteArray(32 * 1024)
-                    while (true) {
-                        val n = inp.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
-                    }
+    private fun openModelConnection(urlStr: String, rangeStart: Long): HttpURLConnection {
+        var current = urlStr
+        for (hop in 0 until 8) {
+            val conn = (URL(current).openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 20000
+                readTimeout = 45000
+                setRequestProperty("User-Agent", "VnEduToolsDNT-Mobile/1.5")
+                if (rangeStart > 0L) {
+                    setRequestProperty("Range", "bytes=$rangeStart-")
                 }
             }
-            if (dst.exists()) dst.delete()
-            if (!tmp.renameTo(dst)) {
-                throw RuntimeException("Không lưu được tệp ${dst.name}")
+            val code = conn.responseCode
+            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank()) throw RuntimeException("Redirect rỗng khi tải mô hình")
+                current = URL(URL(current), loc).toString()
+                continue
             }
-        } finally {
-            conn.disconnect()
-            if (tmp.exists()) tmp.delete()
+            return conn
         }
+        throw RuntimeException("Quá nhiều chuyển hướng khi tải mô hình")
+    }
+
+    private fun downloadFileAtomic(urlStr: String, dst: File) {
+        val part = File(dst.parentFile, dst.name + ".part")
+        var lastError: Throwable? = null
+        for (attempt in 1..3) {
+            var conn: HttpURLConnection? = null
+            try {
+                var existing = if (part.exists()) part.length() else 0L
+                conn = openModelConnection(urlStr, existing)
+                val code = conn.responseCode
+                if (code == 416) {
+                    try { part.delete() } catch (_: Throwable) {}
+                    conn.disconnect()
+                    continue
+                }
+                if (code != 200 && code != 206) {
+                    throw RuntimeException("HTTP $code khi tải ${dst.name}")
+                }
+                val append = (code == 206 && existing > 0L)
+                if (!append) existing = 0L
+                val contentLen = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    conn.contentLengthLong
+                } else {
+                    conn.contentLength.toLong()
+                }
+                val expectedTotal = if (contentLen > 0L) existing + contentLen else -1L
+                conn.inputStream.use { inp ->
+                    FileOutputStream(part, append).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            out.write(buf, 0, n)
+                        }
+                        out.flush()
+                    }
+                }
+                conn.disconnect()
+                conn = null
+                val finalLen = part.length()
+                if (finalLen <= 0L || (expectedTotal > 0L && finalLen != expectedTotal)) {
+                    throw RuntimeException("Tệp ${dst.name} chưa đầy đủ ($finalLen / $expectedTotal)")
+                }
+                if (dst.exists()) dst.delete()
+                if (!part.renameTo(dst)) {
+                    throw RuntimeException("Không lưu được tệp ${dst.name}")
+                }
+                return
+            } catch (e: Throwable) {
+                lastError = e
+                try { conn?.disconnect() } catch (_: Throwable) {}
+                if (attempt < 3) {
+                    try { Thread.sleep(1500L) } catch (_: InterruptedException) {}
+                }
+            }
+        }
+        throw (lastError ?: RuntimeException("Không tải được tệp ${dst.name}"))
     }
 
     @Synchronized

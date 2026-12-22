@@ -517,90 +517,143 @@ class FaceRecognitionService {
     );
 
     final targetFile = await _getModelFile(modelId);
-    final tmpFile = File('${targetFile.path}.tmp');
-    final client = http.Client();
-    _activeDownloadClient = client;
-    IOSink? sink;
+    final partFile = File('${targetFile.path}.part');
+    final legacyTmp = File('${targetFile.path}.tmp');
+    if (await legacyTmp.exists()) {
+      try {
+        await legacyTmp.delete();
+      } catch (_) {}
+    }
 
-    try {
-      final req = http.Request('GET', Uri.parse(info.downloadUrl));
-      final resp = await client.send(req).timeout(const Duration(seconds: 30));
-      if (resp.statusCode != 200) {
-        throw Exception('Máy chủ trả về mã ${resp.statusCode}');
-      }
-      final total = resp.contentLength ?? (info.sizeMb * 1024 * 1024).round();
-      if (await tmpFile.exists()) await tmpFile.delete();
-      sink = tmpFile.openWrite();
+    int expectedTotal = (info.sizeMb * 1024 * 1024).round();
+    String lastErr = 'Tải ${info.shortName} thất bại. Kiểm tra mạng Wi-Fi rồi thử lại.';
 
-      int received = 0;
-      int lastEmitMs = 0;
-      await for (final chunk in resp.stream) {
-        if (_downloadCancelRequested) {
-          throw Exception('CANCELLED');
+    for (int attempt = 0; attempt < 3; attempt++) {
+      if (_downloadCancelRequested) break;
+      final client = http.Client();
+      _activeDownloadClient = client;
+      IOSink? sink;
+      try {
+        int existingLen = 0;
+        if (await partFile.exists()) {
+          existingLen = await partFile.length();
         }
-        sink.add(chunk);
-        received += chunk.length;
-        final now = DateTime.now().millisecondsSinceEpoch;
-        if (now - lastEmitMs >= 160 || received >= total) {
-          lastEmitMs = now;
-          final pct = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
+        final req = http.Request('GET', Uri.parse(info.downloadUrl));
+        req.headers['User-Agent'] = 'VnEdu-Tools-DNT-Mobile/1.5';
+        if (existingLen > 0) {
+          req.headers['Range'] = 'bytes=$existingLen-';
+        }
+        final resp = await client.send(req).timeout(const Duration(seconds: 30));
+        if (resp.statusCode == 416) {
+          try {
+            if (await partFile.exists()) await partFile.delete();
+          } catch (_) {}
+          continue;
+        }
+        if (resp.statusCode != 200 && resp.statusCode != 206) {
+          throw Exception('Máy chủ trả về mã ${resp.statusCode}');
+        }
+
+        final isResumed = resp.statusCode == 206 && existingLen > 0;
+        int received = isResumed ? existingLen : 0;
+        final contentLen = resp.contentLength ?? 0;
+        final exactServerTotal = contentLen > 0
+            ? (isResumed ? existingLen + contentLen : contentLen)
+            : 0;
+        final total = exactServerTotal > 0 ? exactServerTotal : expectedTotal;
+        expectedTotal = total;
+
+        sink = partFile.openWrite(
+          mode: isResumed ? FileMode.append : FileMode.write,
+        );
+
+        int lastEmitMs = 0;
+        await for (final chunk
+            in resp.stream.timeout(const Duration(seconds: 30))) {
+          if (_downloadCancelRequested) {
+            throw Exception('CANCELLED');
+          }
+          sink.add(chunk);
+          received += chunk.length;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastEmitMs >= 160 || (total > 0 && received >= total)) {
+            lastEmitMs = now;
+            final pct = total > 0 ? (received / total).clamp(0.0, 1.0) : 0.0;
+            modelsNotifier.value = modelsNotifier.value.copyWith(
+              downloadingId: modelId,
+              downloadProgress: pct,
+              downloadedBytes: received,
+              totalBytes: total,
+            );
+          }
+        }
+        await sink.flush();
+        await sink.close();
+        sink = null;
+
+        final finalLen = await partFile.length();
+        if (finalLen < 1024 * 1024 ||
+            (exactServerTotal > 0 && finalLen != exactServerTotal)) {
+          if (attempt < 2) {
+            await Future.delayed(const Duration(seconds: 2));
+            continue;
+          }
+          throw Exception('File tải về bị lỗi hoặc không đầy đủ');
+        }
+        if (await targetFile.exists()) await targetFile.delete();
+        await partFile.rename(targetFile.path);
+
+        final updated = await refreshModelsState();
+        final nextEnabled = Set<String>.from(updated.enabledIds)..add(modelId);
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setStringList(_enabledModelsPrefKey, nextEnabled.toList());
+        } catch (_) {}
+        modelsNotifier.value = updated.copyWith(
+          enabledIds: Set<String>.unmodifiable(nextEnabled),
+          clearDownloading: true,
+          downloadProgress: 1.0,
+          clearError: true,
+        );
+        return true;
+      } catch (e) {
+        try {
+          await sink?.close();
+        } catch (_) {}
+        final cancelled =
+            _downloadCancelRequested || e.toString().contains('CANCELLED');
+        if (cancelled) {
+          try {
+            if (await partFile.exists()) await partFile.delete();
+          } catch (_) {}
           modelsNotifier.value = modelsNotifier.value.copyWith(
-            downloadingId: modelId,
-            downloadProgress: pct,
-            downloadedBytes: received,
-            totalBytes: total,
+            clearDownloading: true,
+            downloadProgress: 0.0,
+            clearError: true,
           );
+          return false;
         }
-      }
-      await sink.flush();
-      await sink.close();
-      sink = null;
-
-      if (await tmpFile.length() < 1024 * 1024) {
-        throw Exception('File tải về bị lỗi hoặc không đầy đủ');
-      }
-      if (await targetFile.exists()) await targetFile.delete();
-      await tmpFile.rename(targetFile.path);
-
-      final updated = await refreshModelsState();
-      final nextEnabled = Set<String>.from(updated.enabledIds)..add(modelId);
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setStringList(_enabledModelsPrefKey, nextEnabled.toList());
-      } catch (_) {}
-      modelsNotifier.value = updated.copyWith(
-        enabledIds: Set<String>.unmodifiable(nextEnabled),
-        clearDownloading: true,
-        downloadProgress: 1.0,
-        clearError: true,
-      );
-      return true;
-    } catch (e) {
-      try {
-        await sink?.close();
-      } catch (_) {}
-      try {
-        if (await tmpFile.exists()) await tmpFile.delete();
-      } catch (_) {}
-      final cancelled =
-          _downloadCancelRequested || e.toString().contains('CANCELLED');
-      modelsNotifier.value = modelsNotifier.value.copyWith(
-        clearDownloading: true,
-        downloadProgress: 0.0,
-        errorMessage: cancelled
-            ? null
-            : 'Tải ${info.shortName} thất bại. Kiểm tra mạng Wi-Fi rồi thử lại.',
-        clearError: cancelled,
-      );
-      return false;
-    } finally {
-      try {
-        client.close();
-      } catch (_) {}
-      if (_activeDownloadClient == client) {
-        _activeDownloadClient = null;
+        lastErr = 'Tải ${info.shortName} thất bại. Kiểm tra mạng Wi-Fi rồi thử lại.';
+        if (attempt < 2) {
+          await Future.delayed(const Duration(seconds: 2));
+          continue;
+        }
+      } finally {
+        try {
+          client.close();
+        } catch (_) {}
+        if (_activeDownloadClient == client) {
+          _activeDownloadClient = null;
+        }
       }
     }
+
+    modelsNotifier.value = modelsNotifier.value.copyWith(
+      clearDownloading: true,
+      downloadProgress: 0.0,
+      errorMessage: lastErr,
+    );
+    return false;
   }
 
   Future<void> deleteModel(String modelId) async {
@@ -838,7 +891,14 @@ class FaceRecognitionService {
       'items': map.values.map((e) => e.toJson()).toList(),
       'noPhotoCheckedAt': existingNoPhoto,
     };
-    await f.writeAsString(jsonEncode(payload));
+    final tmp = File('${f.path}.tmp');
+    await tmp.writeAsString(jsonEncode(payload), flush: true);
+    if (await f.exists()) {
+      try {
+        await f.delete();
+      } catch (_) {}
+    }
+    await tmp.rename(f.path);
     bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
       indexedCount: map.length,
       indexedKeys: Set<String>.unmodifiable(map.keys),
@@ -1026,8 +1086,11 @@ class FaceRecognitionService {
         onGetDetailOnline,
   }) async {
     final sRes = await onSearchOnline(st.hoTen, lop: st.lop);
+    if (sRes['ok'] != true) {
+      throw Exception('NETWORK_OR_SESSION_ERROR');
+    }
     Map<String, dynamic>? target;
-    if (sRes['ok'] == true && sRes['items'] is List) {
+    if (sRes['items'] is List) {
       final list = (sRes['items'] as List).whereType<Map>().toList();
       if (list.isNotEmpty) {
         final nameNorm = OfflineCacheService.normalizeVn(st.hoTen).trim();
@@ -1051,7 +1114,9 @@ class FaceRecognitionService {
     if (target == null) return null;
 
     final detailRes = await onGetDetailOnline(target);
-    if (detailRes['ok'] != true) return null;
+    if (detailRes['ok'] != true) {
+      throw Exception('NETWORK_OR_SESSION_ERROR');
+    }
 
     final photoBytes = await _extractPhotoBytesFromDetail(detailRes);
     if (photoBytes == null) return null;

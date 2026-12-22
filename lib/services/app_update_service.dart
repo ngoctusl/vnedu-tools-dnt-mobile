@@ -777,7 +777,7 @@ class AppUpdateService {
         int lastEmitMs = 0;
         int lastNotifMs = 0;
 
-        await for (final chunk in streamed.stream) {
+        await for (final chunk in streamed.stream.timeout(const Duration(seconds: 30))) {
           if (_cancelRequested) {
             throw Exception('cancelled');
           }
@@ -810,7 +810,25 @@ class AppUpdateService {
           return null;
         }
 
+        bool hasValidApkMagic = false;
+        try {
+          if (partFile.existsSync() && partFile.lengthSync() >= 5 * 1024 * 1024) {
+            final raf = await partFile.open(mode: FileMode.read);
+            try {
+              final hdr = await raf.read(4);
+              hasValidApkMagic = hdr.length == 4 &&
+                  hdr[0] == 0x50 &&
+                  hdr[1] == 0x4B &&
+                  hdr[2] == 0x03 &&
+                  hdr[3] == 0x04;
+            } finally {
+              await raf.close();
+            }
+          }
+        } catch (_) {}
+
         if (received <= 0 ||
+            !hasValidApkMagic ||
             (info.apkSizeBytes > 0 && received != info.apkSizeBytes)) {
           if (attempt < 2) {
             await Future.delayed(const Duration(seconds: 3));
