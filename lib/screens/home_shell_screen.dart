@@ -104,12 +104,71 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
       '(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36';
 
+  static const List<String> _defaultBottomBarIds = [
+    '__tab_vnedu',
+    '__tab_tkb',
+    '__tab_alerts',
+    '__tab_search',
+    '__tab_utilities',
+    '__tab_settings',
+  ];
+
+  static const Map<String, dynamic> _utilitiesTabMeta = {
+    'id': '__tab_utilities',
+    'icon': Icons.widgets_rounded,
+    'color': Color(0xFFF37021),
+    'title': 'Tiện ích',
+    'navLabel': 'Tiện ích',
+    'sub': 'Trung tâm công cụ',
+  };
+
   static const List<Map<String, dynamic>> _appFeatures = [
+    {
+      'id': '__tab_vnedu',
+      'icon': Icons.public_rounded,
+      'color': Color(0xFF0068B7),
+      'title': 'vnEdu Web',
+      'navLabel': 'vnEdu',
+      'sub': 'Cổng web vnEdu trực tiếp',
+    },
+    {
+      'id': '__tab_tkb',
+      'icon': Icons.calendar_view_day_rounded,
+      'color': Color(0xFF0284C7),
+      'title': 'Thời khóa biểu',
+      'navLabel': 'TKB',
+      'sub': 'Lịch dạy tuần & ngày',
+    },
+    {
+      'id': '__tab_alerts',
+      'icon': Icons.notifications_active_rounded,
+      'color': Color(0xFFF37021),
+      'title': 'Thông báo',
+      'navLabel': 'Thông báo',
+      'sub': 'Nhắc việc & cảnh báo mới',
+    },
+    {
+      'id': '__tab_search',
+      'icon': Icons.person_search_rounded,
+      'color': Color(0xFF0D9488),
+      'title': 'Tra cứu học sinh',
+      'navLabel': 'Tra cứu',
+      'sub': 'Tìm hồ sơ, SĐT phụ huynh',
+    },
+    {
+      'id': '__tab_settings',
+      'icon': Icons.settings_rounded,
+      'color': Color(0xFF64748B),
+      'title': 'Cài đặt',
+      'navLabel': 'Cài đặt',
+      'sub': 'Tài khoản, giao diện & cập nhật',
+    },
     {
       'id': 'autosign',
       'icon': Icons.draw_rounded,
       'color': Color(0xFF0068B7),
       'title': 'Ký Sổ đầu bài',
+      'navLabel': 'Ký SĐB',
       'sub': 'Tự động & ký nhanh',
     },
     {
@@ -226,9 +285,715 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
   ];
 
+  List<String> _favFeatureIds = [];
+  Set<String> _hiddenFeatureIds = {};
+  List<String> _featureOrderIds = [];
+  List<String> _bottomBarIds = List<String>.from(_defaultBottomBarIds);
+  String _activeFeatureId = '';
+
+  Map<String, dynamic>? _featureMetaById(String id) {
+    if (id == '__tab_utilities') return _utilitiesTabMeta;
+    for (final f in _appFeatures) {
+      if (f['id'] == id) return f;
+    }
+    return null;
+  }
+
+  String _shortNavLabel(Map<String, dynamic> f) {
+    final nav = (f['navLabel'] ?? '').toString().trim();
+    if (nav.isNotEmpty) return nav;
+    final title = (f['title'] ?? '').toString().trim();
+    if (title.length <= 12) return title;
+    final words = title.split(RegExp(r'\s+'));
+    if (words.length >= 2) {
+      final two = '${words[0]} ${words[1]}';
+      if (two.length <= 12) return two;
+    }
+    return title.substring(0, 11);
+  }
+
+  Future<void> _loadFeaturePrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final favs = prefs.getStringList('dnt_fav_feature_ids_v1') ?? <String>[];
+      final hidden = prefs.getStringList('dnt_hidden_feature_ids_v1') ?? <String>[];
+      final order = prefs.getStringList('dnt_feature_order_ids_v1') ?? <String>[];
+      final barRaw = prefs.getStringList('dnt_bottom_bar_ids_v1');
+      final validBar = <String>[];
+      if (barRaw != null && barRaw.isNotEmpty) {
+        for (final id in barRaw) {
+          if (_featureMetaById(id) != null && !validBar.contains(id)) {
+            validBar.add(id);
+          }
+        }
+      }
+      if (validBar.isEmpty) {
+        validBar.addAll(_defaultBottomBarIds);
+      }
+      if (!validBar.contains('__tab_utilities')) {
+        validBar.add('__tab_utilities');
+      }
+      if (!mounted) return;
+      setState(() {
+        _favFeatureIds = List<String>.from(favs);
+        _hiddenFeatureIds = Set<String>.from(hidden);
+        _featureOrderIds = List<String>.from(order);
+        _bottomBarIds = validBar;
+      });
+    } catch (_) {}
+  }
+
+  Future<void> _saveFeaturePrefs() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setStringList('dnt_fav_feature_ids_v1', _favFeatureIds);
+      await prefs.setStringList(
+          'dnt_hidden_feature_ids_v1', _hiddenFeatureIds.toList());
+      await prefs.setStringList('dnt_feature_order_ids_v1', _featureOrderIds);
+      await prefs.setStringList('dnt_bottom_bar_ids_v1', _bottomBarIds);
+    } catch (_) {}
+  }
+
+  List<Map<String, dynamic>> _orderedAppFeatures() {
+    final byId = <String, Map<String, dynamic>>{
+      for (final f in _appFeatures) f['id'] as String: f,
+    };
+    final out = <Map<String, dynamic>>[];
+    final used = <String>{};
+    for (final id in _featureOrderIds) {
+      final f = byId[id];
+      if (f != null && used.add(id)) {
+        out.add(f);
+      }
+    }
+    for (final f in _appFeatures) {
+      final id = f['id'] as String;
+      if (used.add(id)) {
+        out.add(f);
+      }
+    }
+    return out;
+  }
+
+  void _toggleFavoriteFeature(String id, String title) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_favFeatureIds.contains(id)) {
+        _favFeatureIds.remove(id);
+      } else {
+        _favFeatureIds.add(id);
+        _hiddenFeatureIds.remove(id);
+      }
+    });
+    _saveFeaturePrefs();
+    final pinned = _favFeatureIds.contains(id);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          pinned
+              ? 'Đã ghim "$title" lên Yêu thích'
+              : 'Đã bỏ "$title" khỏi Yêu thích',
+        ),
+        duration: const Duration(milliseconds: 1400),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _openCustomizeUtilitiesSheet() async {
+    final ordered = _orderedAppFeatures();
+    final localOrder = ordered.map((f) => f['id'] as String).toList();
+    final localFavs = List<String>.from(_favFeatureIds);
+    final localHidden = Set<String>.from(_hiddenFeatureIds);
+    final localBar = List<String>.from(_bottomBarIds);
+    if (!localBar.contains('__tab_utilities')) {
+      localBar.add('__tab_utilities');
+    }
+    int activeMode = 0; // 0 = Thanh dưới cùng, 1 = Trang Tiện ích & Yêu thích
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final borderColor =
+            isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+        final mutedText =
+            isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+        final tileBg =
+            isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC);
+
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final addableToBar = localOrder
+                .where((id) => !localBar.contains(id))
+                .toList();
+
+            return SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.86,
+              child: Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.tune_rounded,
+                            color: Color(0xFF0EA5E9), size: 22),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Tùy chỉnh thanh dưới & Tiện ích',
+                            style: TextStyle(
+                              fontSize: 15.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          icon: const Icon(Icons.close_rounded, size: 20),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: ChoiceChip(
+                            label: Center(
+                              child: Text(
+                                'Thanh dưới (${localBar.length})',
+                                style: const TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            selected: activeMode == 0,
+                            onSelected: (_) =>
+                                setModalState(() => activeMode = 0),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: ChoiceChip(
+                            label: const Center(
+                              child: Text(
+                                'Trang Tiện ích & ★',
+                                style: TextStyle(
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                            selected: activeMode == 1,
+                            onSelected: (_) =>
+                                setModalState(() => activeMode = 1),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Divider(height: 1, color: borderColor),
+
+                  if (activeMode == 0)
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+                            child: Text(
+                              'Kéo lên/xuống để đổi thứ tự trên thanh dưới cùng (trái → phải)',
+                              style: TextStyle(fontSize: 11.5, color: mutedText),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 5,
+                            child: ReorderableListView.builder(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 12, vertical: 4),
+                              itemCount: localBar.length,
+                              onReorder: (oldIndex, newIndex) {
+                                setModalState(() {
+                                  if (newIndex > oldIndex) newIndex -= 1;
+                                  final item = localBar.removeAt(oldIndex);
+                                  localBar.insert(newIndex, item);
+                                });
+                              },
+                              itemBuilder: (_, idx) {
+                                final id = localBar[idx];
+                                final f = _featureMetaById(id)!;
+                                final accent = f['color'] as Color;
+                                final isLocked = id == '__tab_utilities';
+                                return Container(
+                                  key: ValueKey('bar_cfg_$id'),
+                                  margin: const EdgeInsets.only(bottom: 6),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: tileBg,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isLocked
+                                          ? const Color(0xFFF37021)
+                                              .withValues(alpha: 0.45)
+                                          : borderColor,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      ReorderableDragStartListener(
+                                        index: idx,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(4),
+                                          child: Icon(
+                                            Icons.drag_handle_rounded,
+                                            size: 20,
+                                            color: mutedText,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 4),
+                                      Container(
+                                        width: 30,
+                                        height: 30,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: accent.withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Icon(
+                                          f['icon'] as IconData,
+                                          size: 16,
+                                          color: accent,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          '${f['title']} (${_shortNavLabel(f)})',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w700,
+                                          ),
+                                        ),
+                                      ),
+                                      if (isLocked)
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 7, vertical: 3),
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFF37021)
+                                                .withValues(alpha: 0.14),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: const Text(
+                                            'Cố định',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w700,
+                                              color: Color(0xFFF37021),
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        IconButton(
+                                          tooltip: 'Gỡ khỏi thanh dưới',
+                                          visualDensity: VisualDensity.compact,
+                                          iconSize: 19,
+                                          color: Colors.red.shade400,
+                                          onPressed: localBar.length <= 2
+                                              ? null
+                                              : () {
+                                                  setModalState(() {
+                                                    localBar.remove(id);
+                                                  });
+                                                },
+                                          icon: const Icon(
+                                              Icons.remove_circle_outline_rounded),
+                                        ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                          Divider(height: 1, color: borderColor),
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+                            child: Text(
+                              'Thêm tiện ích xuống thanh dưới cùng:',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                                color: mutedText,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            flex: 4,
+                            child: SingleChildScrollView(
+                              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
+                              child: Wrap(
+                                spacing: 7,
+                                runSpacing: 7,
+                                children: addableToBar.map((id) {
+                                  final f = _featureMetaById(id)!;
+                                  final accent = f['color'] as Color;
+                                  return ActionChip(
+                                    avatar: Icon(
+                                      f['icon'] as IconData,
+                                      size: 16,
+                                      color: accent,
+                                    ),
+                                    label: Text(
+                                      f['title'] as String,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    onPressed: () {
+                                      setModalState(() {
+                                        if (!localBar.contains(id)) {
+                                          localBar.add(id);
+                                        }
+                                      });
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
+                            child: Text(
+                              'Chạm ★ để ghim lên Yêu thích • Kéo để sắp xếp • Gạt để ẩn/hiện',
+                              style: TextStyle(fontSize: 11.5, color: mutedText),
+                            ),
+                          ),
+                          Expanded(
+                            child: ReorderableListView.builder(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 10, vertical: 6),
+                              itemCount: localOrder.length,
+                              onReorder: (oldIndex, newIndex) {
+                                setModalState(() {
+                                  if (newIndex > oldIndex) newIndex -= 1;
+                                  final item = localOrder.removeAt(oldIndex);
+                                  localOrder.insert(newIndex, item);
+                                });
+                              },
+                              itemBuilder: (_, idx) {
+                                final id = localOrder[idx];
+                                final f = _featureMetaById(id)!;
+                                final accent = f['color'] as Color;
+                                final isFav = localFavs.contains(id);
+                                final isVisible = !localHidden.contains(id);
+
+                                return Container(
+                                  key: ValueKey('util_cfg_$id'),
+                                  margin: const EdgeInsets.only(bottom: 6),
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: tileBg,
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: isFav
+                                          ? Colors.amber.withValues(alpha: 0.55)
+                                          : borderColor,
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      ReorderableDragStartListener(
+                                        index: idx,
+                                        child: Padding(
+                                          padding: const EdgeInsets.all(4),
+                                          child: Icon(
+                                            Icons.drag_handle_rounded,
+                                            size: 20,
+                                            color: mutedText,
+                                          ),
+                                        ),
+                                      ),
+                                      IconButton(
+                                        tooltip: isFav
+                                            ? 'Bỏ khỏi Yêu thích'
+                                            : 'Ghim lên Yêu thích',
+                                        visualDensity: VisualDensity.compact,
+                                        onPressed: () {
+                                          setModalState(() {
+                                            if (isFav) {
+                                              localFavs.remove(id);
+                                            } else {
+                                              localFavs.add(id);
+                                              localHidden.remove(id);
+                                            }
+                                          });
+                                        },
+                                        icon: Icon(
+                                          isFav
+                                              ? Icons.star_rounded
+                                              : Icons.star_outline_rounded,
+                                          color: isFav ? Colors.amber : mutedText,
+                                          size: 21,
+                                        ),
+                                      ),
+                                      Container(
+                                        width: 32,
+                                        height: 32,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: accent.withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Icon(
+                                          f['icon'] as IconData,
+                                          size: 17,
+                                          color: accent,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 9),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              f['title'] as String,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w700,
+                                                color: isVisible
+                                                    ? null
+                                                    : mutedText,
+                                              ),
+                                            ),
+                                            Text(
+                                              f['sub'] as String,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: mutedText,
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                      Switch.adaptive(
+                                        value: isVisible,
+                                        onChanged: (v) {
+                                          setModalState(() {
+                                            if (v) {
+                                              localHidden.remove(id);
+                                            } else {
+                                              localHidden.add(id);
+                                              localFavs.remove(id);
+                                            }
+                                          });
+                                        },
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                  Container(
+                    padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: borderColor)),
+                    ),
+                    child: Row(
+                      children: [
+                        OutlinedButton.icon(
+                          onPressed: () {
+                            setModalState(() {
+                              localOrder
+                                ..clear()
+                                ..addAll(_appFeatures
+                                    .map((f) => f['id'] as String));
+                              localFavs.clear();
+                              localHidden.clear();
+                              localBar
+                                ..clear()
+                                ..addAll(_defaultBottomBarIds);
+                            });
+                          },
+                          icon: const Icon(Icons.restart_alt_rounded, size: 18),
+                          label: const Text('Mặc định'),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () {
+                              if (!localBar.contains('__tab_utilities')) {
+                                localBar.add('__tab_utilities');
+                              }
+                              setState(() {
+                                _featureOrderIds = List<String>.from(localOrder);
+                                _favFeatureIds = List<String>.from(localFavs);
+                                _hiddenFeatureIds = Set<String>.from(localHidden);
+                                _bottomBarIds = List<String>.from(localBar);
+                              });
+                              _saveFeaturePrefs();
+                              Navigator.pop(ctx);
+                            },
+                            style: FilledButton.styleFrom(
+                              backgroundColor: const Color(0xFF0D9488),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(11),
+                              ),
+                            ),
+                            icon: const Icon(Icons.check_rounded, size: 19),
+                            label: const Text(
+                              'Lưu hiển thị',
+                              style: TextStyle(fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _buildFeatureTile(
+    Map<String, dynamic> f, {
+    required bool isDark,
+    required ColorScheme cs,
+    required bool isFav,
+  }) {
+    final id = f['id'] as String;
+    final title = f['title'] as String;
+    final accent = f['color'] as Color;
+    return Material(
+      color: isDark ? const Color(0xFF1E293B) : Colors.white,
+      borderRadius: BorderRadius.circular(18),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(18),
+        onTap: () => _openAppFeature(id, title),
+        onLongPress: () => _toggleFavoriteFeature(id, title),
+        child: Container(
+          padding: const EdgeInsets.fromLTRB(11, 8, 6, 8),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: isFav
+                  ? Colors.amber.withValues(alpha: isDark ? 0.55 : 0.65)
+                  : (isDark
+                      ? const Color(0xFF334155)
+                      : const Color(0xFFE2E8F0)),
+              width: isFav ? 1.25 : 1,
+            ),
+          ),
+          child: Row(
+            children: [
+              Container(
+                width: 38,
+                height: 38,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: accent.withValues(alpha: isDark ? 0.22 : 0.12),
+                  borderRadius: BorderRadius.circular(11),
+                ),
+                child: Icon(
+                  f['icon'] as IconData,
+                  size: 20,
+                  color: accent,
+                ),
+              ),
+              const SizedBox(width: 9),
+              Expanded(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 12.8,
+                        color: isDark
+                            ? const Color(0xFFF8FAFC)
+                            : const Color(0xFF0F172A),
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      f['sub'] as String,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              InkWell(
+                borderRadius: BorderRadius.circular(14),
+                onTap: () => _toggleFavoriteFeature(id, title),
+                child: Padding(
+                  padding: const EdgeInsets.all(4),
+                  child: Icon(
+                    isFav ? Icons.star_rounded : Icons.star_outline_rounded,
+                    size: 18,
+                    color: isFav
+                        ? Colors.amber
+                        : cs.onSurfaceVariant.withValues(alpha: 0.55),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    _loadFeaturePrefs();
     _attendanceScheduleTimer = Timer.periodic(
       const Duration(seconds: 60),
       (_) => _checkAndRunDueAttendanceSchedules(),
@@ -2086,6 +2851,35 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   }
 
   Future<void> _openAppFeature(String tabId, String title) async {
+    if (tabId == '__tab_vnedu') {
+      _switchBackToVnEduTab();
+      return;
+    }
+    if (tabId == '__tab_tkb') {
+      setState(() {
+        _jumpWeekNum = null;
+        _jumpThuNum = null;
+        _tkbResetTick++;
+        _currentTab = 1;
+      });
+      return;
+    }
+    if (tabId == '__tab_alerts') {
+      setState(() => _currentTab = 2);
+      return;
+    }
+    if (tabId == '__tab_search') {
+      setState(() => _currentTab = 3);
+      return;
+    }
+    if (tabId == '__tab_settings') {
+      setState(() => _currentTab = 4);
+      return;
+    }
+    if (tabId == '__tab_utilities') {
+      setState(() => _currentTab = 7);
+      return;
+    }
     if (tabId == '__native_khdh') {
       setState(() {
         if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16) {
@@ -2190,6 +2984,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       if (_currentTab != 5 && _currentTab != 6 && _currentTab != 8 && _currentTab != 9 && _currentTab != 10 && _currentTab != 11 && _currentTab != 12 && _currentTab != 13 && _currentTab != 14 && _currentTab != 15 && _currentTab != 16) {
         _previousNavTab = _currentTab;
       }
+      _activeFeatureId = tabId;
       _activeFeatureTitle = title;
       _currentTab = 5;
     });
@@ -2260,101 +3055,130 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                     ),
                     const SizedBox(height: 2),
                     Text(
-                      'Chọn nhanh các công cụ hỗ trợ ký sổ, LBG, giáo án & thống kê',
+                      'Chạm ★ để ghim lên đầu hoặc bấm Tùy chỉnh để sắp xếp',
                       style: TextStyle(
-                        fontSize: 12,
+                        fontSize: 11.5,
                         color: cs.onSurfaceVariant,
                       ),
                     ),
                   ],
                 ),
               ),
+              const SizedBox(width: 8),
+              FilledButton.tonalIcon(
+                onPressed: _openCustomizeUtilitiesSheet,
+                style: FilledButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: const Icon(Icons.tune_rounded, size: 16),
+                label: const Text(
+                  'Tùy chỉnh',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
             ],
           ),
         ),
         const SizedBox(height: 12),
-        GridView.count(
-          crossAxisCount: 2,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 10,
-          crossAxisSpacing: 10,
-          childAspectRatio: 2.15,
-          children: _appFeatures.map((f) {
-            final accent = f['color'] as Color;
-            return Material(
-              color: isDark ? const Color(0xFF1E293B) : Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              child: InkWell(
-                borderRadius: BorderRadius.circular(18),
-                onTap: () => _openAppFeature(
-                  f['id'] as String,
-                  f['title'] as String,
+        ...(() {
+          final ordered = _orderedAppFeatures();
+          final visible = ordered
+              .where((f) => !_hiddenFeatureIds.contains(f['id'] as String))
+              .toList();
+          final favList = visible
+              .where((f) => _favFeatureIds.contains(f['id'] as String))
+              .toList()
+            ..sort((a, b) => _favFeatureIds
+                .indexOf(a['id'] as String)
+                .compareTo(_favFeatureIds.indexOf(b['id'] as String)));
+          final otherList = visible
+              .where((f) => !_favFeatureIds.contains(f['id'] as String))
+              .toList();
+          final hiddenCount = ordered.length - visible.length;
+
+          return <Widget>[
+            if (favList.isNotEmpty) ...[
+              Padding(
+                padding: const EdgeInsets.only(left: 2, bottom: 8),
+                child: Row(
+                  children: [
+                    const Icon(Icons.star_rounded,
+                        size: 17, color: Colors.amber),
+                    const SizedBox(width: 5),
+                    Text(
+                      'Yêu thích (${favList.length})',
+                      style: TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                        color: isDark
+                            ? const Color(0xFFFDE68A)
+                            : const Color(0xFFB45309),
+                      ),
+                    ),
+                  ],
                 ),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(18),
-                    border: Border.all(
-                      color: isDark
-                          ? const Color(0xFF334155)
-                          : const Color(0xFFE2E8F0),
+              ),
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 2.15,
+                children: favList
+                    .map((f) => _buildFeatureTile(f,
+                        isDark: isDark, cs: cs, isFav: true))
+                    .toList(),
+              ),
+              if (otherList.isNotEmpty) ...[
+                const SizedBox(height: 14),
+                Padding(
+                  padding: const EdgeInsets.only(left: 2, bottom: 8),
+                  child: Text(
+                    'Tất cả tiện ích',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onSurfaceVariant,
                     ),
                   ),
-                  child: Row(
-                    children: [
-                      Container(
-                        width: 40,
-                        height: 40,
-                        alignment: Alignment.center,
-                        decoration: BoxDecoration(
-                          color: accent.withValues(alpha: isDark ? 0.22 : 0.12),
-                          borderRadius: BorderRadius.circular(12),
-                        ),
-                        child: Icon(
-                          f['icon'] as IconData,
-                          size: 21,
-                          color: accent,
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: Column(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              f['title'] as String,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 13,
-                                color: isDark
-                                    ? const Color(0xFFF8FAFC)
-                                    : const Color(0xFF0F172A),
-                              ),
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              f['sub'] as String,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: cs.onSurfaceVariant,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ],
+                ),
+              ],
+            ],
+            if (otherList.isNotEmpty)
+              GridView.count(
+                crossAxisCount: 2,
+                shrinkWrap: true,
+                physics: const NeverScrollableScrollPhysics(),
+                mainAxisSpacing: 10,
+                crossAxisSpacing: 10,
+                childAspectRatio: 2.15,
+                children: otherList
+                    .map((f) => _buildFeatureTile(f,
+                        isDark: isDark, cs: cs, isFav: false))
+                    .toList(),
+              ),
+            if (hiddenCount > 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Center(
+                  child: TextButton.icon(
+                    onPressed: _openCustomizeUtilitiesSheet,
+                    icon: const Icon(Icons.visibility_outlined, size: 16),
+                    label: Text(
+                      'Đang ẩn $hiddenCount tiện ích • Bấm để hiện lại',
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                 ),
               ),
-            );
-          }).toList(),
-        ),
+          ];
+        })(),
       ],
     );
   }
@@ -2697,7 +3521,47 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       );
     }
 
-    final isExtSelected = _currentTab == 5 || _currentTab == 6 || _currentTab == 7 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14 || _currentTab == 15;
+    bool isItemSelected(String id) {
+      switch (id) {
+        case '__tab_vnedu':
+          return _currentTab == 0;
+        case '__tab_tkb':
+          return _currentTab == 1;
+        case '__tab_alerts':
+          return _currentTab == 2;
+        case '__tab_search':
+          return _currentTab == 3;
+        case '__tab_settings':
+          return _currentTab == 4;
+        case '__native_khdh':
+          return _currentTab == 6;
+        case '__native_kyso_sdth':
+          return _currentTab == 8;
+        case '__native_daily_reminder':
+          return _currentTab == 9;
+        case '__native_student_count':
+          return _currentTab == 10;
+        case '__native_auto_log':
+          return _currentTab == 11;
+        case '__native_giao_an':
+          return _currentTab == 12;
+        case '__native_diem_danh':
+          return _currentTab == 13;
+        case '__native_lop_va_anh':
+          return _currentTab == 14;
+        case '__native_so_diem_gv':
+          return _currentTab == 15;
+        case '__native_free_periods':
+          return _currentTab == 16;
+        case '__tab_utilities':
+          return false;
+        default:
+          return _currentTab == 5 && _activeFeatureId == id;
+      }
+    }
+
+    final anyDirectSelected = _bottomBarIds.any(isItemSelected);
+    final isUtilitiesSelected = _currentTab == 7 || !anyDirectSelected;
 
     return Container(
       decoration: BoxDecoration(
@@ -2720,57 +3584,21 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             physics: const BouncingScrollPhysics(),
             padding: const EdgeInsets.symmetric(horizontal: 6),
             child: Row(
-              children: [
-                buildItem(
-                  label: 'vnEdu',
-                  icon: Icons.public_outlined,
-                  activeIcon: Icons.public_rounded,
-                  selected: _currentTab == 0,
-                  onTap: _switchBackToVnEduTab,
-                ),
-                buildItem(
-                  label: 'TKB',
-                  icon: Icons.calendar_view_day_outlined,
-                  activeIcon: Icons.calendar_view_day_rounded,
-                  selected: _currentTab == 1,
-                  onTap: () => setState(() {
-                    _jumpWeekNum = null;
-                    _jumpThuNum = null;
-                    _tkbResetTick++;
-                    _currentTab = 1;
-                  }),
-                ),
-                buildItem(
-                  label: 'Thông báo',
-                  icon: Icons.notifications_none_rounded,
-                  activeIcon: Icons.notifications_active_rounded,
-                  selected: _currentTab == 2,
-                  badgeCount: totalAlerts,
-                  onTap: () => setState(() => _currentTab = 2),
-                ),
-                buildItem(
-                  label: 'Tra cứu',
-                  icon: Icons.person_search_outlined,
-                  activeIcon: Icons.person_search_rounded,
-                  selected: _currentTab == 3,
-                  onTap: () => setState(() => _currentTab = 3),
-                ),
-                buildItem(
-                  label: 'Tiện ích',
-                  icon: Icons.widgets_outlined,
-                  activeIcon: Icons.widgets_rounded,
-                  selected: isExtSelected,
-                  isOrangeAccent: true,
-                  onTap: () => setState(() => _currentTab = 7),
-                ),
-                buildItem(
-                  label: 'Cài đặt',
-                  icon: Icons.settings_outlined,
-                  activeIcon: Icons.settings_rounded,
-                  selected: _currentTab == 4,
-                  onTap: () => setState(() => _currentTab = 4),
-                ),
-              ],
+              children: _bottomBarIds.map((id) {
+                final f = _featureMetaById(id);
+                if (f == null) return const SizedBox.shrink();
+                final isUtil = id == '__tab_utilities';
+                final ic = f['icon'] as IconData;
+                return buildItem(
+                  label: _shortNavLabel(f),
+                  icon: ic,
+                  activeIcon: ic,
+                  selected: isUtil ? isUtilitiesSelected : isItemSelected(id),
+                  isOrangeAccent: isUtil,
+                  badgeCount: id == '__tab_alerts' ? totalAlerts : 0,
+                  onTap: () => _openAppFeature(id, f['title'] as String),
+                );
+              }).toList(),
             ),
           ),
         ),

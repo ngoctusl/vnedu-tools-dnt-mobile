@@ -1,6 +1,8 @@
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../services/background_permission_service.dart';
 import '../services/offline_cache_service.dart';
@@ -51,11 +53,33 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   bool _voiceListening = false;
   bool _voiceConfirmBeforeSave = true;
   bool _voiceOnlyUnscored = true;
+  int? _activeEditRowIdx;
+  String? _activeEditCol;
+
+  // Đọc điểm cho học sinh nghe (TTS)
+  final FlutterTts _tts = FlutterTts();
+  bool _ttsActive = false;
+  bool _ttsPaused = false;
+  bool _ttsReadFullName = true;
+  bool _ttsSkipEmpty = true;
+  double _ttsSpeechRate = 0.45;
+  int _ttsSessionId = 0;
+  List<int> _ttsQueue = [];
+  int _ttsQueuePos = 0;
+  int? _ttsCurrentRowIdx;
+  String _ttsCurrentLabel = '';
 
   @override
   void initState() {
     super.initState();
     _initData();
+  }
+
+  @override
+  void dispose() {
+    _ttsSessionId++;
+    _tts.stop();
+    super.dispose();
   }
 
   @override
@@ -82,6 +106,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       final col = prefs.getString('dnt_sdgv_target_col');
       final confirm = prefs.getBool('dnt_sdgv_voice_confirm');
       final onlyUn = prefs.getBool('dnt_sdgv_voice_only_unscored');
+      final ttsFull = prefs.getBool('dnt_sdgv_tts_full_name');
+      final ttsSkip = prefs.getBool('dnt_sdgv_tts_skip_empty');
+      final ttsRate = prefs.getDouble('dnt_sdgv_tts_rate');
       if (!mounted) return;
       setState(() {
         if (filterCol != null &&
@@ -96,6 +123,11 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         }
         if (confirm != null) _voiceConfirmBeforeSave = confirm;
         if (onlyUn != null) _voiceOnlyUnscored = onlyUn;
+        if (ttsFull != null) _ttsReadFullName = ttsFull;
+        if (ttsSkip != null) _ttsSkipEmpty = ttsSkip;
+        if (ttsRate != null && ttsRate >= 0.25 && ttsRate <= 0.75) {
+          _ttsSpeechRate = ttsRate;
+        }
       });
     } catch (_) {}
   }
@@ -107,6 +139,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       await prefs.setString('dnt_sdgv_target_col', _aiTargetCol);
       await prefs.setBool('dnt_sdgv_voice_confirm', _voiceConfirmBeforeSave);
       await prefs.setBool('dnt_sdgv_voice_only_unscored', _voiceOnlyUnscored);
+      await prefs.setBool('dnt_sdgv_tts_full_name', _ttsReadFullName);
+      await prefs.setBool('dnt_sdgv_tts_skip_empty', _ttsSkipEmpty);
+      await prefs.setDouble('dnt_sdgv_tts_rate', _ttsSpeechRate);
     } catch (_) {}
   }
 
@@ -350,6 +385,143 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     return scored.where((e) => e.value >= best - 2).map((e) => e.key).toList();
   }
 
+  /// Tách nhiều cặp (Tên HS + Điểm) từ một lượt nói liên tục.
+  /// Ví dụ: "Anh 1, Tấn 6, Dương 7" hoặc "Lò Tuấn Anh 8 phẩy 5 Tấn 6 rưỡi Dương 7"
+  List<Map<String, String>> _parseMultipleVoiceGradeEntries(
+    String rawText, {
+    required bool isCommentOnly,
+  }) {
+    final trimmed = rawText.trim();
+    if (trimmed.isEmpty) return const [];
+    final results = <Map<String, String>>[];
+
+    if (isCommentOnly) {
+      final t = trimmed.toLowerCase();
+      final reg = RegExp(
+        r'(chưa\s*đạt|chua\s*dat|không\s*đạt|khong\s*dat|\bcđ\b|\bcd\b|đạt|dat|\bđ\b)',
+        caseSensitive: false,
+        unicode: true,
+      );
+      int lastEnd = 0;
+      for (final m in reg.allMatches(t)) {
+        final rawName = t.substring(lastEnd, m.start);
+        final token = (m.group(0) ?? '').toLowerCase();
+        lastEnd = m.end;
+        final cleaned = _cleanSpokenName(rawName);
+        if (cleaned.isEmpty) continue;
+        final isCd = token.contains('chưa') ||
+            token.contains('chua') ||
+            token.contains('không') ||
+            token.contains('khong') ||
+            token.contains('cđ') ||
+            token.contains('cd');
+        results.add({'name': cleaned, 'score': isCd ? 'CĐ' : 'Đ'});
+      }
+      if (results.isNotEmpty) return results;
+      final single = _parseVoiceGradeCommand(trimmed, isCommentOnly: true);
+      if (single != null) {
+        return [
+          {
+            'name': single['name'].toString(),
+            'score': single['score'].toString(),
+          }
+        ];
+      }
+      return const [];
+    }
+
+    // Chuẩn hóa số thập phân tiếng Việt nhưng giữ dấu phẩy ngăn cách giữa các HS
+    final wordToDigit = <String, String>{
+      'mười': '10',
+      'muoi': '10',
+      'chín': '9',
+      'chin': '9',
+      'tám': '8',
+      'tam': '8',
+      'bảy': '7',
+      'bay': '7',
+      'sáu': '6',
+      'sau': '6',
+      'năm': '5',
+      'nam': '5',
+      'lăm': '5',
+      'bốn': '4',
+      'bon': '4',
+      'tư': '4',
+      'ba': '3',
+      'hai': '2',
+      'một': '1',
+      'mot': '1',
+      'mốt': '1',
+      'không': '0',
+      'khong': '0',
+    };
+
+    var s = trimmed.toLowerCase();
+    // 8,5 -> 8.5 (chỉ khi hai bên đều là chữ số)
+    s = s.replaceAllMapped(RegExp(r'(\d)\s*,\s*(\d)'), (m) => '${m.group(1)}.${m.group(2)}');
+    // "8 phẩy 5" / "tám phẩy năm" -> "8.5"
+    s = s.replaceAllMapped(
+      RegExp(r'([\p{L}0-9]+)\s+(?:phẩy|phay|chấm|cham)\s+([\p{L}0-9]+)', unicode: true),
+      (m) {
+        final aRaw = m.group(1)!;
+        final bRaw = m.group(2)!;
+        final a = wordToDigit[aRaw] ?? (RegExp(r'^\d+$').hasMatch(aRaw) ? aRaw : null);
+        final b = wordToDigit[bRaw] ?? (RegExp(r'^\d+$').hasMatch(bRaw) ? bRaw : null);
+        if (a != null && b != null) return '$a.$b';
+        return m.group(0)!;
+      },
+    );
+    // "6 rưỡi" / "tám rưỡi" -> "6.5" / "8.5"
+    s = s.replaceAllMapped(
+      RegExp(r'([\p{L}0-9]+)\s+(?:rưỡi|ruoi)\b', unicode: true),
+      (m) {
+        final baseRaw = m.group(1)!;
+        final baseNum = double.tryParse(wordToDigit[baseRaw] ?? baseRaw);
+        if (baseNum != null && baseNum >= 0 && baseNum < 10) {
+          return _formatVoiceScore(baseNum + 0.5);
+        }
+        return m.group(0)!;
+      },
+    );
+
+    // Quét lần lượt từng cặp (tên + số điểm 0..10)
+    final scoreReg = RegExp(
+      r'(?<![0-9.])(10(?:\.0)?|[0-9](?:\.[0-9])?)(?:\s*(?:điểm|diem))?(?![0-9.])',
+      unicode: true,
+    );
+    int lastEnd = 0;
+    for (final m in scoreReg.allMatches(s)) {
+      final rawName = s.substring(lastEnd, m.start);
+      final numStr = m.group(1)!;
+      lastEnd = m.end;
+      final v = double.tryParse(numStr);
+      if (v == null || v < 0 || v > 10) continue;
+      final cleaned = _cleanSpokenName(rawName);
+      if (cleaned.isEmpty) continue;
+      results.add({'name': cleaned, 'score': _formatVoiceScore(v)});
+    }
+    if (results.isNotEmpty) return results;
+
+    // Fallback: tách theo dấu phẩy / chấm phẩy nếu giáo viên đọc điểm hoàn toàn bằng chữ
+    final chunks = trimmed
+        .split(RegExp(r'[,;\n]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    for (final chunk in chunks) {
+      final p = _parseVoiceGradeCommand(chunk, isCommentOnly: false);
+      if (p != null) {
+        results.add({
+          'name': p['name'].toString(),
+          'score': p['score'].toString(),
+        });
+      }
+    }
+    return results;
+  }
+
+  /// Mở bảng nhập điểm hàng loạt bằng giọng nói (đọc nhiều HS 1 lần -> tích chọn / sửa nhanh -> Lưu)
   Future<void> _startVoiceGradeEntry() async {
     final sheet = _sheet;
     if (sheet == null || sheet.rows.isEmpty) {
@@ -357,132 +529,1325 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       return;
     }
     if (_voiceListening) return;
-    if (_selectedColFilter == 'all') {
-      _toast('Hãy chọn 1 cột điểm cụ thể (TX1..CK) ở danh sách cột trước khi nhập giọng nói.', isError: true);
-      return;
+    if (_ttsActive) {
+      await _stopReadingScores();
     }
-    _aiTargetCol = _selectedColFilter;
 
-    final colName = _colLabel(_aiTargetCol);
-    setState(() => _voiceListening = true);
-    try {
-      final res = await _bg.recognizeSpeechVi(
-        prompt: _voiceOnlyUnscored
-            ? 'Cột $colName (chỉ HS chưa có điểm): Đọc tên + điểm'
-            : 'Cột $colName: Đọc tên hoặc họ tên + điểm',
-      );
-      if (!mounted) return;
-      if (res['ok'] != true) {
-        if (res['cancelled'] != true) {
-          _toast((res['error'] ?? 'Không nhận diện được giọng nói.').toString(), isError: true);
-        }
-        return;
-      }
-      final rawMatches = (res['matches'] is List)
-          ? (res['matches'] as List).map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList()
-          : <String>[];
-      if (rawMatches.isEmpty) {
-        _toast('Không nghe rõ. Vui lòng đọc lại (vd: "An 8 phẩy 5").', isError: true);
-        return;
-      }
+    String targetCol = _selectedColFilter != 'all' ? _selectedColFilter : _aiTargetCol;
+    if (!const ['tx1', 'tx2', 'tx3', 'tx4', 'gk', 'ck'].contains(targetCol)) {
+      targetCol = 'tx1';
+    }
 
-      // Thử tất cả phương án nhận diện mà Android trả về
-      Map<String, dynamic>? parsed;
-      List<int> matchedIndices = const [];
+    final drafts = <_VoiceDraftEntry>[];
+    String lastTranscript = '';
+    bool listening = false;
+    bool didAutoListen = false;
+
+    void appendParsedFromMatches(List<String> rawMatches, StateSetter setModalState) {
+      List<Map<String, String>> bestEntries = const [];
+      String bestRaw = rawMatches.first;
       for (final cand in rawMatches) {
-        final p = _parseVoiceGradeCommand(cand, isCommentOnly: sheet.isCommentOnly);
-        if (p == null) continue;
-        parsed ??= p;
-        final idxs = _matchStudentsBySpokenName(sheet.rows, p['name'] as String);
-        if (idxs.isNotEmpty) {
-          parsed = p;
-          matchedIndices = idxs;
-          break;
-        }
-      }
-
-      if (parsed == null) {
-        _toast(
-          'Nghe được: "${rawMatches.first}" nhưng chưa tách được điểm (0–10). Hãy đọc rõ "Tên + điểm".',
-          isError: true,
-        );
-        return;
-      }
-
-      final scoreStr = parsed['score'] as String;
-      final spokenName = parsed['name'] as String;
-
-      if (matchedIndices.isEmpty) {
-        _toast(
-          _voiceOnlyUnscored
-              ? 'Không tìm thấy HS chưa có điểm cột $colName khớp tên "$spokenName" (điểm $scoreStr).'
-              : 'Không tìm thấy học sinh khớp tên "$spokenName" (điểm $scoreStr).',
-          isError: true,
-        );
-        return;
-      }
-
-      int targetIdx = matchedIndices.first;
-      if (matchedIndices.length > 1) {
-        final picked = await _showPickStudentDialog(
-          sheet.rows,
-          matchedIndices,
-          spokenName,
-          scoreStr,
-          colName,
-        );
-        if (picked == null) return;
-        targetIdx = picked;
-      }
-
-      final row = sheet.rows[targetIdx];
-      final oldVal = _getScoreForCol(row, _aiTargetCol).trim();
-
-      if (_voiceConfirmBeforeSave || matchedIndices.length > 1) {
-        final action = await _showConfirmVoiceGradeDialog(
-          studentName: row.hoTen,
-          colName: colName,
-          oldScore: oldVal,
-          initialScore: scoreStr,
-          rawSpoken: (parsed['raw'] ?? '').toString(),
+        final entries = _parseMultipleVoiceGradeEntries(
+          cand,
           isCommentOnly: sheet.isCommentOnly,
         );
-        if (action == null) return;
-        if (action['retry'] == true) {
-          await _startVoiceGradeEntry();
+        if (entries.length > bestEntries.length) {
+          bestEntries = entries;
+          bestRaw = cand;
+        }
+      }
+      lastTranscript = bestRaw;
+      if (bestEntries.isEmpty) {
+        _toast(
+          'Nghe được: "$bestRaw" nhưng chưa tách được cặp Tên + điểm.',
+          isError: true,
+        );
+        setModalState(() {});
+        return;
+      }
+
+      // Dùng cột hiện đang chọn trong bảng
+      final prevTarget = _aiTargetCol;
+      _aiTargetCol = targetCol;
+      for (final item in bestEntries) {
+        final spoken = item['name'] ?? '';
+        final score = item['score'] ?? '';
+        final cands = _matchStudentsBySpokenName(sheet.rows, spoken);
+        final int? pickedIdx = cands.isNotEmpty ? cands.first : null;
+        // Nếu học sinh đã có trong bảng nháp thì cập nhật điểm mới thay vì tạo dòng trùng
+        final existingIdx = pickedIdx != null
+            ? drafts.indexWhere((d) => d.studentIdx == pickedIdx)
+            : -1;
+        if (existingIdx >= 0) {
+          drafts[existingIdx].scoreCtrl.text = score;
+          drafts[existingIdx].selected = true;
+        } else {
+          drafts.add(
+            _VoiceDraftEntry(
+              spokenName: spoken,
+              candidates: cands,
+              studentIdx: pickedIdx,
+              initialScore: score,
+              selected: pickedIdx != null,
+            ),
+          );
+        }
+      }
+      _aiTargetCol = prevTarget;
+      setModalState(() {});
+    }
+
+    Future<void> triggerMic(StateSetter setModalState) async {
+      if (listening) return;
+      setModalState(() => listening = true);
+      if (mounted) setState(() => _voiceListening = true);
+      try {
+        final colName = _colLabel(targetCol);
+        final res = await _bg.recognizeSpeechVi(
+          prompt: sheet.isCommentOnly
+              ? 'Cột $colName: Đọc nhiều HS (VD: Anh đạt, Tấn chưa đạt)'
+              : 'Cột $colName: Đọc nhiều HS (VD: Anh 8, Tấn 6 phẩy 5, Dương 7)',
+        );
+        if (!mounted) return;
+        if (res['ok'] != true) {
+          if (res['cancelled'] != true) {
+            _toast(
+              (res['error'] ?? 'Không nhận diện được giọng nói.').toString(),
+              isError: true,
+            );
+          }
           return;
         }
-        final finalScore = (action['score'] ?? scoreStr).toString().trim();
-        if (finalScore.isEmpty) return;
-        _setScoreForCol(row, _aiTargetCol, finalScore);
-        await _persistSheet();
-        _toast('Đã lưu ${row.hoTen} • $colName: $finalScore');
-        if (action['continueNext'] == true && mounted) {
-          await _startVoiceGradeEntry();
+        final rawMatches = (res['matches'] is List)
+            ? (res['matches'] as List)
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toList()
+            : <String>[];
+        if (rawMatches.isEmpty) {
+          _toast('Không nghe rõ. Hãy bấm micro để đọc lại.', isError: true);
+          return;
         }
-      } else {
-        // Lưu trực tiếp khi tắt xác nhận và khớp duy nhất 1 học sinh
-        _setScoreForCol(row, _aiTargetCol, scoreStr);
-        await _persistSheet();
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Đã nhập ${row.hoTen} • $colName: $scoreStr'),
-            backgroundColor: const Color(0xFF0F766E),
-            behavior: SnackBarBehavior.floating,
-            action: SnackBarAction(
-              label: 'Hoàn tác',
-              textColor: Colors.amberAccent,
-              onPressed: () async {
-                _setScoreForCol(row, _aiTargetCol, oldVal);
-                await _persistSheet();
-              },
-            ),
-          ),
+        appendParsedFromMatches(rawMatches, setModalState);
+      } finally {
+        if (mounted) {
+          setState(() => _voiceListening = false);
+          setModalState(() => listening = false);
+        }
+      }
+    }
+
+    Future<int?> pickAnyStudent(BuildContext sheetCtx, String spokenName) async {
+      String q = '';
+      return showModalBottomSheet<int>(
+        context: sheetCtx,
+        isScrollControlled: true,
+        showDragHandle: true,
+        shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18)),
+        ),
+        builder: (pCtx) => StatefulBuilder(
+          builder: (pCtx, setPickState) {
+            final normQ = OfflineCacheService.normalizeVn(q);
+            final idxs = <int>[];
+            for (int i = 0; i < sheet.rows.length; i++) {
+              if (normQ.isEmpty ||
+                  OfflineCacheService.normalizeVn(sheet.rows[i].hoTen)
+                      .contains(normQ)) {
+                idxs.add(i);
+              }
+            }
+            return SafeArea(
+              child: SizedBox(
+                height: MediaQuery.of(pCtx).size.height * 0.65,
+                child: Column(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 2, 16, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Chọn học sinh cho "$spokenName"',
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      child: TextField(
+                        autofocus: true,
+                        decoration: InputDecoration(
+                          isDense: true,
+                          hintText: 'Tìm nhanh tên học sinh...',
+                          prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        onChanged: (v) => setPickState(() => q = v),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    Expanded(
+                      child: ListView.builder(
+                        itemCount: idxs.length,
+                        itemBuilder: (_, j) {
+                          final rIdx = idxs[j];
+                          final r = sheet.rows[rIdx];
+                          final cur = _getScoreForCol(r, targetCol).trim();
+                          return ListTile(
+                            dense: true,
+                            leading: CircleAvatar(
+                              radius: 13,
+                              child: Text(
+                                '${rIdx + 1}',
+                                style: const TextStyle(fontSize: 11),
+                              ),
+                            ),
+                            title: Text(
+                              r.hoTen,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            trailing: cur.isEmpty
+                                ? null
+                                : Text(
+                                    'Cũ: $cur',
+                                    style: const TextStyle(
+                                      fontSize: 11.5,
+                                      color: Color(0xFF94A3B8),
+                                    ),
+                                  ),
+                            onTap: () => Navigator.pop(pCtx, rIdx),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        ),
+      );
+    }
+
+    final savedBatch = await showModalBottomSheet<List<Map<String, dynamic>>>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final cardBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC);
+        final borderColor =
+            isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+        final mutedText =
+            isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            if (!didAutoListen) {
+              didAutoListen = true;
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (ctx.mounted) triggerMic(setModalState);
+              });
+            }
+
+            final validSelected = drafts
+                .where((d) =>
+                    d.selected &&
+                    d.studentIdx != null &&
+                    d.scoreCtrl.text.trim().isNotEmpty)
+                .toList();
+            final allChecked = drafts.isNotEmpty &&
+                drafts.every((d) => d.studentIdx == null || d.selected);
+
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.of(ctx).viewInsets.bottom,
+              ),
+              child: SizedBox(
+                height: MediaQuery.of(ctx).size.height * 0.84,
+                child: Column(
+                  children: [
+                    // ── Header gọn ──
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0D9488)
+                                  .withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: const Icon(
+                              Icons.mic_rounded,
+                              size: 19,
+                              color: Color(0xFF14B8A6),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          const Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Nhập điểm giọng nói',
+                                  style: TextStyle(
+                                    fontSize: 15.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  'Đọc liền nhiều HS rồi tích chọn / sửa & lưu',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: Color(0xFF94A3B8),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8),
+                            decoration: BoxDecoration(
+                              color: const Color(0xFF0D9488)
+                                  .withValues(alpha: 0.14),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                color: const Color(0xFF0D9488)
+                                    .withValues(alpha: 0.45),
+                              ),
+                            ),
+                            child: DropdownButtonHideUnderline(
+                              child: DropdownButton<String>(
+                                value: targetCol,
+                                isDense: true,
+                                style: const TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF14B8A6),
+                                ),
+                                items: const [
+                                  DropdownMenuItem(value: 'tx1', child: Text('TX1')),
+                                  DropdownMenuItem(value: 'tx2', child: Text('TX2')),
+                                  DropdownMenuItem(value: 'tx3', child: Text('TX3')),
+                                  DropdownMenuItem(value: 'tx4', child: Text('TX4')),
+                                  DropdownMenuItem(value: 'gk', child: Text('GK')),
+                                  DropdownMenuItem(value: 'ck', child: Text('CK')),
+                                ],
+                                onChanged: (v) {
+                                  if (v == null) return;
+                                  setModalState(() => targetCol = v);
+                                },
+                              ),
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            icon: const Icon(Icons.close_rounded, size: 20),
+                          ),
+                        ],
+                      ),
+                    ),
+
+                    // ── Câu vừa nghe được (nếu có) ──
+                    if (lastTranscript.isNotEmpty)
+                      Container(
+                        margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 7),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: borderColor),
+                        ),
+                        child: Row(
+                          children: [
+                            Icon(Icons.graphic_eq_rounded,
+                                size: 15, color: mutedText),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                '"$lastTranscript"',
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontStyle: FontStyle.italic,
+                                  color: mutedText,
+                                ),
+                              ),
+                            ),
+                            if (drafts.isNotEmpty)
+                              InkWell(
+                                borderRadius: BorderRadius.circular(6),
+                                onTap: () {
+                                  for (final d in drafts) {
+                                    d.dispose();
+                                  }
+                                  drafts.clear();
+                                  lastTranscript = '';
+                                  setModalState(() {});
+                                },
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 6, vertical: 2),
+                                  child: Text(
+                                    'Xóa bảng',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Colors.red.shade400,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+
+                    // ── Thanh tiêu đề bảng ──
+                    if (drafts.isNotEmpty)
+                      Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 14),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF0F172A)
+                              : const Color(0xFFE2E8F0),
+                          borderRadius: const BorderRadius.vertical(
+                              top: Radius.circular(10)),
+                          border: Border.all(color: borderColor),
+                        ),
+                        child: Row(
+                          children: [
+                            SizedBox(
+                              width: 28,
+                              height: 24,
+                              child: Checkbox(
+                                value: allChecked,
+                                visualDensity: VisualDensity.compact,
+                                onChanged: (v) {
+                                  final chk = v ?? false;
+                                  setModalState(() {
+                                    for (final d in drafts) {
+                                      if (d.studentIdx != null) {
+                                        d.selected = chk;
+                                      }
+                                    }
+                                  });
+                                },
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Expanded(
+                              child: Text(
+                                'Học sinh (${validSelected.length}/${drafts.length} chọn)',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w700,
+                                  color: mutedText,
+                                ),
+                              ),
+                            ),
+                            SizedBox(
+                              width: 66,
+                              child: Text(
+                                _colLabel(targetCol),
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF14B8A6),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 28),
+                          ],
+                        ),
+                      ),
+
+                    // ── Nội dung bảng hoặc trạng thái trống ──
+                    Expanded(
+                      child: drafts.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(24),
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(44),
+                                      onTap: listening
+                                          ? null
+                                          : () => triggerMic(setModalState),
+                                      child: Container(
+                                        width: 82,
+                                        height: 82,
+                                        decoration: BoxDecoration(
+                                          shape: BoxShape.circle,
+                                          color: const Color(0xFF0D9488)
+                                              .withValues(
+                                                  alpha:
+                                                      listening ? 0.28 : 0.16),
+                                          border: Border.all(
+                                            color: const Color(0xFF14B8A6),
+                                            width: 2,
+                                          ),
+                                        ),
+                                        child: Icon(
+                                          listening
+                                              ? Icons.hearing_rounded
+                                              : Icons.mic_rounded,
+                                          size: 38,
+                                          color: const Color(0xFF14B8A6),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(height: 14),
+                                    Text(
+                                      listening
+                                          ? 'Đang nghe giọng nói...'
+                                          : 'Bấm micro và đọc liền nhiều học sinh',
+                                      style: const TextStyle(
+                                        fontSize: 14.5,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      sheet.isCommentOnly
+                                          ? 'Ví dụ: "Anh đạt, Tấn chưa đạt, Dương đạt"'
+                                          : 'Ví dụ: "Anh 8, Tấn 6 phẩy 5, Dương 7"',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        color: mutedText,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            )
+                          : ListView.separated(
+                              padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                              itemCount: drafts.length,
+                              separatorBuilder: (_, __) =>
+                                  const SizedBox(height: 0),
+                              itemBuilder: (_, i) {
+                                final d = drafts[i];
+                                final matchedRow = d.studentIdx != null
+                                    ? sheet.rows[d.studentIdx!]
+                                    : null;
+                                final oldVal = matchedRow != null
+                                    ? _getScoreForCol(matchedRow, targetCol)
+                                        .trim()
+                                    : '';
+                                final isAmbiguous = d.candidates.length > 1;
+                                final isUnmatched = d.studentIdx == null;
+                                final isLast = i == drafts.length - 1;
+
+                                return Container(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 7),
+                                  decoration: BoxDecoration(
+                                    color: d.selected
+                                        ? cardBg
+                                        : cardBg.withValues(alpha: 0.45),
+                                    borderRadius: isLast
+                                        ? const BorderRadius.vertical(
+                                            bottom: Radius.circular(10))
+                                        : BorderRadius.zero,
+                                    border: Border(
+                                      left: BorderSide(color: borderColor),
+                                      right: BorderSide(color: borderColor),
+                                      bottom: BorderSide(color: borderColor),
+                                    ),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      SizedBox(
+                                        width: 28,
+                                        height: 28,
+                                        child: Checkbox(
+                                          value: d.selected,
+                                          visualDensity: VisualDensity.compact,
+                                          onChanged: isUnmatched
+                                              ? null
+                                              : (v) => setModalState(
+                                                  () => d.selected = v ?? false),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            if (isUnmatched)
+                                              InkWell(
+                                                borderRadius:
+                                                    BorderRadius.circular(6),
+                                                onTap: () async {
+                                                  final picked =
+                                                      await pickAnyStudent(
+                                                          ctx, d.spokenName);
+                                                  if (picked != null) {
+                                                    setModalState(() {
+                                                      d.studentIdx = picked;
+                                                      d.selected = true;
+                                                    });
+                                                  }
+                                                },
+                                                child: Container(
+                                                  padding: const EdgeInsets
+                                                      .symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 4),
+                                                  decoration: BoxDecoration(
+                                                    color: Colors.red
+                                                        .withValues(alpha: 0.12),
+                                                    borderRadius:
+                                                        BorderRadius.circular(6),
+                                                    border: Border.all(
+                                                      color: Colors.red
+                                                          .withValues(
+                                                              alpha: 0.45),
+                                                    ),
+                                                  ),
+                                                  child: Text(
+                                                    'Không khớp "${d.spokenName}" • Chọn HS',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight:
+                                                          FontWeight.w700,
+                                                      color:
+                                                          Colors.red.shade300,
+                                                    ),
+                                                  ),
+                                                ),
+                                              )
+                                            else if (isAmbiguous)
+                                              DropdownButtonHideUnderline(
+                                                child: DropdownButton<int>(
+                                                  value: d.studentIdx,
+                                                  isExpanded: true,
+                                                  isDense: true,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Colors.amber.shade400,
+                                                  ),
+                                                  items: d.candidates.map((ci) {
+                                                    final r = sheet.rows[ci];
+                                                    return DropdownMenuItem<int>(
+                                                      value: ci,
+                                                      child: Text(
+                                                        '${ci + 1}. ${r.hoTen}${r.ngaySinh.isNotEmpty ? ' (${r.ngaySinh})' : ''}',
+                                                        overflow: TextOverflow
+                                                            .ellipsis,
+                                                      ),
+                                                    );
+                                                  }).toList(),
+                                                  onChanged: (v) {
+                                                    if (v == null) return;
+                                                    setModalState(() {
+                                                      d.studentIdx = v;
+                                                      d.selected = true;
+                                                    });
+                                                  },
+                                                ),
+                                              )
+                                            else
+                                              InkWell(
+                                                onTap: () async {
+                                                  final picked =
+                                                      await pickAnyStudent(
+                                                          ctx, d.spokenName);
+                                                  if (picked != null) {
+                                                    setModalState(() {
+                                                      d.studentIdx = picked;
+                                                      d.selected = true;
+                                                    });
+                                                  }
+                                                },
+                                                child: Text(
+                                                  '${d.studentIdx! + 1}. ${matchedRow!.hoTen}',
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 13.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    decoration: d.selected
+                                                        ? null
+                                                        : TextDecoration
+                                                            .lineThrough,
+                                                    color: d.selected
+                                                        ? null
+                                                        : mutedText,
+                                                  ),
+                                                ),
+                                              ),
+                                            if (oldVal.isNotEmpty ||
+                                                isAmbiguous)
+                                              Padding(
+                                                padding: const EdgeInsets.only(
+                                                    top: 1),
+                                                child: Text(
+                                                  [
+                                                    if (isAmbiguous)
+                                                      'Trùng tên "${d.spokenName}"',
+                                                    if (oldVal.isNotEmpty)
+                                                      'Điểm cũ: $oldVal',
+                                                  ].join(' • '),
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    color: isAmbiguous
+                                                        ? Colors.amber.shade400
+                                                        : mutedText,
+                                                  ),
+                                                ),
+                                              ),
+                                          ],
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      if (sheet.isCommentOnly)
+                                        InkWell(
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                          onTap: () {
+                                            setModalState(() {
+                                              final cur = d.scoreCtrl.text
+                                                  .trim()
+                                                  .toUpperCase();
+                                              d.scoreCtrl.text =
+                                                  cur == 'Đ' ? 'CĐ' : 'Đ';
+                                            });
+                                          },
+                                          child: Container(
+                                            width: 58,
+                                            height: 34,
+                                            alignment: Alignment.center,
+                                            decoration: BoxDecoration(
+                                              color: d.scoreCtrl.text
+                                                          .trim()
+                                                          .toUpperCase() ==
+                                                      'Đ'
+                                                  ? const Color(0xFF059669)
+                                                      .withValues(alpha: 0.18)
+                                                  : const Color(0xFFDC2626)
+                                                      .withValues(alpha: 0.18),
+                                              borderRadius:
+                                                  BorderRadius.circular(8),
+                                              border: Border.all(
+                                                color: d.scoreCtrl.text
+                                                            .trim()
+                                                            .toUpperCase() ==
+                                                        'Đ'
+                                                    ? const Color(0xFF10B981)
+                                                    : const Color(0xFFEF4444),
+                                              ),
+                                            ),
+                                            child: Text(
+                                              d.scoreCtrl.text.trim().isEmpty
+                                                  ? 'Đ'
+                                                  : d.scoreCtrl.text.trim(),
+                                              style: TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w800,
+                                                color: d.scoreCtrl.text
+                                                            .trim()
+                                                            .toUpperCase() ==
+                                                        'Đ'
+                                                    ? const Color(0xFF10B981)
+                                                    : const Color(0xFFEF4444),
+                                              ),
+                                            ),
+                                          ),
+                                        )
+                                      else
+                                        SizedBox(
+                                          width: 62,
+                                          height: 36,
+                                          child: TextField(
+                                            controller: d.scoreCtrl,
+                                            textAlign: TextAlign.center,
+                                            keyboardType: const TextInputType
+                                                .numberWithOptions(
+                                                decimal: true),
+                                            style: const TextStyle(
+                                              fontSize: 14,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                            decoration: InputDecoration(
+                                              isDense: true,
+                                              contentPadding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 8),
+                                              border: OutlineInputBorder(
+                                                borderRadius:
+                                                    BorderRadius.circular(8),
+                                              ),
+                                            ),
+                                            onChanged: (_) =>
+                                                setModalState(() {}),
+                                          ),
+                                        ),
+                                      SizedBox(
+                                        width: 28,
+                                        child: IconButton(
+                                          padding: EdgeInsets.zero,
+                                          constraints: const BoxConstraints(),
+                                          iconSize: 17,
+                                          color: mutedText,
+                                          icon: const Icon(Icons.close_rounded),
+                                          onPressed: () {
+                                            setModalState(() {
+                                              final rem = drafts.removeAt(i);
+                                              rem.dispose();
+                                            });
+                                          },
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+
+                    // ── Thanh nút hành động cố định dưới cùng ──
+                    Container(
+                      padding: const EdgeInsets.fromLTRB(14, 10, 14, 14),
+                      decoration: BoxDecoration(
+                        border: Border(top: BorderSide(color: borderColor)),
+                      ),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: listening
+                                  ? null
+                                  : () => triggerMic(setModalState),
+                              style: OutlinedButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                              ),
+                              icon: Icon(
+                                listening
+                                    ? Icons.hearing_rounded
+                                    : Icons.mic_rounded,
+                                size: 18,
+                              ),
+                              label: Text(
+                                listening
+                                    ? 'Đang nghe...'
+                                    : (drafts.isEmpty
+                                        ? 'Bấm đọc điểm'
+                                        : 'Đọc thêm'),
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            flex: 2,
+                            child: FilledButton.icon(
+                              onPressed: validSelected.isEmpty
+                                  ? null
+                                  : () {
+                                      final out = <Map<String, dynamic>>[];
+                                      for (final d in validSelected) {
+                                        var sc = d.scoreCtrl.text
+                                            .trim()
+                                            .replaceAll(',', '.');
+                                        if (!sheet.isCommentOnly) {
+                                          final v = double.tryParse(sc);
+                                          if (v == null || v < 0 || v > 10) {
+                                            continue;
+                                          }
+                                          sc = _formatVoiceScore(v);
+                                        }
+                                        out.add({
+                                          'idx': d.studentIdx!,
+                                          'score': sc,
+                                        });
+                                      }
+                                      Navigator.pop(ctx, out);
+                                    },
+                              style: FilledButton.styleFrom(
+                                backgroundColor: const Color(0xFF0D9488),
+                                foregroundColor: Colors.white,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(11),
+                                ),
+                              ),
+                              icon: const Icon(Icons.check_rounded, size: 19),
+                              label: Text(
+                                'Xác nhận lưu (${validSelected.length})',
+                                style: const TextStyle(
+                                    fontWeight: FontWeight.w800),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    for (final d in drafts) {
+      d.dispose();
+    }
+
+    if (savedBatch == null || savedBatch.isEmpty || !mounted) return;
+
+    // Lưu hàng loạt + hỗ trợ hoàn tác
+    final undoBackup = <Map<String, dynamic>>[];
+    for (final item in savedBatch) {
+      final rIdx = item['idx'] as int;
+      final sc = item['score'] as String;
+      if (rIdx < 0 || rIdx >= sheet.rows.length) continue;
+      final row = sheet.rows[rIdx];
+      undoBackup.add({
+        'idx': rIdx,
+        'old': _getScoreForCol(row, targetCol),
+      });
+      _setScoreForCol(row, targetCol, sc);
+    }
+    _aiTargetCol = targetCol;
+    await _persistSheet();
+    if (!mounted) return;
+
+    final colName = _colLabel(targetCol);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Đã lưu ${undoBackup.length} học sinh vào cột $colName',
+        ),
+        backgroundColor: const Color(0xFF0F766E),
+        behavior: SnackBarBehavior.floating,
+        action: SnackBarAction(
+          label: 'Hoàn tác',
+          textColor: Colors.amberAccent,
+          onPressed: () async {
+            for (final b in undoBackup) {
+              final rIdx = b['idx'] as int;
+              final oldV = b['old'] as String;
+              if (rIdx >= 0 && rIdx < sheet.rows.length) {
+                _setScoreForCol(sheet.rows[rIdx], targetCol, oldV);
+              }
+            }
+            await _persistSheet();
+          },
+        ),
+      ),
+    );
+  }
+
+  // ── ĐỌC ĐIỂM CHO HỌC SINH NGHE (TTS vi-VN) ──
+
+  String _readingColumnTitle() {
+    if (_selectedSemester == 'CN') {
+      return _sheet?.isCommentOnly == true
+          ? 'Kết quả cả năm'
+          : 'Điểm TB cả năm';
+    }
+    if (_selectedColFilter == 'all') {
+      return _sheet?.isCommentOnly == true
+          ? 'Kết quả $_selectedSemester'
+          : 'Điểm TB $_selectedSemester';
+    }
+    return 'Cột ${_colLabel(_selectedColFilter)}';
+  }
+
+  String _rawReadingValueForRow(GradeStudentRow row) {
+    final sheet = _sheet;
+    if (sheet == null) return '';
+    if (_selectedSemester == 'CN') {
+      final ym = _yearlyMetricsFor(row, sheet.isCommentOnly);
+      if (sheet.isCommentOnly) {
+        return (ym['cnRating'] as String? ?? '').trim();
+      }
+      final cnDtb = ym['cnDtb'] as double?;
+      return cnDtb == null ? '' : cnDtb.toStringAsFixed(1);
+    }
+    if (_selectedColFilter == 'all') {
+      if (sheet.isCommentOnly) {
+        return _svc.computeCommentRating(
+          row,
+          minTx: TeacherGradebookService.minTxForSubject(_selectedSubject),
         );
       }
-    } finally {
-      if (mounted) setState(() => _voiceListening = false);
+      final dtb = _svc.computeAverage(row);
+      return dtb == null ? '' : dtb.toStringAsFixed(1);
+    }
+    return _getRowColumnValue(row, _selectedColFilter).trim();
+  }
+
+  String _scoreToSpeechVi(String rawVal, {required bool isCommentOnly}) {
+    final v = rawVal.trim();
+    if (v.isEmpty) return 'chưa có điểm';
+    final upper = v.toUpperCase();
+    if (isCommentOnly || upper == 'Đ' || upper == 'D' || upper == 'CĐ' || upper == 'CD') {
+      if (upper == 'Đ' || upper == 'D') return 'Đạt';
+      if (upper == 'CĐ' || upper == 'CD') return 'Chưa đạt';
+      return v;
+    }
+    final norm = v.replaceAll(',', '.');
+    final numVal = double.tryParse(norm);
+    if (numVal == null) return v;
+    if ((numVal - numVal.roundToDouble()).abs() < 0.001) {
+      return '${numVal.round()} điểm';
+    }
+    final parts = numVal.toStringAsFixed(1).split('.');
+    return '${parts[0]} phẩy ${parts[1]} điểm';
+  }
+
+  Future<void> _openReadScoresDialog() async {
+    final sheet = _sheet;
+    if (sheet == null || sheet.rows.isEmpty) {
+      _toast('Chưa có danh sách học sinh để đọc điểm.', isError: true);
+      return;
+    }
+    final colTitle = _readingColumnTitle();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) {
+          int countWillRead = 0;
+          for (final r in sheet.rows) {
+            final v = _rawReadingValueForRow(r);
+            if (!_ttsSkipEmpty || v.isNotEmpty) countWillRead++;
+          }
+          return SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Icon(Icons.volume_up_rounded,
+                          color: Color(0xFF0EA5E9), size: 22),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Đọc điểm cho học sinh nghe',
+                          style: TextStyle(
+                              fontSize: 16, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0EA5E9)
+                              .withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          colTitle,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF38BDF8),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Cách đọc tên học sinh:',
+                    style:
+                        TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('Họ và tên')),
+                          selected: _ttsReadFullName,
+                          onSelected: (_) {
+                            setModalState(() => _ttsReadFullName = true);
+                            setState(() => _ttsReadFullName = true);
+                            _saveVoicePrefs();
+                          },
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: ChoiceChip(
+                          label: const Center(child: Text('Chỉ tên')),
+                          selected: !_ttsReadFullName,
+                          onSelected: (_) {
+                            setModalState(() => _ttsReadFullName = false);
+                            setState(() => _ttsReadFullName = false);
+                            _saveVoicePrefs();
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'Tốc độ đọc:',
+                    style:
+                        TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      for (final sp in const [
+                        ('Chậm', 0.36),
+                        ('Vừa', 0.45),
+                        ('Nhanh', 0.55),
+                      ])
+                        Expanded(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 3),
+                            child: ChoiceChip(
+                              label: Center(child: Text(sp.$1)),
+                              selected: (_ttsSpeechRate - sp.$2).abs() < 0.03,
+                              onSelected: (_) {
+                                setModalState(() => _ttsSpeechRate = sp.$2);
+                                setState(() => _ttsSpeechRate = sp.$2);
+                                _saveVoicePrefs();
+                              },
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Bỏ qua học sinh chưa có điểm',
+                      style:
+                          TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600),
+                    ),
+                    value: _ttsSkipEmpty,
+                    onChanged: (v) {
+                      setModalState(() => _ttsSkipEmpty = v);
+                      setState(() => _ttsSkipEmpty = v);
+                      _saveVoicePrefs();
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.icon(
+                      onPressed: countWillRead == 0
+                          ? null
+                          : () {
+                              Navigator.pop(ctx);
+                              _startReadingScores();
+                            },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF0284C7),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 12),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                      ),
+                      icon: const Icon(Icons.play_arrow_rounded, size: 20),
+                      label: Text(
+                        countWillRead == 0
+                            ? 'Không có học sinh nào có điểm ở $colTitle'
+                            : 'Bắt đầu đọc ($countWillRead HS)',
+                        style: const TextStyle(fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _startReadingScores() async {
+    final sheet = _sheet;
+    if (sheet == null || sheet.rows.isEmpty) return;
+
+    final queue = <int>[];
+    final q = OfflineCacheService.normalizeVn(_search);
+    for (int i = 0; i < sheet.rows.length; i++) {
+      final r = sheet.rows[i];
+      if (q.isNotEmpty &&
+          !OfflineCacheService.normalizeVn(r.hoTen).contains(q)) {
+        continue;
+      }
+      final val = _rawReadingValueForRow(r);
+      if (_ttsSkipEmpty && val.isEmpty) continue;
+      queue.add(i);
+    }
+    if (queue.isEmpty) {
+      _toast('Không có học sinh nào để đọc ở ${_readingColumnTitle()}.',
+          isError: true);
+      return;
+    }
+
+    _ttsSessionId++;
+    await _tts.stop();
+    setState(() {
+      _ttsQueue = queue;
+      _ttsQueuePos = 0;
+      _ttsActive = true;
+      _ttsPaused = false;
+      _ttsCurrentRowIdx = queue.first;
+      _ttsCurrentLabel = '';
+    });
+    _runReadingLoop(_ttsSessionId);
+  }
+
+  Future<void> _pauseReadingScores() async {
+    if (!_ttsActive || _ttsPaused) return;
+    _ttsSessionId++;
+    await _tts.stop();
+    if (!mounted) return;
+    setState(() => _ttsPaused = true);
+  }
+
+  Future<void> _resumeReadingScores() async {
+    if (!_ttsActive || !_ttsPaused) return;
+    _ttsSessionId++;
+    setState(() => _ttsPaused = false);
+    _runReadingLoop(_ttsSessionId);
+  }
+
+  Future<void> _skipNextReadingScore() async {
+    if (!_ttsActive) return;
+    _ttsSessionId++;
+    await _tts.stop();
+    if (!mounted) return;
+    if (_ttsQueuePos + 1 >= _ttsQueue.length) {
+      await _stopReadingScores();
+      return;
+    }
+    setState(() {
+      _ttsQueuePos++;
+      _ttsCurrentRowIdx = _ttsQueue[_ttsQueuePos];
+      _ttsPaused = false;
+    });
+    _runReadingLoop(_ttsSessionId);
+  }
+
+  Future<void> _stopReadingScores() async {
+    _ttsSessionId++;
+    await _tts.stop();
+    if (!mounted) return;
+    setState(() {
+      _ttsActive = false;
+      _ttsPaused = false;
+      _ttsCurrentRowIdx = null;
+      _ttsCurrentLabel = '';
+      _ttsQueue = [];
+      _ttsQueuePos = 0;
+    });
+  }
+
+  Future<void> _runReadingLoop(int sessionId) async {
+    final sheet = _sheet;
+    if (sheet == null) return;
+    try {
+      await _tts.setLanguage('vi-VN');
+      await _tts.setSpeechRate(_ttsSpeechRate);
+      await _tts.setPitch(1.0);
+      await _tts.awaitSpeakCompletion(true);
+    } catch (_) {}
+
+    while (mounted && _ttsActive && !_ttsPaused && sessionId == _ttsSessionId) {
+      if (_ttsQueuePos >= _ttsQueue.length) {
+        if (mounted && sessionId == _ttsSessionId) {
+          setState(() {
+            _ttsActive = false;
+            _ttsPaused = false;
+            _ttsCurrentRowIdx = null;
+            _ttsCurrentLabel = '';
+          });
+          _toast('Đã đọc xong ${_ttsQueue.length} học sinh.');
+        }
+        return;
+      }
+
+      final rowIdx = _ttsQueue[_ttsQueuePos];
+      if (rowIdx < 0 || rowIdx >= sheet.rows.length) {
+        _ttsQueuePos++;
+        continue;
+      }
+      final row = sheet.rows[rowIdx];
+      final rawVal = _rawReadingValueForRow(row);
+      final nameToSpeak =
+          _ttsReadFullName ? row.hoTen.trim() : row.givenName.trim();
+      final scoreSpeech =
+          _scoreToSpeechVi(rawVal, isCommentOnly: sheet.isCommentOnly);
+      final displayVal = rawVal.isEmpty ? '—' : rawVal;
+
+      if (mounted && sessionId == _ttsSessionId) {
+        setState(() {
+          _ttsCurrentRowIdx = rowIdx;
+          _ttsCurrentLabel = '$nameToSpeak — $displayVal';
+        });
+      }
+
+      try {
+        await _tts
+            .speak('$nameToSpeak, $scoreSpeech')
+            .timeout(const Duration(seconds: 12), onTimeout: () => null);
+      } catch (_) {}
+
+      if (!mounted || sessionId != _ttsSessionId || _ttsPaused || !_ttsActive) {
+        return;
+      }
+      await Future.delayed(const Duration(milliseconds: 350));
+      if (!mounted || sessionId != _ttsSessionId || _ttsPaused || !_ttsActive) {
+        return;
+      }
+      _ttsQueuePos++;
     }
   }
 
@@ -688,7 +2053,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       for (final src in [...hk1.rows, ...hk2.rows]) {
         final key = src.hoTen.trim().toLowerCase();
         if (key.isNotEmpty && !existing.contains(key)) {
-          sheet.rows.add(GradeStudentRow(hoTen: src.hoTen));
+          sheet.rows.add(GradeStudentRow(hoTen: src.hoTen, ngaySinh: src.ngaySinh));
           existing.add(key);
         }
       }
@@ -996,9 +2361,20 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       if (list is List && list.isNotEmpty) {
         final oldNotes = <String, String>{};
         final oldAi = <String, String>{};
+        final oldDob = <String, String>{};
+        for (final s in _studentsForSelectedClass()) {
+          final dob = GradeStudentRow.formatDob(s.ngaySinh);
+          if (dob.isNotEmpty) {
+            oldDob[s.hoTen.trim().toLowerCase()] = dob;
+            oldDob[OfflineCacheService.normalizeVn(s.hoTen)] = dob;
+          }
+        }
         for (final r in _sheet!.rows) {
           oldNotes[r.hoTen.trim().toLowerCase()] = r.ghiChuTam;
           oldAi[r.hoTen.trim().toLowerCase()] = r.aiDetail;
+          if (r.ngaySinh.trim().isNotEmpty) {
+            oldDob[r.hoTen.trim().toLowerCase()] = r.ngaySinh.trim();
+          }
         }
         final newRows = <GradeStudentRow>[];
         for (final item in list) {
@@ -1008,8 +2384,15 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
             final txRaw = item['tx'] is List
                 ? (item['tx'] as List).map((e) => (e ?? '').toString()).toList()
                 : <String>['', '', '', ''];
+            final rawDob = (item['ngaySinh'] ?? '').toString().trim();
+            final resolvedDob = rawDob.isNotEmpty
+                ? rawDob
+                : (oldDob[name.toLowerCase()] ??
+                    oldDob[OfflineCacheService.normalizeVn(name)] ??
+                    '');
             newRows.add(GradeStudentRow(
               hoTen: name,
+              ngaySinh: resolvedDob,
               tx: txRaw,
               gk: (item['gk'] ?? '').toString(),
               ck: (item['ck'] ?? '').toString(),
@@ -2331,6 +3714,13 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
     String activeCol = initialCol ??
         (_selectedColFilter != 'all' ? _selectedColFilter : 'tx1');
+    HapticFeedback.selectionClick();
+    if (mounted) {
+      setState(() {
+        _activeEditRowIdx = index;
+        _activeEditCol = activeCol;
+      });
+    }
     final initVal = _getRowColumnValue(row, activeCol);
     final valCtrl = TextEditingController(text: initVal)
       ..selection = TextSelection(baseOffset: 0, extentOffset: initVal.length);
@@ -2359,6 +3749,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                 valCtrl.selection =
                     TextSelection(baseOffset: 0, extentOffset: nextVal.length);
               });
+              if (mounted) setState(() => _activeEditCol = col);
               valFocus.requestFocus();
             }
 
@@ -2515,6 +3906,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     );
     valFocus.dispose();
     valCtrl.dispose();
+    if (mounted) {
+      setState(() {
+        _activeEditRowIdx = null;
+        _activeEditCol = null;
+      });
+    }
   }
 
   /// Hộp thoại Nhận xét cuối kỳ (HK1 / HK2 / Cả năm) theo ĐTBmhk / ĐTBmcn (TT 22/2021)
@@ -2523,6 +3920,13 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     if (sheet == null || index < 0 || index >= sheet.rows.length) return;
     final row = sheet.rows[index];
     final isYearly = _selectedSemester == 'CN';
+    HapticFeedback.selectionClick();
+    if (mounted) {
+      setState(() {
+        _activeEditRowIdx = index;
+        _activeEditCol = 'nx';
+      });
+    }
     final nxCtrl = TextEditingController(text: row.nhanXet);
     final noteCtrl = TextEditingController(text: row.ghiChuTam);
 
@@ -2661,6 +4065,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     );
     nxCtrl.dispose();
     noteCtrl.dispose();
+    if (mounted) {
+      setState(() {
+        _activeEditRowIdx = null;
+        _activeEditCol = null;
+      });
+    }
   }
 
   Future<void> _addStudentDialog() async {
@@ -3018,6 +4428,36 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       ),
                     ),
                     const SizedBox(width: 6),
+                    Tooltip(
+                      message: 'Đọc điểm cả năm cho học sinh nghe',
+                      child: FilledButton.icon(
+                        onPressed:
+                            _ttsActive ? _stopReadingScores : _openReadScoresDialog,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _ttsActive
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFF0284C7),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        icon: Icon(
+                          _ttsActive
+                              ? Icons.stop_rounded
+                              : Icons.volume_up_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          _ttsActive ? 'Dừng' : 'Đọc',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
                     FilledButton.icon(
                       onPressed: _applyAutoComments,
                       style: FilledButton.styleFrom(
@@ -3082,23 +4522,56 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 6),
-                  FilledButton.icon(
-                    onPressed: _voiceListening ? null : _startVoiceGradeEntry,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFF0D9488),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 11, vertical: 10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
+                  const SizedBox(width: 5),
+                  Tooltip(
+                    message: 'Nhập điểm bằng giọng nói',
+                    child: FilledButton.icon(
+                      onPressed: _voiceListening ? null : _startVoiceGradeEntry,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.mic_rounded, size: 16),
+                      label: Text(
+                        _voiceListening ? 'Nghe...' : 'Nhập',
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
                       ),
                     ),
-                    icon: const Icon(Icons.mic_rounded, size: 17),
-                    label: Text(
-                      _voiceListening ? 'Nghe...' : 'Đọc điểm',
-                      style: const TextStyle(
-                          fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(width: 4),
+                  Tooltip(
+                    message: 'Đọc điểm cho học sinh nghe',
+                    child: FilledButton.icon(
+                      onPressed:
+                          _ttsActive ? _stopReadingScores : _openReadScoresDialog,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _ttsActive
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFF0284C7),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: Icon(
+                        _ttsActive
+                            ? Icons.stop_rounded
+                            : Icons.volume_up_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        _ttsActive ? 'Dừng' : 'Đọc',
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
                     ),
                   ),
                   const SizedBox(width: 4),
@@ -3313,6 +4786,105 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
             ),
           ),
 
+        if (_ttsActive)
+          Container(
+            margin: const EdgeInsets.fromLTRB(10, 2, 10, 6),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: const Color(0xFF0284C7)
+                  .withValues(alpha: isDark ? 0.22 : 0.12),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: const Color(0xFF38BDF8).withValues(alpha: 0.65),
+              ),
+            ),
+            child: Row(
+              children: [
+                Icon(
+                  _ttsPaused
+                      ? Icons.pause_circle_filled_rounded
+                      : Icons.volume_up_rounded,
+                  size: 20,
+                  color: const Color(0xFF38BDF8),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '${_ttsPaused ? 'Tạm dừng' : 'Đang đọc'} (${_ttsQueuePos + 1}/${_ttsQueue.length}) • ${_readingColumnTitle()}',
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF38BDF8),
+                        ),
+                      ),
+                      if (_ttsCurrentLabel.isNotEmpty)
+                        Text(
+                          _ttsCurrentLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w800,
+                            color: isDark
+                                ? Colors.white
+                                : const Color(0xFF0F172A),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 6),
+                FilledButton.tonalIcon(
+                  onPressed: _ttsPaused
+                      ? _resumeReadingScores
+                      : _pauseReadingScores,
+                  style: FilledButton.styleFrom(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+                    minimumSize: const Size(0, 32),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                  ),
+                  icon: Icon(
+                    _ttsPaused
+                        ? Icons.play_arrow_rounded
+                        : Icons.pause_rounded,
+                    size: 16,
+                  ),
+                  label: Text(
+                    _ttsPaused ? 'Đọc tiếp' : 'Tạm dừng',
+                    style: const TextStyle(
+                        fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Học sinh tiếp theo',
+                  onPressed: _skipNextReadingScore,
+                  style: IconButton.styleFrom(
+                    padding: const EdgeInsets.all(6),
+                    minimumSize: const Size(32, 32),
+                  ),
+                  icon: const Icon(Icons.skip_next_rounded, size: 19),
+                ),
+                IconButton(
+                  tooltip: 'Dừng đọc',
+                  onPressed: _stopReadingScores,
+                  style: IconButton.styleFrom(
+                    padding: const EdgeInsets.all(6),
+                    minimumSize: const Size(32, 32),
+                    foregroundColor: Colors.red.shade400,
+                  ),
+                  icon: const Icon(Icons.stop_circle_rounded, size: 20),
+                ),
+              ],
+            ),
+          ),
+
         if (_syncing) const LinearProgressIndicator(minHeight: 2.5),
 
         // ── Danh sách học sinh ──
@@ -3367,12 +4939,23 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                           final cnDtb = ym['cnDtb'] as double?;
                           final cnRating = ym['cnRating'] as String? ?? '';
                           final badgeColor = _dtbColor(cnDtb, cnRating);
-                          return Container(
+                          final isTtsReading =
+                              _ttsActive && _ttsCurrentRowIdx == idx;
+                          return AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
                             margin: const EdgeInsets.only(bottom: 7),
                             decoration: BoxDecoration(
-                              color: cardBg,
+                              color: isTtsReading
+                                  ? const Color(0xFF0284C7)
+                                      .withValues(alpha: isDark ? 0.2 : 0.1)
+                                  : cardBg,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: borderColor),
+                              border: Border.all(
+                                color: isTtsReading
+                                    ? const Color(0xFF38BDF8)
+                                    : borderColor,
+                                width: isTtsReading ? 1.6 : 1,
+                              ),
                             ),
                             child: InkWell(
                               borderRadius: BorderRadius.circular(12),
@@ -3406,14 +4989,31 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                         ),
                                         const SizedBox(width: 8),
                                         Expanded(
-                                          child: Text(
-                                            row.hoTen,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w700,
-                                            ),
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Text(
+                                                row.hoTen,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: FontWeight.w700,
+                                                ),
+                                              ),
+                                              if (row.ngaySinh.isNotEmpty)
+                                                Text(
+                                                  row.ngaySinh,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 11,
+                                                    color: mutedText,
+                                                  ),
+                                                ),
+                                            ],
                                           ),
                                         ),
                                         Container(
@@ -3500,117 +5100,164 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                   row, _selectedColFilter)
                               .trim();
                           final hasVal = colVal.isNotEmpty;
-                          return Container(
+                          final isRowActive = _activeEditRowIdx == idx || (_ttsActive && _ttsCurrentRowIdx == idx);
+                          return AnimatedContainer(
+                            duration: const Duration(milliseconds: 160),
                             margin: const EdgeInsets.only(bottom: 6),
                             decoration: BoxDecoration(
-                              color: cardBg,
+                              color: isRowActive
+                                  ? const Color(0xFF0D9488)
+                                      .withValues(alpha: isDark ? 0.16 : 0.08)
+                                  : cardBg,
                               borderRadius: BorderRadius.circular(12),
-                              border: Border.all(color: borderColor),
-                            ),
-                            child: InkWell(
-                              borderRadius: BorderRadius.circular(12),
-                              onTap: () => _openQuickGradeEditor(idx),
-                              child: Padding(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 10, vertical: 8),
-                                child: Row(
-                                  children: [
-                                    Container(
-                                      width: 26,
-                                      height: 26,
-                                      alignment: Alignment.center,
-                                      decoration: BoxDecoration(
-                                        color: (hasVal
-                                                ? const Color(0xFF0D9488)
-                                                : mutedText)
-                                            .withValues(alpha: 0.14),
-                                        borderRadius: BorderRadius.circular(8),
+                              border: Border.all(
+                                color: isRowActive
+                                    ? const Color(0xFF14B8A6)
+                                    : borderColor,
+                                width: isRowActive ? 1.6 : 1,
+                              ),
+                              boxShadow: isRowActive
+                                  ? [
+                                      BoxShadow(
+                                        color: const Color(0xFF14B8A6)
+                                            .withValues(alpha: 0.25),
+                                        blurRadius: 8,
                                       ),
-                                      child: Text(
-                                        '${idx + 1}',
-                                        style: TextStyle(
-                                          fontSize: 11.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: hasVal
-                                              ? const Color(0xFF14B8A6)
-                                              : mutedText,
+                                    ]
+                                  : null,
+                            ),
+                            child: Material(
+                              color: Colors.transparent,
+                              borderRadius: BorderRadius.circular(12),
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(12),
+                                splashColor: const Color(0xFF14B8A6)
+                                    .withValues(alpha: 0.25),
+                                highlightColor: const Color(0xFF14B8A6)
+                                    .withValues(alpha: 0.12),
+                                onTap: () => _openQuickGradeEditor(idx),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 8),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 26,
+                                        height: 26,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: (hasVal || isRowActive
+                                                  ? const Color(0xFF0D9488)
+                                                  : mutedText)
+                                              .withValues(alpha: 0.16),
+                                          borderRadius:
+                                              BorderRadius.circular(8),
+                                        ),
+                                        child: Text(
+                                          '${idx + 1}',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w800,
+                                            color: hasVal || isRowActive
+                                                ? const Color(0xFF14B8A6)
+                                                : mutedText,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 10),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            row.hoTen,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: const TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w700,
-                                            ),
-                                          ),
-                                          if (row.ghiChuTam.isNotEmpty)
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
                                             Text(
-                                              row.ghiChuTam,
+                                              row.hoTen,
                                               maxLines: 1,
                                               overflow: TextOverflow.ellipsis,
                                               style: const TextStyle(
-                                                fontSize: 11,
-                                                fontStyle: FontStyle.italic,
-                                                color: Color(0xFFD97706),
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w700,
                                               ),
                                             ),
-                                        ],
-                                      ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Container(
-                                      constraints:
-                                          const BoxConstraints(minWidth: 64),
-                                      alignment: Alignment.center,
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 10, vertical: 5),
-                                      decoration: BoxDecoration(
-                                        color: hasVal
-                                            ? const Color(0xFF0D9488)
-                                                .withValues(alpha: 0.16)
-                                            : (isDark
-                                                ? const Color(0xFF0F172A)
-                                                : const Color(0xFFF8FAFC)),
-                                        borderRadius: BorderRadius.circular(9),
-                                        border: Border.all(
-                                          color: hasVal
-                                              ? const Color(0xFF14B8A6)
-                                              : borderColor,
+                                            if (row.ngaySinh.isNotEmpty)
+                                              Text(
+                                                row.ngaySinh,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: mutedText,
+                                                ),
+                                              ),
+                                            if (row.ghiChuTam.isNotEmpty)
+                                              Text(
+                                                row.ghiChuTam,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: const TextStyle(
+                                                  fontSize: 11,
+                                                  fontStyle: FontStyle.italic,
+                                                  color: Color(0xFFD97706),
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                       ),
-                                      child: Text(
-                                        hasVal ? colVal : '+ Nhập',
-                                        style: TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w800,
-                                          color: hasVal
-                                              ? const Color(0xFF14B8A6)
-                                              : mutedText,
+                                      const SizedBox(width: 8),
+                                      AnimatedContainer(
+                                        duration:
+                                            const Duration(milliseconds: 160),
+                                        constraints:
+                                            const BoxConstraints(minWidth: 64),
+                                        alignment: Alignment.center,
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 10, vertical: 5),
+                                        decoration: BoxDecoration(
+                                          color: isRowActive
+                                              ? const Color(0xFF0D9488)
+                                              : (hasVal
+                                                  ? const Color(0xFF0D9488)
+                                                      .withValues(alpha: 0.16)
+                                                  : (isDark
+                                                      ? const Color(0xFF0F172A)
+                                                      : const Color(
+                                                          0xFFF8FAFC))),
+                                          borderRadius:
+                                              BorderRadius.circular(9),
+                                          border: Border.all(
+                                            color: isRowActive || hasVal
+                                                ? const Color(0xFF14B8A6)
+                                                : borderColor,
+                                            width: isRowActive ? 1.8 : 1,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          hasVal ? colVal : '+ Nhập',
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: isRowActive
+                                                ? Colors.white
+                                                : (hasVal
+                                                    ? const Color(0xFF14B8A6)
+                                                    : mutedText),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 2),
-                                    IconButton(
-                                      visualDensity: VisualDensity.compact,
-                                      tooltip: 'Chấm bài 100% Offline',
-                                      onPressed: () =>
-                                          _startOfflineGradingForStudent(idx),
-                                      icon: const Icon(
-                                        Icons.document_scanner_rounded,
-                                        size: 19,
-                                        color: Color(0xFF7C3AED),
+                                      const SizedBox(width: 2),
+                                      IconButton(
+                                        visualDensity: VisualDensity.compact,
+                                        tooltip: 'Chấm bài 100% Offline',
+                                        onPressed: () =>
+                                            _startOfflineGradingForStudent(idx),
+                                        icon: const Icon(
+                                          Icons.document_scanner_rounded,
+                                          size: 19,
+                                          color: Color(0xFF7C3AED),
+                                        ),
                                       ),
-                                    ),
-                                  ],
+                                    ],
+                                  ),
                                 ),
                               ),
                             ),
@@ -3618,12 +5265,19 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         }
 
                         // Chế độ "Tất cả cột"
-                        return Container(
+                        final isRowActive = _activeEditRowIdx == idx || (_ttsActive && _ttsCurrentRowIdx == idx);
+                        return AnimatedContainer(
+                          duration: const Duration(milliseconds: 160),
                           margin: const EdgeInsets.only(bottom: 7),
                           decoration: BoxDecoration(
                             color: cardBg,
                             borderRadius: BorderRadius.circular(12),
-                            border: Border.all(color: borderColor),
+                            border: Border.all(
+                              color: isRowActive
+                                  ? const Color(0xFF14B8A6)
+                                  : borderColor,
+                              width: isRowActive ? 1.5 : 1,
+                            ),
                           ),
                           child: InkWell(
                             borderRadius: BorderRadius.circular(12),
@@ -3656,14 +5310,30 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                       ),
                                       const SizedBox(width: 8),
                                       Expanded(
-                                        child: Text(
-                                          row.hoTen,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 13.5,
-                                            fontWeight: FontWeight.w700,
-                                          ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            Text(
+                                              row.hoTen,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                fontSize: 13.5,
+                                                fontWeight: FontWeight.w700,
+                                              ),
+                                            ),
+                                            if (row.ngaySinh.isNotEmpty)
+                                              Text(
+                                                row.ngaySinh,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: mutedText,
+                                                ),
+                                              ),
+                                          ],
                                         ),
                                       ),
                                       InkWell(
@@ -3723,33 +5393,45 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                     children: [
                                       _scoreChip('TX1', row.tx[0],
                                           isDark: isDark,
+                                          isActive: isRowActive &&
+                                              _activeEditCol == 'tx1',
                                           onTap: () => _openQuickGradeEditor(
                                               idx,
                                               initialCol: 'tx1')),
                                       _scoreChip('TX2', row.tx[1],
                                           isDark: isDark,
+                                          isActive: isRowActive &&
+                                              _activeEditCol == 'tx2',
                                           onTap: () => _openQuickGradeEditor(
                                               idx,
                                               initialCol: 'tx2')),
                                       _scoreChip('TX3', row.tx[2],
                                           isDark: isDark,
+                                          isActive: isRowActive &&
+                                              _activeEditCol == 'tx3',
                                           onTap: () => _openQuickGradeEditor(
                                               idx,
                                               initialCol: 'tx3')),
                                       _scoreChip('TX4', row.tx[3],
                                           isDark: isDark,
+                                          isActive: isRowActive &&
+                                              _activeEditCol == 'tx4',
                                           onTap: () => _openQuickGradeEditor(
                                               idx,
                                               initialCol: 'tx4')),
                                       _scoreChip('GK', row.gk,
                                           highlight: true,
                                           isDark: isDark,
+                                          isActive: isRowActive &&
+                                              _activeEditCol == 'gk',
                                           onTap: () => _openQuickGradeEditor(
                                               idx,
                                               initialCol: 'gk')),
                                       _scoreChip('CK', row.ck,
                                           highlight: true,
                                           isDark: isDark,
+                                          isActive: isRowActive &&
+                                              _activeEditCol == 'ck',
                                           onTap: () => _openQuickGradeEditor(
                                               idx,
                                               initialCol: 'ck')),
@@ -3833,50 +5515,102 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     String val, {
     bool highlight = false,
     bool isDark = false,
+    bool isActive = false,
     VoidCallback? onTap,
   }) {
     final hasVal = val.trim().isNotEmpty;
-    final bg = hasVal
-        ? (highlight
-            ? (isDark
-                ? const Color(0xFF1E3A8A).withValues(alpha: 0.45)
-                : const Color(0xFFDBEAFE))
+    final bg = isActive
+        ? const Color(0xFF0D9488)
+        : (hasVal
+            ? (highlight
+                ? (isDark
+                    ? const Color(0xFF1E3A8A).withValues(alpha: 0.45)
+                    : const Color(0xFFDBEAFE))
+                : (isDark
+                    ? const Color(0xFF0F172A)
+                    : const Color(0xFFF1F5F9)))
             : (isDark
-                ? const Color(0xFF0F172A)
-                : const Color(0xFFF1F5F9)))
-        : Colors.transparent;
-    final bd = hasVal
-        ? (highlight
-            ? const Color(0xFF3B82F6).withValues(alpha: 0.5)
-            : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)))
-        : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0));
-    final fg = hasVal
-        ? (highlight
-            ? (isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8))
-            : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A)))
-        : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8));
+                ? const Color(0xFF0F172A).withValues(alpha: 0.45)
+                : const Color(0xFFF8FAFC)));
+    final bd = isActive
+        ? const Color(0xFF2DD4BF)
+        : (hasVal
+            ? (highlight
+                ? const Color(0xFF3B82F6).withValues(alpha: 0.5)
+                : (isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1)))
+            : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)));
+    final fg = isActive
+        ? Colors.white
+        : (hasVal
+            ? (highlight
+                ? (isDark ? const Color(0xFF93C5FD) : const Color(0xFF1D4ED8))
+                : (isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A)))
+            : (isDark ? const Color(0xFF64748B) : const Color(0xFF94A3B8)));
 
-    final box = Container(
+    final content = AnimatedContainer(
+      duration: const Duration(milliseconds: 140),
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 4),
       decoration: BoxDecoration(
-        color: bg,
         borderRadius: BorderRadius.circular(7),
-        border: Border.all(color: bd),
+        border: Border.all(color: bd, width: isActive ? 1.6 : 1),
+        boxShadow: isActive
+            ? [
+                BoxShadow(
+                  color: const Color(0xFF14B8A6).withValues(alpha: 0.45),
+                  blurRadius: 8,
+                ),
+              ]
+            : null,
       ),
       child: Text(
         '$label: ${hasVal ? val : '—'}',
         style: TextStyle(
           fontSize: 11,
-          fontWeight: hasVal ? FontWeight.w700 : FontWeight.w400,
+          fontWeight: (isActive || hasVal) ? FontWeight.w700 : FontWeight.w400,
           color: fg,
         ),
       ),
     );
-    if (onTap == null) return box;
-    return InkWell(
-      onTap: onTap,
+    if (onTap == null) {
+      return DecoratedBox(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(7),
+        ),
+        child: content,
+      );
+    }
+    return Material(
+      color: bg,
       borderRadius: BorderRadius.circular(7),
-      child: box,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(7),
+        splashColor: const Color(0xFF14B8A6).withValues(alpha: 0.35),
+        highlightColor: const Color(0xFF14B8A6).withValues(alpha: 0.2),
+        child: content,
+      ),
     );
+  }
+}
+
+
+class _VoiceDraftEntry {
+  final String spokenName;
+  final List<int> candidates;
+  int? studentIdx;
+  bool selected;
+  final TextEditingController scoreCtrl;
+
+  _VoiceDraftEntry({
+    required this.spokenName,
+    required this.candidates,
+    required this.studentIdx,
+    required String initialScore,
+    required this.selected,
+  }) : scoreCtrl = TextEditingController(text: initialScore);
+
+  void dispose() {
+    scoreCtrl.dispose();
   }
 }

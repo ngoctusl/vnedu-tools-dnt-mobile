@@ -4746,16 +4746,20 @@
           if (inputs.length < 2) continue;
           const cells = Array.from(tr.querySelectorAll('td'));
           let hoTen = '';
+          let ngaySinh = '';
           for (const td of cells) {
             if (td.querySelector('input, textarea, select')) continue;
             const txt = (td.innerText || td.textContent || '').replace(/\s+/g, ' ').trim();
-            if (txt.length >= 5 && txt.includes(' ') && !/^\d+([.,/-]\d+)*$/.test(txt)) {
+            if (!hoTen && txt.length >= 5 && txt.includes(' ') && !/^\d+([.,/-]\d+)*$/.test(txt)) {
               hoTen = txt;
-              break;
+              continue;
+            }
+            if (!ngaySinh && (/^\d{1,2}[/.-]\d{1,2}[/.-]\d{4}$/.test(txt) || /^\d{4}[/-]\d{1,2}[/-]\d{1,2}$/.test(txt))) {
+              ngaySinh = txt;
             }
           }
           if (!hoTen) continue;
-          parsedRows.push({ tr, hoTen, normName: sdgvNormName(hoTen), inputs });
+          parsedRows.push({ tr, hoTen, ngaySinh, normName: sdgvNormName(hoTen), inputs });
         }
         if (parsedRows.length >= 2 && (!best || parsedRows.length > best.rows.length)) {
           best = { doc, tbl, rows: parsedRows };
@@ -4845,6 +4849,7 @@
       while (txVals.length < 4) txVals.push('');
       students.push({
         hoTen: r.hoTen,
+        ngaySinh: r.ngaySinh || '',
         tx: txVals,
         gk: cols.gk ? String(cols.gk.value || '').trim() : '',
         ck: cols.ck ? String(cols.ck.value || '').trim() : '',

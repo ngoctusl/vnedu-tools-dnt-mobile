@@ -8,6 +8,7 @@ import 'offline_cache_service.dart';
 
 class GradeStudentRow {
   String hoTen;
+  String ngaySinh; // định dạng dd/MM/yyyy
   List<String> tx; // tối đa 4 cột ĐĐGtx
   String gk;
   String ck;
@@ -17,19 +18,44 @@ class GradeStudentRow {
 
   GradeStudentRow({
     required this.hoTen,
+    String ngaySinh = '',
     List<String>? tx,
     this.gk = '',
     this.ck = '',
     this.nhanXet = '',
     this.ghiChuTam = '',
     this.aiDetail = '',
-  }) : tx = List<String>.from(tx ?? const ['', '', '', '']) {
+  })  : ngaySinh = formatDob(ngaySinh),
+        tx = List<String>.from(tx ?? const ['', '', '', '']) {
     while (this.tx.length < 4) {
       this.tx.add('');
     }
     if (this.tx.length > 4) {
       this.tx = this.tx.sublist(0, 4);
     }
+  }
+
+  /// Chuẩn hóa ngày sinh về định dạng dd/MM/yyyy (ngày/tháng/năm)
+  static String formatDob(String raw) {
+    final s = raw.trim();
+    if (s.isEmpty) return '';
+    // yyyy-MM-dd hoặc yyyy/MM/dd (kèm giờ nếu có)
+    final iso = RegExp(r'^(\d{4})[/-](\d{1,2})[/-](\d{1,2})').firstMatch(s);
+    if (iso != null) {
+      final y = iso.group(1)!;
+      final m = iso.group(2)!.padLeft(2, '0');
+      final d = iso.group(3)!.padLeft(2, '0');
+      return '$d/$m/$y';
+    }
+    // d/M/yyyy, d-M-yyyy, d.M.yyyy
+    final dmy = RegExp(r'^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$').firstMatch(s);
+    if (dmy != null) {
+      final d = dmy.group(1)!.padLeft(2, '0');
+      final m = dmy.group(2)!.padLeft(2, '0');
+      final y = dmy.group(3)!;
+      return '$d/$m/$y';
+    }
+    return s;
   }
 
   static double? parseScore(String raw) {
@@ -155,6 +181,7 @@ class GradeStudentRow {
 
   Map<String, dynamic> toJson() => {
         'hoTen': hoTen,
+        'ngaySinh': ngaySinh,
         'tx': tx,
         'gk': gk,
         'ck': ck,
@@ -170,6 +197,7 @@ class GradeStudentRow {
         : <String>['', '', '', ''];
     return GradeStudentRow(
       hoTen: (m['hoTen'] ?? '').toString(),
+      ngaySinh: (m['ngaySinh'] ?? '').toString(),
       tx: txList,
       gk: (m['gk'] ?? '').toString(),
       ck: (m['ck'] ?? '').toString(),
@@ -493,10 +521,33 @@ class TeacherGradebookService {
         if (decoded is Map) {
           final sheet =
               GradebookSheet.fromJson(Map<String, dynamic>.from(decoded));
+          final dobByName = <String, String>{};
+          for (final s in cachedStudents) {
+            final dob = GradeStudentRow.formatDob(s.ngaySinh);
+            if (dob.isNotEmpty) {
+              dobByName[s.hoTen.trim().toLowerCase()] = dob;
+              dobByName[OfflineCacheService.normalizeVn(s.hoTen)] = dob;
+            }
+          }
           if (sheet.rows.isEmpty && cachedStudents.isNotEmpty) {
             sheet.rows = cachedStudents
-                .map((s) => GradeStudentRow(hoTen: s.hoTen))
+                .map((s) => GradeStudentRow(
+                      hoTen: s.hoTen,
+                      ngaySinh: s.ngaySinh,
+                    ))
                 .toList();
+          } else if (dobByName.isNotEmpty) {
+            for (final r in sheet.rows) {
+              if (r.ngaySinh.trim().isEmpty) {
+                final found = dobByName[r.hoTen.trim().toLowerCase()] ??
+                    dobByName[OfflineCacheService.normalizeVn(r.hoTen)];
+                if (found != null && found.isNotEmpty) {
+                  r.ngaySinh = found;
+                }
+              } else {
+                r.ngaySinh = GradeStudentRow.formatDob(r.ngaySinh);
+              }
+            }
           }
           return sheet;
         }
@@ -508,7 +559,10 @@ class TeacherGradebookService {
       semester: semester.trim(),
       isCommentOnly: isDefaultCommentOnlySubject(subjectName),
       rows: cachedStudents
-          .map((s) => GradeStudentRow(hoTen: s.hoTen))
+          .map((s) => GradeStudentRow(
+                hoTen: s.hoTen,
+                ngaySinh: s.ngaySinh,
+              ))
           .toList(),
     );
   }
