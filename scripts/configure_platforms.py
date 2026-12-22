@@ -344,6 +344,8 @@ def configure_android():
 -dontwarn ai.onnxruntime.**
 -keep class com.google.mlkit.** { *; }
 -dontwarn com.google.mlkit.**
+-keep class com.google.mlkit.vision.documentscanner.** { *; }
+-dontwarn com.google.mlkit.vision.documentscanner.**
 -keep class com.google.android.gms.vision.** { *; }
 -dontwarn com.google.android.gms.vision.**
 -keep class androidx.camera.** { *; }
@@ -396,10 +398,13 @@ def configure_android():
                 '    implementation("androidx.camera:camera-view:1.3.4")\n'
                 '    implementation("com.google.mlkit:face-detection:16.1.7")\n'
                 '    implementation("com.google.mlkit:segmentation-selfie:16.0.0-beta6")\n'
+                '    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")\n'
                 '    implementation("androidx.exifinterface:exifinterface:1.3.7")\n'
                 '    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")\n'
                 '}\n'
             )
+        if "play-services-mlkit-document-scanner" not in g:
+            g += '\ndependencies {\n    implementation("com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1")\n}\n'
         kts_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {kts_path} (desugaring enabled)")
 
@@ -446,10 +451,13 @@ def configure_android():
                 '    implementation "androidx.camera:camera-view:1.3.4"\n'
                 '    implementation "com.google.mlkit:face-detection:16.1.7"\n'
                 '    implementation "com.google.mlkit:segmentation-selfie:16.0.0-beta6"\n'
+                '    implementation "com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1"\n'
                 '    implementation "androidx.exifinterface:exifinterface:1.3.7"\n'
                 '    implementation "com.microsoft.onnxruntime:onnxruntime-android:1.20.0"\n'
                 '}\n'
             )
+        if "play-services-mlkit-document-scanner" not in g:
+            g += '\ndependencies {\n    implementation "com.google.android.gms:play-services-mlkit-document-scanner:16.0.0-beta1"\n}\n'
         groovy_path.write_text(g, encoding="utf-8")
         print(f"[OK] Patched {groovy_path} (desugaring enabled)")
 
@@ -539,6 +547,7 @@ class MainActivity : FlutterActivity() {{
     private var pendingPickGiaoAnFolderResult: MethodChannel.Result? = null
     private var pendingAuthStrictResult: MethodChannel.Result? = null
     private var pendingPickExamImageResult: MethodChannel.Result? = null
+    private var pendingDocumentScanResult: MethodChannel.Result? = null
     private var pendingPickRubricFileResult: MethodChannel.Result? = null
     private var pendingSpeechResult: MethodChannel.Result? = null
     private var pendingAudioPermResult: MethodChannel.Result? = null
@@ -559,6 +568,7 @@ class MainActivity : FlutterActivity() {{
     private val reqPickRubricFile = 4108
     private val reqSpeechVi = 4109
     private val reqRecordAudio = 4110
+    private val reqDocumentScan = 4111
     private val faceExecutor = Executors.newSingleThreadExecutor()
     private val mainHandler = Handler(Looper.getMainLooper())
     @Volatile
@@ -1732,6 +1742,240 @@ class MainActivity : FlutterActivity() {{
                             result.success(false)
                         }}
                     }}
+                    "scanDocumentPages" -> {{
+                        val maxPages = (call.argument<Int>("maxPages") ?: 6).coerceIn(1, 12)
+                        val allowGallery = call.argument<Boolean>("allowGallery") ?: true
+                        try {{
+                            pendingDocumentScanResult?.success(mapOf("ok" to false, "cancelled" to true))
+                            pendingDocumentScanResult = result
+                            val options = com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.Builder()
+                                .setGalleryImportAllowed(allowGallery)
+                                .setPageLimit(maxPages)
+                                .setResultFormats(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.RESULT_FORMAT_JPEG)
+                                .setScannerMode(com.google.mlkit.vision.documentscanner.GmsDocumentScannerOptions.SCANNER_MODE_FULL)
+                                .build()
+                            val scanner = com.google.mlkit.vision.documentscanner.GmsDocumentScanning.getClient(options)
+                            scanner.getStartScanIntent(this)
+                                .addOnSuccessListener {{ intentSender ->
+                                    try {{
+                                        @Suppress("DEPRECATION")
+                                        startIntentSenderForResult(intentSender, reqDocumentScan, null, 0, 0, 0)
+                                    }} catch (e: Throwable) {{
+                                        pendingDocumentScanResult = null
+                                        result.success(mapOf(
+                                            "ok" to false,
+                                            "fallback" to true,
+                                            "error" to (e.message ?: "Không mở được bộ quét tài liệu tự động")
+                                        ))
+                                    }}
+                                }}
+                                .addOnFailureListener {{ e ->
+                                    pendingDocumentScanResult = null
+                                    result.success(mapOf(
+                                        "ok" to false,
+                                        "fallback" to true,
+                                        "error" to (e.message ?: "Thiết bị chưa hỗ trợ quét tài liệu tự động")
+                                    ))
+                                }}
+                        }} catch (e: Throwable) {{
+                            pendingDocumentScanResult = null
+                            result.success(mapOf(
+                                "ok" to false,
+                                "fallback" to true,
+                                "error" to (e.message ?: "Không khởi tạo được Google Document Scanner")
+                            ))
+                        }}
+                    }}
+                    "cropImageNormalized" -> {{
+                        val b64 = call.argument<String>("base64") ?: ""
+                        val nl = (call.argument<Double>("left") ?: 0.0).coerceIn(0.0, 0.96)
+                        val nt = (call.argument<Double>("top") ?: 0.0).coerceIn(0.0, 0.96)
+                        val nw = (call.argument<Double>("width") ?: 1.0).coerceIn(0.04, 1.0 - nl)
+                        val nh = (call.argument<Double>("height") ?: 1.0).coerceIn(0.04, 1.0 - nt)
+                        if (b64.isBlank()) {{
+                            result.success(mapOf("ok" to false, "error" to "Thiếu dữ liệu ảnh"))
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                    val bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                                    if (bmp == null) {{
+                                        mainHandler.post {{ result.success(mapOf("ok" to false, "error" to "Không đọc được ảnh")) }}
+                                        return@execute
+                                    }}
+                                    val x = (nl * bmp.width).toInt().coerceIn(0, (bmp.width - 1).coerceAtLeast(0))
+                                    val y = (nt * bmp.height).toInt().coerceIn(0, (bmp.height - 1).coerceAtLeast(0))
+                                    val w = (nw * bmp.width).toInt().coerceIn(1, bmp.width - x)
+                                    val h = (nh * bmp.height).toInt().coerceIn(1, bmp.height - y)
+                                    val cropped = android.graphics.Bitmap.createBitmap(bmp, x, y, w, h)
+                                    val baos = java.io.ByteArrayOutputStream()
+                                    cropped.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, baos)
+                                    val outW = cropped.width
+                                    val outH = cropped.height
+                                    if (cropped !== bmp) cropped.recycle()
+                                    bmp.recycle()
+                                    val outB64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                                    mainHandler.post {{
+                                        result.success(mapOf(
+                                            "ok" to true,
+                                            "base64" to outB64,
+                                            "width" to outW,
+                                            "height" to outH
+                                        ))
+                                    }}
+                                }} catch (e: Throwable) {{
+                                    mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi cắt ảnh"))) }}
+                                }}
+                            }}
+                        }}
+                    }}
+                    "applyScanFilter" -> {{
+                        val b64 = call.argument<String>("base64") ?: ""
+                        val mode = (call.argument<String>("mode") ?: "original").lowercase()
+                        val brightness = (call.argument<Double>("brightness") ?: 0.0).toFloat().coerceIn(-80f, 80f)
+                        val contrast = (call.argument<Double>("contrast") ?: 1.0).toFloat().coerceIn(0.5f, 2.2f)
+                        val rotateDeg = ((call.argument<Int>("rotateDeg") ?: 0) % 360 + 360) % 360
+                        if (b64.isBlank()) {{
+                            result.success(mapOf("ok" to false, "error" to "Thiếu dữ liệu ảnh"))
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                    val src0 = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size)
+                                    if (src0 == null) {{
+                                        mainHandler.post {{ result.success(mapOf("ok" to false, "error" to "Không đọc được ảnh")) }}
+                                        return@execute
+                                    }}
+                                    val src = if (rotateDeg != 0) {{
+                                        val m = android.graphics.Matrix().apply {{ postRotate(rotateDeg.toFloat()) }}
+                                        val rotated = android.graphics.Bitmap.createBitmap(src0, 0, 0, src0.width, src0.height, m, true)
+                                        if (rotated !== src0) src0.recycle()
+                                        rotated
+                                    }} else src0
+
+                                    val outBmp = android.graphics.Bitmap.createBitmap(src.width, src.height, android.graphics.Bitmap.Config.ARGB_8888)
+                                    val canvas = android.graphics.Canvas(outBmp)
+                                    val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+
+                                    var effContrast = contrast
+                                    var effBrightness = brightness
+                                    val cm = android.graphics.ColorMatrix()
+
+                                    when (mode) {{
+                                        "auto" -> {{
+                                            effContrast = (contrast * 1.18f).coerceIn(0.5f, 2.5f)
+                                            effBrightness = (brightness + 10f).coerceIn(-90f, 90f)
+                                            cm.setSaturation(1.12f)
+                                        }}
+                                        "magic" -> {{
+                                            effContrast = (contrast * 1.42f).coerceIn(0.5f, 2.8f)
+                                            effBrightness = (brightness + 26f).coerceIn(-90f, 110f)
+                                            cm.setSaturation(1.20f)
+                                        }}
+                                        "grayscale" -> {{
+                                            cm.setSaturation(0f)
+                                            effContrast = (contrast * 1.18f).coerceIn(0.5f, 2.6f)
+                                            effBrightness = (brightness + 12f).coerceIn(-90f, 90f)
+                                        }}
+                                        "bw" -> {{
+                                            cm.setSaturation(0f)
+                                            effContrast = (contrast * 2.4f).coerceIn(1.2f, 4.0f)
+                                            effBrightness = (brightness + 18f).coerceIn(-120f, 120f)
+                                        }}
+                                        "sharp" -> {{
+                                            effContrast = (contrast * 1.32f).coerceIn(0.5f, 2.6f)
+                                            effBrightness = (brightness + 6f).coerceIn(-90f, 90f)
+                                            cm.setSaturation(1.05f)
+                                        }}
+                                        else -> {{}}
+                                    }}
+
+                                    val t = 128f * (1f - effContrast) + effBrightness
+                                    val bcMatrix = android.graphics.ColorMatrix(floatArrayOf(
+                                        effContrast, 0f, 0f, 0f, t,
+                                        0f, effContrast, 0f, 0f, t,
+                                        0f, 0f, effContrast, 0f, t,
+                                        0f, 0f, 0f, 1f, 0f
+                                    ))
+                                    cm.postConcat(bcMatrix)
+                                    paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
+                                    canvas.drawBitmap(src, 0f, 0f, paint)
+                                    src.recycle()
+
+                                    // Nếu là đen trắng chuẩn tài liệu: ngưỡng hóa nhẹ để nền trắng tinh
+                                    if (mode == "bw") {{
+                                        val w = outBmp.width
+                                        val h = outBmp.height
+                                        val pixels = IntArray(w * h)
+                                        outBmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                                        for (i in pixels.indices) {{
+                                            val c = pixels[i]
+                                            val lum = ((c shr 16 and 0xFF) * 299 + (c shr 8 and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
+                                            pixels[i] = if (lum >= 165) 0xFFFFFFFF.toInt() else if (lum <= 95) 0xFF000000.toInt() else c
+                                        }}
+                                        outBmp.setPixels(pixels, 0, w, 0, 0, w, h)
+                                    }}
+
+                                    val baos = java.io.ByteArrayOutputStream()
+                                    outBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, baos)
+                                    outBmp.recycle()
+                                    val outB64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
+                                    mainHandler.post {{ result.success(mapOf("ok" to true, "base64" to outB64)) }}
+                                }} catch (e: Throwable) {{
+                                    mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi chỉnh hiệu ứng ảnh"))) }}
+                                }}
+                            }}
+                        }}
+                    }}
+                    "exportImagesToPdf" -> {{
+                        val pages = call.argument<List<String>>("imagesBase64") ?: emptyList()
+                        val fileName = (call.argument<String>("fileName") ?: "Scan_Tai_Lieu").replace(Regex("[^a-zA-Z0-9_-]+"), "_").ifBlank {{ "Scan_Tai_Lieu" }}
+                        if (pages.isEmpty()) {{
+                            result.success(mapOf("ok" to false, "error" to "Chưa có trang ảnh để xuất PDF"))
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val pdfDoc = android.graphics.pdf.PdfDocument()
+                                    // Khổ A4 chuẩn 72 DPI: 595 x 842
+                                    val pageW = 595
+                                    val pageH = 842
+                                    val margin = 16
+                                    var added = 0
+                                    for ((idx, b64) in pages.withIndex()) {{
+                                        val raw = android.util.Base64.decode(b64, android.util.Base64.DEFAULT)
+                                        val bmp = android.graphics.BitmapFactory.decodeByteArray(raw, 0, raw.size) ?: continue
+                                        val pInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(pageW, pageH, idx + 1).create()
+                                        val page = pdfDoc.startPage(pInfo)
+                                        val canvas = page.canvas
+                                        canvas.drawColor(android.graphics.Color.WHITE)
+                                        val availW = (pageW - margin * 2).toFloat()
+                                        val availH = (pageH - margin * 2).toFloat()
+                                        val scale = minOf(availW / bmp.width.toFloat(), availH / bmp.height.toFloat())
+                                        val drawW = bmp.width * scale
+                                        val drawH = bmp.height * scale
+                                        val left = (pageW - drawW) / 2f
+                                        val top = (pageH - drawH) / 2f
+                                        val dest = android.graphics.RectF(left, top, left + drawW, top + drawH)
+                                        canvas.drawBitmap(bmp, null, dest, android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+                                        pdfDoc.finishPage(page)
+                                        bmp.recycle()
+                                        added++
+                                    }}
+                                    if (added == 0) {{
+                                        pdfDoc.close()
+                                        mainHandler.post {{ result.success(mapOf("ok" to false, "error" to "Không tạo được trang PDF nào")) }}
+                                        return@execute
+                                    }}
+                                    val outFile = java.io.File(cacheDir, "${{fileName}}.pdf")
+                                    java.io.FileOutputStream(outFile).use {{ fos -> pdfDoc.writeTo(fos) }}
+                                    pdfDoc.close()
+                                    mainHandler.post {{ result.success(mapOf("ok" to true, "path" to outFile.absolutePath, "pages" to added)) }}
+                                }} catch (e: Throwable) {{
+                                    mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi xuất PDF"))) }}
+                                }}
+                            }}
+                        }}
+                    }}
                     "pickExamImage" -> {{
                         val source = (call.argument<String>("source") ?: "gallery").lowercase()
                         try {{
@@ -2062,6 +2306,63 @@ class MainActivity : FlutterActivity() {{
                 pending?.success(mapOf("ok" to true))
             }} else {{
                 pending?.success(mapOf("ok" to false, "cancelled" to true))
+            }}
+            return
+        }}
+        if (requestCode == reqDocumentScan) {{
+            val pending = pendingDocumentScanResult
+            pendingDocumentScanResult = null
+            if (resultCode != Activity.RESULT_OK || data == null) {{
+                pending?.success(mapOf("ok" to false, "cancelled" to true))
+                return
+            }}
+            faceExecutor.execute {{
+                try {{
+                    val scanResult = com.google.mlkit.vision.documentscanner.GmsDocumentScanningResult.fromActivityResultIntent(data)
+                    val pages = scanResult?.pages ?: emptyList()
+                    if (pages.isEmpty()) {{
+                        mainHandler.post {{ pending?.success(mapOf("ok" to false, "cancelled" to true)) }}
+                        return@execute
+                    }}
+                    val outList = mutableListOf<Map<String, Any>>()
+                    val maxSide = 1600
+                    for ((idx, page) in pages.withIndex()) {{
+                        val uri = page.imageUri
+                        val rawBytes = contentResolver.openInputStream(uri)?.use {{ it.readBytes() }} ?: continue
+                        if (rawBytes.isEmpty()) continue
+                        val bmp = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size) ?: continue
+                        val scaled = if (bmp.width > maxSide || bmp.height > maxSide) {{
+                            val r = maxSide.toFloat() / maxOf(bmp.width, bmp.height).toFloat()
+                            android.graphics.Bitmap.createScaledBitmap(
+                                bmp,
+                                (bmp.width * r).toInt().coerceAtLeast(1),
+                                (bmp.height * r).toInt().coerceAtLeast(1),
+                                true
+                            )
+                        }} else bmp
+                        val baos = java.io.ByteArrayOutputStream()
+                        scaled.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, baos)
+                        if (scaled !== bmp) scaled.recycle()
+                        bmp.recycle()
+                        val jpgBytes = baos.toByteArray()
+                        val b64 = android.util.Base64.encodeToString(jpgBytes, android.util.Base64.NO_WRAP)
+                        outList.add(mapOf(
+                            "name" to "scan_${{idx + 1}}.jpg",
+                            "mimeType" to "image/jpeg",
+                            "base64" to b64,
+                            "size" to jpgBytes.size
+                        ))
+                    }}
+                    if (outList.isEmpty()) {{
+                        mainHandler.post {{ pending?.success(mapOf("ok" to false, "error" to "Không đọc được ảnh trang vừa quét")) }}
+                    }} else {{
+                        mainHandler.post {{ pending?.success(mapOf("ok" to true, "pages" to outList, "count" to outList.size)) }}
+                    }}
+                }} catch (e: Throwable) {{
+                    mainHandler.post {{
+                        pending?.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi xử lý trang tài liệu đã quét")))
+                    }}
+                }}
             }}
             return
         }}

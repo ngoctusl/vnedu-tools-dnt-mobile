@@ -599,6 +599,102 @@ class BackgroundPermissionService {
     }
   }
 
+  /// Quét tài liệu tự động bằng Google ML Kit Document Scanner:
+  /// Tự nhận diện 4 góc giấy, tự chụp (auto-capture), cắt phẳng, khử bóng tay và chụp liên tiếp nhiều trang.
+  Future<Map<String, dynamic>?> scanDocumentPages({
+    int maxPages = 6,
+    bool allowGallery = true,
+  }) async {
+    if (!Platform.isAndroid) {
+      return {'ok': false, 'fallback': true, 'error': 'Chỉ hỗ trợ trên Android'};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'scanDocumentPages',
+        {'maxPages': maxPages, 'allowGallery': allowGallery},
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'fallback': true, 'error': e.toString()};
+    }
+    return null;
+  }
+
+  /// Chỉnh hiệu ứng ảnh kiểu CamScanner (Gốc, Tự động, Trắng sáng/Magic, Xám, Đen trắng, Sắc nét) + độ sáng/tương phản/xoay 90°.
+  Future<Map<String, dynamic>?> applyScanFilter({
+    required String base64,
+    String mode = 'magic',
+    double brightness = 0.0,
+    double contrast = 1.0,
+    int rotateDeg = 0,
+  }) async {
+    if (!Platform.isAndroid || base64.isEmpty) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'applyScanFilter',
+        {
+          'base64': base64,
+          'mode': mode,
+          'brightness': brightness,
+          'contrast': contrast,
+          'rotateDeg': rotateDeg,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
+  /// Ghép danh sách ảnh (base64) thành tệp PDF khổ A4 nhiều trang (không cần OCR).
+  Future<Map<String, dynamic>?> exportImagesToPdf({
+    required List<String> imagesBase64,
+    String fileName = 'Scan_Tai_Lieu',
+  }) async {
+    if (!Platform.isAndroid || imagesBase64.isEmpty) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'exportImagesToPdf',
+        {
+          'imagesBase64': imagesBase64,
+          'fileName': fileName,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
+  /// Cắt ảnh theo tọa độ chuẩn hóa (0..1) bằng Bitmap gốc Android cho chế độ quét giấy đôi 4 trang.
+  Future<Map<String, dynamic>?> cropImageNormalized({
+    required String base64,
+    required double left,
+    required double top,
+    required double width,
+    required double height,
+  }) async {
+    if (!Platform.isAndroid || base64.isEmpty) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'cropImageNormalized',
+        {
+          'base64': base64,
+          'left': left,
+          'top': top,
+          'width': width,
+          'height': height,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
   /// Chụp ảnh hoặc chọn ảnh bài làm học sinh (JPEG nén <= 1600px, base64).
   Future<Map<String, dynamic>?> pickExamImage({
     String source = 'gallery', // 'camera' | 'gallery'
