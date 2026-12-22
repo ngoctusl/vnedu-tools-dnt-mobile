@@ -1313,18 +1313,29 @@
       smartcaseri,
     });
     const url = `${origin}/v5/?call=app.kyso.hocba.serv.smartca.hashFile&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      credentials: 'include',
-      headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
-      body: body.toString(),
-    });
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => { try { ctrl.abort(); } catch (_) {} }, 30000) : null;
+    let resp;
+    try {
+      resp = await fetch(url, {
+        method: 'POST',
+        credentials: 'include',
+        signal: ctrl ? ctrl.signal : undefined,
+        headers: { 'Accept': 'application/json, text/javascript, */*; q=0.01', 'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8', 'X-Requested-With': 'XMLHttpRequest' },
+        body: body.toString(),
+      });
+    } catch (fetchErr) {
+      if (timer) clearTimeout(timer);
+      const isAbort = fetchErr && (fetchErr.name === 'AbortError' || String(fetchErr).includes('Abort'));
+      return { ok: false, error: isAbort ? 'Quá thời gian chờ máy chủ vnEdu tạo mã băm (30s).' : `Lỗi kết nối khi tạo mã băm: ${fetchErr?.message || fetchErr}` };
+    }
+    if (timer) clearTimeout(timer);
     const txt = await resp.text();
     let json = null;
     try { json = JSON.parse(txt); } catch (_) {}
     const msgNorm = normVn(json?.message || json?.msg || json?.error || '');
     const stNorm = String(json?.status ?? '').trim().toLowerCase();
-    const hasErrKeyword = /(loi|that bai|khong thanh cong|khong tim thay|chua cau hinh|het han|khong hop le|invalid|failed|error)/.test(msgNorm);
+    const hasErrKeyword = !/khong\s+(co\s+)?loi/.test(msgNorm) && /(loi|that bai|khong thanh cong|khong tim thay|chua cau hinh|het han|khong hop le|invalid|failed|error)/.test(msgNorm);
     const hasErr =
       !json ||
       json.success === false ||
@@ -1389,7 +1400,7 @@
     ).trim();
     const msgNorm = normVn(rawMsg);
     const stNorm = String(json?.status ?? '').trim().toLowerCase();
-    const hasErrKeyword = /(loi|that bai|khong thanh cong|khong tim thay|chua cau hinh|het han|khong hop le|tu choi|sai mat khau|chua dang ky|invalid|failed|error|timeout)/.test(msgNorm);
+    const hasErrKeyword = !/khong\s+(co\s+)?loi/.test(msgNorm) && /(loi|that bai|khong thanh cong|khong tim thay|chua cau hinh|het han|khong hop le|tu choi|sai mat khau|chua dang ky|invalid|failed|error|timeout)/.test(msgNorm);
     const hasErr =
       !json ||
       json.success === false ||

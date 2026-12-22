@@ -51,8 +51,14 @@ class ConfigBackupService {
   /// Keys that must NEVER be exported or overwritten (credentials & large transient caches).
   static bool _isExcludedKey(String key) {
     final lower = key.toLowerCase();
-    // Never export account passwords / vault
-    if (lower.contains('accounts_vault') || lower.contains('password')) {
+    // Never export account passwords / vault / personal API keys / update caches
+    if (lower.contains('accounts_vault') ||
+        lower.contains('dnt_vnedu_accounts') ||
+        lower.contains('password') ||
+        lower.contains('gemini_api_key') ||
+        lower.contains('api_key') ||
+        lower == 'dnt_update_api_cached_json' ||
+        lower == 'dnt_app_update_progress_v1') {
       return true;
     }
     // Skip heavy transient lesson / SDB / activity log caches
@@ -92,6 +98,13 @@ class ConfigBackupService {
     }
     if (list.any((k) => k.contains('auto_create_lbg') || k.contains('lbg'))) {
       out.add('Lịch báo giảng');
+    }
+    if (list.any((k) =>
+        k.startsWith('teacher_gradebook_') || k == 'dnt_sdgv_tx_cols_map_v1')) {
+      out.add('Sổ điểm giáo viên');
+    }
+    if (list.any((k) => k.contains('handwriting_docs'))) {
+      out.add('Scan tài liệu & chữ viết tay');
     }
     if (list.any((k) => k.startsWith('dnt_ext_store__'))) {
       out.add('Cài đặt tiện ích vnEdu');

@@ -574,7 +574,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                 '(${_roleShortLabel(role)} ${idx + 1}/${files.length}) Đang chuẩn bị mã băm (hashFile)...';
           });
 
-          final hashRes = await widget.onBridgeCall('MOBILE_SDTH_HASH_FILE', {
+          final singleFilePayload = {
             'role': role,
             'smartcaaccount': acc,
             'smartcaseri': seri,
@@ -586,8 +586,26 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                 'nam_hoc': namHocVal,
               }
             ],
-          });
+          };
+          var hashRes = await widget.onBridgeCall(
+            'MOBILE_SDTH_HASH_FILE',
+            singleFilePayload,
+          );
           if (!mounted || _cancelRequested) break;
+          // Tự động thử lại 1 lần nếu vnEdu phản hồi lỗi mạng/tạm thời (vẫn giữ 1 tệp/lần)
+          if (hashRes['ok'] != true) {
+            setState(() {
+              _signProgressText =
+                  '(${_roleShortLabel(role)} ${idx + 1}/${files.length}) Thử lại tạo mã băm (hashFile)...';
+            });
+            await Future.delayed(const Duration(milliseconds: 900));
+            if (!mounted || _cancelRequested) break;
+            hashRes = await widget.onBridgeCall(
+              'MOBILE_SDTH_HASH_FILE',
+              singleFilePayload,
+            );
+            if (!mounted || _cancelRequested) break;
+          }
 
           if (hashRes['ok'] != true) {
             final err = (hashRes['error'] ??
@@ -629,23 +647,27 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
             }
           }
 
-          if (hashPayload is Map) {
-            if (hashPayload['data'] != null) {
-              addHashObj(hashPayload['data']);
-            } else if (hashPayload['dataKy'] != null) {
-              addHashObj(hashPayload['dataKy']);
-            } else if (hashPayload['list'] != null) {
-              addHashObj(hashPayload['list']);
-            } else if (hashPayload.containsKey('hash') ||
-                hashPayload.containsKey('file_id_transaction') ||
-                hashPayload.containsKey('file_id') ||
-                hashPayload.containsKey('tranId') ||
-                hashPayload.containsKey('trans_id')) {
-              addHashObj(hashPayload);
+          void unwrapHashPayload(dynamic node, int depth) {
+            if (node == null || depth > 3) return;
+            if (node is List) {
+              addHashObj(node);
+            } else if (node is Map) {
+              if (node.containsKey('hash') ||
+                  node.containsKey('file_id_transaction') ||
+                  node.containsKey('file_id') ||
+                  node.containsKey('tranId') ||
+                  node.containsKey('trans_id')) {
+                addHashObj(node);
+              } else if (node['data'] != null) {
+                unwrapHashPayload(node['data'], depth + 1);
+              } else if (node['dataKy'] != null) {
+                unwrapHashPayload(node['dataKy'], depth + 1);
+              } else if (node['list'] != null) {
+                unwrapHashPayload(node['list'], depth + 1);
+              }
             }
-          } else if (hashPayload is List) {
-            addHashObj(hashPayload);
           }
+          unwrapHashPayload(hashPayload, 0);
 
           if (addedFromHash == 0) {
             final rawHint = (hashRes['rawText'] ?? '').toString().trim();

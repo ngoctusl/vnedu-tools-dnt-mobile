@@ -214,7 +214,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'color': Color(0xFF0D9488),
       'title': 'Scan chữ viết tay',
       'navLabel': 'Scan chữ',
-      'sub': 'Quét ảnh, soạn thảo & xuất Word',
+      'sub': 'Giấy đôi 4T, PDF/Word/Excel & lọc ảnh',
     },
     {
       'id': 'soket',

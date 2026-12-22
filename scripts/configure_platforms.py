@@ -881,6 +881,140 @@ class MainActivity : FlutterActivity() {{
                             result.success(false)
                         }}
                     }}
+                    "requestFullScreenIntentPermission" -> {{
+                        try {{
+                            if (Build.VERSION.SDK_INT >= 34) {{
+                                val intent = Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT).apply {{
+                                    data = Uri.parse("package:$packageName")
+                                }}
+                                startActivity(intent)
+                            }} else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                                val intent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {{
+                                    putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                                }}
+                                startActivity(intent)
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            try {{
+                                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+                                    data = Uri.parse("package:$packageName")
+                                }})
+                                result.success(true)
+                            }} catch (_: Exception) {{
+                                result.success(false)
+                            }}
+                        }}
+                    }}
+                    "requestOverlayPermission" -> {{
+                        try {{
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && !Settings.canDrawOverlays(this)) {{
+                                val intent = Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                )
+                                startActivity(intent)
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "openAppDetailsSettings" -> {{
+                        try {{
+                            val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+                                data = Uri.parse("package:$packageName")
+                            }}
+                            startActivity(intent)
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "openAppBatterySettings" -> {{
+                        try {{
+                            val intent = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {{
+                                Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                            }} else {{
+                                Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+                                    data = Uri.parse("package:$packageName")
+                                }}
+                            }}
+                            startActivity(intent)
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            try {{
+                                startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {{
+                                    data = Uri.parse("package:$packageName")
+                                }})
+                                result.success(true)
+                            }} catch (_: Exception) {{
+                                result.success(false)
+                            }}
+                        }}
+                    }}
+                    "requestStoragePermission" -> {{
+                        try {{
+                            if (Build.VERSION.SDK_INT >= 33) {{
+                                androidx.core.app.ActivityCompat.requestPermissions(
+                                    this,
+                                    arrayOf(android.Manifest.permission.READ_MEDIA_IMAGES),
+                                    4012
+                                )
+                            }} else {{
+                                androidx.core.app.ActivityCompat.requestPermissions(
+                                    this,
+                                    arrayOf(android.Manifest.permission.READ_EXTERNAL_STORAGE),
+                                    4012
+                                )
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "getDefaultAlarmSoundUri" -> {{
+                        try {{
+                            val uri = android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_ALARM)
+                                ?: android.media.RingtoneManager.getDefaultUri(android.media.RingtoneManager.TYPE_NOTIFICATION)
+                            result.success(uri?.toString() ?: "content://settings/system/alarm_alert")
+                        }} catch (_: Exception) {{
+                            result.success("content://settings/system/alarm_alert")
+                        }}
+                    }}
+                    "vibrateAlarm" -> {{
+                        try {{
+                            val vib = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {{
+                                val vm = getSystemService(android.content.Context.VIBRATOR_MANAGER_SERVICE) as? android.os.VibratorManager
+                                vm?.defaultVibrator
+                            }} else {{
+                                @Suppress("DEPRECATION")
+                                getSystemService(android.content.Context.VIBRATOR_SERVICE) as? android.os.Vibrator
+                            }}
+                            if (vib != null && vib.hasVibrator()) {{
+                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {{
+                                    vib.vibrate(android.os.VibrationEffect.createWaveform(longArrayOf(0, 400, 200, 400), -1))
+                                }} else {{
+                                    @Suppress("DEPRECATION")
+                                    vib.vibrate(longArrayOf(0, 400, 200, 400), -1)
+                                }}
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
+                    "ackAllActiveReminders" -> {{
+                        try {{
+                            val nm = androidx.core.app.NotificationManagerCompat.from(this)
+                            for (nid in 8000..8099) {{
+                                nm.cancel(nid)
+                            }}
+                            result.success(true)
+                        }} catch (_: Exception) {{
+                            result.success(false)
+                        }}
+                    }}
                     "checkLiveLessonLockScreenPermission" -> {{
                         try {{
                             LiveLessonNotificationHelper.ensureChannelsPublic(applicationContext)
