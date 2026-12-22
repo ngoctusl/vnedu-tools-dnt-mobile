@@ -4204,7 +4204,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 if (clearCookies) {
                   SharedSyncHubService.instance.clearAll();
                 }
-                _openSsoLogin(clearCookiesFirst: clearCookies);
+                return _openSsoLogin(clearCookiesFirst: clearCookies);
               },
             ),
 
