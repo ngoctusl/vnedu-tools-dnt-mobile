@@ -1504,13 +1504,11 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       return cnDtb == null ? '' : cnDtb.toStringAsFixed(1);
     }
     if (_selectedColFilter == 'all') {
+      final minTx = TeacherGradebookService.minTxForSubject(_selectedSubject);
       if (sheet.isCommentOnly) {
-        return _svc.computeCommentRating(
-          row,
-          minTx: TeacherGradebookService.minTxForSubject(_selectedSubject),
-        );
+        return row.computeCommentRating(requireComplete: false, minTx: minTx);
       }
-      final dtb = _svc.computeAverage(row);
+      final dtb = row.computeDtb(requireComplete: false, minTx: minTx);
       return dtb == null ? '' : dtb.toStringAsFixed(1);
     }
     return _getRowColumnValue(row, _selectedColFilter).trim();
@@ -1714,7 +1712,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     if (sheet == null || sheet.rows.isEmpty) return;
 
     final queue = <int>[];
-    final q = OfflineCacheService.normalizeVn(_search);
+    final q = OfflineCacheService.normalizeVn(_searchQuery);
     for (int i = 0; i < sheet.rows.length; i++) {
       final r = sheet.rows[i];
       if (q.isNotEmpty &&
@@ -2362,7 +2360,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         final oldNotes = <String, String>{};
         final oldAi = <String, String>{};
         final oldDob = <String, String>{};
-        for (final s in _studentsForSelectedClass()) {
+        for (final s in _cachedStudentsForClass(_selectedClass)) {
           final dob = GradeStudentRow.formatDob(s.ngaySinh);
           if (dob.isNotEmpty) {
             oldDob[s.hoTen.trim().toLowerCase()] = dob;
