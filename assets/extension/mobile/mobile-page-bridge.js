@@ -4773,6 +4773,7 @@
     const tx = [];
     let gk = null;
     let ck = null;
+    let thiLai = null;
     let nx = null;
     const unknown = [];
     for (const el of inputs) {
@@ -4786,8 +4787,10 @@
         (el.getAttribute('placeholder') || '') + ' ' +
         (el.getAttribute('title') || '')
       ).toLowerCase();
-      if (tag === 'textarea' || /nhan.?xet|nx\b|comment|dg\b/.test(meta)) {
+      if (tag === 'textarea' || /nhan.?xet|nx\b|comment|ghi.?chu|ghichu|dg\b/.test(meta)) {
         if (!nx) nx = el;
+      } else if (/thi.?lai|thilai|retest/.test(meta)) {
+        if (!thiLai) thiLai = el;
       } else if (/cuoi.?ky|ck\b|diem_ck|ddgck|thi\b/.test(meta)) {
         if (!ck) ck = el;
       } else if (/giua.?ky|gk\b|diem_gk|ddggk/.test(meta)) {
@@ -4812,7 +4815,7 @@
         while (unknown.length > 0 && tx.length < 4) tx.push(unknown.shift());
       }
     }
-    return { tx: tx.slice(0, 4), gk, ck, nx };
+    return { tx: tx.slice(0, 4), gk, ck, thiLai, nx };
   }
 
   function sdgvSetInputValue(el, val) {
@@ -4853,6 +4856,7 @@
         tx: txVals,
         gk: cols.gk ? String(cols.gk.value || '').trim() : '',
         ck: cols.ck ? String(cols.ck.value || '').trim() : '',
+        diemThiLai: cols.thiLai ? String(cols.thiLai.value || '').trim() : '',
         nhanXet: cols.nx ? String(cols.nx.value || '').trim() : '',
       });
     }
@@ -4895,6 +4899,9 @@
         updatedCells++;
       }
       if (cols.ck && item.ck !== undefined && sdgvSetInputValue(cols.ck, item.ck)) {
+        updatedCells++;
+      }
+      if (cols.thiLai && item.diemThiLai !== undefined && sdgvSetInputValue(cols.thiLai, item.diemThiLai)) {
         updatedCells++;
       }
       if (cols.nx && item.nhanXet !== undefined && sdgvSetInputValue(cols.nx, item.nhanXet)) {

@@ -12,6 +12,7 @@ class GradeStudentRow {
   List<String> tx; // tối đa 4 cột ĐĐGtx
   String gk;
   String ck;
+  String diemThiLai;
   String nhanXet;
   String ghiChuTam;
   String aiDetail;
@@ -22,6 +23,7 @@ class GradeStudentRow {
     List<String>? tx,
     this.gk = '',
     this.ck = '',
+    this.diemThiLai = '',
     this.nhanXet = '',
     this.ghiChuTam = '',
     this.aiDetail = '',
@@ -170,6 +172,7 @@ class GradeStudentRow {
     }
     if (gk.trim().isNotEmpty) c++;
     if (ck.trim().isNotEmpty) c++;
+    if (diemThiLai.trim().isNotEmpty) c++;
     if (nhanXet.trim().isNotEmpty) c++;
     return c;
   }
@@ -185,6 +188,7 @@ class GradeStudentRow {
         'tx': tx,
         'gk': gk,
         'ck': ck,
+        'diemThiLai': diemThiLai,
         'nhanXet': nhanXet,
         'ghiChuTam': ghiChuTam,
         'aiDetail': aiDetail,
@@ -201,6 +205,7 @@ class GradeStudentRow {
       tx: txList,
       gk: (m['gk'] ?? '').toString(),
       ck: (m['ck'] ?? '').toString(),
+      diemThiLai: (m['diemThiLai'] ?? '').toString(),
       nhanXet: (m['nhanXet'] ?? '').toString(),
       ghiChuTam: (m['ghiChuTam'] ?? '').toString(),
       aiDetail: (m['aiDetail'] ?? '').toString(),
@@ -401,22 +406,57 @@ class TeacherGradebookService {
   /// - Môn <= 35 tiết/năm: 2 ĐĐGtx (Tin học, Công nghệ, GDCD, GDĐP, Nghệ thuật...)
   /// - Môn > 35 đến 70 tiết/năm: 3 ĐĐGtx (GDTC, HĐTN...)
   /// - Môn > 70 tiết/năm: 4 ĐĐGtx (Toán, Ngữ văn, Tiếng Anh, KHTN, LS&ĐL...)
+  /// Số lượng ĐĐGtx tối thiểu mỗi học kì theo Khoản 2 Điều 6 Thông tư 22/2021/TT-BGDĐT:
+  /// - Môn đánh giá bằng nhận xét (GDTC, Nghệ thuật, Âm nhạc, Mĩ thuật, GDĐP, HĐTN-HN): 02 ĐĐGtx.
+  /// - Môn tính điểm có 35 tiết/năm (Tin học, Công nghệ THCS, GDCD): 02 ĐĐGtx.
+  /// - Môn tính điểm có >35 đến 70 tiết/năm (Lí, Hóa, Sinh, Sử/Địa tách riêng, GDKT&PL, GDQP): 03 ĐĐGtx.
+  /// - Môn tính điểm có >70 tiết/năm (Toán, Ngữ văn, Ngoại ngữ, KHTN, Lịch sử & Địa lí tích hợp): 04 ĐĐGtx.
   static int minTxForSubject(String subject) {
-    final s = subject.toLowerCase();
+    final s = subject.toLowerCase().trim();
+    // 1. Môn đánh giá bằng nhận xét -> 2 ĐĐGtx (điểm a khoản 2 Điều 6 TT 22/2021)
+    if (s.contains('thể chất') ||
+        s.contains('thể dục') ||
+        s.contains('gdtc') ||
+        s.contains('nghệ thuật') ||
+        s.contains('âm nhạc') ||
+        s.contains('mĩ thuật') ||
+        s.contains('mỹ thuật') ||
+        s.contains('địa phương') ||
+        s.contains('gdđp') ||
+        s.contains('hđtn') ||
+        s.contains('trải nghiệm')) {
+      return 2;
+    }
+    // 2. Môn >70 tiết/năm -> 4 ĐĐGtx
+    final isIntegratedHistoryGeo =
+        (s.contains('lịch sử') || s.contains('sử')) &&
+        (s.contains('địa lí') || s.contains('địa lý') || s.contains('địa'));
     if (s.contains('toán') ||
-        s.contains('văn') ||
-        s.contains('anh') ||
+        s.contains('ngữ văn') ||
+        s == 'văn' ||
+        s.contains('tiếng anh') ||
         s.contains('ngoại ngữ') ||
-        s.contains('tự nhiên') ||
+        s.contains('khoa học tự nhiên') ||
         s.contains('khtn') ||
-        s.contains('lịch sử') ||
-        s.contains('địa lí') ||
-        s.contains('địa lý')) {
+        isIntegratedHistoryGeo) {
       return 4;
     }
-    if (s.contains('thể chất') || s.contains('hđtn') || s.contains('công nghệ')) {
+    // 3. Môn >35 đến 70 tiết/năm -> 3 ĐĐGtx
+    if (s.contains('vật lí') ||
+        s.contains('vật lý') ||
+        s.contains('hóa học') ||
+        s.contains('hoá học') ||
+        s.contains('sinh học') ||
+        s.contains('lịch sử') ||
+        s.contains('địa lí') ||
+        s.contains('địa lý') ||
+        s.contains('kinh tế') ||
+        s.contains('gdkt') ||
+        s.contains('quốc phòng') ||
+        s.contains('gdqp')) {
       return 3;
     }
+    // 4. Môn 35 tiết/năm (Tin học, Công nghệ THCS, GDCD...) -> 2 ĐĐGtx
     return 2;
   }
 

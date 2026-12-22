@@ -72,9 +72,37 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   int? _ttsCurrentRowIdx;
   String _ttsCurrentLabel = '';
 
+  // Đồng bộ cuộn dọc giữa cột Họ và tên cố định & lưới điểm vnEdu
+  final ScrollController _tableLeftScrollCtrl = ScrollController();
+  final ScrollController _tableRightScrollCtrl = ScrollController();
+  final ScrollController _tableHorizScrollCtrl = ScrollController();
+  bool _syncingTableScroll = false;
+
   @override
   void initState() {
     super.initState();
+    _tableLeftScrollCtrl.addListener(() {
+      if (_syncingTableScroll || !_tableRightScrollCtrl.hasClients) return;
+      _syncingTableScroll = true;
+      _tableRightScrollCtrl.jumpTo(
+        _tableLeftScrollCtrl.offset.clamp(
+          0.0,
+          _tableRightScrollCtrl.position.maxScrollExtent,
+        ),
+      );
+      _syncingTableScroll = false;
+    });
+    _tableRightScrollCtrl.addListener(() {
+      if (_syncingTableScroll || !_tableLeftScrollCtrl.hasClients) return;
+      _syncingTableScroll = true;
+      _tableLeftScrollCtrl.jumpTo(
+        _tableRightScrollCtrl.offset.clamp(
+          0.0,
+          _tableLeftScrollCtrl.position.maxScrollExtent,
+        ),
+      );
+      _syncingTableScroll = false;
+    });
     _initData();
   }
 
@@ -82,6 +110,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   void dispose() {
     _ttsSessionId++;
     _tts.stop();
+    _tableLeftScrollCtrl.dispose();
+    _tableRightScrollCtrl.dispose();
+    _tableHorizScrollCtrl.dispose();
     super.dispose();
   }
 
@@ -2392,32 +2423,44 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     return null;
   }
 
-  /// Tính tổng hợp Cả năm theo Điều 9 Thông tư 22/2021/TT-BGDĐT
+  /// Tính tổng hợp Cả năm theo Điều 9 & Điều 14 Thông tư 22/2021/TT-BGDĐT:
+  /// - Môn nhận xét: TBHK chỉ tính khi đủ ≥minTx ĐĐGtx + ĐĐGgk + ĐĐGck; Cả năm lấy theo HK2 (nếu có điểm thi lại thì thay thế).
+  /// - Môn điểm số: TBHK chỉ tính khi đủ ≥minTx ĐĐGtx + ĐĐGgk + ĐĐGck; ĐTBmcn = (ĐTBmhk1 + 2*ĐTBmhk2) / 3 làm tròn 1 chữ số thập phân.
   Map<String, dynamic> _yearlyMetricsFor(GradeStudentRow cnRow, bool isCommentOnly) {
     final minTx = TeacherGradebookService.minTxForSubject(_selectedSubject);
     final r1 = _findRowByName(_hk1Sheet, cnRow.hoTen);
     final r2 = _findRowByName(_hk2Sheet, cnRow.hoTen);
+    final retestRaw = cnRow.diemThiLai.trim();
     if (isCommentOnly) {
-      final kq1 = r1?.computeCommentRating(requireComplete: false, minTx: minTx) ?? '';
-      final kq2 = r2?.computeCommentRating(requireComplete: false, minTx: minTx) ?? '';
-      final kqCn = GradeStudentRow.computeYearlyCommentRating(kq2);
+      final kq1 = r1?.computeCommentRating(requireComplete: true, minTx: minTx) ?? '';
+      final kq2 = r2?.computeCommentRating(requireComplete: true, minTx: minTx) ?? '';
+      final retestUp = retestRaw.toUpperCase();
+      final kqCn = (retestUp == 'Đ' || retestUp == 'CĐ')
+          ? retestUp
+          : GradeStudentRow.computeYearlyCommentRating(kq2);
       return {
-        'hk1Text': kq1.isEmpty ? '—' : kq1,
-        'hk2Text': kq2.isEmpty ? '—' : kq2,
+        'hk1Text': kq1,
+        'hk2Text': kq2,
         'cnDtb': null,
         'cnRating': kqCn,
-        'cnText': kqCn.isEmpty ? '—' : kqCn,
+        'cnText': kqCn,
+        'thiLaiText': retestRaw,
       };
     }
-    final d1 = r1?.computeDtb(requireComplete: false, minTx: minTx);
-    final d2 = r2?.computeDtb(requireComplete: false, minTx: minTx);
+    final d1 = r1?.computeDtb(requireComplete: true, minTx: minTx);
+    final d2 = r2?.computeDtb(requireComplete: true, minTx: minTx);
     final dCn = GradeStudentRow.computeYearlyDtb(d1, d2);
+    final retestNum = GradeStudentRow.parseScore(retestRaw);
+    final effectiveDtb = retestNum != null ? GradeStudentRow.round1(retestNum) : dCn;
     return {
-      'hk1Text': d1?.toStringAsFixed(1) ?? '—',
-      'hk2Text': d2?.toStringAsFixed(1) ?? '—',
-      'cnDtb': dCn,
+      'hk1Text': d1?.toStringAsFixed(1) ?? '',
+      'hk2Text': d2?.toStringAsFixed(1) ?? '',
+      'cnDtb': effectiveDtb,
       'cnRating': '',
-      'cnText': dCn?.toStringAsFixed(1) ?? '—',
+      'cnText': dCn?.toStringAsFixed(1) ?? '',
+      'thiLaiText': retestNum != null
+          ? GradeStudentRow.round1(retestNum).toStringAsFixed(1)
+          : retestRaw,
     };
   }
 
@@ -2710,6 +2753,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
               tx: txRaw,
               gk: (item['gk'] ?? '').toString(),
               ck: (item['ck'] ?? '').toString(),
+              diemThiLai: (item['diemThiLai'] ?? '').toString(),
               nhanXet: (item['nhanXet'] ?? '').toString(),
               ghiChuTam: oldNotes[name.toLowerCase()] ?? '',
               aiDetail: oldAi[name.toLowerCase()] ?? '',
@@ -4229,6 +4273,167 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   /// Hộp thoại Nhận xét cuối kỳ (HK1 / HK2 / Cả năm) theo ĐTBmhk / ĐTBmcn (TT 22/2021)
+  Future<void> _openRetestScoreEditor(int index) async {
+    final sheet = _sheet;
+    if (sheet == null || index < 0 || index >= sheet.rows.length) return;
+    final row = sheet.rows[index];
+    HapticFeedback.selectionClick();
+    if (mounted) {
+      setState(() {
+        _activeEditRowIdx = index;
+        _activeEditCol = 'thilai';
+      });
+    }
+    final ctrl = TextEditingController(text: row.diemThiLai);
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setModalState) => Padding(
+          padding: EdgeInsets.only(
+            left: 16,
+            right: 16,
+            top: 14,
+            bottom: MediaQuery.of(ctx).viewInsets.bottom + 18,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Điểm thi lại — ${row.hoTen}',
+                          style: const TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        if (row.ngaySinh.isNotEmpty)
+                          Text(
+                            row.ngaySinh,
+                            style: const TextStyle(
+                              fontSize: 11.5,
+                              color: Color(0xFF94A3B8),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    icon: const Icon(Icons.close_rounded, size: 20),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              if (sheet.isCommentOnly)
+                Row(
+                  children: [
+                    for (final v in ['Đ', 'CĐ', '']) ...[
+                      Expanded(
+                        child: FilledButton.tonal(
+                          onPressed: () {
+                            row.diemThiLai = v;
+                            Navigator.pop(ctx);
+                          },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: row.diemThiLai.trim().toUpperCase() == v && v.isNotEmpty
+                                ? (v == 'Đ'
+                                    ? const Color(0xFF059669)
+                                    : const Color(0xFFDC2626))
+                                : null,
+                            foregroundColor: row.diemThiLai.trim().toUpperCase() == v && v.isNotEmpty
+                                ? Colors.white
+                                : null,
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                          ),
+                          child: Text(
+                            v.isEmpty ? 'Xóa' : v,
+                            style: const TextStyle(fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                      if (v != '') const SizedBox(width: 8),
+                    ],
+                  ],
+                )
+              else ...[
+                TextField(
+                  controller: ctrl,
+                  autofocus: true,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  decoration: InputDecoration(
+                    labelText: 'Điểm thi lại (0 – 10)',
+                    hintText: 'VD: 6.5 (để trống để xóa)',
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onSubmitted: (_) {
+                    row.diemThiLai = ctrl.text.trim().replaceAll(',', '.');
+                    Navigator.pop(ctx);
+                  },
+                ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton(
+                        onPressed: () {
+                          row.diemThiLai = '';
+                          Navigator.pop(ctx);
+                        },
+                        child: const Text('Xóa'),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      flex: 2,
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          final raw = ctrl.text.trim().replaceAll(',', '.');
+                          if (raw.isEmpty) {
+                            row.diemThiLai = '';
+                          } else {
+                            final v = GradeStudentRow.parseScore(raw);
+                            if (v == null) {
+                              _toast('Điểm thi lại phải từ 0 đến 10.', isError: true);
+                              return;
+                            }
+                            row.diemThiLai = GradeStudentRow.round1(v).toStringAsFixed(1);
+                          }
+                          Navigator.pop(ctx);
+                        },
+                        icon: const Icon(Icons.check_rounded, size: 18),
+                        label: const Text('Lưu điểm thi lại'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+    ctrl.dispose();
+    if (mounted) {
+      setState(() {
+        _activeEditRowIdx = null;
+        _activeEditCol = null;
+      });
+    }
+    await _persistSheet();
+  }
+
   Future<void> _openSemesterCommentEditor(int index) async {
     final sheet = _sheet;
     if (sheet == null || index < 0 || index >= sheet.rows.length) return;
@@ -5428,7 +5633,18 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         ),
                       ),
                     )
-                  : ListView.builder(
+                  : (_selectedSemester == 'CN' || !isSingleCol)
+                      ? _buildVnEduGradebookTable(
+                          sheet: sheet!,
+                          allRows: allRows,
+                          filtered: filtered,
+                          isYearly: _selectedSemester == 'CN',
+                          isDark: isDark,
+                          cardBg: cardBg,
+                          borderColor: borderColor,
+                          mutedText: mutedText,
+                        )
+                      : ListView.builder(
                       padding: const EdgeInsets.fromLTRB(10, 4, 10, 20),
                       itemCount: filtered.length,
                       itemBuilder: (ctx, i) {
@@ -5997,6 +6213,545 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     ),
         ),
       ],
+    );
+  }
+
+  /// Bảng điểm dạng lưới vnEdu cho chế độ "Tất cả cột" (HK1 / HK2) và "Cả năm" (CN)
+  /// Cột STT + Họ và tên cố định bên trái; các cột điểm, ĐTBmhk / TB Cả năm, Điểm thi lại & Nhận xét cuộn ngang.
+  Widget _buildVnEduGradebookTable({
+    required GradebookSheet sheet,
+    required List<GradeStudentRow> allRows,
+    required List<int> filtered,
+    required bool isYearly,
+    required bool isDark,
+    required Color cardBg,
+    required Color borderColor,
+    required Color mutedText,
+  }) {
+    const double headerH = 52.0;
+    const double rowH = 44.0;
+    const double sttW = 34.0;
+    const double nameW = 132.0;
+    const double leftPaneW = sttW + nameW;
+
+    const double dobW = 86.0;
+    // Cột Học kỳ (HK1/HK2): Ngày sinh | ĐĐGtx (TX1..TX4) | ĐĐGgk | ĐĐGck | ĐTBmhk | Nhận xét
+    const double txW = 46.0;
+    const double gkW = 54.0;
+    const double ckW = 54.0;
+    const double dtbW = 62.0;
+    const double nxW = 220.0;
+    const double semRightW = dobW + txW * 4 + gkW + ckW + dtbW + nxW;
+
+    // Cột Cả năm (CN): Ngày sinh | TBHK 1 | TBHK 2 | TB Cả năm | Điểm thi lại | Ghi chú (Nhận xét)
+    const double tbhkW = 66.0;
+    const double tbcnW = 76.0;
+    const double thiLaiW = 82.0;
+    const double cnNxW = 220.0;
+    const double yearlyRightW = dobW + tbhkW * 2 + tbcnW + thiLaiW + cnNxW;
+
+    final double rightW = isYearly ? yearlyRightW : semRightW;
+    final minTx = TeacherGradebookService.minTxForSubject(_selectedSubject);
+
+    final headerBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+    final subHeaderBg = isDark ? const Color(0xFF172033) : const Color(0xFFEDF2F7);
+    final gridLine = isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1);
+    final zebraBg = isDark
+        ? const Color(0xFF0F172A).withValues(alpha: 0.55)
+        : const Color(0xFFF8FAFC);
+    final headerTextStyle = TextStyle(
+      fontSize: 11.5,
+      fontWeight: FontWeight.w800,
+      color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF0F172A),
+    );
+    final subHeaderTextStyle = TextStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.w700,
+      color: isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155),
+    );
+
+    Widget headerCell(String title, double w, {double h = headerH}) {
+      return Container(
+        width: w,
+        height: h,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          color: headerBg,
+          border: Border(
+            right: BorderSide(color: gridLine, width: 0.9),
+            bottom: BorderSide(color: gridLine, width: 1.1),
+          ),
+        ),
+        child: Text(
+          title,
+          textAlign: TextAlign.center,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: headerTextStyle,
+        ),
+      );
+    }
+
+    Widget scoreCell({
+      required String value,
+      required double width,
+      required bool isActive,
+      required VoidCallback onTap,
+      Color? textColor,
+      bool bold = true,
+      bool isCommentCol = false,
+      String emptyHint = '',
+    }) {
+      final hasVal = value.trim().isNotEmpty;
+      final isCd = sheet.isCommentOnly &&
+          (value.trim().toUpperCase() == 'CĐ' ||
+              value.trim().toUpperCase() == 'CD');
+      final isDat =
+          sheet.isCommentOnly && value.trim().toUpperCase() == 'Đ';
+      final Color resolvedFg = isActive
+          ? Colors.white
+          : (textColor ??
+              (isCd
+                  ? const Color(0xFFEF4444)
+                  : (isDat
+                      ? const Color(0xFF10B981)
+                      : (hasVal
+                          ? (isDark ? Colors.white : const Color(0xFF0F172A))
+                          : mutedText))));
+      return Material(
+        color: isActive ? const Color(0xFF0D9488) : Colors.transparent,
+        child: InkWell(
+          onTap: onTap,
+          splashColor: const Color(0xFF14B8A6).withValues(alpha: 0.3),
+          highlightColor: const Color(0xFF14B8A6).withValues(alpha: 0.16),
+          child: Container(
+            width: width,
+            height: rowH,
+            alignment: isCommentCol ? Alignment.centerLeft : Alignment.center,
+            padding: EdgeInsets.symmetric(horizontal: isCommentCol ? 7 : 3),
+            decoration: BoxDecoration(
+              border: Border(
+                right: BorderSide(color: gridLine, width: 0.8),
+                bottom: BorderSide(color: gridLine, width: 0.8),
+                top: isActive
+                    ? const BorderSide(color: Color(0xFF2DD4BF), width: 1.4)
+                    : BorderSide.none,
+                left: isActive
+                    ? const BorderSide(color: Color(0xFF2DD4BF), width: 1.4)
+                    : BorderSide.none,
+              ),
+            ),
+            child: Text(
+              hasVal ? value : emptyHint,
+              maxLines: isCommentCol ? 2 : 1,
+              overflow: TextOverflow.ellipsis,
+              textAlign: isCommentCol ? TextAlign.left : TextAlign.center,
+              style: TextStyle(
+                fontSize: isCommentCol ? 11.5 : 12.5,
+                fontWeight: isCommentCol
+                    ? (hasVal ? FontWeight.w500 : FontWeight.w400)
+                    : (bold && hasVal ? FontWeight.w700 : FontWeight.w500),
+                fontStyle: isCommentCol && !hasVal
+                    ? FontStyle.italic
+                    : FontStyle.normal,
+                color: resolvedFg,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    Widget readonlyCell({
+      required String value,
+      required double width,
+      Color? textColor,
+      bool bold = true,
+      double fontSize = 12,
+    }) {
+      return Container(
+        width: width,
+        height: rowH,
+        alignment: Alignment.center,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        decoration: BoxDecoration(
+          border: Border(
+            right: BorderSide(color: gridLine, width: 0.8),
+            bottom: BorderSide(color: gridLine, width: 0.8),
+          ),
+        ),
+        child: Text(
+          value,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          textAlign: TextAlign.center,
+          style: TextStyle(
+            fontSize: fontSize,
+            fontWeight: bold ? FontWeight.w800 : FontWeight.w500,
+            color: textColor ??
+                (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      margin: const EdgeInsets.fromLTRB(8, 2, 8, 8),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: gridLine, width: 1),
+      ),
+      child: Row(
+        children: [
+          // ── CỘT TRÁI CỐ ĐỊNH: STT + Họ và tên ──
+          SizedBox(
+            width: leftPaneW,
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    headerCell('STT', sttW),
+                    headerCell('Họ và tên', nameW),
+                  ],
+                ),
+                Expanded(
+                  child: ListView.builder(
+                    controller: _tableLeftScrollCtrl,
+                    itemCount: filtered.length,
+                    itemExtent: rowH,
+                    itemBuilder: (_, i) {
+                      final idx = filtered[i];
+                      final row = allRows[idx];
+                      final isRowActive = _activeEditRowIdx == idx ||
+                          (_ttsActive && _ttsCurrentRowIdx == idx);
+                      final rowBg = isRowActive
+                          ? const Color(0xFF0D9488)
+                              .withValues(alpha: isDark ? 0.22 : 0.12)
+                          : (i.isOdd ? zebraBg : cardBg);
+                      return Material(
+                        color: rowBg,
+                        child: InkWell(
+                          onTap: () => isYearly
+                              ? _openSemesterCommentEditor(idx)
+                              : _openQuickGradeEditor(idx),
+                          child: Row(
+                            children: [
+                              Container(
+                                width: sttW,
+                                height: rowH,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    right:
+                                        BorderSide(color: gridLine, width: 0.8),
+                                    bottom:
+                                        BorderSide(color: gridLine, width: 0.8),
+                                  ),
+                                ),
+                                child: Text(
+                                  '${idx + 1}',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: mutedText,
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                width: nameW,
+                                height: rowH,
+                                alignment: Alignment.centerLeft,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 6),
+                                decoration: BoxDecoration(
+                                  border: Border(
+                                    right: BorderSide(
+                                        color: gridLine, width: 1.2),
+                                    bottom:
+                                        BorderSide(color: gridLine, width: 0.8),
+                                  ),
+                                ),
+                                child: Text(
+                                  row.hoTen,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    height: 1.15,
+                                    fontWeight: FontWeight.w700,
+                                    color: isRowActive
+                                        ? const Color(0xFF14B8A6)
+                                        : null,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+
+          // ── LƯỚI CỘT BÊN PHẢI CUỘN NGANG ──
+          Expanded(
+            child: SingleChildScrollView(
+              controller: _tableHorizScrollCtrl,
+              scrollDirection: Axis.horizontal,
+              child: SizedBox(
+                width: rightW,
+                child: Column(
+                  children: [
+                    // Header bảng
+                    if (isYearly)
+                      Row(
+                        children: [
+                          headerCell('Ngày sinh', dobW),
+                          headerCell('TBHK 1', tbhkW),
+                          headerCell('TBHK 2', tbhkW),
+                          headerCell('TB Cả năm', tbcnW),
+                          headerCell('Điểm thi lại', thiLaiW),
+                          headerCell('Ghi chú / Nhận xét', cnNxW),
+                        ],
+                      )
+                    else
+                      Row(
+                        children: [
+                          headerCell('Ngày sinh', dobW),
+                          SizedBox(
+                            width: txW * 4,
+                            height: headerH,
+                            child: Column(
+                              children: [
+                                Container(
+                                  width: txW * 4,
+                                  height: 24,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: headerBg,
+                                    border: Border(
+                                      right: BorderSide(
+                                          color: gridLine, width: 0.9),
+                                      bottom: BorderSide(
+                                          color: gridLine, width: 0.9),
+                                    ),
+                                  ),
+                                  child: Text('ĐĐGtx', style: headerTextStyle),
+                                ),
+                                Row(
+                                  children: [
+                                    for (final t in ['TX1', 'TX2', 'TX3', 'TX4'])
+                                      Container(
+                                        width: txW,
+                                        height: headerH - 24,
+                                        alignment: Alignment.center,
+                                        decoration: BoxDecoration(
+                                          color: subHeaderBg,
+                                          border: Border(
+                                            right: BorderSide(
+                                                color: gridLine, width: 0.9),
+                                            bottom: BorderSide(
+                                                color: gridLine, width: 1.1),
+                                          ),
+                                        ),
+                                        child:
+                                            Text(t, style: subHeaderTextStyle),
+                                      ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          headerCell('ĐĐGgk', gkW),
+                          headerCell('ĐĐGck', ckW),
+                          headerCell('ĐTBmhk', dtbW),
+                          headerCell('Nhận xét', nxW),
+                        ],
+                      ),
+
+                    // Dữ liệu từng học sinh
+                    Expanded(
+                      child: ListView.builder(
+                        controller: _tableRightScrollCtrl,
+                        itemCount: filtered.length,
+                        itemExtent: rowH,
+                        itemBuilder: (_, i) {
+                          final idx = filtered[i];
+                          final row = allRows[idx];
+                          final isRowActive = _activeEditRowIdx == idx ||
+                              (_ttsActive && _ttsCurrentRowIdx == idx);
+                          final rowBg = isRowActive
+                              ? const Color(0xFF0D9488)
+                                  .withValues(alpha: isDark ? 0.16 : 0.08)
+                              : (i.isOdd ? zebraBg : cardBg);
+
+                          if (isYearly) {
+                            final ym =
+                                _yearlyMetricsFor(row, sheet.isCommentOnly);
+                            final cnDtb = ym['cnDtb'] as double?;
+                            final cnRating = ym['cnRating'] as String? ?? '';
+                            final cnColor = _dtbColor(cnDtb, cnRating);
+                            return Container(
+                              color: rowBg,
+                              child: Row(
+                                children: [
+                                  readonlyCell(
+                                    value: row.ngaySinh,
+                                    width: dobW,
+                                    bold: false,
+                                    fontSize: 11.5,
+                                    textColor: mutedText,
+                                  ),
+                                  readonlyCell(
+                                    value: (ym['hk1Text'] ?? '').toString(),
+                                    width: tbhkW,
+                                  ),
+                                  readonlyCell(
+                                    value: (ym['hk2Text'] ?? '').toString(),
+                                    width: tbhkW,
+                                  ),
+                                  readonlyCell(
+                                    value: (ym['cnText'] ?? '').toString(),
+                                    width: tbcnW,
+                                    textColor: (ym['cnText'] ?? '')
+                                            .toString()
+                                            .isNotEmpty
+                                        ? cnColor
+                                        : mutedText,
+                                  ),
+                                  scoreCell(
+                                    value: (ym['thiLaiText'] ?? '').toString(),
+                                    width: thiLaiW,
+                                    isActive: isRowActive &&
+                                        _activeEditCol == 'thilai',
+                                    onTap: () => _openRetestScoreEditor(idx),
+                                  ),
+                                  scoreCell(
+                                    value: row.nhanXet,
+                                    width: cnNxW,
+                                    isActive:
+                                        isRowActive && _activeEditCol == 'nx',
+                                    isCommentCol: true,
+                                    emptyHint: 'Chạm nhập nhận xét...',
+                                    onTap: () =>
+                                        _openSemesterCommentEditor(idx),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+
+                          // Học kỳ 1 / Học kỳ 2: tính ĐTBmhk chuẩn Thông tư 22/2021 (chỉ hiện khi đủ đầu điểm)
+                          final dtbOfficial = sheet.isCommentOnly
+                              ? null
+                              : row.computeDtb(
+                                  requireComplete: true, minTx: minTx);
+                          final ratingOfficial = sheet.isCommentOnly
+                              ? row.computeCommentRating(
+                                  requireComplete: true, minTx: minTx)
+                              : '';
+                          final dtbDisplay = sheet.isCommentOnly
+                              ? ratingOfficial
+                              : (dtbOfficial?.toStringAsFixed(1) ?? '');
+                          final dtbColor =
+                              _dtbColor(dtbOfficial, ratingOfficial);
+
+                          void handleCellTap(String colKey) {
+                            if (sheet.isCommentOnly) {
+                              _quickCycleCommentScore(idx, colKey);
+                            } else {
+                              _openQuickGradeEditor(idx, initialCol: colKey);
+                            }
+                          }
+
+                          return Container(
+                            color: rowBg,
+                            child: Row(
+                              children: [
+                                readonlyCell(
+                                  value: row.ngaySinh,
+                                  width: dobW,
+                                  bold: false,
+                                  fontSize: 11.5,
+                                  textColor: mutedText,
+                                ),
+                                scoreCell(
+                                  value: row.tx[0],
+                                  width: txW,
+                                  isActive:
+                                      isRowActive && _activeEditCol == 'tx1',
+                                  onTap: () => handleCellTap('tx1'),
+                                ),
+                                scoreCell(
+                                  value: row.tx[1],
+                                  width: txW,
+                                  isActive:
+                                      isRowActive && _activeEditCol == 'tx2',
+                                  onTap: () => handleCellTap('tx2'),
+                                ),
+                                scoreCell(
+                                  value: row.tx[2],
+                                  width: txW,
+                                  isActive:
+                                      isRowActive && _activeEditCol == 'tx3',
+                                  onTap: () => handleCellTap('tx3'),
+                                ),
+                                scoreCell(
+                                  value: row.tx[3],
+                                  width: txW,
+                                  isActive:
+                                      isRowActive && _activeEditCol == 'tx4',
+                                  onTap: () => handleCellTap('tx4'),
+                                ),
+                                scoreCell(
+                                  value: row.gk,
+                                  width: gkW,
+                                  isActive:
+                                      isRowActive && _activeEditCol == 'gk',
+                                  onTap: () => handleCellTap('gk'),
+                                ),
+                                scoreCell(
+                                  value: row.ck,
+                                  width: ckW,
+                                  isActive:
+                                      isRowActive && _activeEditCol == 'ck',
+                                  onTap: () => handleCellTap('ck'),
+                                ),
+                                readonlyCell(
+                                  value: dtbDisplay,
+                                  width: dtbW,
+                                  textColor: dtbDisplay.isNotEmpty
+                                      ? dtbColor
+                                      : mutedText,
+                                ),
+                                scoreCell(
+                                  value: row.nhanXet,
+                                  width: nxW,
+                                  isActive:
+                                      isRowActive && _activeEditCol == 'nx',
+                                  isCommentCol: true,
+                                  emptyHint: 'Chạm nhập nhận xét...',
+                                  onTap: () => _openSemesterCommentEditor(idx),
+                                ),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 
