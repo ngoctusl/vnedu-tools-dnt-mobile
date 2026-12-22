@@ -3662,16 +3662,25 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             _dashboardData.soKetMissingWeekLabels.isNotEmpty)
         ? 1
         : 0;
-    final filteredPpctCount = LessonAlarmService.countFilteredPpctIssues(
+    final rawFilteredPpct = LessonAlarmService.countFilteredPpctIssues(
       _dashboardData.lessons,
       _dashboardData.ppctIssueCount,
       _bellSettings,
     );
+    final filteredPpctCount =
+        rawFilteredPpct > 0 ? rawFilteredPpct : _dashboardData.ppctIssueCount;
     final giaoAnBadge = (_dashboardData.giaoAnUnsignedGvCount > 0 ? 1 : 0) +
         (_dashboardData.giaoAnPendingReviewCount > 0 ? 1 : 0) +
-        (_dashboardData.giaoAnRejectedCount > 0 ? 1 : 0);
+        (_dashboardData.giaoAnRejectedCount > 0 ? 1 : 0) +
+        ((_dashboardData.giaoAnMissingSubjects.isNotEmpty &&
+                _dashboardData.giaoAnMissingWeekNum > 0)
+            ? 1
+            : 0);
+    final lbgTransferBadge =
+        _dashboardData.lbgMissingTransferWeeks.isNotEmpty ? 1 : 0;
     final totalAlerts = finishedAlertCount +
-        filteredPpctCount +
+        (filteredPpctCount > 0 ? 1 : 0) +
+        lbgTransferBadge +
         kySoBadge +
         giaoAnBadge +
         soKetBadge +

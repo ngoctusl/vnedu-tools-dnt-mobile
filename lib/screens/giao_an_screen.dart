@@ -739,6 +739,7 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
           _loadingList = false;
         });
         _syncUploadReminderSchedule(logAction: false);
+        unawaited(_syncGiaoAnSummaryToNotifications());
         if (_settings.autoUploadEnabled &&
             _settings.hasAnyAutoUploadFolder &&
             !_silentAutoUploadRanSession &&
@@ -887,29 +888,61 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
     return maxW > 0 ? maxW : 1;
   }
 
-  /// So sánh các môn+khối có trong lịch dạy (hoặc danh sách giáo án cũ) với giáo án đã nộp của tuần [weekNum].
+  String _normSubjectKey(String raw) {
+    final s = _normTeacherName(raw)
+        .replaceAll('&', ' va ')
+        .replaceAll(RegExp(r'[,./_-]+'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (s.contains('hoat dong trai nghiem') || s == 'hdtn' || s == 'hdtn hn' || s == 'hdtnhn') {
+      return 'hdtn_hn';
+    }
+    if ((s.contains('lich su') && s.contains('dia l')) || s == 'ls dl' || s == 'lsdl') {
+      return 'ls_dl';
+    }
+    if (s.contains('khoa hoc tu nhien') || s == 'khtn') {
+      return 'khtn';
+    }
+    if (s.contains('giao duc cong dan') || s == 'gdcd') {
+      return 'gdcd';
+    }
+    if (s.contains('giao duc dia phuong') || s == 'gddp') {
+      return 'gddp';
+    }
+    if (s.contains('giao duc the chat') || s == 'gdtc') {
+      return 'gdtc';
+    }
+    return s;
+  }
+
+  int _extractLessonWeekNum(LessonEntry l) {
+    final m1 = RegExp(r'tu[aầ]n\s*(\d+)', caseSensitive: false).firstMatch(l.weekLabel);
+    if (m1 != null) return int.tryParse(m1.group(1) ?? '') ?? 0;
+    final m2 = RegExp(r'(?:tu[aầ]n|w|week)?\s*(\d+)', caseSensitive: false).firstMatch(l.weekKey);
+    if (m2 != null) return int.tryParse(m2.group(1) ?? '') ?? 0;
+    return 0;
+  }
+
+  /// Chỉ tính thiếu giáo án cho các môn+khối THỰC SỰ đã lên LBG trong đúng tuần [weekNum]
+  /// (không tính các môn/khối không có LBG trong tuần đó).
   List<String> _findMissingSubjectsForWeek(int weekNum) {
     if (weekNum <= 0) return [];
-    final expected = <String>{};
+    final expectedByKey = <String, String>{};
     for (final l in widget.dashboardData.lessons) {
+      if (_extractLessonWeekNum(l) != weekNum) continue;
+      // Chỉ tính những tiết đã thực sự lên LBG (có tên bài hoặc PPCT)
+      if (l.tenBai.trim().isEmpty && l.ppctRaw.trim().isEmpty) continue;
       final mon = l.mon.trim();
       final khoiM = RegExp(r'^(\d+)').firstMatch(l.lop.trim());
-      if (mon.isNotEmpty && khoiM != null) {
-        expected.add('$mon (Khối ${khoiM.group(1)})');
+      final khoi = khoiM?.group(1) ?? l.khoi.trim();
+      if (mon.isNotEmpty && khoi.isNotEmpty) {
+        final key = '${_normSubjectKey(mon)}__$khoi';
+        expectedByKey.putIfAbsent(key, () => '$mon (Khối $khoi)');
       }
     }
-    if (expected.isEmpty) {
-      for (final it in _myItems) {
-        final mon = (it['mon_hoc'] ?? '').toString().trim();
-        final khoi = (it['khoi_id'] ?? '').toString().trim();
-        if (mon.isNotEmpty && khoi.isNotEmpty) {
-          expected.add('$mon (Khối $khoi)');
-        }
-      }
-    }
-    if (expected.isEmpty) return [];
+    if (expectedByKey.isEmpty) return [];
 
-    final covered = <String>{};
+    final coveredKeys = <String>{};
     for (final it in _myItems) {
       final tuans = (it['tuan'] ?? '')
           .toString()
@@ -920,10 +953,14 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       final mon = (it['mon_hoc'] ?? '').toString().trim();
       final khoi = (it['khoi_id'] ?? '').toString().trim();
       if (mon.isNotEmpty && khoi.isNotEmpty) {
-        covered.add('$mon (Khối $khoi)');
+        coveredKeys.add('${_normSubjectKey(mon)}__$khoi');
       }
     }
-    final missing = expected.where((e) => !covered.contains(e)).toList()..sort();
+    final missing = expectedByKey.entries
+        .where((e) => !coveredKeys.contains(e.key))
+        .map((e) => e.value)
+        .toList()
+      ..sort();
     return missing;
   }
 
@@ -1731,6 +1768,41 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
     } finally {
       if (mounted) setState(() => _busyAction = false);
     }
+  }
+
+  Future<void> _syncGiaoAnSummaryToNotifications() async {
+    try {
+      int unsignedGv = 0;
+      int rejected = 0;
+      int draft = 0;
+      final unsignedNames = <String>[];
+      for (final it in _myItems) {
+        final st = (it['status'] ?? '').toString();
+        final fileName = (it['file_name'] ?? '').toString().trim();
+        final gvSigned = (it['ks_status_gv'] ?? '0').toString() == '2';
+        final ten = (it['ten_bai'] ?? it['ten'] ?? it['tieu_de'] ?? '').toString().trim();
+        if (!gvSigned && fileName.isNotEmpty) {
+          unsignedGv++;
+          if (ten.isNotEmpty && unsignedNames.length < 6) unsignedNames.add(ten);
+        }
+        if (st == '2' || st == '6') rejected++;
+        if (st == '4') draft++;
+      }
+      final curWeek = _detectCurrentWeekNum();
+      final missingCur = (_settings.autoCheckMissingWeek && curWeek > 0)
+          ? _findMissingSubjectsForWeek(curWeek)
+          : <String>[];
+      await OfflineCacheService().saveGiaoAnSummary(
+        unsignedGvCount: unsignedGv,
+        pendingReviewCount: widget.dashboardData.giaoAnPendingReviewCount,
+        rejectedCount: rejected,
+        draftCount: draft,
+        unsignedGvNames: unsignedNames,
+        pendingReviewNames: widget.dashboardData.giaoAnPendingReviewNames,
+        missingWeekNum: missingCur.isNotEmpty ? curWeek : 0,
+        missingSubjects: missingCur,
+      );
+    } catch (_) {}
   }
 
   Future<void> _syncUploadReminderSchedule({bool logAction = false}) async {
@@ -3886,72 +3958,164 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
           ],
         ),
 
-        // Floating batch action bar (Mine)
+        // Floating batch action bar (Mine) — chỉ hiện nút cho các bài thực sự chưa gửi / chưa ký / xóa được
         if (_subTab == 0 && _selectedMineIds.isNotEmpty)
           Positioned(
             left: 12,
             right: 12,
             bottom: 12,
-            child: _buildBatchBar(
-              count: _selectedMineIds.length,
-              onClear: () => setState(() => _selectedMineIds.clear()),
-              actions: [
-                FilledButton.tonalIcon(
-                  onPressed: _busyAction ? null : () => _submitGiaoAn(_selectedMineIds.toList()),
-                  icon: const Icon(Icons.send_rounded, size: 16),
-                  label: const Text('Gửi duyệt'),
-                ),
-                FilledButton.icon(
-                  onPressed: _busyAction
-                      ? null
-                      : () => _signSmartCa(_selectedMineIds.toList(), isTt: false),
-                  icon: const Icon(Icons.verified_rounded, size: 16),
-                  label: const Text('Ký số'),
-                ),
-                IconButton(
-                  tooltip: 'Xóa đã chọn',
-                  color: Colors.red.shade600,
-                  onPressed: _busyAction ? null : () => _deleteGiaoAn(_selectedMineIds.toList()),
-                  icon: const Icon(Icons.delete_outline_rounded),
-                ),
-              ],
+            child: Builder(
+              builder: (_) {
+                final selectedItems = _myItems
+                    .where((it) => _selectedMineIds.contains((it['id'] ?? '').toString()))
+                    .toList();
+                final submittableIds = <String>[];
+                final signableIds = <String>[];
+                final deletableIds = <String>[];
+                for (final it in selectedItems) {
+                  final id = (it['id'] ?? '').toString();
+                  if (id.isEmpty) continue;
+                  final st = (it['status'] ?? '').toString();
+                  final fileName = (it['file_name'] ?? '').toString().trim();
+                  final gvSigned = (it['ks_status_gv'] ?? '0').toString() == '2';
+                  if (st == '4' || st == '2' || st == '6') {
+                    submittableIds.add(id);
+                    deletableIds.add(id);
+                  }
+                  if (!gvSigned && fileName.isNotEmpty) {
+                    signableIds.add(id);
+                  }
+                }
+                final totalSel = _selectedMineIds.length;
+                final actions = <Widget>[
+                  if (submittableIds.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      onPressed: _busyAction ? null : () => _submitGiaoAn(submittableIds),
+                      icon: const Icon(Icons.send_rounded, size: 16),
+                      label: Text(
+                        submittableIds.length < totalSel
+                            ? 'Gửi duyệt (${submittableIds.length})'
+                            : 'Gửi duyệt',
+                      ),
+                    ),
+                  if (signableIds.isNotEmpty)
+                    FilledButton.icon(
+                      onPressed: _busyAction
+                          ? null
+                          : () => _signSmartCa(signableIds, isTt: false),
+                      icon: const Icon(Icons.verified_rounded, size: 16),
+                      label: Text(
+                        signableIds.length < totalSel
+                            ? 'Ký số (${signableIds.length})'
+                            : 'Ký số',
+                      ),
+                    ),
+                  if (deletableIds.isNotEmpty)
+                    IconButton(
+                      tooltip: 'Xóa (${deletableIds.length})',
+                      color: Colors.red.shade600,
+                      onPressed: _busyAction ? null : () => _deleteGiaoAn(deletableIds),
+                      icon: const Icon(Icons.delete_outline_rounded),
+                    ),
+                  if (submittableIds.isEmpty && signableIds.isEmpty && deletableIds.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        'Đã gửi & ký số hết',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                ];
+                return _buildBatchBar(
+                  count: totalSel,
+                  onClear: () => setState(() => _selectedMineIds.clear()),
+                  actions: actions,
+                );
+              },
             ),
           ),
 
-        // Floating batch action bar (Review)
+        // Floating batch action bar (Review) — chỉ hiện nút cho các bài chờ duyệt / chưa ký TT
         if (_subTab == 1 && _canReview && _selectedReviewIds.isNotEmpty)
           Positioned(
             left: 12,
             right: 12,
             bottom: 12,
-            child: _buildBatchBar(
-              count: _selectedReviewIds.length,
-              onClear: () => setState(() => _selectedReviewIds.clear()),
-              actions: [
-                FilledButton.icon(
-                  style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669)),
-                  onPressed: _busyAction
-                      ? null
-                      : () => _openReviewDialog(_selectedReviewIds.toList(), defaultStatus: 1),
-                  icon: const Icon(Icons.check_rounded, size: 16),
-                  label: const Text('Duyệt'),
-                ),
-                FilledButton.tonalIcon(
-                  onPressed: _busyAction
-                      ? null
-                      : () => _signSmartCa(_selectedReviewIds.toList(), isTt: true),
-                  icon: const Icon(Icons.verified_rounded, size: 16),
-                  label: const Text('Ký TT'),
-                ),
-                IconButton(
-                  tooltip: 'Từ chối',
-                  color: Colors.red.shade600,
-                  onPressed: _busyAction
-                      ? null
-                      : () => _openReviewDialog(_selectedReviewIds.toList(), defaultStatus: 2),
-                  icon: const Icon(Icons.cancel_outlined),
-                ),
-              ],
+            child: Builder(
+              builder: (_) {
+                final selectedItems = _reviewItems
+                    .where((it) => _selectedReviewIds.contains((it['id'] ?? '').toString()))
+                    .toList();
+                final reviewableIds = <String>[];
+                final ttSignableIds = <String>[];
+                for (final it in selectedItems) {
+                  final id = (it['id'] ?? '').toString();
+                  if (id.isEmpty) continue;
+                  final st = (it['status'] ?? '').toString();
+                  final fileName = (it['file_name'] ?? '').toString().trim();
+                  final ttSigned = (it['ks_status_tt'] ?? '0').toString() == '2';
+                  if (st == '3') reviewableIds.add(id);
+                  if (!ttSigned && fileName.isNotEmpty) ttSignableIds.add(id);
+                }
+                final totalSel = _selectedReviewIds.length;
+                final actions = <Widget>[
+                  if (reviewableIds.isNotEmpty)
+                    FilledButton.icon(
+                      style: FilledButton.styleFrom(backgroundColor: const Color(0xFF059669)),
+                      onPressed: _busyAction
+                          ? null
+                          : () => _openReviewDialog(reviewableIds, defaultStatus: 1),
+                      icon: const Icon(Icons.check_rounded, size: 16),
+                      label: Text(
+                        reviewableIds.length < totalSel
+                            ? 'Duyệt (${reviewableIds.length})'
+                            : 'Duyệt',
+                      ),
+                    ),
+                  if (ttSignableIds.isNotEmpty)
+                    FilledButton.tonalIcon(
+                      onPressed: _busyAction
+                          ? null
+                          : () => _signSmartCa(ttSignableIds, isTt: true),
+                      icon: const Icon(Icons.verified_rounded, size: 16),
+                      label: Text(
+                        ttSignableIds.length < totalSel
+                            ? 'Ký TT (${ttSignableIds.length})'
+                            : 'Ký TT',
+                      ),
+                    ),
+                  if (reviewableIds.isNotEmpty)
+                    IconButton(
+                      tooltip: 'Từ chối (${reviewableIds.length})',
+                      color: Colors.red.shade600,
+                      onPressed: _busyAction
+                          ? null
+                          : () => _openReviewDialog(reviewableIds, defaultStatus: 2),
+                      icon: const Icon(Icons.cancel_outlined),
+                    ),
+                  if (reviewableIds.isEmpty && ttSignableIds.isEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Text(
+                        'Đã duyệt & ký TT hết',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                ];
+                return _buildBatchBar(
+                  count: totalSel,
+                  onClear: () => setState(() => _selectedReviewIds.clear()),
+                  actions: actions,
+                );
+              },
             ),
           ),
       ],
@@ -4949,12 +5113,13 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                         icon: const Icon(Icons.undo_rounded, size: 15),
                         label: const Text('Hủy gửi', style: TextStyle(fontSize: 12)),
                       ),
-                    IconButton(
-                      tooltip: 'Sửa thông tin',
-                      visualDensity: VisualDensity.compact,
-                      onPressed: _busyAction ? null : () => _openCreateOrEditSheet(existing: it),
-                      icon: const Icon(Icons.edit_outlined, size: 18),
-                    ),
+                    if (st == '4' || st == '2' || st == '6')
+                      IconButton(
+                        tooltip: 'Sửa thông tin',
+                        visualDensity: VisualDensity.compact,
+                        onPressed: _busyAction ? null : () => _openCreateOrEditSheet(existing: it),
+                        icon: const Icon(Icons.edit_outlined, size: 18),
+                      ),
                     if (st == '4' || st == '2' || st == '6')
                       IconButton(
                         tooltip: 'Xóa',

@@ -125,9 +125,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
   String _itemKey(Map<String, dynamic> m) => '${_itemRole(m)}_${_itemId(m)}';
 
   bool _isWaitingConfirm(Map<String, dynamic> m) {
-    if ((m['wait_confirm']?.toString() ?? '') == '1') return true;
-    final st = (m['str_status'] ?? '').toString().toLowerCase();
-    return st.contains('chờ duyệt') || st.contains('đang ký số');
+    return (m['wait_confirm']?.toString() ?? '') == '1';
   }
 
   String _roleShortLabel(int role) {
@@ -1043,7 +1041,15 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                           borderRadius: BorderRadius.circular(12),
                         ),
                       ),
-                      onPressed: (_loading || _signing) ? null : _loadList,
+                      onPressed: (_loading || _signing)
+                          ? null
+                          : () {
+                              if (_trangThaiKy == 1 && _items.any(_isWaitingConfirm)) {
+                                _syncWaitingConfirmFiles();
+                              } else {
+                                _loadList();
+                              }
+                            },
                       icon: const Icon(Icons.refresh_rounded, size: 17),
                       label: const Text('Làm mới', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                     ),
@@ -1319,64 +1325,6 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                     borderRadius: BorderRadius.circular(4),
                   ),
                 ],
-              ],
-            ),
-          ),
-
-        if (!_loading && !_signing && _trangThaiKy == 1 && _items.any(_isWaitingConfirm))
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.amber.withValues(alpha: 0.14),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.amber.withValues(alpha: 0.45)),
-            ),
-            child: Row(
-              children: [
-                const Icon(Icons.sync_rounded, size: 17, color: Color(0xFFD97706)),
-                const SizedBox(width: 8),
-                const Expanded(
-                  child: Text(
-                    'Đã duyệt ký trên SmartCA nhưng vẫn hiện chờ duyệt?',
-                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                TextButton(
-                  onPressed: _syncWaitingConfirmFiles,
-                  child: const Text('Cập nhật ngay'),
-                ),
-              ],
-            ),
-          ),
-
-        if (!_loading && _items.isNotEmpty && _trangThaiKy == 1)
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-            child: Row(
-              children: [
-                Checkbox(
-                  value: allSelected,
-                  onChanged: (_signing || selectableIds.isEmpty)
-                      ? null
-                      : (v) {
-                          setState(() {
-                            if (v == true) {
-                              _selectedIds.addAll(selectableIds);
-                            } else {
-                              _selectedIds.clear();
-                            }
-                          });
-                        },
-                ),
-                Text(
-                  'Chọn tất cả đủ điều kiện (${selectableIds.where(_selectedIds.contains).length}/${selectableIds.length})',
-                  style: const TextStyle(
-                    fontSize: 13,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
               ],
             ),
           ),

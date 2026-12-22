@@ -275,6 +275,8 @@ class OfflineDashboardData {
   final int giaoAnDraftCount;
   final List<String> giaoAnUnsignedNames;
   final List<String> giaoAnPendingReviewNames;
+  final int giaoAnMissingWeekNum;
+  final List<String> giaoAnMissingSubjects;
   final int soKetMonth;
   final String soKetLopName;
   final int soKetTotalWeeksInMonth;
@@ -312,6 +314,8 @@ class OfflineDashboardData {
     this.giaoAnDraftCount = 0,
     this.giaoAnUnsignedNames = const [],
     this.giaoAnPendingReviewNames = const [],
+    this.giaoAnMissingWeekNum = 0,
+    this.giaoAnMissingSubjects = const [],
     this.soKetMonth = 0,
     this.soKetLopName = '',
     this.soKetTotalWeeksInMonth = 0,
@@ -732,6 +736,10 @@ class OfflineCacheService {
     final giaoAnPendingReviewNames = giaoAnRaw['pendingReviewNames'] is List
         ? (giaoAnRaw['pendingReviewNames'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
         : <String>[];
+    final giaoAnMissingWeekNum = (giaoAnRaw['missingWeekNum'] as num?)?.toInt() ?? 0;
+    final giaoAnMissingSubjects = giaoAnRaw['missingSubjects'] is List
+        ? (giaoAnRaw['missingSubjects'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList()
+        : <String>[];
 
     final soKetRaw = data[_soKetGvcnSummaryKey] is Map
         ? Map<String, dynamic>.from(data[_soKetGvcnSummaryKey] as Map)
@@ -778,6 +786,8 @@ class OfflineCacheService {
       giaoAnDraftCount: giaoAnDraftCount,
       giaoAnUnsignedNames: giaoAnUnsignedNames,
       giaoAnPendingReviewNames: giaoAnPendingReviewNames,
+      giaoAnMissingWeekNum: giaoAnMissingWeekNum,
+      giaoAnMissingSubjects: giaoAnMissingSubjects,
       soKetMonth: soKetMonth,
       soKetLopName: soKetLopName,
       soKetTotalWeeksInMonth: soKetTotalWeeksInMonth,
@@ -814,7 +824,28 @@ class OfflineCacheService {
     required int draftCount,
     List<String> unsignedGvNames = const [],
     List<String> pendingReviewNames = const [],
+    int? missingWeekNum,
+    List<String>? missingSubjects,
   }) async {
+    int resolvedMissingWeek = missingWeekNum ?? 0;
+    List<String> resolvedMissingSubjects = missingSubjects ?? const [];
+    if (missingWeekNum == null || missingSubjects == null) {
+      try {
+        final prev = await _storage.getItems([_giaoAnSummaryKey]);
+        final prevMap = prev[_giaoAnSummaryKey] is Map
+            ? Map<String, dynamic>.from(prev[_giaoAnSummaryKey] as Map)
+            : const <String, dynamic>{};
+        if (missingWeekNum == null) {
+          resolvedMissingWeek = (prevMap['missingWeekNum'] as num?)?.toInt() ?? 0;
+        }
+        if (missingSubjects == null && prevMap['missingSubjects'] is List) {
+          resolvedMissingSubjects = (prevMap['missingSubjects'] as List)
+              .map((e) => e.toString())
+              .where((e) => e.isNotEmpty)
+              .toList();
+        }
+      } catch (_) {}
+    }
     await _storage.setItems({
       _giaoAnSummaryKey: {
         'unsignedGvCount': unsignedGvCount,
@@ -823,6 +854,8 @@ class OfflineCacheService {
         'draftCount': draftCount,
         'unsignedGvNames': unsignedGvNames.take(6).toList(),
         'pendingReviewNames': pendingReviewNames.take(6).toList(),
+        'missingWeekNum': resolvedMissingWeek,
+        'missingSubjects': resolvedMissingSubjects.take(12).toList(),
         'updatedAt': DateTime.now().toIso8601String(),
       },
     });

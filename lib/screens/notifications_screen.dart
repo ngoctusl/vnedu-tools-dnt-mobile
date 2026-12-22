@@ -69,11 +69,13 @@ class NotificationsScreen extends StatelessWidget {
     final showGiaoAnUnsigned = data.giaoAnUnsignedGvCount > 0;
     final showGiaoAnPendingReview = data.giaoAnPendingReviewCount > 0;
     final showGiaoAnRejected = data.giaoAnRejectedCount > 0;
+    final showGiaoAnMissing = data.giaoAnMissingSubjects.isNotEmpty && data.giaoAnMissingWeekNum > 0;
     final totalTaskCount = (!hasAccount ? 1 : 0) +
         (showKySoAlert ? 1 : 0) +
         (showGiaoAnUnsigned ? 1 : 0) +
         (showGiaoAnPendingReview ? 1 : 0) +
         (showGiaoAnRejected ? 1 : 0) +
+        (showGiaoAnMissing ? 1 : 0) +
         (showSoKetAlert ? 1 : 0) +
         (needCreateNextWeekLbg ? 1 : 0) +
         (filteredPpctIssueCount > 0 ? 1 : 0) +
@@ -353,6 +355,41 @@ class NotificationsScreen extends StatelessWidget {
                     subTab: 0,
                     mineFilter: 'rejected',
                   ),
+                ),
+              ),
+
+            if (showGiaoAnMissing)
+              Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                color: isDark
+                    ? const Color(0xFF422006)
+                    : const Color(0xFFFFFBEB),
+                child: ListTile(
+                  leading: Icon(
+                    Icons.warning_amber_rounded,
+                    color: isDark
+                        ? const Color(0xFFFCD34D)
+                        : const Color(0xFFD97706),
+                  ),
+                  title: Text(
+                    'Tuần ${data.giaoAnMissingWeekNum} còn thiếu ${data.giaoAnMissingSubjects.length} giáo án (theo LBG)',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: isDark
+                          ? const Color(0xFFFEF3C7)
+                          : const Color(0xFF78350F),
+                    ),
+                  ),
+                  subtitle: Text(
+                    data.giaoAnMissingSubjects.join(', '),
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                  trailing: TextButton(
+                    onPressed: () => onJumpToGiaoAn(subTab: 0),
+                    child: const Text('Mở ngay'),
+                  ),
+                  onTap: () => onJumpToGiaoAn(subTab: 0),
                 ),
               ),
 
