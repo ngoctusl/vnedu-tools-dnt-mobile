@@ -6011,6 +6011,12 @@ class FaceEmbedder(context: Context) {
         val filePath: String = ""
     )
 
+    data class BatchFaceInput(
+        val face: Face?,
+        val rect: Rect,
+        val kps5: FloatArray? = null
+    )
+
     data class ScrfdFace(
         val box: Rect,
         val kps5: FloatArray,
@@ -6082,20 +6088,33 @@ class FaceEmbedder(context: Context) {
             return null
         }
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-        // Không dùng XNNPACK cho mô hình FP16 trên Android (ORT 1.20 CPU EP dùng sẵn ARMv8.2 FP16 MLAS)
-        val optLevels = listOf(
-            OrtSession.SessionOptions.OptLevel.ALL_OPT,
-            OrtSession.SessionOptions.OptLevel.BASIC_OPT,
-            OrtSession.SessionOptions.OptLevel.NO_OPT
-        )
+        // Chỉ bật XNNPACK cho mô hình FP32 (w600k_mbf.onnx ~2x nhanh hơn trên ARM NEON); mô hình FP16 chạy thẳng CPU EP (MLAS)
+        val isFp16Model = f.name.contains("fp16", ignoreCase = true) || modelId == "adaface_ir50_wf4m"
+        val configs = if (!isFp16Model) {
+            listOf(
+                Pair(true, OrtSession.SessionOptions.OptLevel.ALL_OPT),
+                Pair(false, OrtSession.SessionOptions.OptLevel.ALL_OPT),
+                Pair(false, OrtSession.SessionOptions.OptLevel.BASIC_OPT),
+                Pair(false, OrtSession.SessionOptions.OptLevel.NO_OPT)
+            )
+        } else {
+            listOf(
+                Pair(false, OrtSession.SessionOptions.OptLevel.ALL_OPT),
+                Pair(false, OrtSession.SessionOptions.OptLevel.BASIC_OPT),
+                Pair(false, OrtSession.SessionOptions.OptLevel.NO_OPT)
+            )
+        }
         var lastErr: Throwable? = null
-        for (lvl in optLevels) {
+        for ((useXnn, lvl) in configs) {
             var opts: OrtSession.SessionOptions? = null
             try {
                 opts = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(threads)
                     setInterOpNumThreads(1)
                     setOptimizationLevel(lvl)
+                    if (useXnn) {
+                        addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
+                    }
                 }
                 val session = env.createSession(f.absolutePath, opts)
                 try { existing?.close() } catch (_: Throwable) {}
@@ -6560,6 +6579,183 @@ class FaceEmbedder(context: Context) {
     }
 
     @Synchronized
+    fun warmup(specs: List<ModelSpec>) {
+        for (spec in specs) {
+            try {
+                getOrLoadOnnxSession(spec.id, spec.filePath)
+            } catch (_: Throwable) {}
+        }
+    }
+
+    private fun runOnnxArcFaceBatchInference(
+        env: OrtEnvironment,
+        session: OrtSession,
+        modelId: String,
+        pixelsList: List<IntArray>,
+        w: Int,
+        h: Int,
+        flipHorizontal: Boolean
+    ): List<FloatArray?>? {
+        val batchSize = pixelsList.size
+        if (batchSize < 2) return null
+        val isUint8Nhwc = modelId == "adaface_ir18_wf4m"
+        val isFloatNhwc = modelId == "ghostfacenet_v2"
+        if (isUint8Nhwc || isFloatNhwc) return null
+
+        val hw = w * h
+        val stridePerSample = 3 * hw
+        val inputName = session.inputNames.firstOrNull() ?: return null
+        val isRaw0to255Nchw = modelId == "edgeface_s"
+        val isBgr = modelId == "adaface_ir50"
+
+        var tensor: OnnxTensor? = null
+        var result: OrtSession.Result? = null
+        return try {
+            val data = FloatArray(batchSize * stridePerSample)
+            for (b in 0 until batchSize) {
+                val pixels = pixelsList[b]
+                val base = b * stridePerSample
+                for (y in 0 until h) {
+                    val rowOffset = y * w
+                    for (x in 0 until w) {
+                        val srcX = if (flipHorizontal) (w - 1 - x) else x
+                        val px = pixels[rowOffset + srcX]
+                        val outIdx = rowOffset + x
+                        val rRaw = ((px shr 16) and 0xFF).toFloat()
+                        val gRaw = ((px shr 8) and 0xFF).toFloat()
+                        val bRaw = (px and 0xFF).toFloat()
+                        val r = if (isRaw0to255Nchw) rRaw else (rRaw - 127.5f) / 127.5f
+                        val g = if (isRaw0to255Nchw) gRaw else (gRaw - 127.5f) / 127.5f
+                        val bl = if (isRaw0to255Nchw) bRaw else (bRaw - 127.5f) / 127.5f
+                        if (isBgr) {
+                            data[base + outIdx] = bl
+                            data[base + hw + outIdx] = g
+                            data[base + 2 * hw + outIdx] = r
+                        } else {
+                            data[base + outIdx] = r
+                            data[base + hw + outIdx] = g
+                            data[base + 2 * hw + outIdx] = bl
+                        }
+                    }
+                }
+            }
+            tensor = OnnxTensor.createTensor(
+                env,
+                FloatBuffer.wrap(data),
+                longArrayOf(batchSize.toLong(), 3L, h.toLong(), w.toLong())
+            )
+            result = session.run(Collections.singletonMap(inputName, tensor))
+            val rawOut = result.get(0).value
+            when (rawOut) {
+                is Array<*> -> {
+                    if (rawOut.size != batchSize) return null
+                    val outList = ArrayList<FloatArray?>(batchSize)
+                    for (b in 0 until batchSize) {
+                        val vec = rawOut[b] as? FloatArray
+                        outList.add(if (vec != null && vec.size >= 32) l2Normalize(vec) else null)
+                    }
+                    outList
+                }
+                is FloatArray -> {
+                    if (rawOut.size % batchSize != 0) return null
+                    val dim = rawOut.size / batchSize
+                    if (dim < 32) return null
+                    val outList = ArrayList<FloatArray?>(batchSize)
+                    for (b in 0 until batchSize) {
+                        val slice = FloatArray(dim)
+                        System.arraycopy(rawOut, b * dim, slice, 0, dim)
+                        outList.add(l2Normalize(slice))
+                    }
+                    outList
+                }
+                else -> null
+            }
+        } catch (_: Throwable) {
+            null
+        } finally {
+            try { result?.close() } catch (_: Throwable) {}
+            try { tensor?.close() } catch (_: Throwable) {}
+        }
+    }
+
+    @Synchronized
+    fun extractBatchEmbeddings(
+        bitmap: Bitmap,
+        items: List<BatchFaceInput>,
+        spec: ModelSpec,
+        useFlipTta: Boolean = false
+    ): List<FloatArray?> {
+        if (items.isEmpty()) return emptyList()
+        val session = getOrLoadOnnxSession(spec.id, spec.filePath) ?: return List(items.size) { null }
+        val env = ortEnv ?: return List(items.size) { null }
+
+        val validIdx = ArrayList<Int>(items.size)
+        val validPixels = ArrayList<IntArray>(items.size)
+        for (i in items.indices) {
+            val item = items[i]
+            val aligned = createAlignedFaceBitmap(bitmap, item.face, item.rect, 112, 112, isArcFace = true, kps5 = item.kps5)
+            if (aligned != null) {
+                val px = IntArray(112 * 112)
+                aligned.getPixels(px, 0, 112, 0, 0, 112, 112)
+                enhanceAlignedPixels(px, 112, 112)
+                try { aligned.recycle() } catch (_: Throwable) {}
+                validIdx.add(i)
+                validPixels.add(px)
+            }
+        }
+
+        val out = MutableList<FloatArray?>(items.size) { null }
+        if (validPixels.isEmpty()) return out
+
+        val batchV1 = if (validPixels.size >= 2) {
+            runOnnxArcFaceBatchInference(env, session, spec.id, validPixels, 112, 112, false)
+        } else {
+            null
+        }
+
+        if (batchV1 != null && batchV1.size == validPixels.size) {
+            val batchV2 = if (useFlipTta) {
+                runOnnxArcFaceBatchInference(env, session, spec.id, validPixels, 112, 112, true)
+            } else {
+                null
+            }
+            for (k in validIdx.indices) {
+                val v1 = batchV1[k] ?: continue
+                if (batchV2 != null && k < batchV2.size) {
+                    val v2 = batchV2[k]
+                    if (v2 != null && v2.size == v1.size) {
+                        val merged = FloatArray(v1.size)
+                        for (j in v1.indices) merged[j] = v1[j] + v2[j]
+                        out[validIdx[k]] = l2Normalize(merged)
+                        continue
+                    }
+                }
+                out[validIdx[k]] = v1
+            }
+            return out
+        }
+
+        // Fallback an toàn từng khuôn mặt nếu mô hình không hỗ trợ batch động
+        for (k in validIdx.indices) {
+            val px = validPixels[k]
+            val v1 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, false) ?: continue
+            if (!useFlipTta) {
+                out[validIdx[k]] = v1
+            } else {
+                val v2 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, true)
+                if (v2 != null && v2.size == v1.size) {
+                    val merged = FloatArray(v1.size)
+                    for (j in v1.indices) merged[j] = v1[j] + v2[j]
+                    out[validIdx[k]] = l2Normalize(merged)
+                } else {
+                    out[validIdx[k]] = v1
+                }
+            }
+        }
+        return out
+    }
+
+    @Synchronized
     fun extractSingleModelEmbedding(
         bitmap: Bitmap,
         face: Face?,
@@ -6744,6 +6940,7 @@ import android.widget.Toast
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
 import android.view.Surface
+import com.google.android.gms.tasks.Task
 import com.google.android.gms.tasks.Tasks
 import androidx.activity.ComponentActivity
 import androidx.camera.core.AspectRatio
@@ -6759,6 +6956,7 @@ import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceLandmark
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import androidx.camera.lifecycle.ProcessCameraProvider
@@ -6958,6 +7156,11 @@ class FaceScanActivity : ComponentActivity() {
         students = filterStudentsByClass(allStudents, classFilter)
 
         embedder = FaceEmbedder(applicationContext)
+        // Nạp sẵn mô hình Lite vào RAM ở nền ngay khi mở màn hình quét để chụp/chọn ảnh chạy tức thì
+        val warmupSpecs = listOf(fastPrimaryModel()).map { FaceEmbedder.ModelSpec(it.id, it.filePath) }
+        Thread({
+            try { embedder?.warmup(warmupSpecs) } catch (_: Throwable) {}
+        }, "face-warmup").apply { isDaemon = true }.start()
         fastDetector = FaceDetection.getClient(
             FaceDetectorOptions.Builder()
                 .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
@@ -8497,42 +8700,68 @@ class FaceScanActivity : ComponentActivity() {
             val tileH = (h * 0.58f).toInt().coerceAtLeast(320)
             val xs = listOf(0, (w - tileW).coerceAtLeast(0))
             val ys = listOf(0, (h - tileH).coerceAtLeast(0))
-            for (ty in ys) {
-                for (tx in xs) {
-                    var tileBmp: Bitmap? = null
-                    var upBmp: Bitmap? = null
-                    try {
-                        tileBmp = Bitmap.createBitmap(bmp, tx, ty, tileW, tileH)
-                        val shortSide = min(tileW, tileH)
-                        val upScale = if (shortSide < 900) (900f / shortSide.toFloat()).coerceAtMost(2.0f) else 1.0f
-                        val workBmp = if (upScale > 1.08f) {
-                            upBmp = Bitmap.createScaledBitmap(tileBmp, (tileW * upScale).toInt(), (tileH * upScale).toInt(), true)
-                            upBmp
-                        } else {
-                            tileBmp
+            data class PendingTile(
+                val tx: Int,
+                val ty: Int,
+                val upScale: Float,
+                val tileBmp: Bitmap,
+                val upBmp: Bitmap?,
+                val task: Task<List<Face>>
+            )
+            val pendingTiles = ArrayList<PendingTile>(4)
+            try {
+                // Bắn song song cả 4 góc vào ML Kit thay vì chờ tuần tự từng góc (giảm ~3x thời gian phát hiện mặt)
+                for (ty in ys) {
+                    for (tx in xs) {
+                        var tileBmp: Bitmap? = null
+                        var upBmp: Bitmap? = null
+                        try {
+                            tileBmp = Bitmap.createBitmap(bmp, tx, ty, tileW, tileH)
+                            val shortSide = min(tileW, tileH)
+                            val upScale = if (shortSide < 900) (900f / shortSide.toFloat()).coerceAtMost(2.0f) else 1.0f
+                            val workBmp = if (upScale > 1.08f) {
+                                upBmp = Bitmap.createScaledBitmap(tileBmp, (tileW * upScale).toInt(), (tileH * upScale).toInt(), true)
+                                upBmp
+                            } else {
+                                tileBmp
+                            }
+                            val task = det.process(InputImage.fromBitmap(workBmp, 0))
+                            pendingTiles.add(PendingTile(tx, ty, upScale, tileBmp, upBmp, task))
+                        } catch (_: Throwable) {
+                            try { upBmp?.recycle() } catch (_: Throwable) {}
+                            try { tileBmp?.recycle() } catch (_: Throwable) {}
                         }
-                        val tileFaces = Tasks.await(det.process(InputImage.fromBitmap(workBmp, 0)), 2500, TimeUnit.MILLISECONDS)
+                    }
+                }
+                if (pendingTiles.isNotEmpty()) {
+                    try {
+                        Tasks.await(Tasks.whenAllComplete(pendingTiles.map { it.task }), 3500, TimeUnit.MILLISECONDS)
+                    } catch (_: Throwable) {}
+                    for (pt in pendingTiles) {
+                        if (!pt.task.isSuccessful) continue
+                        val tileFaces = pt.task.result ?: continue
                         for (tf in tileFaces) {
                             val tb = tf.boundingBox
                             val mapped = Rect(
-                                (tx + tb.left / upScale).toInt().coerceIn(0, w),
-                                (ty + tb.top / upScale).toInt().coerceIn(0, h),
-                                (tx + tb.right / upScale).toInt().coerceIn(0, w),
-                                (ty + tb.bottom / upScale).toInt().coerceIn(0, h)
+                                (pt.tx + tb.left / pt.upScale).toInt().coerceIn(0, w),
+                                (pt.ty + tb.top / pt.upScale).toInt().coerceIn(0, h),
+                                (pt.tx + tb.right / pt.upScale).toInt().coerceIn(0, w),
+                                (pt.ty + tb.bottom / pt.upScale).toInt().coerceIn(0, h)
                             )
                             if (mapped.width() < 16 || mapped.height() < 16) continue
                             val dup = merged.any { computeRectIoU(it.box, mapped) > 0.34f }
                             if (!dup) {
                                 // Map landmark từ hệ tọa độ tile về hệ tọa độ ảnh gốc fullBmp; KHÔNG truyền raw tile Face `tf`
-                                val k5 = mapFaceLandmarksToKps5(tf, tx.toFloat(), ty.toFloat(), upScale)
+                                val k5 = mapFaceLandmarksToKps5(tf, pt.tx.toFloat(), pt.ty.toFloat(), pt.upScale)
                                 merged.add(DetectedFaceRef(mapped, null, k5))
                             }
                         }
-                    } catch (_: Throwable) {
-                    } finally {
-                        try { upBmp?.recycle() } catch (_: Throwable) {}
-                        try { tileBmp?.recycle() } catch (_: Throwable) {}
                     }
+                }
+            } finally {
+                for (pt in pendingTiles) {
+                    try { pt.upBmp?.recycle() } catch (_: Throwable) {}
+                    try { pt.tileBmp.recycle() } catch (_: Throwable) {}
                 }
             }
         }
@@ -8634,21 +8863,67 @@ class FaceScanActivity : ComponentActivity() {
                 lastFrozenImgW = imgW
                 lastFrozenImgH = imgH
 
-                // Pha 1 siêu nhanh: chạy đúng 1 lượt Lite cho tất cả khuôn mặt (tận dụng kps5 đã ánh xạ, không lặp zoom ML Kit 2 lần)
+                // Pha 1 siêu nhanh: chạy Batch ONNX (8 mặt/lượt) + đẩy tên lên UI cuốn chiếu ngay sau mỗi lô
                 val lockedCertainFaces = BooleanArray(limited.size)
-                if (students.isNotEmpty()) {
-                    for (i in limited.indices) {
+                val batchSize = 8
+                if (students.isNotEmpty() && limited.isNotEmpty()) {
+                    var start = 0
+                    while (start < limited.size) {
                         if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
-                        val ref = limited[i]
-                        val fastVec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, primarySpec, false, det, ref.kps5)
-                        if (fastVec != null) {
-                            faceVecsList[i][primary.id] = fastVec
-                            val (cert1, top1, score1) = matchTopCandidatesMulti(faceVecsList[i])
-                            val margin1 = if (top1.size >= 2) (score1 - top1[1].score) else 1.0f
-                            if (cert1 && score1 >= 0.62f && margin1 >= 0.10f) {
-                                lockedCertainFaces[i] = true
+                        val end = min(start + batchSize, limited.size)
+                        val batchIndices = ArrayList<Int>(end - start)
+                        val batchInputs = ArrayList<FaceEmbedder.BatchFaceInput>(end - start)
+                        val zoomFallbackIndices = ArrayList<Int>()
+                        for (i in start until end) {
+                            val ref = limited[i]
+                            val minDim = min(ref.box.width(), ref.box.height())
+                            if (ref.kps5 == null && minDim in 14..119) {
+                                zoomFallbackIndices.add(i)
+                            } else {
+                                batchIndices.add(i)
+                                batchInputs.add(FaceEmbedder.BatchFaceInput(ref.face, ref.box, ref.kps5))
                             }
                         }
+                        if (batchInputs.isNotEmpty()) {
+                            val batchVecs = emb.extractBatchEmbeddings(bmp, batchInputs, primarySpec, useFlipTta = false)
+                            for (k in batchIndices.indices) {
+                                val idx = batchIndices[k]
+                                val fastVec = batchVecs.getOrNull(k)
+                                if (fastVec != null) {
+                                    faceVecsList[idx][primary.id] = fastVec
+                                    val (cert1, top1, score1) = matchTopCandidatesMulti(faceVecsList[idx])
+                                    val margin1 = if (top1.size >= 2) (score1 - top1[1].score) else 1.0f
+                                    if (cert1 && score1 >= 0.62f && margin1 >= 0.10f) {
+                                        lockedCertainFaces[idx] = true
+                                    }
+                                }
+                            }
+                        }
+                        for (idx in zoomFallbackIndices) {
+                            if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
+                            val ref = limited[idx]
+                            val fastVec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, primarySpec, false, det, ref.kps5)
+                            if (fastVec != null) {
+                                faceVecsList[idx][primary.id] = fastVec
+                                val (cert1, top1, score1) = matchTopCandidatesMulti(faceVecsList[idx])
+                                val margin1 = if (top1.size >= 2) (score1 - top1[1].score) else 1.0f
+                                if (cert1 && score1 >= 0.62f && margin1 >= 0.10f) {
+                                    lockedCertainFaces[idx] = true
+                                }
+                            }
+                        }
+                        // Hiện tên cuốn chiếu ngay sau mỗi lô 8 mặt để người dùng thấy kết quả tức thì
+                        if (end < limited.size) {
+                            val (streamResults, _, _) = buildOverlayFacesForVecs(limited, faceVecsList)
+                            val doneSoFar = end
+                            val totalFaces = limited.size
+                            runOnUiThread {
+                                if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@runOnUiThread
+                                applyOverlayAndChips(streamResults, imgW, imgH, true)
+                                hintText.text = "Đang nhận diện nhanh ($doneSoFar/$totalFaces)..."
+                            }
+                        }
+                        start = end
                     }
                 }
 
@@ -8671,31 +8946,65 @@ class FaceScanActivity : ComponentActivity() {
                     }
                 }
 
-                // Pha 2 (Cascade thông minh): bỏ qua mặt đã chắc chắn tuyệt đối ở Pha 1, chỉ chạy mô hình nặng cho mặt phân vân
+                // Pha 2 (Cascade thông minh theo Batch): bỏ qua mặt đã chắc chắn tuyệt đối ở Pha 1, chỉ chạy Batch cho mặt phân vân
                 if (extraModels.isNotEmpty() && needRefineCount > 0 && limited.isNotEmpty() && students.isNotEmpty()) {
                     for ((mIdx, extra) in extraModels.withIndex()) {
                         if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
                         val spec = FaceEmbedder.ModelSpec(extra.id, extra.filePath)
+                        val uncertainIndices = limited.indices.filter { !lockedCertainFaces[it] }
                         var updatedAny = false
-                        for (i in limited.indices) {
+                        var uStart = 0
+                        while (uStart < uncertainIndices.size) {
                             if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
-                            if (lockedCertainFaces[i]) continue
-                            val ref = limited[i]
-                            val vec1 = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, spec, false, det, ref.kps5)
-                            if (vec1 != null) {
-                                faceVecsList[i][extra.id] = vec1
-                                updatedAny = true
-                                val (cNow, tNow, sNow) = matchTopCandidatesMulti(faceVecsList[i])
-                                val mNow = if (tNow.size >= 2) (sNow - tNow[1].score) else 1.0f
-                                if (cNow && sNow >= 0.62f && mNow >= 0.10f) {
-                                    lockedCertainFaces[i] = true
-                                } else {
-                                    val vecTta = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, spec, true, det, ref.kps5)
-                                    if (vecTta != null) {
-                                        faceVecsList[i][extra.id] = vecTta
+                            val uEnd = min(uStart + batchSize, uncertainIndices.size)
+                            val chunkIndices = uncertainIndices.subList(uStart, uEnd)
+                            val chunkInputs = chunkIndices.map { idx ->
+                                val ref = limited[idx]
+                                FaceEmbedder.BatchFaceInput(ref.face, ref.box, ref.kps5)
+                            }
+                            val chunkVecs = emb.extractBatchEmbeddings(bmp, chunkInputs, spec, useFlipTta = false)
+                            val ttaIndices = ArrayList<Int>()
+                            for (k in chunkIndices.indices) {
+                                val idx = chunkIndices[k]
+                                val vec1 = chunkVecs.getOrNull(k)
+                                if (vec1 != null) {
+                                    faceVecsList[idx][extra.id] = vec1
+                                    updatedAny = true
+                                    val (cNow, tNow, sNow) = matchTopCandidatesMulti(faceVecsList[idx])
+                                    val mNow = if (tNow.size >= 2) (sNow - tNow[1].score) else 1.0f
+                                    if (cNow && sNow >= 0.62f && mNow >= 0.10f) {
+                                        lockedCertainFaces[idx] = true
+                                    } else {
+                                        ttaIndices.add(idx)
                                     }
                                 }
                             }
+                            if (ttaIndices.isNotEmpty()) {
+                                if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
+                                val ttaInputs = ttaIndices.map { idx ->
+                                    val ref = limited[idx]
+                                    FaceEmbedder.BatchFaceInput(ref.face, ref.box, ref.kps5)
+                                }
+                                val ttaVecs = emb.extractBatchEmbeddings(bmp, ttaInputs, spec, useFlipTta = true)
+                                for (k in ttaIndices.indices) {
+                                    val vecTta = ttaVecs.getOrNull(k)
+                                    if (vecTta != null) {
+                                        faceVecsList[ttaIndices[k]][extra.id] = vecTta
+                                        updatedAny = true
+                                    }
+                                }
+                            }
+                            if (updatedAny && uEnd < uncertainIndices.size) {
+                                val (streamRefined, _, _) = buildOverlayFacesForVecs(limited, faceVecsList)
+                                val doneU = uEnd
+                                val totalU = uncertainIndices.size
+                                runOnUiThread {
+                                    if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@runOnUiThread
+                                    applyOverlayAndChips(streamRefined, imgW, imgH, true)
+                                    hintText.text = "Đang tinh chỉnh ${extra.name} ($doneU/$totalU)..."
+                                }
+                            }
+                            uStart = uEnd
                         }
                         if (!updatedAny) continue
                         if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
