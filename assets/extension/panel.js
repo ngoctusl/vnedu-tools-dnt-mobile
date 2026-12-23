@@ -6124,6 +6124,20 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (hasChromeRuntime) {
         chrome.runtime.onMessage.addListener((msg) => {
+            if (msg && msg.action === 'KYSO_LBG_SIGN_STATUS') {
+                if (lbgStatus && msg.status) lbgStatus.textContent = String(msg.status);
+                if (msg.done && !msg.isError) {
+                    loadLbgFolderFilesInline(false);
+                    checkLbgApprovalStatus(false);
+                }
+                return;
+            }
+            if (msg && msg.action === 'KYSO_FOLDER_FILE_SIGNED') {
+                if (lbgStatus) lbgStatus.textContent = '✅ Đã ký số SmartCA thành công! Đang cập nhật danh sách...';
+                loadLbgFolderFilesInline(false);
+                checkLbgApprovalStatus(false);
+                return;
+            }
             if (msg && msg.action === 'DAY_THAY_PROGRESS') {
                 const total = Math.max(1, Number(msg.total) || 1);
                 const done = Math.min(total, Number(msg.done) || 0);

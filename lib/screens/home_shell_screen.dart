@@ -4671,6 +4671,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                   _currentTab = 6;
                 });
               },
+              onJumpToLbgExport: () {
+                _openAppFeature('lbg', 'Xuất Lịch báo giảng');
+              },
               onJumpToAccounts: () => setState(() => _currentTab = 4),
               onToggleLockScreenTodo: (val) async {
                 if (val) {

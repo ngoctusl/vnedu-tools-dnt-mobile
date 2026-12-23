@@ -277,7 +277,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
     return _days.isNotEmpty ? _days[0] : null;
   }
 
-  Future<void> _initData() async {
+  Future<void> _initData({bool forceRefresh = false}) async {
     if (_loadingInit) return;
     setState(() {
       _loadingInit = true;
@@ -285,7 +285,10 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
     });
     await _loadScheduleState();
     try {
-      final res = await widget.onBridgeCall('MOBILE_DIEM_DANH_INIT', {});
+      final res = await widget.onBridgeCall(
+        'MOBILE_DIEM_DANH_INIT',
+        forceRefresh ? {'forceRefresh': true} : {},
+      );
       if (!mounted) return;
       if (res['ok'] != true) {
         setState(() {
@@ -2028,7 +2031,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
                 spacing: 10,
                 children: [
                   FilledButton.icon(
-                    onPressed: _initData,
+                    onPressed: () => _initData(forceRefresh: true),
                     icon: const Icon(Icons.refresh_rounded, size: 18),
                     label: const Text('Thử lại'),
                   ),

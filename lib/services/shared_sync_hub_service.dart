@@ -165,6 +165,21 @@ class SharedSyncHubService {
     return Map<String, dynamic>.from(src);
   }
 
+  bool _shouldCacheResponse(String action, Map<String, dynamic> res) {
+    if (res['ok'] != true && res['success'] != true) return false;
+    switch (action) {
+      case 'MOBILE_DIEM_DANH_INIT':
+      case 'MOBILE_DIEM_DANH_GET_LOPS':
+        return res['lops'] is List && (res['lops'] as List).isNotEmpty;
+      case 'MOBILE_HS_GET_CLASSES':
+        return res['classes'] is List && (res['classes'] as List).isNotEmpty;
+      case 'MOBILE_LBG_GET_WEEKS':
+        return res['weeks'] is List && (res['weeks'] as List).isNotEmpty;
+      default:
+        return true;
+    }
+  }
+
   /// Thực thi lệnh đọc có cache TTL + gộp yêu cầu trùng đang chạy (In-flight Deduplication).
   Future<Map<String, dynamic>> runOrDedupe({
     required String action,
@@ -198,7 +213,7 @@ class SharedSyncHubService {
     _inFlight[key] = future;
     try {
       final res = await future;
-      if (res['ok'] == true || res['success'] == true) {
+      if (_shouldCacheResponse(action, res)) {
         _cache[key] = _HubCacheEntry(
           data: _cloneMap(res),
           savedAt: DateTime.now(),

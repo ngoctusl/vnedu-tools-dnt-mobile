@@ -11,6 +11,7 @@ class NotificationsScreen extends StatelessWidget {
   final Future<void> Function() onSyncOfflineData;
   final void Function(int tuan, int thuNum) onJumpToTimetable;
   final VoidCallback onJumpToKhdhIssues;
+  final VoidCallback onJumpToLbgExport;
   final VoidCallback onJumpToAccounts;
   final VoidCallback onJumpToKySoSdb;
   final void Function({int subTab, String? mineFilter, bool autoSelectAll}) onJumpToGiaoAn;
@@ -28,6 +29,7 @@ class NotificationsScreen extends StatelessWidget {
     required this.onSyncOfflineData,
     required this.onJumpToTimetable,
     required this.onJumpToKhdhIssues,
+    required this.onJumpToLbgExport,
     required this.onJumpToAccounts,
     required this.onJumpToKySoSdb,
     required this.onJumpToGiaoAn,
@@ -498,7 +500,7 @@ class NotificationsScreen extends StatelessWidget {
                     style: const TextStyle(fontSize: 12),
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
-                  onTap: onJumpToKhdhIssues,
+                  onTap: onJumpToLbgExport,
                 ),
               ),
             if (filteredPpctIssueCount > 0)

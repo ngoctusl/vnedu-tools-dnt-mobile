@@ -2793,7 +2793,7 @@
             return { userid: '', seri: '' };
         };
 
-        const openTemplateKySoSmartCA = (fileMeta, smartCaCfg, onCloseCallback = null) => {
+        const openTemplateKySoSmartCA = (fileMeta, smartCaCfg, onCloseCallback = null, silentBackground = false) => {
             const fid = String(fileMeta.id || '');
             const pdfSameOriginUrl = String(fileMeta.url_file || '').trim();
             const pdfObjUrl = String(fileMeta.url_obj || '').trim();
@@ -2808,7 +2808,9 @@
 
             const scOverlay = document.createElement('div');
             scOverlay.id = 'vnedu-dnt-smartca-modal';
-            scOverlay.style.cssText = 'position:fixed;inset:0;background:rgba(15,23,42,0.72);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:14px;font-family:"Segoe UI",Arial,sans-serif;';
+            scOverlay.style.cssText = silentBackground
+                ? 'position:fixed;left:-10000px;top:0;width:1100px;height:900px;opacity:0;pointer-events:none;z-index:-1;display:flex;align-items:center;justify-content:center;'
+                : 'position:fixed;inset:0;background:rgba(15,23,42,0.72);z-index:2147483647;display:flex;align-items:center;justify-content:center;padding:14px;font-family:"Segoe UI",Arial,sans-serif;';
 
             const scCard = document.createElement('div');
             scCard.style.cssText = 'background:#ffffff;border-radius:10px;width:97vw;height:94vh;display:flex;flex-direction:column;box-shadow:0 24px 60px rgba(0,0,0,0.48);overflow:hidden;border:2px solid #2563eb;';
@@ -2832,7 +2834,24 @@
             const statusEl = scCard.querySelector('#vnedu-dnt-smartca-status');
             const autoPlaceBtn = scCard.querySelector('#vnedu-dnt-smartca-autoplace');
 
-            const setScStatus = (txt) => { if (statusEl) statusEl.textContent = txt; };
+            const relayLbgSignStatus = (txt, done = false, isError = false) => {
+                try {
+                    if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
+                        chrome.runtime.sendMessage({
+                            action: 'KYSO_LBG_SIGN_STATUS',
+                            fileId: fid,
+                            folderId,
+                            status: String(txt || ''),
+                            done: done === true,
+                            isError: isError === true
+                        }, () => {});
+                    }
+                } catch (_) {}
+            };
+            const setScStatus = (txt) => {
+                if (statusEl) statusEl.textContent = txt;
+                if (silentBackground) relayLbgSignStatus(txt, false, false);
+            };
 
             const injectHelperIntoSmartCaFrame = () => {
                 return new Promise((resolve) => {
@@ -2875,7 +2894,11 @@
                     </div>
                 `;
                 cfOverlay.appendChild(cfBox);
-                document.body.appendChild(cfOverlay);
+                if (!silentBackground) {
+                    document.body.appendChild(cfOverlay);
+                } else {
+                    relayLbgSignStatus('📱 Đang mở VNPT SmartCA & chờ xác nhận...', false, false);
+                }
 
                 const closeXBtn = cfBox.querySelector('#vnedu-dnt-cf-x');
                 const cfStatus = cfBox.querySelector('#vnedu-dnt-cf-status');
@@ -2971,6 +2994,7 @@
                         if (checkOk && waitConfirm !== '1' && curSignedCount > initialSignedCount) {
                             cfStatus.style.color = '#047857';
                             cfStatus.textContent = '✅ Đã xác nhận trên SmartCA & tải file ký số thành công!';
+                            if (silentBackground) relayLbgSignStatus('✅ Đã ký số SmartCA thành công!', true, false);
                             try {
                                 if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
                                     chrome.runtime.sendMessage({ action: 'MOBILE_BRING_APP_TO_FOREGROUND' }, () => {});
@@ -2985,10 +3009,12 @@
                             const remSec = Math.max(0, (MAX_POLLS - pollCount) * 2);
                             cfStatus.style.color = '#1d4ed8';
                             cfStatus.textContent = `🔄 Đang chờ xác nhận trên SmartCA... (còn ${remSec}s)`;
+                            if (silentBackground) relayLbgSignStatus(`🔄 Đang chờ xác nhận trên SmartCA... (còn ${remSec}s)`, false, false);
                             pollTimer = setTimeout(() => runCheckOnce(), 2000);
                         } else if (!isClosed) {
                             cfStatus.style.color = '#b45309';
                             cfStatus.textContent = '⏱️ Đã hết 90 giây chờ xác nhận trên SmartCA.';
+                            if (silentBackground) relayLbgSignStatus('⏱️ Đã hết 90 giây chờ xác nhận trên SmartCA.', true, true);
                         }
                     } catch (err) {
                         if (!isClosed) {
@@ -3070,7 +3096,7 @@
                 if (hasTriggeredInitialAutoPlace) return;
                 hasTriggeredInitialAutoPlace = true;
                 setScStatus('⏳ Đang tải trang PDF ký số...');
-                setTimeout(() => { autoPlaceSignatureByName(false); }, 800);
+                setTimeout(() => { autoPlaceSignatureByName(silentBackground); }, 800);
             });
 
             const closeModal = () => {
@@ -3283,7 +3309,7 @@
                             chrome.runtime.sendMessage({ action: 'KYSO_FOLDER_FILE_SIGNED', fileId: fid, folderId }, () => {});
                         }
                     } catch (_) {}
-                });
+                }, true);
                 return { ok: true, fileId: fid, name: fileMeta.name || ('ID ' + fid) };
             } catch (err) {
                 return { ok: false, error: err?.message || 'Lỗi mở giao diện ký số SmartCA.' };

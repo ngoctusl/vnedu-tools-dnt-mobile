@@ -402,7 +402,6 @@ class BackgroundBridgeService {
       }
       const switchToVnEduActions = {
         'OPEN_KE_HOACH_THANG',
-        'SIGN_KYSO_FOLDER_FILE',
         'RUN_API_SIGN',
         'FILL_LBG_NOW',
       };

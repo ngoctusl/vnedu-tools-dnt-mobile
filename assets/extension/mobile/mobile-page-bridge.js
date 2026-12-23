@@ -4288,37 +4288,47 @@
   // SỔ ĐIỂM DANH HỌC SINH (GVCN & GV ĐƯỢC PHÂN QUYỀN)
   // =========================================================================
   async function diemDanhFetchLops(origin, token, uid, year, khoi) {
-    const body = new URLSearchParams({
-      my_token: token,
-      my_user_id: String(uid || ''),
-      app_nam_hoc: String(year),
-      nam_hoc: String(year),
-      khoi: String(khoi || ''),
-      diemTruongId: '0',
-    });
     const url = `${origin}/v5/?call=edu.so_diem_danh.getLopTheoQuyen&app_nam_hoc=${encodeURIComponent(year)}&my_token=${encodeURIComponent(token)}`;
-    const resp = await fetch(url, {
-      method: 'POST',
-      credentials: 'include',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
-        'X-Requested-With': 'XMLHttpRequest',
-      },
-      body: body.toString(),
-    });
-    const txt = await resp.text();
-    let json = null;
-    try { json = JSON.parse(txt); } catch (_) {}
-    const arr = extractList(json);
-    return arr
-      .filter((x) => x && (x.id || x.lop_hoc_id))
-      .map((x) => ({
-        id: String(x.id || x.lop_hoc_id || ''),
-        khoi: String(x.khoi || khoi || ''),
-        ten: String(x.ten || x.ten_lop || '').trim(),
-        is2Buoi: String(x.lop_2buoi_ngay ?? x.is_2buoi ?? '0') === '1',
-        gvcn: String(x.full_name || x.ten_gvcn || '').trim(),
-      }));
+    const tryParams = [
+      { diemTruongId: '0' },
+      { diemTruongId: '' },
+    ];
+    for (const extra of tryParams) {
+      const body = new URLSearchParams({
+        my_token: token,
+        my_user_id: String(uid || ''),
+        app_nam_hoc: String(year),
+        nam_hoc: String(year),
+        khoi: String(khoi || ''),
+        ...extra,
+      });
+      try {
+        const resp = await fetch(url, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/x-www-form-urlencoded; charset=UTF-8',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: body.toString(),
+        });
+        const txt = await resp.text();
+        let json = null;
+        try { json = JSON.parse(txt); } catch (_) {}
+        const arr = extractList(json);
+        const mapped = arr
+          .filter((x) => x && (x.id || x.lop_hoc_id))
+          .map((x) => ({
+            id: String(x.id || x.lop_hoc_id || ''),
+            khoi: String(x.khoi || khoi || ''),
+            ten: String(x.ten || x.ten_lop || '').trim(),
+            is2Buoi: String(x.lop_2buoi_ngay ?? x.is_2buoi ?? '0') === '1',
+            gvcn: String(x.full_name || x.ten_gvcn || '').trim(),
+          }));
+        if (mapped.length > 0) return mapped;
+      } catch (_) {}
+    }
+    return [];
   }
 
   async function diemDanhFetchMonths(origin, token, uid, year, khoi) {
@@ -4383,6 +4393,7 @@
         homeroom = {
           khoi: String(d.khoi || '').trim(),
           lopId: String(d.lop_hoc_id || d.id || '').trim(),
+          ten: String(d.ten_lop || d.ten || '').trim(),
           is2Buoi: String(d.lop_2buoi_ngay ?? '0') === '1',
         };
       }
@@ -4433,6 +4444,37 @@
           }
         } catch (_) {}
       }
+    }
+
+    if (lops.length === 0) {
+      try {
+        const allAuthLops = await diemDanhFetchLops(origin, token, uid, year, '');
+        if (allAuthLops.length > 0) {
+          lops = allAuthLops;
+          if (!selectedKhoi && allAuthLops[0].khoi) {
+            selectedKhoi = allAuthLops[0].khoi;
+          }
+        }
+      } catch (_) {}
+    }
+    if (lops.length === 0 && homeroom && homeroom.lopId) {
+      lops = [{
+        id: homeroom.lopId,
+        khoi: homeroom.khoi || selectedKhoi || '',
+        ten: homeroom.ten || 'Lớp chủ nhiệm',
+        is2Buoi: homeroom.is2Buoi === true,
+        gvcn: '',
+      }];
+      if (!selectedKhoi && homeroom.khoi) selectedKhoi = homeroom.khoi;
+      if (khois.length === 0 && selectedKhoi) {
+        khois = [{ id: selectedKhoi, ten: `Khối ${selectedKhoi}` }];
+      }
+    }
+    if (lops.length === 0) {
+      return {
+        ok: false,
+        error: 'Chưa tải được danh sách lớp điểm danh (hãy kiểm tra phiên đăng nhập vnEdu hoặc quyền sổ điểm danh).',
+      };
     }
 
     let selectedLop = null;
