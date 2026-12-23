@@ -8448,6 +8448,26 @@ class FaceScanActivity : ComponentActivity() {
      * Quét đa tầng kết hợp SCRFD-10G (nếu bật) + tự động zoom ngầm 4 góc chồng lấn (~1.8x)
      * cho ảnh chụp/ảnh thư viện để bắt thêm học sinh ngồi bàn cuối bị bỏ sót ở khung hình rộng 1x.
      */
+    private fun mapFaceLandmarksToKps5(face: Face, offsetX: Float, offsetY: Float, scale: Float): FloatArray? {
+        val lEye = face.getLandmark(FaceLandmark.LEFT_EYE)?.position ?: return null
+        val rEye = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position ?: return null
+        val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position ?: return null
+        val mLeftRaw = face.getLandmark(FaceLandmark.MOUTH_LEFT)?.position ?: return null
+        val mRightRaw = face.getLandmark(FaceLandmark.MOUTH_RIGHT)?.position ?: return null
+        val leftEye = if (lEye.x <= rEye.x) lEye else rEye
+        val rightEye = if (lEye.x <= rEye.x) rEye else lEye
+        val mLeft = if (mLeftRaw.x <= mRightRaw.x) mLeftRaw else mRightRaw
+        val mRight = if (mLeftRaw.x <= mRightRaw.x) mRightRaw else mLeftRaw
+        val inv = if (scale > 0.01f) 1f / scale else 1f
+        return floatArrayOf(
+            offsetX + leftEye.x * inv, offsetY + leftEye.y * inv,
+            offsetX + rightEye.x * inv, offsetY + rightEye.y * inv,
+            offsetX + nose.x * inv, offsetY + nose.y * inv,
+            offsetX + mLeft.x * inv, offsetY + mLeft.y * inv,
+            offsetX + mRight.x * inv, offsetY + mRight.y * inv
+        )
+    }
+
     private fun detectFacesWithSilentZoom(bmp: Bitmap, det: FaceDetector): List<DetectedFaceRef> {
         val merged = mutableListOf<DetectedFaceRef>()
         if (scrfdDetectorPath.isNotEmpty()) {
@@ -8463,7 +8483,10 @@ class FaceScanActivity : ComponentActivity() {
             for (f in fullFaces) {
                 val box = Rect(f.boundingBox)
                 val dup = merged.any { computeRectIoU(it.box, box) > 0.34f }
-                if (!dup) merged.add(DetectedFaceRef(box, f, null))
+                if (!dup) {
+                    val k5 = mapFaceLandmarksToKps5(f, 0f, 0f, 1f)
+                    merged.add(DetectedFaceRef(box, f, k5))
+                }
             }
         } catch (_: Throwable) {}
 
@@ -8500,7 +8523,9 @@ class FaceScanActivity : ComponentActivity() {
                             if (mapped.width() < 16 || mapped.height() < 16) continue
                             val dup = merged.any { computeRectIoU(it.box, mapped) > 0.34f }
                             if (!dup) {
-                                merged.add(DetectedFaceRef(mapped, tf))
+                                // Map landmark từ hệ tọa độ tile về hệ tọa độ ảnh gốc fullBmp; KHÔNG truyền raw tile Face `tf`
+                                val k5 = mapFaceLandmarksToKps5(tf, tx.toFloat(), ty.toFloat(), upScale)
+                                merged.add(DetectedFaceRef(mapped, null, k5))
                             }
                         }
                     } catch (_: Throwable) {
@@ -8609,7 +8634,7 @@ class FaceScanActivity : ComponentActivity() {
                 lastFrozenImgW = imgW
                 lastFrozenImgH = imgH
 
-                // Pha 1 (Tăng tốc Smart Flip-TTA): chạy 1 lượt trước, chỉ chạy thêm lượt lật ngang cho khuôn mặt chưa chắc chắn
+                // Pha 1 siêu nhanh: chạy đúng 1 lượt Lite cho tất cả khuôn mặt (tận dụng kps5 đã ánh xạ, không lặp zoom ML Kit 2 lần)
                 val lockedCertainFaces = BooleanArray(limited.size)
                 if (students.isNotEmpty()) {
                     for (i in limited.indices) {
@@ -8620,19 +8645,8 @@ class FaceScanActivity : ComponentActivity() {
                             faceVecsList[i][primary.id] = fastVec
                             val (cert1, top1, score1) = matchTopCandidatesMulti(faceVecsList[i])
                             val margin1 = if (top1.size >= 2) (score1 - top1[1].score) else 1.0f
-                            if (cert1 && score1 >= 0.64f && margin1 >= 0.11f) {
+                            if (cert1 && score1 >= 0.62f && margin1 >= 0.10f) {
                                 lockedCertainFaces[i] = true
-                            } else {
-                                // Chỉ chạy Flip-TTA (2 lượt) khi mặt còn phân vân / góc nghiêng / mờ
-                                val ttaVec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, primarySpec, true, det, ref.kps5)
-                                if (ttaVec != null) {
-                                    faceVecsList[i][primary.id] = ttaVec
-                                    val (cert2, top2, score2) = matchTopCandidatesMulti(faceVecsList[i])
-                                    val margin2 = if (top2.size >= 2) (score2 - top2[1].score) else 1.0f
-                                    if (cert2 && score2 >= 0.65f && margin2 >= 0.11f) {
-                                        lockedCertainFaces[i] = true
-                                    }
-                                }
                             }
                         }
                     }
