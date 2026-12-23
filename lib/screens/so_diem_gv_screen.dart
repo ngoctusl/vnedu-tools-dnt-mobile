@@ -4866,8 +4866,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     if (scope == 'current') {
       addPair(_selectedSubject, _selectedClass);
     } else if (scope == 'subject_all_classes') {
-      final clsList = _availableClasses.isNotEmpty
-          ? List<String>.from(_availableClasses)
+      final clsList = _displayClasses.isNotEmpty
+          ? List<String>.from(_displayClasses)
           : <String>[_selectedClass];
       clsList.sort(TeacherGradebookService.compareClassNames);
       for (final c in clsList) {
@@ -4876,7 +4876,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     } else if (scope == 'class_all_subjects') {
       final subList = <String>[];
       if (_teachingConfig.subjectClasses.isNotEmpty) {
-        for (final s in _availableSubjects) {
+        for (final s in _displaySubjects) {
           final assigned = _teachingConfig.classesForSubject(s);
           if (assigned.isEmpty || assigned.contains(_selectedClass)) {
             subList.add(s);
@@ -4884,7 +4884,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         }
       }
       if (subList.isEmpty) {
-        subList.addAll(_availableSubjects);
+        subList.addAll(_displaySubjects);
       }
       if (!subList.contains(_selectedSubject) && _selectedSubject.isNotEmpty) {
         subList.insert(0, _selectedSubject);
@@ -4894,8 +4894,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       }
     } else {
       // 'all_taught': Toàn bộ các môn & lớp tôi dạy
-      final subjects = _availableSubjects.isNotEmpty
-          ? List<String>.from(_availableSubjects)
+      final subjects = _displaySubjects.isNotEmpty
+          ? List<String>.from(_displaySubjects)
           : <String>[_selectedSubject];
       for (final s in subjects) {
         final subCls = _teachingConfig.classesForSubject(s);
@@ -5005,20 +5005,20 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
     // Tính số lượng ước tính cho từng phạm vi để hiển thị rõ ràng
     final subjectClassesCount =
-        _availableClasses.isNotEmpty ? _availableClasses.length : 1;
+        _displayClasses.isNotEmpty ? _displayClasses.length : 1;
     final classSubjectsCount = () {
       if (_teachingConfig.subjectClasses.isNotEmpty) {
-        final matched = _availableSubjects.where((s) {
+        final matched = _displaySubjects.where((s) {
           final assigned = _teachingConfig.classesForSubject(s);
           return assigned.isEmpty || assigned.contains(_selectedClass);
         }).length;
         if (matched > 0) return matched;
       }
-      return _availableSubjects.isNotEmpty ? _availableSubjects.length : 1;
+      return _displaySubjects.isNotEmpty ? _displaySubjects.length : 1;
     }();
     final allTaughtCount = () {
       int total = 0;
-      for (final s in _availableSubjects) {
+      for (final s in _displaySubjects) {
         final subCls = _teachingConfig.classesForSubject(s);
         if (subCls.isNotEmpty) {
           total += subCls.length;

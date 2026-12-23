@@ -3289,24 +3289,33 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           return <Map<String, dynamic>>[];
         }
 
-        final r2 = await fetchSdth(2);
-        final r3 = await fetchSdth(3);
-        final seen = <String>{};
-        final pending = <Map<String, dynamic>>[];
-        for (final it in [...r2, ...r3]) {
-          final id = (it['id'] ?? '').toString();
-          if (id.isEmpty || seen.add(id)) pending.add(it);
+        final gvbmItems = await fetchSdth(1);
+        final gvcnItems = await fetchSdth(2);
+        final bghItems = await fetchSdth(3);
+        final names = <String>[];
+        for (final it in gvbmItems) {
+          final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+          if (n.isNotEmpty && !names.contains(n)) names.add(n);
         }
-        final names = pending
-            .map((e) => (e['name'] ?? '').toString().trim())
-            .where((s) => s.isNotEmpty)
-            .take(5)
-            .toList();
+        int gvcnReady = 0;
+        for (final it in gvcnItems) {
+          final st = (it['trang_thai_gvbm'] ?? it['gvbm_done'] ?? '').toString();
+          if (st == '1' || st == 'true' || st.isEmpty) {
+            gvcnReady++;
+            final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+            if (n.isNotEmpty && !names.contains(n)) names.add(n);
+          }
+        }
+        for (final it in bghItems) {
+          final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+          if (n.isNotEmpty && !names.contains(n)) names.add(n);
+        }
         await _offlineCache.saveKySoSdbSummary(
-          pendingCount: pending.length,
-          gvbmCount: r2.length,
-          gvcnCount: r3.length,
-          sampleNames: names,
+          gvbmPendingCount: gvbmItems.length,
+          gvcnReadyCount: gvcnReady,
+          gvcnTotalCount: gvcnItems.length,
+          bghPendingCount: bghItems.length,
+          pendingNames: names,
         );
       }
 
