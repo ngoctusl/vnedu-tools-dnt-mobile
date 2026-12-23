@@ -1692,27 +1692,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
               if (n.isNotEmpty) names.add(n);
             }
-            bool isGvcnAlreadySigned(Map<String, dynamic> it) {
-              final dk = it['gvcn_da_ky'] ?? it['da_ky_gvcn'] ?? it['da_ky'];
-              if (dk == 1 || dk == '1' || dk == true) return true;
-              final st = (it['trang_thai_ky_gvcn'] ?? it['trang_thai_gvcn'] ?? it['trang_thai_ky'] ?? '').toString().trim();
-              if (st == '2' || st.toLowerCase().contains('đã ký')) return true;
-              final nk = (it['ngay_ky_gvcn'] ?? it['thoi_gian_ky_gvcn'] ?? '').toString().trim();
-              if (nk.isNotEmpty && nk != 'null' && nk != '0') return true;
-              return false;
-            }
             for (final it in gvcnItems) {
-              if (isGvcnAlreadySigned(it)) continue;
-              final soMon = (it['so_mon_ky'] ?? '').toString().trim();
-              final parts = soMon.split('/');
-              if (parts.length == 2) {
-                final a = int.tryParse(parts[0].trim()) ?? 0;
-                final b = int.tryParse(parts[1].trim()) ?? 0;
-                if (b > 0 && a >= b) {
-                  gvcnReadyCount++;
-                  final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
-                  if (n.isNotEmpty && !names.contains(n)) names.add(n);
-                }
+              if (_isGvcnSdbItemReady(it)) {
+                gvcnReadyCount++;
+                final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+                if (n.isNotEmpty && !names.contains(n)) names.add(n);
               }
             }
             for (final it in bghItems) {
@@ -1962,27 +1946,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
             if (n.isNotEmpty) names.add(n);
           }
-          bool isGvcnAlreadySigned(Map<String, dynamic> it) {
-            final dk = it['gvcn_da_ky'] ?? it['da_ky_gvcn'] ?? it['da_ky'];
-            if (dk == 1 || dk == '1' || dk == true) return true;
-            final st = (it['trang_thai_ky_gvcn'] ?? it['trang_thai_gvcn'] ?? it['trang_thai_ky'] ?? '').toString().trim();
-            if (st == '2' || st.toLowerCase().contains('đã ký')) return true;
-            final nk = (it['ngay_ky_gvcn'] ?? it['thoi_gian_ky_gvcn'] ?? '').toString().trim();
-            if (nk.isNotEmpty && nk != 'null' && nk != '0') return true;
-            return false;
-          }
           for (final it in gvcnItems) {
-            if (isGvcnAlreadySigned(it)) continue;
-            final soMon = (it['so_mon_ky'] ?? '').toString().trim();
-            final parts = soMon.split('/');
-            if (parts.length == 2) {
-              final a = int.tryParse(parts[0].trim()) ?? 0;
-              final b = int.tryParse(parts[1].trim()) ?? 0;
-              if (b > 0 && a >= b) {
-                gvcnReadyCount++;
-                final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
-                if (n.isNotEmpty && !names.contains(n)) names.add(n);
-              }
+            if (_isGvcnSdbItemReady(it)) {
+              gvcnReadyCount++;
+              final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+              if (n.isNotEmpty && !names.contains(n)) names.add(n);
             }
           }
           for (final it in bghItems) {
@@ -3299,8 +3267,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         }
         int gvcnReady = 0;
         for (final it in gvcnItems) {
-          final st = (it['trang_thai_gvbm'] ?? it['gvbm_done'] ?? '').toString();
-          if (st == '1' || st == 'true' || st.isEmpty) {
+          if (_isGvcnSdbItemReady(it)) {
             gvcnReady++;
             final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
             if (n.isNotEmpty && !names.contains(n)) names.add(n);
@@ -3333,6 +3300,33 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       _isRunningPostLessonAutoSign = false;
       _scheduleNextPostLessonAutoSignTimer();
     }
+  }
+
+  bool _isGvcnSdbItemAlreadySigned(Map<String, dynamic> it) {
+    final dk = it['gvcn_da_ky'] ?? it['da_ky_gvcn'] ?? it['da_ky'];
+    if (dk == 1 || dk == '1' || dk == true) return true;
+    final st = (it['trang_thai_ky_gvcn'] ??
+            it['trang_thai_gvcn'] ??
+            it['trang_thai_ky'] ??
+            '')
+        .toString()
+        .trim();
+    if (st == '2' || st.toLowerCase().contains('đã ký')) return true;
+    final nk =
+        (it['ngay_ky_gvcn'] ?? it['thoi_gian_ky_gvcn'] ?? '').toString().trim();
+    if (nk.isNotEmpty && nk != 'null' && nk != '0') return true;
+    return false;
+  }
+
+  /// Chỉ coi tệp SĐB GVCN là "đã đủ môn phụ" khi GVCN chưa ký và tỉ lệ so_mon_ky (a/b) đạt b > 0 && a >= b.
+  bool _isGvcnSdbItemReady(Map<String, dynamic> it) {
+    if (_isGvcnSdbItemAlreadySigned(it)) return false;
+    final soMon = (it['so_mon_ky'] ?? '').toString().trim();
+    final parts = soMon.split('/');
+    if (parts.length != 2) return false;
+    final a = int.tryParse(parts[0].trim()) ?? 0;
+    final b = int.tryParse(parts[1].trim()) ?? 0;
+    return b > 0 && a >= b;
   }
 
   /// Sau khi hoàn thành công việc (ký SĐB, nộp/duyệt Giáo án, lưu LBG, ký SmartCA, lưu Sơ kết),
@@ -3522,8 +3516,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         }
         int gvcnReady = 0;
         for (final it in gvcnItems) {
-          final st = (it['trang_thai_gvbm'] ?? it['gvbm_done'] ?? '').toString();
-          if (st == '1' || st == 'true' || st.isEmpty) {
+          if (_isGvcnSdbItemReady(it)) {
             gvcnReady++;
             final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
             if (n.isNotEmpty && !names.contains(n)) names.add(n);
