@@ -404,6 +404,37 @@ class FaceRecognitionService {
 
   bool isDetectorModel(String id) => getModelInfo(id)?.isDetector == true;
 
+  bool _autoDownloadAllInFlight = false;
+
+  /// Tự động dọn mô hình cũ, tải ngầm toàn bộ mô hình (bao gồm Pro) và tự bật chế độ kết hợp Lite + Pro.
+  Future<void> ensureAllModelsAutoDownloaded() async {
+    if (_autoDownloadAllInFlight) return;
+    _autoDownloadAllInFlight = true;
+    try {
+      var st = await refreshModelsState();
+      for (final m in modelCatalog) {
+        if (m.builtIn) continue;
+        if (!st.downloadedIds.contains(m.id)) {
+          await downloadModel(m.id);
+          st = await refreshModelsState();
+        }
+      }
+      // Tự động bật tất cả mô hình đã tải (Lite + Pro) và bật chế độ kết hợp thông minh
+      final allDownloaded = st.downloadedIds.toSet();
+      if (allDownloaded.length > 1) {
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setStringList(_enabledModelsPrefKey, allDownloaded.toList());
+          await prefs.setBool(_ensemblePrefKey, true);
+        } catch (_) {}
+        await refreshModelsState();
+      }
+    } catch (_) {
+    } finally {
+      _autoDownloadAllInFlight = false;
+    }
+  }
+
   Future<FaceModelsState> refreshModelsState() async {
     await _cleanupObsoleteModelFiles();
     final downloaded = <String>{'arcface_mbf'};

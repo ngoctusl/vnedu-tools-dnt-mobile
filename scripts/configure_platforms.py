@@ -6043,40 +6043,76 @@ class FaceEmbedder(context: Context) {
         }
     }
 
+    @Volatile
+    var lastLoadError: String? = null
+    private val failedLoadUntilMs = HashMap<String, Long>()
+
     @Synchronized
     private fun getOrLoadOnnxSession(modelId: String, filePath: String): OrtSession? {
+        val nowMs = System.currentTimeMillis()
+        val existing = onnxSessions[modelId]
         val resolvedPath = if (filePath.isNotBlank() && File(filePath).exists()) {
             filePath
         } else if (modelId == "arcface_mbf") {
-            ensureBuiltInArcFaceLitePath() ?: return null
+            ensureBuiltInArcFaceLitePath() ?: run {
+                lastLoadError = "Đang tải mô hình Lite từ máy chủ (cần mạng lần đầu)"
+                return null
+            }
         } else {
+            lastLoadError = "Chưa tải xong mô hình $modelId"
             return null
         }
-        val existing = onnxSessions[modelId]
         if (existing != null && onnxPaths[modelId] == resolvedPath) {
             return existing
         }
-        val f = File(resolvedPath)
-        if (!f.exists() || f.length() < 1024 * 512) return null
-        return try {
-            val env = ortEnv ?: OrtEnvironment.getEnvironment().also { ortEnv = it }
-            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-            val opts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(threads)
-                setInterOpNumThreads(1)
-                setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
-                try {
-                    addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
-                } catch (_: Throwable) {}
-            }
-            val session = env.createSession(f.absolutePath, opts)
-            try { existing?.close() } catch (_: Throwable) {}
-            onnxSessions[modelId] = session
-            onnxPaths[modelId] = resolvedPath
-            session
-        } catch (_: Throwable) {
-            null
+        val failUntil = failedLoadUntilMs[resolvedPath] ?: 0L
+        if (nowMs < failUntil) {
+            return null
         }
+        val f = File(resolvedPath)
+        if (!f.exists() || f.length() < 1024 * 512) {
+            lastLoadError = "Tệp mô hình $modelId chưa đầy đủ"
+            return null
+        }
+        val env = try {
+            ortEnv ?: OrtEnvironment.getEnvironment().also { ortEnv = it }
+        } catch (e: Throwable) {
+            lastLoadError = e.message ?: "Lỗi khởi tạo ONNX Runtime"
+            failedLoadUntilMs[resolvedPath] = nowMs + 5000L
+            return null
+        }
+        val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
+        // Không dùng XNNPACK cho mô hình FP16 trên Android (ORT 1.20 CPU EP dùng sẵn ARMv8.2 FP16 MLAS)
+        val optLevels = listOf(
+            OrtSession.SessionOptions.OptLevel.ALL_OPT,
+            OrtSession.SessionOptions.OptLevel.BASIC_OPT,
+            OrtSession.SessionOptions.OptLevel.NO_OPT
+        )
+        var lastErr: Throwable? = null
+        for (lvl in optLevels) {
+            var opts: OrtSession.SessionOptions? = null
+            try {
+                opts = OrtSession.SessionOptions().apply {
+                    setIntraOpNumThreads(threads)
+                    setInterOpNumThreads(1)
+                    setOptimizationLevel(lvl)
+                }
+                val session = env.createSession(f.absolutePath, opts)
+                try { existing?.close() } catch (_: Throwable) {}
+                onnxSessions[modelId] = session
+                onnxPaths[modelId] = resolvedPath
+                failedLoadUntilMs.remove(resolvedPath)
+                lastLoadError = null
+                return session
+            } catch (e: Throwable) {
+                lastErr = e
+            } finally {
+                try { opts?.close() } catch (_: Throwable) {}
+            }
+        }
+        lastLoadError = lastErr?.message ?: "Không nạp được mô hình $modelId"
+        failedLoadUntilMs[resolvedPath] = nowMs + 5000L
+        return null
     }
 
     /**
@@ -8614,6 +8650,7 @@ class FaceScanActivity : ComponentActivity() {
                             p1Certain > 0 && p1Suspect > 0 -> "Nhận diện chắc chắn $p1Certain, nghi ngờ $p1Suspect — Chạm vào tên để xem"
                             p1Certain > 0 -> "Đã nhận diện $p1Certain/${phase1Results.size} học sinh — Chạm vào tên để mở hồ sơ"
                             p1Suspect > 0 -> "Có $p1Suspect trường hợp nghi ngờ — Chạm vào nhãn cam để chọn gợi ý"
+                            phase1Results.isNotEmpty() && faceVecsList.all { it.isEmpty() } -> "⚠️ ${emb.lastLoadError ?: "Chưa nạp được mô hình AI — vui lòng đợi tải xong rồi thử lại"}"
                             phase1Results.isNotEmpty() -> "Thấy ${phase1Results.size} khuôn mặt nhưng chưa khớp dữ liệu đã đồng bộ"
                             else -> "Không tìm thấy khuôn mặt rõ trong ảnh này"
                         }
@@ -9127,6 +9164,8 @@ class FaceScanActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        freezeEpoch.incrementAndGet()
+        isFrozen.set(false)
         super.onDestroy()
         try { cameraProvider?.unbindAll() } catch (_: Throwable) {}
         try { embedder?.close() } catch (_: Throwable) {}
@@ -16719,6 +16758,10 @@ object CoreAiModelManager {
         synchronized(lockFor(fileName)) {
             val target = getModelFile(appCtx, fileName)
             if (target.exists() && target.length() >= spec.minBytes) {
+                // Clean up any leftover legacy duplicate in cacheDir / ocr_models
+                spec.legacyCacheName?.let { try { File(appCtx.cacheDir, it).delete() } catch (_: Throwable) {} }
+                spec.legacyOcrName?.let { try { File(File(appCtx.filesDir, "ocr_models"), it).delete() } catch (_: Throwable) {} }
+                try { File(appCtx.cacheDir, "w600k_mbf.onnx").delete() } catch (_: Throwable) {}
                 return target
             }
 
@@ -16735,7 +16778,10 @@ object CoreAiModelManager {
                         }
                         if (tmp.length() >= spec.minBytes) {
                             if (target.exists()) target.delete()
-                            if (tmp.renameTo(target)) return target
+                            if (tmp.renameTo(target)) {
+                                try { legacy.delete() } catch (_: Throwable) {}
+                                return target
+                            }
                         } else {
                             tmp.delete()
                         }

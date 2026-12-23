@@ -1047,7 +1047,25 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       (_) => _checkAppUpdateSilently(),
     );
     _bootstrap();
-    unawaited(BackgroundPermissionService.instance.ensureCoreAiModelsDownloaded());
+    unawaited(_autoDownloadAllAiModelsInBackground());
+  }
+
+  Future<void> _autoDownloadAllAiModelsInBackground() async {
+    try {
+      // 1. 3 mô hình lõi (Lite nhận diện mặt, OCR Det, YOLO đếm người)
+      await BackgroundPermissionService.instance.ensureCoreAiModelsDownloaded();
+    } catch (_) {}
+    try {
+      // 2. Mô hình nhận diện khuôn mặt Pro (~87 MB FP16) + tự bật kết hợp Lite & Pro
+      await FaceRecognitionService.instance.ensureAllModelsAutoDownloaded();
+    } catch (_) {}
+    try {
+      // 3. Mô hình OCR chữ viết tay tiếng Việt Offline (VietOCR ~73 MB)
+      final st = await BackgroundPermissionService.instance.getOfflineOcrStatus();
+      if (st['hwReady'] != true) {
+        await BackgroundPermissionService.instance.downloadOfflineOcrModels();
+      }
+    } catch (_) {}
   }
 
   @override
