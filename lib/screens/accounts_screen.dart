@@ -2183,6 +2183,25 @@ class _AccountsScreenState extends State<AccountsScreen>
                       context, Icons.edit_note_rounded, 'Thông báo Sổ đầu bài'),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
+                    value: widget.bellSettings.autoSignAfterLessonEnabled,
+                    title: const Text(
+                      'Tự ký SĐB & cập nhật thống kê khi hết tiết',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    ),
+                    subtitle: const Text(
+                      'Ngay sau khi kết thúc tiết học, tự động ký SĐB và cập nhật ngầm Thống kê ký số từ SĐB',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    onChanged: (v) async {
+                      await widget.onBellSettingsChanged(
+                        widget.bellSettings.copyWith(
+                          autoSignAfterLessonEnabled: v,
+                        ),
+                      );
+                    },
+                  ),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
                     value: widget.bellSettings.autoSignSdbNotificationEnabled,
                     title: const Text(
                       'Thông báo sau khi ký SĐB tự động',

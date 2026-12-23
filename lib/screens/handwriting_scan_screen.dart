@@ -2691,8 +2691,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
 
   void _commitTableRows(List<List<String>> rows) {
     _pushUndoSnapshot();
-    final text = rows.map((r) => r.join(' | ')).join('
-');
+    final text = rows.map((r) => r.join(' | ')).join('\n');
     setState(() {
       _contentCtrl.value = TextEditingValue(
         text: text,
@@ -2799,8 +2798,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
               Icon(Icons.table_chart_outlined, size: 38, color: mutedText),
               const SizedBox(height: 8),
               Text(
-                'Chụp ảnh bảng biểu rồi bấm "OCR bảng → Excel"
-hoặc bấm "+ Hàng" để tạo bảng trực tiếp.',
+                'Chụp ảnh bảng biểu rồi bấm "OCR bảng → Excel"\nhoặc bấm "+ Hàng" để tạo bảng trực tiếp.',
                 textAlign: TextAlign.center,
                 style: TextStyle(fontSize: 12.5, color: mutedText, height: 1.45),
               ),

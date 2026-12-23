@@ -6772,21 +6772,36 @@
         return nowMins >= endMins;
     }
 
-    async function checkAndRunSilentAutoSign() {
-        if (!isExtContextAlive() || isRunningApiSign) return;
-        const uRes = await fetchUnsignedAlertsForRecentWeeks().catch(() => null);
-        if (!uRes || !uRes.ok || uRes.totalTiet <= 0 || isRunningApiSign) return;
+    async function checkAndRunSilentAutoSign(options = {}) {
+        if (!isExtContextAlive() || isRunningApiSign) return { ok: false, signed: 0, busy: true };
+        const forceAfterLesson = options && options.forceAfterLesson === true;
+        const refreshStats = options && options.refreshStats === true;
         const cfgSt = await new Promise(resolve => safeStorageGet(['savedConfig', 'mobileBellSettings'], resolve));
-        if (!cfgSt.savedConfig || cfgSt.savedConfig.autoSignOnLoad !== true || isRunningApiSign) return;
+        const bellCfg = cfgSt.mobileBellSettings || null;
+        const autoOnLoadEnabled = Boolean(cfgSt.savedConfig && cfgSt.savedConfig.autoSignOnLoad === true);
+        const afterLessonEnabled = !bellCfg || bellCfg.autoSignAfterLessonEnabled !== false;
+        if ((!autoOnLoadEnabled && !(forceAfterLesson && afterLessonEnabled)) || isRunningApiSign) {
+            return { ok: true, signed: 0, skipped: 'disabled' };
+        }
+
+        const uRes = await fetchUnsignedAlertsForRecentWeeks().catch(() => null);
+        if (!uRes || !uRes.ok || uRes.totalTiet <= 0 || isRunningApiSign) {
+            if (refreshStats && isExtContextAlive()) {
+                await fetchSignedSdbFromVnEdu({ backgroundAuto: true }).catch(() => {});
+            }
+            return { ok: true, signed: 0, refreshedStats: refreshStats };
+        }
 
         // Luôn lọc chỉ lấy các tuần có ít nhất 1 tiết đã hoàn thành theo giờ dạy (runApiSignSdb sẽ tiếp tục lọc chính xác từng tiết LBG)
-        const bellCfg = cfgSt.mobileBellSettings || null;
         const finishedItems = (uRes.items || []).filter(it =>
             isLessonFinishedByBell(it.ngay, it.buoi, it.tiet, bellCfg, true)
         );
         if (finishedItems.length === 0) {
             console.log('[VnEdu Tools] Tạm hoãn Ký tự động: chưa có tiết nào hoàn thành.');
-            return;
+            if (refreshStats && isExtContextAlive()) {
+                await fetchSignedSdbFromVnEdu({ backgroundAuto: true }).catch(() => {});
+            }
+            return { ok: true, signed: 0, skipped: 'not_finished', refreshedStats: refreshStats };
         }
         // Chỉ ký các tuần thực sự có tiết đã hoàn thành theo giờ trống (ký ngay sau khi hết tiết, không chờ 17:00 và không ký trước)
         const weeksToSign = Array.from(new Set(finishedItems.map(it => String(it.tuan)).filter(Boolean)));
@@ -6799,8 +6814,12 @@
         if (totalSigned > 0) {
             await fetchUnsignedAlertsForRecentWeeks().catch(() => {});
             await fetchSignedSdbFromVnEdu({ backgroundAuto: true }).catch(() => {});
+            const lastWk = weeksToSign[weeksToSign.length - 1] || 'CURRENT';
+            await runApiStatsSdb({ weekFilter: lastWk, manualOpen: false, autoOpenModal: false, silent: true }).catch(() => {});
+        } else if (refreshStats && isExtContextAlive()) {
+            await fetchSignedSdbFromVnEdu({ backgroundAuto: true }).catch(() => {});
         }
-        return { ok: true, signed: totalSigned };
+        return { ok: true, signed: totalSigned, refreshedStats: totalSigned > 0 || refreshStats };
     }
 
     // Định kỳ mỗi 5 phút: nếu bật "Ký tự động" thì kiểm tra tiết chưa ký và tự động ký
@@ -7607,7 +7626,10 @@
             }
             if (request && request.action === 'TRIGGER_SILENT_AUTO_SIGN') {
                 (async () => {
-                    const res = await checkAndRunSilentAutoSign().catch(() => ({ ok: false, signed: 0 }));
+                    const res = await checkAndRunSilentAutoSign({
+                        forceAfterLesson: request.forceAfterLesson === true,
+                        refreshStats: request.refreshStats === true
+                    }).catch(() => ({ ok: false, signed: 0 }));
                     sendResponse(res || { ok: true, signed: 0 });
                 })();
                 return true;
@@ -7632,7 +7654,13 @@
             }
             if (request && request.action === 'RUN_API_STATS') {
                 (async () => {
-                    const result = await runApiStatsSdb({ weekFilter: request.weekFilter || 'CURRENT', manualOpen: true, autoOpenModal: true });
+                    const isSilent = request.silent === true || request.autoOpenModal === false;
+                    const result = await runApiStatsSdb({
+                        weekFilter: request.weekFilter || 'CURRENT',
+                        manualOpen: !isSilent,
+                        autoOpenModal: !isSilent,
+                        silent: isSilent
+                    });
                     sendResponse(result);
                 })();
                 return true;

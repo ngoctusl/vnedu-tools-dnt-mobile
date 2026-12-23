@@ -88,6 +88,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   DateTime? _lastBackPressedAt;
   Timer? _storageReloadDebounce;
   Timer? _attendanceScheduleTimer;
+  Timer? _postLessonExactTimer;
+  bool _isRunningPostLessonAutoSign = false;
+  final Set<String> _triggeredLessonEndKeys = <String>{};
+  String _triggeredLessonEndDateKey = '';
   Timer? _updateCheckTimer;
   DateTime? _lastUpdateCheckAt;
   bool? _lastSyncedPanelDark;
@@ -1015,7 +1019,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     _loadFeaturePrefs();
     _attendanceScheduleTimer = Timer.periodic(
       const Duration(seconds: 60),
-      (_) => _checkAndRunDueAttendanceSchedules(),
+      (_) {
+        _checkAndRunDueAttendanceSchedules();
+        unawaited(_checkAndRunPostLessonAutoSign());
+      },
     );
     BackgroundPermissionService.instance.setOnOpenTabListener(_handleNativeOpenTab);
     _bridge.onSwitchToVnEduTab = () {
@@ -1023,9 +1030,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         setState(() => _currentTab = 0);
       }
     };
+    _bridge.onAutoSignSdbDone = (wk, sm) {
+      if (mounted) {
+        _schedulePostWorkProgressVerify('TRIGGER_SILENT_AUTO_SIGN');
+      }
+    };
     _bridge.onStorageUpdated = () {
       _storageReloadDebounce?.cancel();
-    _attendanceScheduleTimer?.cancel();
       _storageReloadDebounce = Timer(const Duration(milliseconds: 700), () {
         _reloadOfflineCache(rescheduleAlarms: false);
       });
@@ -1051,6 +1062,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       if (dueCheck || pendingRetry) {
         _checkAppUpdateSilently();
       }
+      _scheduleNextPostLessonAutoSignTimer();
+      unawaited(_checkAndRunPostLessonAutoSign());
     }
   }
 
@@ -1060,6 +1073,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     WidgetsBinding.instance.removeObserver(this);
     _updateCheckTimer?.cancel();
     _attendanceScheduleTimer?.cancel();
+    _postLessonExactTimer?.cancel();
     _storageReloadDebounce?.cancel();
     super.dispose();
   }
@@ -1323,6 +1337,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     } catch (e) {
       debugPrint('Sync lockscreen todo warning: $e');
     }
+    _scheduleNextPostLessonAutoSignTimer();
   }
 
   Future<void> _updateBellSettings(LessonBellSettings next) async {
@@ -3098,6 +3113,219 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     ''');
   }
 
+  DateTime? _parseLessonDay(LessonEntry lesson, DateTime now) {
+    final raw = lesson.ngayFull.trim().isNotEmpty
+        ? lesson.ngayFull.trim()
+        : lesson.ngay.trim();
+    final m = RegExp(r'(\d{1,2})/(\d{1,2})(?:/(\d{4}))?').firstMatch(raw);
+    if (m == null) return null;
+    final d = int.parse(m.group(1)!);
+    final mo = int.parse(m.group(2)!);
+    int y;
+    if (m.group(3) != null) {
+      y = int.parse(m.group(3)!);
+    } else {
+      y = now.year;
+      if (now.month == 1 && mo == 12) {
+        y = now.year - 1;
+      } else if (now.month == 12 && mo == 1) {
+        y = now.year + 1;
+      }
+    }
+    return DateTime(y, mo, d);
+  }
+
+  int _extractLessonEndTiet(LessonEntry lesson) {
+    final nums = RegExp(r'\d+')
+        .allMatches(lesson.tietTkb)
+        .map((m) => int.tryParse(m.group(0) ?? '') ?? 0)
+        .where((v) => v >= 1 && v <= 5)
+        .toList();
+    if (nums.isEmpty) return 0;
+    return nums.reduce((a, b) => a > b ? a : b);
+  }
+
+  /// Đặt hẹn giờ chính xác sau 20 giây kể từ lúc kết thúc tiết dạy tiếp theo trong ngày
+  /// để tự ký SĐB & cập nhật ngầm Thống kê ký số từ SĐB ngay lập tức.
+  void _scheduleNextPostLessonAutoSignTimer() {
+    _postLessonExactTimer?.cancel();
+    _postLessonExactTimer = null;
+    if (!mounted || !_bellSettings.autoSignAfterLessonEnabled) return;
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final nowSeconds = now.hour * 3600 + now.minute * 60 + now.second;
+
+    int? nextWaitSeconds;
+    for (final lesson in _dashboardData.lessons) {
+      final day = _parseLessonDay(lesson, now);
+      if (day == null || day != today) continue;
+      final endTiet = _extractLessonEndTiet(lesson);
+      if (endTiet <= 0) continue;
+      final buoiCode = lesson.buoi.trim() == '2' ? '2' : '1';
+      final range = _bellSettings.computePeriodTime(buoiCode, endTiet);
+      final targetSeconds = range.endMinutes * 60 + 20;
+      final diff = targetSeconds - nowSeconds;
+      if (diff > 0 && (nextWaitSeconds == null || diff < nextWaitSeconds)) {
+        nextWaitSeconds = diff;
+      }
+    }
+
+    if (nextWaitSeconds != null) {
+      _postLessonExactTimer = Timer(Duration(seconds: nextWaitSeconds), () {
+        unawaited(_checkAndRunPostLessonAutoSign());
+      });
+    }
+  }
+
+  /// Ngay sau khi kết thúc tiết học hôm nay: tự ký SĐB ngầm và cập nhật lại
+  /// Thống kê từ SĐB + Ký số SĐB mà không làm gián đoạn màn hình đang mở.
+  Future<void> _checkAndRunPostLessonAutoSign() async {
+    if (!mounted ||
+        !_bellSettings.autoSignAfterLessonEnabled ||
+        _isRunningPostLessonAutoSign ||
+        _bridge.pageController == null) {
+      return;
+    }
+
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final dateKey =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    if (_triggeredLessonEndDateKey != dateKey) {
+      _triggeredLessonEndDateKey = dateKey;
+      _triggeredLessonEndKeys.clear();
+    }
+
+    final nowMinutes = now.hour * 60 + now.minute;
+    final newlyFinishedKeys = <String>[];
+    final newlyFinishedLabels = <String>[];
+
+    for (final lesson in _dashboardData.lessons) {
+      final day = _parseLessonDay(lesson, now);
+      if (day == null || day != today) continue;
+      final endTiet = _extractLessonEndTiet(lesson);
+      if (endTiet <= 0) continue;
+      final buoiCode = lesson.buoi.trim() == '2' ? '2' : '1';
+      final range = _bellSettings.computePeriodTime(buoiCode, endTiet);
+      if (nowMinutes >= range.endMinutes) {
+        final key = '${dateKey}_${buoiCode}_$endTiet';
+        if (!_triggeredLessonEndKeys.contains(key)) {
+          newlyFinishedKeys.add(key);
+          final bLabel = buoiCode == '2' ? 'Chiều' : 'Sáng';
+          newlyFinishedLabels.add(
+            'T$endTiet $bLabel${lesson.lop.isNotEmpty ? ' (${lesson.lop})' : ''}',
+          );
+        }
+      }
+    }
+
+    if (newlyFinishedKeys.isEmpty) {
+      _scheduleNextPostLessonAutoSignTimer();
+      return;
+    }
+
+    _triggeredLessonEndKeys.addAll(newlyFinishedKeys);
+    _isRunningPostLessonAutoSign = true;
+    try {
+      SharedSyncHubService.instance.invalidateActions(
+          const ['REFRESH_UNSIGNED_ALERTS', 'FETCH_SDB_SIGNED']);
+
+      final signResp = await _bridge
+          .handleRuntimeMessage(
+            source: 'panel',
+            message: {
+              'action': 'TRIGGER_SILENT_AUTO_SIGN',
+              'forceAfterLesson': true,
+              'refreshStats': true,
+            },
+          )
+          .timeout(const Duration(seconds: 45), onTimeout: () => null);
+
+      final signMap = (signResp is Map && signResp['result'] is Map)
+          ? Map<String, dynamic>.from(signResp['result'] as Map)
+          : (signResp is Map ? Map<String, dynamic>.from(signResp) : null);
+      final signedCount = (signMap?['signed'] as num?)?.toInt() ?? 0;
+
+      // Luôn cập nhật ngầm Thống kê từ SĐB (sdbSignedData) sau khi kết thúc tiết
+      await _bridge
+          .handleRuntimeMessage(
+            source: 'panel',
+            message: {
+              'action': 'FETCH_SDB_SIGNED',
+              'options': {'backgroundAuto': true},
+            },
+          )
+          .timeout(const Duration(seconds: 45), onTimeout: () => null);
+
+      // Cập nhật ngầm thống kê Ký số SĐB (MOBILE_SDTH_LIST -> saveKySoSdbSummary)
+      if (_bellSettings.autoSyncKySoSdbEnabled) {
+        Future<List<Map<String, dynamic>>> fetchSdth(int role) async {
+          final resp = await _bridge
+              .handleRuntimeMessage(
+                source: 'panel',
+                message: {
+                  'action': 'MOBILE_SDTH_LIST',
+                  'payload': {
+                    'role': role,
+                    'trangThaiKy': 1,
+                    'hocKy': 0,
+                    'objectType': '33',
+                    'capHoc': '2',
+                    'limit': '50',
+                  },
+                },
+              )
+              .timeout(const Duration(seconds: 18), onTimeout: () => null);
+          final r = (resp is Map && resp['result'] is Map)
+              ? Map<String, dynamic>.from(resp['result'] as Map)
+              : (resp is Map ? Map<String, dynamic>.from(resp) : null);
+          if (r != null && r['ok'] == true && r['items'] is List) {
+            return (r['items'] as List)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList();
+          }
+          return <Map<String, dynamic>>[];
+        }
+
+        final r2 = await fetchSdth(2);
+        final r3 = await fetchSdth(3);
+        final seen = <String>{};
+        final pending = <Map<String, dynamic>>[];
+        for (final it in [...r2, ...r3]) {
+          final id = (it['id'] ?? '').toString();
+          if (id.isEmpty || seen.add(id)) pending.add(it);
+        }
+        final names = pending
+            .map((e) => (e['name'] ?? '').toString().trim())
+            .where((s) => s.isNotEmpty)
+            .take(5)
+            .toList();
+        await _offlineCache.saveKySoSdbSummary(
+          pendingCount: pending.length,
+          gvbmCount: r2.length,
+          gvcnCount: r3.length,
+          sampleNames: names,
+        );
+      }
+
+      await AutoActivityLogService.log(
+        category: 'sdb',
+        title: 'Hết tiết: tự ký SĐB & cập nhật thống kê ngầm',
+        detail:
+            '${newlyFinishedLabels.take(3).join(', ')} • Đã ký mới: $signedCount tiết • Đã đồng bộ lại Thống kê từ SĐB.',
+      );
+
+      await _reloadOfflineCache(rescheduleAlarms: false);
+    } catch (e) {
+      debugPrint('Post-lesson auto-sign warning: $e');
+    } finally {
+      _isRunningPostLessonAutoSign = false;
+      _scheduleNextPostLessonAutoSignTimer();
+    }
+  }
+
   /// Sau khi hoàn thành công việc (ký SĐB, nộp/duyệt Giáo án, lưu LBG, ký SmartCA, lưu Sơ kết),
   /// tự động kiểm tra ngay tiến độ online (debounce 700ms) để cập nhật lại thông báo & badge tức thời.
   void _schedulePostWorkProgressVerify(String action) {
@@ -3139,7 +3367,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         a.contains('AUTO_SIGN') ||
         a.contains('SDTH'));
     final needGiaoAn = acts.any((a) => a.contains('GADT'));
-    final needKySo = acts.any((a) => a.contains('SDTH'));
+    final needKySo = acts.any((a) =>
+        a.contains('SDTH') || a.contains('SDB') || a.contains('AUTO_SIGN'));
     final needSoKet = acts.any((a) => a.contains('SOKET'));
 
     try {
@@ -3152,6 +3381,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               message: {'action': 'REFRESH_UNSIGNED_ALERTS'},
             )
             .timeout(const Duration(seconds: 15), onTimeout: () => null);
+        await _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {
+                'action': 'FETCH_SDB_SIGNED',
+                'options': {'backgroundAuto': true},
+              },
+            )
+            .timeout(const Duration(seconds: 35), onTimeout: () => null);
       }
 
       if (needGiaoAn) {

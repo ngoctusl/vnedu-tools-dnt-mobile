@@ -25,6 +25,7 @@ class BackgroundBridgeService {
 
   void Function()? onStorageUpdated;
   void Function()? onSwitchToVnEduTab;
+  void Function(String week, String summary)? onAutoSignSdbDone;
   int _reqCounter = 0;
   final Map<String, Completer<dynamic>> _pendingReplies = {};
 
@@ -304,6 +305,7 @@ class BackgroundBridgeService {
         title: wk.isNotEmpty ? 'Tự động ký Sổ đầu bài ($wk)' : 'Tự động ký Sổ đầu bài',
         detail: sm,
       );
+      onAutoSignSdbDone?.call(wk, sm);
       return {'ok': true};
     }
 

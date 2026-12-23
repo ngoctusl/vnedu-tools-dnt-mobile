@@ -53,6 +53,7 @@ class LessonBellSettings {
   final bool lockScreenLiveLessonPinned; // ghim tiết đang/sắp dạy (tương thích ngược)
   final String liveLessonDisplayMode; // off, shade_only, shade_and_lockscreen
   final bool endOfDayUnsignedReminderEnabled; // nhắc tiết chưa ký SĐB cuối ngày
+  final bool autoSignAfterLessonEnabled; // tự ký SĐB & cập nhật thống kê ngầm ngay sau khi hết tiết
   final bool autoSignSdbNotificationEnabled; // thông báo sau khi ký SĐB tự động
   final String endOfDayUnsignedReminderTime; // mặc định 20:00
   final bool lbgNextWeekReminderEnabled; // nhắc tạo LBG tuần sau
@@ -86,6 +87,7 @@ class LessonBellSettings {
     this.lockScreenLiveLessonPinned = true,
     this.liveLessonDisplayMode = 'shade_and_lockscreen',
     this.endOfDayUnsignedReminderEnabled = true,
+    this.autoSignAfterLessonEnabled = true,
     this.autoSignSdbNotificationEnabled = true,
     this.endOfDayUnsignedReminderTime = '20:00',
     this.lbgNextWeekReminderEnabled = true,
@@ -120,6 +122,7 @@ class LessonBellSettings {
     bool? lockScreenLiveLessonPinned,
     String? liveLessonDisplayMode,
     bool? endOfDayUnsignedReminderEnabled,
+    bool? autoSignAfterLessonEnabled,
     bool? autoSignSdbNotificationEnabled,
     String? endOfDayUnsignedReminderTime,
     bool? lbgNextWeekReminderEnabled,
@@ -159,6 +162,8 @@ class LessonBellSettings {
               : this.liveLessonDisplayMode),
       endOfDayUnsignedReminderEnabled: endOfDayUnsignedReminderEnabled ??
           this.endOfDayUnsignedReminderEnabled,
+      autoSignAfterLessonEnabled: autoSignAfterLessonEnabled ??
+          this.autoSignAfterLessonEnabled,
       autoSignSdbNotificationEnabled: autoSignSdbNotificationEnabled ??
           this.autoSignSdbNotificationEnabled,
       endOfDayUnsignedReminderTime:
@@ -207,6 +212,7 @@ class LessonBellSettings {
         'lockScreenLiveLessonPinned': liveLessonDisplayMode != 'off',
         'liveLessonDisplayMode': liveLessonDisplayMode,
         'endOfDayUnsignedReminderEnabled': endOfDayUnsignedReminderEnabled,
+        'autoSignAfterLessonEnabled': autoSignAfterLessonEnabled,
         'autoSignSdbNotificationEnabled': autoSignSdbNotificationEnabled,
         'endOfDayUnsignedReminderTime': endOfDayUnsignedReminderTime,
         'lbgNextWeekReminderEnabled': lbgNextWeekReminderEnabled,
@@ -272,6 +278,8 @@ class LessonBellSettings {
       }(),
       endOfDayUnsignedReminderEnabled:
           json['endOfDayUnsignedReminderEnabled'] != false,
+      autoSignAfterLessonEnabled:
+          json['autoSignAfterLessonEnabled'] != false,
       autoSignSdbNotificationEnabled:
           json['autoSignSdbNotificationEnabled'] != false,
       endOfDayUnsignedReminderTime:
