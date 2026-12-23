@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import '../services/background_permission_service.dart';
 import '../services/handwriting_doc_service.dart';
 import '../services/teacher_gradebook_service.dart';
@@ -33,6 +34,9 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
 
   final List<String> _pagesB64 = [];
   final List<Uint8List> _pagesBytes = [];
+  final List<String> _rawPagesB64 = [];
+  final List<Uint8List> _rawPagesBytes = [];
+  final List<int> _pageVersions = [];
   final List<String> _undoStack = [];
   List<HandwritingDocItem> _savedDocs = [];
 
@@ -45,14 +49,23 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
   double _hwSizeMb = 0.0;
   bool _downloadingModel = false;
   bool _scanning = false;
+  bool _cleaningAll = false;
   bool _exportingWord = false;
   bool _hasGeminiKey = false;
+  bool _autoOcr = false;
+  bool _lockNormalPage1Size = false;
+  bool _autoFilterOnCapture = true;
+  bool _xlsxTableView = true;
   double _editorFontSize = 15.0;
   double _doubleSheetRatio = 0.707; // mặc định A4/A3 gấp đôi, tự cập nhật từ T1
+  double _normalLockedRatio = 0.707;
   String _lastScanMeta = '';
   Timer? _autoSaveTimer;
 
-  static const int _kMaxPages = 6;
+  static const int _kMaxPages = 20;
+  static const String _prefAutoOcr = 'dnt_scan_auto_ocr_v1';
+  static const String _prefLockPage1 = 'dnt_scan_lock_page1_v1';
+  static const String _prefAutoFilter = 'dnt_scan_auto_filter_v1';
 
   @override
   void initState() {
@@ -80,11 +93,98 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
 
   Future<void> _initScreen() async {
     await _refreshStatus();
+    final prefs = await SharedPreferences.getInstance();
     final docs = await _docSvc.loadDocs();
     if (!mounted) return;
     setState(() {
       _savedDocs = docs;
+      _autoOcr = prefs.getBool(_prefAutoOcr) ?? false;
+      _lockNormalPage1Size = prefs.getBool(_prefLockPage1) ?? false;
+      _autoFilterOnCapture = prefs.getBool(_prefAutoFilter) ?? true;
     });
+  }
+
+  Future<void> _toggleScanPref(String key, bool value, VoidCallback apply) async {
+    setState(apply);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(key, value);
+    } catch (_) {}
+  }
+
+  Future<void> _appendCapturedPages(
+    List<String> rawB64List,
+    List<Uint8List> rawBytesList, {
+    bool applyPage1Lock = false,
+    bool applyAutoFilter = false,
+    String? successToast,
+  }) async {
+    if (rawB64List.isEmpty || !mounted) return;
+    final addedRawB64 = <String>[];
+    final addedRawBytes = <Uint8List>[];
+    final addedDisplayB64 = <String>[];
+    final addedDisplayBytes = <Uint8List>[];
+    final addedVersions = <int>[];
+
+    for (int i = 0; i < rawB64List.length; i++) {
+      if (_pagesB64.length + addedDisplayB64.length >= _kMaxPages) break;
+      var curB64 = rawB64List[i];
+      var curBytes = rawBytesList[i];
+
+      final isVeryFirstPage = _pagesB64.isEmpty && addedDisplayB64.isEmpty;
+      if (isVeryFirstPage) {
+        final r = await _decodeAspectRatio(curBytes);
+        if (r != null) _normalLockedRatio = r;
+      } else if (applyPage1Lock && _lockNormalPage1Size) {
+        final cropped = await _bg.autoCropDoubleSheetPage(
+          base64: curB64,
+          side: 'single',
+          aspectRatio: _normalLockedRatio,
+        );
+        if (cropped != null &&
+            cropped['ok'] == true &&
+            (cropped['base64'] ?? '').toString().isNotEmpty) {
+          curB64 = cropped['base64'].toString();
+          curBytes = base64Decode(curB64);
+        }
+      }
+
+      final rawSaveB64 = curB64;
+      final rawSaveBytes = curBytes;
+      var dispB64 = curB64;
+      var dispBytes = curBytes;
+
+      if (applyAutoFilter && _autoFilterOnCapture) {
+        final flt = await _bg.applyScanFilter(base64: curB64, mode: 'auto');
+        if (flt != null &&
+            flt['ok'] == true &&
+            (flt['base64'] ?? '').toString().isNotEmpty) {
+          dispB64 = flt['base64'].toString();
+          dispBytes = base64Decode(dispB64);
+        }
+      }
+
+      addedRawB64.add(rawSaveB64);
+      addedRawBytes.add(rawSaveBytes);
+      addedDisplayB64.add(dispB64);
+      addedDisplayBytes.add(dispBytes);
+      addedVersions.add(1);
+    }
+
+    if (addedDisplayB64.isEmpty || !mounted) return;
+    setState(() {
+      _rawPagesB64.addAll(addedRawB64);
+      _rawPagesBytes.addAll(addedRawBytes);
+      _pagesB64.addAll(addedDisplayB64);
+      _pagesBytes.addAll(addedDisplayBytes);
+      _pageVersions.addAll(addedVersions);
+    });
+    if (successToast != null && successToast.isNotEmpty) {
+      _toast(successToast);
+    }
+    if (_autoOcr && _outputMode != 'pdf' && !_scanning) {
+      await _runScan(append: _contentCtrl.text.trim().isNotEmpty);
+    }
   }
 
   Future<void> _refreshStatus() async {
@@ -227,11 +327,13 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
       } catch (_) {}
     }
     if (added == 0 || !mounted) return;
-    setState(() {
-      _pagesB64.addAll(newB64);
-      _pagesBytes.addAll(newBytes);
-    });
-    _toast('Đã quét tự động $added trang (đã cắt phẳng & khử bóng)!');
+    await _appendCapturedPages(
+      newB64,
+      newBytes,
+      applyPage1Lock: false,
+      applyAutoFilter: _autoFilterOnCapture,
+      successToast: 'Đã quét tự động $added trang (đã cắt phẳng & tối ưu bộ lọc)!',
+    );
   }
 
   Future<double?> _decodeAspectRatio(Uint8List bytes) async {
@@ -839,16 +941,21 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                                 }
                               }
                               setState(() {
-                                _pagesB64
-                                  ..clear()
-                                  ..addAll(newB64);
-                                _pagesBytes
-                                  ..clear()
-                                  ..addAll(newBytes);
+                                _pagesB64.clear();
+                                _pagesBytes.clear();
+                                _rawPagesB64.clear();
+                                _rawPagesBytes.clear();
+                                _pageVersions.clear();
                               });
                               Navigator.pop(sheetCtx);
-                              _toast(
-                                  'Đã nạp $count trang giấy đôi đúng thứ tự T1 → T$count!');
+                              _appendCapturedPages(
+                                newB64,
+                                newBytes,
+                                applyPage1Lock: false,
+                                applyAutoFilter: _autoFilterOnCapture,
+                                successToast:
+                                    'Đã nạp $count trang giấy đôi đúng thứ tự T1 → T$count!',
+                              );
                             },
                       style: FilledButton.styleFrom(
                         backgroundColor: const Color(0xFF0D9488),
@@ -921,12 +1028,105 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     try {
       final bytes = base64Decode(b64);
       if (!mounted) return;
-      setState(() {
-        _pagesB64.add(b64);
-        _pagesBytes.add(bytes);
-      });
+      await _appendCapturedPages(
+        [b64],
+        [bytes],
+        applyPage1Lock: _lockNormalPage1Size,
+        applyAutoFilter: _autoFilterOnCapture,
+        successToast: _lockNormalPage1Size && _pagesB64.isNotEmpty
+            ? 'Đã thêm ảnh (tự căn khổ theo Trang 1)!'
+            : null,
+      );
     } catch (_) {
       _toast('Không đọc được ảnh vừa chọn.', isError: true);
+    }
+  }
+
+  /// Chụp liên tiếp nhiều trang bằng camera thường (bấm Hủy/Back trên camera hoặc Xong để kết thúc).
+  Future<void> _continuousCameraCapture() async {
+    if (_pagesB64.length >= _kMaxPages) {
+      _toast('Đã đủ tối đa $_kMaxPages trang ảnh mỗi lần quét.');
+      return;
+    }
+    final batchB64 = <String>[];
+    final batchBytes = <Uint8List>[];
+    while (mounted && (_pagesB64.length + batchB64.length) < _kMaxPages) {
+      final img = await _bg.pickExamImage(source: 'camera');
+      if (img == null ||
+          img['ok'] != true ||
+          (img['base64'] ?? '').toString().isEmpty) {
+        break;
+      }
+      try {
+        final b64 = img['base64'].toString();
+        final bytes = base64Decode(b64);
+        batchB64.add(b64);
+        batchBytes.add(bytes);
+      } catch (_) {
+        break;
+      }
+      if (!mounted || (_pagesB64.length + batchB64.length) >= _kMaxPages) break;
+      final cont = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: Text('Chụp liên tiếp (đã chụp ${batchB64.length} trang)'),
+          content: const Text(
+            'Bấm "Chụp tiếp" để chụp trang kế tiếp hoặc "Xong" để hoàn tất danh sách.',
+            style: TextStyle(fontSize: 13),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Xong'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.photo_camera_rounded, size: 17),
+              label: const Text('Chụp tiếp'),
+            ),
+          ],
+        ),
+      );
+      if (cont != true) break;
+    }
+    if (batchB64.isEmpty || !mounted) return;
+    await _appendCapturedPages(
+      batchB64,
+      batchBytes,
+      applyPage1Lock: _lockNormalPage1Size,
+      applyAutoFilter: _autoFilterOnCapture,
+      successToast: 'Đã chụp liên tiếp ${batchB64.length} trang!',
+    );
+  }
+
+  Future<void> _autoCleanAllPages() async {
+    if (_cleaningAll || _pagesB64.isEmpty) return;
+    setState(() => _cleaningAll = true);
+    try {
+      int updated = 0;
+      for (int i = 0; i < _pagesB64.length; i++) {
+        final srcB64 = i < _rawPagesB64.length ? _rawPagesB64[i] : _pagesB64[i];
+        final out = await _bg.applyScanFilter(base64: srcB64, mode: 'auto');
+        if (!mounted) return;
+        if (out != null &&
+            out['ok'] == true &&
+            (out['base64'] ?? '').toString().isNotEmpty) {
+          final b64 = out['base64'].toString();
+          final bytes = base64Decode(b64);
+          setState(() {
+            _pagesB64[i] = b64;
+            _pagesBytes[i] = bytes;
+            if (i < _pageVersions.length) {
+              _pageVersions[i] = _pageVersions[i] + 1;
+            }
+          });
+          updated++;
+        }
+      }
+      _toast('Đã tự chọn bộ lọc & làm sạch $updated/${_pagesB64.length} trang!');
+    } finally {
+      if (mounted) setState(() => _cleaningAll = false);
     }
   }
 
@@ -1190,35 +1390,46 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
 
   Future<void> _openFilterDialog(int idx) async {
     if (idx < 0 || idx >= _pagesB64.length) return;
+    final srcB64 = idx < _rawPagesB64.length ? _rawPagesB64[idx] : _pagesB64[idx];
+    final srcBytes = idx < _rawPagesBytes.length ? _rawPagesBytes[idx] : _pagesBytes[idx];
     final res = await showDialog<ScanFilterResult>(
       context: context,
       builder: (_) => ScanFilterDialog(
         pageIndex: idx,
         totalPages: _pagesB64.length,
-        rawBase64: _pagesB64[idx],
-        rawBytes: _pagesBytes[idx],
+        rawBase64: srcB64,
+        rawBytes: srcBytes,
+        initialMode: 'auto',
         bg: _bg,
       ),
     );
     if (res == null || !mounted) return;
+    final labelNote = res.appliedLabel.isNotEmpty ? ' (${res.appliedLabel})' : '';
     if (!res.applyAll) {
       setState(() {
         _pagesB64[idx] = res.base64;
         _pagesBytes[idx] = res.bytes;
+        if (idx < _pageVersions.length) {
+          _pageVersions[idx] = _pageVersions[idx] + 1;
+        }
       });
-      _toast('Đã áp dụng hiệu ứng cho trang T${idx + 1}.');
+      _toast('Đã làm sạch trang T${idx + 1}$labelNote.');
       return;
     }
 
-    // Áp dụng cùng hiệu ứng cho tất cả các trang còn lại
+    // Áp dụng cùng bộ lọc cho tất cả các trang (từ ảnh gốc từng trang)
     setState(() {
       _pagesB64[idx] = res.base64;
       _pagesBytes[idx] = res.bytes;
+      if (idx < _pageVersions.length) {
+        _pageVersions[idx] = _pageVersions[idx] + 1;
+      }
     });
     for (int i = 0; i < _pagesB64.length; i++) {
       if (i == idx) continue;
+      final baseRaw = i < _rawPagesB64.length ? _rawPagesB64[i] : _pagesB64[i];
       final out = await _bg.applyScanFilter(
-        base64: _pagesB64[i],
+        base64: baseRaw,
         mode: res.mode,
         brightness: res.brightness,
         contrast: res.contrast,
@@ -1230,10 +1441,13 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
         setState(() {
           _pagesB64[i] = b64;
           _pagesBytes[i] = base64Decode(b64);
+          if (i < _pageVersions.length) {
+            _pageVersions[i] = _pageVersions[i] + 1;
+          }
         });
       }
     }
-    _toast('Đã áp dụng hiệu ứng cho cả ${_pagesB64.length} trang!');
+    _toast('Đã làm sạch & áp dụng bộ lọc cho cả ${_pagesB64.length} trang!');
   }
 
   Future<void> _sharePdf() async {
@@ -1314,6 +1528,9 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
       _contentCtrl.clear();
       _pagesB64.clear();
       _pagesBytes.clear();
+      _rawPagesB64.clear();
+      _rawPagesBytes.clear();
+      _pageVersions.clear();
       _undoStack.clear();
       _lastScanMeta = '';
     });
@@ -1322,6 +1539,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
 
   void _openImagePreview(int idx) {
     if (idx < 0 || idx >= _pagesBytes.length) return;
+    final ver = idx < _pageVersions.length ? _pageVersions[idx] : 0;
     showDialog<void>(
       context: context,
       builder: (ctx) => Dialog(
@@ -1332,7 +1550,30 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
             InteractiveViewer(
               minScale: 0.8,
               maxScale: 4.0,
-              child: Image.memory(_pagesBytes[idx], fit: BoxFit.contain),
+              child: Image.memory(
+                _pagesBytes[idx],
+                key: ValueKey('preview_${idx}_$ver'),
+                gaplessPlayback: true,
+                fit: BoxFit.contain,
+              ),
+            ),
+            Positioned(
+              top: 8,
+              left: 8,
+              child: FilledButton.icon(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFF0D9488),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                ),
+                onPressed: () {
+                  Navigator.pop(ctx);
+                  _openFilterDialog(idx);
+                },
+                icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                label: const Text('Bộ lọc / Làm sạch',
+                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
             ),
             Positioned(
               top: 8,
@@ -1685,7 +1926,50 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                       icon: Icons.table_chart_rounded,
                       selected: _outputMode == 'xlsx',
                       isDark: isDark,
-                      onTap: () => setState(() => _outputMode = 'xlsx'),
+                      onTap: () => setState(() {
+                        _outputMode = 'xlsx';
+                        _xlsxTableView = true;
+                      }),
+                    ),
+                    _engineChip(
+                      label: 'Chụp liên tiếp',
+                      icon: Icons.burst_mode_rounded,
+                      selected: false,
+                      isDark: isDark,
+                      onTap: _scanning ? () {} : _continuousCameraCapture,
+                    ),
+                    _engineChip(
+                      label: 'Khóa khổ T1',
+                      icon: Icons.aspect_ratio_rounded,
+                      selected: _lockNormalPage1Size,
+                      isDark: isDark,
+                      onTap: () => _toggleScanPref(
+                        _prefLockPage1,
+                        !_lockNormalPage1Size,
+                        () => _lockNormalPage1Size = !_lockNormalPage1Size,
+                      ),
+                    ),
+                    _engineChip(
+                      label: 'Tự làm sạch',
+                      icon: Icons.auto_fix_high_rounded,
+                      selected: _autoFilterOnCapture,
+                      isDark: isDark,
+                      onTap: () => _toggleScanPref(
+                        _prefAutoFilter,
+                        !_autoFilterOnCapture,
+                        () => _autoFilterOnCapture = !_autoFilterOnCapture,
+                      ),
+                    ),
+                    _engineChip(
+                      label: 'Tự động OCR',
+                      icon: Icons.flash_auto_rounded,
+                      selected: _autoOcr,
+                      isDark: isDark,
+                      onTap: () => _toggleScanPref(
+                        _prefAutoOcr,
+                        !_autoOcr,
+                        () => _autoOcr = !_autoOcr,
+                      ),
                     ),
                     if (_engine == 'offline')
                       _hwReady
@@ -1758,6 +2042,10 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                                 borderRadius: BorderRadius.circular(10),
                                 child: Image.memory(
                                   _pagesBytes[i],
+                                  key: ValueKey(
+                                    'thumb_${i}_${i < _pageVersions.length ? _pageVersions[i] : 0}_${_pagesBytes[i].length}',
+                                  ),
+                                  gaplessPlayback: true,
                                   width: 58,
                                   height: 68,
                                   fit: BoxFit.cover,
@@ -1813,6 +2101,9 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                                   setState(() {
                                     _pagesBytes.removeAt(i);
                                     _pagesB64.removeAt(i);
+                                    if (i < _rawPagesBytes.length) _rawPagesBytes.removeAt(i);
+                                    if (i < _rawPagesB64.length) _rawPagesB64.removeAt(i);
+                                    if (i < _pageVersions.length) _pageVersions.removeAt(i);
                                   });
                                 },
                                 child: Container(
@@ -1907,6 +2198,29 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                                 ),
                               ),
                       ),
+                      if (!_scanning) ...[
+                        const SizedBox(width: 6),
+                        Tooltip(
+                          message: 'Tự chọn bộ lọc tốt nhất & làm sạch tất cả trang',
+                          child: OutlinedButton(
+                            onPressed: _cleaningAll ? null : _autoCleanAllPages,
+                            style: OutlinedButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 9, vertical: 10),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(10),
+                              ),
+                            ),
+                            child: _cleaningAll
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(strokeWidth: 2),
+                                  )
+                                : const Icon(Icons.auto_fix_high_rounded, size: 17),
+                          ),
+                        ),
+                      ],
                       if (hasText && !_scanning) ...[
                         const SizedBox(width: 6),
                         OutlinedButton(
@@ -2037,39 +2351,95 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                     ),
                     Divider(height: 1, color: borderColor),
 
-                    // Trình soạn thảo chính
-                    Expanded(
-                      child: TextField(
-                        controller: _contentCtrl,
-                        focusNode: _contentFocus,
-                        maxLines: null,
-                        expands: true,
-                        textAlignVertical: TextAlignVertical.top,
-                        keyboardType: TextInputType.multiline,
-                        onChanged: (_) {
-                          setState(() {});
-                          _scheduleAutoSave();
-                        },
-                        style: TextStyle(
-                          fontSize: _editorFontSize,
-                          height: 1.55,
+                    // Thanh chuyển nhanh Bảng / Văn bản khi ở chế độ XLSX
+                    if (_outputMode == 'xlsx')
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF0F172A)
+                              : const Color(0xFFF8FAFC),
+                          border: Border(bottom: BorderSide(color: borderColor)),
                         ),
-                        decoration: InputDecoration(
-                          contentPadding: const EdgeInsets.all(12),
-                          border: InputBorder.none,
-                          hintText:
-                              'Chụp ảnh hoặc chọn ảnh chữ viết tay rồi bấm "Quét vào soạn thảo", hoặc gõ trực tiếp tại đây...\n\n'
-                              'Mẹo định dạng khi xuất Word (.docx):\n'
-                              '• # Tiêu đề mục\n'
-                              '• - Gạch đầu dòng\n'
-                              '• **chữ in đậm**, *chữ in nghiêng*',
-                          hintStyle: TextStyle(
-                            fontSize: 13,
-                            color: mutedText,
-                            height: 1.5,
-                          ),
+                        child: Row(
+                          children: [
+                            _engineChip(
+                              label: 'Dạng bảng',
+                              icon: Icons.grid_on_rounded,
+                              selected: _xlsxTableView,
+                              isDark: isDark,
+                              onTap: () => setState(() => _xlsxTableView = true),
+                            ),
+                            const SizedBox(width: 6),
+                            _engineChip(
+                              label: 'Văn bản thô',
+                              icon: Icons.notes_rounded,
+                              selected: !_xlsxTableView,
+                              isDark: isDark,
+                              onTap: () => setState(() => _xlsxTableView = false),
+                            ),
+                            const Spacer(),
+                            if (_xlsxTableView) ...[
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                ),
+                                onPressed: _addTableRow,
+                                icon: const Icon(Icons.add_rounded, size: 15),
+                                label: const Text('Hàng', style: TextStyle(fontSize: 11.5)),
+                              ),
+                              TextButton.icon(
+                                style: TextButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                                ),
+                                onPressed: _addTableColumn,
+                                icon: const Icon(Icons.view_column_rounded, size: 14),
+                                label: const Text('Cột', style: TextStyle(fontSize: 11.5)),
+                              ),
+                            ],
+                          ],
                         ),
                       ),
+
+                    // Trình soạn thảo chính (Dạng bảng tương tác cho XLSX hoặc TextField cho DOCX)
+                    Expanded(
+                      child: (_outputMode == 'xlsx' && _xlsxTableView)
+                          ? _buildXlsxTableEditor(isDark, borderColor, mutedText)
+                          : TextField(
+                              controller: _contentCtrl,
+                              focusNode: _contentFocus,
+                              maxLines: null,
+                              expands: true,
+                              textAlignVertical: TextAlignVertical.top,
+                              keyboardType: TextInputType.multiline,
+                              onChanged: (_) {
+                                setState(() {});
+                                _scheduleAutoSave();
+                              },
+                              style: TextStyle(
+                                fontSize: _editorFontSize,
+                                height: 1.55,
+                              ),
+                              decoration: InputDecoration(
+                                contentPadding: const EdgeInsets.all(12),
+                                border: InputBorder.none,
+                                hintText: _outputMode == 'xlsx'
+                                    ? 'Chụp ảnh bảng biểu rồi bấm "OCR bảng → Excel", hoặc nhập mỗi hàng 1 dòng ngăn cột bằng dấu " | "...'
+                                    : 'Chụp ảnh hoặc chọn ảnh chữ viết tay rồi bấm "Quét vào soạn thảo", hoặc gõ trực tiếp tại đây...\n\n'
+                                        'Mẹo định dạng khi xuất Word (.docx):\n'
+                                        '• # Tiêu đề mục\n'
+                                        '• - Gạch đầu dòng\n'
+                                        '• **chữ in đậm**, *chữ in nghiêng*',
+                                hintStyle: TextStyle(
+                                  fontSize: 13,
+                                  color: mutedText,
+                                  height: 1.5,
+                                ),
+                              ),
+                            ),
                     ),
 
                     // Chân trang thống kê từ + trạng thái OCR
@@ -2298,6 +2668,240 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                 fontStyle: italic ? FontStyle.italic : FontStyle.normal,
               ),
             ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  List<List<String>> _getNormalizedTableRows() {
+    final parsed = HandwritingDocService.parseTableRows(_contentCtrl.text);
+    if (parsed.isEmpty) return [];
+    int maxCols = 1;
+    for (final r in parsed) {
+      if (r.length > maxCols) maxCols = r.length;
+    }
+    return parsed
+        .map((r) => [
+              ...r,
+              for (int k = r.length; k < maxCols; k++) '',
+            ])
+        .toList();
+  }
+
+  void _commitTableRows(List<List<String>> rows) {
+    _pushUndoSnapshot();
+    final text = rows.map((r) => r.join(' | ')).join('
+');
+    setState(() {
+      _contentCtrl.value = TextEditingValue(
+        text: text,
+        selection: TextSelection.collapsed(offset: text.length),
+      );
+    });
+    _scheduleAutoSave();
+  }
+
+  void _addTableRow() {
+    final rows = _getNormalizedTableRows();
+    if (rows.isEmpty) {
+      _commitTableRows([
+        ['Cột 1', 'Cột 2', 'Cột 3'],
+        ['', '', ''],
+      ]);
+      return;
+    }
+    final colCount = rows.first.length;
+    rows.add(List<String>.filled(colCount, ''));
+    _commitTableRows(rows);
+  }
+
+  void _addTableColumn() {
+    final rows = _getNormalizedTableRows();
+    if (rows.isEmpty) {
+      _commitTableRows([
+        ['Cột 1', 'Cột 2'],
+        ['', ''],
+      ]);
+      return;
+    }
+    for (int r = 0; r < rows.length; r++) {
+      rows[r].add(r == 0 ? 'Cột ${rows[r].length + 1}' : '');
+    }
+    _commitTableRows(rows);
+  }
+
+  Future<void> _editTableCell(int rowIdx, int colIdx) async {
+    final rows = _getNormalizedTableRows();
+    if (rowIdx < 0 || rowIdx >= rows.length) return;
+    if (colIdx < 0 || colIdx >= rows[rowIdx].length) return;
+    final ctrl = TextEditingController(text: rows[rowIdx][colIdx]);
+    final colTitle = rowIdx == 0
+        ? 'Tiêu đề cột ${colIdx + 1}'
+        : (rows.first[colIdx].trim().isNotEmpty
+            ? '${rows.first[colIdx]} (Hàng $rowIdx)'
+            : 'Hàng $rowIdx • Cột ${colIdx + 1}');
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(colTitle, style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 3,
+          minLines: 1,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            hintText: 'Nhập nội dung ô...',
+            isDense: true,
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Hủy'),
+          ),
+          if (colIdx + 1 < rows[rowIdx].length || rowIdx + 1 < rows.length)
+            OutlinedButton(
+              onPressed: () => Navigator.pop(ctx, 'next'),
+              child: const Text('Lưu & Ô tiếp'),
+            ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, 'save'),
+            child: const Text('Lưu'),
+          ),
+        ],
+      ),
+    );
+    final newVal = ctrl.text.trim();
+    ctrl.dispose();
+    if (action == null) return;
+    rows[rowIdx][colIdx] = newVal;
+    _commitTableRows(rows);
+    if (action == 'next' && mounted) {
+      if (colIdx + 1 < rows[rowIdx].length) {
+        _editTableCell(rowIdx, colIdx + 1);
+      } else if (rowIdx + 1 < rows.length) {
+        _editTableCell(rowIdx + 1, 0);
+      }
+    }
+  }
+
+  Widget _buildXlsxTableEditor(bool isDark, Color borderColor, Color mutedText) {
+    final rows = _getNormalizedTableRows();
+    if (rows.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(Icons.table_chart_outlined, size: 38, color: mutedText),
+              const SizedBox(height: 8),
+              Text(
+                'Chụp ảnh bảng biểu rồi bấm "OCR bảng → Excel"
+hoặc bấm "+ Hàng" để tạo bảng trực tiếp.',
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 12.5, color: mutedText, height: 1.45),
+              ),
+              const SizedBox(height: 10),
+              OutlinedButton.icon(
+                onPressed: _addTableRow,
+                icon: const Icon(Icons.add_rounded, size: 16),
+                label: const Text('Tạo bảng mẫu'),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final colCount = rows.first.length;
+    final headerBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFE0F2FE);
+    final stripeBg = isDark
+        ? const Color(0xFF0F172A).withValues(alpha: 0.55)
+        : const Color(0xFFF8FAFC);
+
+    return Scrollbar(
+      child: SingleChildScrollView(
+        scrollDirection: Axis.vertical,
+        padding: const EdgeInsets.all(8),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          child: Table(
+            defaultColumnWidth: const IntrinsicColumnWidth(),
+            border: TableBorder.all(color: borderColor, width: 0.9),
+            children: [
+              for (int r = 0; r < rows.length; r++)
+                TableRow(
+                  decoration: BoxDecoration(
+                    color: r == 0 ? headerBg : (r.isEven ? stripeBg : null),
+                  ),
+                  children: [
+                    // Cột STT / xóa hàng
+                    InkWell(
+                      onLongPress: rows.length > 1
+                          ? () {
+                              rows.removeAt(r);
+                              _commitTableRows(rows);
+                            }
+                          : null,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 8),
+                        alignment: Alignment.center,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              r == 0 ? '#' : '$r',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: mutedText,
+                              ),
+                            ),
+                            if (r > 0) ...[
+                              const SizedBox(width: 2),
+                              GestureDetector(
+                                onTap: () {
+                                  rows.removeAt(r);
+                                  _commitTableRows(rows);
+                                },
+                                child: Icon(
+                                  Icons.close_rounded,
+                                  size: 12,
+                                  color: mutedText.withValues(alpha: 0.7),
+                                ),
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                    for (int c = 0; c < colCount; c++)
+                      InkWell(
+                        onTap: () => _editTableCell(r, c),
+                        child: Container(
+                          constraints: const BoxConstraints(
+                            minWidth: 74,
+                            maxWidth: 200,
+                          ),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 8),
+                          child: Text(
+                            rows[r][c].isEmpty ? (r == 0 ? 'Cột ${c + 1}' : '—') : rows[r][c],
+                            style: TextStyle(
+                              fontSize: (_editorFontSize - 2).clamp(11.5, 16.0),
+                              fontWeight: r == 0 ? FontWeight.w800 : FontWeight.w500,
+                              color: rows[r][c].isEmpty ? mutedText.withValues(alpha: 0.5) : null,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+            ],
           ),
         ),
       ),

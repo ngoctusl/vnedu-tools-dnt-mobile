@@ -139,9 +139,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   List<String> get _displayClasses {
-    if (_teachingConfig.hasClasses) {
-      final merged = <String>{..._teachingConfig.classes};
-      final list = merged.toList()
+    final subCls = _teachingConfig.classesForSubject(_selectedSubject);
+    if (subCls.isNotEmpty) {
+      final list = subCls.toSet().toList()
+        ..sort(TeacherGradebookService.compareClassNames);
+      return list;
+    }
+    if (_teachingConfig.subjectClasses.isEmpty && _teachingConfig.hasClasses) {
+      final list = _teachingConfig.classes.toSet().toList()
         ..sort(TeacherGradebookService.compareClassNames);
       if (list.isNotEmpty) return list;
     }
@@ -161,15 +166,15 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     bool needReload = false;
     setState(() {
       _teachingConfig = cfg;
-      final classes = _displayClasses;
-      if (classes.isNotEmpty && !classes.contains(_selectedClass)) {
-        _selectedClass = classes.first;
-        needReload = true;
-      }
       final subjects = _displaySubjects;
       if (subjects.isNotEmpty && !subjects.contains(_selectedSubject)) {
         _selectedSubject = subjects.first;
         _clampSelectedColsForSubject();
+        needReload = true;
+      }
+      final classes = _displayClasses;
+      if (classes.isNotEmpty && !classes.contains(_selectedClass)) {
+        _selectedClass = classes.first;
         needReload = true;
       }
     });
@@ -5041,9 +5046,13 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     );
   }
 
-  /// Cài đặt chọn tích các Môn & Lớp bản thân đang dạy
+  /// Cài đặt chọn tích các Môn → Lớp bản thân đang dạy
   Future<void> _openTeachingAssignmentSheet() async {
-    final allClassesSet = <String>{..._classes, ..._teachingConfig.classes};
+    final allClassesSet = <String>{
+      ..._classes,
+      ..._teachingConfig.classes,
+      for (final l in _teachingConfig.subjectClasses.values) ...l,
+    };
     final allClasses = allClassesSet.toList()
       ..sort(TeacherGradebookService.compareClassNames);
     final byGrade = <String, List<String>>{};
@@ -5058,8 +5067,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         return oa.compareTo(ob);
       });
 
-    final selectedSubjects = Set<String>.from(_teachingConfig.subjects);
-    final selectedClasses = Set<String>.from(_teachingConfig.classes);
+    final selectedSubjects = List<String>.from(_teachingConfig.subjects);
+    final selectedMap = <String, Set<String>>{
+      for (final s in selectedSubjects)
+        s: Set<String>.from(_teachingConfig.classesForSubject(s)),
+    };
+    String activeSub = selectedSubjects.contains(_selectedSubject)
+        ? _selectedSubject
+        : (selectedSubjects.isNotEmpty ? selectedSubjects.first : '');
 
     final saved = await showModalBottomSheet<bool>(
       context: context,
@@ -5073,12 +5088,19 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
         return StatefulBuilder(
           builder: (ctx, setModalState) {
+            if (!selectedSubjects.contains(activeSub)) {
+              activeSub = selectedSubjects.isNotEmpty ? selectedSubjects.first : '';
+            }
+            final activeClasses = activeSub.isNotEmpty
+                ? (selectedMap[activeSub] ?? <String>{})
+                : <String>{};
+
             return SafeArea(
               child: DraggableScrollableSheet(
                 expand: false,
-                initialChildSize: 0.78,
-                minChildSize: 0.45,
-                maxChildSize: 0.92,
+                initialChildSize: 0.80,
+                minChildSize: 0.48,
+                maxChildSize: 0.94,
                 builder: (ctx, scrollCtrl) {
                   return Padding(
                     padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -5089,7 +5111,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                           children: [
                             const Expanded(
                               child: Text(
-                                'Môn & Lớp tôi đang dạy',
+                                'Phân công Môn → Lớp dạy',
                                 style: TextStyle(
                                   fontSize: 16.5,
                                   fontWeight: FontWeight.w800,
@@ -5098,30 +5120,27 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                             ),
                             TextButton.icon(
                               onPressed: () {
-                                final autoCls = <String>{};
-                                final autoSub = <String>{};
+                                final autoMap = <String, Set<String>>{};
                                 for (final l in widget.dashboardData.lessons) {
-                                  if (l.lop.trim().isNotEmpty) {
-                                    autoCls.add(l.lop.trim());
-                                  }
                                   final m = TeacherGradebookService.matchDefaultSubject(l.mon);
-                                  if (m != null) autoSub.add(m);
+                                  final cls = l.lop.trim();
+                                  if (m != null) {
+                                    autoMap.putIfAbsent(m, () => <String>{});
+                                    if (cls.isNotEmpty) autoMap[m]!.add(cls);
+                                  }
                                 }
-                                if (autoCls.isEmpty && autoSub.isEmpty) {
-                                  _toast('Chưa có dữ liệu LBG/TKB để tự nhận.', isError: true);
+                                if (autoMap.isEmpty) {
+                                  _toast('Chưa có dữ liệu LBG/TKB để tự nhận môn → lớp.', isError: true);
                                   return;
                                 }
                                 setModalState(() {
-                                  if (autoCls.isNotEmpty) {
-                                    selectedClasses
-                                      ..clear()
-                                      ..addAll(autoCls);
-                                  }
-                                  if (autoSub.isNotEmpty) {
-                                    selectedSubjects
-                                      ..clear()
-                                      ..addAll(autoSub);
-                                  }
+                                  selectedSubjects
+                                    ..clear()
+                                    ..addAll(autoMap.keys);
+                                  selectedMap
+                                    ..clear()
+                                    ..addAll(autoMap);
+                                  activeSub = selectedSubjects.first;
                                 });
                               },
                               icon: const Icon(Icons.auto_awesome_rounded, size: 16),
@@ -5130,7 +5149,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                           ],
                         ),
                         Text(
-                          'Tích chọn các môn và lớp bạn trực tiếp giảng dạy để lọc gọn Sổ điểm và thống kê tỷ lệ xếp loại theo từng khối.',
+                          'Bước 1: Chọn các môn bạn dạy. Bước 2: Chạm từng môn để tích riêng các lớp dạy của môn đó.',
                           style: TextStyle(fontSize: 12, color: muted),
                         ),
                         const SizedBox(height: 10),
@@ -5141,7 +5160,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                               Row(
                                 children: [
                                   const Text(
-                                    'Môn đang dạy',
+                                    '1. Môn đang dạy',
                                     style: TextStyle(
                                       fontSize: 13.5,
                                       fontWeight: FontWeight.w800,
@@ -5153,9 +5172,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                       style: TextButton.styleFrom(
                                         visualDensity: VisualDensity.compact,
                                       ),
-                                      onPressed: () =>
-                                          setModalState(() => selectedSubjects.clear()),
-                                      child: const Text('Bỏ chọn môn', style: TextStyle(fontSize: 12)),
+                                      onPressed: () => setModalState(() {
+                                        selectedSubjects.clear();
+                                        selectedMap.clear();
+                                        activeSub = '';
+                                      }),
+                                      child: const Text('Bỏ chọn hết', style: TextStyle(fontSize: 12)),
                                     ),
                                 ],
                               ),
@@ -5164,16 +5186,30 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                 runSpacing: 6,
                                 children: TeacherGradebookService.defaultSubjects.map((m) {
                                   final checked = selectedSubjects.contains(m);
+                                  final cnt = (selectedMap[m] ?? const <String>{}).length;
                                   return FilterChip(
-                                    label: Text(m, style: const TextStyle(fontSize: 12)),
+                                    label: Text(
+                                      checked && cnt > 0 ? '$m ($cnt)' : m,
+                                      style: const TextStyle(fontSize: 12),
+                                    ),
                                     selected: checked,
                                     visualDensity: VisualDensity.compact,
                                     onSelected: (v) {
                                       setModalState(() {
                                         if (v) {
-                                          selectedSubjects.add(m);
+                                          if (!selectedSubjects.contains(m)) {
+                                            selectedSubjects.add(m);
+                                          }
+                                          selectedMap.putIfAbsent(m, () => <String>{});
+                                          activeSub = m;
                                         } else {
                                           selectedSubjects.remove(m);
+                                          selectedMap.remove(m);
+                                          if (activeSub == m) {
+                                            activeSub = selectedSubjects.isNotEmpty
+                                                ? selectedSubjects.first
+                                                : '';
+                                          }
                                         }
                                       });
                                     },
@@ -5181,109 +5217,161 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                 }).toList(),
                               ),
                               const SizedBox(height: 14),
-                              Row(
-                                children: [
-                                  Text(
-                                    'Lớp đang dạy (${selectedClasses.length}/${allClasses.length})',
-                                    style: const TextStyle(
-                                      fontSize: 13.5,
-                                      fontWeight: FontWeight.w800,
-                                    ),
-                                  ),
-                                  const Spacer(),
-                                  if (selectedClasses.isNotEmpty)
-                                    TextButton(
-                                      style: TextButton.styleFrom(
-                                        visualDensity: VisualDensity.compact,
-                                      ),
-                                      onPressed: () =>
-                                          setModalState(() => selectedClasses.clear()),
-                                      child: const Text('Bỏ chọn lớp', style: TextStyle(fontSize: 12)),
-                                    ),
-                                ],
-                              ),
-                              if (allClasses.isEmpty)
+                              if (selectedSubjects.isEmpty)
                                 Padding(
                                   padding: const EdgeInsets.symmetric(vertical: 8),
                                   child: Text(
-                                    'Chưa có danh sách lớp. Hãy đồng bộ học sinh hoặc LBG trước.',
+                                    'Tích chọn ít nhất 1 môn ở trên để chọn lớp dạy riêng cho từng môn.',
                                     style: TextStyle(fontSize: 12, color: muted),
                                   ),
                                 )
-                              else
-                                ...gradeKeys.map((gLabel) {
-                                  final list = byGrade[gLabel]!;
-                                  final allInGrade =
-                                      list.every((c) => selectedClasses.contains(c));
-                                  return Padding(
-                                    padding: const EdgeInsets.only(bottom: 10),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Text(
-                                              gLabel,
-                                              style: TextStyle(
-                                                fontSize: 12,
-                                                fontWeight: FontWeight.w700,
-                                                color: muted,
-                                              ),
+                              else ...[
+                                const Text(
+                                  '2. Chọn lớp theo từng môn',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                const SizedBox(height: 6),
+                                SingleChildScrollView(
+                                  scrollDirection: Axis.horizontal,
+                                  child: Row(
+                                    children: selectedSubjects.map((m) {
+                                      final isAct = m == activeSub;
+                                      final cnt = (selectedMap[m] ?? const <String>{}).length;
+                                      return Padding(
+                                        padding: const EdgeInsets.only(right: 6),
+                                        child: ChoiceChip(
+                                          label: Text(
+                                            '$m ($cnt)',
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              fontWeight: isAct ? FontWeight.w800 : FontWeight.w600,
                                             ),
-                                            const SizedBox(width: 8),
-                                            InkWell(
-                                              onTap: () {
-                                                setModalState(() {
-                                                  if (allInGrade) {
-                                                    selectedClasses.removeAll(list);
-                                                  } else {
-                                                    selectedClasses.addAll(list);
-                                                  }
-                                                });
-                                              },
-                                              child: Text(
-                                                allInGrade ? 'Bỏ cả khối' : 'Chọn cả khối',
-                                                style: const TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: Color(0xFF0D9488),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
+                                          ),
+                                          selected: isAct,
+                                          visualDensity: VisualDensity.compact,
+                                          onSelected: (_) =>
+                                              setModalState(() => activeSub = m),
                                         ),
-                                        const SizedBox(height: 4),
-                                        Wrap(
-                                          spacing: 6,
-                                          runSpacing: 6,
-                                          children: list.map((c) {
-                                            final checked = selectedClasses.contains(c);
-                                            return FilterChip(
-                                              label: Text(
-                                                c,
-                                                style: const TextStyle(
-                                                  fontSize: 12,
-                                                  fontWeight: FontWeight.w600,
-                                                ),
-                                              ),
-                                              selected: checked,
-                                              visualDensity: VisualDensity.compact,
-                                              onSelected: (v) {
-                                                setModalState(() {
-                                                  if (v) {
-                                                    selectedClasses.add(c);
-                                                  } else {
-                                                    selectedClasses.remove(c);
-                                                  }
-                                                });
-                                              },
-                                            );
-                                          }).toList(),
+                                      );
+                                    }).toList(),
+                                  ),
+                                ),
+                                const SizedBox(height: 8),
+                                Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        'Lớp môn $activeSub (${activeClasses.length}/${allClasses.length})',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFF0D9488),
                                         ),
-                                      ],
+                                      ),
                                     ),
-                                  );
-                                }),
+                                    if (activeClasses.isNotEmpty)
+                                      TextButton(
+                                        style: TextButton.styleFrom(
+                                          visualDensity: VisualDensity.compact,
+                                        ),
+                                        onPressed: () => setModalState(() {
+                                          selectedMap[activeSub]?.clear();
+                                        }),
+                                        child: const Text('Bỏ hết lớp môn này',
+                                            style: TextStyle(fontSize: 12)),
+                                      ),
+                                  ],
+                                ),
+                                if (allClasses.isEmpty)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: 8),
+                                    child: Text(
+                                      'Chưa có danh sách lớp. Hãy đồng bộ học sinh hoặc LBG trước.',
+                                      style: TextStyle(fontSize: 12, color: muted),
+                                    ),
+                                  )
+                                else
+                                  ...gradeKeys.map((gLabel) {
+                                    final list = byGrade[gLabel]!;
+                                    final allInGrade =
+                                        list.every((c) => activeClasses.contains(c));
+                                    return Padding(
+                                      padding: const EdgeInsets.only(bottom: 10),
+                                      child: Column(
+                                        crossAxisAlignment: CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Text(
+                                                gLabel,
+                                                style: TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: muted,
+                                                ),
+                                              ),
+                                              const SizedBox(width: 8),
+                                              InkWell(
+                                                onTap: () {
+                                                  setModalState(() {
+                                                    final set = selectedMap.putIfAbsent(
+                                                        activeSub, () => <String>{});
+                                                    if (allInGrade) {
+                                                      set.removeAll(list);
+                                                    } else {
+                                                      set.addAll(list);
+                                                    }
+                                                  });
+                                                },
+                                                child: Text(
+                                                  allInGrade ? 'Bỏ cả khối' : 'Chọn cả khối',
+                                                  style: const TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: Color(0xFF0D9488),
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 4),
+                                          Wrap(
+                                            spacing: 6,
+                                            runSpacing: 6,
+                                            children: list.map((c) {
+                                              final checked = activeClasses.contains(c);
+                                              return FilterChip(
+                                                label: Text(
+                                                  c,
+                                                  style: const TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: FontWeight.w600,
+                                                  ),
+                                                ),
+                                                selected: checked,
+                                                visualDensity: VisualDensity.compact,
+                                                onSelected: (v) {
+                                                  setModalState(() {
+                                                    final set = selectedMap.putIfAbsent(
+                                                        activeSub, () => <String>{});
+                                                    if (v) {
+                                                      set.add(c);
+                                                    } else {
+                                                      set.remove(c);
+                                                    }
+                                                  });
+                                                },
+                                              );
+                                            }).toList(),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  }),
+                              ],
                             ],
                           ),
                         ),
@@ -5301,9 +5389,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                               flex: 2,
                               child: FilledButton.icon(
                                 onPressed: () async {
+                                  final outMap = <String, List<String>>{
+                                    for (final s in selectedSubjects)
+                                      s: (selectedMap[s]?.toList() ?? <String>[])
+                                        ..sort(TeacherGradebookService.compareClassNames),
+                                  };
                                   await _svc.saveTeachingConfig(
-                                    subjects: selectedSubjects.toList(),
-                                    classes: selectedClasses.toList(),
+                                    subjects: selectedSubjects,
+                                    subjectClasses: outMap,
                                   );
                                   if (ctx.mounted) Navigator.pop(ctx, true);
                                 },
@@ -5326,7 +5419,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
     if (saved == true) {
       await _loadTeachingConfig(reloadIfNeeded: true);
-      _toast('Đã cập nhật môn & lớp đang dạy.');
+      _toast('Đã cập nhật phân công môn → lớp đang dạy.');
     }
   }
 
@@ -5387,9 +5480,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
 
     Future<void> loadBlocks(StateSetter setModalState) async {
       setModalState(() => loadingBlocks = true);
-      final targetClasses = _teachingConfig.hasClasses
-          ? _teachingConfig.classes
-          : _classes;
+      final subCls = _teachingConfig.classesForSubject(statSubject);
+      final targetClasses = subCls.isNotEmpty
+          ? subCls
+          : (_teachingConfig.subjectClasses.isEmpty && _teachingConfig.hasClasses
+              ? _teachingConfig.classes
+              : _classes);
       final res = await _svc.computeGradeBlocksStats(
         classes: targetClasses,
         subjectName: statSubject,
@@ -5744,8 +5840,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                     ),
                                     alignment: Alignment.center,
                                     child: Text(
-                                      _teachingConfig.hasClasses
-                                          ? 'Theo khối (${_teachingConfig.classes.length} lớp)'
+                                      _teachingConfig.hasClassesForSubject(statSubject)
+                                          ? 'Theo khối (${_teachingConfig.classesForSubject(statSubject).length} lớp)'
                                           : 'Theo khối tôi dạy',
                                       style: TextStyle(
                                         fontSize: 12.5,
@@ -5987,7 +6083,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                                   : ListView(
                                       controller: scrollCtrl,
                                       children: [
-                                        if (!_teachingConfig.hasClasses)
+                                        if (!_teachingConfig.hasClassesForSubject(statSubject))
                                           Container(
                                             margin: const EdgeInsets.only(bottom: 10),
                                             padding: const EdgeInsets.symmetric(
@@ -6482,9 +6578,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
                     ),
                     subtitle: Text(
-                      _teachingConfig.isConfigured
-                          ? '${_teachingConfig.hasSubjects ? '${_teachingConfig.subjects.length} môn' : 'Tất cả môn'} • ${_teachingConfig.hasClasses ? '${_teachingConfig.classes.length} lớp' : 'Tất cả lớp'}'
-                          : 'Chưa chọn (đang hiện tất cả lớp & môn)',
+                      _teachingConfig.summaryText(),
                       style: const TextStyle(fontSize: 12),
                     ),
                     trailing: const Icon(Icons.chevron_right_rounded),
@@ -6812,6 +6906,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                           setState(() {
                             _selectedSubject = v;
                             _clampSelectedColsForSubject();
+                            final subCls = _displayClasses;
+                            if (subCls.isNotEmpty && !subCls.contains(_selectedClass)) {
+                              _selectedClass = subCls.first;
+                            }
                           });
                           _loadCurrentSheet();
                         }

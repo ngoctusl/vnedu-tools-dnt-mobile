@@ -7,6 +7,7 @@ class ScanFilterResult {
   final String base64;
   final Uint8List bytes;
   final String mode;
+  final String appliedLabel;
   final double brightness;
   final double contrast;
   final int rotateDeg;
@@ -16,6 +17,7 @@ class ScanFilterResult {
     required this.base64,
     required this.bytes,
     required this.mode,
+    this.appliedLabel = '',
     required this.brightness,
     required this.contrast,
     required this.rotateDeg,
@@ -23,14 +25,15 @@ class ScanFilterResult {
   });
 }
 
-/// Dialog chỉnh hiệu ứng ảnh kiểu CamScanner:
-/// Gốc | Tự động | Trắng sáng (Magic) | Xám | Đen trắng (B&W) | Sắc nét
-/// + chỉnh Độ sáng / Tương phản / Xoay 90° + tùy chọn Áp dụng cho tất cả trang.
+/// Dialog chỉnh hiệu ứng ảnh chuẩn CamScanner đầy đủ:
+/// Tự động (chọn bộ lọc tối ưu theo ảnh) | Trắng sáng (Magic) | Khử bóng | Làm sáng |
+/// Nâng cao | Xám | Đen trắng | Đen trắng 2 | Tiết kiệm mực | Sắc nét | Gốc
 class ScanFilterDialog extends StatefulWidget {
   final int pageIndex;
   final int totalPages;
   final String rawBase64;
   final Uint8List rawBytes;
+  final String initialMode;
   final BackgroundPermissionService bg;
 
   const ScanFilterDialog({
@@ -39,6 +42,7 @@ class ScanFilterDialog extends StatefulWidget {
     required this.totalPages,
     required this.rawBase64,
     required this.rawBytes,
+    this.initialMode = 'auto',
     required this.bg,
   });
 
@@ -47,26 +51,36 @@ class ScanFilterDialog extends StatefulWidget {
 }
 
 class _ScanFilterDialogState extends State<ScanFilterDialog> {
-  String _mode = 'magic';
+  late String _mode;
   double _brightness = 0.0;
   double _contrast = 1.0;
   int _rotateDeg = 0;
   bool _processing = false;
+  bool _pendingRefresh = false;
+  int _previewVersion = 0;
+  String _appliedLabel = '';
+  String _errorMsg = '';
   late String _previewB64;
   late Uint8List _previewBytes;
 
   static const List<Map<String, String>> _presets = [
-    {'id': 'original', 'label': 'Gốc'},
     {'id': 'auto', 'label': 'Tự động'},
     {'id': 'magic', 'label': 'Trắng sáng'},
+    {'id': 'no_shadow', 'label': 'Khử bóng'},
+    {'id': 'lighten', 'label': 'Làm sáng'},
+    {'id': 'enhance', 'label': 'Nâng cao'},
     {'id': 'grayscale', 'label': 'Xám'},
     {'id': 'bw', 'label': 'Đen trắng'},
+    {'id': 'bw2', 'label': 'Đen trắng 2'},
+    {'id': 'eco', 'label': 'Tiết kiệm mực'},
     {'id': 'sharp', 'label': 'Sắc nét'},
+    {'id': 'original', 'label': 'Gốc'},
   ];
 
   @override
   void initState() {
     super.initState();
+    _mode = widget.initialMode;
     _previewB64 = widget.rawBase64;
     _previewBytes = widget.rawBytes;
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -75,7 +89,10 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
   }
 
   Future<void> _refreshPreview() async {
-    if (_processing) return;
+    if (_processing) {
+      _pendingRefresh = true;
+      return;
+    }
     if (_mode == 'original' &&
         _brightness == 0.0 &&
         _contrast == 1.0 &&
@@ -84,31 +101,58 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
         setState(() {
           _previewB64 = widget.rawBase64;
           _previewBytes = widget.rawBytes;
+          _appliedLabel = 'Gốc';
+          _errorMsg = '';
+          _previewVersion++;
         });
       }
       return;
     }
-    setState(() => _processing = true);
+    setState(() {
+      _processing = true;
+      _errorMsg = '';
+    });
+    final reqMode = _mode;
+    final reqBrightness = _brightness;
+    final reqContrast = _contrast;
+    final reqRotate = _rotateDeg;
     try {
       final res = await widget.bg.applyScanFilter(
         base64: widget.rawBase64,
-        mode: _mode,
-        brightness: _brightness,
-        contrast: _contrast,
-        rotateDeg: _rotateDeg,
+        mode: reqMode,
+        brightness: reqBrightness,
+        contrast: reqContrast,
+        rotateDeg: reqRotate,
       );
       if (!mounted) return;
       if (res != null &&
           res['ok'] == true &&
           (res['base64'] ?? '').toString().isNotEmpty) {
         final b64 = res['base64'].toString();
+        final decoded = base64Decode(b64);
         setState(() {
           _previewB64 = b64;
-          _previewBytes = base64Decode(b64);
+          _previewBytes = decoded;
+          _appliedLabel = (res['appliedLabel'] ?? '').toString();
+          _previewVersion++;
+        });
+      } else {
+        setState(() {
+          _errorMsg = (res?['error'] ?? 'Không áp dụng được bộ lọc.').toString();
         });
       }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _errorMsg = 'Lỗi xử lý ảnh: $e');
+      }
     } finally {
-      if (mounted) setState(() => _processing = false);
+      if (mounted) {
+        setState(() => _processing = false);
+        if (_pendingRefresh) {
+          _pendingRefresh = false;
+          _refreshPreview();
+        }
+      }
     }
   }
 
@@ -120,7 +164,7 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
       child: SizedBox(
         width: double.infinity,
-        height: MediaQuery.of(context).size.height * 0.85,
+        height: MediaQuery.of(context).size.height * 0.86,
         child: Column(
           children: [
             // Header
@@ -132,23 +176,35 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
                       color: Color(0xFF2DD4BF), size: 20),
                   const SizedBox(width: 8),
                   Expanded(
-                    child: Text(
-                      'Hiệu ứng trang T${widget.pageIndex + 1}/${widget.totalPages}',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w800,
-                      ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Bộ lọc trang T${widget.pageIndex + 1}/${widget.totalPages}',
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 15,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                        if (_appliedLabel.isNotEmpty)
+                          Text(
+                            _appliedLabel,
+                            style: const TextStyle(
+                              color: Color(0xFF2DD4BF),
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                      ],
                     ),
                   ),
                   IconButton(
                     tooltip: 'Xoay 90°',
-                    onPressed: _processing
-                        ? null
-                        : () {
-                            setState(() => _rotateDeg = (_rotateDeg + 90) % 360);
-                            _refreshPreview();
-                          },
+                    onPressed: () {
+                      setState(() => _rotateDeg = (_rotateDeg + 90) % 360);
+                      _refreshPreview();
+                    },
                     icon: const Icon(Icons.rotate_right_rounded,
                         color: Colors.white),
                   ),
@@ -179,6 +235,8 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
                         maxScale: 4.0,
                         child: Image.memory(
                           _previewBytes,
+                          key: ValueKey('filter_prev_$_previewVersion'),
+                          gaplessPlayback: true,
                           fit: BoxFit.contain,
                         ),
                       ),
@@ -211,13 +269,33 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
                         ],
                       ),
                     ),
+                  if (_errorMsg.isNotEmpty && !_processing)
+                    Positioned(
+                      bottom: 10,
+                      left: 18,
+                      right: 18,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFDC2626).withValues(alpha: 0.9),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          _errorMsg,
+                          style: const TextStyle(
+                              color: Colors.white, fontSize: 11.5),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
 
             const SizedBox(height: 8),
 
-            // Dải preset kiểu CamScanner
+            // Dải preset đầy đủ chuẩn CamScanner
             SizedBox(
               height: 36,
               child: ListView.separated(
@@ -263,7 +341,8 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
                         width: 72,
                         child: Text(
                           'Độ sáng',
-                          style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                          style:
+                              TextStyle(color: Colors.white70, fontSize: 11.5),
                         ),
                       ),
                       Expanded(
@@ -294,7 +373,8 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
                         width: 72,
                         child: Text(
                           'Tương phản',
-                          style: TextStyle(color: Colors.white70, fontSize: 11.5),
+                          style:
+                              TextStyle(color: Colors.white70, fontSize: 11.5),
                         ),
                       ),
                       Expanded(
@@ -339,6 +419,7 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
                                     base64: _previewB64,
                                     bytes: _previewBytes,
                                     mode: _mode,
+                                    appliedLabel: _appliedLabel,
                                     brightness: _brightness,
                                     contrast: _contrast,
                                     rotateDeg: _rotateDeg,
@@ -368,6 +449,7 @@ class _ScanFilterDialogState extends State<ScanFilterDialog> {
                                   base64: _previewB64,
                                   bytes: _previewBytes,
                                   mode: _mode,
+                                  appliedLabel: _appliedLabel,
                                   brightness: _brightness,
                                   contrast: _contrast,
                                   rotateDeg: _rotateDeg,

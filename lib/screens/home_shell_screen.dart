@@ -414,7 +414,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     );
   }
 
-  Future<void> _openCustomizeUtilitiesSheet() async {
+  Future<void> _openCustomizeUtilitiesSheet({int? onlyMode}) async {
     final ordered = _orderedAppFeatures();
     final localOrder = ordered.map((f) => f['id'] as String).toList();
     final localFavs = List<String>.from(_favFeatureIds);
@@ -423,7 +423,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     if (!localBar.contains('__tab_utilities')) {
       localBar.add('__tab_utilities');
     }
-    int activeMode = 0; // 0 = Thanh dưới cùng, 1 = Trang Tiện ích & Yêu thích
+    int activeMode = onlyMode ?? 0; // 0 = Thanh điều hướng dưới, 1 = Trang tiện ích yêu thích
 
     await showModalBottomSheet<void>(
       context: context,
@@ -458,10 +458,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                         const Icon(Icons.tune_rounded,
                             color: Color(0xFF0EA5E9), size: 22),
                         const SizedBox(width: 8),
-                        const Expanded(
+                        Expanded(
                           child: Text(
-                            'Tùy chỉnh thanh dưới & Tiện ích',
-                            style: TextStyle(
+                            onlyMode == 0
+                                ? 'Tùy chỉnh thanh điều hướng dưới'
+                                : (onlyMode == 1
+                                    ? 'Tùy chỉnh trang tiện ích yêu thích'
+                                    : 'Tùy chỉnh thanh điều hướng & Tiện ích'),
+                            style: const TextStyle(
                               fontSize: 15.5,
                               fontWeight: FontWeight.w800,
                             ),
@@ -474,44 +478,45 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                       ],
                     ),
                   ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: ChoiceChip(
-                            label: Center(
-                              child: Text(
-                                'Thanh dưới (${localBar.length})',
-                                style: const TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700),
+                  if (onlyMode == null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ChoiceChip(
+                              label: Center(
+                                child: Text(
+                                  'Thanh điều hướng dưới (${localBar.length})',
+                                  style: const TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700),
+                                ),
                               ),
+                              selected: activeMode == 0,
+                              onSelected: (_) =>
+                                  setModalState(() => activeMode = 0),
                             ),
-                            selected: activeMode == 0,
-                            onSelected: (_) =>
-                                setModalState(() => activeMode = 0),
                           ),
-                        ),
-                        const SizedBox(width: 8),
-                        Expanded(
-                          child: ChoiceChip(
-                            label: const Center(
-                              child: Text(
-                                'Trang Tiện ích & ★',
-                                style: TextStyle(
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w700),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: ChoiceChip(
+                              label: const Center(
+                                child: Text(
+                                  'Tiện ích yêu thích',
+                                  style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700),
+                                ),
                               ),
+                              selected: activeMode == 1,
+                              onSelected: (_) =>
+                                  setModalState(() => activeMode = 1),
                             ),
-                            selected: activeMode == 1,
-                            onSelected: (_) =>
-                                setModalState(() => activeMode = 1),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
-                  ),
                   Divider(height: 1, color: borderColor),
 
                   if (activeMode == 0)
@@ -3611,100 +3616,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       children: [
-        Container(
-          padding: const EdgeInsets.all(14),
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              colors: isDark
-                  ? const [Color(0xFF0C4A6E), Color(0xFF1E293B)]
-                  : const [Color(0xFFE0F2FE), Color(0xFFFFF7ED)],
-              begin: Alignment.topLeft,
-              end: Alignment.bottomRight,
-            ),
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(
-              color: isDark
-                  ? const Color(0xFF334155)
-                  : const Color(0xFFBAE6FD),
-            ),
-          ),
-          child: Row(
-            children: [
-              Container(
-                width: 42,
-                height: 42,
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF37021),
-                  borderRadius: BorderRadius.circular(13),
-                ),
-                child: const Icon(Icons.widgets_rounded,
-                    color: Colors.white, size: 22),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Công cụ tiện ích',
-                      style: TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w800,
-                        color: isDark
-                            ? const Color(0xFFF8FAFC)
-                            : const Color(0xFF0F172A),
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      'Chạm ★ để ghim lên đầu hoặc bấm Tùy chỉnh để sắp xếp',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: cs.onSurfaceVariant,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 6),
-              IconButton.filledTonal(
-                onPressed: _openSyncCenterSheet,
-                tooltip: 'Trung tâm đồng bộ dữ liệu',
-                style: IconButton.styleFrom(
-                  minimumSize: const Size(34, 34),
-                  padding: const EdgeInsets.all(6),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                icon: Icon(
-                  _fullSdbRescanRunning
-                      ? Icons.autorenew_rounded
-                      : Icons.sync_rounded,
-                  size: 18,
-                ),
-              ),
-              const SizedBox(width: 6),
-              FilledButton.tonalIcon(
-                onPressed: _openCustomizeUtilitiesSheet,
-                style: FilledButton.styleFrom(
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                  minimumSize: const Size(0, 34),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(10),
-                  ),
-                ),
-                icon: const Icon(Icons.tune_rounded, size: 16),
-                label: const Text(
-                  'Tùy chỉnh',
-                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 12),
         ...(() {
           final ordered = _orderedAppFeatures();
           final visible = ordered
@@ -3722,27 +3633,65 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           final hiddenCount = ordered.length - visible.length;
 
           return <Widget>[
-            if (favList.isNotEmpty) ...[
-              Padding(
-                padding: const EdgeInsets.only(left: 2, bottom: 8),
-                child: Row(
-                  children: [
-                    const Icon(Icons.star_rounded,
-                        size: 17, color: Colors.amber),
-                    const SizedBox(width: 5),
-                    Text(
-                      'Yêu thích (${favList.length})',
-                      style: TextStyle(
-                        fontSize: 13.5,
-                        fontWeight: FontWeight.w800,
-                        color: isDark
-                            ? const Color(0xFFFDE68A)
-                            : const Color(0xFFB45309),
+            Padding(
+              padding: const EdgeInsets.only(left: 2, bottom: 8),
+              child: Row(
+                children: [
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _openCustomizeUtilitiesSheet(onlyMode: 1),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.star_rounded,
+                              size: 18, color: Colors.amber),
+                          const SizedBox(width: 5),
+                          Text(
+                            'Yêu thích (${favList.length})',
+                            style: TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                              color: isDark
+                                  ? const Color(0xFFFDE68A)
+                                  : const Color(0xFFB45309),
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.tune_rounded,
+                            size: 14,
+                            color: isDark
+                                ? const Color(0xFFFDE68A).withValues(alpha: 0.8)
+                                : const Color(0xFFB45309).withValues(alpha: 0.8),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
-                ),
+                  ),
+                  const Spacer(),
+                  IconButton.filledTonal(
+                    onPressed: _openSyncCenterSheet,
+                    tooltip: 'Trung tâm đồng bộ dữ liệu',
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(32, 32),
+                      padding: const EdgeInsets.all(6),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    icon: Icon(
+                      _fullSdbRescanRunning
+                          ? Icons.autorenew_rounded
+                          : Icons.sync_rounded,
+                      size: 17,
+                    ),
+                  ),
+                ],
               ),
+            ),
+            if (favList.isNotEmpty) ...[
               GridView.count(
                 crossAxisCount: 2,
                 shrinkWrap: true,
@@ -3759,12 +3708,30 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 const SizedBox(height: 14),
                 Padding(
                   padding: const EdgeInsets.only(left: 2, bottom: 8),
-                  child: Text(
-                    'Tất cả tiện ích',
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: cs.onSurfaceVariant,
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _openCustomizeUtilitiesSheet(onlyMode: 1),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            'Tất cả tiện ích',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.swap_vert_rounded,
+                            size: 15,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
@@ -4766,6 +4733,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               lessons: _dashboardData.lessons,
               students: _dashboardData.students,
               onBellSettingsChanged: _updateBellSettings,
+              onOpenCustomizeBottomBar: () =>
+                  _openCustomizeUtilitiesSheet(onlyMode: 0),
               onDataChanged: (accounts, settings) {
                 setState(() {
                   _accounts = accounts;

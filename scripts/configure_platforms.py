@@ -1877,7 +1877,7 @@ class MainActivity : FlutterActivity() {{
                         }}
                     }}
                     "scanDocumentPages" -> {{
-                        val maxPages = (call.argument<Int>("maxPages") ?: 6).coerceIn(1, 12)
+                        val maxPages = (call.argument<Int>("maxPages") ?: 6).coerceIn(1, 20)
                         val allowGallery = call.argument<Boolean>("allowGallery") ?: true
                         try {{
                             pendingDocumentScanResult?.success(mapOf("ok" to false, "cancelled" to true))
@@ -2077,7 +2077,28 @@ class MainActivity : FlutterActivity() {{
 
                                     var cropL: Double
                                     var cropR: Double
-                                    if (side == "right") {{
+                                    if (side == "single") {{
+                                        // Chụp thường khóa kích thước theo Trang 1: tìm cả mép trái & mép phải giấy
+                                        var outerL = (sw * 0.02).toDouble()
+                                        for (x in 0 until (sw / 2)) {{
+                                            if (colPaperRatio(x) >= 0.42 && colPaperRatio((x + 1).coerceAtMost(sw - 1)) >= 0.42) {{
+                                                outerL = x.toDouble()
+                                                break
+                                            }}
+                                        }}
+                                        var outerR = (sw * 0.98).toDouble()
+                                        for (x in (sw - 1) downTo (sw / 2)) {{
+                                            if (colPaperRatio(x) >= 0.42 && colPaperRatio((x - 1).coerceAtLeast(0)) >= 0.42) {{
+                                                outerR = x.toDouble()
+                                                break
+                                            }}
+                                        }}
+                                        val detW = (outerR - outerL).coerceAtLeast(sw * 0.30)
+                                        val cxMid = (outerL + outerR) * 0.5
+                                        val finalW = (detW * 0.45 + expectedW * 0.55).coerceIn(sw * 0.35, sw.toDouble())
+                                        cropL = (cxMid - finalW * 0.5 - finalW * 0.025).coerceAtLeast(0.0)
+                                        cropR = (cxMid + finalW * 0.5 + finalW * 0.025).coerceAtMost(sw.toDouble())
+                                    }} else if (side == "right") {{
                                         // Trang 3: mép ngoài bên PHẢI, gáy giữa bên TRÁI
                                         var outerR = (sw * 0.98).toDouble()
                                         for (x in (sw - 1) downTo (sw / 2)) {{
@@ -2163,7 +2184,7 @@ class MainActivity : FlutterActivity() {{
                     }}
                     "applyScanFilter" -> {{
                         val b64 = call.argument<String>("base64") ?: ""
-                        val mode = (call.argument<String>("mode") ?: "original").lowercase()
+                        val reqMode = (call.argument<String>("mode") ?: "auto").lowercase()
                         val brightness = (call.argument<Double>("brightness") ?: 0.0).toFloat().coerceIn(-80f, 80f)
                         val contrast = (call.argument<Double>("contrast") ?: 1.0).toFloat().coerceIn(0.5f, 2.2f)
                         val rotateDeg = ((call.argument<Int>("rotateDeg") ?: 0) % 360 + 360) % 360
@@ -2185,7 +2206,253 @@ class MainActivity : FlutterActivity() {{
                                         rotated
                                     }} else src0
 
-                                    val outBmp = android.graphics.Bitmap.createBitmap(src.width, src.height, android.graphics.Bitmap.Config.ARGB_8888)
+                                    val w = src.width
+                                    val h = src.height
+                                    val pixels = IntArray(w * h)
+                                    src.getPixels(pixels, 0, w, 0, 0, w, h)
+
+                                    // Phân tích nhanh đặc tính ảnh chụp để tự động chọn bộ lọc tối ưu khi mode == "auto"
+                                    var resolvedMode = reqMode
+                                    var appliedLabel = when (reqMode) {{
+                                        "original" -> "Gốc"
+                                        "magic" -> "Trắng sáng"
+                                        "no_shadow" -> "Khử bóng"
+                                        "lighten" -> "Làm sáng"
+                                        "enhance" -> "Nâng cao"
+                                        "grayscale" -> "Xám"
+                                        "bw" -> "Đen trắng"
+                                        "bw2" -> "Đen trắng 2"
+                                        "eco" -> "Tiết kiệm mực"
+                                        "sharp" -> "Sắc nét"
+                                        else -> "Tự động"
+                                    }}
+
+                                    if (reqMode == "auto") {{
+                                        val stepX = (w / 48).coerceAtLeast(1)
+                                        val stepY = (h / 48).coerceAtLeast(1)
+                                        val lumSamples = ArrayList<Int>(2500)
+                                        var satCnt = 0
+                                        var totalCnt = 0
+                                        val quadSum = LongArray(4)
+                                        val quadCnt = IntArray(4)
+                                        for (y in 0 until h step stepY) {{
+                                            val rowOff = y * w
+                                            val qy = if (y < h / 2) 0 else 2
+                                            for (x in 0 until w step stepX) {{
+                                                val c = pixels[rowOff + x]
+                                                val r = (c shr 16) and 0xFF
+                                                val g = (c shr 8) and 0xFF
+                                                val b = c and 0xFF
+                                                val lum = (r * 299 + g * 587 + b * 114) / 1000
+                                                lumSamples.add(lum)
+                                                val mx = maxOf(r, g, b)
+                                                val mn = minOf(r, g, b)
+                                                if (mx - mn >= 36 && mx >= 60) satCnt++
+                                                val q = qy + (if (x < w / 2) 0 else 1)
+                                                quadSum[q] += lum.toLong()
+                                                quadCnt[q]++
+                                                totalCnt++
+                                            }}
+                                        }}
+                                        lumSamples.sort()
+                                        val nS = lumSamples.size.coerceAtLeast(1)
+                                        val p15 = lumSamples[(nS * 0.15).toInt().coerceIn(0, nS - 1)]
+                                        val p50 = lumSamples[(nS * 0.50).toInt().coerceIn(0, nS - 1)]
+                                        val p85 = lumSamples[(nS * 0.85).toInt().coerceIn(0, nS - 1)]
+                                        val satRatio = satCnt.toDouble() / totalCnt.coerceAtLeast(1).toDouble()
+                                        val qAvgs = (0..3).map {{ if (quadCnt[it] > 0) quadSum[it].toDouble() / quadCnt[it] else p50.toDouble() }}
+                                        val shadowDiff = (qAvgs.maxOrNull() ?: 0.0) - (qAvgs.minOrNull() ?: 0.0)
+
+                                        when {{
+                                            shadowDiff >= 26.0 -> {{
+                                                resolvedMode = "no_shadow"
+                                                appliedLabel = "Tự động • Khử bóng"
+                                            }}
+                                            p85 < 155 -> {{
+                                                resolvedMode = "lighten"
+                                                appliedLabel = "Tự động • Làm sáng"
+                                            }}
+                                            satRatio >= 0.10 -> {{
+                                                resolvedMode = "magic"
+                                                appliedLabel = "Tự động • Trắng sáng"
+                                            }}
+                                            (p85 - p15) >= 65 && satRatio < 0.05 -> {{
+                                                resolvedMode = "bw2"
+                                                appliedLabel = "Tự động • Đen trắng 2"
+                                            }}
+                                            else -> {{
+                                                resolvedMode = "magic"
+                                                appliedLabel = "Tự động • Trắng sáng"
+                                            }}
+                                        }}
+                                    }}
+
+                                    // Hàm nội bộ chuẩn hóa nền cục bộ (khử bóng tay & làm trắng nền giấy kiểu CamScanner)
+                                    fun normalizePaperBackground(px: IntArray, strength: Float, preserveColor: Boolean, satBoost: Float) {{
+                                        val gw = 16
+                                        val gh = 16
+                                        val cellW = (w.toFloat() / gw).coerceAtLeast(1f)
+                                        val cellH = (h.toFloat() / gh).coerceAtLeast(1f)
+                                        val bgR = FloatArray(gw * gh)
+                                        val bgG = FloatArray(gw * gh)
+                                        val bgB = FloatArray(gw * gh)
+                                        for (gy in 0 until gh) {{
+                                            val y0 = (gy * cellH).toInt().coerceIn(0, h - 1)
+                                            val y1 = ((gy + 1) * cellH).toInt().coerceIn(y0 + 1, h)
+                                            for (gx in 0 until gw) {{
+                                                val x0 = (gx * cellW).toInt().coerceIn(0, w - 1)
+                                                val x1 = ((gx + 1) * cellW).toInt().coerceIn(x0 + 1, w)
+                                                val stepY2 = ((y1 - y0) / 10).coerceAtLeast(1)
+                                                val stepX2 = ((x1 - x0) / 10).coerceAtLeast(1)
+                                                val rList = ArrayList<Int>(120)
+                                                val gList = ArrayList<Int>(120)
+                                                val bList = ArrayList<Int>(120)
+                                                var y = y0
+                                                while (y < y1) {{
+                                                    val ro = y * w
+                                                    var x = x0
+                                                    while (x < x1) {{
+                                                        val c = px[ro + x]
+                                                        rList.add((c shr 16) and 0xFF)
+                                                        gList.add((c shr 8) and 0xFF)
+                                                        bList.add(c and 0xFF)
+                                                        x += stepX2
+                                                    }}
+                                                    y += stepY2
+                                                }}
+                                                rList.sort(); gList.sort(); bList.sort()
+                                                val idx = ((rList.size - 1) * 0.84).toInt().coerceIn(0, (rList.size - 1).coerceAtLeast(0))
+                                                val gi = gy * gw + gx
+                                                bgR[gi] = (if (rList.isNotEmpty()) rList[idx] else 230).toFloat().coerceAtLeast(95f)
+                                                bgG[gi] = (if (gList.isNotEmpty()) gList[idx] else 230).toFloat().coerceAtLeast(95f)
+                                                bgB[gi] = (if (bList.isNotEmpty()) bList[idx] else 230).toFloat().coerceAtLeast(95f)
+                                            }}
+                                        }}
+                                        // Làm mượt lưới 3x3 để không lộ ranh giới ô
+                                        val sR = FloatArray(gw * gh)
+                                        val sG = FloatArray(gw * gh)
+                                        val sB = FloatArray(gw * gh)
+                                        for (gy in 0 until gh) {{
+                                            for (gx in 0 until gw) {{
+                                                var sr = 0f; var sg = 0f; var sb = 0f; var cnt = 0
+                                                for (dy in -1..1) {{
+                                                    val ny = (gy + dy).coerceIn(0, gh - 1)
+                                                    for (dx in -1..1) {{
+                                                        val nx = (gx + dx).coerceIn(0, gw - 1)
+                                                        val idx = ny * gw + nx
+                                                        sr += bgR[idx]; sg += bgG[idx]; sb += bgB[idx]; cnt++
+                                                    }}
+                                                }}
+                                                val gi = gy * gw + gx
+                                                sR[gi] = sr / cnt; sG[gi] = sg / cnt; sB[gi] = sb / cnt
+                                            }}
+                                        }}
+                                        for (y in 0 until h) {{
+                                            val fy = (y / cellH - 0.5f).coerceIn(0f, (gh - 1).toFloat())
+                                            val gy0 = fy.toInt().coerceIn(0, gh - 1)
+                                            val gy1 = (gy0 + 1).coerceAtMost(gh - 1)
+                                            val wy = fy - gy0
+                                            val ro = y * w
+                                            for (x in 0 until w) {{
+                                                val fx = (x / cellW - 0.5f).coerceIn(0f, (gw - 1).toFloat())
+                                                val gx0 = fx.toInt().coerceIn(0, gw - 1)
+                                                val gx1 = (gx0 + 1).coerceAtMost(gw - 1)
+                                                val wx = fx - gx0
+                                                val i00 = gy0 * gw + gx0
+                                                val i10 = gy0 * gw + gx1
+                                                val i01 = gy1 * gw + gx0
+                                                val i11 = gy1 * gw + gx1
+                                                val w00 = (1f - wx) * (1f - wy)
+                                                val w10 = wx * (1f - wy)
+                                                val w01 = (1f - wx) * wy
+                                                val w11 = wx * wy
+                                                val refR = sR[i00] * w00 + sR[i10] * w10 + sR[i01] * w01 + sR[i11] * w11
+                                                val refG = sG[i00] * w00 + sG[i10] * w10 + sG[i01] * w01 + sG[i11] * w11
+                                                val refB = sB[i00] * w00 + sB[i10] * w10 + sB[i01] * w01 + sB[i11] * w11
+
+                                                val c = px[ro + x]
+                                                val r0 = ((c shr 16) and 0xFF).toFloat()
+                                                val g0 = ((c shr 8) and 0xFF).toFloat()
+                                                val b0 = (c and 0xFF).toFloat()
+
+                                                var nr = (r0 / refR * 255f)
+                                                var ng = (g0 / refG * 255f)
+                                                var nb = (b0 / refB * 255f)
+
+                                                // Pha trộn theo độ mạnh strength
+                                                nr = r0 * (1f - strength) + nr * strength
+                                                ng = g0 * (1f - strength) + ng * strength
+                                                nb = b0 * (1f - strength) + nb * strength
+
+                                                if (!preserveColor) {{
+                                                    val lum = (nr * 0.299f + ng * 0.587f + nb * 0.114f)
+                                                    val clean = if (lum > 224f) 255f else lum
+                                                    val vi = clean.toInt().coerceIn(0, 255)
+                                                    px[ro + x] = (0xFF shl 24) or (vi shl 16) or (vi shl 8) or vi
+                                                }} else {{
+                                                    // Đẩy nhẹ nền gần trắng thành trắng tinh & tăng độ tươi màu mực
+                                                    val lum = nr * 0.299f + ng * 0.587f + nb * 0.114f
+                                                    if (lum > 228f && maxOf(nr, ng, nb) - minOf(nr, ng, nb) < 28f) {{
+                                                        px[ro + x] = 0xFFFFFFFF.toInt()
+                                                    }} else {{
+                                                        if (satBoost != 1f) {{
+                                                            nr = lum + (nr - lum) * satBoost
+                                                            ng = lum + (ng - lum) * satBoost
+                                                            nb = lum + (nb - lum) * satBoost
+                                                        }}
+                                                        val ri = nr.toInt().coerceIn(0, 255)
+                                                        val gi = ng.toInt().coerceIn(0, 255)
+                                                        val bi = nb.toInt().coerceIn(0, 255)
+                                                        px[ro + x] = (0xFF shl 24) or (ri shl 16) or (gi shl 8) or bi
+                                                    }}
+                                                }}
+                                            }}
+                                        }}
+                                    }}
+
+                                    // Áp dụng tiền xử lý theo từng preset CamScanner
+                                    when (resolvedMode) {{
+                                        "magic" -> normalizePaperBackground(pixels, 0.92f, true, 1.28f)
+                                        "no_shadow" -> normalizePaperBackground(pixels, 1.00f, true, 1.12f)
+                                        "lighten" -> normalizePaperBackground(pixels, 0.72f, true, 1.06f)
+                                        "enhance" -> normalizePaperBackground(pixels, 0.55f, true, 1.22f)
+                                        "grayscale" -> normalizePaperBackground(pixels, 0.85f, false, 1.0f)
+                                        "eco" -> normalizePaperBackground(pixels, 1.00f, false, 1.0f)
+                                        "bw", "bw2" -> normalizePaperBackground(pixels, 1.00f, false, 1.0f)
+                                        else -> {{}}
+                                    }}
+
+                                    // Áp dụng tăng độ sắc nét 3x3 nhẹ cho sharp / enhance / magic
+                                    if (resolvedMode == "sharp" || resolvedMode == "enhance") {{
+                                        val copy = pixels.clone()
+                                        val amt = if (resolvedMode == "sharp") 0.65f else 0.35f
+                                        for (y in 1 until h - 1) {{
+                                            val ro = y * w
+                                            for (x in 1 until w - 1) {{
+                                                val c = copy[ro + x]
+                                                val u = copy[ro - w + x]
+                                                val d = copy[ro + w + x]
+                                                val l = copy[ro + x - 1]
+                                                val r = copy[ro + x + 1]
+                                                val cr = (c shr 16) and 0xFF
+                                                val cg = (c shr 8) and 0xFF
+                                                val cb = c and 0xFF
+                                                val avgR = (((u shr 16) and 0xFF) + ((d shr 16) and 0xFF) + ((l shr 16) and 0xFF) + ((r shr 16) and 0xFF)) * 0.25f
+                                                val avgG = (((u shr 8) and 0xFF) + ((d shr 8) and 0xFF) + ((l shr 8) and 0xFF) + ((r shr 8) and 0xFF)) * 0.25f
+                                                val avgB = ((u and 0xFF) + (d and 0xFF) + (l and 0xFF) + (r and 0xFF)) * 0.25f
+                                                val nr = (cr + (cr - avgR) * amt).toInt().coerceIn(0, 255)
+                                                val ng = (cg + (cg - avgG) * amt).toInt().coerceIn(0, 255)
+                                                val nb = (cb + (cb - avgB) * amt).toInt().coerceIn(0, 255)
+                                                pixels[ro + x] = (0xFF shl 24) or (nr shl 16) or (ng shl 8) or nb
+                                            }}
+                                        }}
+                                    }}
+
+                                    val workBmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
+                                    workBmp.setPixels(pixels, 0, w, 0, 0, w, h)
+                                    src.recycle()
+
+                                    val outBmp = android.graphics.Bitmap.createBitmap(w, h, android.graphics.Bitmap.Config.ARGB_8888)
                                     val canvas = android.graphics.Canvas(outBmp)
                                     val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
 
@@ -2193,30 +2460,50 @@ class MainActivity : FlutterActivity() {{
                                     var effBrightness = brightness
                                     val cm = android.graphics.ColorMatrix()
 
-                                    when (mode) {{
-                                        "auto" -> {{
-                                            effContrast = (contrast * 1.18f).coerceIn(0.5f, 2.5f)
-                                            effBrightness = (brightness + 10f).coerceIn(-90f, 90f)
-                                            cm.setSaturation(1.12f)
-                                        }}
+                                    when (resolvedMode) {{
                                         "magic" -> {{
-                                            effContrast = (contrast * 1.42f).coerceIn(0.5f, 2.8f)
-                                            effBrightness = (brightness + 26f).coerceIn(-90f, 110f)
-                                            cm.setSaturation(1.20f)
+                                            effContrast = (contrast * 1.24f).coerceIn(0.5f, 2.8f)
+                                            effBrightness = (brightness + 12f).coerceIn(-90f, 110f)
+                                            cm.setSaturation(1.15f)
+                                        }}
+                                        "no_shadow" -> {{
+                                            effContrast = (contrast * 1.15f).coerceIn(0.5f, 2.6f)
+                                            effBrightness = (brightness + 8f).coerceIn(-90f, 100f)
+                                            cm.setSaturation(1.06f)
+                                        }}
+                                        "lighten" -> {{
+                                            effContrast = (contrast * 1.08f).coerceIn(0.5f, 2.5f)
+                                            effBrightness = (brightness + 20f).coerceIn(-90f, 110f)
+                                            cm.setSaturation(1.04f)
+                                        }}
+                                        "enhance" -> {{
+                                            effContrast = (contrast * 1.28f).coerceIn(0.5f, 2.7f)
+                                            effBrightness = (brightness + 6f).coerceIn(-90f, 95f)
+                                            cm.setSaturation(1.18f)
                                         }}
                                         "grayscale" -> {{
                                             cm.setSaturation(0f)
                                             effContrast = (contrast * 1.18f).coerceIn(0.5f, 2.6f)
-                                            effBrightness = (brightness + 12f).coerceIn(-90f, 90f)
+                                            effBrightness = (brightness + 8f).coerceIn(-90f, 95f)
+                                        }}
+                                        "eco" -> {{
+                                            cm.setSaturation(0f)
+                                            effContrast = (contrast * 1.45f).coerceIn(0.8f, 3.0f)
+                                            effBrightness = (brightness + 28f).coerceIn(-90f, 120f)
                                         }}
                                         "bw" -> {{
                                             cm.setSaturation(0f)
-                                            effContrast = (contrast * 2.4f).coerceIn(1.2f, 4.0f)
-                                            effBrightness = (brightness + 18f).coerceIn(-120f, 120f)
+                                            effContrast = (contrast * 1.95f).coerceIn(1.0f, 3.6f)
+                                            effBrightness = (brightness + 14f).coerceIn(-120f, 120f)
+                                        }}
+                                        "bw2" -> {{
+                                            cm.setSaturation(0f)
+                                            effContrast = (contrast * 2.25f).coerceIn(1.1f, 3.8f)
+                                            effBrightness = (brightness + 4f).coerceIn(-120f, 120f)
                                         }}
                                         "sharp" -> {{
-                                            effContrast = (contrast * 1.32f).coerceIn(0.5f, 2.6f)
-                                            effBrightness = (brightness + 6f).coerceIn(-90f, 90f)
+                                            effContrast = (contrast * 1.25f).coerceIn(0.5f, 2.6f)
+                                            effBrightness = (brightness + 4f).coerceIn(-90f, 90f)
                                             cm.setSaturation(1.05f)
                                         }}
                                         else -> {{}}
@@ -2231,19 +2518,25 @@ class MainActivity : FlutterActivity() {{
                                     ))
                                     cm.postConcat(bcMatrix)
                                     paint.colorFilter = android.graphics.ColorMatrixColorFilter(cm)
-                                    canvas.drawBitmap(src, 0f, 0f, paint)
-                                    src.recycle()
+                                    canvas.drawBitmap(workBmp, 0f, 0f, paint)
+                                    workBmp.recycle()
 
-                                    // Nếu là đen trắng chuẩn tài liệu: ngưỡng hóa nhẹ để nền trắng tinh
-                                    if (mode == "bw") {{
-                                        val w = outBmp.width
-                                        val h = outBmp.height
-                                        val pixels = IntArray(w * h)
+                                    // Ngưỡng hóa sạch nền cho B&W / B&W2 / Eco
+                                    if (resolvedMode == "bw" || resolvedMode == "bw2" || resolvedMode == "eco") {{
                                         outBmp.getPixels(pixels, 0, w, 0, 0, w, h)
+                                        val whiteThr = if (resolvedMode == "eco") 185 else if (resolvedMode == "bw2") 195 else 178
+                                        val blackThr = if (resolvedMode == "eco") 85 else if (resolvedMode == "bw2") 138 else 110
                                         for (i in pixels.indices) {{
                                             val c = pixels[i]
                                             val lum = ((c shr 16 and 0xFF) * 299 + (c shr 8 and 0xFF) * 587 + (c and 0xFF) * 114) / 1000
-                                            pixels[i] = if (lum >= 165) 0xFFFFFFFF.toInt() else if (lum <= 95) 0xFF000000.toInt() else c
+                                            pixels[i] = when {{
+                                                lum >= whiteThr -> 0xFFFFFFFF.toInt()
+                                                lum <= blackThr -> if (resolvedMode == "eco") 0xFF333333.toInt() else 0xFF000000.toInt()
+                                                else -> {{
+                                                    val v = (((lum - blackThr).toFloat() / (whiteThr - blackThr).coerceAtLeast(1)) * 255f).toInt().coerceIn(0, 255)
+                                                    (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+                                                }}
+                                            }}
                                         }}
                                         outBmp.setPixels(pixels, 0, w, 0, 0, w, h)
                                     }}
@@ -2252,7 +2545,14 @@ class MainActivity : FlutterActivity() {{
                                     outBmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 88, baos)
                                     outBmp.recycle()
                                     val outB64 = android.util.Base64.encodeToString(baos.toByteArray(), android.util.Base64.NO_WRAP)
-                                    mainHandler.post {{ result.success(mapOf("ok" to true, "base64" to outB64)) }}
+                                    mainHandler.post {{
+                                        result.success(mapOf(
+                                            "ok" to true,
+                                            "base64" to outB64,
+                                            "appliedPreset" to resolvedMode,
+                                            "appliedLabel" to appliedLabel
+                                        ))
+                                    }}
                                 }} catch (e: Throwable) {{
                                     mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi chỉnh hiệu ứng ảnh"))) }}
                                 }}
@@ -2442,6 +2742,62 @@ class MainActivity : FlutterActivity() {{
     }}
 
     @Suppress("DEPRECATION")
+    private fun readJpegExifRotationDeg(data: ByteArray): Int {{
+        try {{
+            if (data.size < 12 || (data[0].toInt() and 0xFF) != 0xFF || (data[1].toInt() and 0xFF) != 0xD8) return 0
+            var offset = 2
+            while (offset + 4 < data.size) {{
+                if ((data[offset].toInt() and 0xFF) != 0xFF) break
+                val marker = data[offset + 1].toInt() and 0xFF
+                offset += 2
+                if (marker == 0xD9 || marker == 0xDA) break
+                val segLen = ((data[offset].toInt() and 0xFF) shl 8) or (data[offset + 1].toInt() and 0xFF)
+                if (segLen < 2 || offset + segLen > data.size) break
+                if (marker == 0xE1 && segLen >= 14) {{
+                    val tiffStart = offset + 8
+                    if (data[offset + 2].toInt() == 'E'.code && data[offset + 3].toInt() == 'x'.code &&
+                        data[offset + 4].toInt() == 'i'.code && data[offset + 5].toInt() == 'f'.code) {{
+                        val little = data[tiffStart].toInt() == 'I'.code && data[tiffStart + 1].toInt() == 'I'.code
+                        fun readU16(pos: Int): Int {{
+                            val b0 = data[pos].toInt() and 0xFF
+                            val b1 = data[pos + 1].toInt() and 0xFF
+                            return if (little) (b0 or (b1 shl 8)) else ((b0 shl 8) or b1)
+                        }}
+                        fun readU32(pos: Int): Int {{
+                            val b0 = data[pos].toInt() and 0xFF
+                            val b1 = data[pos + 1].toInt() and 0xFF
+                            val b2 = data[pos + 2].toInt() and 0xFF
+                            val b3 = data[pos + 3].toInt() and 0xFF
+                            return if (little) (b0 or (b1 shl 8) or (b2 shl 16) or (b3 shl 24))
+                            else ((b0 shl 24) or (b1 shl 16) or (b2 shl 8) or b3)
+                        }}
+                        val ifdOff = readU32(tiffStart + 4)
+                        val ifdPos = tiffStart + ifdOff
+                        if (ifdPos + 2 <= data.size) {{
+                            val entries = readU16(ifdPos)
+                            for (i in 0 until entries) {{
+                                val ep = ifdPos + 2 + i * 12
+                                if (ep + 12 > data.size) break
+                                val tag = readU16(ep)
+                                if (tag == 0x0112) {{
+                                    val orient = readU16(ep + 8)
+                                    return when (orient) {{
+                                        3 -> 180
+                                        6 -> 90
+                                        8 -> 270
+                                        else -> 0
+                                    }}
+                                }}
+                            }}
+                        }}
+                    }}
+                }}
+                offset += segLen
+            }}
+        }} catch (_: Throwable) {{}}
+        return 0
+    }}
+
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {{
         if (requestCode == reqDeviceAuth) {{
             val pending = pendingAuthResult
@@ -2736,6 +3092,14 @@ class MainActivity : FlutterActivity() {{
                             }}
                             val decOpts = android.graphics.BitmapFactory.Options().apply {{ inSampleSize = sample }}
                             bmp = android.graphics.BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, decOpts)
+                            // Tự xoay thẳng ảnh theo EXIF Orientation (sửa lỗi camera chụp đứng bị xoay ngang khi cắt 4T T2/T3)
+                            val exifDeg = readJpegExifRotationDeg(rawBytes)
+                            if (bmp != null && exifDeg != 0) {{
+                                val rotM = android.graphics.Matrix().apply {{ postRotate(exifDeg.toFloat()) }}
+                                val upright = android.graphics.Bitmap.createBitmap(bmp!!, 0, 0, bmp!!.width, bmp!!.height, rotM, true)
+                                if (upright !== bmp) bmp!!.recycle()
+                                bmp = upright
+                            }}
                         }}
                     }} else {{
                         @Suppress("DEPRECATION")
@@ -14340,11 +14704,134 @@ class OfflineExamOcrEngine(private val ctx: Context) {
         return work
     }
 
+    /**
+     * Phát hiện & che bỏ vùng chữ bị gạch xóa (nét gạch ngang kéo dài giữa dòng hoặc nét tô đè dày đặc).
+     * Trả về (Bitmap đã xóa vùng gạch bỏ, true nếu cả dòng bị gạch bỏ hoàn toàn).
+     */
+    private fun suppressStrikethrough(src: Bitmap): Pair<Bitmap, Boolean> {
+        val w = src.width
+        val h = src.height
+        if (w < 36 || h < 14) return src to false
+        val px = IntArray(w * h)
+        src.getPixels(px, 0, w, 0, 0, w, h)
+        val gray = IntArray(w * h)
+        val hist = IntArray(256)
+        for (i in 0 until w * h) {
+            val c = px[i]
+            val g = (((c shr 16) and 0xFF) * 77 + ((c shr 8) and 0xFF) * 150 + (c and 0xFF) * 29) shr 8
+            gray[i] = g
+            hist[g]++
+        }
+        // Ước lượng màu nền giấy (p85) và ngưỡng mực (p14)
+        var acc = 0
+        var p14 = 140
+        var p85 = 235
+        val t14 = max(16, (w * h * 0.14).toInt())
+        val t85 = (w * h * 0.85).toInt()
+        for (v in 0..255) {
+            acc += hist[v]
+            if (acc >= t14 && p14 == 140) p14 = v
+            if (acc >= t85) { p85 = v; break }
+        }
+        val inkThr = min(p14 + 14, max(85, p85 - 32))
+        val paperColor = (0xFF shl 24) or (p85 shl 16) or (p85 shl 8) or p85
+
+        val strikeCol = BooleanArray(w)
+        // 1. Dò nét gạch ngang liên tục chạy qua vùng giữa thân chữ (28%..72% chiều cao)
+        val yMidStart = (h * 0.28f).toInt().coerceIn(1, h - 2)
+        val yMidEnd = (h * 0.72f).toInt().coerceIn(yMidStart + 1, h - 1)
+        val minStrikeLen = max(24, (h * 1.35f).toInt())
+        for (y in yMidStart..yMidEnd) {
+            var run = 0
+            var runStart = 0
+            var gap = 0
+            for (x in 0 until w) {
+                val dark = gray[y * w + x] <= inkThr ||
+                    (y > 0 && gray[(y - 1) * w + x] <= inkThr) ||
+                    (y + 1 < h && gray[(y + 1) * w + x] <= inkThr)
+                if (dark) {
+                    if (run == 0) runStart = x
+                    run += 1 + gap
+                    gap = 0
+                } else {
+                    if (run > 0) {
+                        gap++
+                        if (gap > 2) {
+                            if (run >= minStrikeLen) {
+                                for (kx in runStart until (runStart + run).coerceAtMost(w)) strikeCol[kx] = true
+                            }
+                            run = 0
+                            gap = 0
+                        }
+                    }
+                }
+            }
+            if (run >= minStrikeLen) {
+                for (kx in runStart until (runStart + run).coerceAtMost(w)) strikeCol[kx] = true
+            }
+        }
+
+        // 2. Dò vùng tô đè / gạch chéo dày đặc (mật độ mực > 58% trong cửa sổ rộng >= h)
+        val colInk = IntArray(w)
+        for (x in 0 until w) {
+            var c = 0
+            for (y in yMidStart..yMidEnd) {
+                if (gray[y * w + x] <= inkThr) c++
+            }
+            colInk[x] = c
+        }
+        val bandH = (yMidEnd - yMidStart + 1).coerceAtLeast(1)
+        val winW = max(14, (h * 0.85f).toInt())
+        if (w > winW) {
+            var sumInk = 0
+            for (x in 0 until winW) sumInk += colInk[x]
+            val denseThr = (winW * bandH * 0.58f).toInt()
+            for (x in 0..(w - winW)) {
+                if (sumInk >= denseThr) {
+                    for (kx in x until (x + winW)) strikeCol[kx] = true
+                }
+                if (x + winW < w) {
+                    sumInk += colInk[x + winW] - colInk[x]
+                }
+            }
+        }
+
+        var strikeCnt = 0
+        var activeCols = 0
+        for (x in 0 until w) {
+            if (colInk[x] > 0) activeCols++
+            if (strikeCol[x]) strikeCnt++
+        }
+        if (strikeCnt < minStrikeLen) return src to false
+        if (activeCols > 0 && strikeCnt.toFloat() / activeCols.toFloat() >= 0.72f) {
+            return src to true
+        }
+
+        // Che sạch các cột bị gạch xóa bằng màu nền giấy
+        val masked = px.clone()
+        for (x in 0 until w) {
+            if (!strikeCol[x]) continue
+            for (y in 0 until h) {
+                masked[y * w + x] = paperColor
+            }
+        }
+        val out = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        out.setPixels(masked, 0, w, 0, 0, w, h)
+        return out to false
+    }
+
     private fun recognizeLineSmart(crop: Bitmap): Pair<String, Float> {
         val deskewed = deskewAndTightCrop(crop)
+        val (cleanLine, fullyCrossedOut) = suppressStrikethrough(deskewed)
+        if (fullyCrossedOut) {
+            if (cleanLine !== deskewed) cleanLine.recycle()
+            if (deskewed !== crop) deskewed.recycle()
+            return "" to 0f
+        }
         val (t1, c1) = try {
-            recognizeLine(deskewed)
+            recognizeLine(cleanLine)
         } finally {
+            if (cleanLine !== deskewed) cleanLine.recycle()
             if (deskewed !== crop) deskewed.recycle()
         }
         if (c1 >= 0.78f || deskewed === crop) return t1 to c1

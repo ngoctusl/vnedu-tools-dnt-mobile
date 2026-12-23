@@ -374,23 +374,70 @@ class AiGradingResult {
 class TeachingAssignmentConfig {
   final List<String> subjects;
   final List<String> classes;
+  final Map<String, List<String>> subjectClasses;
 
   const TeachingAssignmentConfig({
     this.subjects = const [],
     this.classes = const [],
+    this.subjectClasses = const {},
   });
 
   bool get hasSubjects => subjects.isNotEmpty;
-  bool get hasClasses => classes.isNotEmpty;
+  bool get hasClasses =>
+      classes.isNotEmpty || subjectClasses.values.any((l) => l.isNotEmpty);
   bool get isConfigured => hasSubjects || hasClasses;
+
+  /// Danh sách lớp gắn riêng với một môn cụ thể.
+  List<String> classesForSubject(String subject) {
+    final key = subject.trim();
+    if (subjectClasses.isNotEmpty) {
+      final exact = subjectClasses[key];
+      if (exact != null) return exact;
+      final normKey = key.toLowerCase();
+      for (final e in subjectClasses.entries) {
+        if (e.key.trim().toLowerCase() == normKey) {
+          return e.value;
+        }
+      }
+      return const [];
+    }
+    return classes;
+  }
+
+  bool hasClassesForSubject(String subject) =>
+      classesForSubject(subject).isNotEmpty;
+
+  int get totalPairs {
+    if (subjectClasses.isNotEmpty) {
+      return subjectClasses.values.fold<int>(0, (acc, v) => acc + v.length);
+    }
+    return classes.length;
+  }
+
+  String summaryText() {
+    if (!isConfigured) {
+      return 'Chưa tích chọn — hiện đang mở tất cả môn & lớp';
+    }
+    if (subjectClasses.isNotEmpty) {
+      final pairs = totalPairs;
+      final subCount = subjects.length;
+      if (pairs > 0) {
+        return '$subCount môn • $pairs lớp-môn';
+      }
+      return '$subCount môn • Tất cả lớp';
+    }
+    return '${hasSubjects ? '${subjects.length} môn' : 'Tất cả môn'} • ${hasClasses ? '${classes.length} lớp' : 'Tất cả lớp'}';
+  }
 
   TeachingAssignmentConfig copyWith({
     List<String>? subjects,
     List<String>? classes,
+    Map<String, List<String>>? subjectClasses,
   }) =>
       TeachingAssignmentConfig(
         subjects: subjects ?? this.subjects,
         classes: classes ?? this.classes,
+        subjectClasses: subjectClasses ?? this.subjectClasses,
       );
 }
 
@@ -498,6 +545,8 @@ class TeacherGradebookService {
       'teacher_gradebook_teaching_subjects_v1';
   static const String _teachingClassesPref =
       'teacher_gradebook_teaching_classes_v1';
+  static const String _teachingSubjectClassesPref =
+      'teacher_gradebook_teaching_subject_classes_v2';
 
   static const List<String> defaultSubjects = [
     'Tin học',
@@ -1581,6 +1630,48 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
 
   Future<TeachingAssignmentConfig> loadTeachingConfig() async {
     final prefs = await SharedPreferences.getInstance();
+    final rawV2 = prefs.getString(_teachingSubjectClassesPref);
+    if (rawV2 != null && rawV2.trim().isNotEmpty) {
+      try {
+        final decoded = jsonDecode(rawV2);
+        if (decoded is Map) {
+          final map = <String, List<String>>{};
+          final allCls = <String>{};
+          decoded.forEach((k, v) {
+            final sub = k.toString().trim();
+            if (sub.isEmpty) return;
+            final clsList = (v is List ? v : const [])
+                .map((e) => e.toString().trim())
+                .where((e) => e.isNotEmpty)
+                .toSet()
+                .toList()
+              ..sort(compareClassNames);
+            map[sub] = clsList;
+            allCls.addAll(clsList);
+          });
+          final savedSubs = (prefs.getStringList(_teachingSubjectsPref) ?? const <String>[])
+              .map((e) => e.trim())
+              .where((e) => e.isNotEmpty)
+              .toList();
+          final orderedSubs = <String>[];
+          for (final s in savedSubs) {
+            if (map.containsKey(s) && !orderedSubs.contains(s)) {
+              orderedSubs.add(s);
+            }
+          }
+          for (final s in map.keys) {
+            if (!orderedSubs.contains(s)) orderedSubs.add(s);
+          }
+          final sortedCls = allCls.toList()..sort(compareClassNames);
+          return TeachingAssignmentConfig(
+            subjects: orderedSubs,
+            classes: sortedCls,
+            subjectClasses: map,
+          );
+        }
+      } catch (_) {}
+    }
+
     final subjects = (prefs.getStringList(_teachingSubjectsPref) ?? const <String>[])
         .map((e) => e.trim())
         .where((e) => e.isNotEmpty)
@@ -1592,12 +1683,20 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
         .toSet()
         .toList()
       ..sort(compareClassNames);
-    return TeachingAssignmentConfig(subjects: subjects, classes: classes);
+    final migratedMap = <String, List<String>>{
+      for (final s in subjects) s: List<String>.from(classes),
+    };
+    return TeachingAssignmentConfig(
+      subjects: subjects,
+      classes: classes,
+      subjectClasses: migratedMap,
+    );
   }
 
   Future<void> saveTeachingConfig({
     required List<String> subjects,
-    required List<String> classes,
+    List<String> classes = const [],
+    Map<String, List<String>>? subjectClasses,
   }) async {
     final prefs = await SharedPreferences.getInstance();
     final cleanSubjects = subjects
@@ -1605,14 +1704,38 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
         .where((e) => e.isNotEmpty)
         .toSet()
         .toList();
-    final cleanClasses = classes
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toSet()
-        .toList()
-      ..sort(compareClassNames);
+
+    final cleanMap = <String, List<String>>{};
+    final unionClasses = <String>{};
+    if (subjectClasses != null) {
+      for (final s in cleanSubjects) {
+        final list = (subjectClasses[s] ?? const <String>[])
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toSet()
+            .toList()
+          ..sort(compareClassNames);
+        cleanMap[s] = list;
+        unionClasses.addAll(list);
+      }
+      await prefs.setString(_teachingSubjectClassesPref, jsonEncode(cleanMap));
+    } else {
+      final cleanClasses = classes
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toSet()
+          .toList()
+        ..sort(compareClassNames);
+      for (final s in cleanSubjects) {
+        cleanMap[s] = List<String>.from(cleanClasses);
+      }
+      unionClasses.addAll(cleanClasses);
+      await prefs.setString(_teachingSubjectClassesPref, jsonEncode(cleanMap));
+    }
+
+    final sortedUnion = unionClasses.toList()..sort(compareClassNames);
     await prefs.setStringList(_teachingSubjectsPref, cleanSubjects);
-    await prefs.setStringList(_teachingClassesPref, cleanClasses);
+    await prefs.setStringList(_teachingClassesPref, sortedUnion);
   }
 
   /// Tính thống kê tỷ lệ xếp loại chuẩn TT 22/2021/TT-BGDĐT cho 1 bảng điểm (HK1 / HK2 / CN).
