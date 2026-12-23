@@ -35,6 +35,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   final _bg = BackgroundPermissionService.instance;
 
   List<String> _classes = [];
+  TeachingAssignmentConfig _teachingConfig = const TeachingAssignmentConfig();
   String _selectedClass = '';
   String _selectedSubject = TeacherGradebookService.defaultSubjects.first;
   String _selectedSemester = 'HK1';
@@ -124,6 +125,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     if (oldWidget.openTrigger != widget.openTrigger ||
         oldWidget.dashboardData.students.length !=
             widget.dashboardData.students.length) {
+      _loadTeachingConfig(reloadIfNeeded: true);
       _refreshClassList();
       _refreshOfflineOcrStatus();
     }
@@ -132,7 +134,48 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   Future<void> _initData() async {
     _loadVoicePrefs();
     _refreshOfflineOcrStatus();
+    await _loadTeachingConfig(reloadIfNeeded: false);
     _refreshClassList(loadFirst: true);
+  }
+
+  List<String> get _displayClasses {
+    if (_teachingConfig.hasClasses) {
+      final merged = <String>{..._teachingConfig.classes};
+      final list = merged.toList()
+        ..sort(TeacherGradebookService.compareClassNames);
+      if (list.isNotEmpty) return list;
+    }
+    return _classes;
+  }
+
+  List<String> get _displaySubjects {
+    if (_teachingConfig.hasSubjects) {
+      return _teachingConfig.subjects;
+    }
+    return TeacherGradebookService.defaultSubjects;
+  }
+
+  Future<void> _loadTeachingConfig({bool reloadIfNeeded = false}) async {
+    final cfg = await _svc.loadTeachingConfig();
+    if (!mounted) return;
+    bool needReload = false;
+    setState(() {
+      _teachingConfig = cfg;
+      final classes = _displayClasses;
+      if (classes.isNotEmpty && !classes.contains(_selectedClass)) {
+        _selectedClass = classes.first;
+        needReload = true;
+      }
+      final subjects = _displaySubjects;
+      if (subjects.isNotEmpty && !subjects.contains(_selectedSubject)) {
+        _selectedSubject = subjects.first;
+        _clampSelectedColsForSubject();
+        needReload = true;
+      }
+    });
+    if (reloadIfNeeded && needReload) {
+      _loadCurrentSheet();
+    }
   }
 
   Future<void> _loadVoicePrefs() async {
@@ -2515,12 +2558,14 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     for (final l in widget.dashboardData.lessons) {
       if (l.lop.trim().isNotEmpty) classSet.add(l.lop.trim());
     }
-    final sorted = classSet.toList()..sort();
+    final sorted = classSet.toList()
+      ..sort(TeacherGradebookService.compareClassNames);
     if (sorted.isEmpty) sorted.add('6A1');
-    if (_selectedClass.isEmpty || !sorted.contains(_selectedClass)) {
-      _selectedClass = sorted.first;
-    }
     _classes = sorted;
+    final activeClasses = _displayClasses;
+    if (_selectedClass.isEmpty || !activeClasses.contains(_selectedClass)) {
+      _selectedClass = activeClasses.first;
+    }
     if (loadFirst || _sheet == null) {
       _loadCurrentSheet();
     } else if (mounted) {
@@ -4813,6 +4858,1588 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     return const Color(0xFFDC2626);
   }
 
+
+  String _fmtPct(double v) {
+    if (v == 0) return '0%';
+    if ((v - v.roundToDouble()).abs() < 0.05) return '${v.round()}%';
+    return '${v.toStringAsFixed(1)}%';
+  }
+
+  Widget _buildStackedRatioBar(
+    GradeClassificationStats st, {
+    double height = 5,
+    bool isDark = false,
+  }) {
+    final bg = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    if (st.evaluatedCount <= 0) {
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(height),
+        child: Container(height: height, color: bg),
+      );
+    }
+    final segments = st.isCommentOnly
+        ? <MapEntry<int, Color>>[
+            MapEntry(st.dat, const Color(0xFF10B981)),
+            MapEntry(st.chuaDat, const Color(0xFFEF4444)),
+          ]
+        : <MapEntry<int, Color>>[
+            MapEntry(st.tot, const Color(0xFF10B981)),
+            MapEntry(st.kha, const Color(0xFF0284C7)),
+            MapEntry(st.dat, const Color(0xFFF59E0B)),
+            MapEntry(st.chuaDat, const Color(0xFFEF4444)),
+          ];
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(height),
+      child: SizedBox(
+        height: height,
+        child: Row(
+          children: [
+            for (final seg in segments)
+              if (seg.key > 0)
+                Expanded(
+                  flex: seg.key,
+                  child: Container(color: seg.value),
+                ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCompactStatsStrip({
+    required GradebookSheet sheet,
+    required bool isDark,
+    required Color cardBg,
+    required Color borderColor,
+    required Color mutedText,
+  }) {
+    final st = _svc.computeStatsForSheet(
+      sheet: sheet,
+      semester: _selectedSemester,
+      hk1Sheet: _hk1Sheet,
+      hk2Sheet: _hk2Sheet,
+      label: _selectedClass,
+      subtitle: _selectedSubject,
+    );
+
+    Widget dotStat(String short, double pct, Color color) {
+      return Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            width: 6,
+            height: 6,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 3),
+          Text(
+            '$short ${_fmtPct(pct)}',
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+              color: isDark ? const Color(0xFFE2E8F0) : const Color(0xFF1E293B),
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 0, 10, 5),
+      child: Material(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(11),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(11),
+          onTap: _openGradeStatsSheet,
+          child: Container(
+            padding: const EdgeInsets.fromLTRB(10, 6, 8, 6),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(11),
+              border: Border.all(color: borderColor),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: st.evaluatedCount <= 0
+                          ? Text(
+                              'Chưa có điểm xếp loại • Chạm để xem thống kê khối',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: mutedText,
+                              ),
+                            )
+                          : Wrap(
+                              spacing: 8,
+                              runSpacing: 2,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: st.isCommentOnly
+                                  ? [
+                                      dotStat('Đ', st.datPct, const Color(0xFF10B981)),
+                                      dotStat('CĐ', st.chuaDatPct, const Color(0xFFEF4444)),
+                                      Text(
+                                        '(${st.evaluatedCount}/${st.totalStudents})',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: mutedText,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ]
+                                  : [
+                                      dotStat('T', st.totPct, const Color(0xFF10B981)),
+                                      dotStat('K', st.khaPct, const Color(0xFF0284C7)),
+                                      dotStat('Đ', st.datPct, const Color(0xFFF59E0B)),
+                                      dotStat('CĐ', st.chuaDatPct, const Color(0xFFEF4444)),
+                                    ],
+                            ),
+                    ),
+                    const SizedBox(width: 6),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withValues(alpha: 0.13),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: const Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.bar_chart_rounded,
+                            size: 13,
+                            color: Color(0xFF0D9488),
+                          ),
+                          SizedBox(width: 3),
+                          Text(
+                            'Khối',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0D9488),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (st.evaluatedCount > 0) ...[
+                  const SizedBox(height: 5),
+                  _buildStackedRatioBar(st, height: 4, isDark: isDark),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Cài đặt chọn tích các Môn & Lớp bản thân đang dạy
+  Future<void> _openTeachingAssignmentSheet() async {
+    final allClassesSet = <String>{..._classes, ..._teachingConfig.classes};
+    final allClasses = allClassesSet.toList()
+      ..sort(TeacherGradebookService.compareClassNames);
+    final byGrade = <String, List<String>>{};
+    for (final c in allClasses) {
+      final g = TeacherGradebookService.extractGradeLabel(c);
+      byGrade.putIfAbsent(g, () => <String>[]).add(c);
+    }
+    final gradeKeys = byGrade.keys.toList()
+      ..sort((a, b) {
+        final oa = TeacherGradebookService.extractGradeOrder(byGrade[a]!.first);
+        final ob = TeacherGradebookService.extractGradeOrder(byGrade[b]!.first);
+        return oa.compareTo(ob);
+      });
+
+    final selectedSubjects = Set<String>.from(_teachingConfig.subjects);
+    final selectedClasses = Set<String>.from(_teachingConfig.classes);
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            return SafeArea(
+              child: DraggableScrollableSheet(
+                expand: false,
+                initialChildSize: 0.78,
+                minChildSize: 0.45,
+                maxChildSize: 0.92,
+                builder: (ctx, scrollCtrl) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'Môn & Lớp tôi đang dạy',
+                                style: TextStyle(
+                                  fontSize: 16.5,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: () {
+                                final autoCls = <String>{};
+                                final autoSub = <String>{};
+                                for (final l in widget.dashboardData.lessons) {
+                                  if (l.lop.trim().isNotEmpty) {
+                                    autoCls.add(l.lop.trim());
+                                  }
+                                  final m = TeacherGradebookService.matchDefaultSubject(l.mon);
+                                  if (m != null) autoSub.add(m);
+                                }
+                                if (autoCls.isEmpty && autoSub.isEmpty) {
+                                  _toast('Chưa có dữ liệu LBG/TKB để tự nhận.', isError: true);
+                                  return;
+                                }
+                                setModalState(() {
+                                  if (autoCls.isNotEmpty) {
+                                    selectedClasses
+                                      ..clear()
+                                      ..addAll(autoCls);
+                                  }
+                                  if (autoSub.isNotEmpty) {
+                                    selectedSubjects
+                                      ..clear()
+                                      ..addAll(autoSub);
+                                  }
+                                });
+                              },
+                              icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                              label: const Text('Từ LBG', style: TextStyle(fontSize: 12.5)),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          'Tích chọn các môn và lớp bạn trực tiếp giảng dạy để lọc gọn Sổ điểm và thống kê tỷ lệ xếp loại theo từng khối.',
+                          style: TextStyle(fontSize: 12, color: muted),
+                        ),
+                        const SizedBox(height: 10),
+                        Expanded(
+                          child: ListView(
+                            controller: scrollCtrl,
+                            children: [
+                              Row(
+                                children: [
+                                  const Text(
+                                    'Môn đang dạy',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  if (selectedSubjects.isNotEmpty)
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      onPressed: () =>
+                                          setModalState(() => selectedSubjects.clear()),
+                                      child: const Text('Bỏ chọn môn', style: TextStyle(fontSize: 12)),
+                                    ),
+                                ],
+                              ),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: TeacherGradebookService.defaultSubjects.map((m) {
+                                  final checked = selectedSubjects.contains(m);
+                                  return FilterChip(
+                                    label: Text(m, style: const TextStyle(fontSize: 12)),
+                                    selected: checked,
+                                    visualDensity: VisualDensity.compact,
+                                    onSelected: (v) {
+                                      setModalState(() {
+                                        if (v) {
+                                          selectedSubjects.add(m);
+                                        } else {
+                                          selectedSubjects.remove(m);
+                                        }
+                                      });
+                                    },
+                                  );
+                                }).toList(),
+                              ),
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  Text(
+                                    'Lớp đang dạy (${selectedClasses.length}/${allClasses.length})',
+                                    style: const TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w800,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  if (selectedClasses.isNotEmpty)
+                                    TextButton(
+                                      style: TextButton.styleFrom(
+                                        visualDensity: VisualDensity.compact,
+                                      ),
+                                      onPressed: () =>
+                                          setModalState(() => selectedClasses.clear()),
+                                      child: const Text('Bỏ chọn lớp', style: TextStyle(fontSize: 12)),
+                                    ),
+                                ],
+                              ),
+                              if (allClasses.isEmpty)
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(vertical: 8),
+                                  child: Text(
+                                    'Chưa có danh sách lớp. Hãy đồng bộ học sinh hoặc LBG trước.',
+                                    style: TextStyle(fontSize: 12, color: muted),
+                                  ),
+                                )
+                              else
+                                ...gradeKeys.map((gLabel) {
+                                  final list = byGrade[gLabel]!;
+                                  final allInGrade =
+                                      list.every((c) => selectedClasses.contains(c));
+                                  return Padding(
+                                    padding: const EdgeInsets.only(bottom: 10),
+                                    child: Column(
+                                      crossAxisAlignment: CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Text(
+                                              gLabel,
+                                              style: TextStyle(
+                                                fontSize: 12,
+                                                fontWeight: FontWeight.w700,
+                                                color: muted,
+                                              ),
+                                            ),
+                                            const SizedBox(width: 8),
+                                            InkWell(
+                                              onTap: () {
+                                                setModalState(() {
+                                                  if (allInGrade) {
+                                                    selectedClasses.removeAll(list);
+                                                  } else {
+                                                    selectedClasses.addAll(list);
+                                                  }
+                                                });
+                                              },
+                                              child: Text(
+                                                allInGrade ? 'Bỏ cả khối' : 'Chọn cả khối',
+                                                style: const TextStyle(
+                                                  fontSize: 11.5,
+                                                  fontWeight: FontWeight.w700,
+                                                  color: Color(0xFF0D9488),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 4),
+                                        Wrap(
+                                          spacing: 6,
+                                          runSpacing: 6,
+                                          children: list.map((c) {
+                                            final checked = selectedClasses.contains(c);
+                                            return FilterChip(
+                                              label: Text(
+                                                c,
+                                                style: const TextStyle(
+                                                  fontSize: 12,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                              selected: checked,
+                                              visualDensity: VisualDensity.compact,
+                                              onSelected: (v) {
+                                                setModalState(() {
+                                                  if (v) {
+                                                    selectedClasses.add(c);
+                                                  } else {
+                                                    selectedClasses.remove(c);
+                                                  }
+                                                });
+                                              },
+                                            );
+                                          }).toList(),
+                                        ),
+                                      ],
+                                    ),
+                                  );
+                                }),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton(
+                                onPressed: () => Navigator.pop(ctx, false),
+                                child: const Text('Hủy'),
+                              ),
+                            ),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              flex: 2,
+                              child: FilledButton.icon(
+                                onPressed: () async {
+                                  await _svc.saveTeachingConfig(
+                                    subjects: selectedSubjects.toList(),
+                                    classes: selectedClasses.toList(),
+                                  );
+                                  if (ctx.mounted) Navigator.pop(ctx, true);
+                                },
+                                icon: const Icon(Icons.check_rounded, size: 18),
+                                label: const Text('Lưu phân công'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            );
+          },
+        );
+      },
+    );
+
+    if (saved == true) {
+      await _loadTeachingConfig(reloadIfNeeded: true);
+      _toast('Đã cập nhật môn & lớp đang dạy.');
+    }
+  }
+
+  /// BottomSheet Thống kê tỷ lệ xếp loại (Theo Lớp hiện tại & Theo Khối tôi dạy)
+  Future<void> _openGradeStatsSheet() async {
+    int tabIdx = 0; // 0: Lớp hiện tại, 1: Theo Khối tôi dạy
+    String statSemester = _selectedSemester;
+    String statSubject = _selectedSubject;
+    String? selectedBucket; // 'tot' | 'kha' | 'dat' | 'cd' | 'cc'
+    bool loadingBlocks = false;
+    bool blocksLoaded = false;
+    List<GradeBlockStats> blocks = const [];
+    GradeClassificationStats? classStats;
+    bool loadingClass = false;
+
+    final availableSubjects = _displaySubjects;
+
+    Future<void> loadClassStats(StateSetter setModalState) async {
+      setModalState(() => loadingClass = true);
+      final cached = _cachedStudentsForClass(_selectedClass);
+      final sh = await _svc.loadSheet(
+        className: _selectedClass,
+        subjectName: statSubject,
+        semester: statSemester,
+        cachedStudents: cached,
+      );
+      GradebookSheet? hk1;
+      GradebookSheet? hk2;
+      if (statSemester == 'CN') {
+        hk1 = await _svc.loadSheet(
+          className: _selectedClass,
+          subjectName: statSubject,
+          semester: 'HK1',
+          cachedStudents: cached,
+        );
+        hk2 = await _svc.loadSheet(
+          className: _selectedClass,
+          subjectName: statSubject,
+          semester: 'HK2',
+          cachedStudents: cached,
+        );
+        sh.isCommentOnly = hk2.isCommentOnly || hk1.isCommentOnly || sh.isCommentOnly;
+      }
+      final st = _svc.computeStatsForSheet(
+        sheet: sh,
+        semester: statSemester,
+        hk1Sheet: hk1,
+        hk2Sheet: hk2,
+        label: _selectedClass,
+        subtitle: statSubject,
+        includeNames: true,
+      );
+      setModalState(() {
+        classStats = st;
+        loadingClass = false;
+      });
+    }
+
+    Future<void> loadBlocks(StateSetter setModalState) async {
+      setModalState(() => loadingBlocks = true);
+      final targetClasses = _teachingConfig.hasClasses
+          ? _teachingConfig.classes
+          : _classes;
+      final res = await _svc.computeGradeBlocksStats(
+        classes: targetClasses,
+        subjectName: statSubject,
+        semester: statSemester,
+        allStudents: widget.dashboardData.students,
+      );
+      setModalState(() {
+        blocks = res;
+        blocksLoaded = true;
+        loadingBlocks = false;
+      });
+    }
+
+    String buildClipboardReport(List<GradeBlockStats> list) {
+      final semName = statSemester == 'CN' ? 'Cả năm' : statSemester;
+      final sb = StringBuffer();
+      sb.writeln('THỐNG KÊ XẾP LOẠI MÔN ${statSubject.toUpperCase()} ($semName)');
+      final allItems = list.expand((b) => b.classStats).toList();
+      final grand = GradeClassificationStats.merge(
+        label: 'Tổng cộng',
+        items: allItems,
+      );
+      String line(GradeClassificationStats s) {
+        if (s.isCommentOnly) {
+          return '${s.label} (${s.evaluatedCount}/${s.totalStudents} HS): Đ ${s.dat} (${_fmtPct(s.datPct)}), CĐ ${s.chuaDat} (${_fmtPct(s.chuaDatPct)})';
+        }
+        return '${s.label} (${s.evaluatedCount}/${s.totalStudents} HS): Tốt ${s.tot} (${_fmtPct(s.totPct)}), Khá ${s.kha} (${_fmtPct(s.khaPct)}), Đạt ${s.dat} (${_fmtPct(s.datPct)}), CĐ ${s.chuaDat} (${_fmtPct(s.chuaDatPct)}) | Từ Đạt: ${_fmtPct(s.passPct)}';
+      }
+
+      for (final b in list) {
+        sb.writeln('• ${line(b.summary)}');
+        for (final c in b.classStats) {
+          sb.writeln('   - ${line(c)}');
+        }
+      }
+      if (list.length > 1) {
+        sb.writeln('=> ${line(grand)}');
+      }
+      return sb.toString().trim();
+    }
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
+      ),
+      builder: (ctx) {
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
+        final subtleBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
+        final borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+        final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+        bool initialized = false;
+
+        Widget kpiBox({
+          required String title,
+          required int count,
+          required double pct,
+          required Color color,
+          required bool active,
+          required VoidCallback onTap,
+        }) {
+          return Expanded(
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onTap,
+              child: AnimatedContainer(
+                duration: const Duration(milliseconds: 140),
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 9),
+                decoration: BoxDecoration(
+                  color: active ? color.withValues(alpha: 0.16) : subtleBg,
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: active ? color : borderColor,
+                    width: active ? 1.5 : 1,
+                  ),
+                ),
+                child: Column(
+                  children: [
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w700,
+                        color: color,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      _fmtPct(pct),
+                      style: TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w800,
+                        color: isDark ? Colors.white : const Color(0xFF0F172A),
+                      ),
+                    ),
+                    Text(
+                      '$count HS',
+                      style: TextStyle(fontSize: 11, color: muted),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          );
+        }
+
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            if (!initialized) {
+              initialized = true;
+              if (_sheet != null &&
+                  statSemester == _selectedSemester &&
+                  statSubject == _selectedSubject) {
+                classStats = _svc.computeStatsForSheet(
+                  sheet: _sheet!,
+                  semester: _selectedSemester,
+                  hk1Sheet: _hk1Sheet,
+                  hk2Sheet: _hk2Sheet,
+                  label: _selectedClass,
+                  subtitle: _selectedSubject,
+                  includeNames: true,
+                );
+              } else {
+                Future.microtask(() => loadClassStats(setModalState));
+              }
+            }
+
+            final st = classStats;
+            final grandSummary = GradeClassificationStats.merge(
+              label: 'Tổng các khối tôi dạy',
+              items: blocks.expand((b) => b.classStats).toList(),
+              subtitle:
+                  '${blocks.length} khối • ${blocks.fold<int>(0, (a, b) => a + b.classStats.length)} lớp',
+            );
+
+            List<String> bucketNames() {
+              if (st == null || selectedBucket == null) return const [];
+              switch (selectedBucket) {
+                case 'tot':
+                  return st.totNames;
+                case 'kha':
+                  return st.khaNames;
+                case 'dat':
+                  return st.datNames;
+                case 'cd':
+                  return st.chuaDatNames;
+                case 'cc':
+                  return st.chuaCoNames;
+                default:
+                  return const [];
+              }
+            }
+
+            String bucketTitle() {
+              switch (selectedBucket) {
+                case 'tot':
+                  return 'Học sinh mức Tốt';
+                case 'kha':
+                  return 'Học sinh mức Khá';
+                case 'dat':
+                  return 'Học sinh mức Đạt';
+                case 'cd':
+                  return 'Học sinh Chưa đạt';
+                case 'cc':
+                  return 'Học sinh chưa có điểm';
+                default:
+                  return '';
+              }
+            }
+
+            return SafeArea(
+              child: DraggableScrollableSheet(
+                expand: false,
+                initialChildSize: 0.76,
+                minChildSize: 0.45,
+                maxChildSize: 0.94,
+                builder: (ctx, scrollCtrl) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(14, 0, 14, 12),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        // Header gọn
+                        Row(
+                          children: [
+                            const Icon(
+                              Icons.bar_chart_rounded,
+                              color: Color(0xFF0D9488),
+                              size: 21,
+                            ),
+                            const SizedBox(width: 7),
+                            const Expanded(
+                              child: Text(
+                                'Thống kê tỷ lệ xếp loại',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w800,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Chọn môn & lớp tôi đang dạy',
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _openTeachingAssignmentSheet();
+                              },
+                              icon: const Icon(Icons.tune_rounded, size: 19),
+                            ),
+                            if (tabIdx == 1 && blocks.isNotEmpty)
+                              IconButton(
+                                tooltip: 'Copy báo cáo xếp loại',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () {
+                                  Clipboard.setData(
+                                    ClipboardData(text: buildClipboardReport(blocks)),
+                                  );
+                                  _toast('Đã copy báo cáo xếp loại vào bộ nhớ tạm.');
+                                },
+                                icon: const Icon(Icons.copy_rounded, size: 18),
+                              ),
+                          ],
+                        ),
+
+                        // Hàng lọc nhanh: Học kỳ + Môn học
+                        Row(
+                          children: [
+                            for (final sem in const ['HK1', 'HK2', 'CN']) ...[
+                              ChoiceChip(
+                                label: Text(
+                                  sem == 'CN' ? 'Cả năm' : sem,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                selected: statSemester == sem,
+                                visualDensity: VisualDensity.compact,
+                                onSelected: (_) {
+                                  if (statSemester == sem) return;
+                                  setModalState(() {
+                                    statSemester = sem;
+                                    selectedBucket = null;
+                                    blocksLoaded = false;
+                                  });
+                                  loadClassStats(setModalState);
+                                  if (tabIdx == 1) loadBlocks(setModalState);
+                                },
+                              ),
+                              const SizedBox(width: 5),
+                            ],
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: DropdownButtonHideUnderline(
+                                child: Container(
+                                  height: 34,
+                                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                                  decoration: BoxDecoration(
+                                    color: subtleBg,
+                                    borderRadius: BorderRadius.circular(10),
+                                    border: Border.all(color: borderColor),
+                                  ),
+                                  child: DropdownButton<String>(
+                                    value: availableSubjects.contains(statSubject)
+                                        ? statSubject
+                                        : availableSubjects.first,
+                                    isExpanded: true,
+                                    dropdownColor: cardBg,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w700,
+                                      color: isDark ? Colors.white : const Color(0xFF0F172A),
+                                    ),
+                                    items: availableSubjects
+                                        .map((m) => DropdownMenuItem(
+                                              value: m,
+                                              child: Text(m, overflow: TextOverflow.ellipsis),
+                                            ))
+                                        .toList(),
+                                    onChanged: (v) {
+                                      if (v == null || v == statSubject) return;
+                                      setModalState(() {
+                                        statSubject = v;
+                                        selectedBucket = null;
+                                        blocksLoaded = false;
+                                      });
+                                      loadClassStats(setModalState);
+                                      if (tabIdx == 1) loadBlocks(setModalState);
+                                    },
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+
+                        // Thanh chuyển 2 chế độ: Lớp hiện tại | Theo Khối tôi dạy
+                        Container(
+                          padding: const EdgeInsets.all(3),
+                          decoration: BoxDecoration(
+                            color: subtleBg,
+                            borderRadius: BorderRadius.circular(11),
+                            border: Border.all(color: borderColor),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: () => setModalState(() => tabIdx = 0),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: tabIdx == 0
+                                          ? const Color(0xFF0D9488)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      'Lớp $_selectedClass',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: tabIdx == 0 ? Colors.white : muted,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(8),
+                                  onTap: () {
+                                    setModalState(() => tabIdx = 1);
+                                    if (!blocksLoaded && !loadingBlocks) {
+                                      loadBlocks(setModalState);
+                                    }
+                                  },
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(vertical: 7),
+                                    decoration: BoxDecoration(
+                                      color: tabIdx == 1
+                                          ? const Color(0xFF0D9488)
+                                          : Colors.transparent,
+                                      borderRadius: BorderRadius.circular(8),
+                                    ),
+                                    alignment: Alignment.center,
+                                    child: Text(
+                                      _teachingConfig.hasClasses
+                                          ? 'Theo khối (${_teachingConfig.classes.length} lớp)'
+                                          : 'Theo khối tôi dạy',
+                                      style: TextStyle(
+                                        fontSize: 12.5,
+                                        fontWeight: FontWeight.w800,
+                                        color: tabIdx == 1 ? Colors.white : muted,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+
+                        // Nội dung chính
+                        Expanded(
+                          child: tabIdx == 0
+                              ? (loadingClass || st == null
+                                  ? const Center(child: CircularProgressIndicator())
+                                  : ListView(
+                                      controller: scrollCtrl,
+                                      children: [
+                                        Container(
+                                          padding: const EdgeInsets.all(12),
+                                          decoration: BoxDecoration(
+                                            color: cardBg,
+                                            borderRadius: BorderRadius.circular(14),
+                                            border: Border.all(color: borderColor),
+                                          ),
+                                          child: Column(
+                                            crossAxisAlignment: CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Expanded(
+                                                    child: Text(
+                                                      'Lớp ${st.label} • ${st.evaluatedCount}/${st.totalStudents} HS có điểm',
+                                                      style: const TextStyle(
+                                                        fontSize: 13.5,
+                                                        fontWeight: FontWeight.w800,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  Container(
+                                                    padding: const EdgeInsets.symmetric(
+                                                      horizontal: 8,
+                                                      vertical: 3,
+                                                    ),
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(0xFF10B981)
+                                                          .withValues(alpha: 0.14),
+                                                      borderRadius: BorderRadius.circular(8),
+                                                    ),
+                                                    child: Text(
+                                                      'Từ Đạt: ${_fmtPct(st.passPct)}',
+                                                      style: const TextStyle(
+                                                        fontSize: 11.5,
+                                                        fontWeight: FontWeight.w800,
+                                                        color: Color(0xFF059669),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 10),
+                                              _buildStackedRatioBar(
+                                                st,
+                                                height: 8,
+                                                isDark: isDark,
+                                              ),
+                                              const SizedBox(height: 10),
+                                              if (st.isCommentOnly)
+                                                Row(
+                                                  children: [
+                                                    kpiBox(
+                                                      title: 'Đạt (Đ)',
+                                                      count: st.dat,
+                                                      pct: st.datPct,
+                                                      color: const Color(0xFF10B981),
+                                                      active: selectedBucket == 'dat',
+                                                      onTap: () => setModalState(() {
+                                                        selectedBucket =
+                                                            selectedBucket == 'dat' ? null : 'dat';
+                                                      }),
+                                                    ),
+                                                    const SizedBox(width: 8),
+                                                    kpiBox(
+                                                      title: 'Chưa đạt (CĐ)',
+                                                      count: st.chuaDat,
+                                                      pct: st.chuaDatPct,
+                                                      color: const Color(0xFFEF4444),
+                                                      active: selectedBucket == 'cd',
+                                                      onTap: () => setModalState(() {
+                                                        selectedBucket =
+                                                            selectedBucket == 'cd' ? null : 'cd';
+                                                      }),
+                                                    ),
+                                                  ],
+                                                )
+                                              else
+                                                Row(
+                                                  children: [
+                                                    kpiBox(
+                                                      title: 'Tốt',
+                                                      count: st.tot,
+                                                      pct: st.totPct,
+                                                      color: const Color(0xFF10B981),
+                                                      active: selectedBucket == 'tot',
+                                                      onTap: () => setModalState(() {
+                                                        selectedBucket =
+                                                            selectedBucket == 'tot' ? null : 'tot';
+                                                      }),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    kpiBox(
+                                                      title: 'Khá',
+                                                      count: st.kha,
+                                                      pct: st.khaPct,
+                                                      color: const Color(0xFF0284C7),
+                                                      active: selectedBucket == 'kha',
+                                                      onTap: () => setModalState(() {
+                                                        selectedBucket =
+                                                            selectedBucket == 'kha' ? null : 'kha';
+                                                      }),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    kpiBox(
+                                                      title: 'Đạt',
+                                                      count: st.dat,
+                                                      pct: st.datPct,
+                                                      color: const Color(0xFFF59E0B),
+                                                      active: selectedBucket == 'dat',
+                                                      onTap: () => setModalState(() {
+                                                        selectedBucket =
+                                                            selectedBucket == 'dat' ? null : 'dat';
+                                                      }),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    kpiBox(
+                                                      title: 'Chưa đạt',
+                                                      count: st.chuaDat,
+                                                      pct: st.chuaDatPct,
+                                                      color: const Color(0xFFEF4444),
+                                                      active: selectedBucket == 'cd',
+                                                      onTap: () => setModalState(() {
+                                                        selectedBucket =
+                                                            selectedBucket == 'cd' ? null : 'cd';
+                                                      }),
+                                                    ),
+                                                  ],
+                                                ),
+                                              if (st.chuaCo > 0) ...[
+                                                const SizedBox(height: 8),
+                                                InkWell(
+                                                  onTap: () => setModalState(() {
+                                                    selectedBucket =
+                                                        selectedBucket == 'cc' ? null : 'cc';
+                                                  }),
+                                                  child: Text(
+                                                    'Chưa có điểm: ${st.chuaCo} HS (chạm để xem danh sách)',
+                                                    style: TextStyle(
+                                                      fontSize: 11.5,
+                                                      fontWeight: FontWeight.w600,
+                                                      color: muted,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ],
+                                          ),
+                                        ),
+                                        if (selectedBucket != null) ...[
+                                          const SizedBox(height: 10),
+                                          Container(
+                                            padding: const EdgeInsets.all(12),
+                                            decoration: BoxDecoration(
+                                              color: subtleBg,
+                                              borderRadius: BorderRadius.circular(12),
+                                              border: Border.all(color: borderColor),
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Text(
+                                                  '${bucketTitle()} (${bucketNames().length} HS)',
+                                                  style: const TextStyle(
+                                                    fontSize: 12.5,
+                                                    fontWeight: FontWeight.w800,
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 6),
+                                                if (bucketNames().isEmpty)
+                                                  Text(
+                                                    'Không có học sinh nào ở mức này.',
+                                                    style: TextStyle(fontSize: 12, color: muted),
+                                                  )
+                                                else
+                                                  Wrap(
+                                                    spacing: 6,
+                                                    runSpacing: 6,
+                                                    children: bucketNames()
+                                                        .map((n) => Container(
+                                                              padding: const EdgeInsets.symmetric(
+                                                                horizontal: 8,
+                                                                vertical: 4,
+                                                              ),
+                                                              decoration: BoxDecoration(
+                                                                color: cardBg,
+                                                                borderRadius:
+                                                                    BorderRadius.circular(8),
+                                                                border: Border.all(
+                                                                    color: borderColor),
+                                                              ),
+                                                              child: Text(
+                                                                n,
+                                                                style: const TextStyle(
+                                                                  fontSize: 11.5,
+                                                                  fontWeight: FontWeight.w600,
+                                                                ),
+                                                              ),
+                                                            ))
+                                                        .toList(),
+                                                  ),
+                                              ],
+                                            ),
+                                          ),
+                                        ] else ...[
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            'Mẹo: Chạm vào từng ô Tốt / Khá / Đạt / Chưa đạt để xem ngay danh sách học sinh tương ứng.',
+                                            style: TextStyle(fontSize: 11.5, color: muted),
+                                          ),
+                                        ],
+                                      ],
+                                    ))
+                              : (loadingBlocks
+                                  ? const Center(child: CircularProgressIndicator())
+                                  : ListView(
+                                      controller: scrollCtrl,
+                                      children: [
+                                        if (!_teachingConfig.hasClasses)
+                                          Container(
+                                            margin: const EdgeInsets.only(bottom: 10),
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 8,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF0284C7)
+                                                  .withValues(alpha: 0.10),
+                                              borderRadius: BorderRadius.circular(11),
+                                              border: Border.all(
+                                                color: const Color(0xFF0284C7)
+                                                    .withValues(alpha: 0.3),
+                                              ),
+                                            ),
+                                            child: Row(
+                                              children: [
+                                                const Icon(
+                                                  Icons.info_outline_rounded,
+                                                  size: 16,
+                                                  color: Color(0xFF0284C7),
+                                                ),
+                                                const SizedBox(width: 7),
+                                                const Expanded(
+                                                  child: Text(
+                                                    'Đang gộp toàn bộ lớp. Hãy tích chọn các lớp bạn dạy để thống kê chuẩn xác hơn.',
+                                                    style: TextStyle(fontSize: 11.5),
+                                                  ),
+                                                ),
+                                                TextButton(
+                                                  style: TextButton.styleFrom(
+                                                    visualDensity: VisualDensity.compact,
+                                                  ),
+                                                  onPressed: () {
+                                                    Navigator.pop(ctx);
+                                                    _openTeachingAssignmentSheet();
+                                                  },
+                                                  child: const Text(
+                                                    'Chọn lớp',
+                                                    style: TextStyle(
+                                                      fontSize: 12,
+                                                      fontWeight: FontWeight.w800,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+
+                                        // Tổng hợp toàn bộ các khối đang dạy
+                                        if (blocks.length > 1)
+                                          Container(
+                                            margin: const EdgeInsets.only(bottom: 10),
+                                            padding: const EdgeInsets.all(11),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFF0D9488)
+                                                  .withValues(alpha: isDark ? 0.16 : 0.08),
+                                              borderRadius: BorderRadius.circular(13),
+                                              border: Border.all(
+                                                color: const Color(0xFF0D9488)
+                                                    .withValues(alpha: 0.35),
+                                              ),
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Row(
+                                                  children: [
+                                                    Expanded(
+                                                      child: Text(
+                                                        'Tổng cộng (${grandSummary.subtitle} • ${grandSummary.evaluatedCount}/${grandSummary.totalStudents} HS)',
+                                                        style: const TextStyle(
+                                                          fontSize: 12.5,
+                                                          fontWeight: FontWeight.w800,
+                                                        ),
+                                                      ),
+                                                    ),
+                                                    Text(
+                                                      'Đạt ${_fmtPct(grandSummary.passPct)}',
+                                                      style: const TextStyle(
+                                                        fontSize: 12,
+                                                        fontWeight: FontWeight.w800,
+                                                        color: Color(0xFF059669),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                                const SizedBox(height: 6),
+                                                _buildStackedRatioBar(
+                                                  grandSummary,
+                                                  height: 6,
+                                                  isDark: isDark,
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  grandSummary.isCommentOnly
+                                                      ? 'Đạt: ${grandSummary.dat} (${_fmtPct(grandSummary.datPct)})  •  Chưa đạt: ${grandSummary.chuaDat} (${_fmtPct(grandSummary.chuaDatPct)})'
+                                                      : 'Tốt: ${grandSummary.tot} (${_fmtPct(grandSummary.totPct)})  •  Khá: ${grandSummary.kha} (${_fmtPct(grandSummary.khaPct)})  •  Đạt: ${grandSummary.dat} (${_fmtPct(grandSummary.datPct)})  •  CĐ: ${grandSummary.chuaDat} (${_fmtPct(grandSummary.chuaDatPct)})',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w600,
+                                                    color: isDark
+                                                        ? const Color(0xFFE2E8F0)
+                                                        : const Color(0xFF1E293B),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+
+                                        // Từng Khối + bảng con từng Lớp
+                                        ...blocks.map((block) {
+                                          final bs = block.summary;
+                                          return Container(
+                                            margin: const EdgeInsets.only(bottom: 10),
+                                            padding: const EdgeInsets.all(11),
+                                            decoration: BoxDecoration(
+                                              color: cardBg,
+                                              borderRadius: BorderRadius.circular(13),
+                                              border: Border.all(color: borderColor),
+                                            ),
+                                            child: Column(
+                                              crossAxisAlignment: CrossAxisAlignment.start,
+                                              children: [
+                                                Row(
+                                                  children: [
+                                                    Text(
+                                                      block.gradeLabel,
+                                                      style: const TextStyle(
+                                                        fontSize: 14,
+                                                        fontWeight: FontWeight.w800,
+                                                      ),
+                                                    ),
+                                                    const SizedBox(width: 6),
+                                                    Text(
+                                                      '(${block.classStats.length} lớp • ${bs.evaluatedCount}/${bs.totalStudents} HS)',
+                                                      style: TextStyle(
+                                                        fontSize: 11.5,
+                                                        color: muted,
+                                                        fontWeight: FontWeight.w600,
+                                                      ),
+                                                    ),
+                                                    const Spacer(),
+                                                    Container(
+                                                      padding: const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 2.5,
+                                                      ),
+                                                      decoration: BoxDecoration(
+                                                        color: const Color(0xFF10B981)
+                                                            .withValues(alpha: 0.13),
+                                                        borderRadius: BorderRadius.circular(7),
+                                                      ),
+                                                      child: Text(
+                                                        'Từ Đạt ${_fmtPct(bs.passPct)}',
+                                                        style: const TextStyle(
+                                                          fontSize: 11,
+                                                          fontWeight: FontWeight.w800,
+                                                          color: Color(0xFF059669),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ],
+                                                ),
+                                                const SizedBox(height: 6),
+                                                _buildStackedRatioBar(
+                                                  bs,
+                                                  height: 6,
+                                                  isDark: isDark,
+                                                ),
+                                                const SizedBox(height: 6),
+                                                Text(
+                                                  bs.isCommentOnly
+                                                      ? 'Đạt: ${bs.dat} (${_fmtPct(bs.datPct)})  •  CĐ: ${bs.chuaDat} (${_fmtPct(bs.chuaDatPct)})'
+                                                      : 'Tốt ${bs.tot} (${_fmtPct(bs.totPct)}) • Khá ${bs.kha} (${_fmtPct(bs.khaPct)}) • Đạt ${bs.dat} (${_fmtPct(bs.datPct)}) • CĐ ${bs.chuaDat} (${_fmtPct(bs.chuaDatPct)})',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: isDark
+                                                        ? const Color(0xFFCBD5E1)
+                                                        : const Color(0xFF334155),
+                                                  ),
+                                                ),
+                                                const SizedBox(height: 8),
+                                                // Bảng gọn từng lớp trong khối
+                                                Container(
+                                                  decoration: BoxDecoration(
+                                                    color: subtleBg,
+                                                    borderRadius: BorderRadius.circular(9),
+                                                    border: Border.all(color: borderColor),
+                                                  ),
+                                                  child: Column(
+                                                    children: [
+                                                      Padding(
+                                                        padding: const EdgeInsets.symmetric(
+                                                          horizontal: 8,
+                                                          vertical: 5,
+                                                        ),
+                                                        child: Row(
+                                                          children: [
+                                                            const SizedBox(
+                                                              width: 52,
+                                                              child: Text(
+                                                                'Lớp',
+                                                                style: TextStyle(
+                                                                  fontSize: 10.5,
+                                                                  fontWeight: FontWeight.w800,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            const SizedBox(
+                                                              width: 34,
+                                                              child: Text(
+                                                                'SS',
+                                                                textAlign: TextAlign.center,
+                                                                style: TextStyle(
+                                                                  fontSize: 10.5,
+                                                                  fontWeight: FontWeight.w800,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            if (bs.isCommentOnly) ...[
+                                                              const Expanded(
+                                                                child: Text(
+                                                                  'Đạt (Đ)',
+                                                                  textAlign: TextAlign.center,
+                                                                  style: TextStyle(
+                                                                    fontSize: 10.5,
+                                                                    fontWeight: FontWeight.w800,
+                                                                    color: Color(0xFF10B981),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              const Expanded(
+                                                                child: Text(
+                                                                  'Chưa đạt',
+                                                                  textAlign: TextAlign.center,
+                                                                  style: TextStyle(
+                                                                    fontSize: 10.5,
+                                                                    fontWeight: FontWeight.w800,
+                                                                    color: Color(0xFFEF4444),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ] else ...[
+                                                              const Expanded(
+                                                                child: Text(
+                                                                  'Tốt',
+                                                                  textAlign: TextAlign.center,
+                                                                  style: TextStyle(
+                                                                    fontSize: 10.5,
+                                                                    fontWeight: FontWeight.w800,
+                                                                    color: Color(0xFF10B981),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              const Expanded(
+                                                                child: Text(
+                                                                  'Khá',
+                                                                  textAlign: TextAlign.center,
+                                                                  style: TextStyle(
+                                                                    fontSize: 10.5,
+                                                                    fontWeight: FontWeight.w800,
+                                                                    color: Color(0xFF0284C7),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              const Expanded(
+                                                                child: Text(
+                                                                  'Đạt',
+                                                                  textAlign: TextAlign.center,
+                                                                  style: TextStyle(
+                                                                    fontSize: 10.5,
+                                                                    fontWeight: FontWeight.w800,
+                                                                    color: Color(0xFFF59E0B),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                              const Expanded(
+                                                                child: Text(
+                                                                  'CĐ',
+                                                                  textAlign: TextAlign.center,
+                                                                  style: TextStyle(
+                                                                    fontSize: 10.5,
+                                                                    fontWeight: FontWeight.w800,
+                                                                    color: Color(0xFFEF4444),
+                                                                  ),
+                                                                ),
+                                                              ),
+                                                            ],
+                                                          ],
+                                                        ),
+                                                      ),
+                                                      ...block.classStats.map((cs) {
+                                                        final isCur = cs.label == _selectedClass;
+                                                        return InkWell(
+                                                          onTap: () {
+                                                            Navigator.pop(ctx);
+                                                            if (_selectedClass != cs.label ||
+                                                                _selectedSubject != statSubject ||
+                                                                _selectedSemester != statSemester) {
+                                                              setState(() {
+                                                                _selectedClass = cs.label;
+                                                                _selectedSubject = statSubject;
+                                                                _selectedSemester = statSemester;
+                                                                _clampSelectedColsForSubject();
+                                                              });
+                                                              _loadCurrentSheet();
+                                                            }
+                                                          },
+                                                          child: Container(
+                                                            decoration: BoxDecoration(
+                                                              color: isCur
+                                                                  ? const Color(0xFF0D9488)
+                                                                      .withValues(alpha: 0.10)
+                                                                  : null,
+                                                              border: Border(
+                                                                top: BorderSide(
+                                                                  color: borderColor,
+                                                                  width: 0.6,
+                                                                ),
+                                                              ),
+                                                            ),
+                                                            padding: const EdgeInsets.symmetric(
+                                                              horizontal: 8,
+                                                              vertical: 6,
+                                                            ),
+                                                            child: Row(
+                                                              children: [
+                                                                SizedBox(
+                                                                  width: 52,
+                                                                  child: Text(
+                                                                    cs.label,
+                                                                    style: TextStyle(
+                                                                      fontSize: 11.5,
+                                                                      fontWeight: FontWeight.w800,
+                                                                      color: isCur
+                                                                          ? const Color(0xFF0D9488)
+                                                                          : null,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                                SizedBox(
+                                                                  width: 34,
+                                                                  child: Text(
+                                                                    '${cs.evaluatedCount}',
+                                                                    textAlign: TextAlign.center,
+                                                                    style: TextStyle(
+                                                                      fontSize: 11,
+                                                                      color: muted,
+                                                                      fontWeight: FontWeight.w600,
+                                                                    ),
+                                                                  ),
+                                                                ),
+                                                                if (bs.isCommentOnly) ...[
+                                                                  Expanded(
+                                                                    child: Text(
+                                                                      cs.evaluatedCount == 0
+                                                                          ? '—'
+                                                                          : '${cs.dat} (${_fmtPct(cs.datPct)})',
+                                                                      textAlign: TextAlign.center,
+                                                                      style: const TextStyle(
+                                                                          fontSize: 11),
+                                                                    ),
+                                                                  ),
+                                                                  Expanded(
+                                                                    child: Text(
+                                                                      cs.evaluatedCount == 0
+                                                                          ? '—'
+                                                                          : '${cs.chuaDat} (${_fmtPct(cs.chuaDatPct)})',
+                                                                      textAlign: TextAlign.center,
+                                                                      style: const TextStyle(
+                                                                          fontSize: 11),
+                                                                    ),
+                                                                  ),
+                                                                ] else ...[
+                                                                  Expanded(
+                                                                    child: Text(
+                                                                      cs.evaluatedCount == 0
+                                                                          ? '—'
+                                                                          : _fmtPct(cs.totPct),
+                                                                      textAlign: TextAlign.center,
+                                                                      style: const TextStyle(
+                                                                        fontSize: 11,
+                                                                        fontWeight: FontWeight.w700,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                  Expanded(
+                                                                    child: Text(
+                                                                      cs.evaluatedCount == 0
+                                                                          ? '—'
+                                                                          : _fmtPct(cs.khaPct),
+                                                                      textAlign: TextAlign.center,
+                                                                      style: const TextStyle(
+                                                                        fontSize: 11,
+                                                                        fontWeight: FontWeight.w700,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                  Expanded(
+                                                                    child: Text(
+                                                                      cs.evaluatedCount == 0
+                                                                          ? '—'
+                                                                          : _fmtPct(cs.datPct),
+                                                                      textAlign: TextAlign.center,
+                                                                      style: const TextStyle(
+                                                                        fontSize: 11,
+                                                                        fontWeight: FontWeight.w700,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                  Expanded(
+                                                                    child: Text(
+                                                                      cs.evaluatedCount == 0
+                                                                          ? '—'
+                                                                          : _fmtPct(cs.chuaDatPct),
+                                                                      textAlign: TextAlign.center,
+                                                                      style: const TextStyle(
+                                                                        fontSize: 11,
+                                                                        fontWeight: FontWeight.w700,
+                                                                      ),
+                                                                    ),
+                                                                  ),
+                                                                ],
+                                                              ],
+                                                            ),
+                                                          ),
+                                                        );
+                                                      }),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          );
+                                        }),
+                                      ],
+                                    )),
+                        ),
+                      ],
+                    ),
+                  );
+                },
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
   Future<void> _openVoiceSettingsSheet() async {
     final sheet = _sheet;
     await showModalBottomSheet<void>(
@@ -4824,17 +6451,49 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setModalState) {
           return SafeArea(
-            child: Padding(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Text(
-                    'Tùy chọn nhập điểm & giọng nói',
+                    'Cài đặt Sổ điểm',
                     style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
                   ),
                   const SizedBox(height: 8),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: Container(
+                      width: 36,
+                      height: 36,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFF0D9488).withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: const Icon(
+                        Icons.school_rounded,
+                        color: Color(0xFF0D9488),
+                        size: 20,
+                      ),
+                    ),
+                    title: const Text(
+                      'Môn & Lớp tôi đang dạy',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: Text(
+                      _teachingConfig.isConfigured
+                          ? '${_teachingConfig.hasSubjects ? '${_teachingConfig.subjects.length} môn' : 'Tất cả môn'} • ${_teachingConfig.hasClasses ? '${_teachingConfig.classes.length} lớp' : 'Tất cả lớp'}'
+                          : 'Chưa chọn (đang hiện tất cả lớp & môn)',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                    trailing: const Icon(Icons.chevron_right_rounded),
+                    onTap: () {
+                      Navigator.pop(ctx);
+                      _openTeachingAssignmentSheet();
+                    },
+                  ),
+                  const Divider(height: 12),
                   SwitchListTile(
                     contentPadding: EdgeInsets.zero,
                     title: const Text(
@@ -5094,7 +6753,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   Expanded(
                     flex: 3,
                     child: DropdownButtonFormField<String>(
-                      value: _classes.contains(_selectedClass)
+                      value: _displayClasses.contains(_selectedClass)
                           ? _selectedClass
                           : null,
                       isExpanded: true,
@@ -5109,7 +6768,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         isDark: isDark,
                         borderColor: borderColor,
                       ),
-                      items: _classes
+                      items: _displayClasses
                           .map((c) => DropdownMenuItem(
                                 value: c,
                                 child: Text(c, overflow: TextOverflow.ellipsis),
@@ -5127,10 +6786,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   Expanded(
                     flex: 5,
                     child: DropdownButtonFormField<String>(
-                      value: TeacherGradebookService.defaultSubjects
-                              .contains(_selectedSubject)
+                      value: _displaySubjects.contains(_selectedSubject)
                           ? _selectedSubject
-                          : TeacherGradebookService.defaultSubjects.first,
+                          : _displaySubjects.first,
                       isExpanded: true,
                       dropdownColor: cardBg,
                       style: TextStyle(
@@ -5143,7 +6801,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         isDark: isDark,
                         borderColor: borderColor,
                       ),
-                      items: TeacherGradebookService.defaultSubjects
+                      items: _displaySubjects
                           .map((m) => DropdownMenuItem(
                                 value: m,
                                 child: Text(m, overflow: TextOverflow.ellipsis),
@@ -5393,6 +7051,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                     tooltip: 'Tiện ích sổ điểm',
                     onSelected: (act) {
                       switch (act) {
+                        case 'stats':
+                          _openGradeStatsSheet();
+                          break;
+                        case 'teaching_cfg':
+                          _openTeachingAssignmentSheet();
+                          break;
                         case 'ai':
                           _openOfflineRubricManager();
                           break;
@@ -5411,6 +7075,27 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       }
                     },
                     itemBuilder: (ctx) => [
+                      const PopupMenuItem(
+                        value: 'stats',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.bar_chart_rounded,
+                              color: Color(0xFF0D9488), size: 20),
+                          title: Text('Thống kê xếp loại (Lớp & Khối)'),
+                        ),
+                      ),
+                      const PopupMenuItem(
+                        value: 'teaching_cfg',
+                        child: ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          leading: Icon(Icons.school_rounded,
+                              color: Color(0xFF0284C7), size: 20),
+                          title: Text('Chọn môn & lớp đang dạy'),
+                        ),
+                      ),
+                      const PopupMenuDivider(),
                       PopupMenuItem(
                         value: 'ai',
                         child: ListTile(
@@ -5702,6 +7387,16 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   ),
               ],
             ),
+          ),
+
+        // ── Thanh thống kê tỷ lệ xếp loại siêu gọn (chạm để mở theo Lớp & Khối) ──
+        if (sheet != null && allRows.isNotEmpty)
+          _buildCompactStatsStrip(
+            sheet: sheet,
+            isDark: isDark,
+            cardBg: cardBg,
+            borderColor: borderColor,
+            mutedText: mutedText,
           ),
 
         if (_ttsActive)

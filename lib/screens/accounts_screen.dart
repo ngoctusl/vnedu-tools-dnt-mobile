@@ -11,6 +11,7 @@ import '../services/background_permission_service.dart';
 import '../services/config_backup_service.dart';
 import '../services/offline_cache_service.dart';
 import '../services/face_recognition_service.dart';
+import '../services/teacher_gradebook_service.dart';
 
 class AccountsScreen extends StatefulWidget {
   final AccountVaultService vault;
@@ -19,6 +20,7 @@ class AccountsScreen extends StatefulWidget {
   final LessonBellSettings bellSettings;
   final List<UnsignedAlertEntry> unsignedAlerts;
   final List<LessonEntry> lessons;
+  final List<StudentEntry> students;
   final void Function(List<VnEduAccount>, AppAuthSettings) onDataChanged;
   final Future<void> Function(LessonBellSettings next) onBellSettingsChanged;
   final Future<void> Function(bool clearCookies) onLoginNow;
@@ -31,6 +33,7 @@ class AccountsScreen extends StatefulWidget {
     required this.bellSettings,
     this.unsignedAlerts = const [],
     this.lessons = const [],
+    this.students = const [],
     required this.onDataChanged,
     required this.onBellSettingsChanged,
     required this.onLoginNow,
@@ -45,6 +48,7 @@ class _AccountsScreenState extends State<AccountsScreen>
   late TextEditingController _ssoCtrl;
   BackgroundPermissionStatus _bgPermStatus = const BackgroundPermissionStatus();
   bool _checkingPerms = false;
+  TeachingAssignmentConfig _gradebookTeaching = const TeachingAssignmentConfig();
 
   @override
   void initState() {
@@ -54,6 +58,9 @@ class _AccountsScreenState extends State<AccountsScreen>
     _refreshBgPermissions();
     AppUpdateService.instance.isAutoDownloadEnabled().then((v) {
       if (mounted) setState(() => _autoDownloadUpdate = v);
+    });
+    TeacherGradebookService.instance.loadTeachingConfig().then((cfg) {
+      if (mounted) setState(() => _gradebookTeaching = cfg);
     });
     if (Platform.isAndroid) {
       FaceRecognitionService.instance.refreshModelsState();
@@ -2584,6 +2591,260 @@ class _AccountsScreenState extends State<AccountsScreen>
                     },
                   ),
                 ],
+              ),
+            ],
+          ),
+        ),
+
+        const SizedBox(height: 12),
+
+        // 4B. PHÂN CÔNG SỔ ĐIỂM (MÔN & LỚP ĐANG DẠY)
+        Card(
+          clipBehavior: Clip.antiAlias,
+          margin: EdgeInsets.zero,
+          child: ExpansionTile(
+            shape: const Border(),
+            collapsedShape: const Border(),
+            leading: Icon(Icons.school_outlined, color: cs.primary),
+            title: const Text(
+              'Phân công Sổ điểm (Môn & Lớp dạy)',
+              style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
+            ),
+            subtitle: Text(
+              _gradebookTeaching.isConfigured
+                  ? '${_gradebookTeaching.hasSubjects ? '${_gradebookTeaching.subjects.length} môn' : 'Tất cả môn'} • ${_gradebookTeaching.hasClasses ? '${_gradebookTeaching.classes.length} lớp' : 'Tất cả lớp'}'
+                  : 'Chưa tích chọn — hiện đang mở tất cả môn & lớp',
+              style: const TextStyle(fontSize: 12),
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            children: [
+              Builder(
+                builder: (ctx) {
+                  final classSet = <String>{..._gradebookTeaching.classes};
+                  for (final s in widget.students) {
+                    if (s.lop.trim().isNotEmpty) classSet.add(s.lop.trim());
+                  }
+                  for (final l in widget.lessons) {
+                    if (l.lop.trim().isNotEmpty) classSet.add(l.lop.trim());
+                  }
+                  final allClasses = classSet.toList()
+                    ..sort(TeacherGradebookService.compareClassNames);
+                  final byGrade = <String, List<String>>{};
+                  for (final c in allClasses) {
+                    final g = TeacherGradebookService.extractGradeLabel(c);
+                    byGrade.putIfAbsent(g, () => <String>[]).add(c);
+                  }
+                  final gradeKeys = byGrade.keys.toList()
+                    ..sort((a, b) {
+                      final oa = TeacherGradebookService.extractGradeOrder(byGrade[a]!.first);
+                      final ob = TeacherGradebookService.extractGradeOrder(byGrade[b]!.first);
+                      return oa.compareTo(ob);
+                    });
+
+                  Future<void> updateTeaching({
+                    List<String>? subjects,
+                    List<String>? classes,
+                  }) async {
+                    final nextSubs = subjects ?? _gradebookTeaching.subjects;
+                    final nextCls = classes ?? _gradebookTeaching.classes;
+                    await TeacherGradebookService.instance.saveTeachingConfig(
+                      subjects: nextSubs,
+                      classes: nextCls,
+                    );
+                    if (mounted) {
+                      setState(() {
+                        _gradebookTeaching = TeachingAssignmentConfig(
+                          subjects: nextSubs,
+                          classes: nextCls,
+                        );
+                      });
+                    }
+                  }
+
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              'Tích chọn các môn & lớp bản thân giảng dạy để lọc gọn Sổ điểm và thống kê tỷ lệ xếp loại theo từng khối.',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            onPressed: () async {
+                              final autoCls = <String>{};
+                              final autoSub = <String>{};
+                              for (final l in widget.lessons) {
+                                if (l.lop.trim().isNotEmpty) autoCls.add(l.lop.trim());
+                                final m = TeacherGradebookService.matchDefaultSubject(l.mon);
+                                if (m != null) autoSub.add(m);
+                              }
+                              if (autoCls.isEmpty && autoSub.isEmpty) {
+                                ScaffoldMessenger.of(ctx).showSnackBar(
+                                  const SnackBar(
+                                    content: Text('Chưa có dữ liệu LBG/TKB để tự nhận lớp & môn.'),
+                                  ),
+                                );
+                                return;
+                              }
+                              await updateTeaching(
+                                subjects: autoSub.isNotEmpty
+                                    ? autoSub.toList()
+                                    : _gradebookTeaching.subjects,
+                                classes: autoCls.isNotEmpty
+                                    ? autoCls.toList()
+                                    : _gradebookTeaching.classes,
+                              );
+                            },
+                            icon: const Icon(Icons.auto_awesome_rounded, size: 15),
+                            label: const Text('Từ LBG', style: TextStyle(fontSize: 12)),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          const Text(
+                            'Môn tôi đang dạy',
+                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                          const Spacer(),
+                          if (_gradebookTeaching.hasSubjects)
+                            TextButton(
+                              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                              onPressed: () => updateTeaching(subjects: const []),
+                              child: const Text('Bỏ lọc môn', style: TextStyle(fontSize: 12)),
+                            ),
+                        ],
+                      ),
+                      Wrap(
+                        spacing: 6,
+                        runSpacing: 6,
+                        children: TeacherGradebookService.defaultSubjects.map((mon) {
+                          final checked = _gradebookTeaching.subjects.contains(mon);
+                          return FilterChip(
+                            label: Text(mon, style: const TextStyle(fontSize: 12)),
+                            selected: checked,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: (v) {
+                              final next = List<String>.from(_gradebookTeaching.subjects);
+                              if (v) {
+                                if (!next.contains(mon)) next.add(mon);
+                              } else {
+                                next.remove(mon);
+                              }
+                              updateTeaching(subjects: next);
+                            },
+                          );
+                        }).toList(),
+                      ),
+                      const SizedBox(height: 12),
+                      Row(
+                        children: [
+                          Text(
+                            'Lớp tôi đang dạy (${_gradebookTeaching.classes.length}/${allClasses.length})',
+                            style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                          ),
+                          const Spacer(),
+                          if (_gradebookTeaching.hasClasses)
+                            TextButton(
+                              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                              onPressed: () => updateTeaching(classes: const []),
+                              child: const Text('Bỏ lọc lớp', style: TextStyle(fontSize: 12)),
+                            ),
+                        ],
+                      ),
+                      if (allClasses.isEmpty)
+                        Text(
+                          'Hãy đồng bộ danh sách học sinh hoặc LBG trước để hiện danh sách lớp.',
+                          style: TextStyle(
+                            fontSize: 12,
+                            fontStyle: FontStyle.italic,
+                            color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                          ),
+                        )
+                      else
+                        ...gradeKeys.map((gLabel) {
+                          final list = byGrade[gLabel]!;
+                          final allIn = list.every(
+                            (c) => _gradebookTeaching.classes.contains(c),
+                          );
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 8),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    Text(
+                                      gLabel,
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        fontWeight: FontWeight.w700,
+                                        color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    InkWell(
+                                      onTap: () {
+                                        final next = Set<String>.from(_gradebookTeaching.classes);
+                                        if (allIn) {
+                                          next.removeAll(list);
+                                        } else {
+                                          next.addAll(list);
+                                        }
+                                        updateTeaching(classes: next.toList());
+                                      },
+                                      child: Text(
+                                        allIn ? 'Bỏ cả khối' : 'Chọn cả khối',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: cs.primary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 6,
+                                  children: list.map((c) {
+                                    final checked = _gradebookTeaching.classes.contains(c);
+                                    return FilterChip(
+                                      label: Text(c, style: const TextStyle(fontSize: 12)),
+                                      selected: checked,
+                                      visualDensity: VisualDensity.compact,
+                                      onSelected: (v) {
+                                        final next = List<String>.from(_gradebookTeaching.classes);
+                                        if (v) {
+                                          if (!next.contains(c)) next.add(c);
+                                        } else {
+                                          next.remove(c);
+                                        }
+                                        updateTeaching(classes: next);
+                                      },
+                                    );
+                                  }).toList(),
+                                ),
+                              ],
+                            ),
+                          );
+                        }),
+                    ],
+                  );
+                },
               ),
             ],
           ),

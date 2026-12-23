@@ -370,6 +370,123 @@ class AiGradingResult {
   });
 }
 
+
+class TeachingAssignmentConfig {
+  final List<String> subjects;
+  final List<String> classes;
+
+  const TeachingAssignmentConfig({
+    this.subjects = const [],
+    this.classes = const [],
+  });
+
+  bool get hasSubjects => subjects.isNotEmpty;
+  bool get hasClasses => classes.isNotEmpty;
+  bool get isConfigured => hasSubjects || hasClasses;
+
+  TeachingAssignmentConfig copyWith({
+    List<String>? subjects,
+    List<String>? classes,
+  }) =>
+      TeachingAssignmentConfig(
+        subjects: subjects ?? this.subjects,
+        classes: classes ?? this.classes,
+      );
+}
+
+class GradeClassificationStats {
+  final String label;
+  final String subtitle;
+  final bool isCommentOnly;
+  final int totalStudents;
+  final int tot;
+  final int kha;
+  final int dat;
+  final int chuaDat;
+  final int chuaCo;
+  final List<String> totNames;
+  final List<String> khaNames;
+  final List<String> datNames;
+  final List<String> chuaDatNames;
+  final List<String> chuaCoNames;
+
+  const GradeClassificationStats({
+    required this.label,
+    this.subtitle = '',
+    this.isCommentOnly = false,
+    this.totalStudents = 0,
+    this.tot = 0,
+    this.kha = 0,
+    this.dat = 0,
+    this.chuaDat = 0,
+    this.chuaCo = 0,
+    this.totNames = const [],
+    this.khaNames = const [],
+    this.datNames = const [],
+    this.chuaDatNames = const [],
+    this.chuaCoNames = const [],
+  });
+
+  int get evaluatedCount =>
+      isCommentOnly ? (dat + chuaDat) : (tot + kha + dat + chuaDat);
+
+  int get passCount => isCommentOnly ? dat : (tot + kha + dat);
+
+  double pctOfEvaluated(int count) =>
+      evaluatedCount <= 0 ? 0.0 : (count * 100.0 / evaluatedCount);
+
+  double get totPct => pctOfEvaluated(tot);
+  double get khaPct => pctOfEvaluated(kha);
+  double get datPct => pctOfEvaluated(dat);
+  double get chuaDatPct => pctOfEvaluated(chuaDat);
+  double get passPct => pctOfEvaluated(passCount);
+
+  static GradeClassificationStats merge({
+    required String label,
+    required List<GradeClassificationStats> items,
+    String subtitle = '',
+  }) {
+    if (items.isEmpty) {
+      return GradeClassificationStats(label: label, subtitle: subtitle);
+    }
+    final commentOnly = items.every((e) => e.isCommentOnly);
+    int total = 0, tot = 0, kha = 0, dat = 0, cd = 0, cc = 0;
+    for (final it in items) {
+      total += it.totalStudents;
+      tot += it.tot;
+      kha += it.kha;
+      dat += it.dat;
+      cd += it.chuaDat;
+      cc += it.chuaCo;
+    }
+    return GradeClassificationStats(
+      label: label,
+      subtitle: subtitle,
+      isCommentOnly: commentOnly,
+      totalStudents: total,
+      tot: tot,
+      kha: kha,
+      dat: dat,
+      chuaDat: cd,
+      chuaCo: cc,
+    );
+  }
+}
+
+class GradeBlockStats {
+  final String gradeLabel;
+  final int gradeOrder;
+  final GradeClassificationStats summary;
+  final List<GradeClassificationStats> classStats;
+
+  const GradeBlockStats({
+    required this.gradeLabel,
+    required this.gradeOrder,
+    required this.summary,
+    required this.classStats,
+  });
+}
+
 class TeacherGradebookService {
   TeacherGradebookService._();
   static final TeacherGradebookService instance = TeacherGradebookService._();
@@ -377,6 +494,10 @@ class TeacherGradebookService {
   static const String _sheetsPrefix = 'teacher_gradebook_sheet_v1_';
   static const String _rulesPrefix = 'teacher_gradebook_rule_v1_';
   static const String _apiKeyPref = 'teacher_gradebook_gemini_api_key';
+  static const String _teachingSubjectsPref =
+      'teacher_gradebook_teaching_subjects_v1';
+  static const String _teachingClassesPref =
+      'teacher_gradebook_teaching_classes_v1';
 
   static const List<String> defaultSubjects = [
     'Tin học',
@@ -1397,6 +1518,297 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
       subject: 'Phiếu trắc nghiệm OMR $qCount câu - $className - $subjectName',
     );
     return file.path;
+  }
+
+
+  /// Trích nhãn khối từ tên lớp (VD: "6A1" -> "Khối 6", "9B" -> "Khối 9")
+  static String extractGradeLabel(String className) {
+    final m = RegExp(r'^(\d{1,2})').firstMatch(className.trim());
+    if (m != null) return 'Khối ${m.group(1)}';
+    return 'Khác';
+  }
+
+  static int extractGradeOrder(String className) {
+    final m = RegExp(r'^(\d{1,2})').firstMatch(className.trim());
+    if (m != null) return int.tryParse(m.group(1)!) ?? 999;
+    return 999;
+  }
+
+  /// So sánh lớp tự nhiên theo khối rồi tên lớp (6A1 < 6A2 < 7A1 < 10A1)
+  static int compareClassNames(String a, String b) {
+    final ga = extractGradeOrder(a);
+    final gb = extractGradeOrder(b);
+    if (ga != gb) return ga.compareTo(gb);
+    return a.toLowerCase().compareTo(b.toLowerCase());
+  }
+
+  /// Khớp tên môn học từ LBG/TKB về tên môn chuẩn trong Sổ điểm
+  static String? matchDefaultSubject(String raw) {
+    final clean = OfflineCacheService.normalizeVn(raw).trim();
+    if (clean.isEmpty) return null;
+    for (final s in defaultSubjects) {
+      final ns = OfflineCacheService.normalizeVn(s).trim();
+      if (clean == ns || clean.startsWith('$ns ') || clean.contains(ns)) {
+        return s;
+      }
+    }
+    if (clean.contains('tin')) return 'Tin học';
+    if (clean.contains('toan')) return 'Toán';
+    if (clean.contains('van')) return 'Ngữ văn';
+    if (clean.contains('anh') || clean.contains('ngoai ngu')) return 'Tiếng Anh';
+    if (clean.contains('khtn') || clean.contains('khoa hoc tu nhien') ||
+        clean.contains('vat li') || clean.contains('vat ly') ||
+        clean.contains('hoa hoc') || clean.contains('sinh hoc')) {
+      return 'Khoa học tự nhiên';
+    }
+    if (clean.contains('lich su') || clean.contains('dia li') ||
+        clean.contains('dia ly') || clean.contains('ls&dl') || clean.contains('lsdl')) {
+      return 'Lịch sử và Địa lí';
+    }
+    if (clean.contains('gdcd') || clean.contains('cong dan')) return 'GDCD';
+    if (clean.contains('cong nghe')) return 'Công nghệ';
+    if (clean.contains('the chat') || clean.contains('the duc') || clean.contains('gdtc')) {
+      return 'Giáo dục thể chất';
+    }
+    if (clean.contains('nghe thuat') || clean.contains('am nhac') ||
+        clean.contains('mi thuat') || clean.contains('my thuat')) {
+      return 'Nghệ thuật';
+    }
+    if (clean.contains('hdtn') || clean.contains('trai nghiem')) return 'HĐTN, HN';
+    if (clean.contains('gddp') || clean.contains('dia phuong')) return 'Nội dung GDĐP';
+    return null;
+  }
+
+  Future<TeachingAssignmentConfig> loadTeachingConfig() async {
+    final prefs = await SharedPreferences.getInstance();
+    final subjects = (prefs.getStringList(_teachingSubjectsPref) ?? const <String>[])
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    final classes = (prefs.getStringList(_teachingClassesPref) ?? const <String>[])
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort(compareClassNames);
+    return TeachingAssignmentConfig(subjects: subjects, classes: classes);
+  }
+
+  Future<void> saveTeachingConfig({
+    required List<String> subjects,
+    required List<String> classes,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final cleanSubjects = subjects
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList();
+    final cleanClasses = classes
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort(compareClassNames);
+    await prefs.setStringList(_teachingSubjectsPref, cleanSubjects);
+    await prefs.setStringList(_teachingClassesPref, cleanClasses);
+  }
+
+  /// Tính thống kê tỷ lệ xếp loại chuẩn TT 22/2021/TT-BGDĐT cho 1 bảng điểm (HK1 / HK2 / CN).
+  GradeClassificationStats computeStatsForSheet({
+    required GradebookSheet sheet,
+    required String semester,
+    GradebookSheet? hk1Sheet,
+    GradebookSheet? hk2Sheet,
+    String? label,
+    String subtitle = '',
+    bool includeNames = false,
+  }) {
+    final isComment = sheet.isCommentOnly ||
+        (semester == 'CN' &&
+            ((hk1Sheet?.isCommentOnly ?? false) ||
+                (hk2Sheet?.isCommentOnly ?? false)));
+    final minTx = minTxForSubject(sheet.subjectName);
+    int tot = 0, kha = 0, dat = 0, cd = 0, cc = 0;
+    final totNames = <String>[];
+    final khaNames = <String>[];
+    final datNames = <String>[];
+    final cdNames = <String>[];
+    final ccNames = <String>[];
+
+    GradeStudentRow? findByName(GradebookSheet? s, String hoTen) {
+      if (s == null) return null;
+      final norm = hoTen.trim().toLowerCase();
+      for (final r in s.rows) {
+        if (r.hoTen.trim().toLowerCase() == norm) return r;
+      }
+      return null;
+    }
+
+    for (final row in sheet.rows) {
+      if (isComment) {
+        String rating = '';
+        if (semester == 'CN') {
+          final retestUp = row.diemThiLai.trim().toUpperCase();
+          if (retestUp == 'Đ' || retestUp == 'CĐ') {
+            rating = retestUp;
+          } else {
+            final r2 = findByName(hk2Sheet, row.hoTen);
+            final kq2 = r2?.computeCommentRating(requireComplete: false, minTx: minTx) ?? '';
+            rating = GradeStudentRow.computeYearlyCommentRating(kq2);
+          }
+        } else {
+          rating = row.computeCommentRating(requireComplete: false, minTx: minTx);
+        }
+        if (rating == 'Đ') {
+          dat++;
+          if (includeNames) datNames.add(row.hoTen);
+        } else if (rating == 'CĐ') {
+          cd++;
+          if (includeNames) cdNames.add(row.hoTen);
+        } else {
+          cc++;
+          if (includeNames) ccNames.add(row.hoTen);
+        }
+      } else {
+        double? dtb;
+        if (semester == 'CN') {
+          final retestVal = GradeStudentRow.parseScore(row.diemThiLai);
+          if (retestVal != null) {
+            dtb = GradeStudentRow.round1(retestVal);
+          } else {
+            final r1 = findByName(hk1Sheet, row.hoTen);
+            final r2 = findByName(hk2Sheet, row.hoTen);
+            final d1 = r1?.computeDtb(requireComplete: false, minTx: minTx);
+            final d2 = r2?.computeDtb(requireComplete: false, minTx: minTx);
+            dtb = GradeStudentRow.computeYearlyDtb(d1, d2);
+          }
+        } else {
+          dtb = row.computeDtb(requireComplete: false, minTx: minTx);
+        }
+        if (dtb == null) {
+          cc++;
+          if (includeNames) ccNames.add(row.hoTen);
+        } else if (dtb >= 8.0) {
+          tot++;
+          if (includeNames) totNames.add('${row.hoTen} (${dtb.toStringAsFixed(1)})');
+        } else if (dtb >= 6.5) {
+          kha++;
+          if (includeNames) khaNames.add('${row.hoTen} (${dtb.toStringAsFixed(1)})');
+        } else if (dtb >= 5.0) {
+          dat++;
+          if (includeNames) datNames.add('${row.hoTen} (${dtb.toStringAsFixed(1)})');
+        } else {
+          cd++;
+          if (includeNames) cdNames.add('${row.hoTen} (${dtb.toStringAsFixed(1)})');
+        }
+      }
+    }
+
+    return GradeClassificationStats(
+      label: label ?? sheet.className,
+      subtitle: subtitle,
+      isCommentOnly: isComment,
+      totalStudents: sheet.rows.length,
+      tot: tot,
+      kha: kha,
+      dat: dat,
+      chuaDat: cd,
+      chuaCo: cc,
+      totNames: totNames,
+      khaNames: khaNames,
+      datNames: datNames,
+      chuaDatNames: cdNames,
+      chuaCoNames: ccNames,
+    );
+  }
+
+  /// Tổng hợp thống kê xếp loại theo từng Khối & từng Lớp đang dạy cho 1 môn và học kỳ.
+  Future<List<GradeBlockStats>> computeGradeBlocksStats({
+    required List<String> classes,
+    required String subjectName,
+    required String semester,
+    required List<StudentEntry> allStudents,
+  }) async {
+    final uniqueClasses = classes
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toSet()
+        .toList()
+      ..sort(compareClassNames);
+
+    final byGrade = <String, List<GradeClassificationStats>>{};
+    final orderByGrade = <String, int>{};
+
+    for (final cls in uniqueClasses) {
+      final cached = allStudents.where((s) => s.lop.trim() == cls).toList();
+      final sheet = await loadSheet(
+        className: cls,
+        subjectName: subjectName,
+        semester: semester,
+        cachedStudents: cached,
+      );
+      GradebookSheet? hk1;
+      GradebookSheet? hk2;
+      if (semester == 'CN') {
+        hk1 = await loadSheet(
+          className: cls,
+          subjectName: subjectName,
+          semester: 'HK1',
+          cachedStudents: cached,
+        );
+        hk2 = await loadSheet(
+          className: cls,
+          subjectName: subjectName,
+          semester: 'HK2',
+          cachedStudents: cached,
+        );
+        sheet.isCommentOnly =
+            hk2.isCommentOnly || hk1.isCommentOnly || sheet.isCommentOnly;
+        final existing =
+            sheet.rows.map((r) => r.hoTen.trim().toLowerCase()).toSet();
+        for (final src in [...hk1.rows, ...hk2.rows]) {
+          final key = src.hoTen.trim().toLowerCase();
+          if (key.isNotEmpty && !existing.contains(key)) {
+            sheet.rows.add(
+              GradeStudentRow(hoTen: src.hoTen, ngaySinh: src.ngaySinh),
+            );
+            existing.add(key);
+          }
+        }
+      }
+      final st = computeStatsForSheet(
+        sheet: sheet,
+        semester: semester,
+        hk1Sheet: hk1,
+        hk2Sheet: hk2,
+        label: cls,
+        subtitle: subjectName,
+      );
+      final gLabel = extractGradeLabel(cls);
+      orderByGrade[gLabel] = extractGradeOrder(cls);
+      byGrade.putIfAbsent(gLabel, () => <GradeClassificationStats>[]).add(st);
+    }
+
+    final blocks = <GradeBlockStats>[];
+    for (final entry in byGrade.entries) {
+      final list = entry.value;
+      blocks.add(
+        GradeBlockStats(
+          gradeLabel: entry.key,
+          gradeOrder: orderByGrade[entry.key] ?? 999,
+          summary: GradeClassificationStats.merge(
+            label: entry.key,
+            items: list,
+            subtitle: '${list.length} lớp',
+          ),
+          classStats: list,
+        ),
+      );
+    }
+    blocks.sort((a, b) => a.gradeOrder.compareTo(b.gradeOrder));
+    return blocks;
   }
 
   static String _fmtNum(double v) =>

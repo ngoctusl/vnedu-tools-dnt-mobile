@@ -4760,6 +4760,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               settings: _settings,
               bellSettings: _bellSettings,
               unsignedAlerts: _dashboardData.unsignedAlerts,
+              lessons: _dashboardData.lessons,
+              students: _dashboardData.students,
               onBellSettingsChanged: _updateBellSettings,
               onDataChanged: (accounts, settings) {
                 setState(() {
