@@ -62,7 +62,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
   String _lastScanMeta = '';
   Timer? _autoSaveTimer;
 
-  static const int _kMaxPages = 20;
+  static const int _kMaxPages = 30;
   static const String _prefAutoOcr = 'dnt_scan_auto_ocr_v1';
   static const String _prefPreserveLayout = 'dnt_scan_preserve_layout_v1';
   bool _preserveWordLayout = true;
@@ -249,10 +249,22 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     }
   }
 
+  String _stripLayoutDirectives(String raw) {
+    return raw
+        .replaceAll(RegExp(r'\[(?:HEADER_2COL|/HEADER_2COL|CENTER|RIGHT|LEFT|PAGE_BREAK)\]'), ' ')
+        .replaceAll('||', ' ')
+        .replaceAll(r'\\', ' ')
+        .replaceAll('**', '')
+        .replaceAll('__', '')
+        .replaceAll(RegExp(r'^[#\-•*|\s]+'), '')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   String _deriveDefaultTitle(String content) {
     final firstLine = content
         .split('\n')
-        .map((e) => e.replaceAll(RegExp(r'^[#\-•*\s]+'), '').trim())
+        .map(_stripLayoutDirectives)
         .firstWhere((e) => e.isNotEmpty, orElse: () => '');
     if (firstLine.isNotEmpty) {
       return firstLine.length > 42
@@ -261,6 +273,52 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     }
     final now = DateTime.now();
     return 'Văn bản scan ${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}';
+  }
+
+  void _removePageAt(int idx) {
+    if (idx < 0 || idx >= _pagesB64.length) return;
+    setState(() {
+      _pagesB64.removeAt(idx);
+      if (idx < _pagesBytes.length) _pagesBytes.removeAt(idx);
+      if (idx < _rawPagesB64.length) _rawPagesB64.removeAt(idx);
+      if (idx < _rawPagesBytes.length) _rawPagesBytes.removeAt(idx);
+      if (idx < _pageVersions.length) _pageVersions.removeAt(idx);
+    });
+  }
+
+  void _movePage(int from, int to) {
+    if (from < 0 ||
+        from >= _pagesB64.length ||
+        to < 0 ||
+        to >= _pagesB64.length ||
+        from == to) {
+      return;
+    }
+    setState(() {
+      void swapList<T>(List<T> list) {
+        if (from < list.length && to < list.length) {
+          final item = list.removeAt(from);
+          list.insert(to, item);
+        }
+      }
+      swapList(_pagesB64);
+      swapList(_pagesBytes);
+      swapList(_rawPagesB64);
+      swapList(_rawPagesBytes);
+      swapList(_pageVersions);
+    });
+  }
+
+  void _clearAllPages() {
+    if (_pagesB64.isEmpty) return;
+    setState(() {
+      _pagesB64.clear();
+      _pagesBytes.clear();
+      _rawPagesB64.clear();
+      _rawPagesBytes.clear();
+      _pageVersions.clear();
+    });
+    _toast('Đã xóa toàn bộ danh sách trang ảnh.');
   }
 
   void _pushUndoSnapshot() {
@@ -1137,6 +1195,11 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
   /// Nhập trực tiếp file PDF (hoặc ảnh) từ bộ nhớ máy, tách tối đa 30 trang để OCR giữ định dạng sang Word (.docx).
   Future<void> _importPdfFile() async {
     if (_importingPdf || _scanning) return;
+    final remaining = _kMaxPages - _pagesB64.length;
+    if (remaining <= 0) {
+      _toast('Đã đủ tối đa $_kMaxPages trang ảnh mỗi lần quét.');
+      return;
+    }
     setState(() => _importingPdf = true);
     try {
       final picked = await _bg.pickRubricFile();
@@ -1159,7 +1222,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
       final newPagesB64 = <String>[];
       if (isPdf) {
         final rendered =
-            await _bg.renderPdfBase64Pages(b64, maxPages: 30);
+            await _bg.renderPdfBase64Pages(b64, maxPages: remaining);
         if (rendered['ok'] != true) {
           _toast(
             (rendered['error'] ?? 'Không tách được trang từ file PDF.').toString(),
@@ -1191,30 +1254,23 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
           validB64.add(pB64);
         } catch (_) {}
       }
-      if (validB64.isEmpty) return;
+      if (validB64.isEmpty || !mounted) return;
 
-      if (!mounted) return;
-      setState(() {
-        for (int i = 0; i < validB64.length; i++) {
-          _rawPagesBytes.add(decodedBytes[i]);
-          _rawPagesB64.add(validB64[i]);
-          _pagesBytes.add(decodedBytes[i]);
-          _pagesB64.add(validB64[i]);
-          _pageVersions.add(0);
-        }
-        if (_titleCtrl.text.trim().isEmpty) {
+      if (_titleCtrl.text.trim().isEmpty) {
+        setState(() {
           _titleCtrl.text =
               name.replaceAll(RegExp(r'\.(pdf|jpg|jpeg|png)$', caseSensitive: false), '');
-        }
-      });
-      _toast(
-        isPdf
-            ? 'Đã nhập ${validB64.length} trang từ "$name" — bấm Quét OCR để xuất Word giữ bố cục!'
+        });
+      }
+      await _appendCapturedPages(
+        validB64,
+        decodedBytes,
+        applyPage1Lock: false,
+        applyAutoFilter: !isPdf && _autoFilterOnCapture,
+        successToast: isPdf
+            ? 'Đã nhập ${validB64.length} trang từ "$name"!'
             : 'Đã nhập ảnh "$name".',
       );
-      if (_autoOcr && _outputMode != 'pdf' && !_scanning && mounted) {
-        await _runScan(append: _contentCtrl.text.trim().isNotEmpty);
-      }
     } catch (e) {
       _toast('Lỗi nhập PDF: $e', isError: true);
     } finally {
@@ -1824,9 +1880,735 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
   }
 
   int get _wordCount {
-    final t = _contentCtrl.text.trim();
-    if (t.isEmpty) return 0;
-    return t.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+    final cleaned = _contentCtrl.text
+        .replaceAll(RegExp(r'\[(?:HEADER_2COL|/HEADER_2COL|CENTER|RIGHT|LEFT|PAGE_BREAK)\]'), ' ')
+        .replaceAll('||', ' ')
+        .replaceAll(r'\\', ' ')
+        .trim();
+    if (cleaned.isEmpty) return 0;
+    return cleaned.split(RegExp(r'\s+')).where((w) => w.isNotEmpty).length;
+  }
+
+  void _insertSampleMarkdownTable() {
+    _pushUndoSnapshot();
+    const snippet = '\n| STT | Nội dung | Ghi chú |\n| --- | --- | --- |\n| 1 |  |  |\n';
+    final val = _contentCtrl.value;
+    final text = val.text;
+    final pos = val.selection.isValid ? val.selection.start : text.length;
+    final nextText = text.replaceRange(pos, pos, snippet);
+    setState(() {
+      _contentCtrl.value = TextEditingValue(
+        text: nextText,
+        selection: TextSelection.collapsed(offset: pos + snippet.length),
+      );
+    });
+    _contentFocus.requestFocus();
+    _scheduleAutoSave();
+  }
+
+  Future<void> _openScanSettingsSheet() async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) {
+          void syncParent(VoidCallback fn) {
+            setState(fn);
+            setSheetState(() {});
+          }
+
+          return SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Center(
+                    child: Container(
+                      width: 40,
+                      height: 4,
+                      decoration: BoxDecoration(
+                        color: Colors.grey.withValues(alpha: 0.4),
+                        borderRadius: BorderRadius.circular(4),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Icon(Icons.tune_rounded,
+                          color: Color(0xFF0D9488), size: 22),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Cài đặt quét & OCR',
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w800,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        icon: const Icon(Icons.close_rounded, size: 20),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    'BỘ MÁY NHẬN DIỆN CHỮ (OCR)',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _engineOptionCard(
+                          title: 'Offline VietOCR',
+                          subtitle: _hwReady
+                              ? 'Sẵn sàng (${_hwSizeMb.toStringAsFixed(0)} MB)'
+                              : 'Cần tải 1 lần ~73 MB',
+                          icon: Icons.offline_bolt_rounded,
+                          selected: _engine == 'offline',
+                          isDark: isDark,
+                          onTap: () => syncParent(() => _engine = 'offline'),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _engineOptionCard(
+                          title: 'Gemini AI Vision',
+                          subtitle: _hasGeminiKey
+                              ? 'Đã có API Key'
+                              : 'Chưa nhập API Key',
+                          icon: Icons.auto_awesome_rounded,
+                          selected: _engine == 'gemini',
+                          isDark: isDark,
+                          onTap: () => syncParent(() => _engine = 'gemini'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (_engine == 'offline' && !_hwReady)
+                    SizedBox(
+                      width: double.infinity,
+                      child: FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFFD97706),
+                          foregroundColor: Colors.white,
+                        ),
+                        onPressed: _downloadingModel
+                            ? null
+                            : () async {
+                                Navigator.pop(ctx);
+                                await _downloadOfflineModel();
+                              },
+                        icon: _downloadingModel
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white),
+                              )
+                            : const Icon(Icons.download_rounded, size: 18),
+                        label: Text(
+                          _downloadingModel
+                              ? 'Đang tải bộ AI Offline...'
+                              : 'Tải bộ AI chữ viết tay Offline (~73 MB)',
+                          style: const TextStyle(fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    )
+                  else if (_engine == 'gemini')
+                    SizedBox(
+                      width: double.infinity,
+                      child: OutlinedButton.icon(
+                        onPressed: () async {
+                          Navigator.pop(ctx);
+                          await _openGeminiKeyDialog();
+                        },
+                        icon: const Icon(Icons.key_rounded, size: 17),
+                        label: Text(
+                          _hasGeminiKey
+                              ? 'Đổi Gemini API Key'
+                              : 'Nhập Gemini API Key (dùng chung Sổ điểm AI)',
+                        ),
+                      ),
+                    ),
+                  const SizedBox(height: 14),
+                  Text(
+                    'TÙY CHỌN XỬ LÝ THÔNG MINH',
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.5,
+                      color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Giữ bố cục Word chuẩn (ABBYY)',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Tự tách bảng biểu, Quốc hiệu 2 cột, căn giữa/phải & ngắt trang khi xuất .docx',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                    value: _preserveWordLayout,
+                    activeTrackColor: const Color(0xFF0D9488),
+                    onChanged: (v) async {
+                      await _toggleScanPref(
+                        _prefPreserveLayout,
+                        v,
+                        () => _preserveWordLayout = v,
+                      );
+                      setSheetState(() {});
+                    },
+                  ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Tự làm sạch ảnh sau khi chụp',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Tự động chọn bộ lọc tối ưu (khử bóng, làm trắng nền) như CamScanner',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                    value: _autoFilterOnCapture,
+                    activeTrackColor: const Color(0xFF0D9488),
+                    onChanged: (v) async {
+                      await _toggleScanPref(
+                        _prefAutoFilter,
+                        v,
+                        () => _autoFilterOnCapture = v,
+                      );
+                      setSheetState(() {});
+                    },
+                  ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Tự động OCR ngay sau khi nạp trang',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Tự chạy nhận diện chữ ngay khi chụp/chọn ảnh hoặc nhập PDF (chế độ Word/Excel)',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                    value: _autoOcr,
+                    activeTrackColor: const Color(0xFF0D9488),
+                    onChanged: (v) async {
+                      await _toggleScanPref(
+                        _prefAutoOcr,
+                        v,
+                        () => _autoOcr = v,
+                      );
+                      setSheetState(() {});
+                    },
+                  ),
+                  SwitchListTile.adaptive(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    title: const Text(
+                      'Khóa khổ ảnh theo Trang 1',
+                      style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                    ),
+                    subtitle: const Text(
+                      'Tự căn cắt trang 2 trở đi khớp cùng tỉ lệ khung hình với Trang 1',
+                      style: TextStyle(fontSize: 11.5),
+                    ),
+                    value: _lockNormalPage1Size,
+                    activeTrackColor: const Color(0xFF0D9488),
+                    onChanged: (v) async {
+                      await _toggleScanPref(
+                        _prefLockPage1,
+                        v,
+                        () => _lockNormalPage1Size = v,
+                      );
+                      setSheetState(() {});
+                    },
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _engineOptionCard({
+    required String title,
+    required String subtitle,
+    required IconData icon,
+    required bool selected,
+    required bool isDark,
+    required VoidCallback onTap,
+  }) {
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(10),
+        decoration: BoxDecoration(
+          color: selected
+              ? const Color(0xFF0D9488).withValues(alpha: 0.14)
+              : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC)),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(
+            width: selected ? 1.5 : 1,
+            color: selected
+                ? const Color(0xFF0D9488)
+                : (isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0)),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  icon,
+                  size: 16,
+                  color: selected
+                      ? const Color(0xFF0D9488)
+                      : (isDark ? Colors.white70 : Colors.black54),
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w800,
+                      color: selected ? const Color(0xFF0D9488) : null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11,
+                color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _outputModeTab({
+    required String id,
+    required String label,
+    required IconData icon,
+    required Color activeColor,
+    required bool isDark,
+  }) {
+    final selected = _outputMode == id;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () => setState(() => _outputMode = id),
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 7),
+          decoration: BoxDecoration(
+            color: selected ? activeColor : Colors.transparent,
+            borderRadius: BorderRadius.circular(9),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 14.5,
+                color: selected
+                    ? Colors.white
+                    : (isDark ? const Color(0xFF94A3B8) : const Color(0xFF475569)),
+              ),
+              const SizedBox(width: 4),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w800,
+                  color: selected
+                      ? Colors.white
+                      : (isDark ? const Color(0xFFCBD5E1) : const Color(0xFF334155)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _inputSourcePill({
+    required String label,
+    required IconData icon,
+    required bool isDark,
+    required VoidCallback? onTap,
+    bool primary = false,
+    bool loading = false,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: onTap,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+          decoration: BoxDecoration(
+            color: primary
+                ? const Color(0xFF0D9488)
+                : (isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9)),
+            borderRadius: BorderRadius.circular(10),
+            border: primary
+                ? null
+                : Border.all(
+                    color: isDark
+                        ? const Color(0xFF334155)
+                        : const Color(0xFFCBD5E1),
+                  ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (loading)
+                SizedBox(
+                  width: 13,
+                  height: 13,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: primary ? Colors.white : const Color(0xFF0D9488),
+                  ),
+                )
+              else
+                Icon(
+                  icon,
+                  size: 15,
+                  color: primary
+                      ? Colors.white
+                      : (isDark ? const Color(0xFF5EEAD4) : const Color(0xFF0F766E)),
+                ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: primary
+                      ? Colors.white
+                      : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPdfPageManager(
+      bool isDark, Color cardBg, Color borderColor, Color mutedText) {
+    return Container(
+      margin: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        children: [
+          // Tiêu đề file PDF + thông tin số trang
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 10, 6),
+            child: Row(
+              children: [
+                const Icon(Icons.picture_as_pdf_rounded,
+                    size: 18, color: Color(0xFFDC2626)),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: TextField(
+                    controller: _titleCtrl,
+                    style: const TextStyle(
+                      fontSize: 14.5,
+                      fontWeight: FontWeight.w800,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: 'Tên file PDF (tùy chọn)...',
+                      hintStyle: TextStyle(
+                        color: mutedText.withValues(alpha: 0.7),
+                        fontWeight: FontWeight.w500,
+                      ),
+                      border: InputBorder.none,
+                      isDense: true,
+                      contentPadding: EdgeInsets.zero,
+                    ),
+                  ),
+                ),
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFDC2626).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    '${_pagesBytes.length}/$_kMaxPages trang',
+                    style: const TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFFDC2626),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 1, color: borderColor),
+          Expanded(
+            child: _pagesBytes.isEmpty
+                ? Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(20),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.document_scanner_outlined,
+                              size: 46,
+                              color: mutedText.withValues(alpha: 0.55)),
+                          const SizedBox(height: 10),
+                          const Text(
+                            'Chế độ Scan PDF nhiều trang',
+                            style: TextStyle(
+                              fontSize: 14.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'Chụp hoặc chọn ảnh tài liệu, làm sạch nền như CamScanner, sắp xếp thứ tự trang rồi bấm Share PDF.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              color: mutedText,
+                              height: 1.45,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            alignment: WrapAlignment.center,
+                            children: [
+                              FilledButton.icon(
+                                style: FilledButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0D9488),
+                                  foregroundColor: Colors.white,
+                                ),
+                                onPressed: _scanAutoDocuments,
+                                icon: const Icon(
+                                    Icons.document_scanner_rounded,
+                                    size: 16),
+                                label: const Text('Quét tự động'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: () => _pickImage('gallery'),
+                                icon: const Icon(Icons.photo_library_rounded,
+                                    size: 16),
+                                label: const Text('Chọn ảnh'),
+                              ),
+                              OutlinedButton.icon(
+                                onPressed: _importPdfFile,
+                                icon: const Icon(Icons.picture_as_pdf_rounded,
+                                    size: 16),
+                                label: const Text('Nhập PDF'),
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                : GridView.builder(
+                    padding: const EdgeInsets.all(10),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                      crossAxisCount: 2,
+                      crossAxisSpacing: 10,
+                      mainAxisSpacing: 10,
+                      childAspectRatio: 0.72,
+                    ),
+                    itemCount: _pagesBytes.length,
+                    itemBuilder: (_, idx) {
+                      final ver =
+                          idx < _pageVersions.length ? _pageVersions[idx] : 0;
+                      return Container(
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF0F172A)
+                              : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(color: borderColor),
+                        ),
+                        child: Column(
+                          children: [
+                            Expanded(
+                              child: GestureDetector(
+                                onTap: () => _openImagePreview(idx),
+                                child: Stack(
+                                  fit: StackFit.expand,
+                                  children: [
+                                    ClipRRect(
+                                      borderRadius: const BorderRadius.vertical(
+                                          top: Radius.circular(11)),
+                                      child: Image.memory(
+                                        _pagesBytes[idx],
+                                        key: ValueKey('pdfgrid_${idx}_$ver'),
+                                        gaplessPlayback: true,
+                                        fit: BoxFit.cover,
+                                      ),
+                                    ),
+                                    Positioned(
+                                      left: 6,
+                                      top: 6,
+                                      child: Container(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 7, vertical: 2),
+                                        decoration: BoxDecoration(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.72),
+                                          borderRadius:
+                                              BorderRadius.circular(6),
+                                        ),
+                                        child: Text(
+                                          'Trang ${idx + 1}',
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w800,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      right: 6,
+                                      top: 6,
+                                      child: GestureDetector(
+                                        onTap: () => _removePageAt(idx),
+                                        child: Container(
+                                          width: 24,
+                                          height: 24,
+                                          decoration: const BoxDecoration(
+                                            color: Colors.black54,
+                                            shape: BoxShape.circle,
+                                          ),
+                                          child: const Icon(Icons.close_rounded,
+                                              size: 14, color: Colors.white),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 4, vertical: 3),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                    top: BorderSide(color: borderColor)),
+                              ),
+                              child: Row(
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
+                                children: [
+                                  IconButton(
+                                    tooltip: 'Chuyển lên trước',
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints(
+                                        minWidth: 28, minHeight: 28),
+                                    padding: EdgeInsets.zero,
+                                    onPressed: idx > 0
+                                        ? () => _movePage(idx, idx - 1)
+                                        : null,
+                                    icon: const Icon(
+                                        Icons.arrow_back_ios_new_rounded,
+                                        size: 13),
+                                  ),
+                                  TextButton.icon(
+                                    style: TextButton.styleFrom(
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 6),
+                                      minimumSize: const Size(0, 26),
+                                    ),
+                                    onPressed: () => _openFilterDialog(idx),
+                                    icon: const Icon(
+                                        Icons.auto_fix_high_rounded,
+                                        size: 13.5,
+                                        color: Color(0xFF0D9488)),
+                                    label: const Text(
+                                      'Bộ lọc',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Color(0xFF0D9488),
+                                      ),
+                                    ),
+                                  ),
+                                  IconButton(
+                                    tooltip: 'Chuyển ra sau',
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints(
+                                        minWidth: 28, minHeight: 28),
+                                    padding: EdgeInsets.zero,
+                                    onPressed: idx < _pagesBytes.length - 1
+                                        ? () => _movePage(idx, idx + 1)
+                                        : null,
+                                    icon: const Icon(
+                                        Icons.arrow_forward_ios_rounded,
+                                        size: 13),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
+          ),
+        ],
+      ),
+    );
   }
 
   @override
@@ -1839,14 +2621,15 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     final mutedText =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
     final hasText = _contentCtrl.text.trim().isNotEmpty;
+    final isPdfMode = _outputMode == 'pdf';
 
     return Container(
       color: bgColor,
       child: Column(
         children: [
-          // ── Thanh công cụ trên cùng: Nguồn ảnh + Engine OCR + Văn bản đã lưu ──
+          // ── TIER 1 + 2 + 3: Thanh điều khiển gọn gàng, phân lớp rõ ràng ──
           Container(
-            padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+            padding: const EdgeInsets.fromLTRB(10, 8, 10, 7),
             decoration: BoxDecoration(
               color: cardBg,
               border: Border(bottom: BorderSide(color: borderColor)),
@@ -1854,334 +2637,287 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                // Hàng 1: Chọn định dạng xuất (Word | Excel | PDF) + Cài đặt + Đã lưu + Tạo mới
                 Row(
                   children: [
                     Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _scanning ? null : _scanAutoDocuments,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: const Color(0xFF0D9488),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 9),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
+                      child: Container(
+                        padding: const EdgeInsets.all(3),
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFFF1F5F9),
+                          borderRadius: BorderRadius.circular(11),
+                          border: Border.all(color: borderColor),
                         ),
-                        icon: const Icon(Icons.document_scanner_rounded,
-                            size: 17),
-                        label: const Text(
-                          'Quét tự động',
-                          style: TextStyle(
-                              fontSize: 12.5, fontWeight: FontWeight.w700),
+                        child: Row(
+                          children: [
+                            _outputModeTab(
+                              id: 'docx',
+                              label: 'Word',
+                              icon: Icons.description_rounded,
+                              activeColor: const Color(0xFF1D4ED8),
+                              isDark: isDark,
+                            ),
+                            _outputModeTab(
+                              id: 'xlsx',
+                              label: 'Excel',
+                              icon: Icons.table_chart_rounded,
+                              activeColor: const Color(0xFF15803D),
+                              isDark: isDark,
+                            ),
+                            _outputModeTab(
+                              id: 'pdf',
+                              label: 'PDF',
+                              icon: Icons.picture_as_pdf_rounded,
+                              activeColor: const Color(0xFFDC2626),
+                              isDark: isDark,
+                            ),
+                          ],
                         ),
                       ),
                     ),
                     const SizedBox(width: 6),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed:
-                            _scanning ? null : () => _pickImage('gallery'),
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 9),
-                          side: BorderSide(color: borderColor),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        icon: const Icon(Icons.photo_library_rounded, size: 17),
-                        label: const Text(
-                          'Chọn ảnh',
-                          style: TextStyle(
-                              fontSize: 12.5, fontWeight: FontWeight.w700),
-                        ),
+                    IconButton.filledTonal(
+                      tooltip: 'Cài đặt OCR & Bộ lọc',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _openScanSettingsSheet,
+                      icon: const Icon(Icons.tune_rounded, size: 19),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton.filledTonal(
+                      tooltip: 'Văn bản đã lưu (${_savedDocs.length})',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _openSavedDocsSheet,
+                      icon: Badge(
+                        isLabelVisible: _savedDocs.isNotEmpty,
+                        label: Text('${_savedDocs.length}'),
+                        child: const Icon(Icons.folder_copy_outlined, size: 18),
                       ),
                     ),
                     const SizedBox(width: 4),
-                    Tooltip(
-                      message: 'Chụp camera thường',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: _scanning ? null : () => _pickImage('camera'),
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? const Color(0xFF1E293B)
-                                : const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: const Icon(Icons.photo_camera_rounded, size: 17),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Tooltip(
-                      message: 'Văn bản đã lưu (${_savedDocs.length})',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: _openSavedDocsSheet,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 9, vertical: 8),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? const Color(0xFF1E293B)
-                                : const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(Icons.folder_open_rounded,
-                                  size: 17, color: Color(0xFF0D9488)),
-                              if (_savedDocs.isNotEmpty) ...[
-                                const SizedBox(width: 4),
-                                Text(
-                                  '${_savedDocs.length}',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: Color(0xFF0D9488),
-                                  ),
-                                ),
-                              ],
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    Tooltip(
-                      message: 'Tạo văn bản mới',
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
-                        onTap: _startNewDocument,
-                        child: Container(
-                          padding: const EdgeInsets.all(8),
-                          decoration: BoxDecoration(
-                            color: isDark
-                                ? const Color(0xFF1E293B)
-                                : const Color(0xFFF1F5F9),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(color: borderColor),
-                          ),
-                          child: const Icon(Icons.note_add_rounded, size: 17),
-                        ),
-                      ),
+                    IconButton.filledTonal(
+                      tooltip: 'Tạo văn bản mới',
+                      visualDensity: VisualDensity.compact,
+                      onPressed: _startNewDocument,
+                      icon: const Icon(Icons.note_add_outlined, size: 18),
                     ),
                   ],
                 ),
-                const SizedBox(height: 7),
-                // Bộ chọn chế độ OCR (Offline VietOCR / Gemini AI) & Giấy đôi 4T
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 5,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _engineChip(
-                      label: 'Offline 100%',
-                      icon: Icons.offline_bolt_rounded,
-                      selected: _engine == 'offline',
-                      isDark: isDark,
-                      onTap: () => setState(() => _engine = 'offline'),
-                    ),
-                    _engineChip(
-                      label: 'Gemini AI',
-                      icon: Icons.auto_awesome_rounded,
-                      selected: _engine == 'gemini',
-                      isDark: isDark,
-                      onTap: () => setState(() => _engine = 'gemini'),
-                    ),
-                    _engineChip(
-                      label: _importingPdf ? 'Đang mở PDF...' : 'Nhập PDF',
-                      icon: Icons.upload_file_rounded,
-                      selected: false,
-                      isDark: isDark,
-                      onTap: (_scanning || _importingPdf) ? () {} : _importPdfFile,
-                    ),
-                    _engineChip(
-                      label: 'Giấy đôi 4T',
-                      icon: Icons.menu_book_rounded,
-                      selected: false,
-                      isDark: isDark,
-                      onTap: _openDoubleSheetWizard,
-                    ),
-                    _engineChip(
-                      label: 'PDF',
-                      icon: Icons.picture_as_pdf_rounded,
-                      selected: _outputMode == 'pdf',
-                      isDark: isDark,
-                      onTap: () => setState(() => _outputMode = 'pdf'),
-                    ),
-                    _engineChip(
-                      label: 'DOCX',
-                      icon: Icons.description_rounded,
-                      selected: _outputMode == 'docx',
-                      isDark: isDark,
-                      onTap: () => setState(() => _outputMode = 'docx'),
-                    ),
-                    _engineChip(
-                      label: 'XLSX',
-                      icon: Icons.table_chart_rounded,
-                      selected: _outputMode == 'xlsx',
-                      isDark: isDark,
-                      onTap: () => setState(() {
-                        _outputMode = 'xlsx';
-                        _xlsxTableView = true;
-                      }),
-                    ),
-                    _engineChip(
-                      label: 'Chụp liên tiếp',
-                      icon: Icons.burst_mode_rounded,
-                      selected: false,
-                      isDark: isDark,
-                      onTap: _scanning ? () {} : _continuousCameraCapture,
-                    ),
-                    _engineChip(
-                      label: 'Khóa khổ T1',
-                      icon: Icons.aspect_ratio_rounded,
-                      selected: _lockNormalPage1Size,
-                      isDark: isDark,
-                      onTap: () => _toggleScanPref(
-                        _prefLockPage1,
-                        !_lockNormalPage1Size,
-                        () => _lockNormalPage1Size = !_lockNormalPage1Size,
-                      ),
-                    ),
-                    _engineChip(
-                      label: 'Tự làm sạch',
-                      icon: Icons.auto_fix_high_rounded,
-                      selected: _autoFilterOnCapture,
-                      isDark: isDark,
-                      onTap: () => _toggleScanPref(
-                        _prefAutoFilter,
-                        !_autoFilterOnCapture,
-                        () => _autoFilterOnCapture = !_autoFilterOnCapture,
-                      ),
-                    ),
-                    _engineChip(
-                      label: 'Tự động OCR',
-                      icon: Icons.flash_auto_rounded,
-                      selected: _autoOcr,
-                      isDark: isDark,
-                      onTap: () => _toggleScanPref(
-                        _prefAutoOcr,
-                        !_autoOcr,
-                        () => _autoOcr = !_autoOcr,
-                      ),
-                    ),
-                    if (_outputMode == 'docx')
-                      _engineChip(
-                        label: 'Giữ bố cục',
-                        icon: Icons.view_quilt_rounded,
-                        selected: _preserveWordLayout,
+                const SizedBox(height: 8),
+
+                // Hàng 2: Thanh nguồn đầu vào 1 dòng cuộn ngang gọn gàng
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      _inputSourcePill(
+                        label: 'Quét tự động',
+                        icon: Icons.document_scanner_rounded,
                         isDark: isDark,
-                        onTap: () => _toggleScanPref(
-                          _prefPreserveLayout,
-                          !_preserveWordLayout,
-                          () => _preserveWordLayout = !_preserveWordLayout,
-                        ),
+                        primary: true,
+                        onTap: _scanning ? null : _scanAutoDocuments,
                       ),
-                    if (_engine == 'offline')
-                      _hwReady
-                          ? Text(
-                              'VietOCR sẵn sàng${_hwSizeMb > 0 ? ' (${_hwSizeMb.toStringAsFixed(0)}MB)' : ''}',
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w700,
-                                color: Color(0xFF10B981),
-                              ),
-                            )
-                          : InkWell(
-                              borderRadius: BorderRadius.circular(8),
+                      _inputSourcePill(
+                        label: 'Chụp liên tiếp',
+                        icon: Icons.burst_mode_rounded,
+                        isDark: isDark,
+                        onTap: _scanning ? null : _continuousCameraCapture,
+                      ),
+                      _inputSourcePill(
+                        label: 'Giấy đôi 4T',
+                        icon: Icons.menu_book_rounded,
+                        isDark: isDark,
+                        onTap: _scanning ? null : _openDoubleSheetWizard,
+                      ),
+                      _inputSourcePill(
+                        label: _importingPdf ? 'Đang tách PDF...' : 'Nhập PDF',
+                        icon: Icons.picture_as_pdf_rounded,
+                        isDark: isDark,
+                        loading: _importingPdf,
+                        onTap: (_scanning || _importingPdf)
+                            ? null
+                            : _importPdfFile,
+                      ),
+                      _inputSourcePill(
+                        label: 'Chọn ảnh',
+                        icon: Icons.photo_library_rounded,
+                        isDark: isDark,
+                        onTap: _scanning ? null : () => _pickImage('gallery'),
+                      ),
+                      _inputSourcePill(
+                        label: 'Camera',
+                        icon: Icons.photo_camera_rounded,
+                        isDark: isDark,
+                        onTap: _scanning ? null : () => _pickImage('camera'),
+                      ),
+                    ],
+                  ),
+                ),
+
+                // Hàng 3: Dải trạng thái gọn 1 dòng (chỉ hiện Engine khi ở Word/Excel, bấm để mở Cài đặt)
+                const SizedBox(height: 6),
+                InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: _openScanSettingsSheet,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 2),
+                    child: Row(
+                      children: [
+                        if (!isPdfMode) ...[
+                          if (_engine == 'offline' && !_hwReady)
+                            GestureDetector(
                               onTap: _downloadingModel
                                   ? null
                                   : _downloadOfflineModel,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 8, vertical: 3),
+                                    horizontal: 7, vertical: 2),
                                 decoration: BoxDecoration(
-                                  color: const Color(0xFFF59E0B)
+                                  color: const Color(0xFFD97706)
                                       .withValues(alpha: 0.16),
-                                  borderRadius: BorderRadius.circular(8),
+                                  borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
                                   _downloadingModel
-                                      ? 'Đang tải (~73MB)...'
-                                      : 'Tải AI Offline (~73MB)',
+                                      ? 'Đang tải AI Offline...'
+                                      : 'Tải AI Offline (~73 MB)',
                                   style: const TextStyle(
                                     fontSize: 11,
-                                    fontWeight: FontWeight.w700,
-                                    color: Color(0xFFF59E0B),
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFFD97706),
                                   ),
                                 ),
                               ),
                             )
-                    else
-                      InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: _openGeminiKeyDialog,
-                        child: Text(
-                          _hasGeminiKey ? 'Đổi API Key' : 'Nhập API Key',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            fontWeight: FontWeight.w700,
-                            color: _hasGeminiKey
-                                ? const Color(0xFF38BDF8)
-                                : const Color(0xFFF59E0B),
+                          else if (_engine == 'gemini' && !_hasGeminiKey)
+                            GestureDetector(
+                              onTap: _openGeminiKeyDialog,
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF2563EB)
+                                      .withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: const Text(
+                                  'Chạm để nhập Gemini API Key',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: Color(0xFF2563EB),
+                                  ),
+                                ),
+                              ),
+                            )
+                          else
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _engine == 'offline'
+                                      ? Icons.offline_bolt_rounded
+                                      : Icons.auto_awesome_rounded,
+                                  size: 13.5,
+                                  color: const Color(0xFF10B981),
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  _engine == 'offline'
+                                      ? 'Offline VietOCR'
+                                      : 'Gemini AI Vision',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF10B981),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: Text(
+                            [
+                              if (!isPdfMode &&
+                                  _outputMode == 'docx' &&
+                                  _preserveWordLayout)
+                                'Giữ bố cục',
+                              if (_autoFilterOnCapture) 'Tự làm sạch',
+                              if (!isPdfMode && _autoOcr) 'Tự OCR',
+                              if (_lockNormalPage1Size) 'Khóa T1',
+                            ].join(' • '),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: mutedText,
+                            ),
                           ),
                         ),
-                      ),
-                  ],
+                        Icon(Icons.chevron_right_rounded,
+                            size: 15, color: mutedText),
+                      ],
+                    ),
+                  ),
                 ),
+              ],
+            ),
+          ),
 
-                // Dải ảnh đã chọn + nút Quét chữ viết tay
-                if (_pagesBytes.isNotEmpty) ...[
-                  const SizedBox(height: 8),
-                  SizedBox(
-                    height: 68,
+          // ── Dải ảnh thumbnail trang (chỉ dùng cho Word / Excel; PDF dùng Grid chuyên dụng) ──
+          if (!isPdfMode && _pagesBytes.isNotEmpty)
+            Container(
+              height: 92,
+              padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
+              child: Row(
+                children: [
+                  Expanded(
                     child: ListView.separated(
                       scrollDirection: Axis.horizontal,
                       itemCount: _pagesBytes.length,
-                      separatorBuilder: (_, __) => const SizedBox(width: 8),
-                      itemBuilder: (_, i) {
+                      separatorBuilder: (_, __) => const SizedBox(width: 7),
+                      itemBuilder: (_, idx) {
+                        final ver =
+                            idx < _pageVersions.length ? _pageVersions[idx] : 0;
                         return Stack(
                           children: [
                             GestureDetector(
-                              onTap: () => _openImagePreview(i),
+                              onTap: () => _openImagePreview(idx),
                               child: ClipRRect(
                                 borderRadius: BorderRadius.circular(10),
-                                child: Image.memory(
-                                  _pagesBytes[i],
-                                  key: ValueKey(
-                                    'thumb_${i}_${i < _pageVersions.length ? _pageVersions[i] : 0}_${_pagesBytes[i].length}',
+                                child: Container(
+                                  width: 64,
+                                  height: 82,
+                                  decoration: BoxDecoration(
+                                    border: Border.all(color: borderColor),
+                                    borderRadius: BorderRadius.circular(10),
                                   ),
-                                  gaplessPlayback: true,
-                                  width: 58,
-                                  height: 68,
-                                  fit: BoxFit.cover,
+                                  child: Image.memory(
+                                    _pagesBytes[idx],
+                                    key: ValueKey('thumb_${idx}_$ver'),
+                                    gaplessPlayback: true,
+                                    fit: BoxFit.cover,
+                                  ),
                                 ),
                               ),
                             ),
                             Positioned(
-                              left: 3,
-                              bottom: 3,
+                              left: 4,
+                              bottom: 4,
                               child: Container(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 4, vertical: 1),
+                                    horizontal: 5, vertical: 1),
                                 decoration: BoxDecoration(
-                                  color: Colors.black.withValues(alpha: 0.68),
-                                  borderRadius: BorderRadius.circular(5),
+                                  color: Colors.black.withValues(alpha: 0.7),
+                                  borderRadius: BorderRadius.circular(6),
                                 ),
                                 child: Text(
-                                  'T${i + 1}',
+                                  'T${idx + 1}',
                                   style: const TextStyle(
-                                    fontSize: 9.5,
                                     color: Colors.white,
+                                    fontSize: 10,
                                     fontWeight: FontWeight.w700,
                                   ),
                                 ),
@@ -2191,18 +2927,17 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                               right: 2,
                               bottom: 2,
                               child: GestureDetector(
-                                onTap: () => _openFilterDialog(i),
+                                onTap: () => _openFilterDialog(idx),
                                 child: Container(
-                                  width: 20,
-                                  height: 20,
-                                  decoration: BoxDecoration(
-                                    color: const Color(0xFF0D9488)
-                                        .withValues(alpha: 0.92),
+                                  width: 21,
+                                  height: 21,
+                                  decoration: const BoxDecoration(
+                                    color: Color(0xFF0D9488),
                                     shape: BoxShape.circle,
                                   ),
                                   child: const Icon(
                                     Icons.auto_fix_high_rounded,
-                                    size: 12,
+                                    size: 12.5,
                                     color: Colors.white,
                                   ),
                                 ),
@@ -2212,27 +2947,16 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                               right: 2,
                               top: 2,
                               child: GestureDetector(
-                                onTap: () {
-                                  setState(() {
-                                    _pagesBytes.removeAt(i);
-                                    _pagesB64.removeAt(i);
-                                    if (i < _rawPagesBytes.length) _rawPagesBytes.removeAt(i);
-                                    if (i < _rawPagesB64.length) _rawPagesB64.removeAt(i);
-                                    if (i < _pageVersions.length) _pageVersions.removeAt(i);
-                                  });
-                                },
+                                onTap: () => _removePageAt(idx),
                                 child: Container(
-                                  width: 18,
-                                  height: 18,
+                                  width: 19,
+                                  height: 19,
                                   decoration: const BoxDecoration(
-                                    color: Color(0xFFEF4444),
+                                    color: Colors.black54,
                                     shape: BoxShape.circle,
                                   ),
-                                  child: const Icon(
-                                    Icons.close_rounded,
-                                    size: 12,
-                                    color: Colors.white,
-                                  ),
+                                  child: const Icon(Icons.close_rounded,
+                                      size: 12, color: Colors.white),
                                 ),
                               ),
                             ),
@@ -2241,453 +2965,439 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                       },
                     ),
                   ),
-                  const SizedBox(height: 8),
-                  Row(
+                  const SizedBox(width: 8),
+                  Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Expanded(
-                        child: _outputMode == 'pdf'
-                            ? FilledButton.icon(
-                                onPressed: _exportingPdf ? null : _sharePdf,
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFFDC2626),
-                                  foregroundColor: Colors.white,
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 10),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                ),
-                                icon: _exportingPdf
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white,
-                                        ),
-                                      )
-                                    : const Icon(Icons.picture_as_pdf_rounded,
-                                        size: 18),
-                                label: Text(
-                                  _exportingPdf
-                                      ? 'Đang tạo PDF...'
-                                      : 'Xuất & Share PDF (${_pagesBytes.length} trang)',
-                                  style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800),
-                                ),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _outputMode == 'xlsx'
+                              ? const Color(0xFF15803D)
+                              : const Color(0xFF1D4ED8),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 11, vertical: 7),
+                          minimumSize: const Size(0, 34),
+                        ),
+                        onPressed:
+                            _scanning ? null : () => _runScan(append: false),
+                        icon: _scanning
+                            ? const SizedBox(
+                                width: 13,
+                                height: 13,
+                                child: CircularProgressIndicator(
+                                    strokeWidth: 2, color: Colors.white),
                               )
-                            : FilledButton.icon(
-                                onPressed: _scanning
-                                    ? null
-                                    : () => _runScan(append: false),
-                                style: FilledButton.styleFrom(
-                                  backgroundColor: const Color(0xFF2563EB),
-                                  foregroundColor: Colors.white,
-                                  padding:
-                                      const EdgeInsets.symmetric(vertical: 10),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(10),
+                            : Icon(
+                                _outputMode == 'xlsx'
+                                    ? Icons.table_chart_rounded
+                                    : Icons.document_scanner_rounded,
+                                size: 15,
+                              ),
+                        label: Text(
+                          _scanning
+                              ? 'Đang quét...'
+                              : (_outputMode == 'xlsx'
+                                  ? 'OCR → Excel'
+                                  : 'OCR → Word'),
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          InkWell(
+                            borderRadius: BorderRadius.circular(6),
+                            onTap: _cleaningAll ? null : _autoCleanAllPages,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 5, vertical: 2),
+                              child: Text(
+                                _cleaningAll ? 'Đang lọc...' : 'Làm sạch',
+                                style: const TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w700,
+                                  color: Color(0xFF0D9488),
+                                ),
+                              ),
+                            ),
+                          ),
+                          if (hasText && !_scanning) ...[
+                            Text('•', style: TextStyle(color: mutedText)),
+                            InkWell(
+                              borderRadius: BorderRadius.circular(6),
+                              onTap: () => _runScan(append: true),
+                              child: const Padding(
+                                padding: EdgeInsets.symmetric(
+                                    horizontal: 5, vertical: 2),
+                                child: Text(
+                                  'Nối tiếp',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF2563EB),
                                   ),
                                 ),
-                                icon: _scanning
-                                    ? const SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                          color: Colors.white,
-                                        ),
-                                      )
-                                    : const Icon(Icons.document_scanner_rounded,
-                                        size: 18),
-                                label: Text(
-                                  _scanning
-                                      ? 'Đang nhận diện ${_pagesBytes.length} trang...'
-                                      : (_outputMode == 'xlsx'
-                                          ? 'OCR bảng (${_pagesBytes.length} trang) → Excel'
-                                          : 'Quét ${_pagesBytes.length} trang vào soạn thảo'),
-                                  style: const TextStyle(
-                                      fontSize: 12.5,
-                                      fontWeight: FontWeight.w800),
-                                ),
                               ),
+                            ),
+                          ],
+                        ],
                       ),
-                      if (!_scanning) ...[
-                        const SizedBox(width: 6),
-                        Tooltip(
-                          message: 'Tự chọn bộ lọc tốt nhất & làm sạch tất cả trang',
-                          child: OutlinedButton(
-                            onPressed: _cleaningAll ? null : _autoCleanAllPages,
-                            style: OutlinedButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 9, vertical: 10),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(10),
-                              ),
-                            ),
-                            child: _cleaningAll
-                                ? const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(strokeWidth: 2),
-                                  )
-                                : const Icon(Icons.auto_fix_high_rounded, size: 17),
-                          ),
-                        ),
-                      ],
-                      if (hasText && !_scanning) ...[
-                        const SizedBox(width: 6),
-                        OutlinedButton(
-                          onPressed: () => _runScan(append: true),
-                          style: OutlinedButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 10, vertical: 10),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                          ),
-                          child: const Text(
-                            'Nối tiếp',
-                            style: TextStyle(
-                                fontSize: 12, fontWeight: FontWeight.w700),
-                          ),
-                        ),
-                      ],
                     ],
                   ),
                 ],
-              ],
-            ),
-          ),
-
-          // ── Vùng soạn thảo & chỉnh sửa tại chỗ ──
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
-              child: Container(
-                decoration: BoxDecoration(
-                  color: cardBg,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: borderColor),
-                ),
-                child: Column(
-                  children: [
-                    // Tiêu đề văn bản
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 2),
-                      child: TextField(
-                        controller: _titleCtrl,
-                        onChanged: (_) => _scheduleAutoSave(),
-                        style: const TextStyle(
-                          fontSize: 15,
-                          fontWeight: FontWeight.w800,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: 'Tiêu đề văn bản (tùy chọn)...',
-                          hintStyle: TextStyle(
-                            color: mutedText,
-                            fontWeight: FontWeight.w500,
-                          ),
-                          border: InputBorder.none,
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    Divider(height: 1, color: borderColor),
-
-                    // Thanh định dạng nhanh
-                    SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 4),
-                      child: Row(
-                        children: [
-                          _fmtBtn(
-                            label: 'B',
-                            tooltip: 'In đậm (**...**)',
-                            bold: true,
-                            isDark: isDark,
-                            onTap: () => _wrapSelection('**', '**'),
-                          ),
-                          _fmtBtn(
-                            label: 'I',
-                            tooltip: 'In nghiêng (*...*)',
-                            italic: true,
-                            isDark: isDark,
-                            onTap: () => _wrapSelection('*', '*'),
-                          ),
-                          _fmtBtn(
-                            label: 'H',
-                            tooltip: 'Tiêu đề mục (# )',
-                            bold: true,
-                            isDark: isDark,
-                            onTap: () => _insertLinePrefix('# '),
-                          ),
-                          _fmtBtn(
-                            label: '•',
-                            tooltip: 'Gạch đầu dòng (- )',
-                            isDark: isDark,
-                            onTap: () => _insertLinePrefix('- '),
-                          ),
-                          const SizedBox(width: 4),
-                          _fmtBtn(
-                            label: 'Dọn dòng',
-                            tooltip: 'Gộp khoảng trắng và dòng trống thừa',
-                            isDark: isDark,
-                            onTap: _cleanFormattingNow,
-                          ),
-                          _fmtBtn(
-                            label: 'Hoàn tác',
-                            tooltip: 'Quay lại bước chỉnh sửa trước',
-                            isDark: isDark,
-                            onTap: _undoEdit,
-                          ),
-                          _fmtBtn(
-                            label: 'A-',
-                            tooltip: 'Thu nhỏ cỡ chữ',
-                            isDark: isDark,
-                            onTap: () => setState(() {
-                              _editorFontSize =
-                                  (_editorFontSize - 1.5).clamp(12.0, 24.0);
-                            }),
-                          ),
-                          _fmtBtn(
-                            label: 'A+',
-                            tooltip: 'Phóng to cỡ chữ',
-                            isDark: isDark,
-                            onTap: () => setState(() {
-                              _editorFontSize =
-                                  (_editorFontSize + 1.5).clamp(12.0, 24.0);
-                            }),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Divider(height: 1, color: borderColor),
-
-                    // Thanh chuyển nhanh Bảng / Văn bản khi ở chế độ XLSX
-                    if (_outputMode == 'xlsx')
-                      Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: isDark
-                              ? const Color(0xFF0F172A)
-                              : const Color(0xFFF8FAFC),
-                          border: Border(bottom: BorderSide(color: borderColor)),
-                        ),
-                        child: Row(
-                          children: [
-                            _engineChip(
-                              label: 'Dạng bảng',
-                              icon: Icons.grid_on_rounded,
-                              selected: _xlsxTableView,
-                              isDark: isDark,
-                              onTap: () => setState(() => _xlsxTableView = true),
-                            ),
-                            const SizedBox(width: 6),
-                            _engineChip(
-                              label: 'Văn bản thô',
-                              icon: Icons.notes_rounded,
-                              selected: !_xlsxTableView,
-                              isDark: isDark,
-                              onTap: () => setState(() => _xlsxTableView = false),
-                            ),
-                            const Spacer(),
-                            if (_xlsxTableView) ...[
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                                ),
-                                onPressed: _addTableRow,
-                                icon: const Icon(Icons.add_rounded, size: 15),
-                                label: const Text('Hàng', style: TextStyle(fontSize: 11.5)),
-                              ),
-                              TextButton.icon(
-                                style: TextButton.styleFrom(
-                                  visualDensity: VisualDensity.compact,
-                                  padding: const EdgeInsets.symmetric(horizontal: 6),
-                                ),
-                                onPressed: _addTableColumn,
-                                icon: const Icon(Icons.view_column_rounded, size: 14),
-                                label: const Text('Cột', style: TextStyle(fontSize: 11.5)),
-                              ),
-                            ],
-                          ],
-                        ),
-                      ),
-
-                    // Trình soạn thảo chính (Dạng bảng tương tác cho XLSX hoặc TextField cho DOCX)
-                    Expanded(
-                      child: (_outputMode == 'xlsx' && _xlsxTableView)
-                          ? _buildXlsxTableEditor(isDark, borderColor, mutedText)
-                          : TextField(
-                              controller: _contentCtrl,
-                              focusNode: _contentFocus,
-                              maxLines: null,
-                              expands: true,
-                              textAlignVertical: TextAlignVertical.top,
-                              keyboardType: TextInputType.multiline,
-                              onChanged: (_) {
-                                setState(() {});
-                                _scheduleAutoSave();
-                              },
-                              style: TextStyle(
-                                fontSize: _editorFontSize,
-                                height: 1.55,
-                              ),
-                              decoration: InputDecoration(
-                                contentPadding: const EdgeInsets.all(12),
-                                border: InputBorder.none,
-                                hintText: _outputMode == 'xlsx'
-                                    ? 'Chụp ảnh bảng biểu rồi bấm "OCR bảng → Excel", hoặc nhập mỗi hàng 1 dòng ngăn cột bằng dấu " | "...'
-                                    : 'Chụp ảnh hoặc chọn ảnh chữ viết tay rồi bấm "Quét vào soạn thảo", hoặc gõ trực tiếp tại đây...\n\n'
-                                        'Mẹo định dạng khi xuất Word (.docx):\n'
-                                        '• # Tiêu đề mục\n'
-                                        '• - Gạch đầu dòng\n'
-                                        '• **chữ in đậm**, *chữ in nghiêng*',
-                                hintStyle: TextStyle(
-                                  fontSize: 13,
-                                  color: mutedText,
-                                  height: 1.5,
-                                ),
-                              ),
-                            ),
-                    ),
-
-                    // Chân trang thống kê từ + trạng thái OCR
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 5),
-                      decoration: BoxDecoration(
-                        border: Border(top: BorderSide(color: borderColor)),
-                      ),
-                      child: Row(
-                        children: [
-                          Text(
-                            '$_wordCount từ • ${_contentCtrl.text.length} ký tự',
-                            style: TextStyle(
-                              fontSize: 11,
-                              fontWeight: FontWeight.w600,
-                              color: mutedText,
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              _lastScanMeta,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.right,
-                              style: const TextStyle(
-                                fontSize: 10.5,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF0D9488),
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
               ),
             ),
+
+          // ── Vùng làm việc chính: PDF Grid HOẶC Trình soạn thảo Word / Bảng Excel ──
+          Expanded(
+            child: isPdfMode
+                ? _buildPdfPageManager(isDark, cardBg, borderColor, mutedText)
+                : Container(
+                    margin: const EdgeInsets.fromLTRB(10, 4, 10, 6),
+                    decoration: BoxDecoration(
+                      color: cardBg,
+                      borderRadius: BorderRadius.circular(14),
+                      border: Border.all(color: borderColor),
+                    ),
+                    child: Column(
+                      children: [
+                        // Tiêu đề văn bản
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 10, 4),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: _titleCtrl,
+                                  onChanged: (_) => _scheduleAutoSave(),
+                                  style: const TextStyle(
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: _outputMode == 'xlsx'
+                                        ? 'Tên bảng Excel (tùy chọn)...'
+                                        : 'Tiêu đề văn bản (tùy chọn)...',
+                                    hintStyle: TextStyle(
+                                      color: mutedText.withValues(alpha: 0.7),
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                    border: InputBorder.none,
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                  ),
+                                ),
+                              ),
+                              Text(
+                                '$_wordCount từ',
+                                style:
+                                    TextStyle(fontSize: 11, color: mutedText),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Divider(height: 1, color: borderColor),
+
+                        // Thanh công cụ ngữ cảnh (Excel Table Controls HOẶC Word Formatting Bar)
+                        Container(
+                          height: 38,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          decoration: BoxDecoration(
+                            border:
+                                Border(bottom: BorderSide(color: borderColor)),
+                          ),
+                          child: SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                if (_outputMode == 'xlsx') ...[
+                                  _engineChip(
+                                    label: 'Bảng',
+                                    icon: Icons.grid_on_rounded,
+                                    selected: _xlsxTableView,
+                                    isDark: isDark,
+                                    onTap: () =>
+                                        setState(() => _xlsxTableView = true),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  _engineChip(
+                                    label: 'Văn bản',
+                                    icon: Icons.notes_rounded,
+                                    selected: !_xlsxTableView,
+                                    isDark: isDark,
+                                    onTap: () =>
+                                        setState(() => _xlsxTableView = false),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  if (_xlsxTableView) ...[
+                                    _fmtBtn(
+                                      label: '+ Hàng',
+                                      tooltip: 'Thêm hàng mới',
+                                      isDark: isDark,
+                                      onTap: _addTableRow,
+                                    ),
+                                    _fmtBtn(
+                                      label: '+ Cột',
+                                      tooltip: 'Thêm cột mới',
+                                      isDark: isDark,
+                                      onTap: _addTableColumn,
+                                    ),
+                                  ],
+                                ],
+                                if (_outputMode == 'docx' ||
+                                    (_outputMode == 'xlsx' &&
+                                        !_xlsxTableView)) ...[
+                                  _fmtBtn(
+                                    label: 'B',
+                                    tooltip: 'In đậm (**...**)',
+                                    bold: true,
+                                    isDark: isDark,
+                                    onTap: () => _wrapSelection('**', '**'),
+                                  ),
+                                  _fmtBtn(
+                                    label: 'I',
+                                    tooltip: 'In nghiêng (*...*)',
+                                    italic: true,
+                                    isDark: isDark,
+                                    onTap: () => _wrapSelection('*', '*'),
+                                  ),
+                                  if (_outputMode == 'docx') ...[
+                                    _fmtBtn(
+                                      label: 'U',
+                                      tooltip: 'Gạch chân (__...__)',
+                                      isDark: isDark,
+                                      onTap: () => _wrapSelection('__', '__'),
+                                    ),
+                                    _fmtBtn(
+                                      label: 'H',
+                                      tooltip: 'Tiêu đề mục (# )',
+                                      bold: true,
+                                      isDark: isDark,
+                                      onTap: () => _insertLinePrefix('# '),
+                                    ),
+                                    _fmtBtn(
+                                      label: 'Giữa',
+                                      tooltip: 'Căn giữa ([CENTER] )',
+                                      isDark: isDark,
+                                      onTap: () =>
+                                          _insertLinePrefix('[CENTER] '),
+                                    ),
+                                    _fmtBtn(
+                                      label: '•',
+                                      tooltip: 'Gạch đầu dòng',
+                                      isDark: isDark,
+                                      onTap: () => _insertLinePrefix('- '),
+                                    ),
+                                    _fmtBtn(
+                                      label: 'Bảng',
+                                      tooltip: 'Chèn bảng Word 3 cột',
+                                      isDark: isDark,
+                                      onTap: _insertSampleMarkdownTable,
+                                    ),
+                                  ],
+                                  _fmtBtn(
+                                    label: 'Dọn gọn',
+                                    tooltip: 'Dọn khoảng trắng & dòng thừa',
+                                    isDark: isDark,
+                                    onTap: _cleanFormattingNow,
+                                  ),
+                                ],
+                                _fmtBtn(
+                                  label: 'A-',
+                                  tooltip: 'Thu nhỏ cỡ chữ',
+                                  isDark: isDark,
+                                  onTap: () => setState(() {
+                                    _editorFontSize =
+                                        (_editorFontSize - 1).clamp(12, 24);
+                                  }),
+                                ),
+                                _fmtBtn(
+                                  label: 'A+',
+                                  tooltip: 'Phóng to cỡ chữ',
+                                  isDark: isDark,
+                                  onTap: () => setState(() {
+                                    _editorFontSize =
+                                        (_editorFontSize + 1).clamp(12, 24);
+                                  }),
+                                ),
+                                _fmtBtn(
+                                  label: 'Hoàn tác',
+                                  tooltip: 'Quay lại thao tác trước',
+                                  isDark: isDark,
+                                  onTap: _undoEdit,
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+
+                        // Meta lần quét gần nhất
+                        if (_lastScanMeta.isNotEmpty)
+                          Container(
+                            width: double.infinity,
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 12, vertical: 4),
+                            color: const Color(0xFF0D9488)
+                                .withValues(alpha: 0.08),
+                            child: Text(
+                              _lastScanMeta,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                color: Color(0xFF0F766E),
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+
+                        // Vùng nhập liệu chính: Bảng tương tác Excel hoặc Trình soạn thảo Word
+                        Expanded(
+                          child: (_outputMode == 'xlsx' && _xlsxTableView)
+                              ? _buildXlsxTableEditor(
+                                  isDark, borderColor, mutedText)
+                              : TextField(
+                                  controller: _contentCtrl,
+                                  focusNode: _contentFocus,
+                                  maxLines: null,
+                                  expands: true,
+                                  textAlignVertical: TextAlignVertical.top,
+                                  keyboardType: TextInputType.multiline,
+                                  onChanged: (_) {
+                                    setState(() {});
+                                    _scheduleAutoSave();
+                                  },
+                                  style: TextStyle(
+                                    fontSize: _editorFontSize,
+                                    height: 1.55,
+                                  ),
+                                  decoration: InputDecoration(
+                                    hintText: _outputMode == 'xlsx'
+                                        ? 'Mỗi hàng 1 dòng, các cột cách nhau bởi dấu " | ".\nChụp bảng rồi bấm "OCR → Excel" hoặc chuyển sang tab Bảng để sửa từng ô.'
+                                        : 'Chụp ảnh, chọn ảnh hoặc nhập PDF ở thanh trên rồi bấm "OCR → Word".\n\nKết quả tự giữ bảng biểu, Quốc hiệu 2 cột, căn giữa/phải — có thể sửa trực tiếp và xuất file Word (.docx) ngay!',
+                                    hintStyle: TextStyle(
+                                      fontSize: 13,
+                                      height: 1.5,
+                                      color: mutedText.withValues(alpha: 0.72),
+                                    ),
+                                    border: InputBorder.none,
+                                    contentPadding: const EdgeInsets.all(12),
+                                  ),
+                                ),
+                        ),
+                      ],
+                    ),
+                  ),
           ),
 
-          // ── Thanh xuất & chia sẻ: Sao chép | Chia sẻ chữ | Chia sẻ Word (.docx) ──
+          // ── Thanh hành động dưới cùng theo đúng chế độ (PDF vs Word/Excel) ──
           Container(
-            padding: const EdgeInsets.fromLTRB(10, 6, 10, 10),
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
             decoration: BoxDecoration(
               color: cardBg,
               border: Border(top: BorderSide(color: borderColor)),
             ),
             child: Row(
               children: [
-                OutlinedButton.icon(
-                  onPressed: hasText ? _copyText : null,
-                  style: OutlinedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 10, vertical: 10),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  icon: const Icon(Icons.copy_rounded, size: 16),
-                  label: const Text(
-                    'Chép',
-                    style:
-                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Expanded(
-                  child: FilledButton.tonalIcon(
-                    onPressed: hasText ? _shareText : null,
-                    style: FilledButton.styleFrom(
+                if (isPdfMode) ...[
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+                          horizontal: 10, vertical: 9),
                     ),
-                    icon: const Icon(Icons.share_rounded, size: 16),
-                    label: const Text(
-                      'Chia sẻ chữ',
-                      style: TextStyle(
-                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                    onPressed: (_pagesBytes.isEmpty || _cleaningAll)
+                        ? null
+                        : _autoCleanAllPages,
+                    icon: _cleaningAll
+                        ? const SizedBox(
+                            width: 13,
+                            height: 13,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.auto_fix_high_rounded, size: 16),
+                    label: Text(
+                      _cleaningAll ? 'Đang lọc...' : 'Làm sạch',
+                      style: const TextStyle(fontSize: 12),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 9),
+                    ),
+                    onPressed: _pagesBytes.isEmpty ? null : _clearAllPages,
+                    icon: const Icon(Icons.delete_sweep_outlined, size: 16),
+                    label:
+                        const Text('Xóa hết', style: TextStyle(fontSize: 12)),
+                  ),
+                ] else ...[
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 9),
+                    ),
+                    onPressed: hasText ? _copyText : null,
+                    icon: const Icon(Icons.copy_rounded, size: 16),
+                    label: const Text('Chép', style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 9),
+                    ),
+                    onPressed: hasText ? _shareText : null,
+                    icon: const Icon(Icons.share_outlined, size: 16),
+                    label: const Text('Chia sẻ chữ',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                ],
                 const SizedBox(width: 6),
                 Expanded(
                   child: FilledButton.icon(
-                    onPressed: _outputMode == 'pdf'
-                        ? ((_pagesB64.isNotEmpty && !_exportingPdf)
-                            ? _sharePdf
-                            : null)
-                        : _outputMode == 'xlsx'
-                            ? ((hasText && !_exportingXlsx)
-                                ? _shareExcelXlsx
-                                : null)
-                            : ((hasText && !_exportingWord)
-                                ? _shareWordDocx
-                                : null),
                     style: FilledButton.styleFrom(
-                      backgroundColor: _outputMode == 'pdf'
+                      backgroundColor: isPdfMode
                           ? const Color(0xFFDC2626)
                           : (_outputMode == 'xlsx'
                               ? const Color(0xFF15803D)
                               : const Color(0xFF1D4ED8)),
                       foregroundColor: Colors.white,
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 10, vertical: 10),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
+                          horizontal: 12, vertical: 10),
                     ),
+                    onPressed: isPdfMode
+                        ? ((_pagesBytes.isEmpty || _exportingPdf)
+                            ? null
+                            : _sharePdf)
+                        : (_outputMode == 'xlsx'
+                            ? ((!hasText || _exportingXlsx)
+                                ? null
+                                : _shareExcelXlsx)
+                            : ((!hasText || _exportingWord)
+                                ? null
+                                : _shareWordDocx)),
                     icon: (_exportingWord || _exportingPdf || _exportingXlsx)
                         ? const SizedBox(
-                            width: 15,
-                            height: 15,
+                            width: 14,
+                            height: 14,
                             child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
+                                strokeWidth: 2, color: Colors.white),
                           )
                         : Icon(
-                            _outputMode == 'pdf'
+                            isPdfMode
                                 ? Icons.picture_as_pdf_rounded
                                 : (_outputMode == 'xlsx'
                                     ? Icons.table_chart_rounded
                                     : Icons.description_rounded),
-                            size: 16,
+                            size: 17,
                           ),
                     label: Text(
-                      _outputMode == 'pdf'
-                          ? 'Share PDF'
+                      isPdfMode
+                          ? (_pagesBytes.isEmpty
+                              ? 'Share PDF'
+                              : 'Share PDF (${_pagesBytes.length}T)')
                           : (_outputMode == 'xlsx'
                               ? 'Share Excel'
                               : 'Share Word'),
