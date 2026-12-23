@@ -16716,7 +16716,7 @@ object CoreAiModelManager {
     const val RELEASE_BASE_URL =
         "https://github.com/ngoctusl/plugin-Vnedu-Tools/releases/download/models"
 
-    const val MODEL_ARCFACE_LITE = "w600k_mbf_fp16.onnx"
+    const val MODEL_ARCFACE_LITE = "w600k_mbf.onnx"
     const val MODEL_OCR_DET = "ocr_det_v5.onnx"
     const val MODEL_YOLO_HEAD = "yolov11_phd_s.onnx"
 
@@ -16732,8 +16732,8 @@ object CoreAiModelManager {
         ModelSpec(
             fileName = MODEL_ARCFACE_LITE,
             assetPath = "flutter_assets/assets/models/w600k_mbf.onnx",
-            minBytes = 4_000_000L,
-            legacyCacheName = "w600k_mbf_fp16.onnx"
+            minBytes = 10_000_000L,
+            legacyCacheName = "w600k_mbf.onnx"
         ),
         ModelSpec(
             fileName = MODEL_OCR_DET,
@@ -16775,7 +16775,8 @@ object CoreAiModelManager {
                 // Clean up any leftover legacy duplicate in cacheDir / ocr_models
                 spec.legacyCacheName?.let { try { File(appCtx.cacheDir, it).delete() } catch (_: Throwable) {} }
                 spec.legacyOcrName?.let { try { File(File(appCtx.filesDir, "ocr_models"), it).delete() } catch (_: Throwable) {} }
-                try { File(appCtx.cacheDir, "w600k_mbf.onnx").delete() } catch (_: Throwable) {}
+                try { File(appCtx.cacheDir, "w600k_mbf_fp16.onnx").delete() } catch (_: Throwable) {}
+                try { File(getModelsDir(appCtx), "w600k_mbf_fp16.onnx").delete() } catch (_: Throwable) {}
                 return target
             }
 

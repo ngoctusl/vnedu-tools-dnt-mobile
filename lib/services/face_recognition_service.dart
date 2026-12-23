@@ -290,8 +290,8 @@ class FaceRecognitionService {
       shortName: 'Lite',
       badge: 'Nhanh • Mặc định',
       description:
-          'Nhận diện nhanh và mượt (~6.5 MB FP16), tự động tải sẵn khi cài app; phù hợp chụp rõ nét ở cự ly gần và trung bình.',
-      sizeMb: 6.5,
+          'Nhận diện nhanh và mượt (~13 MB FP32 chuẩn gốc), tự động tải sẵn khi cài app; phù hợp chụp rõ nét ở cự ly gần và trung bình.',
+      sizeMb: 13.0,
       builtIn: true,
       weight: 0.40,
       downloadUrl: '',
