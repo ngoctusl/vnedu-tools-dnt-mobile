@@ -16661,7 +16661,7 @@ import java.util.concurrent.ConcurrentHashMap
 
 object CoreAiModelManager {
     const val RELEASE_BASE_URL =
-        "https://github.com/ngoctusl/vnedu-tools-dnt-mobile/releases/download/plugin-Vnedu-Tools"
+        "https://github.com/ngoctusl/plugin-Vnedu-Tools/releases/download/models"
 
     const val MODEL_ARCFACE_LITE = "w600k_mbf_fp16.onnx"
     const val MODEL_OCR_DET = "ocr_det_v5.onnx"

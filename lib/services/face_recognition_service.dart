@@ -307,7 +307,7 @@ class FaceRecognitionService {
       builtIn: false,
       weight: 0.68,
       downloadUrl:
-          'https://github.com/ngoctusl/vnedu-tools-dnt-mobile/releases/download/plugin-Vnedu-Tools/adaface_ir50_webface4m_fp16.onnx',
+          'https://github.com/ngoctusl/plugin-Vnedu-Tools/releases/download/models/adaface_ir50_webface4m_fp16.onnx',
     ),
   ];
 
