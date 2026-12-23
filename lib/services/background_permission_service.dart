@@ -759,6 +759,23 @@ class BackgroundPermissionService {
   }
 
   /// Chọn tệp đáp án & biểu điểm (.txt, .md, .csv, .pdf, hoặc ảnh).
+  /// Tự động kiểm tra và tải ngầm 3 mô hình AI lõi (ArcFace Cơ bản, OCR Det, YOLO đếm người)
+  /// từ GitHub Release plugin-Vnedu-Tools vào bộ nhớ vĩnh viễn của ứng dụng.
+  Future<Map<String, dynamic>> ensureCoreAiModelsDownloaded() async {
+    if (!Platform.isAndroid) {
+      return {'ok': true, 'ready': const <String>[], 'missing': const <String>[]};
+    }
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'ensureCoreAiModelsDownloaded',
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return {'ok': false};
+  }
+
   /// Kiểm tra trạng thái bộ AI nhận diện chữ viết tay tiếng Việt Offline (PP-OCRv5 Det + VietOCR Vi).
   Future<Map<String, dynamic>> getOfflineOcrStatus() async {
     if (!Platform.isAndroid) {

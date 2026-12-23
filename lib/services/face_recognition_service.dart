@@ -136,7 +136,10 @@ class FaceEmbeddingEntry {
     if (rawEmbs is Map) {
       for (final e in rawEmbs.entries) {
         final k = e.key.toString();
-        if (k != 'arcface_mbf' && k != 'adaface_ir50' && k != 'arcface_r50') {
+        if (k != 'arcface_mbf' &&
+            k != 'adaface_ir50_wf4m' &&
+            k != 'adaface_ir50' &&
+            k != 'arcface_r50') {
           continue;
         }
         if (e.value is List && (e.value as List).length >= 32) {
@@ -283,41 +286,28 @@ class FaceRecognitionService {
   static const List<FaceModelInfo> modelCatalog = [
     FaceModelInfo(
       id: 'arcface_mbf',
-      name: 'ArcFace Lite (w600k_mbf)',
-      shortName: 'ArcFace Lite',
-      badge: 'Mặc định',
+      name: 'Lite',
+      shortName: 'Lite',
+      badge: 'Nhanh • Mặc định',
       description:
-          'Có sẵn trong ứng dụng (~13 MB), nhẹ, nhanh và chính xác cho khuôn mặt Á Đông (WebFace600K).',
-      sizeMb: 13.0,
+          'Nhận diện nhanh và mượt (~6.5 MB FP16), tự động tải sẵn khi cài app; phù hợp chụp rõ nét ở cự ly gần và trung bình.',
+      sizeMb: 6.5,
       builtIn: true,
       weight: 0.40,
       downloadUrl: '',
     ),
     FaceModelInfo(
-      id: 'adaface_ir50',
-      name: 'AdaFace IR-50 (Chuyên ảnh mờ)',
-      shortName: 'AdaFace IR-50',
-      badge: 'Ảnh mờ / Xa',
+      id: 'adaface_ir50_wf4m',
+      name: 'Pro',
+      shortName: 'Pro',
+      badge: 'Chuẩn nhất • Ảnh mờ/Xa',
       description:
-          'Thiết kế riêng cho ảnh thẻ vnEdu nén mờ, chụp xa bàn cuối hoặc thiếu sáng (CVPR 2022).',
-      sizeMb: 166.3,
+          'Nhận diện khuôn mặt Á Đông chuẩn nhất (WebFace4M) kiêm xử lý ảnh mờ, học sinh ngồi xa và ngược sáng (AdaFace IR-50 nén FP16 ~87 MB).',
+      sizeMb: 87.0,
       builtIn: false,
-      weight: 0.62,
+      weight: 0.68,
       downloadUrl:
-          'https://huggingface.co/globalnebula/adaface-ir50-ms1mv2-onnx/resolve/main/adaface_ir50_ms1mv2.onnx',
-    ),
-    FaceModelInfo(
-      id: 'arcface_r50',
-      name: 'ArcFace R50 (w600k_r50)',
-      shortName: 'ArcFace R50',
-      badge: 'Khuyên dùng',
-      description:
-          'Độ chính xác rất cao cho khuôn mặt Á Đông (WebFace600K), giảm nhận nhầm rõ rệt.',
-      sizeMb: 166.3,
-      builtIn: false,
-      weight: 0.55,
-      downloadUrl:
-          'https://huggingface.co/Aitrepreneur/insightface/resolve/main/models/buffalo_l/w600k_r50.onnx',
+          'https://github.com/ngoctusl/vnedu-tools-dnt-mobile/releases/download/plugin-Vnedu-Tools/adaface_ir50_webface4m_fp16.onnx',
     ),
   ];
 
@@ -709,7 +699,7 @@ class FaceRecognitionService {
     if (out.isEmpty) {
       out.add({
         'id': 'arcface_mbf',
-        'name': 'ArcFace Lite',
+        'name': 'Mức 1 • Nhanh',
         'path': '',
         'weight': 0.40,
         'enabled': true,

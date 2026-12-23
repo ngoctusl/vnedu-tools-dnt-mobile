@@ -1047,6 +1047,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       (_) => _checkAppUpdateSilently(),
     );
     _bootstrap();
+    unawaited(BackgroundPermissionService.instance.ensureCoreAiModelsDownloaded());
   }
 
   @override

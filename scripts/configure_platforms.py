@@ -1777,6 +1777,18 @@ class MainActivity : FlutterActivity() {{
                             }}
                         }}
                     }}
+                    "ensureCoreAiModelsDownloaded" -> {{
+                        faceExecutor.execute {{
+                            try {{
+                                val res = CoreAiModelManager.ensureAllCoreModels(applicationContext)
+                                mainHandler.post {{ result.success(res) }}
+                            }} catch (e: Throwable) {{
+                                mainHandler.post {{
+                                    result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi tải mô hình AI")))
+                                }}
+                            }}
+                        }}
+                    }}
                     "getOfflineOcrStatus" -> {{
                         faceExecutor.execute {{
                             try {{
@@ -6025,18 +6037,7 @@ class FaceEmbedder(context: Context) {
     @Synchronized
     private fun ensureBuiltInArcFaceLitePath(): String? {
         return try {
-            val modelFile = File(appCtx.cacheDir, "w600k_mbf.onnx")
-            if (!modelFile.exists() || modelFile.length() < 10_000_000L) {
-                val tmp = File(appCtx.cacheDir, "w600k_mbf.onnx.tmp")
-                appCtx.assets.open("flutter_assets/assets/models/w600k_mbf.onnx").use { input ->
-                    FileOutputStream(tmp).use { output ->
-                        input.copyTo(output)
-                    }
-                }
-                if (modelFile.exists()) modelFile.delete()
-                tmp.renameTo(modelFile)
-            }
-            if (modelFile.exists() && modelFile.length() >= 10_000_000L) modelFile.absolutePath else null
+            CoreAiModelManager.ensureModel(appCtx, CoreAiModelManager.MODEL_ARCFACE_LITE, allowDownload = true)?.absolutePath
         } catch (_: Throwable) {
             null
         }
@@ -6815,7 +6816,7 @@ class FaceScanActivity : ComponentActivity() {
     private var torchEnabled: Boolean = false
     private var sensitivityLevel: Int = 1 // 0=Thấp (chặt), 1=Vừa (chuẩn), 2=Cao (nhạy)
     private var allAvailableModels: List<ActiveModelConfig> = listOf(
-        ActiveModelConfig("arcface_mbf", "ArcFace Lite", "", 0.40f)
+        ActiveModelConfig("arcface_mbf", "Mức 1 • Nhanh", "", 0.40f)
     )
     private var currentZoomRatio: Float = 1.0f
     private var boundCamera: Camera? = null
@@ -6866,7 +6867,7 @@ class FaceScanActivity : ComponentActivity() {
     private lateinit var classToggleBtn: TextView
     private var startMode: String = "camera"
     private var activeModels: List<ActiveModelConfig> = listOf(
-        ActiveModelConfig("arcface_mbf", "ArcFace Lite", "", 0.40f)
+        ActiveModelConfig("arcface_mbf", "Mức 1 • Nhanh", "", 0.40f)
     )
     private var ensembleMode: Boolean = true
     private val liveTracks = mutableListOf<TrackedFace>()
@@ -7942,7 +7943,7 @@ class FaceScanActivity : ComponentActivity() {
             }
         } catch (_: Throwable) {}
         if (all.isEmpty()) {
-            all.add(ActiveModelConfig("arcface_mbf", "ArcFace Lite", "", 0.40f))
+            all.add(ActiveModelConfig("arcface_mbf", "Mức 1 • Nhanh", "", 0.40f))
         }
         allAvailableModels = all.toList()
         try {
@@ -7995,7 +7996,7 @@ class FaceScanActivity : ComponentActivity() {
         return if (activeModels.size > 1 && ensembleMode) {
             "🤖 Kết hợp (${activeModels.size})"
         } else {
-            "🤖 ${activeModels.firstOrNull()?.name ?: "ArcFace Lite"}"
+            "🤖 ${activeModels.firstOrNull()?.name ?: "Mức 1 • Nhanh"}"
         }
     }
 
@@ -8157,7 +8158,7 @@ class FaceScanActivity : ComponentActivity() {
             "arcface_mbf" -> Triple(0.36f, 0.48f, 0.62f)
             "ghostfacenet_v2" -> Triple(0.34f, 0.46f, 0.60f)
             "edgeface_s", "edgeface_xs" -> Triple(0.32f, 0.44f, 0.58f)
-            "adaface_ir50" -> Triple(0.26f, 0.38f, 0.52f)
+            "adaface_ir50", "adaface_ir50_wf4m" -> Triple(0.26f, 0.38f, 0.52f)
             "adaface_ir18_wf4m" -> Triple(0.28f, 0.40f, 0.54f)
             else -> Triple(0.28f, 0.40f, 0.54f)
         }
@@ -8934,7 +8935,7 @@ class FaceScanActivity : ComponentActivity() {
         val wantCapture = captureRequested.compareAndSet(true, false)
         val now = System.currentTimeMillis()
         val fastId = fastPrimaryModel().id
-        val isHeavyLive = fastId == "adaface_ir50" || fastId == "adaface_ir18_wf4m" || fastId == "arcface_r50" || fastId == "arcface_r100" || fastId == "auraface_v1"
+        val isHeavyLive = fastId == "adaface_ir50_wf4m" || fastId == "adaface_ir50" || fastId == "adaface_ir18_wf4m" || fastId == "arcface_r50" || fastId == "arcface_r100" || fastId == "auraface_v1"
         val frameGap = if (isHeavyLive) 420L else 85L
         if (!wantCapture && (now - lastFrameMs < frameGap || !isProcessing.compareAndSet(false, true))) {
             imageProxy.close()
@@ -10454,15 +10455,13 @@ class PersonCounterActivity : ComponentActivity() {
     private fun loadYoloModelAsync() {
         aiExecutor.execute {
             try {
-                val modelFile = File(cacheDir, "yolov11_phd_s.onnx")
-                if (!modelFile.exists() || modelFile.length() < 10000000L) {
-                    val assetPath = "flutter_assets/assets/models/yolov11_phd_s.onnx"
-                    assets.open(assetPath).use { input ->
-                        FileOutputStream(modelFile).use { output ->
-                            input.copyTo(output)
-                        }
+                if (!CoreAiModelManager.isModelReady(this, CoreAiModelManager.MODEL_YOLO_HEAD)) {
+                    mainHandler.post {
+                        countPillView.text = "⏳ Đang tải mô hình đếm người AI (~36 MB)..."
                     }
                 }
+                val modelFile = CoreAiModelManager.ensureModel(this, CoreAiModelManager.MODEL_YOLO_HEAD, allowDownload = true)
+                    ?: throw IllegalStateException("Không tải được mô hình đếm người AI (cần kết nối mạng lần đầu)")
                 val env = OrtEnvironment.getEnvironment()
                 val opts = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(4)
@@ -14537,7 +14536,7 @@ import kotlin.math.roundToInt
 class OfflineExamOcrEngine(private val ctx: Context) {
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
     private val modelsDir: File = File(ctx.filesDir, "ocr_models").apply { mkdirs() }
-    private val detFile: File = File(modelsDir, "ocr_det_v5.onnx")
+    private val detFile: File = CoreAiModelManager.getModelFile(ctx, CoreAiModelManager.MODEL_OCR_DET)
     private val encFile: File = File(modelsDir, "encoder_fp16.onnx")
     private val decFile: File = File(modelsDir, "decoder_fp16.onnx")
 
@@ -14552,9 +14551,7 @@ class OfflineExamOcrEngine(private val ctx: Context) {
     private fun ensureBundledAssets(): Boolean {
         try {
             if (!detFile.exists() || detFile.length() < 100_000L) {
-                ctx.assets.open("flutter_assets/assets/models/ocr_det_v5.onnx").use { inp ->
-                    FileOutputStream(detFile).use { out -> inp.copyTo(out) }
-                }
+                CoreAiModelManager.ensureModel(ctx, CoreAiModelManager.MODEL_OCR_DET, allowDownload = true)
             }
             if (vocab.isEmpty()) {
                 val txt = ctx.assets.open("flutter_assets/assets/models/ocr_vietocr_vocab.txt")
@@ -16652,6 +16649,205 @@ class LiveLessonForegroundService : Service() {
 }
 """.replace("__PKG__", pkg_name)
     (target.parent / "LiveLessonForegroundService.kt").write_text(live_lesson_svc_kt, encoding="utf-8")
+
+    core_ai_model_mgr_kt = r"""package __PKG__
+
+import android.content.Context
+import java.io.File
+import java.io.FileOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+
+object CoreAiModelManager {
+    const val RELEASE_BASE_URL =
+        "https://github.com/ngoctusl/vnedu-tools-dnt-mobile/releases/download/plugin-Vnedu-Tools"
+
+    const val MODEL_ARCFACE_LITE = "w600k_mbf_fp16.onnx"
+    const val MODEL_OCR_DET = "ocr_det_v5.onnx"
+    const val MODEL_YOLO_HEAD = "yolov11_phd_s.onnx"
+
+    private data class ModelSpec(
+        val fileName: String,
+        val assetPath: String,
+        val minBytes: Long,
+        val legacyCacheName: String? = null,
+        val legacyOcrName: String? = null
+    )
+
+    private val specs: Map<String, ModelSpec> = listOf(
+        ModelSpec(
+            fileName = MODEL_ARCFACE_LITE,
+            assetPath = "flutter_assets/assets/models/w600k_mbf.onnx",
+            minBytes = 4_000_000L,
+            legacyCacheName = "w600k_mbf_fp16.onnx"
+        ),
+        ModelSpec(
+            fileName = MODEL_OCR_DET,
+            assetPath = "flutter_assets/assets/models/ocr_det_v5.onnx",
+            minBytes = 2_000_000L,
+            legacyOcrName = "ocr_det_v5.onnx"
+        ),
+        ModelSpec(
+            fileName = MODEL_YOLO_HEAD,
+            assetPath = "flutter_assets/assets/models/yolov11_phd_s.onnx",
+            minBytes = 20_000_000L,
+            legacyCacheName = "yolov11_phd_s.onnx"
+        )
+    ).associateBy { it.fileName }
+
+    private val fileLocks = ConcurrentHashMap<String, Any>()
+
+    private fun lockFor(fileName: String): Any =
+        fileLocks.computeIfAbsent(fileName) { Any() }
+
+    fun getModelsDir(ctx: Context): File =
+        File(ctx.applicationContext.filesDir, "ai_models").apply { mkdirs() }
+
+    fun getModelFile(ctx: Context, fileName: String): File =
+        File(getModelsDir(ctx), fileName)
+
+    fun isModelReady(ctx: Context, fileName: String): Boolean {
+        val spec = specs[fileName] ?: return false
+        val f = getModelFile(ctx, fileName)
+        return f.exists() && f.length() >= spec.minBytes
+    }
+
+    fun ensureModel(ctx: Context, fileName: String, allowDownload: Boolean = true): File? {
+        val spec = specs[fileName] ?: return null
+        val appCtx = ctx.applicationContext
+        synchronized(lockFor(fileName)) {
+            val target = getModelFile(appCtx, fileName)
+            if (target.exists() && target.length() >= spec.minBytes) {
+                return target
+            }
+
+            // 1. Migrate from legacy cacheDir or filesDir/ocr_models if already present
+            val legacyCandidates = ArrayList<File>()
+            spec.legacyCacheName?.let { legacyCandidates.add(File(appCtx.cacheDir, it)) }
+            spec.legacyOcrName?.let { legacyCandidates.add(File(File(appCtx.filesDir, "ocr_models"), it)) }
+            for (legacy in legacyCandidates) {
+                if (legacy.exists() && legacy.length() >= spec.minBytes) {
+                    try {
+                        val tmp = File(target.parentFile, "$fileName.tmp")
+                        legacy.inputStream().use { inp ->
+                            FileOutputStream(tmp).use { out -> inp.copyTo(out) }
+                        }
+                        if (tmp.length() >= spec.minBytes) {
+                            if (target.exists()) target.delete()
+                            if (tmp.renameTo(target)) return target
+                        } else {
+                            tmp.delete()
+                        }
+                    } catch (_: Throwable) {}
+                }
+            }
+
+            // 2. Copy from bundled flutter_assets if still packaged in APK
+            try {
+                val tmp = File(target.parentFile, "$fileName.tmp")
+                appCtx.assets.open(spec.assetPath).use { inp ->
+                    FileOutputStream(tmp).use { out -> inp.copyTo(out) }
+                }
+                if (tmp.length() >= spec.minBytes) {
+                    if (target.exists()) target.delete()
+                    if (tmp.renameTo(target)) return target
+                } else {
+                    tmp.delete()
+                }
+            } catch (_: Throwable) {
+                // Expected once APK switches to slim mode (models hosted on GitHub Release plugin-Vnedu-Tools)
+            }
+
+            // 3. Auto-download from GitHub Release plugin-Vnedu-Tools
+            if (!allowDownload) return null
+            val url = "$RELEASE_BASE_URL/$fileName"
+            val ok = downloadFileWithRedirects(url, target, spec.minBytes)
+            return if (ok && target.exists() && target.length() >= spec.minBytes) target else null
+        }
+    }
+
+    fun ensureAllCoreModels(ctx: Context): Map<String, Any> {
+        val ready = ArrayList<String>()
+        val missing = ArrayList<String>()
+        for (name in listOf(MODEL_ARCFACE_LITE, MODEL_OCR_DET, MODEL_YOLO_HEAD)) {
+            val f = ensureModel(ctx, name, allowDownload = true)
+            if (f != null && f.exists()) {
+                ready.add(name)
+            } else {
+                missing.add(name)
+            }
+        }
+        return mapOf(
+            "ok" to missing.isEmpty(),
+            "ready" to ready,
+            "missing" to missing
+        )
+    }
+
+    private fun downloadFileWithRedirects(urlStr: String, dest: File, minBytes: Long): Boolean {
+        val tmp = File(dest.parentFile, "${dest.name}.dl.tmp")
+        var currentUrl = urlStr
+        var conn: HttpURLConnection? = null
+        return try {
+            var redirects = 0
+            while (redirects < 6) {
+                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    connectTimeout = 25_000
+                    readTimeout = 90_000
+                    setRequestProperty("User-Agent", "VnEduToolsDNT-Android/1.5")
+                    setRequestProperty("Accept", "application/octet-stream, */*")
+                }
+                val code = conn.responseCode
+                if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                    code == HttpURLConnection.HTTP_SEE_OTHER ||
+                    code == 307 || code == 308
+                ) {
+                    val loc = conn.getHeaderField("Location")
+                    conn.disconnect()
+                    conn = null
+                    if (loc.isNullOrBlank()) return false
+                    currentUrl = URL(URL(currentUrl), loc).toString()
+                    redirects++
+                    continue
+                }
+                if (code !in 200..299) {
+                    return false
+                }
+                break
+            }
+            val activeConn = conn ?: return false
+            activeConn.inputStream.use { inp ->
+                FileOutputStream(tmp).use { out ->
+                    val buf = ByteArray(32 * 1024)
+                    while (true) {
+                        val n = inp.read(buf)
+                        if (n <= 0) break
+                        out.write(buf, 0, n)
+                    }
+                    out.flush()
+                }
+            }
+            if (tmp.length() < minBytes) {
+                tmp.delete()
+                return false
+            }
+            if (dest.exists()) dest.delete()
+            tmp.renameTo(dest)
+        } catch (_: Throwable) {
+            try { tmp.delete() } catch (_: Throwable) {}
+            false
+        } finally {
+            try { conn?.disconnect() } catch (_: Throwable) {}
+        }
+    }
+}
+""".replace("__PKG__", pkg_name)
+    (target.parent / "CoreAiModelManager.kt").write_text(core_ai_model_mgr_kt, encoding="utf-8")
+    print("[OK] Generated CoreAiModelManager.kt")
     print("[OK] Generated LiveLessonForegroundService.kt")
     print("[OK] Generated OfflineExamOcrEngine.kt and OfflineOmrScanner.kt")
     print(f"[OK] Wrote {target.parent / 'ReminderAlertActivity.kt'}")

@@ -1,0 +1,198 @@
+name: Publish AI Models (plugin-Vnedu-Tools)
+
+on:
+  push:
+    branches: [ main, master ]
+    paths:
+      - '.github/workflows/publish-ai-models.yml'
+      - 'assets/models/**'
+  workflow_dispatch:
+    inputs:
+      force_rebuild:
+        description: 'Tạo lại và ghi đè toàn bộ 4 mô hình AI lên Release plugin-Vnedu-Tools'
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+
+concurrency:
+  group: publish-ai-models-plugin-vnedu-tools
+  cancel-in-progress: false
+
+jobs:
+  publish-models:
+    name: Build FP16 AdaFace & Publish plugin-Vnedu-Tools
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Check existing plugin-Vnedu-Tools release assets
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          FORCE="${{ github.event.inputs.force_rebuild }}"
+          if [ "$FORCE" = "true" ]; then
+            echo "Force rebuild requested -> will build and upload all models."
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          ASSETS=$(gh release view plugin-Vnedu-Tools --json assets -q '.assets[].name' 2>/dev/null || true)
+          NEED=0
+          for f in w600k_mbf_fp16.onnx ocr_det_v5.onnx yolov11_phd_s.onnx adaface_ir50_webface4m_fp16.onnx; do
+            if ! echo "$ASSETS" | grep -qx "$f"; then
+              echo "Missing release asset: $f"
+              NEED=1
+            fi
+          done
+
+          if [ "$NEED" -eq 0 ]; then
+            echo "All 4 AI model assets already exist in Release plugin-Vnedu-Tools. Skipping."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Setup Python 3.11
+        if: steps.check.outputs.skip != 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Python export & FP16 dependencies
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          python -m pip install --upgrade pip
+          pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --no-cache-dir \
+            transformers timm safetensors huggingface_hub \
+            onnx onnxscript onnxruntime onnxconverter-common \
+            numpy einops easydict pillow
+
+      - name: Export & FP16-compress AdaFace IR-50 WebFace4M and gather core models
+        if: steps.check.outputs.skip != 'true'
+        run: |
+          mkdir -p release_models
+          python3 - << 'PYEOF'
+          import inspect
+          import os
+          import shutil
+          import numpy as np
+          import onnx
+          import onnxruntime as ort
+          import torch
+          import torch.nn as nn
+          import torch.nn.functional as F
+          from onnxconverter_common import float16
+          from transformers import AutoModel
+
+          out_dir = "release_models"
+          os.makedirs(out_dir, exist_ok=True)
+
+          # 1. Gather core models currently bundled in assets/models/
+          core_map = [
+              ("assets/models/w600k_mbf.onnx", os.path.join(out_dir, "w600k_mbf_fp16.onnx")),
+              ("assets/models/ocr_det_v5.onnx", os.path.join(out_dir, "ocr_det_v5.onnx")),
+              ("assets/models/yolov11_phd_s.onnx", os.path.join(out_dir, "yolov11_phd_s.onnx")),
+          ]
+          for src, dst in core_map:
+              if os.path.exists(src):
+                  shutil.copy2(src, dst)
+                  print(f"[OK] Copied {src} -> {dst} ({os.path.getsize(dst) / 1048576:.2f} MB)")
+              else:
+                  print(f"[WARN] Bundled file not found in repo: {src}")
+
+          # 2. Export official public minchul/cvlface_adaface_ir50_webface4m -> FP32 ONNX -> FP16 ONNX (FP32 I/O)
+          repo_id = "minchul/cvlface_adaface_ir50_webface4m"
+          print(f"[INFO] Downloading & loading {repo_id}...")
+          base_model = AutoModel.from_pretrained(repo_id, trust_remote_code=True)
+          base_model.eval()
+
+          class AdaFaceExportWrapper(nn.Module):
+              def __init__(self, m):
+                  super().__init__()
+                  self.m = m
+
+              def forward(self, x):
+                  out = self.m(x)
+                  if isinstance(out, (tuple, list)):
+                      out = out[0]
+                  elif isinstance(out, dict):
+                      out = next(iter(out.values()))
+                  return F.normalize(out.float(), p=2, dim=1)
+
+          wrapper = AdaFaceExportWrapper(base_model).eval()
+          dummy = torch.randn(1, 3, 112, 112, dtype=torch.float32)
+          with torch.no_grad():
+              sample_out = wrapper(dummy)
+          print(f"[INFO] PyTorch forward output shape: {tuple(sample_out.shape)}, norm: {float(sample_out.norm()):.5f}")
+          assert sample_out.shape == (1, 512), f"Unexpected output shape: {sample_out.shape}"
+
+          fp32_path = "adaface_ir50_webface4m_fp32.onnx"
+          fp16_path = os.path.join(out_dir, "adaface_ir50_webface4m_fp16.onnx")
+
+          export_kwargs = dict(
+              opset_version=17,
+              input_names=["input"],
+              output_names=["embedding"],
+              dynamic_axes={"input": {0: "batch"}, "embedding": {0: "batch"}},
+              do_constant_folding=True,
+          )
+          if "dynamo" in inspect.signature(torch.onnx.export).parameters:
+              export_kwargs["dynamo"] = False
+
+          torch.onnx.export(wrapper, dummy, fp32_path, **export_kwargs)
+          print(f"[OK] Exported FP32 ONNX: {os.path.getsize(fp32_path) / 1048576:.2f} MB")
+
+          model_fp32 = onnx.load(fp32_path)
+          model_fp16 = float16.convert_float_to_float16(
+              model_fp32,
+              keep_io_types=True,
+              disable_shape_infer=False,
+          )
+          onnx.save(model_fp16, fp16_path)
+          fp16_mb = os.path.getsize(fp16_path) / 1048576
+          print(f"[OK] Compressed FP16 ONNX (FP32 I/O): {fp16_mb:.2f} MB")
+          assert 65.0 <= fp16_mb <= 115.0, f"Unexpected FP16 model size: {fp16_mb:.2f} MB"
+
+          # 3. Verify cosine similarity FP32 vs FP16 in ONNX Runtime
+          sess_fp32 = ort.InferenceSession(fp32_path, providers=["CPUExecutionProvider"])
+          sess_fp16 = ort.InferenceSession(fp16_path, providers=["CPUExecutionProvider"])
+          rng = np.random.default_rng(42)
+          sims = []
+          for idx in range(3):
+              x = rng.uniform(-1.0, 1.0, size=(1, 3, 112, 112)).astype(np.float32)
+              v32 = sess_fp32.run(None, {"input": x})[0][0]
+              v16 = sess_fp16.run(None, {"input": x})[0][0]
+              cos = float(np.dot(v32, v16) / (np.linalg.norm(v32) * np.linalg.norm(v16) + 1e-12))
+              sims.append(cos)
+              print(f"  [VERIFY #{idx+1}] cosine(FP32, FP16) = {cos:.6f}")
+          assert min(sims) >= 0.999, f"FP16 cosine similarity too low: {min(sims):.6f}"
+          print("[OK] AdaFace IR-50 WebFace4M FP16 verified successfully!")
+          PYEOF
+          ls -lh release_models/
+
+      - name: Publish models to GitHub Release plugin-Vnedu-Tools
+        if: steps.check.outputs.skip != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view plugin-Vnedu-Tools >/dev/null 2>&1; then
+            echo "Updating existing Release plugin-Vnedu-Tools..."
+            gh release upload plugin-Vnedu-Tools release_models/*.onnx --clobber
+          else
+            echo "Creating Release plugin-Vnedu-Tools..."
+            gh release create plugin-Vnedu-Tools \
+              release_models/*.onnx \
+              --title "plugin-Vnedu-Tools (Bộ mô hình AI)" \
+              --notes "Kho lưu trữ các mô hình AI ONNX cho ứng dụng VnEdu Tools DNT Mobile (tự động tải khi cài app, giúp giảm ~45 MB dung lượng APK):
+
+          - \`w600k_mbf_fp16.onnx\` (~6.5 MB FP16): Nhận diện khuôn mặt Lite (ArcFace MBF)
+          - \`adaface_ir50_webface4m_fp16.onnx\` (~87 MB FP16): Nhận diện khuôn mặt Pro (AdaFace IR-50 WebFace4M)
+          - \`ocr_det_v5.onnx\` (~4.6 MB): Phát hiện dòng chữ OCR Offline (PP-OCRv5 Det)
+          - \`yolov11_phd_s.onnx\` (~36.1 MB): Đếm sĩ số học sinh bằng Camera AI (YOLO11)"
+          fi

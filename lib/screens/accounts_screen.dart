@@ -577,7 +577,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                 Text(
-                  'Mặc định dùng sẵn ArcFace Lite (~13 MB). Bạn có thể tải thêm mô hình chính xác cao (nên dùng Wi-Fi) để chạy riêng hoặc kết hợp nhiều mô hình giúp giảm nhận nhầm tối đa.',
+                  'Mặc định dùng sẵn Mức 1 • Nhanh (~6.5 MB FP16). Các mô hình xếp từ trên xuống theo thứ tự tốc độ chậm dần nhưng nhận diện chính xác và mạnh hơn ở ảnh mờ/xa.',
                   style: TextStyle(
                     fontSize: 12.5,
                     color: cs.onSurfaceVariant,
@@ -729,14 +729,14 @@ class _AccountsScreenState extends State<AccountsScreen>
                   final busyOther =
                       st.downloadingId != null && st.downloadingId != m.id;
                   final sizeText = m.builtIn
-                      ? '~${m.sizeMb.toStringAsFixed(0)} MB (sẵn trong app)'
+                      ? '~${m.sizeMb.toStringAsFixed(1)} MB (mặc định)'
                       : '~${m.sizeMb.toStringAsFixed(0)} MB';
 
                   final badgeBg = (m.id == 'adaface_ir50' || m.id == 'adaface_ir18_wf4m')
                       ? (isDark
                           ? const Color(0xFF0C4A6E)
                           : const Color(0xFFE0F2FE))
-                      : (m.id == 'arcface_r50' || m.id == 'ghostfacenet_v2' || m.id == 'edgeface_s' || m.id == 'edgeface_xs')
+                      : (m.id == 'adaface_ir50_wf4m' || m.id == 'arcface_r50' || m.id == 'ghostfacenet_v2' || m.id == 'edgeface_s' || m.id == 'edgeface_xs')
                           ? (isDark
                               ? const Color(0xFF064E3B)
                               : const Color(0xFFD1FAE5))
@@ -755,7 +755,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                       ? (isDark
                           ? const Color(0xFF38BDF8)
                           : const Color(0xFF0369A1))
-                      : (m.id == 'arcface_r50' || m.id == 'ghostfacenet_v2' || m.id == 'edgeface_s' || m.id == 'edgeface_xs')
+                      : (m.id == 'adaface_ir50_wf4m' || m.id == 'arcface_r50' || m.id == 'ghostfacenet_v2' || m.id == 'edgeface_s' || m.id == 'edgeface_xs')
                           ? (isDark
                               ? const Color(0xFF6EE7B7)
                               : const Color(0xFF047857))
@@ -2701,54 +2701,117 @@ class _AccountsScreenState extends State<AccountsScreen>
                       return oa.compareTo(ob);
                     });
 
-                  final currentSubs = _gradebookTeaching.subjects;
-                  final activeSub = currentSubs.contains(_activeTeachingSubject)
+                  // Danh sách tất cả các môn: ưu tiên các môn PPCT chuẩn lên đầu, tiếp theo là các môn mở rộng & môn phát sinh từ LBG
+                  const extraSchoolSubjects = <String>[
+                    'Âm nhạc',
+                    'Mĩ thuật',
+                    'Vật lí',
+                    'Hóa học',
+                    'Sinh học',
+                    'Lịch sử',
+                    'Địa lí',
+                    'GDKT & PL',
+                    'GDQP & AN',
+                    'Ngoại ngữ 2',
+                    'Tiếng dân tộc',
+                    'Tự chọn',
+                    'Chào cờ',
+                    'Sinh hoạt lớp',
+                  ];
+                  final allSubjects = <String>[];
+                  final seenSubLower = <String>{};
+                  void addSub(String raw) {
+                    final s = raw.trim();
+                    if (s.isEmpty) return;
+                    final k = s.toLowerCase();
+                    if (seenSubLower.add(k)) allSubjects.add(s);
+                  }
+                  // 1. Ưu tiên toàn bộ môn PPCT chuẩn đang hiển thị lên đầu
+                  for (final s in TeacherGradebookService.defaultSubjects) {
+                    addSub(s);
+                  }
+                  // 2. Các môn đã lưu nhưng ngoài danh sách PPCT chuẩn
+                  for (final s in _gradebookTeaching.subjects) {
+                    addSub(s);
+                  }
+                  // 3. Các môn xuất hiện trong LBG/TKB (nếu khớp tên chuẩn sẽ bỏ qua vì đã có ở mục 1)
+                  for (final l in widget.lessons) {
+                    final matched = TeacherGradebookService.matchDefaultSubject(l.mon);
+                    addSub(matched ?? l.mon);
+                  }
+                  // 4. Các môn phổ thông / phân môn mở rộng khác
+                  for (final s in extraSchoolSubjects) {
+                    addSub(s);
+                  }
+
+                  final activeSub = allSubjects.contains(_activeTeachingSubject)
                       ? _activeTeachingSubject
-                      : (currentSubs.isNotEmpty ? currentSubs.first : '');
+                      : '';
                   final activeClasses = activeSub.isNotEmpty
                       ? List<String>.from(
                           _gradebookTeaching.subjectClasses[activeSub] ?? const <String>[],
                         )
                       : const <String>[];
 
+                  // Chỉ giữ các môn có ít nhất 1 lớp được chọn (0 lớp = tự động bỏ chọn môn)
                   Future<void> saveMap(
-                    List<String> nextSubs,
                     Map<String, List<String>> nextMap, {
-                    String? focusSub,
+                    String? keepOpenSub,
                   }) async {
                     final cleanMap = <String, List<String>>{};
+                    final cleanSubs = <String>[];
                     final unionCls = <String>{};
-                    for (final s in nextSubs) {
+                    for (final s in allSubjects) {
                       final list = (nextMap[s] ?? const <String>[])
+                          .where((e) => e.trim().isNotEmpty)
                           .toSet()
                           .toList()
                         ..sort(TeacherGradebookService.compareClassNames);
-                      cleanMap[s] = list;
-                      unionCls.addAll(list);
+                      if (list.isNotEmpty) {
+                        cleanSubs.add(s);
+                        cleanMap[s] = list;
+                        unionCls.addAll(list);
+                      }
+                    }
+                    // Bảo toàn các môn ngoài allSubjects nếu có
+                    for (final e in nextMap.entries) {
+                      if (cleanMap.containsKey(e.key)) continue;
+                      final list = e.value
+                          .where((x) => x.trim().isNotEmpty)
+                          .toSet()
+                          .toList()
+                        ..sort(TeacherGradebookService.compareClassNames);
+                      if (list.isNotEmpty) {
+                        cleanSubs.add(e.key);
+                        cleanMap[e.key] = list;
+                        unionCls.addAll(list);
+                      }
                     }
                     final sortedUnion = unionCls.toList()
                       ..sort(TeacherGradebookService.compareClassNames);
                     await TeacherGradebookService.instance.saveTeachingConfig(
-                      subjects: nextSubs,
+                      subjects: cleanSubs,
                       classes: sortedUnion,
                       subjectClasses: cleanMap,
                     );
                     if (mounted) {
                       setState(() {
                         _gradebookTeaching = TeachingAssignmentConfig(
-                          subjects: nextSubs,
+                          subjects: cleanSubs,
                           classes: sortedUnion,
                           subjectClasses: cleanMap,
                         );
-                        if (focusSub != null && nextSubs.contains(focusSub)) {
-                          _activeTeachingSubject = focusSub;
-                        } else if (!nextSubs.contains(_activeTeachingSubject)) {
-                          _activeTeachingSubject =
-                              nextSubs.isNotEmpty ? nextSubs.first : '';
+                        if (keepOpenSub != null) {
+                          _activeTeachingSubject = keepOpenSub;
                         }
                       });
                     }
                   }
+
+                  final assignedSubjectCount = _gradebookTeaching.subjects
+                      .where((s) =>
+                          (_gradebookTeaching.subjectClasses[s] ?? const []).isNotEmpty)
+                      .length;
 
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -2767,11 +2830,11 @@ class _AccountsScreenState extends State<AccountsScreen>
                             onPressed: () async {
                               final autoMap = <String, Set<String>>{};
                               for (final l in widget.lessons) {
-                                final m = TeacherGradebookService.matchDefaultSubject(l.mon);
+                                final m = TeacherGradebookService.matchDefaultSubject(l.mon) ??
+                                    l.mon.trim();
                                 final cls = l.lop.trim();
-                                if (m != null) {
-                                  autoMap.putIfAbsent(m, () => <String>{});
-                                  if (cls.isNotEmpty) autoMap[m]!.add(cls);
+                                if (m.isNotEmpty && cls.isNotEmpty) {
+                                  autoMap.putIfAbsent(m, () => <String>{}).add(cls);
                                 }
                               }
                               if (autoMap.isEmpty) {
@@ -2782,18 +2845,17 @@ class _AccountsScreenState extends State<AccountsScreen>
                                 );
                                 return;
                               }
-                              final subs = autoMap.keys.toList();
                               final mapOut = <String, List<String>>{
                                 for (final e in autoMap.entries)
                                   e.key: (e.value.toList()
                                     ..sort(TeacherGradebookService.compareClassNames)),
                               };
-                              await saveMap(subs, mapOut, focusSub: subs.first);
+                              await saveMap(mapOut, keepOpenSub: '');
                               if (ctx.mounted) {
                                 ScaffoldMessenger.of(ctx).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      'Đã nhận phân công chuyên môn ${subs.length} môn từ LBG.',
+                                      'Đã nhận phân công chuyên môn ${mapOut.length} môn từ LBG.',
                                     ),
                                   ),
                                 );
@@ -2806,14 +2868,14 @@ class _AccountsScreenState extends State<AccountsScreen>
                             ),
                           ),
                           const Spacer(),
-                          if (_gradebookTeaching.hasSubjects)
+                          if (assignedSubjectCount > 0)
                             TextButton.icon(
                               style: TextButton.styleFrom(
                                 visualDensity: VisualDensity.compact,
                                 foregroundColor: cs.onSurfaceVariant,
                                 padding: const EdgeInsets.symmetric(horizontal: 8),
                               ),
-                              onPressed: () => saveMap(const [], const {}),
+                              onPressed: () => saveMap(const {}, keepOpenSub: ''),
                               icon: const Icon(Icons.restart_alt_rounded, size: 15),
                               label: const Text('Đặt lại', style: TextStyle(fontSize: 12)),
                             ),
@@ -2821,20 +2883,20 @@ class _AccountsScreenState extends State<AccountsScreen>
                       ),
                       const SizedBox(height: 10),
 
-                      // Bước 1: Chọn các môn giảng dạy
+                      // Tiêu đề bảng môn học có cuộn gọn
                       Row(
                         children: [
                           Text(
-                            '1. Môn giảng dạy',
+                            'Môn học ($assignedSubjectCount/${allSubjects.length})',
                             style: TextStyle(
                               fontSize: 12.5,
                               fontWeight: FontWeight.w800,
                               color: cs.onSurface,
                             ),
                           ),
-                          const SizedBox(width: 6),
+                          const Spacer(),
                           Text(
-                            '(${currentSubs.length} môn)',
+                            'Chạm môn để chọn lớp',
                             style: TextStyle(
                               fontSize: 11.5,
                               color: cs.onSurfaceVariant,
@@ -2842,146 +2904,117 @@ class _AccountsScreenState extends State<AccountsScreen>
                           ),
                         ],
                       ),
-                      const SizedBox(height: 7),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 6,
-                        children: TeacherGradebookService.defaultSubjects.map((mon) {
-                          final checked = currentSubs.contains(mon);
-                          final cnt = (_gradebookTeaching.subjectClasses[mon] ?? const []).length;
-                          return InkWell(
-                            borderRadius: BorderRadius.circular(10),
-                            onTap: () {
-                              final nextSubs = List<String>.from(currentSubs);
-                              final nextMap = <String, List<String>>{
-                                for (final e in _gradebookTeaching.subjectClasses.entries)
-                                  e.key: List<String>.from(e.value),
-                              };
-                              if (!checked) {
-                                if (!nextSubs.contains(mon)) nextSubs.add(mon);
-                                nextMap.putIfAbsent(mon, () => <String>[]);
-                                saveMap(nextSubs, nextMap, focusSub: mon);
-                              } else {
-                                nextSubs.remove(mon);
-                                nextMap.remove(mon);
-                                saveMap(nextSubs, nextMap);
-                              }
-                            },
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 140),
-                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                              decoration: BoxDecoration(
-                                color: checked
-                                    ? cs.primary
-                                    : cs.surfaceContainerHighest.withValues(alpha: 0.45),
-                                borderRadius: BorderRadius.circular(10),
-                                border: Border.all(
-                                  color: checked
-                                      ? cs.primary
-                                      : cs.outlineVariant.withValues(alpha: 0.55),
-                                ),
-                              ),
-                              child: Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    mon,
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: checked ? FontWeight.w700 : FontWeight.w500,
-                                      color: checked ? cs.onPrimary : cs.onSurface,
+                      const SizedBox(height: 6),
+
+                      // Bảng môn học 2 cột có cuộn gọn (ưu tiên môn PPCT lên đầu)
+                      Container(
+                        constraints: const BoxConstraints(maxHeight: 196),
+                        padding: const EdgeInsets.all(6),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHighest.withValues(alpha: 0.25),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: cs.outlineVariant.withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: Scrollbar(
+                          thumbVisibility: true,
+                          child: GridView.builder(
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.only(right: 4),
+                            itemCount: allSubjects.length,
+                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                              crossAxisCount: 2,
+                              mainAxisSpacing: 6,
+                              crossAxisSpacing: 6,
+                              childAspectRatio: 3.15,
+                            ),
+                            itemBuilder: (_, idx) {
+                              final mon = allSubjects[idx];
+                              final cnt =
+                                  (_gradebookTeaching.subjectClasses[mon] ?? const []).length;
+                              final hasClasses = cnt > 0;
+                              final isOpen = mon == activeSub;
+                              return InkWell(
+                                borderRadius: BorderRadius.circular(9),
+                                onTap: () {
+                                  setState(() {
+                                    _activeTeachingSubject = isOpen ? '' : mon;
+                                  });
+                                },
+                                child: AnimatedContainer(
+                                  duration: const Duration(milliseconds: 130),
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                  decoration: BoxDecoration(
+                                    color: hasClasses
+                                        ? cs.primary
+                                        : (isOpen
+                                            ? cs.primary.withValues(alpha: 0.14)
+                                            : cs.surface.withValues(alpha: 0.72)),
+                                    borderRadius: BorderRadius.circular(9),
+                                    border: Border.all(
+                                      width: isOpen ? 1.6 : 1,
+                                      color: isOpen
+                                          ? (hasClasses ? cs.onPrimary : cs.primary)
+                                          : (hasClasses
+                                              ? cs.primary
+                                              : cs.outlineVariant.withValues(alpha: 0.5)),
                                     ),
                                   ),
-                                  if (checked && cnt > 0) ...[
-                                    const SizedBox(width: 5),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
-                                      decoration: BoxDecoration(
-                                        color: cs.onPrimary.withValues(alpha: 0.22),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        '$cnt',
-                                        style: TextStyle(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w800,
-                                          color: cs.onPrimary,
+                                  child: Row(
+                                    children: [
+                                      Expanded(
+                                        child: Text(
+                                          mon,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            fontWeight: (hasClasses || isOpen)
+                                                ? FontWeight.w700
+                                                : FontWeight.w500,
+                                            color: hasClasses
+                                                ? cs.onPrimary
+                                                : (isOpen ? cs.primary : cs.onSurface),
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                  ],
-                                ],
-                              ),
-                            ),
-                          );
-                        }).toList(),
+                                      if (hasClasses) ...[
+                                        const SizedBox(width: 4),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 5, vertical: 1),
+                                          decoration: BoxDecoration(
+                                            color: cs.onPrimary.withValues(alpha: 0.22),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            '$cnt',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: cs.onPrimary,
+                                            ),
+                                          ),
+                                        ),
+                                      ] else if (isOpen)
+                                        Icon(
+                                          Icons.keyboard_arrow_down_rounded,
+                                          size: 16,
+                                          color: cs.primary,
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 14),
 
-                      // Bước 2: Chọn lớp dạy theo từng môn
-                      if (currentSubs.isEmpty)
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(10),
-                          decoration: BoxDecoration(
-                            color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Text(
-                            'Chạm vào các môn ở trên để chọn lớp giảng dạy tương ứng cho từng môn.',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                        )
-                      else ...[
-                        Text(
-                          '2. Lớp dạy theo từng môn',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: cs.onSurface,
-                          ),
-                        ),
-                        const SizedBox(height: 7),
-                        Wrap(
-                          spacing: 6,
-                          runSpacing: 6,
-                          children: currentSubs.map((mon) {
-                            final isAct = mon == activeSub;
-                            final cnt = (_gradebookTeaching.subjectClasses[mon] ?? const []).length;
-                            return InkWell(
-                              borderRadius: BorderRadius.circular(9),
-                              onTap: () => setState(() => _activeTeachingSubject = mon),
-                              child: AnimatedContainer(
-                                duration: const Duration(milliseconds: 140),
-                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                decoration: BoxDecoration(
-                                  color: isAct
-                                      ? cs.primary.withValues(alpha: 0.16)
-                                      : Colors.transparent,
-                                  borderRadius: BorderRadius.circular(9),
-                                  border: Border.all(
-                                    width: isAct ? 1.4 : 1,
-                                    color: isAct
-                                        ? cs.primary
-                                        : cs.outlineVariant.withValues(alpha: 0.6),
-                                  ),
-                                ),
-                                child: Text(
-                                  '$mon ($cnt)',
-                                  style: TextStyle(
-                                    fontSize: 12,
-                                    fontWeight: isAct ? FontWeight.w800 : FontWeight.w600,
-                                    color: isAct ? cs.primary : cs.onSurfaceVariant,
-                                  ),
-                                ),
-                              ),
-                            );
-                          }).toList(),
-                        ),
-                        const SizedBox(height: 8),
+                      // Bảng chọn lớp chỉ hiện ra khi người dùng chạm vào 1 môn học
+                      if (activeSub.isNotEmpty) ...[
+                        const SizedBox(height: 10),
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.fromLTRB(11, 10, 11, 11),
@@ -2989,7 +3022,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                             color: cs.surfaceContainerHighest.withValues(alpha: 0.30),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: cs.primary.withValues(alpha: 0.28),
+                              color: cs.primary.withValues(alpha: 0.35),
                             ),
                           ),
                           child: Column(
@@ -3037,11 +3070,12 @@ class _AccountsScreenState extends State<AccountsScreen>
                                       borderRadius: BorderRadius.circular(6),
                                       onTap: () {
                                         final nextMap = <String, List<String>>{
-                                          for (final e in _gradebookTeaching.subjectClasses.entries)
+                                          for (final e
+                                              in _gradebookTeaching.subjectClasses.entries)
                                             e.key: List<String>.from(e.value),
                                         };
                                         nextMap[activeSub] = <String>[];
-                                        saveMap(currentSubs, nextMap, focusSub: activeSub);
+                                        saveMap(nextMap, keepOpenSub: activeSub);
                                       },
                                       child: Padding(
                                         padding: const EdgeInsets.symmetric(
@@ -3056,6 +3090,19 @@ class _AccountsScreenState extends State<AccountsScreen>
                                         ),
                                       ),
                                     ),
+                                  const SizedBox(width: 2),
+                                  InkWell(
+                                    borderRadius: BorderRadius.circular(6),
+                                    onTap: () => setState(() => _activeTeachingSubject = ''),
+                                    child: Padding(
+                                      padding: const EdgeInsets.all(3),
+                                      child: Icon(
+                                        Icons.close_rounded,
+                                        size: 16,
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                                    ),
+                                  ),
                                 ],
                               ),
                               if (allClasses.isEmpty)
@@ -3110,12 +3157,12 @@ class _AccountsScreenState extends State<AccountsScreen>
                                                   nextCls.addAll(list);
                                                 }
                                                 final nextMap = <String, List<String>>{
-                                                  for (final e
-                                                      in _gradebookTeaching.subjectClasses.entries)
+                                                  for (final e in _gradebookTeaching
+                                                      .subjectClasses.entries)
                                                     e.key: List<String>.from(e.value),
                                                 };
                                                 nextMap[activeSub] = nextCls.toList();
-                                                saveMap(currentSubs, nextMap, focusSub: activeSub);
+                                                saveMap(nextMap, keepOpenSub: activeSub);
                                               },
                                               child: Padding(
                                                 padding: const EdgeInsets.symmetric(
@@ -3157,12 +3204,12 @@ class _AccountsScreenState extends State<AccountsScreen>
                                                   nextCls.remove(c);
                                                 }
                                                 final nextMap = <String, List<String>>{
-                                                  for (final e
-                                                      in _gradebookTeaching.subjectClasses.entries)
+                                                  for (final e in _gradebookTeaching
+                                                      .subjectClasses.entries)
                                                     e.key: List<String>.from(e.value),
                                                 };
                                                 nextMap[activeSub] = nextCls;
-                                                saveMap(currentSubs, nextMap, focusSub: activeSub);
+                                                saveMap(nextMap, keepOpenSub: activeSub);
                                               },
                                               child: AnimatedContainer(
                                                 duration: const Duration(milliseconds: 120),
