@@ -6010,6 +6010,8 @@ class FaceEmbedder(context: Context) {
     private var ortEnv: OrtEnvironment? = null
     private val onnxSessions = HashMap<String, OrtSession>()
     private val onnxPaths = HashMap<String, String>()
+    private var reusableNchwBuf: FloatArray? = null
+    private var reusableScrfdBuf: FloatArray? = null
 
     private val accurateDetector: FaceDetector by lazy {
         val opts = FaceDetectorOptions.Builder()
@@ -6057,9 +6059,14 @@ class FaceEmbedder(context: Context) {
         if (!f.exists() || f.length() < 1024 * 512) return null
         return try {
             val env = ortEnv ?: OrtEnvironment.getEnvironment().also { ortEnv = it }
+            val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
             val opts = OrtSession.SessionOptions().apply {
-                setIntraOpNumThreads(4)
+                setIntraOpNumThreads(threads)
+                setInterOpNumThreads(1)
                 setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+                try {
+                    addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
+                } catch (_: Throwable) {}
             }
             val session = env.createSession(f.absolutePath, opts)
             try { existing?.close() } catch (_: Throwable) {}
@@ -6342,7 +6349,9 @@ class FaceEmbedder(context: Context) {
                 }
                 OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1L, h.toLong(), w.toLong(), 3L))
             } else {
-                val data = FloatArray(3 * hw)
+                val needed = 3 * hw
+                val data = reusableNchwBuf?.takeIf { it.size == needed }
+                    ?: FloatArray(needed).also { reusableNchwBuf = it }
                 for (y in 0 until h) {
                     val rowOffset = y * w
                     for (x in 0 until w) {
@@ -6390,7 +6399,8 @@ class FaceEmbedder(context: Context) {
         modelPath: String,
         modelId: String = "scrfd_10g",
         scoreThresh: Float = 0.42f,
-        nmsThresh: Float = 0.40f
+        nmsThresh: Float = 0.40f,
+        inSize: Int = 640
     ): List<ScrfdFace> {
         val session = getOrLoadOnnxSession(modelId, modelPath) ?: return emptyList()
         val env = ortEnv ?: return emptyList()
@@ -6398,10 +6408,10 @@ class FaceEmbedder(context: Context) {
         val srcH = bitmap.height
         if (srcW < 24 || srcH < 24) return emptyList()
 
-        val inSize = 640
-        val scale = min(inSize.toFloat() / srcW.toFloat(), inSize.toFloat() / srcH.toFloat())
-        val newW = (srcW * scale).toInt().coerceIn(1, inSize)
-        val newH = (srcH * scale).toInt().coerceIn(1, inSize)
+        val effSize = if (inSize >= 320 && inSize % 32 == 0) inSize else 640
+        val scale = min(effSize.toFloat() / srcW.toFloat(), effSize.toFloat() / srcH.toFloat())
+        val newW = (srcW * scale).toInt().coerceIn(1, effSize)
+        val newH = (srcH * scale).toInt().coerceIn(1, effSize)
         var resized: Bitmap? = null
         var tensor: OnnxTensor? = null
         var results: OrtSession.Result? = null
@@ -6409,13 +6419,15 @@ class FaceEmbedder(context: Context) {
             resized = Bitmap.createScaledBitmap(bitmap, newW, newH, true)
             val pixels = IntArray(newW * newH)
             resized.getPixels(pixels, 0, newW, 0, 0, newW, newH)
-            val area = inSize * inSize
-            val data = FloatArray(3 * area)
+            val area = effSize * effSize
+            val neededScrfd = 3 * area
+            val data = reusableScrfdBuf?.takeIf { it.size == neededScrfd }
+                ?: FloatArray(neededScrfd).also { reusableScrfdBuf = it }
             val padVal = -127.5f / 128.0f
             java.util.Arrays.fill(data, padVal)
             for (y in 0 until newH) {
                 val srcRow = y * newW
-                val dstRow = y * inSize
+                val dstRow = y * effSize
                 for (x in 0 until newW) {
                     val px = pixels[srcRow + x]
                     val outIdx = dstRow + x
@@ -6425,7 +6437,7 @@ class FaceEmbedder(context: Context) {
                 }
             }
             val inputName = session.inputNames.firstOrNull() ?: return emptyList()
-            tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1L, 3L, inSize.toLong(), inSize.toLong()))
+            tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(data), longArrayOf(1L, 3L, effSize.toLong(), effSize.toLong()))
             results = session.run(Collections.singletonMap(inputName, tensor))
             if (results.size() < 9) return emptyList()
 
@@ -6433,8 +6445,8 @@ class FaceEmbedder(context: Context) {
             val rawList = mutableListOf<ScrfdFace>()
             for (sIdx in 0..2) {
                 val stride = strides[sIdx]
-                val fmW = inSize / stride
-                val fmH = inSize / stride
+                val fmW = effSize / stride
+                val fmH = effSize / stride
                 @Suppress("UNCHECKED_CAST")
                 val scores = results.get(sIdx).value as? Array<FloatArray> ?: continue
                 @Suppress("UNCHECKED_CAST")
@@ -8560,24 +8572,42 @@ class FaceScanActivity : ComponentActivity() {
                 lastFrozenImgW = imgW
                 lastFrozenImgH = imgH
 
-                // Pha 1: tự động zoom ngầm cục bộ cho từng mặt nhỏ/xa để ArcFace nhận diện chuẩn nhất
+                // Pha 1 (Tăng tốc Smart Flip-TTA): chạy 1 lượt trước, chỉ chạy thêm lượt lật ngang cho khuôn mặt chưa chắc chắn
+                val lockedCertainFaces = BooleanArray(limited.size)
                 if (students.isNotEmpty()) {
                     for (i in limited.indices) {
                         if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
                         val ref = limited[i]
-                        val vec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, primarySpec, true, det, ref.kps5)
-                        if (vec != null) {
-                            faceVecsList[i][primary.id] = vec
+                        val fastVec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, primarySpec, false, det, ref.kps5)
+                        if (fastVec != null) {
+                            faceVecsList[i][primary.id] = fastVec
+                            val (cert1, top1, score1) = matchTopCandidatesMulti(faceVecsList[i])
+                            val margin1 = if (top1.size >= 2) (score1 - top1[1].score) else 1.0f
+                            if (cert1 && score1 >= 0.64f && margin1 >= 0.11f) {
+                                lockedCertainFaces[i] = true
+                            } else {
+                                // Chỉ chạy Flip-TTA (2 lượt) khi mặt còn phân vân / góc nghiêng / mờ
+                                val ttaVec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, primarySpec, true, det, ref.kps5)
+                                if (ttaVec != null) {
+                                    faceVecsList[i][primary.id] = ttaVec
+                                    val (cert2, top2, score2) = matchTopCandidatesMulti(faceVecsList[i])
+                                    val margin2 = if (top2.size >= 2) (score2 - top2[1].score) else 1.0f
+                                    if (cert2 && score2 >= 0.65f && margin2 >= 0.11f) {
+                                        lockedCertainFaces[i] = true
+                                    }
+                                }
+                            }
                         }
                     }
                 }
 
                 val (phase1Results, p1Certain, p1Suspect) = buildOverlayFacesForVecs(limited, faceVecsList)
+                val needRefineCount = lockedCertainFaces.count { !it }
                 runOnUiThread {
                     if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@runOnUiThread
                     applyOverlayAndChips(phase1Results, imgW, imgH, true)
-                    hintText.text = if (extraModels.isNotEmpty() && limited.isNotEmpty()) {
-                        "Đã hiện nhanh • Đang tinh chỉnh thêm ${extraModels.size} mô hình..."
+                    hintText.text = if (extraModels.isNotEmpty() && needRefineCount > 0) {
+                        "Đã hiện nhanh • Tinh chỉnh $needRefineCount mặt phân vân bằng ${extraModels.size} mô hình..."
                     } else {
                         when {
                             p1Certain > 0 && p1Suspect > 0 -> "Nhận diện chắc chắn $p1Certain, nghi ngờ $p1Suspect — Chạm vào tên để xem"
@@ -8589,19 +8619,33 @@ class FaceScanActivity : ComponentActivity() {
                     }
                 }
 
-                // Pha 2: chạy rời từng mô hình nặng hơn ở nền và cập nhật dần lên màn hình
-                if (extraModels.isNotEmpty() && limited.isNotEmpty() && students.isNotEmpty()) {
+                // Pha 2 (Cascade thông minh): bỏ qua mặt đã chắc chắn tuyệt đối ở Pha 1, chỉ chạy mô hình nặng cho mặt phân vân
+                if (extraModels.isNotEmpty() && needRefineCount > 0 && limited.isNotEmpty() && students.isNotEmpty()) {
                     for ((mIdx, extra) in extraModels.withIndex()) {
                         if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
                         val spec = FaceEmbedder.ModelSpec(extra.id, extra.filePath)
+                        var updatedAny = false
                         for (i in limited.indices) {
                             if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
+                            if (lockedCertainFaces[i]) continue
                             val ref = limited[i]
-                            val vec = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, spec, true, det, ref.kps5)
-                            if (vec != null) {
-                                faceVecsList[i][extra.id] = vec
+                            val vec1 = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, spec, false, det, ref.kps5)
+                            if (vec1 != null) {
+                                faceVecsList[i][extra.id] = vec1
+                                updatedAny = true
+                                val (cNow, tNow, sNow) = matchTopCandidatesMulti(faceVecsList[i])
+                                val mNow = if (tNow.size >= 2) (sNow - tNow[1].score) else 1.0f
+                                if (cNow && sNow >= 0.62f && mNow >= 0.10f) {
+                                    lockedCertainFaces[i] = true
+                                } else {
+                                    val vecTta = extractEmbeddingWithSilentZoom(emb, bmp, ref.box, ref.face, spec, true, det, ref.kps5)
+                                    if (vecTta != null) {
+                                        faceVecsList[i][extra.id] = vecTta
+                                    }
+                                }
                             }
                         }
+                        if (!updatedAny) continue
                         if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
                         val (refinedResults, rCertain, rSuspect) = buildOverlayFacesForVecs(limited, faceVecsList)
                         val isLast = (mIdx == extraModels.lastIndex)
