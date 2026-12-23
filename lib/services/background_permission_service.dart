@@ -668,6 +668,29 @@ class BackgroundPermissionService {
     return null;
   }
 
+  /// Xuất một hoặc nhiều bảng dữ liệu (ví dụ Sổ điểm nhiều lớp/môn) thành file PDF chuẩn tiếng Việt bằng PdfDocument gốc Android.
+  Future<Map<String, dynamic>?> exportTablesToPdf({
+    required List<Map<String, dynamic>> sections,
+    String fileName = 'BangDiem',
+    bool landscape = false,
+  }) async {
+    if (!Platform.isAndroid || sections.isEmpty) return null;
+    try {
+      final res = await _channel.invokeMapMethod<String, dynamic>(
+        'exportTablesToPdf',
+        {
+          'sections': sections,
+          'fileName': fileName,
+          'landscape': landscape,
+        },
+      );
+      if (res != null) return Map<String, dynamic>.from(res);
+    } catch (e) {
+      return {'ok': false, 'error': e.toString()};
+    }
+    return null;
+  }
+
   /// Cắt ảnh theo tọa độ chuẩn hóa (0..1) bằng Bitmap gốc Android cho chế độ quét giấy đôi 4 trang.
   Future<Map<String, dynamic>?> cropImageNormalized({
     required String base64,

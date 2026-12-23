@@ -2608,6 +2608,212 @@ class MainActivity : FlutterActivity() {{
                             }}
                         }}
                     }}
+                    "exportTablesToPdf" -> {{
+                        val rawSections = call.argument<List<Map<String, Any?>>>("sections") ?: emptyList()
+                        val landscape = call.argument<Boolean>("landscape") ?: false
+                        val fileName = (call.argument<String>("fileName") ?: "BangDiem").replace(Regex("[^a-zA-Z0-9_-]+"), "_").ifBlank {{ "BangDiem" }}
+                        if (rawSections.isEmpty()) {{
+                            result.success(mapOf("ok" to false, "error" to "Chưa có dữ liệu bảng điểm để xuất PDF"))
+                        }} else {{
+                            faceExecutor.execute {{
+                                try {{
+                                    val pdfDoc = android.graphics.pdf.PdfDocument()
+                                    val pageW = if (landscape) 842 else 595
+                                    val pageH = if (landscape) 595 else 842
+                                    val marginX = 24f
+                                    val marginTop = 26f
+                                    val marginBottom = 28f
+                                    val usableW = pageW - marginX * 2f
+
+                                    val titlePaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {{
+                                        color = android.graphics.Color.parseColor("#0F172A")
+                                        textSize = 12.5f
+                                        typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
+                                    }}
+                                    val subPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {{
+                                        color = android.graphics.Color.parseColor("#475569")
+                                        textSize = 8.5f
+                                        typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.ITALIC)
+                                    }}
+                                    val thPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {{
+                                        color = android.graphics.Color.parseColor("#0F172A")
+                                        textSize = 8.5f
+                                        typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
+                                    }}
+                                    val tdPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {{
+                                        color = android.graphics.Color.parseColor("#1E293B")
+                                        textSize = 8.5f
+                                        typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.NORMAL)
+                                    }}
+                                    val footerPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {{
+                                        color = android.graphics.Color.parseColor("#0F172A")
+                                        textSize = 8.5f
+                                        typeface = android.graphics.Typeface.create(android.graphics.Typeface.SANS_SERIF, android.graphics.Typeface.BOLD)
+                                    }}
+                                    val pageNumPaint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {{
+                                        color = android.graphics.Color.parseColor("#64748B")
+                                        textSize = 8f
+                                        textAlign = android.graphics.Paint.Align.RIGHT
+                                    }}
+                                    val headerBgPaint = android.graphics.Paint().apply {{
+                                        color = android.graphics.Color.parseColor("#DBEAFE")
+                                        style = android.graphics.Paint.Style.FILL
+                                    }}
+                                    val zebraBgPaint = android.graphics.Paint().apply {{
+                                        color = android.graphics.Color.parseColor("#F8FAFC")
+                                        style = android.graphics.Paint.Style.FILL
+                                    }}
+                                    val footerBgPaint = android.graphics.Paint().apply {{
+                                        color = android.graphics.Color.parseColor("#F1F5F9")
+                                        style = android.graphics.Paint.Style.FILL
+                                    }}
+                                    val borderPaint = android.graphics.Paint().apply {{
+                                        color = android.graphics.Color.parseColor("#94A3B8")
+                                        strokeWidth = 0.6f
+                                        style = android.graphics.Paint.Style.STROKE
+                                    }}
+
+                                    fun fitText(text: String, paint: android.graphics.Paint, maxW: Float): String {{
+                                        if (text.isEmpty() || maxW <= 4f) return ""
+                                        if (paint.measureText(text) <= maxW) return text
+                                        var lo = 0
+                                        var hi = text.length
+                                        while (lo < hi) {{
+                                            val mid = (lo + hi + 1) / 2
+                                            val cand = text.substring(0, mid) + "…"
+                                            if (paint.measureText(cand) <= maxW) lo = mid else hi = mid - 1
+                                        }}
+                                        return if (lo > 0) text.substring(0, lo) + "…" else ""
+                                    }}
+
+                                    var pageCount = 0
+                                    for (sec in rawSections) {{
+                                        val title = (sec["title"] ?: "BẢNG ĐIỂM").toString()
+                                        val subtitle = (sec["subtitle"] ?: "").toString()
+                                        val footer = (sec["footer"] ?: "").toString()
+                                        val headers = (sec["headers"] as? List<*>)?.map {{ (it ?: "").toString() }} ?: emptyList()
+                                        val rawWeights = (sec["colWeights"] as? List<*>)?.mapNotNull {{ (it as? Number)?.toFloat() }} ?: emptyList()
+                                        val centerCols = (sec["centerCols"] as? List<*>)?.mapNotNull {{ (it as? Number)?.toInt() }}?.toSet() ?: emptySet()
+                                        val rows = (sec["rows"] as? List<*>)?.map {{ r ->
+                                            (r as? List<*>)?.map {{ (it ?: "").toString() }} ?: emptyList()
+                                        }} ?: emptyList()
+
+                                        if (headers.isEmpty()) continue
+                                        val colCount = headers.size
+                                        val weights = List(colCount) {{ i -> if (i < rawWeights.size && rawWeights[i] > 0f) rawWeights[i] else 1f }}
+                                        val sumW = weights.sum().coerceAtLeast(1f)
+                                        val colWidths = weights.map {{ usableW * (it / sumW) }}
+                                        val headerH = 22f
+                                        val rowH = 18f
+
+                                        var curPage: android.graphics.pdf.PdfDocument.Page? = null
+                                        var curCanvas: android.graphics.Canvas? = null
+                                        var curY = marginTop
+
+                                        fun startNewPage(isFirstOfSection: Boolean) {{
+                                            curPage?.let {{
+                                                curCanvas?.drawText("Trang $pageCount", pageW - marginX, pageH - 12f, pageNumPaint)
+                                                pdfDoc.finishPage(it)
+                                            }}
+                                            pageCount++
+                                            val pInfo = android.graphics.pdf.PdfDocument.PageInfo.Builder(pageW, pageH, pageCount).create()
+                                            val page = pdfDoc.startPage(pInfo)
+                                            val canvas = page.canvas
+                                            canvas.drawColor(android.graphics.Color.WHITE)
+                                            curPage = page
+                                            curCanvas = canvas
+                                            curY = marginTop
+
+                                            val titleDraw = fitText(title, titlePaint, usableW)
+                                            canvas.drawText(titleDraw, marginX, curY + 11f, titlePaint)
+                                            curY += 16f
+                                            if (isFirstOfSection && subtitle.isNotEmpty()) {{
+                                                val subDraw = fitText(subtitle, subPaint, usableW)
+                                                canvas.drawText(subDraw, marginX, curY + 8f, subPaint)
+                                                curY += 14f
+                                            }} else {{
+                                                curY += 4f
+                                            }}
+
+                                            // Draw table header row
+                                            var x = marginX
+                                            canvas.drawRect(marginX, curY, marginX + usableW, curY + headerH, headerBgPaint)
+                                            for (c in 0 until colCount) {{
+                                                val cw = colWidths[c]
+                                                canvas.drawRect(x, curY, x + cw, curY + headerH, borderPaint)
+                                                val txt = fitText(headers[c], thPaint, cw - 6f)
+                                                val tw = thPaint.measureText(txt)
+                                                val tx = x + (cw - tw) / 2f
+                                                val ty = curY + headerH / 2f + 3f
+                                                canvas.drawText(txt, tx, ty, thPaint)
+                                                x += cw
+                                            }}
+                                            curY += headerH
+                                        }}
+
+                                        startNewPage(true)
+
+                                        for ((rIdx, row) in rows.withIndex()) {{
+                                            if (curY + rowH > pageH - marginBottom - 16f) {{
+                                                startNewPage(false)
+                                            }}
+                                            val canvas = curCanvas ?: break
+                                            if (rIdx % 2 == 1) {{
+                                                canvas.drawRect(marginX, curY, marginX + usableW, curY + rowH, zebraBgPaint)
+                                            }}
+                                            var x = marginX
+                                            for (c in 0 until colCount) {{
+                                                val cw = colWidths[c]
+                                                canvas.drawRect(x, curY, x + cw, curY + rowH, borderPaint)
+                                                val cellVal = if (c < row.size) row[c] else ""
+                                                val txt = fitText(cellVal, tdPaint, cw - 6f)
+                                                val ty = curY + rowH / 2f + 3f
+                                                if (centerCols.contains(c)) {{
+                                                    val tw = tdPaint.measureText(txt)
+                                                    canvas.drawText(txt, x + (cw - tw) / 2f, ty, tdPaint)
+                                                }} else {{
+                                                    canvas.drawText(txt, x + 3.5f, ty, tdPaint)
+                                                }}
+                                                x += cw
+                                            }}
+                                            curY += rowH
+                                        }}
+
+                                        if (footer.isNotEmpty()) {{
+                                            if (curY + 22f > pageH - marginBottom) {{
+                                                startNewPage(false)
+                                            }}
+                                            val canvas = curCanvas
+                                            if (canvas != null) {{
+                                                curY += 6f
+                                                canvas.drawRect(marginX, curY, marginX + usableW, curY + 20f, footerBgPaint)
+                                                canvas.drawRect(marginX, curY, marginX + usableW, curY + 20f, borderPaint)
+                                                val fTxt = fitText(footer, footerPaint, usableW - 10f)
+                                                canvas.drawText(fTxt, marginX + 5f, curY + 13f, footerPaint)
+                                            }}
+                                        }}
+
+                                        curPage?.let {{
+                                            curCanvas?.drawText("Trang $pageCount", pageW - marginX, pageH - 12f, pageNumPaint)
+                                            pdfDoc.finishPage(it)
+                                        }}
+                                    }}
+
+                                    if (pageCount == 0) {{
+                                        pdfDoc.close()
+                                        mainHandler.post {{ result.success(mapOf("ok" to false, "error" to "Không tạo được trang PDF bảng điểm nào")) }}
+                                        return@execute
+                                    }}
+                                    val outFile = java.io.File(cacheDir, "${{fileName}}.pdf")
+                                    java.io.FileOutputStream(outFile).use {{ fos -> pdfDoc.writeTo(fos) }}
+                                    pdfDoc.close()
+                                    mainHandler.post {{ result.success(mapOf("ok" to true, "path" to outFile.absolutePath, "pages" to pageCount)) }}
+                                }} catch (e: Throwable) {{
+                                    mainHandler.post {{ result.success(mapOf("ok" to false, "error" to (e.message ?: "Lỗi xuất PDF bảng điểm"))) }}
+                                }}
+                            }}
+                        }}
+                    }}
                     "pickExamImage" -> {{
                         val source = (call.argument<String>("source") ?: "gallery").lowercase()
                         try {{

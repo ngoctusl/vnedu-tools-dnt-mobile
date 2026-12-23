@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/background_permission_service.dart';
 import '../services/offline_cache_service.dart';
 import '../services/teacher_gradebook_service.dart';
+import '../services/gradebook_export_service.dart';
 
 class SoDiemGvScreen extends StatefulWidget {
   final int openTrigger;
@@ -4840,16 +4841,654 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   Future<void> _handleExportExcel() async {
-    final sheet = _sheet;
-    if (sheet == null || sheet.rows.isEmpty) {
-      _toast('Chưa có dữ liệu học sinh để xuất Excel.', isError: true);
-      return;
+    await _openGradeExportSheet();
+  }
+
+  Future<List<GradeExportSection>> _buildExportSections({
+    required String scope, // 'current' | 'subject_all_classes' | 'class_all_subjects' | 'all_taught'
+    required bool allColumns,
+    required Set<String> selectedColumns,
+    required bool includeDob,
+  }) async {
+    final pairs = <(String subject, String className)>[];
+    final seen = <String>{};
+
+    void addPair(String sub, String cls) {
+      final s = sub.trim();
+      final c = cls.trim();
+      if (s.isEmpty || c.isEmpty) return;
+      final key = '${s.toLowerCase()}||${c.toLowerCase()}';
+      if (seen.add(key)) {
+        pairs.add((s, c));
+      }
     }
-    try {
-      await _svc.exportExcelAndShare(sheet, txCols: _effectiveTxCount);
-    } catch (e) {
-      _toast('Lỗi xuất Excel: $e', isError: true);
+
+    if (scope == 'current') {
+      addPair(_selectedSubject, _selectedClass);
+    } else if (scope == 'subject_all_classes') {
+      final clsList = _availableClasses.isNotEmpty
+          ? List<String>.from(_availableClasses)
+          : <String>[_selectedClass];
+      clsList.sort(TeacherGradebookService.compareClassNames);
+      for (final c in clsList) {
+        addPair(_selectedSubject, c);
+      }
+    } else if (scope == 'class_all_subjects') {
+      final subList = <String>[];
+      if (_teachingConfig.subjectClasses.isNotEmpty) {
+        for (final s in _availableSubjects) {
+          final assigned = _teachingConfig.classesForSubject(s);
+          if (assigned.isEmpty || assigned.contains(_selectedClass)) {
+            subList.add(s);
+          }
+        }
+      }
+      if (subList.isEmpty) {
+        subList.addAll(_availableSubjects);
+      }
+      if (!subList.contains(_selectedSubject) && _selectedSubject.isNotEmpty) {
+        subList.insert(0, _selectedSubject);
+      }
+      for (final s in subList) {
+        addPair(s, _selectedClass);
+      }
+    } else {
+      // 'all_taught': Toàn bộ các môn & lớp tôi dạy
+      final subjects = _availableSubjects.isNotEmpty
+          ? List<String>.from(_availableSubjects)
+          : <String>[_selectedSubject];
+      for (final s in subjects) {
+        final subCls = _teachingConfig.classesForSubject(s);
+        List<String> clsList;
+        if (subCls.isNotEmpty) {
+          clsList = List<String>.from(subCls);
+        } else if (_teachingConfig.subjectClasses.isEmpty &&
+            _teachingConfig.hasClasses) {
+          clsList = List<String>.from(_teachingConfig.classes);
+        } else {
+          clsList = widget.dashboardData.students
+              .map((e) => e.lop.trim())
+              .where((e) => e.isNotEmpty)
+              .toSet()
+              .toList();
+          if (clsList.isEmpty && _selectedClass.isNotEmpty) {
+            clsList = <String>[_selectedClass];
+          }
+        }
+        clsList.sort(TeacherGradebookService.compareClassNames);
+        for (final c in clsList) {
+          addPair(s, c);
+        }
+      }
     }
+
+    final sections = <GradeExportSection>[];
+    for (final pair in pairs) {
+      final sub = pair.$1;
+      final cls = pair.$2;
+      final cached = _cachedStudentsForClass(cls);
+      final sheet = await _svc.loadSheet(
+        className: cls,
+        subjectName: sub,
+        semester: _selectedSemester,
+        cachedStudents: cached,
+      );
+      GradebookSheet? hk1;
+      GradebookSheet? hk2;
+      if (_selectedSemester == 'CN') {
+        hk1 = await _svc.loadSheet(
+          className: cls,
+          subjectName: sub,
+          semester: 'HK1',
+          cachedStudents: cached,
+        );
+        hk2 = await _svc.loadSheet(
+          className: cls,
+          subjectName: sub,
+          semester: 'HK2',
+          cachedStudents: cached,
+        );
+        sheet.isCommentOnly =
+            hk2.isCommentOnly || hk1.isCommentOnly || sheet.isCommentOnly;
+        final existing =
+            sheet.rows.map((r) => r.hoTen.trim().toLowerCase()).toSet();
+        for (final src in [...hk1.rows, ...hk2.rows]) {
+          final k = src.hoTen.trim().toLowerCase();
+          if (k.isNotEmpty && !existing.contains(k)) {
+            sheet.rows.add(
+              GradeStudentRow(hoTen: src.hoTen, ngaySinh: src.ngaySinh),
+            );
+            existing.add(k);
+          }
+        }
+      }
+      if (sheet.rows.isEmpty) continue;
+
+      int txCols = _effectiveTxCount;
+      for (final r in sheet.rows) {
+        for (int t = r.tx.length - 1; t >= txCols; t--) {
+          if (r.tx[t].trim().isNotEmpty) {
+            txCols = t + 1;
+            break;
+          }
+        }
+      }
+
+      sections.add(
+        GradebookExportService.buildSection(
+          sheet: sheet,
+          hk1Sheet: hk1,
+          hk2Sheet: hk2,
+          txCount: txCols,
+          allColumns: allColumns,
+          selectedColumns: selectedColumns,
+          includeDob: includeDob,
+        ),
+      );
+    }
+    return sections;
+  }
+
+  Future<void> _openGradeExportSheet() async {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final isCn = _selectedSemester == 'CN';
+    String format = 'xlsx'; // 'xlsx' | 'pdf'
+    String scope = 'current'; // 'current' | 'subject_all_classes' | 'class_all_subjects' | 'all_taught'
+    bool allColumns = true;
+    bool includeDob = true;
+    bool exporting = false;
+
+    final txCount = _effectiveTxCount.clamp(2, GradeStudentRow.maxTxCols);
+    final selectedCols = <String>{
+      if (isCn) ...['hk1', 'hk2', 'cn'] else ...['tx1', 'gk', 'ck', 'dtb'],
+    };
+
+    // Tính số lượng ước tính cho từng phạm vi để hiển thị rõ ràng
+    final subjectClassesCount =
+        _availableClasses.isNotEmpty ? _availableClasses.length : 1;
+    final classSubjectsCount = () {
+      if (_teachingConfig.subjectClasses.isNotEmpty) {
+        final matched = _availableSubjects.where((s) {
+          final assigned = _teachingConfig.classesForSubject(s);
+          return assigned.isEmpty || assigned.contains(_selectedClass);
+        }).length;
+        if (matched > 0) return matched;
+      }
+      return _availableSubjects.isNotEmpty ? _availableSubjects.length : 1;
+    }();
+    final allTaughtCount = () {
+      int total = 0;
+      for (final s in _availableSubjects) {
+        final subCls = _teachingConfig.classesForSubject(s);
+        if (subCls.isNotEmpty) {
+          total += subCls.length;
+        } else if (_teachingConfig.subjectClasses.isEmpty &&
+            _teachingConfig.hasClasses) {
+          total += _teachingConfig.classes.length;
+        } else {
+          final allC = widget.dashboardData.students
+              .map((e) => e.lop.trim())
+              .where((e) => e.isNotEmpty)
+              .toSet()
+              .length;
+          total += allC > 0 ? allC : 1;
+        }
+      }
+      return total > 0 ? total : 1;
+    }();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final borderColor =
+                isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+            final mutedText =
+                isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+
+            Widget buildFormatChip(
+                String value, String label, IconData icon, Color accent) {
+              final active = format == value;
+              return Expanded(
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: exporting
+                      ? null
+                      : () => setModalState(() => format = value),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                        vertical: 11, horizontal: 10),
+                    decoration: BoxDecoration(
+                      color: active
+                          ? accent.withValues(alpha: isDark ? 0.24 : 0.12)
+                          : (isDark
+                              ? const Color(0xFF1E293B)
+                              : const Color(0xFFF8FAFC)),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(
+                        color: active ? accent : borderColor,
+                        width: active ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(icon, size: 18, color: active ? accent : mutedText),
+                        const SizedBox(width: 6),
+                        Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight:
+                                active ? FontWeight.w800 : FontWeight.w600,
+                            color: active
+                                ? accent
+                                : (isDark
+                                    ? const Color(0xFFE2E8F0)
+                                    : const Color(0xFF1E293B)),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }
+
+            Widget buildScopeTile({
+              required String value,
+              required String title,
+              required String subtitle,
+              required IconData icon,
+            }) {
+              final active = scope == value;
+              const accent = Color(0xFF0284C7);
+              return InkWell(
+                borderRadius: BorderRadius.circular(11),
+                onTap: exporting
+                    ? null
+                    : () => setModalState(() => scope = value),
+                child: Container(
+                  margin: const EdgeInsets.only(bottom: 7),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: active
+                        ? accent.withValues(alpha: isDark ? 0.22 : 0.09)
+                        : (isDark
+                            ? const Color(0xFF1E293B)
+                            : const Color(0xFFF8FAFC)),
+                    borderRadius: BorderRadius.circular(11),
+                    border: Border.all(
+                      color: active ? accent : borderColor,
+                      width: active ? 1.4 : 1,
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(icon,
+                          size: 18, color: active ? accent : mutedText),
+                      const SizedBox(width: 9),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: TextStyle(
+                                fontSize: 13,
+                                fontWeight:
+                                    active ? FontWeight.w800 : FontWeight.w600,
+                              ),
+                            ),
+                            Text(
+                              subtitle,
+                              style: TextStyle(fontSize: 11.5, color: mutedText),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(
+                        active
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        size: 19,
+                        color: active ? accent : mutedText,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            final colOptions = isCn
+                ? <(String, String)>[
+                    ('hk1', 'ĐTB HK1'),
+                    ('hk2', 'ĐTB HK2'),
+                    ('cn', 'ĐTB Cả năm & XL'),
+                    ('thilai', 'Thi lại'),
+                    ('nx', 'Nhận xét'),
+                  ]
+                : <(String, String)>[
+                    for (int t = 1; t <= txCount; t++) ('tx$t', 'ĐĐGtx $t'),
+                    ('gk', 'ĐĐGgk'),
+                    ('ck', 'ĐĐGck'),
+                    ('dtb', 'ĐTB & Xếp loại'),
+                    ('nx', 'Nhận xét'),
+                  ];
+
+            return SafeArea(
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  16,
+                  10,
+                  16,
+                  16 + MediaQuery.of(ctx).viewInsets.bottom,
+                ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Center(
+                        child: Container(
+                          width: 38,
+                          height: 4,
+                          margin: const EdgeInsets.only(bottom: 12),
+                          decoration: BoxDecoration(
+                            color: mutedText.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(99),
+                          ),
+                        ),
+                      ),
+                      Row(
+                        children: [
+                          const Icon(Icons.ios_share_rounded,
+                              color: Color(0xFF0284C7), size: 22),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const Text(
+                                  'Gửi bảng điểm (XLSX / PDF)',
+                                  style: TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w800,
+                                  ),
+                                ),
+                                Text(
+                                  'Học kỳ đang chọn: ${_selectedSemester == 'CN' ? 'Cả năm' : _selectedSemester}',
+                                  style:
+                                      TextStyle(fontSize: 12, color: mutedText),
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            onPressed: exporting ? null : () => Navigator.pop(ctx),
+                            icon: const Icon(Icons.close_rounded, size: 20),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        '1. Định dạng tệp gửi',
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 7),
+                      Row(
+                        children: [
+                          buildFormatChip(
+                            'xlsx',
+                            'Excel (.xlsx)',
+                            Icons.table_chart_rounded,
+                            const Color(0xFF059669),
+                          ),
+                          const SizedBox(width: 8),
+                          buildFormatChip(
+                            'pdf',
+                            'PDF (.pdf)',
+                            Icons.picture_as_pdf_rounded,
+                            const Color(0xFFDC2626),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      const Text(
+                        '2. Phạm vi bảng điểm',
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 7),
+                      buildScopeTile(
+                        value: 'current',
+                        title: 'Môn & lớp đang mở',
+                        subtitle: '$_selectedSubject • Lớp $_selectedClass',
+                        icon: Icons.class_rounded,
+                      ),
+                      buildScopeTile(
+                        value: 'subject_all_classes',
+                        title: 'Tất cả lớp của môn $_selectedSubject',
+                        subtitle:
+                            '$subjectClassesCount lớp (mỗi lớp 1 sheet/trang riêng)',
+                        icon: Icons.groups_rounded,
+                      ),
+                      buildScopeTile(
+                        value: 'class_all_subjects',
+                        title: 'Tất cả môn của lớp $_selectedClass',
+                        subtitle:
+                            '$classSubjectsCount môn tôi dạy ở lớp $_selectedClass',
+                        icon: Icons.menu_book_rounded,
+                      ),
+                      buildScopeTile(
+                        value: 'all_taught',
+                        title: 'Toàn bộ các môn & lớp tôi dạy',
+                        subtitle:
+                            '$allTaughtCount bảng điểm theo phân công giảng dạy',
+                        icon: Icons.school_rounded,
+                      ),
+                      const SizedBox(height: 10),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              '3. Cột điểm cần gửi',
+                              style: TextStyle(
+                                  fontSize: 12.5, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                          ChoiceChip(
+                            label: const Text('Toàn bộ',
+                                style: TextStyle(fontSize: 11.5)),
+                            selected: allColumns,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: exporting
+                                ? null
+                                : (_) =>
+                                    setModalState(() => allColumns = true),
+                          ),
+                          const SizedBox(width: 6),
+                          ChoiceChip(
+                            label: const Text('Từng cột',
+                                style: TextStyle(fontSize: 11.5)),
+                            selected: !allColumns,
+                            visualDensity: VisualDensity.compact,
+                            onSelected: exporting
+                                ? null
+                                : (_) =>
+                                    setModalState(() => allColumns = false),
+                          ),
+                        ],
+                      ),
+                      if (!allColumns) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: colOptions.map((opt) {
+                            final sel = selectedCols.contains(opt.$1);
+                            return FilterChip(
+                              label: Text(opt.$2,
+                                  style: const TextStyle(fontSize: 12)),
+                              selected: sel,
+                              visualDensity: VisualDensity.compact,
+                              onSelected: exporting
+                                  ? null
+                                  : (v) {
+                                      setModalState(() {
+                                        if (v) {
+                                          selectedCols.add(opt.$1);
+                                        } else if (selectedCols.length > 1) {
+                                          selectedCols.remove(opt.$1);
+                                        }
+                                      });
+                                    },
+                            );
+                          }).toList(),
+                        ),
+                      ],
+                      const SizedBox(height: 6),
+                      CheckboxListTile(
+                        value: includeDob,
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        controlAffinity: ListTileControlAffinity.leading,
+                        title: const Text(
+                          'Kèm cột Ngày sinh học sinh',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                        onChanged: exporting
+                            ? null
+                            : (v) =>
+                                setModalState(() => includeDob = v ?? true),
+                      ),
+                      const SizedBox(height: 10),
+                      SizedBox(
+                        width: double.infinity,
+                        child: FilledButton.icon(
+                          onPressed: exporting
+                              ? null
+                              : () async {
+                                  if (!allColumns && selectedCols.isEmpty) {
+                                    _toast('Hãy chọn ít nhất 1 cột điểm.',
+                                        isError: true);
+                                    return;
+                                  }
+                                  setModalState(() => exporting = true);
+                                  try {
+                                    final sections = await _buildExportSections(
+                                      scope: scope,
+                                      allColumns: allColumns,
+                                      selectedColumns: selectedCols,
+                                      includeDob: includeDob,
+                                    );
+                                    if (sections.isEmpty) {
+                                      _toast(
+                                        'Chưa có dữ liệu học sinh trong phạm vi đã chọn.',
+                                        isError: true,
+                                      );
+                                      setModalState(() => exporting = false);
+                                      return;
+                                    }
+                                    final semTag = _selectedSemester;
+                                    final scopeFileTag = switch (scope) {
+                                      'current' =>
+                                        'BangDiem_${_selectedClass}_${_selectedSubject}_$semTag',
+                                      'subject_all_classes' =>
+                                        'BangDiem_Mon_${_selectedSubject}_$semTag',
+                                      'class_all_subjects' =>
+                                        'BangDiem_Lop_${_selectedClass}_$semTag',
+                                      _ => 'BangDiem_ToanBoMonDay_$semTag',
+                                    };
+                                    final shareTitle = switch (scope) {
+                                      'current' =>
+                                        'Bảng điểm $_selectedSubject - $_selectedClass ($semTag)',
+                                      'subject_all_classes' =>
+                                        'Bảng điểm môn $_selectedSubject (${sections.length} lớp - $semTag)',
+                                      'class_all_subjects' =>
+                                        'Bảng điểm lớp $_selectedClass (${sections.length} môn - $semTag)',
+                                      _ =>
+                                        'Bảng điểm toàn bộ môn dạy (${sections.length} bảng - $semTag)',
+                                    };
+
+                                    if (format == 'pdf') {
+                                      await GradebookExportService
+                                          .exportPdfAndShare(
+                                        sections: sections,
+                                        baseFileName: scopeFileTag,
+                                        shareSubject: shareTitle,
+                                      );
+                                    } else {
+                                      await GradebookExportService
+                                          .exportXlsxAndShare(
+                                        sections: sections,
+                                        baseFileName: scopeFileTag,
+                                        shareSubject: shareTitle,
+                                      );
+                                    }
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                  } catch (e) {
+                                    _toast('Lỗi xuất bảng điểm: $e',
+                                        isError: true);
+                                    if (ctx.mounted) {
+                                      setModalState(() => exporting = false);
+                                    }
+                                  }
+                                },
+                          style: FilledButton.styleFrom(
+                            backgroundColor: format == 'pdf'
+                                ? const Color(0xFFDC2626)
+                                : const Color(0xFF059669),
+                            padding: const EdgeInsets.symmetric(vertical: 13),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                          ),
+                          icon: exporting
+                              ? const SizedBox(
+                                  width: 17,
+                                  height: 17,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: Colors.white,
+                                  ),
+                                )
+                              : Icon(
+                                  format == 'pdf'
+                                      ? Icons.picture_as_pdf_rounded
+                                      : Icons.table_chart_rounded,
+                                  size: 19,
+                                ),
+                          label: Text(
+                            exporting
+                                ? 'Đang tạo tệp...'
+                                : (format == 'pdf'
+                                    ? 'Gửi bảng điểm (.pdf)'
+                                    : 'Gửi bảng điểm (.xlsx)'),
+                            style: const TextStyle(
+                              fontSize: 14,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
   }
 
   Color _dtbColor(double? dtb, String rating) {
@@ -7129,6 +7768,24 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                   ),
                   const SizedBox(width: 4),
                   IconButton(
+                    tooltip: 'Gửi bảng điểm (XLSX / PDF)',
+                    onPressed: _openGradeExportSheet,
+                    style: IconButton.styleFrom(
+                      backgroundColor: isDark
+                          ? const Color(0xFF0F172A)
+                          : const Color(0xFFF1F5F9),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(color: borderColor),
+                      ),
+                      padding: const EdgeInsets.all(8),
+                      minimumSize: const Size(38, 38),
+                    ),
+                    icon: const Icon(Icons.ios_share_rounded,
+                        size: 18, color: Color(0xFF0284C7)),
+                  ),
+                  const SizedBox(width: 4),
+                  IconButton(
                     tooltip: 'Tùy chọn giọng nói & kiểu điểm',
                     onPressed: _openVoiceSettingsSheet,
                     style: IconButton.styleFrom(
@@ -7231,9 +7888,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         child: ListTile(
                           dense: true,
                           contentPadding: EdgeInsets.zero,
-                          leading: Icon(Icons.table_view_rounded,
-                              color: Color(0xFF0F766E), size: 20),
-                          title: Text('Xuất file Excel'),
+                          leading: Icon(Icons.ios_share_rounded,
+                              color: Color(0xFF0284C7), size: 20),
+                          title: Text('Gửi bảng điểm (XLSX / PDF)'),
                         ),
                       ),
                       const PopupMenuDivider(),
