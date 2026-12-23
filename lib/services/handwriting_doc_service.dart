@@ -125,6 +125,7 @@ class HandwritingDocService {
     required List<String> imagesBase64,
     String? apiKeyOverride,
     bool tableMode = false,
+    bool layoutPreserveMode = true,
   }) async {
     if (imagesBase64.isEmpty) {
       throw Exception('Chưa có ảnh nào để nhận diện.');
@@ -146,15 +147,30 @@ class HandwritingDocService {
             '- Dòng đầu tiên là tiêu đề cột. Ô trống để trống giữa hai dấu "|".\n'
             '- PHÁT HIỆN VÀ BỎ QUA CHỮ/SỐ BỊ GẠCH XÓA: Nếu có từ, số điểm hoặc cả dòng bị gạch ngang, gạch chéo, tô đè hoặc khoanh gạch bỏ, TUYỆT ĐỐI KHÔNG chép vào kết quả (chỉ lấy phần sửa đúng viết bên cạnh/bên trên nếu có).\n'
             '- Giữ nguyên dấu tiếng Việt, số điểm và chữ số chính xác.'
-        : 'Hãy đọc chính xác toàn bộ nội dung chữ viết tay tiếng Việt '
-            'trong các ảnh đính kèm theo đúng thứ tự từ trên xuống dưới.\n'
-            'Yêu cầu:\n'
-            '- Chỉ trả về nội dung văn bản đã nhận diện, KHÔNG thêm lời mở đầu hay giải thích.\n'
-            '- PHÁT HIỆN VÀ BỎ QUA CHỮ BỊ GẠCH XÓA: Nếu có từ, cụm từ, con số hoặc cả đoạn/dòng bị gạch ngang, gạch chéo, tô đè hoặc khoanh gạch bỏ, TUYỆT ĐỐI KHÔNG đưa vào văn bản kết quả (chỉ lấy phần viết lại hợp lệ bên cạnh/bên trên nếu có).\n'
-            '- Giữ đúng dấu tiếng Việt, xuống dòng hợp lý theo đoạn văn.\n'
-            '- Nếu có tiêu đề mục lớn, đặt ký tự "# " ở đầu dòng tiêu đề.\n'
-            '- Nếu có gạch đầu dòng hoặc danh sách, dùng "- " ở đầu dòng.\n'
-            '- Nếu có nhiều trang, ngăn cách giữa các trang bằng một dòng trống.';
+        : (layoutPreserveMode
+            ? 'Bạn là hệ thống OCR chuyển đổi Ảnh/PDF tiếng Việt sang Word (.docx) chuẩn giữ nguyên định dạng như ABBYY FineReader.\n'
+                'Hãy đọc chính xác toàn bộ nội dung trong các ảnh theo đúng thứ tự trang và giữ nguyên cấu trúc bố cục bằng các thẻ sau:\n'
+                '- KHÔNG thêm lời mở đầu, giải thích hay dấu ``` markdown bao ngoài.\n'
+                '- PHÁT HIỆN VÀ BỎ QUA CHỮ BỊ GẠCH XÓA: Mọi từ, số hoặc dòng bị gạch ngang, gạch chéo, tô đè đều bỏ qua hoàn toàn (chỉ lấy phần sửa đúng bên cạnh/bên trên nếu có).\n'
+                '- Nếu đầu trang có phần Quốc hiệu - Tiêu ngữ 2 cột (trái là tên cơ quan/trường + số công văn, phải là CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM / Độc lập - Tự do - Hạnh phúc / ngày tháng), trình bày đúng dạng:\n'
+                '  [HEADER_2COL] Dòng trái 1 \\ Dòng trái 2 || Dòng phải 1 \\ Dòng phải 2 [/HEADER_2COL]\n'
+                '- Dòng căn giữa (tên văn bản, tiêu đề lớn, KÍNH GỬI...): thêm [CENTER] ở đầu dòng.\n'
+                '- Dòng căn phải (địa danh ngày tháng, chữ ký người lập): thêm [RIGHT] ở đầu dòng.\n'
+                '- Tiêu đề mục lớn/nhỏ: dùng "# ", "## ", "### ".\n'
+                '- Giữ định dạng chữ: **in đậm**, *in nghiêng*, __gạch chân__.\n'
+                '- Bảng biểu: trình bày bằng bảng Markdown (| Cột 1 | Cột 2 | ... | kèm dòng | --- | --- |). Nếu ô có gộp cột đặt [cs=N] đầu ô, nếu ô gộp dọc đặt [rs=N] đầu ô (ô bị gộp phía dưới để trống với [vmerge]).\n'
+                '- Danh sách: dùng "- " hoặc số thứ tự "1. ", "a) " như bản gốc.\n'
+                '- Giữa các trang khác nhau: chèn riêng 1 dòng [PAGE_BREAK].\n'
+                '- Giữ chính xác tuyệt đối dấu tiếng Việt, số liệu và chính tả.'
+            : 'Hãy đọc chính xác toàn bộ nội dung chữ viết tay tiếng Việt '
+                'trong các ảnh đính kèm theo đúng thứ tự từ trên xuống dưới.\n'
+                'Yêu cầu:\n'
+                '- Chỉ trả về nội dung văn bản đã nhận diện, KHÔNG thêm lời mở đầu hay giải thích.\n'
+                '- PHÁT HIỆN VÀ BỎ QUA CHỮ BỊ GẠCH XÓA: Nếu có từ, cụm từ, con số hoặc cả đoạn/dòng bị gạch ngang, gạch chéo, tô đè hoặc khoanh gạch bỏ, TUYỆT ĐỐI KHÔNG đưa vào văn bản kết quả (chỉ lấy phần viết lại hợp lệ bên cạnh/bên trên nếu có).\n'
+                '- Giữ đúng dấu tiếng Việt, xuống dòng hợp lý theo đoạn văn.\n'
+                '- Nếu có tiêu đề mục lớn, đặt ký tự "# " ở đầu dòng tiêu đề.\n'
+                '- Nếu có gạch đầu dòng hoặc danh sách, dùng "- " ở đầu dòng.\n'
+                '- Nếu có nhiều trang, ngăn cách giữa các trang bằng một dòng trống.');
     final parts = <Map<String, dynamic>>[
       {'text': promptText},
     ];
@@ -529,7 +545,7 @@ class HandwritingDocService {
     </w:rPrDefault>
     <w:pPrDefault>
       <w:pPr>
-        <w:spacing w:after="120" w:line="276" w:lineRule="auto"/>
+        <w:spacing w:after="100" w:line="276" w:lineRule="auto"/>
       </w:pPr>
     </w:pPrDefault>
   </w:docDefaults>
@@ -539,70 +555,186 @@ class HandwritingDocService {
 </w:styles>''';
 
     final bodyBuf = StringBuffer();
-    if (title.trim().isNotEmpty) {
+    final hasExplicitHeader = content.contains('[HEADER_2COL]') ||
+        content.trimLeft().startsWith('[CENTER]');
+    if (title.trim().isNotEmpty && !hasExplicitHeader) {
       bodyBuf.writeln(
         '<w:p>'
-        '<w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="200"/></w:pPr>'
-        '<w:r><w:rPr><w:b/><w:sz w:val="32"/><w:szCs w:val="32"/></w:rPr>'
+        '<w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="180"/></w:pPr>'
+        '<w:r><w:rPr><w:b/><w:sz w:val="30"/><w:szCs w:val="30"/></w:rPr>'
         '<w:t xml:space="preserve">${_xmlEscape(title.trim())}</w:t></w:r>'
         '</w:p>',
       );
     }
 
-    final lines = content.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
-    for (final rawLine in lines) {
-      final line = rawLine.trimRight();
-      if (line.trim().isEmpty) {
-        bodyBuf.writeln('<w:p/>');
+    final lines =
+        content.replaceAll('\r\n', '\n').replaceAll('\r', '\n').split('\n');
+
+    bool isTableLine(String s) {
+      final t = s.trim();
+      if (t.isEmpty) return false;
+      return (t.startsWith('|') && t.endsWith('|') && '|'.allMatches(t).length >= 2) ||
+          ('|'.allMatches(t).length >= 2 && !t.contains('[HEADER_2COL]'));
+    }
+
+    bool isTableSeparatorLine(String s) {
+      var t = s.trim();
+      if (t.startsWith('|')) t = t.substring(1);
+      if (t.endsWith('|')) t = t.substring(0, t.length - 1);
+      return t.isNotEmpty && RegExp(r'^[\s\-:|]+$').hasMatch(t);
+    }
+
+    int i = 0;
+    while (i < lines.length) {
+      final rawLine = lines[i].trimRight();
+      final trimmed = rawLine.trim();
+
+      if (trimmed.isEmpty) {
+        bodyBuf.writeln('<w:p><w:pPr><w:spacing w:after="60"/></w:pPr></w:p>');
+        i++;
         continue;
       }
 
-      // Heading (# hoặc ##)
-      final hMatch = RegExp(r'^(#{1,3})\s+(.+)$').firstMatch(line.trim());
+      // 1. Page break
+      if (trimmed == '[PAGE_BREAK]' ||
+          RegExp(r'^---\s*Trang\s+\d+\s*---$', caseSensitive: false)
+              .hasMatch(trimmed)) {
+        bodyBuf.writeln('<w:p><w:r><w:br w:type="page"/></w:r></w:p>');
+        i++;
+        continue;
+      }
+
+      // 2. Quốc hiệu - Tiêu ngữ 2 cột ([HEADER_2COL] ... [/HEADER_2COL])
+      if (trimmed.startsWith('[HEADER_2COL]')) {
+        final sb = StringBuffer(trimmed);
+        while (!sb.toString().contains('[/HEADER_2COL]') &&
+            i + 1 < lines.length) {
+          i++;
+          sb.write(' ');
+          sb.write(lines[i].trim());
+        }
+        var inner = sb
+            .toString()
+            .replaceFirst('[HEADER_2COL]', '')
+            .replaceFirst('[/HEADER_2COL]', '')
+            .trim();
+        final parts = inner.split('||');
+        final leftLines = (parts.isNotEmpty ? parts[0] : '')
+            .split(r'\\')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        final rightLines = (parts.length > 1 ? parts[1] : '')
+            .split(r'\\')
+            .map((e) => e.trim())
+            .where((e) => e.isNotEmpty)
+            .toList();
+        bodyBuf.writeln(_buildTwoColHeaderTableXml(leftLines, rightLines));
+        i++;
+        continue;
+      }
+
+      // 3. Bảng Markdown / cấu trúc (hỗ trợ [cs=N] colspan và [rs=N]/[vmerge] rowspan)
+      if (isTableLine(trimmed)) {
+        final tableLines = <String>[];
+        while (i < lines.length && isTableLine(lines[i])) {
+          if (!isTableSeparatorLine(lines[i])) {
+            tableLines.add(lines[i].trim());
+          }
+          i++;
+        }
+        if (tableLines.isNotEmpty) {
+          bodyBuf.writeln(_buildWordTableXml(tableLines));
+        }
+        continue;
+      }
+
+      // 4. Căn lề tường minh [CENTER], [RIGHT], [LEFT]
+      String? explicitAlign;
+      String lineBody = trimmed;
+      if (lineBody.startsWith('[CENTER]')) {
+        explicitAlign = 'center';
+        lineBody = lineBody.substring(8).trim();
+      } else if (lineBody.startsWith('[RIGHT]')) {
+        explicitAlign = 'right';
+        lineBody = lineBody.substring(7).trim();
+      } else if (lineBody.startsWith('[LEFT]')) {
+        explicitAlign = 'left';
+        lineBody = lineBody.substring(6).trim();
+      }
+
+      // 5. Heading (#, ##, ###)
+      final hMatch = RegExp(r'^(#{1,3})\s+(.+)$').firstMatch(lineBody);
       if (hMatch != null) {
         final level = hMatch.group(1)!.length;
         final headingText = hMatch.group(2)!.trim();
         final sz = level == 1 ? 28 : 26;
+        final jcXml =
+            explicitAlign != null ? '<w:jc w:val="$explicitAlign"/>' : '';
         bodyBuf.writeln(
           '<w:p>'
-          '<w:pPr><w:spacing w:before="160" w:after="100"/></w:pPr>'
+          '<w:pPr>$jcXml<w:keepNext/><w:spacing w:before="140" w:after="80"/></w:pPr>'
           '<w:r><w:rPr><w:b/><w:sz w:val="$sz"/><w:szCs w:val="$sz"/></w:rPr>'
-          '<w:t xml:space="preserve">${_xmlEscape(headingText)}</w:t></w:r>'
+          '<w:t xml:space="preserve">${_xmlEscape(headingText.replaceAll('**', ''))}</w:t></w:r>'
           '</w:p>',
         );
+        i++;
         continue;
       }
 
-      // Bullet (- hoặc •)
-      final bMatch = RegExp(r'^[-•]\s+(.+)$').firstMatch(line.trim());
-      if (bMatch != null) {
+      // 6. Bullet (-, •, +)
+      final bMatch = RegExp(r'^[-•+]\s+(.+)$').firstMatch(lineBody);
+      if (bMatch != null && explicitAlign == null) {
         final itemText = bMatch.group(1)!.trim();
         bodyBuf.writeln(
           '<w:p>'
-          '<w:pPr><w:ind w:left="420" w:hanging="210"/><w:spacing w:after="80" w:line="276" w:lineRule="auto"/></w:pPr>'
-          '<w:r><w:t xml:space="preserve">• </w:t></w:r>'
+          '<w:pPr><w:jc w:val="both"/><w:ind w:left="567" w:hanging="220"/><w:spacing w:after="70" w:line="276" w:lineRule="auto"/></w:pPr>'
+          '<w:r><w:t xml:space="preserve">- </w:t></w:r>'
           '${_buildInlineRuns(itemText)}'
           '</w:p>',
         );
+        i++;
         continue;
       }
 
-      // Đoạn văn thường (hỗ trợ **in đậm** và *in nghiêng*)
+      // 7. Danh sách đánh số (1., 1.1., a), I.)
+      final numMatch =
+          RegExp(r'^((?:\d+(?:\.\d+)*|[a-zA-Z]|[IVX]+)[.)])\s+(.+)$')
+              .firstMatch(lineBody);
+      if (numMatch != null && explicitAlign == null) {
+        final marker = numMatch.group(1)!;
+        final itemText = numMatch.group(2)!.trim();
+        bodyBuf.writeln(
+          '<w:p>'
+          '<w:pPr><w:jc w:val="both"/><w:ind w:left="567" w:hanging="280"/><w:spacing w:after="80" w:line="276" w:lineRule="auto"/></w:pPr>'
+          '<w:r><w:rPr><w:b/></w:rPr><w:t xml:space="preserve">${_xmlEscape(marker)} </w:t></w:r>'
+          '${_buildInlineRuns(itemText)}'
+          '</w:p>',
+        );
+        i++;
+        continue;
+      }
+
+      // 8. Đoạn văn thường (có căn lề & thụt đầu dòng chuẩn Nghị định 30/2020/NĐ-CP)
+      final alignVal = explicitAlign ?? 'both';
+      final indXml =
+          explicitAlign == null ? '<w:ind w:firstLine="567"/>' : '';
       bodyBuf.writeln(
         '<w:p>'
-        '<w:pPr><w:jc w:val="both"/><w:spacing w:after="120" w:line="276" w:lineRule="auto"/></w:pPr>'
-        '${_buildInlineRuns(line)}'
+        '<w:pPr><w:jc w:val="$alignVal"/>$indXml<w:spacing w:after="100" w:line="276" w:lineRule="auto"/></w:pPr>'
+        '${_buildInlineRuns(lineBody)}'
         '</w:p>',
       );
+      i++;
     }
 
-    // Khổ giấy A4 (11906 x 16838 twips), lề chuẩn hành chính VN (trái 3cm, phải 2cm, trên/dưới 2cm)
+    // Khổ giấy A4 (11906 x 16838 twips), lề chuẩn hành chính VN (NĐ 30/2020: trái 3cm, phải 1.8cm, trên/dưới 2cm)
     final documentXml = '''<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
   <w:body>
 $bodyBuf    <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838"/>
-      <w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1701" w:header="708" w:footer="708" w:gutter="0"/>
+      <w:pgMar w:top="1134" w:right="1020" w:bottom="1134" w:left="1701" w:header="708" w:footer="708" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>''';
@@ -616,36 +748,232 @@ $bodyBuf    <w:sectPr>
     });
   }
 
-  static String _buildInlineRuns(String text) {
-    final buf = StringBuffer();
-    final pattern = RegExp(r'(\*\*[^*]+\*\*|\*[^*]+\*)');
-    int lastEnd = 0;
-    for (final m in pattern.allMatches(text)) {
-      if (m.start > lastEnd) {
-        final plain = text.substring(lastEnd, m.start);
-        buf.write('<w:r><w:t xml:space="preserve">${_xmlEscape(plain)}</w:t></w:r>');
-      }
-      final token = m.group(0)!;
-      if (token.startsWith('**') && token.endsWith('**') && token.length > 4) {
-        final inner = token.substring(2, token.length - 2);
-        buf.write(
-          '<w:r><w:rPr><w:b/></w:rPr>'
-          '<w:t xml:space="preserve">${_xmlEscape(inner)}</w:t></w:r>',
+  static String _buildTwoColHeaderTableXml(
+    List<String> leftLines,
+    List<String> rightLines,
+  ) {
+    String buildColParas(List<String> colLines, {required bool isRight}) {
+      if (colLines.isEmpty) return '<w:p/>';
+      final b = StringBuffer();
+      for (int idx = 0; idx < colLines.length; idx++) {
+        final txt = colLines[idx];
+        final isMotto = isRight && idx == 1 && txt.toLowerCase().contains('độc lập');
+        final isDateLine = isRight && idx >= 2 && txt.toLowerCase().contains('ngày');
+        final bold = (!isDateLine && (idx <= 1)) ? '<w:b/>' : '';
+        final italic = isDateLine ? '<w:i/>' : '';
+        final underline = isMotto ? '<w:u w:val="single"/>' : '';
+        final sz = (isRight && idx == 0) ? '24' : '26';
+        b.write(
+          '<w:p><w:pPr><w:jc w:val="center"/><w:spacing w:before="0" w:after="40" w:line="240" w:lineRule="auto"/></w:pPr>'
+          '<w:r><w:rPr>$bold$italic$underline<w:sz w:val="$sz"/><w:szCs w:val="$sz"/></w:rPr>'
+          '<w:t xml:space="preserve">${_xmlEscape(txt.replaceAll('**', '').replaceAll('*', '').replaceAll('__', ''))}</w:t></w:r>'
+          '</w:p>',
         );
-      } else if (token.startsWith('*') && token.endsWith('*') && token.length > 2) {
-        final inner = token.substring(1, token.length - 1);
-        buf.write(
-          '<w:r><w:rPr><w:i/></w:rPr>'
-          '<w:t xml:space="preserve">${_xmlEscape(inner)}</w:t></w:r>',
-        );
-      } else {
-        buf.write('<w:r><w:t xml:space="preserve">${_xmlEscape(token)}</w:t></w:r>');
       }
-      lastEnd = m.end;
+      return b.toString();
     }
-    if (lastEnd < text.length) {
-      final tail = text.substring(lastEnd);
-      buf.write('<w:r><w:t xml:space="preserve">${_xmlEscape(tail)}</w:t></w:r>');
+
+    return '<w:tbl>'
+        '<w:tblPr>'
+        '<w:tblW w:w="9185" w:type="dxa"/>'
+        '<w:tblBorders>'
+        '<w:top w:val="none"/><w:left w:val="none"/><w:bottom w:val="none"/>'
+        '<w:right w:val="none"/><w:insideH w:val="none"/><w:insideV w:val="none"/>'
+        '</w:tblBorders>'
+        '</w:tblPr>'
+        '<w:tblGrid><w:gridCol w:w="3850"/><w:gridCol w:w="5335"/></w:tblGrid>'
+        '<w:tr>'
+        '<w:tc><w:tcPr><w:tcW w:w="3850" w:type="dxa"/></w:tcPr>${buildColParas(leftLines, isRight: false)}</w:tc>'
+        '<w:tc><w:tcPr><w:tcW w:w="5335" w:type="dxa"/></w:tcPr>${buildColParas(rightLines, isRight: true)}</w:tc>'
+        '</w:tr>'
+        '</w:tbl>'
+        '<w:p><w:pPr><w:spacing w:after="80"/></w:pPr></w:p>';
+  }
+
+  static String _buildWordTableXml(List<String> tableLines) {
+    final parsedRows = <List<String>>[];
+    int maxCols = 0;
+    for (final raw in tableLines) {
+      var s = raw.trim();
+      if (s.startsWith('|')) s = s.substring(1);
+      if (s.endsWith('|')) s = s.substring(0, s.length - 1);
+      final cells = s.split('|').map((c) => c.trim()).toList();
+      if (cells.length > maxCols) maxCols = cells.length;
+      parsedRows.add(cells);
+    }
+    if (parsedRows.isEmpty || maxCols == 0) return '';
+
+    const totalW = 9185;
+    final colWeights = List<double>.filled(maxCols, 1.0);
+    for (int c = 0; c < maxCols; c++) {
+      int maxLen = 4;
+      for (final r in parsedRows) {
+        if (c < r.length) {
+          final clean = r[c]
+              .replaceAll(RegExp(r'\[(?:cs=\d+|rs=\d+|vmerge)\]'), '')
+              .trim();
+          if (clean.length > maxLen) maxLen = clean.length;
+        }
+      }
+      colWeights[c] = maxLen.clamp(4, 32).toDouble();
+    }
+    final weightSum = colWeights.fold<double>(0, (a, b) => a + b);
+    final colWidths = colWeights
+        .map((w) => (totalW * w / weightSum).round().clamp(520, totalW))
+        .toList();
+
+    final gridBuf = StringBuffer('<w:tblGrid>');
+    for (final cw in colWidths) {
+      gridBuf.write('<w:gridCol w:w="$cw"/>');
+    }
+    gridBuf.write('</w:tblGrid>');
+
+    final rowsBuf = StringBuffer();
+    for (int rIdx = 0; rIdx < parsedRows.length; rIdx++) {
+      final row = parsedRows[rIdx];
+      final isHeader = rIdx == 0;
+      rowsBuf.write('<w:tr><w:trPr><w:cantSplit/>${isHeader ? '<w:tblHeader/>' : ''}</w:trPr>');
+      int colCursor = 0;
+      for (int cIdx = 0; cIdx < row.length && colCursor < maxCols; cIdx++) {
+        var cellText = row[cIdx];
+        int colSpan = 1;
+        bool vMergeStart = false;
+        bool vMergeContinue = false;
+
+        final csMatch = RegExp(r'\[cs=(\d+)\]').firstMatch(cellText);
+        if (csMatch != null) {
+          colSpan = (int.tryParse(csMatch.group(1) ?? '1') ?? 1)
+              .clamp(1, maxCols - colCursor);
+          cellText = cellText.replaceAll(csMatch.group(0)!, '').trim();
+        }
+        final rsMatch = RegExp(r'\[rs=(\d+)\]').firstMatch(cellText);
+        if (rsMatch != null) {
+          vMergeStart = true;
+          cellText = cellText.replaceAll(rsMatch.group(0)!, '').trim();
+        }
+        if (cellText.contains('[vmerge]')) {
+          vMergeContinue = true;
+          cellText = cellText.replaceAll('[vmerge]', '').trim();
+        }
+
+        int cellW = 0;
+        for (int k = 0; k < colSpan && colCursor + k < colWidths.length; k++) {
+          cellW += colWidths[colCursor + k];
+        }
+        colCursor += colSpan;
+
+        final tcPr = StringBuffer('<w:tcPr>');
+        tcPr.write('<w:tcW w:w="$cellW" w:type="dxa"/>');
+        if (colSpan > 1) tcPr.write('<w:gridSpan w:val="$colSpan"/>');
+        if (vMergeStart) {
+          tcPr.write('<w:vMerge w:val="restart"/>');
+        } else if (vMergeContinue) {
+          tcPr.write('<w:vMerge/>');
+        }
+        if (isHeader) {
+          tcPr.write('<w:shd w:val="clear" w:color="auto" w:fill="E2E8F0"/>');
+        }
+        tcPr.write('<w:vAlign w:val="center"/>');
+        tcPr.write('</w:tcPr>');
+
+        final isShortNumeric = !isHeader &&
+            cellText.length <= 8 &&
+            RegExp(r'^[\d.,/%+-]+$').hasMatch(cellText);
+        final jc = (isHeader || isShortNumeric) ? 'center' : 'left';
+        final runs = isHeader
+            ? '<w:r><w:rPr><w:b/><w:sz w:val="24"/><w:szCs w:val="24"/></w:rPr>'
+                '<w:t xml:space="preserve">${_xmlEscape(cellText.replaceAll('**', ''))}</w:t></w:r>'
+            : _buildInlineRuns(cellText, defaultSizeHalfPt: 24);
+
+        rowsBuf.write(
+          '<w:tc>$tcPr'
+          '<w:p><w:pPr><w:jc w:val="$jc"/><w:spacing w:before="30" w:after="30" w:line="240" w:lineRule="auto"/></w:pPr>'
+          '$runs</w:p></w:tc>',
+        );
+      }
+      while (colCursor < maxCols) {
+        final cw = colWidths[colCursor];
+        rowsBuf.write(
+          '<w:tc><w:tcPr><w:tcW w:w="$cw" w:type="dxa"/></w:tcPr><w:p/></w:tc>',
+        );
+        colCursor++;
+      }
+      rowsBuf.write('</w:tr>');
+    }
+
+    return '<w:tbl>'
+        '<w:tblPr>'
+        '<w:tblW w:w="$totalW" w:type="dxa"/>'
+        '<w:tblBorders>'
+        '<w:top w:val="single" w:sz="4" w:space="0" w:color="475569"/>'
+        '<w:left w:val="single" w:sz="4" w:space="0" w:color="475569"/>'
+        '<w:bottom w:val="single" w:sz="4" w:space="0" w:color="475569"/>'
+        '<w:right w:val="single" w:sz="4" w:space="0" w:color="475569"/>'
+        '<w:insideH w:val="single" w:sz="4" w:space="0" w:color="475569"/>'
+        '<w:insideV w:val="single" w:sz="4" w:space="0" w:color="475569"/>'
+        '</w:tblBorders>'
+        '<w:tblCellMar>'
+        '<w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/>'
+        '<w:left w:w="90" w:type="dxa"/><w:right w:w="90" w:type="dxa"/>'
+        '</w:tblCellMar>'
+        '</w:tblPr>'
+        '${gridBuf.toString()}'
+        '${rowsBuf.toString()}'
+        '</w:tbl>'
+        '<w:p><w:pPr><w:spacing w:after="80"/></w:pPr></w:p>';
+  }
+
+  static String _buildInlineRuns(String text, {int? defaultSizeHalfPt}) {
+    final buf = StringBuffer();
+    final pattern = RegExp(
+      r'(\*{3}[^*]+\*{3}|\*{2}[^*]+\*{2}|__[^_]+__|\*[^*]+\*)',
+    );
+    final szXml = defaultSizeHalfPt != null
+        ? '<w:sz w:val="$defaultSizeHalfPt"/><w:szCs w:val="$defaultSizeHalfPt"/>'
+        : '';
+    int cursor = 0;
+    for (final m in pattern.allMatches(text)) {
+      if (m.start > cursor) {
+        final plain = text.substring(cursor, m.start);
+        buf.write(
+          '<w:r>${szXml.isNotEmpty ? '<w:rPr>$szXml</w:rPr>' : ''}'
+          '<w:t xml:space="preserve">${_xmlEscape(plain)}</w:t></w:r>',
+        );
+      }
+      final tok = m.group(0)!;
+      if (tok.startsWith('***') && tok.endsWith('***') && tok.length > 6) {
+        final inner = tok.substring(3, tok.length - 3);
+        buf.write(
+          '<w:r><w:rPr><w:b/><w:i/>$szXml</w:rPr>'
+          '<w:t xml:space="preserve">${_xmlEscape(inner)}</w:t></w:r>',
+        );
+      } else if (tok.startsWith('**') && tok.endsWith('**') && tok.length > 4) {
+        final inner = tok.substring(2, tok.length - 2);
+        buf.write(
+          '<w:r><w:rPr><w:b/>$szXml</w:rPr>'
+          '<w:t xml:space="preserve">${_xmlEscape(inner)}</w:t></w:r>',
+        );
+      } else if (tok.startsWith('__') && tok.endsWith('__') && tok.length > 4) {
+        final inner = tok.substring(2, tok.length - 2);
+        buf.write(
+          '<w:r><w:rPr><w:u w:val="single"/>$szXml</w:rPr>'
+          '<w:t xml:space="preserve">${_xmlEscape(inner)}</w:t></w:r>',
+        );
+      } else if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+        final inner = tok.substring(1, tok.length - 1);
+        buf.write(
+          '<w:r><w:rPr><w:i/>$szXml</w:rPr>'
+          '<w:t xml:space="preserve">${_xmlEscape(inner)}</w:t></w:r>',
+        );
+      }
+      cursor = m.end;
+    }
+    if (cursor < text.length) {
+      final tail = text.substring(cursor);
+      buf.write(
+        '<w:r>${szXml.isNotEmpty ? '<w:rPr>$szXml</w:rPr>' : ''}'
+        '<w:t xml:space="preserve">${_xmlEscape(tail)}</w:t></w:r>',
+      );
     }
     return buf.toString();
   }

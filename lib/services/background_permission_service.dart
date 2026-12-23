@@ -805,15 +805,19 @@ class BackgroundPermissionService {
 
   /// Chạy OCR chữ viết tay tiếng Việt 100% Offline trên 1-6 trang ảnh bài làm (base64).
   Future<Map<String, dynamic>> runOfflineHandwritingOcr(
-    List<String> imagesBase64,
-  ) async {
+    List<String> imagesBase64, {
+    bool preserveLayout = true,
+  }) async {
     if (!Platform.isAndroid || imagesBase64.isEmpty) {
       return {'ok': false, 'error': 'Chưa có ảnh bài làm.'};
     }
     try {
       final res = await _channel.invokeMapMethod<String, dynamic>(
         'runOfflineHandwritingOcr',
-        {'imagesBase64': imagesBase64},
+        {
+          'imagesBase64': imagesBase64,
+          'preserveLayout': preserveLayout,
+        },
       );
       if (res != null) return Map<String, dynamic>.from(res);
     } catch (e) {

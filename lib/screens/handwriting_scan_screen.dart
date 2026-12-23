@@ -64,6 +64,9 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
 
   static const int _kMaxPages = 20;
   static const String _prefAutoOcr = 'dnt_scan_auto_ocr_v1';
+  static const String _prefPreserveLayout = 'dnt_scan_preserve_layout_v1';
+  bool _preserveWordLayout = true;
+  bool _importingPdf = false;
   static const String _prefLockPage1 = 'dnt_scan_lock_page1_v1';
   static const String _prefAutoFilter = 'dnt_scan_auto_filter_v1';
 
@@ -99,6 +102,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     setState(() {
       _savedDocs = docs;
       _autoOcr = prefs.getBool(_prefAutoOcr) ?? false;
+      _preserveWordLayout = prefs.getBool(_prefPreserveLayout) ?? true;
       _lockNormalPage1Size = prefs.getBool(_prefLockPage1) ?? false;
       _autoFilterOnCapture = prefs.getBool(_prefAutoFilter) ?? true;
     });
@@ -1130,6 +1134,94 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     }
   }
 
+  /// Nhập trực tiếp file PDF (hoặc ảnh) từ bộ nhớ máy, tách tối đa 30 trang để OCR giữ định dạng sang Word (.docx).
+  Future<void> _importPdfFile() async {
+    if (_importingPdf || _scanning) return;
+    setState(() => _importingPdf = true);
+    try {
+      final picked = await _bg.pickRubricFile();
+      if (picked == null || picked['ok'] != true) {
+        if (picked != null && picked['cancelled'] != true) {
+          _toast((picked['error'] ?? 'Không đọc được tệp đã chọn.').toString(),
+              isError: true);
+        }
+        return;
+      }
+      final name = (picked['name'] ?? 'Tai_lieu_PDF').toString();
+      final mime = (picked['mime'] ?? '').toString().toLowerCase();
+      final b64 = (picked['base64'] ?? '').toString().trim();
+      if (b64.isEmpty) {
+        _toast('Tệp rỗng hoặc không đọc được dữ liệu.', isError: true);
+        return;
+      }
+
+      final isPdf = mime.contains('pdf') || name.toLowerCase().endsWith('.pdf');
+      final newPagesB64 = <String>[];
+      if (isPdf) {
+        final rendered =
+            await _bg.renderPdfBase64Pages(b64, maxPages: 30);
+        if (rendered['ok'] != true) {
+          _toast(
+            (rendered['error'] ?? 'Không tách được trang từ file PDF.').toString(),
+            isError: true,
+          );
+          return;
+        }
+        final rawPages = rendered['pages'];
+        if (rawPages is List) {
+          for (final p in rawPages) {
+            final s = (p ?? '').toString().trim();
+            if (s.isNotEmpty) newPagesB64.add(s);
+          }
+        }
+      } else {
+        newPagesB64.add(b64);
+      }
+
+      if (newPagesB64.isEmpty) {
+        _toast('Không tìm thấy trang nào trong tệp.', isError: true);
+        return;
+      }
+
+      final decodedBytes = <Uint8List>[];
+      final validB64 = <String>[];
+      for (final pB64 in newPagesB64) {
+        try {
+          decodedBytes.add(base64Decode(pB64));
+          validB64.add(pB64);
+        } catch (_) {}
+      }
+      if (validB64.isEmpty) return;
+
+      if (!mounted) return;
+      setState(() {
+        for (int i = 0; i < validB64.length; i++) {
+          _rawPagesBytes.add(decodedBytes[i]);
+          _rawPagesB64.add(validB64[i]);
+          _pagesBytes.add(decodedBytes[i]);
+          _pagesB64.add(validB64[i]);
+          _pageVersions.add(0);
+        }
+        if (_titleCtrl.text.trim().isEmpty) {
+          _titleCtrl.text =
+              name.replaceAll(RegExp(r'\.(pdf|jpg|jpeg|png)$', caseSensitive: false), '');
+        }
+      });
+      _toast(
+        isPdf
+            ? 'Đã nhập ${validB64.length} trang từ "$name" — bấm Quét OCR để xuất Word giữ bố cục!'
+            : 'Đã nhập ảnh "$name".',
+      );
+      if (_autoOcr && mounted) {
+        await _runOcr(append: false);
+      }
+    } catch (e) {
+      _toast('Lỗi nhập PDF: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _importingPdf = false);
+    }
+  }
+
   Future<void> _downloadOfflineModel() async {
     if (_downloadingModel) return;
     setState(() => _downloadingModel = true);
@@ -1249,7 +1341,10 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
       String meta = '';
 
       if (_engine == 'offline') {
-        final ocrRes = await _bg.runOfflineHandwritingOcr(_pagesB64);
+        final ocrRes = await _bg.runOfflineHandwritingOcr(
+          _pagesB64,
+          preserveLayout: _outputMode == 'docx' && _preserveWordLayout,
+        );
         if (ocrRes['ok'] != true) {
           throw Exception(
             (ocrRes['error'] ?? 'Không nhận diện được chữ viết tay Offline.')
@@ -1267,6 +1362,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
         scannedText = await _docSvc.transcribeWithGemini(
           imagesBase64: _pagesB64,
           tableMode: _outputMode == 'xlsx',
+          layoutPreserveMode: _outputMode == 'docx' && _preserveWordLayout,
         );
         meta =
             'Gemini AI • ${_pagesB64.length} trang • ${(sw.elapsedMilliseconds / 1000).toStringAsFixed(1)}s';
@@ -1901,6 +1997,13 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                       onTap: () => setState(() => _engine = 'gemini'),
                     ),
                     _engineChip(
+                      label: _importingPdf ? 'Đang mở PDF...' : 'Nhập PDF',
+                      icon: Icons.upload_file_rounded,
+                      selected: false,
+                      isDark: isDark,
+                      onTap: (_scanning || _importingPdf) ? () {} : _importPdfFile,
+                    ),
+                    _engineChip(
                       label: 'Giấy đôi 4T',
                       icon: Icons.menu_book_rounded,
                       selected: false,
@@ -1971,6 +2074,18 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
                         () => _autoOcr = !_autoOcr,
                       ),
                     ),
+                    if (_outputMode == 'docx')
+                      _engineChip(
+                        label: 'Giữ bố cục',
+                        icon: Icons.view_quilt_rounded,
+                        selected: _preserveWordLayout,
+                        isDark: isDark,
+                        onTap: () => _toggleScanPref(
+                          _prefPreserveLayout,
+                          !_preserveWordLayout,
+                          () => _preserveWordLayout = !_preserveWordLayout,
+                        ),
+                      ),
                     if (_engine == 'offline')
                       _hwReady
                           ? Text(
