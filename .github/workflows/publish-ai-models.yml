@@ -67,9 +67,9 @@ jobs:
         if: steps.check.outputs.skip != 'true'
         run: |
           python -m pip install --upgrade pip
-          pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu
+          pip install --no-cache-dir torch torchvision --index-url https://download.pytorch.org/whl/cpu
           pip install --no-cache-dir \
-            transformers timm safetensors huggingface_hub \
+            transformers timm safetensors huggingface_hub omegaconf pyyaml \
             onnx onnxscript onnxruntime onnxconverter-common \
             numpy einops easydict pillow
 
@@ -107,9 +107,16 @@ jobs:
                   print(f"[WARN] Bundled file not found in repo: {src}")
 
           # 2. Export official public minchul/cvlface_adaface_ir50_webface4m -> FP32 ONNX -> FP16 ONNX (FP32 I/O)
+          import sys
+          from huggingface_hub import snapshot_download
           repo_id = "minchul/cvlface_adaface_ir50_webface4m"
-          print(f"[INFO] Downloading & loading {repo_id}...")
-          base_model = AutoModel.from_pretrained(repo_id, trust_remote_code=True)
+          repo_dir = os.path.abspath("cvlface_repo")
+          print(f"[INFO] Downloading snapshot {repo_id} -> {repo_dir}...")
+          snapshot_download(repo_id=repo_id, local_dir=repo_dir)
+          if repo_dir not in sys.path:
+              sys.path.insert(0, repo_dir)
+          print(f"[INFO] Loading model from {repo_dir}...")
+          base_model = AutoModel.from_pretrained(repo_dir, trust_remote_code=True)
           base_model.eval()
 
           class AdaFaceExportWrapper(nn.Module):
