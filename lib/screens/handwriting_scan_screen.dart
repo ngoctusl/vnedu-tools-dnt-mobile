@@ -1212,8 +1212,8 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
             ? 'Đã nhập ${validB64.length} trang từ "$name" — bấm Quét OCR để xuất Word giữ bố cục!'
             : 'Đã nhập ảnh "$name".',
       );
-      if (_autoOcr && mounted) {
-        await _runOcr(append: false);
+      if (_autoOcr && _outputMode != 'pdf' && !_scanning && mounted) {
+        await _runScan(append: _contentCtrl.text.trim().isNotEmpty);
       }
     } catch (e) {
       _toast('Lỗi nhập PDF: $e', isError: true);
