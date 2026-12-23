@@ -139,16 +139,26 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
     onPicked(hm);
   }
 
-  Future<void> _openAddCustomDialog() async {
-    final titleCtrl = TextEditingController();
-    String timeHm = '06:45';
-    final selectedDays = <int>{1, 2, 3, 4, 5, 6};
+  Future<void> _openAddCustomDialog() => _openCustomReminderDialog();
+
+  Future<void> _openCustomReminderDialog({
+    CustomDailyReminder? editing,
+    int? index,
+  }) async {
+    final isEdit = editing != null && index != null;
+    final titleCtrl = TextEditingController(text: editing?.title ?? '');
+    String timeHm = editing?.timeHm ?? '06:45';
+    final selectedDays = editing != null && editing.weekdays.isNotEmpty
+        ? Set<int>.from(editing.weekdays)
+        : <int>{1, 2, 3, 4, 5, 6};
 
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDlg) => AlertDialog(
-          title: const Text('Thêm nhắc việc hàng ngày'),
+          title: Text(isEdit
+              ? 'Chỉnh sửa nhắc việc cá nhân'
+              : 'Thêm nhắc việc hàng ngày'),
           content: SingleChildScrollView(
             child: Column(
               mainAxisSize: MainAxisSize.min,
@@ -228,7 +238,7 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
                 if (titleCtrl.text.trim().isEmpty) return;
                 Navigator.pop(ctx, true);
               },
-              child: const Text('Lưu nhắc'),
+              child: Text(isEdit ? 'Cập nhật' : 'Lưu nhắc'),
             ),
           ],
         ),
@@ -236,18 +246,37 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
     );
 
     if (ok == true && titleCtrl.text.trim().isNotEmpty) {
-      final item = CustomDailyReminder(
-        id: 'cr_${DateTime.now().millisecondsSinceEpoch}',
-        title: titleCtrl.text.trim(),
-        timeHm: timeHm,
-        weekdays: selectedDays.toList()..sort(),
-        enabled: true,
-      );
-      final updatedList = [..._settings.customReminders, item];
-      await _update(
-        _settings.copyWith(customReminders: updatedList),
-        toast: 'Đã thêm nhắc việc "${item.title}" lúc $timeHm',
-      );
+      final cleanTitle = titleCtrl.text.trim();
+      final sortedDays = selectedDays.toList()..sort();
+      if (isEdit) {
+        final updatedItem = editing.copyWith(
+          title: cleanTitle,
+          timeHm: timeHm,
+          weekdays: sortedDays,
+        );
+        final updatedList =
+            List<CustomDailyReminder>.from(_settings.customReminders);
+        if (index >= 0 && index < updatedList.length) {
+          updatedList[index] = updatedItem;
+          await _update(
+            _settings.copyWith(customReminders: updatedList),
+            toast: 'Đã cập nhật nhắc việc "$cleanTitle" lúc $timeHm',
+          );
+        }
+      } else {
+        final item = CustomDailyReminder(
+          id: 'cr_${DateTime.now().millisecondsSinceEpoch}',
+          title: cleanTitle,
+          timeHm: timeHm,
+          weekdays: sortedDays,
+          enabled: true,
+        );
+        final updatedList = [..._settings.customReminders, item];
+        await _update(
+          _settings.copyWith(customReminders: updatedList),
+          toast: 'Đã thêm nhắc việc "${item.title}" lúc $timeHm',
+        );
+      }
     }
     titleCtrl.dispose();
   }
@@ -983,7 +1012,7 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
           icon: Icons.playlist_add_check_rounded,
           accent: const Color(0xFF7C3AED),
           title: 'Nhắc việc cá nhân hàng ngày',
-          subtitle: 'Thêm mốc giờ riêng (soạn bài, trực ban, họp tổ...)',
+          subtitle: 'Thêm mốc giờ riêng • Giữ lì vào mục để chỉnh sửa',
           trailing: TextButton.icon(
             onPressed: _openAddCustomDialog,
             icon: const Icon(Icons.add_rounded, size: 18),
@@ -1004,22 +1033,31 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
                     for (int i = 0; i < _settings.customReminders.length; i++)
                       Builder(builder: (_) {
                         final item = _settings.customReminders[i];
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 6),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 6),
-                          decoration: BoxDecoration(
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 6),
+                          child: Material(
                             color: isDark
                                 ? const Color(0xFF0F172A)
                                 : const Color(0xFFF8FAFC),
-                            borderRadius: BorderRadius.circular(12),
-                            border: Border.all(
-                              color: isDark
-                                  ? const Color(0xFF334155)
-                                  : const Color(0xFFE2E8F0),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(12),
+                              side: BorderSide(
+                                color: isDark
+                                    ? const Color(0xFF334155)
+                                    : const Color(0xFFE2E8F0),
+                              ),
                             ),
-                          ),
-                          child: Row(
+                            clipBehavior: Clip.antiAlias,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(12),
+                              onLongPress: () => _openCustomReminderDialog(
+                                editing: item,
+                                index: i,
+                              ),
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 6),
+                                child: Row(
                             children: [
                               Expanded(
                                 child: Column(
@@ -1066,6 +1104,9 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
                                 },
                               ),
                             ],
+                          ),
+                              ),
+                            ),
                           ),
                         );
                       }),

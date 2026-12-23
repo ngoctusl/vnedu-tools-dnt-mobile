@@ -76,6 +76,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   bool _initialized = false;
   bool _isSyncing = false;
   bool _isHeavyWifiSyncing = false;
+  bool _fullSdbRescanRunning = false;
+  Timer? _postWorkVerifyTimer;
+  final Set<String> _pendingPostWorkActions = <String>{};
   DateTime? _lastHeavyWifiSyncAt;
   int _lastNotifiedKySoCount = 0;
   String _lastNotifiedSoKetKey = '';
@@ -1048,6 +1051,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
   @override
   void dispose() {
+    _postWorkVerifyTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _updateCheckTimer?.cancel();
     _attendanceScheduleTimer?.cancel();
@@ -1803,8 +1807,23 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
   Future<void> _syncAllOfflineData({bool silent = false}) async {
     if (_isSyncing) return;
+    final nowForDaily = DateTime.now();
+    final todayKey =
+        '${nowForDaily.year}-${nowForDaily.month.toString().padLeft(2, '0')}-${nowForDaily.day.toString().padLeft(2, '0')}';
     if (silent) {
       if (!_settings.autoSyncAllOnWifi) return;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final lastDaily = prefs.getString('dnt_daily_morning_sync_date_v1') ?? '';
+        // Đã đồng bộ gói buổi sáng hôm nay và đã có dữ liệu trên máy -> bỏ qua để mở app tức thì
+        if (lastDaily == todayKey && _dashboardData.lessons.isNotEmpty) {
+          return;
+        }
+        // Chỉ tự động chạy từ 6h sáng trở đi (tránh tải nặng lúc nửa đêm nếu đã có dữ liệu)
+        if (nowForDaily.hour < 6 && _dashboardData.lessons.isNotEmpty) {
+          return;
+        }
+      } catch (_) {}
       final netType = await BackgroundPermissionService.instance.getNetworkType();
       if (netType != 'wifi') {
         debugPrint('Skip silent auto-sync because network=$netType (Wi-Fi only).');
@@ -2182,10 +2201,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             'Đã cập nhật ${_dashboardData.lessons.length} tiết LBG và ${_dashboardData.unsignedAlerts.length} tiết chưa ký SĐB.',
       );
       unawaited(_maybeAutoCreateWeekendLbg());
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('dnt_daily_morning_sync_date_v1', todayKey);
+      } catch (_) {}
       if (!silent) {
         _showToast('Đã đồng bộ dữ liệu cá nhân về máy!');
       }
-      // Tầng 3 & 4 (Nặng -> Ít cấp thiết nhất): chỉ chạy ngầm tuần tự với luồng nhẹ khi có Wi-Fi & bật tùy chọn
+      // Tầng 3 & 4 (Nặng -> Ít cấp thiết nhất): tối đa 1 lần/ngày qua Wi-Fi
       unawaited(_runThrottledWifiHeavySync());
     } catch (e) {
       if (!silent) _showToast('Lỗi đồng bộ: $e');
@@ -2208,8 +2231,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   Future<void> _runThrottledWifiHeavySync() async {
     if (_isHeavyWifiSyncing || !_settings.autoSyncAllOnWifi) return;
     final now = DateTime.now();
+    final heavyTodayKey =
+        '${now.year}-${now.month.toString().padLeft(2, '0')}-${now.day.toString().padLeft(2, '0')}';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getString('dnt_daily_sdb_heavy_date_v1') == heavyTodayKey) {
+        return;
+      }
+    } catch (_) {}
     if (_lastHeavyWifiSyncAt != null &&
-        now.difference(_lastHeavyWifiSyncAt!) < const Duration(minutes: 25)) {
+        now.difference(_lastHeavyWifiSyncAt!) < const Duration(hours: 6)) {
       return;
     }
     Future<bool> stillAllowedOnWifi() async {
@@ -2221,6 +2252,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     if (!await stillAllowedOnWifi()) return;
     _isHeavyWifiSyncing = true;
     _lastHeavyWifiSyncAt = now;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString('dnt_daily_sdb_heavy_date_v1', heavyTodayKey);
+    } catch (_) {}
     try {
       // Nghỉ 2s để nhường băng thông cho thao tác người dùng
       await Future.delayed(const Duration(seconds: 2));
@@ -2726,6 +2761,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     );
     if (result['ok'] == true || result['success'] == true) {
       SharedSyncHubService.instance.notifyMutation(action);
+      _schedulePostWorkProgressVerify(action);
     }
     return result;
   }
@@ -3057,6 +3093,519 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     ''');
   }
 
+  /// Sau khi hoàn thành công việc (ký SĐB, nộp/duyệt Giáo án, lưu LBG, ký SmartCA, lưu Sơ kết),
+  /// tự động kiểm tra ngay tiến độ online (debounce 700ms) để cập nhật lại thông báo & badge tức thời.
+  void _schedulePostWorkProgressVerify(String action) {
+    const watched = <String>{
+      'MOBILE_SIGN_SINGLE_SDB',
+      'MOBILE_DELETE_SINGLE_SDB',
+      'TRIGGER_SILENT_AUTO_SIGN',
+      'MOBILE_LBG_SAVE_WEEK',
+      'MOBILE_LBG_GEN_WEEK',
+      'MOBILE_LBG_DELETE_WEEK',
+      'MOBILE_LBG_RESTORE_LOG',
+      'MOBILE_GADT_SUBMIT',
+      'MOBILE_GADT_CANCEL_SUBMIT',
+      'MOBILE_GADT_REVIEW',
+      'MOBILE_GADT_SIGN_SMARTCA',
+      'MOBILE_GADT_UPLOAD_FILE',
+      'MOBILE_GADT_DELETE',
+      'MOBILE_SDTH_SIGN_HASH',
+      'MOBILE_SDTH_UPDATE_STATUS',
+      'MOBILE_SOKET_SAVE_FULL',
+    };
+    if (!watched.contains(action)) return;
+    _pendingPostWorkActions.add(action);
+    _postWorkVerifyTimer?.cancel();
+    _postWorkVerifyTimer = Timer(const Duration(milliseconds: 700), () {
+      unawaited(_runPostWorkProgressVerify());
+    });
+  }
+
+  Future<void> _runPostWorkProgressVerify() async {
+    if (!mounted || _bridge.pageController == null) return;
+    final acts = Set<String>.from(_pendingPostWorkActions);
+    _pendingPostWorkActions.clear();
+    if (acts.isEmpty) return;
+
+    final needUnsigned = acts.any((a) =>
+        a.contains('SDB') ||
+        a.contains('LBG') ||
+        a.contains('AUTO_SIGN') ||
+        a.contains('SDTH'));
+    final needGiaoAn = acts.any((a) => a.contains('GADT'));
+    final needKySo = acts.any((a) => a.contains('SDTH'));
+    final needSoKet = acts.any((a) => a.contains('SOKET'));
+
+    try {
+      if (needUnsigned) {
+        SharedSyncHubService.instance.invalidateActions(
+            const ['REFRESH_UNSIGNED_ALERTS', 'FETCH_SDB_SIGNED']);
+        await _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {'action': 'REFRESH_UNSIGNED_ALERTS'},
+            )
+            .timeout(const Duration(seconds: 15), onTimeout: () => null);
+      }
+
+      if (needGiaoAn) {
+        SharedSyncHubService.instance
+            .invalidateActions(const ['MOBILE_GADT_QUICK_SUMMARY']);
+        final gaResp = await _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {'action': 'MOBILE_GADT_QUICK_SUMMARY', 'payload': {}},
+            )
+            .timeout(const Duration(seconds: 16), onTimeout: () => null);
+        final ga = (gaResp is Map && gaResp['result'] is Map)
+            ? Map<String, dynamic>.from(gaResp['result'] as Map)
+            : (gaResp is Map ? Map<String, dynamic>.from(gaResp) : null);
+        if (ga != null && ga['ok'] == true) {
+          final rej = (ga['rejectedCount'] as num?)?.toInt() ?? 0;
+          final draft = (ga['draftCount'] as num?)?.toInt() ?? 0;
+          final rev = (ga['pendingReviewCount'] as num?)?.toInt() ?? 0;
+          final uns = (ga['unsignedGvCount'] as num?)?.toInt() ?? 0;
+          final unsNames = ga['unsignedGvNames'] is List
+              ? (ga['unsignedGvNames'] as List)
+                  .map((e) => e.toString())
+                  .where((e) => e.isNotEmpty)
+                  .toList()
+              : <String>[];
+          final revNames = ga['pendingReviewNames'] is List
+              ? (ga['pendingReviewNames'] as List)
+                  .map((e) => e.toString())
+                  .where((e) => e.isNotEmpty)
+                  .toList()
+              : <String>[];
+          await _offlineCache.saveGiaoAnSummary(
+            unsignedGvCount: uns,
+            pendingReviewCount: rev,
+            rejectedCount: rej,
+            draftCount: draft,
+            unsignedGvNames: unsNames,
+            pendingReviewNames: revNames,
+          );
+        }
+      }
+
+      if (needSoKet) {
+        final skResp = await _bridge
+            .handleRuntimeMessage(
+              source: 'panel',
+              message: {
+                'action': 'MOBILE_SOKET_GET_STATUS',
+                'payload': {'thang': DateTime.now().month},
+              },
+            )
+            .timeout(const Duration(seconds: 16), onTimeout: () => null);
+        final sk = (skResp is Map && skResp['result'] is Map)
+            ? Map<String, dynamic>.from(skResp['result'] as Map)
+            : (skResp is Map ? Map<String, dynamic>.from(skResp) : null);
+        if (sk != null && sk['ok'] == true) {
+          final thang = (sk['thang'] as num?)?.toInt() ?? DateTime.now().month;
+          final lopName = (sk['lopName'] ?? '').toString().trim();
+          final totalW = (sk['totalWeeksInMonth'] as num?)?.toInt() ?? 0;
+          final rawMiss = sk['missingWeeks'] is List
+              ? (sk['missingWeeks'] as List).whereType<Map>().toList()
+              : <Map>[];
+          final missLabels = rawMiss.map((w) {
+            final wim = w['weekInMonth'] ?? '';
+            final th = w['tuanHoc'] ?? '';
+            final tn = (w['tuNgay'] ?? '').toString();
+            final dn = (w['denNgay'] ?? '').toString();
+            return 'Tuần $wim (T$th${tn.isNotEmpty && dn.isNotEmpty ? ': $tn–$dn' : ''})';
+          }).toList();
+          final missNums = rawMiss
+              .map((w) => int.tryParse((w['weekInMonth'] ?? '').toString()) ?? 0)
+              .where((n) => n > 0)
+              .toList();
+          await _offlineCache.saveSoKetGvcnSummary(
+            thang: thang,
+            lopName: lopName,
+            totalWeeksInMonth: totalW,
+            missingWeekLabels: missLabels,
+            missingWeekNums: missNums,
+          );
+        }
+      }
+
+      if (needKySo && _bellSettings.autoSyncKySoSdbEnabled) {
+        Future<List<Map<String, dynamic>>> fetchSdth(int role) async {
+          final resp = await _bridge
+              .handleRuntimeMessage(
+                source: 'panel',
+                message: {
+                  'action': 'MOBILE_SDTH_LIST',
+                  'payload': {
+                    'role': role,
+                    'trangThaiKy': 1,
+                    'hocKy': 0,
+                    'objectType': '33',
+                    'capHoc': '2',
+                    'limit': '50',
+                  },
+                },
+              )
+              .timeout(const Duration(seconds: 16), onTimeout: () => null);
+          final r = (resp is Map && resp['result'] is Map)
+              ? Map<String, dynamic>.from(resp['result'] as Map)
+              : (resp is Map ? Map<String, dynamic>.from(resp) : null);
+          if (r != null && r['ok'] == true && r['items'] is List) {
+            return (r['items'] as List)
+                .whereType<Map>()
+                .map((e) => Map<String, dynamic>.from(e))
+                .toList();
+          }
+          return <Map<String, dynamic>>[];
+        }
+
+        final gvbmItems = await fetchSdth(1);
+        final gvcnItems = await fetchSdth(2);
+        final bghItems = await fetchSdth(3);
+        final names = <String>[];
+        for (final it in gvbmItems) {
+          final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+          if (n.isNotEmpty && !names.contains(n)) names.add(n);
+        }
+        int gvcnReady = 0;
+        for (final it in gvcnItems) {
+          final st = (it['trang_thai_gvbm'] ?? it['gvbm_done'] ?? '').toString();
+          if (st == '1' || st == 'true' || st.isEmpty) {
+            gvcnReady++;
+            final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+            if (n.isNotEmpty && !names.contains(n)) names.add(n);
+          }
+        }
+        for (final it in bghItems) {
+          final n = (it['full_name'] ?? it['lop'] ?? '').toString().trim();
+          if (n.isNotEmpty && !names.contains(n)) names.add(n);
+        }
+        await _offlineCache.saveKySoSdbSummary(
+          gvbmPendingCount: gvbmItems.length,
+          gvcnReadyCount: gvcnReady,
+          gvcnTotalCount: gvcnItems.length,
+          bghPendingCount: bghItems.length,
+          pendingNames: names,
+        );
+      }
+
+      await _reloadOfflineCache(rescheduleAlarms: needUnsigned);
+    } catch (e) {
+      debugPrint('Post-work progress verify warning: $e');
+    }
+  }
+
+  /// Tải lại toàn bộ SĐB tất cả các tuần ở chế độ nền (phục vụ thống kê thừa giờ)
+  /// và báo cáo kết quả ngay khi hoàn tất mà không chặn thao tác hiện tại.
+  Future<void> _runFullSdbBackgroundRescan() async {
+    if (_fullSdbRescanRunning) {
+      _showToast('Đang chạy tải lại SĐB toàn bộ các tuần ở chế độ nền...');
+      return;
+    }
+    if (_bridge.pageController == null) {
+      _showToast('Trang vnEdu chưa sẵn sàng.');
+      return;
+    }
+    final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
+    if (!_isVnEduWorkspaceUrl(url)) {
+      final ok = await _ensureVnEduLoggedInSilently();
+      if (!mounted || !ok) {
+        _showToast('Chưa đăng nhập được vnEdu để quét SĐB.');
+        return;
+      }
+    }
+
+    setState(() {
+      _fullSdbRescanRunning = true;
+      _statusBanner = 'Đang chạy ngầm tải lại SĐB tất cả các tuần...';
+    });
+    _showToast(
+      'Đã bắt đầu tải lại SĐB tất cả các tuần ở nền — bạn cứ dùng tab khác, xong sẽ tự báo cáo!',
+    );
+
+    final startAt = DateTime.now();
+    try {
+      SharedSyncHubService.instance.invalidateActions(
+          const ['FETCH_SDB_SIGNED', 'REFRESH_UNSIGNED_ALERTS']);
+      await _bridge
+          .handleRuntimeMessage(
+            source: 'panel',
+            message: {
+              'action': 'FETCH_SDB_SIGNED',
+              'options': {
+                'mode': 'school',
+                'scanAllSchool': true,
+                'rangeMode': 'all',
+                'forceFullRescan': true,
+                'isBgAuto': true,
+                'backgroundMode': true,
+              },
+            },
+          )
+          .timeout(const Duration(seconds: 240), onTimeout: () => null);
+
+      await _bridge
+          .handleRuntimeMessage(
+            source: 'panel',
+            message: {'action': 'REFRESH_UNSIGNED_ALERTS'},
+          )
+          .timeout(const Duration(seconds: 20), onTimeout: () => null);
+
+      await _offlineCache.markSyncedNow();
+      await _reloadOfflineCache(rescheduleAlarms: true);
+
+      final sec = DateTime.now().difference(startAt).inSeconds;
+      final report =
+          'Hoàn tất tải SĐB toàn bộ các tuần (${sec}s): ${_dashboardData.lessons.length} tiết LBG • ${_dashboardData.unsignedAlerts.length} tiết chưa ký cá nhân.';
+      await AutoActivityLogService.log(
+        category: 'sync',
+        title: 'Báo cáo tải lại SĐB tất cả các tuần',
+        detail: report,
+      );
+      if (mounted) {
+        _showToast(report);
+      }
+    } catch (e) {
+      if (mounted) {
+        _showToast('Lỗi tải lại SĐB tất cả các tuần: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() {
+          _fullSdbRescanRunning = false;
+          _statusBanner = _dashboardData.lastSyncedAt.isNotEmpty
+              ? 'Đã đồng bộ ${_dashboardData.lastSyncedAt}'
+              : 'Sẵn sàng';
+        });
+      }
+    }
+  }
+
+  /// Bảng Trung tâm đồng bộ dữ liệu: cho phép chủ động tải lại từng nhóm dữ liệu cần thiết.
+  Future<void> _openSyncCenterSheet() async {
+    if (!mounted) return;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey.withValues(alpha: 0.4),
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  const Icon(Icons.sync_rounded, color: Color(0xFF0D9488)),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Trung tâm đồng bộ dữ liệu',
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  if (_dashboardData.lastSyncedAt.isNotEmpty)
+                    Text(
+                      _dashboardData.lastSyncedAt,
+                      style: TextStyle(
+                        fontSize: 11,
+                        color: isDark
+                            ? const Color(0xFF94A3B8)
+                            : const Color(0xFF64748B),
+                      ),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'App tự đồng bộ gói buổi sáng (6h–7h / 1 lần mỗi ngày) và tự kiểm tra tiến độ ngay sau khi bạn làm xong việc. Chọn mục bên dưới nếu muốn tải lại thủ công:',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: isDark
+                      ? const Color(0xFF94A3B8)
+                      : const Color(0xFF64748B),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _buildSyncActionTile(
+                isDark: isDark,
+                icon: Icons.today_rounded,
+                color: const Color(0xFF0EA5E9),
+                title: 'Đồng bộ nhanh hôm nay (TKB, LBG & Cảnh báo)',
+                sub: 'Cập nhật lịch dạy, tiết chưa ký cá nhân và báo thức',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  SharedSyncHubService.instance.invalidateActions(const [
+                    'REFRESH_LOGIN_INFO',
+                    'SYNC_UPGA_FROM_LBG',
+                    'FETCH_SDB_SIGNED',
+                    'REFRESH_UNSIGNED_ALERTS',
+                  ]);
+                  unawaited(_syncFeatureData('lbg'));
+                },
+              ),
+              _buildSyncActionTile(
+                isDark: isDark,
+                icon: Icons.history_toggle_off_rounded,
+                color: const Color(0xFFF59E0B),
+                title: _fullSdbRescanRunning
+                    ? 'Đang chạy ngầm tải lại SĐB tất cả các tuần...'
+                    : 'Tải lại SĐB tất cả các tuần (chạy ngầm + báo cáo)',
+                sub: 'Quét lại toàn bộ các tuần phục vụ thống kê thừa giờ',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  unawaited(_runFullSdbBackgroundRescan());
+                },
+              ),
+              _buildSyncActionTile(
+                isDark: isDark,
+                icon: Icons.menu_book_rounded,
+                color: const Color(0xFF10B981),
+                title: 'Đồng bộ Giáo án, Sơ kết & Ký số SĐB',
+                sub: 'Cập nhật ngay trạng thái duyệt Giáo án và tệp chờ ký SmartCA',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  SharedSyncHubService.instance.invalidateActions(const [
+                    'MOBILE_GADT_QUICK_SUMMARY',
+                    'MOBILE_GADT_LIST',
+                    'MOBILE_SDTH_LIST',
+                    'REFRESH_UNSIGNED_ALERTS',
+                  ]);
+                  unawaited(_syncFeatureData('notifications'));
+                },
+              ),
+              _buildSyncActionTile(
+                isDark: isDark,
+                icon: Icons.groups_rounded,
+                color: const Color(0xFF6366F1),
+                title: 'Đồng bộ Danh sách Học sinh & Lớp',
+                sub: 'Cập nhật dữ liệu dùng chung cho Tra cứu, Điểm danh, Lớp & Ảnh, Sổ điểm',
+                onTap: () {
+                  Navigator.pop(ctx);
+                  SharedSyncHubService.instance.invalidateActions(const [
+                    'MOBILE_HS_GET_CLASSES',
+                    'MOBILE_HS_LIST',
+                    'MOBILE_DIEM_DANH_GET_LOPS',
+                    'REFRESH_STUDENTS',
+                  ]);
+                  unawaited(_syncFeatureData('students'));
+                },
+              ),
+              _buildSyncActionTile(
+                isDark: isDark,
+                icon: Icons.event_available_rounded,
+                color: const Color(0xFF0D9488),
+                title: 'Tải sẵn Tiết trống toàn trường tuần này',
+                sub: 'Chuẩn bị sẵn dữ liệu LBG toàn trường để tra dạy thay tức thì',
+                onTap: () async {
+                  Navigator.pop(ctx);
+                  SharedSyncHubService.instance.invalidateActions(const [
+                    'MOBILE_LBG_GET_WEEKS',
+                    'MOBILE_FREE_PERIODS_SCAN',
+                  ]);
+                  _showToast('Đang tải sẵn danh sách tuần & tiết trống...');
+                  await _callBridgeAction('MOBILE_LBG_GET_WEEKS', {'forceRefresh': true});
+                  await _callBridgeAction('MOBILE_FREE_PERIODS_SCAN', {'forceRefresh': true});
+                  if (mounted) {
+                    _showToast('Đã tải sẵn dữ liệu Tiết trống tuần hiện tại!');
+                  }
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildSyncActionTile({
+    required bool isDark,
+    required IconData icon,
+    required Color color,
+    required String title,
+    required String sub,
+    required VoidCallback onTap,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(12),
+          side: BorderSide(
+            color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+            child: Row(
+              children: [
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: color.withValues(alpha: 0.16),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(icon, color: color, size: 18),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        title,
+                        style: const TextStyle(
+                          fontSize: 12.5,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 1),
+                      Text(
+                        sub,
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: isDark
+                              ? const Color(0xFF94A3B8)
+                              : const Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const Icon(Icons.chevron_right_rounded, size: 18),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildUtilitiesScreen(bool isDark) {
     final cs = Theme.of(context).colorScheme;
     return ListView(
@@ -3117,7 +3666,25 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                   ],
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 6),
+              IconButton.filledTonal(
+                onPressed: _openSyncCenterSheet,
+                tooltip: 'Trung tâm đồng bộ dữ liệu',
+                style: IconButton.styleFrom(
+                  minimumSize: const Size(34, 34),
+                  padding: const EdgeInsets.all(6),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                icon: Icon(
+                  _fullSdbRescanRunning
+                      ? Icons.autorenew_rounded
+                      : Icons.sync_rounded,
+                  size: 18,
+                ),
+              ),
+              const SizedBox(width: 6),
               FilledButton.tonalIcon(
                 onPressed: _openCustomizeUtilitiesSheet,
                 style: FilledButton.styleFrom(
