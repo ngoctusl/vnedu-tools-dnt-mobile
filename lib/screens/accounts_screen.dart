@@ -2649,23 +2649,31 @@ class _AccountsScreenState extends State<AccountsScreen>
           const SizedBox(height: 12),
         ],
 
-        // 4B. PHÂN CÔNG SỔ ĐIỂM (MÔN → LỚP ĐANG DẠY)
+        // 4B. PHÂN CÔNG CHUYÊN MÔN (MÔN → LỚP ĐANG DẠY)
         Card(
           clipBehavior: Clip.antiAlias,
           margin: EdgeInsets.zero,
           child: ExpansionTile(
             shape: const Border(),
             collapsedShape: const Border(),
-            leading: Icon(Icons.school_outlined, color: cs.primary),
+            leading: Container(
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: cs.primary.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Icon(Icons.assignment_ind_outlined, color: cs.primary, size: 20),
+            ),
             title: const Text(
-              'Phân công Sổ điểm (Môn → Lớp dạy)',
+              'Phân công chuyên môn',
               style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
             ),
             subtitle: Text(
               _gradebookTeaching.summaryText(),
               style: const TextStyle(fontSize: 12),
             ),
-            childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+            childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
             children: [
               Builder(
                 builder: (ctx) {
@@ -2745,22 +2753,16 @@ class _AccountsScreenState extends State<AccountsScreen>
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
+                      // Thanh thao tác nhanh: Tự nhận từ LBG + Đặt lại
                       Row(
                         children: [
-                          Expanded(
-                            child: Text(
-                              'Bước 1: Tích các môn dạy. Bước 2: Chạm từng môn để chọn riêng các lớp dạy của môn đó.',
-                              style: TextStyle(
-                                fontSize: 12,
-                                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 6),
-                          TextButton.icon(
-                            style: TextButton.styleFrom(
+                          FilledButton.tonalIcon(
+                            style: FilledButton.styleFrom(
                               visualDensity: VisualDensity.compact,
-                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(9),
+                              ),
                             ),
                             onPressed: () async {
                               final autoMap = <String, Set<String>>{};
@@ -2775,7 +2777,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                               if (autoMap.isEmpty) {
                                 ScaffoldMessenger.of(ctx).showSnackBar(
                                   const SnackBar(
-                                    content: Text('Chưa có dữ liệu LBG/TKB để tự nhận phân công môn → lớp.'),
+                                    content: Text('Chưa có dữ liệu LBG/TKB để tự nhận phân công chuyên môn.'),
                                   ),
                                 );
                                 return;
@@ -2791,53 +2793,71 @@ class _AccountsScreenState extends State<AccountsScreen>
                                 ScaffoldMessenger.of(ctx).showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                      'Đã nhận phân công ${subs.length} môn từ LBG (đúng từng cặp môn → lớp).',
+                                      'Đã nhận phân công chuyên môn ${subs.length} môn từ LBG.',
                                     ),
                                   ),
                                 );
                               }
                             },
                             icon: const Icon(Icons.auto_awesome_rounded, size: 15),
-                            label: const Text('Từ LBG', style: TextStyle(fontSize: 12)),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        children: [
-                          const Text(
-                            '1. Môn tôi đang dạy',
-                            style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
+                            label: const Text(
+                              'Tự nhận từ LBG',
+                              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
                           ),
                           const Spacer(),
                           if (_gradebookTeaching.hasSubjects)
-                            TextButton(
-                              style: TextButton.styleFrom(visualDensity: VisualDensity.compact),
+                            TextButton.icon(
+                              style: TextButton.styleFrom(
+                                visualDensity: VisualDensity.compact,
+                                foregroundColor: cs.onSurfaceVariant,
+                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                              ),
                               onPressed: () => saveMap(const [], const {}),
-                              child: const Text('Bỏ lọc tất cả', style: TextStyle(fontSize: 12)),
+                              icon: const Icon(Icons.restart_alt_rounded, size: 15),
+                              label: const Text('Đặt lại', style: TextStyle(fontSize: 12)),
                             ),
                         ],
                       ),
+                      const SizedBox(height: 10),
+
+                      // Bước 1: Chọn các môn giảng dạy
+                      Row(
+                        children: [
+                          Text(
+                            '1. Môn giảng dạy',
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: cs.onSurface,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            '(${currentSubs.length} môn)',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 7),
                       Wrap(
                         spacing: 6,
                         runSpacing: 6,
                         children: TeacherGradebookService.defaultSubjects.map((mon) {
                           final checked = currentSubs.contains(mon);
                           final cnt = (_gradebookTeaching.subjectClasses[mon] ?? const []).length;
-                          return FilterChip(
-                            label: Text(
-                              checked && cnt > 0 ? '$mon ($cnt)' : mon,
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            selected: checked,
-                            visualDensity: VisualDensity.compact,
-                            onSelected: (v) {
+                          return InkWell(
+                            borderRadius: BorderRadius.circular(10),
+                            onTap: () {
                               final nextSubs = List<String>.from(currentSubs);
                               final nextMap = <String, List<String>>{
                                 for (final e in _gradebookTeaching.subjectClasses.entries)
                                   e.key: List<String>.from(e.value),
                               };
-                              if (v) {
+                              if (!checked) {
                                 if (!nextSubs.contains(mon)) nextSubs.add(mon);
                                 nextMap.putIfAbsent(mon, () => <String>[]);
                                 saveMap(nextSubs, nextMap, focusSub: mon);
@@ -2847,60 +2867,129 @@ class _AccountsScreenState extends State<AccountsScreen>
                                 saveMap(nextSubs, nextMap);
                               }
                             },
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 140),
+                              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                              decoration: BoxDecoration(
+                                color: checked
+                                    ? cs.primary
+                                    : cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: checked
+                                      ? cs.primary
+                                      : cs.outlineVariant.withValues(alpha: 0.55),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    mon,
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: checked ? FontWeight.w700 : FontWeight.w500,
+                                      color: checked ? cs.onPrimary : cs.onSurface,
+                                    ),
+                                  ),
+                                  if (checked && cnt > 0) ...[
+                                    const SizedBox(width: 5),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                                      decoration: BoxDecoration(
+                                        color: cs.onPrimary.withValues(alpha: 0.22),
+                                        borderRadius: BorderRadius.circular(6),
+                                      ),
+                                      child: Text(
+                                        '$cnt',
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w800,
+                                          color: cs.onPrimary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
                           );
                         }).toList(),
                       ),
-                      const SizedBox(height: 12),
+                      const SizedBox(height: 14),
+
+                      // Bước 2: Chọn lớp dạy theo từng môn
                       if (currentSubs.isEmpty)
-                        Text(
-                          'Hãy tích chọn ít nhất 1 môn ở trên để gắn danh sách lớp riêng cho từng môn.',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontStyle: FontStyle.italic,
-                            color: Theme.of(ctx).colorScheme.onSurfaceVariant,
-                          ),
-                        )
-                      else ...[
-                        const Text(
-                          '2. Chọn lớp dạy cho từng môn',
-                          style: TextStyle(fontSize: 13, fontWeight: FontWeight.w700),
-                        ),
-                        const SizedBox(height: 6),
-                        SingleChildScrollView(
-                          scrollDirection: Axis.horizontal,
-                          child: Row(
-                            children: currentSubs.map((mon) {
-                              final isAct = mon == activeSub;
-                              final cnt = (_gradebookTeaching.subjectClasses[mon] ?? const []).length;
-                              return Padding(
-                                padding: const EdgeInsets.only(right: 6),
-                                child: ChoiceChip(
-                                  label: Text(
-                                    '$mon ($cnt)',
-                                    style: TextStyle(
-                                      fontSize: 12,
-                                      fontWeight: isAct ? FontWeight.w800 : FontWeight.w600,
-                                    ),
-                                  ),
-                                  selected: isAct,
-                                  visualDensity: VisualDensity.compact,
-                                  onSelected: (_) {
-                                    setState(() => _activeTeachingSubject = mon);
-                                  },
-                                ),
-                              );
-                            }).toList(),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
                         Container(
                           width: double.infinity,
                           padding: const EdgeInsets.all(10),
                           decoration: BoxDecoration(
-                            color: cs.surfaceContainerHighest.withValues(alpha: 0.35),
+                            color: cs.surfaceContainerHighest.withValues(alpha: 0.3),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            'Chạm vào các môn ở trên để chọn lớp giảng dạy tương ứng cho từng môn.',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        )
+                      else ...[
+                        Text(
+                          '2. Lớp dạy theo từng môn',
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 7),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: currentSubs.map((mon) {
+                            final isAct = mon == activeSub;
+                            final cnt = (_gradebookTeaching.subjectClasses[mon] ?? const []).length;
+                            return InkWell(
+                              borderRadius: BorderRadius.circular(9),
+                              onTap: () => setState(() => _activeTeachingSubject = mon),
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 140),
+                                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: isAct
+                                      ? cs.primary.withValues(alpha: 0.16)
+                                      : Colors.transparent,
+                                  borderRadius: BorderRadius.circular(9),
+                                  border: Border.all(
+                                    width: isAct ? 1.4 : 1,
+                                    color: isAct
+                                        ? cs.primary
+                                        : cs.outlineVariant.withValues(alpha: 0.6),
+                                  ),
+                                ),
+                                child: Text(
+                                  '$mon ($cnt)',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: isAct ? FontWeight.w800 : FontWeight.w600,
+                                    color: isAct ? cs.primary : cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }).toList(),
+                        ),
+                        const SizedBox(height: 8),
+                        Container(
+                          width: double.infinity,
+                          padding: const EdgeInsets.fromLTRB(11, 10, 11, 11),
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerHighest.withValues(alpha: 0.30),
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: cs.primary.withValues(alpha: 0.30),
+                              color: cs.primary.withValues(alpha: 0.28),
                             ),
                           ),
                           child: Column(
@@ -2909,22 +2998,44 @@ class _AccountsScreenState extends State<AccountsScreen>
                               Row(
                                 children: [
                                   Expanded(
-                                    child: Text(
-                                      'Lớp dạy môn $activeSub (${activeClasses.length}/${allClasses.length})',
-                                      style: TextStyle(
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w800,
-                                        color: cs.primary,
-                                      ),
+                                    child: Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            'Môn $activeSub',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w800,
+                                              color: cs.primary,
+                                            ),
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: cs.primary.withValues(alpha: 0.14),
+                                            borderRadius: BorderRadius.circular(6),
+                                          ),
+                                          child: Text(
+                                            '${activeClasses.length}/${allClasses.length} lớp',
+                                            style: TextStyle(
+                                              fontSize: 10.5,
+                                              fontWeight: FontWeight.w800,
+                                              color: cs.primary,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
                                     ),
                                   ),
                                   if (activeClasses.isNotEmpty)
-                                    TextButton(
-                                      style: TextButton.styleFrom(
-                                        visualDensity: VisualDensity.compact,
-                                        padding: const EdgeInsets.symmetric(horizontal: 6),
-                                      ),
-                                      onPressed: () {
+                                    InkWell(
+                                      borderRadius: BorderRadius.circular(6),
+                                      onTap: () {
                                         final nextMap = <String, List<String>>{
                                           for (final e in _gradebookTeaching.subjectClasses.entries)
                                             e.key: List<String>.from(e.value),
@@ -2932,29 +3043,41 @@ class _AccountsScreenState extends State<AccountsScreen>
                                         nextMap[activeSub] = <String>[];
                                         saveMap(currentSubs, nextMap, focusSub: activeSub);
                                       },
-                                      child: const Text('Bỏ hết lớp môn này',
-                                          style: TextStyle(fontSize: 11.5)),
+                                      child: Padding(
+                                        padding: const EdgeInsets.symmetric(
+                                            horizontal: 6, vertical: 3),
+                                        child: Text(
+                                          'Bỏ chọn',
+                                          style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700,
+                                            color: cs.onSurfaceVariant,
+                                          ),
+                                        ),
+                                      ),
                                     ),
                                 ],
                               ),
                               if (allClasses.isEmpty)
                                 Padding(
-                                  padding: const EdgeInsets.only(top: 4),
+                                  padding: const EdgeInsets.only(top: 6),
                                   child: Text(
                                     'Hãy đồng bộ danh sách học sinh hoặc LBG trước để hiện danh sách lớp.',
                                     style: TextStyle(
                                       fontSize: 12,
                                       fontStyle: FontStyle.italic,
-                                      color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                                      color: cs.onSurfaceVariant,
                                     ),
                                   ),
                                 )
                               else
                                 ...gradeKeys.map((gLabel) {
                                   final list = byGrade[gLabel]!;
-                                  final allIn = list.every(activeClasses.contains);
+                                  final selectedInGrade =
+                                      list.where(activeClasses.contains).length;
+                                  final allIn = selectedInGrade == list.length;
                                   return Padding(
-                                    padding: const EdgeInsets.only(top: 6),
+                                    padding: const EdgeInsets.only(top: 9),
                                     child: Column(
                                       crossAxisAlignment: CrossAxisAlignment.start,
                                       children: [
@@ -2965,11 +3088,20 @@ class _AccountsScreenState extends State<AccountsScreen>
                                               style: TextStyle(
                                                 fontSize: 12,
                                                 fontWeight: FontWeight.w700,
-                                                color: Theme.of(ctx).colorScheme.onSurfaceVariant,
+                                                color: cs.onSurface,
                                               ),
                                             ),
-                                            const SizedBox(width: 8),
+                                            const SizedBox(width: 5),
+                                            Text(
+                                              '($selectedInGrade/${list.length})',
+                                              style: TextStyle(
+                                                fontSize: 11,
+                                                color: cs.onSurfaceVariant,
+                                              ),
+                                            ),
+                                            const Spacer(),
                                             InkWell(
+                                              borderRadius: BorderRadius.circular(6),
                                               onTap: () {
                                                 final nextCls = Set<String>.from(activeClasses);
                                                 if (allIn) {
@@ -2978,49 +3110,92 @@ class _AccountsScreenState extends State<AccountsScreen>
                                                   nextCls.addAll(list);
                                                 }
                                                 final nextMap = <String, List<String>>{
-                                                  for (final e in _gradebookTeaching.subjectClasses.entries)
+                                                  for (final e
+                                                      in _gradebookTeaching.subjectClasses.entries)
                                                     e.key: List<String>.from(e.value),
                                                 };
                                                 nextMap[activeSub] = nextCls.toList();
                                                 saveMap(currentSubs, nextMap, focusSub: activeSub);
                                               },
-                                              child: Text(
-                                                allIn ? 'Bỏ cả khối' : 'Chọn cả khối',
-                                                style: TextStyle(
-                                                  fontSize: 11.5,
-                                                  fontWeight: FontWeight.w700,
-                                                  color: cs.primary,
+                                              child: Padding(
+                                                padding: const EdgeInsets.symmetric(
+                                                    horizontal: 6, vertical: 2),
+                                                child: Text(
+                                                  allIn ? 'Bỏ cả khối' : 'Chọn cả khối',
+                                                  style: TextStyle(
+                                                    fontSize: 11.5,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: cs.primary,
+                                                  ),
                                                 ),
                                               ),
                                             ),
                                           ],
                                         ),
-                                        const SizedBox(height: 4),
-                                        Wrap(
-                                          spacing: 6,
-                                          runSpacing: 6,
-                                          children: list.map((c) {
+                                        const SizedBox(height: 5),
+                                        GridView.builder(
+                                          shrinkWrap: true,
+                                          physics: const NeverScrollableScrollPhysics(),
+                                          itemCount: list.length,
+                                          gridDelegate:
+                                              const SliverGridDelegateWithFixedCrossAxisCount(
+                                            crossAxisCount: 5,
+                                            mainAxisSpacing: 6,
+                                            crossAxisSpacing: 6,
+                                            childAspectRatio: 2.15,
+                                          ),
+                                          itemBuilder: (_, idx) {
+                                            final c = list[idx];
                                             final checked = activeClasses.contains(c);
-                                            return FilterChip(
-                                              label: Text(c, style: const TextStyle(fontSize: 12)),
-                                              selected: checked,
-                                              visualDensity: VisualDensity.compact,
-                                              onSelected: (v) {
+                                            return InkWell(
+                                              borderRadius: BorderRadius.circular(9),
+                                              onTap: () {
                                                 final nextCls = List<String>.from(activeClasses);
-                                                if (v) {
+                                                if (!checked) {
                                                   if (!nextCls.contains(c)) nextCls.add(c);
                                                 } else {
                                                   nextCls.remove(c);
                                                 }
                                                 final nextMap = <String, List<String>>{
-                                                  for (final e in _gradebookTeaching.subjectClasses.entries)
+                                                  for (final e
+                                                      in _gradebookTeaching.subjectClasses.entries)
                                                     e.key: List<String>.from(e.value),
                                                 };
                                                 nextMap[activeSub] = nextCls;
                                                 saveMap(currentSubs, nextMap, focusSub: activeSub);
                                               },
+                                              child: AnimatedContainer(
+                                                duration: const Duration(milliseconds: 120),
+                                                alignment: Alignment.center,
+                                                decoration: BoxDecoration(
+                                                  color: checked
+                                                      ? cs.primary
+                                                      : cs.surface.withValues(alpha: 0.65),
+                                                  borderRadius: BorderRadius.circular(9),
+                                                  border: Border.all(
+                                                    color: checked
+                                                        ? cs.primary
+                                                        : cs.outlineVariant
+                                                            .withValues(alpha: 0.55),
+                                                  ),
+                                                ),
+                                                child: Text(
+                                                  c,
+                                                  maxLines: 1,
+                                                  overflow: TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 12,
+                                                    fontWeight: checked
+                                                        ? FontWeight.w800
+                                                        : FontWeight.w600,
+                                                    color: checked
+                                                        ? cs.onPrimary
+                                                        : cs.onSurface,
+                                                  ),
+                                                ),
+                                              ),
                                             );
-                                          }).toList(),
+                                          },
                                         ),
                                       ],
                                     ),
