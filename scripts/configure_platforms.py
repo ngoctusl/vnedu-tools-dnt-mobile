@@ -6030,6 +6030,7 @@ class FaceEmbedder(context: Context) {
     private val onnxPaths = HashMap<String, String>()
     private var reusableNchwBuf: FloatArray? = null
     private var reusableScrfdBuf: FloatArray? = null
+    private var reusableBatchBuf: FloatArray? = null
 
     private val accurateDetector: FaceDetector by lazy {
         val opts = FaceDetectorOptions.Builder()
@@ -6645,7 +6646,9 @@ class FaceEmbedder(context: Context) {
         var tensor: OnnxTensor? = null
         var result: OrtSession.Result? = null
         return try {
-            val data = FloatArray(batchSize * stridePerSample)
+            val neededBatch = batchSize * stridePerSample
+            val data = reusableBatchBuf?.takeIf { it.size == neededBatch }
+                ?: FloatArray(neededBatch).also { reusableBatchBuf = it }
             for (b in 0 until batchSize) {
                 val pixels = pixelsList[b]
                 val base = b * stridePerSample
@@ -6829,17 +6832,39 @@ class FaceEmbedder(context: Context) {
                 }
             }
             val px = arcAlignedPixels ?: continue
-            val v1 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, false) ?: continue
             if (!useFlipTta) {
+                val v1 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, false) ?: continue
                 out[spec.id] = v1
             } else {
-                val v2 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, true)
-                if (v2 != null && v2.size == v1.size) {
-                    val merged = FloatArray(v1.size)
-                    for (i in v1.indices) merged[i] = v1[i] + v2[i]
-                    out[spec.id] = l2Normalize(merged)
+                // Gộp [ảnh gốc + ảnh lật ngang] vào 1 lượt Batch=2 ONNX (giảm gần nửa thời gian nạp mẫu ảnh thẻ)
+                val pxFlip = IntArray(112 * 112)
+                for (y in 0 until 112) {
+                    val rowOff = y * 112
+                    for (x in 0 until 112) {
+                        pxFlip[rowOff + x] = px[rowOff + (111 - x)]
+                    }
+                }
+                val pair = runOnnxArcFaceBatchInference(env, session, spec.id, listOf(px, pxFlip), 112, 112, false)
+                if (pair != null && pair.size == 2 && pair[0] != null) {
+                    val v1 = pair[0]!!
+                    val v2 = pair[1]
+                    if (v2 != null && v2.size == v1.size) {
+                        val merged = FloatArray(v1.size)
+                        for (i in v1.indices) merged[i] = v1[i] + v2[i]
+                        out[spec.id] = l2Normalize(merged)
+                    } else {
+                        out[spec.id] = v1
+                    }
                 } else {
-                    out[spec.id] = v1
+                    val v1 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, false) ?: continue
+                    val v2 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, true)
+                    if (v2 != null && v2.size == v1.size) {
+                        val merged = FloatArray(v1.size)
+                        for (i in v1.indices) merged[i] = v1[i] + v2[i]
+                        out[spec.id] = l2Normalize(merged)
+                    } else {
+                        out[spec.id] = v1
+                    }
                 }
             }
         }
@@ -6873,6 +6898,27 @@ class FaceEmbedder(context: Context) {
             scaled
         } else {
             rawBmp
+        }
+
+        // Ưu tiên SCRFD-10G (320x320, ~20ms) để đồng nhất 100% hệ 5 điểm mốc với lúc quét ảnh lớp; fallback ML Kit nếu chưa tải
+        val scrfdPath = try {
+            CoreAiModelManager.ensureModel(appCtx, CoreAiModelManager.MODEL_SCRFD_10G, allowDownload = false)?.absolutePath
+        } catch (_: Throwable) {
+            null
+        }
+        if (!scrfdPath.isNullOrBlank()) {
+            try {
+                val scrfdFaces = detectFacesScrfd(workBmp, scrfdPath, "scrfd_10g", scoreThresh = 0.30f, nmsThresh = 0.40f, inSize = 320)
+                val bestScrfd = scrfdFaces.maxByOrNull { it.box.width() * it.box.height() }
+                if (bestScrfd != null) {
+                    val res = extractEmbeddingsMulti(workBmp, null, specs, useFlipTta = true, faceRect = bestScrfd.box, kps5 = bestScrfd.kps5)
+                    if (res.isNotEmpty()) {
+                        try { workBmp.recycle() } catch (_: Throwable) {}
+                        onComplete(res)
+                        return
+                    }
+                }
+            } catch (_: Throwable) {}
         }
 
         try {
@@ -8454,6 +8500,7 @@ class FaceScanActivity : ComponentActivity() {
             "arcface_mbf" -> Triple(0.36f, 0.48f, 0.62f)
             "ghostfacenet_v2" -> Triple(0.34f, 0.46f, 0.60f)
             "edgeface_s", "edgeface_xs" -> Triple(0.32f, 0.44f, 0.58f)
+            "adaface_ir101_wf12m" -> Triple(0.25f, 0.37f, 0.51f)
             "adaface_ir50", "adaface_ir50_wf4m" -> Triple(0.26f, 0.38f, 0.52f)
             "adaface_ir18_wf4m" -> Triple(0.28f, 0.40f, 0.54f)
             else -> Triple(0.28f, 0.40f, 0.54f)
@@ -8583,9 +8630,9 @@ class FaceScanActivity : ComponentActivity() {
         if (modelCount < 2 || faceMinDim <= 0) return model.weight
         // Với khuôn mặt nhỏ/xa bàn cuối (< 68px), ưu tiên trọng số cho AdaFace Pro (chuyên ảnh mờ/nhỏ)
         return when {
-            faceMinDim <= 68 && (model.id == "adaface_ir50_wf4m" || model.id == "adaface_ir50") -> model.weight * 1.45f
+            faceMinDim <= 68 && (model.id == "adaface_ir101_wf12m" || model.id == "adaface_ir50_wf4m" || model.id == "adaface_ir50") -> model.weight * 1.50f
             faceMinDim <= 68 && model.id == "arcface_mbf" -> model.weight * 0.78f
-            faceMinDim in 69..95 && (model.id == "adaface_ir50_wf4m" || model.id == "adaface_ir50") -> model.weight * 1.20f
+            faceMinDim in 69..95 && (model.id == "adaface_ir101_wf12m" || model.id == "adaface_ir50_wf4m" || model.id == "adaface_ir50") -> model.weight * 1.22f
             else -> model.weight
         }
     }
@@ -8593,7 +8640,9 @@ class FaceScanActivity : ComponentActivity() {
     private fun matchTopCandidatesMulti(
         vecsByModel: Map<String, FloatArray>,
         excludedStudentKeys: Set<String> = emptySet(),
-        faceMinDim: Int = 0
+        faceMinDim: Int = 0,
+        dominantClass: String = "",
+        maxCandidates: Int = 3
     ): Triple<Boolean, List<CandidateMatch>, Float> {
         val curStudents = students
         if (curStudents.isEmpty() || vecsByModel.isEmpty()) return Triple(false, emptyList(), -1f)
@@ -8639,6 +8688,7 @@ class FaceScanActivity : ComponentActivity() {
         var s2 = -1f
         var top3: StudentEntry? = null
         var s3 = -1f
+        val extraTopPool = if (maxCandidates > 3) ArrayList<CandidateMatch>(16) else ArrayList(0)
 
         for (sIdx in curStudents.indices) {
             val st = curStudents[sIdx]
@@ -8663,7 +8713,17 @@ class FaceScanActivity : ComponentActivity() {
                 }
             }
             if (wSum <= 0f) continue
-            val combined = scoreSum / wSum
+            val baseCombined = scoreSum / wSum
+            // Ưu tiên nhẹ (+0.045) cho học sinh thuộc lớp chiếm ưu thế trong cùng ảnh lớp (chế độ Toàn trường)
+            val classBonus = if (dominantClass.isNotEmpty() && st.lop.equals(dominantClass, ignoreCase = true) && baseCombined >= 0.50f) {
+                0.045f
+            } else {
+                0f
+            }
+            val combined = (baseCombined + classBonus).coerceAtMost(0.99f)
+            if (maxCandidates > 3 && combined >= 0.50f) {
+                extraTopPool.add(CandidateMatch(st.hoTen, st.lop, combined))
+            }
             when {
                 combined > s1 -> {
                     top3 = top2; s3 = s2
@@ -8703,15 +8763,26 @@ class FaceScanActivity : ComponentActivity() {
         }
 
         val list = mutableListOf<CandidateMatch>()
-        list.add(CandidateMatch(top1.hoTen, top1.lop, s1))
-        if (top2 != null && s2 >= 0.55f && (s1 - s2) <= 0.14f) {
-            list.add(CandidateMatch(top2.hoTen, top2.lop, s2))
-        }
-        if (top3 != null && s3 >= 0.52f && (s1 - s3) <= 0.16f) {
-            list.add(CandidateMatch(top3.hoTen, top3.lop, s3))
+        if (maxCandidates > 3 && extraTopPool.isNotEmpty()) {
+            extraTopPool.sortByDescending { it.score }
+            val limitK = min(maxCandidates, extraTopPool.size)
+            for (k in 0 until limitK) {
+                list.add(extraTopPool[k])
+            }
+        } else {
+            list.add(CandidateMatch(top1.hoTen, top1.lop, s1))
+            if (top2 != null && s2 >= 0.55f && (s1 - s2) <= 0.14f) {
+                list.add(CandidateMatch(top2.hoTen, top2.lop, s2))
+            }
+            if (top3 != null && s3 >= 0.52f && (s1 - s3) <= 0.16f) {
+                list.add(CandidateMatch(top3.hoTen, top3.lop, s3))
+            }
         }
 
-        var isCertain = (s1 >= 0.88f && margin >= 0.04f) || (s1 >= 0.78f && margin >= 0.07f)
+        // Nới nhẹ ngưỡng cho mặt nhỏ/xa bàn cuối khi độ tách biệt Top-1/Top-2 rất rõ ràng (margin >= 0.14)
+        var isCertain = (s1 >= 0.88f && margin >= 0.04f) ||
+            (s1 >= 0.78f && margin >= 0.07f) ||
+            (faceMinDim in 1..72 && s1 >= 0.72f && margin >= 0.14f)
 
         if (isCertain && ensembleMode && vecsByModel.size >= 2) {
             val needAgree = if (vecsByModel.size == 2) 2 else ((vecsByModel.size + 1) / 2)
@@ -8881,11 +8952,30 @@ class FaceScanActivity : ComponentActivity() {
         }
         if (scrfdDetectorPath.isNotEmpty()) {
             try {
-                val scrfdFaces = embedder?.detectFacesScrfd(bmp, scrfdDetectorPath, scrfdDetectorId.ifEmpty { "scrfd_10g" }) ?: emptyList()
+                val detId = scrfdDetectorId.ifEmpty { "scrfd_10g" }
+                val scrfdFaces = embedder?.detectFacesScrfd(bmp, scrfdDetectorPath, detId) ?: emptyList()
                 for (sf in scrfdFaces) {
                     merged.add(DetectedFaceRef(sf.box, null, sf.kps5))
                 }
-                // SCRFD-10G bắt cả mặt bàn cuối + trả sẵn 5 điểm mốc chuẩn ArcFace trong 1 lượt (~70ms) -> bỏ qua 5 lượt ML Kit!
+                // Tầng 2 siêu nhanh (~55ms): quét thêm dải 55% phía trên ảnh (dãy bàn cuối) để phóng to gấp ~2x mặt nhỏ < 20px
+                if (bmp.width >= 900 && bmp.height >= 640) {
+                    val stripH = (bmp.height * 0.56f).toInt().coerceAtLeast(320).coerceAtMost(bmp.height)
+                    var topStrip: Bitmap? = null
+                    try {
+                        topStrip = Bitmap.createBitmap(bmp, 0, 0, bmp.width, stripH)
+                        val stripFaces = embedder?.detectFacesScrfd(topStrip, scrfdDetectorPath, detId, scoreThresh = 0.38f) ?: emptyList()
+                        for (sf in stripFaces) {
+                            val dup = merged.any { computeRectIoU(it.box, sf.box) > 0.34f }
+                            if (!dup) {
+                                merged.add(DetectedFaceRef(sf.box, null, sf.kps5))
+                            }
+                        }
+                    } catch (_: Throwable) {
+                    } finally {
+                        try { topStrip?.recycle() } catch (_: Throwable) {}
+                    }
+                }
+                // SCRFD-10G 2 tầng bắt sạch từ bàn đầu đến bàn cuối + trả sẵn 5 điểm mốc chuẩn ArcFace -> bỏ qua 5 lượt ML Kit!
                 if (merged.isNotEmpty()) {
                     return merged.sortedByDescending { it.box.width() * it.box.height() }.take(45)
                 }
@@ -8978,6 +9068,63 @@ class FaceScanActivity : ComponentActivity() {
         return merged.sortedByDescending { it.box.width() * it.box.height() }.take(45)
     }
 
+    /**
+     * Thuật toán Hungarian (Kuhn-Munkres) tìm phép ghép 1-1 tối đa tổng trọng số trong O(N^2 * M).
+     * Với N <= 45 khuôn mặt trong ảnh lớp, thời gian chạy < 0.5ms.
+     */
+    private fun solveHungarianMaxWeight(weights: Array<DoubleArray>, n: Int, m: Int): IntArray {
+        val u = DoubleArray(n + 1)
+        val v = DoubleArray(m + 1)
+        val p = IntArray(m + 1)
+        val way = IntArray(m + 1)
+        for (i in 1..n) {
+            p[0] = i
+            var j0 = 0
+            val minv = DoubleArray(m + 1) { Double.POSITIVE_INFINITY }
+            val used = BooleanArray(m + 1)
+            do {
+                used[j0] = true
+                val i0 = p[j0]
+                var delta = Double.POSITIVE_INFINITY
+                var j1 = 0
+                for (j in 1..m) {
+                    if (!used[j]) {
+                        val cur = -weights[i0 - 1][j - 1] - u[i0] - v[j]
+                        if (cur < minv[j]) {
+                            minv[j] = cur
+                            way[j] = j0
+                        }
+                        if (minv[j] < delta) {
+                            delta = minv[j]
+                            j1 = j
+                        }
+                    }
+                }
+                for (j in 0..m) {
+                    if (used[j]) {
+                        u[p[j]] += delta
+                        v[j] -= delta
+                    } else {
+                        minv[j] -= delta
+                    }
+                }
+                j0 = j1
+            } while (p[j0] != 0)
+            do {
+                val j1 = way[j0]
+                p[j0] = p[j1]
+                j0 = j1
+            } while (j0 != 0)
+        }
+        val ans = IntArray(n) { -1 }
+        for (j in 1..m) {
+            if (p[j] in 1..n) {
+                ans[p[j] - 1] = j - 1
+            }
+        }
+        return ans
+    }
+
     private fun buildOverlayFacesForVecs(
         faces: List<DetectedFaceRef>,
         faceVecsList: List<MutableMap<String, FloatArray>>
@@ -8999,61 +9146,127 @@ class FaceScanActivity : ComponentActivity() {
                 }
             }
 
-            // Khử trùng tên 1-1 toàn ảnh lớp: 1 học sinh chỉ xuất hiện tối đa 1 lần trong cùng bức ảnh
-            if (n >= 2) {
-                val claimedCertain = HashSet<String>()
-                val lockedFace = BooleanArray(n)
-                for (round in 0 until 3) {
-                    val certainOrder = (0 until n)
-                        .filter { !lockedFace[it] && isCertainArr[it] && candsArr[it].isNotEmpty() }
-                        .sortedByDescending { scoreArr[it] }
-                    var newlyLocked = 0
-                    val conflicted = ArrayList<Int>()
-                    for (i in certainOrder) {
-                        val best = candsArr[i].first()
-                        val key = studentUniqueKey(best.hoTen, best.lop)
-                        if (key !in claimedCertain) {
-                            claimedCertain.add(key)
-                            lockedFace[i] = true
-                            newlyLocked++
-                        } else {
-                            conflicted.add(i)
+            // Bước 1: Tự nhận diện Lớp chiếm ưu thế (Dominant-Class Prior) khi đang quét chế độ Toàn trường
+            var dominantClass = ""
+            if (classFilter.isEmpty() && n >= 5) {
+                val classCounts = HashMap<String, Int>()
+                var totalCertain = 0
+                for (i in 0 until n) {
+                    if (isCertainArr[i]) {
+                        val lop = candsArr[i].firstOrNull()?.lop?.trim().orEmpty()
+                        if (lop.isNotEmpty()) {
+                            classCounts[lop] = (classCounts[lop] ?: 0) + 1
+                            totalCertain++
                         }
                     }
-                    // Chấm lại các mặt bị trùng tên với học sinh đã khóa chắc chắn để tự động cứu mặt bàn cuối
-                    var rematchedAny = false
-                    for (i in 0 until n) {
-                        if (lockedFace[i] || faceVecsList[i].isEmpty()) continue
-                        val topKey = candsArr[i].firstOrNull()?.let { studentUniqueKey(it.hoTen, it.lop) }
-                        if (i in conflicted || (topKey != null && topKey in claimedCertain)) {
-                            val fMinDim = min(faces[i].box.width(), faces[i].box.height())
-                            val (cert, topList, topScore) = matchTopCandidatesMulti(faceVecsList[i], claimedCertain, fMinDim)
-                            isCertainArr[i] = cert
-                            candsArr[i] = topList
-                            scoreArr[i] = topScore
-                            rematchedAny = true
-                        }
-                    }
-                    if (newlyLocked == 0 && !rematchedAny) break
                 }
-
-                // Khử trùng thêm cho các nhãn nghi ngờ (cam) để không 2 mặt cùng gợi ý 1 học sinh
-                val claimedAll = HashSet<String>(claimedCertain)
-                val suspectOrder = (0 until n)
-                    .filter { !lockedFace[it] && candsArr[it].isNotEmpty() }
-                    .sortedByDescending { scoreArr[it] }
-                for (i in suspectOrder) {
-                    val best = candsArr[i].firstOrNull() ?: continue
-                    val key = studentUniqueKey(best.hoTen, best.lop)
-                    if (key !in claimedAll) {
-                        claimedAll.add(key)
-                    } else if (faceVecsList[i].isNotEmpty()) {
+                val topClassEntry = classCounts.maxByOrNull { it.value }
+                if (topClassEntry != null && topClassEntry.value >= 4 &&
+                    topClassEntry.value.toFloat() >= totalCertain.toFloat() * 0.65f
+                ) {
+                    dominantClass = topClassEntry.key
+                    // Chấm lại các mặt chưa chắc chắn với ưu tiên lớp chiếm ưu thế để cứu mặt bàn cuối
+                    for (i in 0 until n) {
+                        if (isCertainArr[i] || faceVecsList[i].isEmpty()) continue
                         val fMinDim = min(faces[i].box.width(), faces[i].box.height())
-                        val (cert, topList, topScore) = matchTopCandidatesMulti(faceVecsList[i], claimedAll, fMinDim)
+                        val (cert, topList, topScore) = matchTopCandidatesMulti(
+                            faceVecsList[i],
+                            faceMinDim = fMinDim,
+                            dominantClass = dominantClass
+                        )
                         isCertainArr[i] = cert
                         candsArr[i] = topList
                         scoreArr[i] = topScore
-                        topList.firstOrNull()?.let { claimedAll.add(studentUniqueKey(it.hoTen, it.lop)) }
+                    }
+                }
+            }
+
+            // Bước 2: Ghép cặp 1-1 tối ưu toàn cục bằng thuật toán Hungarian (Kuhn-Munkres, < 0.5ms cho <= 45 mặt)
+            if (n >= 2) {
+                val poolList = Array<List<CandidateMatch>>(n) { emptyList() }
+                val activeRows = ArrayList<Int>(n)
+                val studentKeyToCol = LinkedHashMap<String, Int>()
+                val colToCand = ArrayList<CandidateMatch>()
+
+                for (i in 0 until n) {
+                    if (faceVecsList[i].isEmpty()) continue
+                    val fMinDim = min(faces[i].box.width(), faces[i].box.height())
+                    val (_, topK, _) = matchTopCandidatesMulti(
+                        faceVecsList[i],
+                        faceMinDim = fMinDim,
+                        dominantClass = dominantClass,
+                        maxCandidates = 8
+                    )
+                    if (topK.isNotEmpty()) {
+                        poolList[i] = topK
+                        activeRows.add(i)
+                        for (c in topK) {
+                            val k = studentUniqueKey(c.hoTen, c.lop)
+                            if (k !in studentKeyToCol) {
+                                studentKeyToCol[k] = colToCand.size
+                                colToCand.add(c)
+                            }
+                        }
+                    }
+                }
+
+                val numRows = activeRows.size
+                val numCols = colToCand.size
+                if (numRows >= 2 && numCols >= 1) {
+                    // Mở rộng thêm numRows cột "không gán" (trọng số 0) để Hungarian luôn có lời giải hợp lệ ngay cả khi numCols < numRows
+                    val totalCols = numCols + numRows
+                    val weights = Array(numRows) { DoubleArray(totalCols) { 0.0 } }
+                    for (r in 0 until numRows) {
+                        val faceIdx = activeRows[r]
+                        for (c in poolList[faceIdx]) {
+                            val col = studentKeyToCol[studentUniqueKey(c.hoTen, c.lop)] ?: continue
+                            if (c.score >= 0.56f) {
+                                // Thưởng nhẹ trọng số cho ca chắc chắn để ưu tiên giữ chắc chắn khi tổng điểm xấp xỉ
+                                val bonus = if (isCertainArr[faceIdx] && c == poolList[faceIdx].first()) 0.08 else 0.0
+                                weights[r][col] = c.score.toDouble() + bonus
+                            }
+                        }
+                    }
+
+                    val assignment = solveHungarianMaxWeight(weights, numRows, totalCols)
+                    val claimedKeys = HashSet<String>(numRows)
+                    for (r in 0 until numRows) {
+                        val faceIdx = activeRows[r]
+                        val assignedCol = assignment[r]
+                        if (assignedCol in 0 until numCols && weights[r][assignedCol] > 0.0) {
+                            val assignedBase = colToCand[assignedCol]
+                            val assignedKey = studentUniqueKey(assignedBase.hoTen, assignedBase.lop)
+                            claimedKeys.add(assignedKey)
+                            val matchedCand = poolList[faceIdx].firstOrNull {
+                                studentUniqueKey(it.hoTen, it.lop) == assignedKey
+                            } ?: continue
+                            val altCands = poolList[faceIdx].filter {
+                                studentUniqueKey(it.hoTen, it.lop) != assignedKey
+                            }
+                            val secondScore = altCands.firstOrNull()?.score ?: 0f
+                            val margin = matchedCand.score - secondScore
+                            val fMinDim = min(faces[faceIdx].box.width(), faces[faceIdx].box.height())
+
+                            val finalList = mutableListOf(matchedCand)
+                            for (alt in altCands.take(2)) {
+                                if (alt.score >= 0.54f && (matchedCand.score - alt.score) <= 0.16f) {
+                                    finalList.add(alt)
+                                }
+                            }
+                            candsArr[faceIdx] = finalList
+                            scoreArr[faceIdx] = matchedCand.score
+                            val wasTop1 = candsArr[faceIdx].isNotEmpty() &&
+                                studentUniqueKey(matchedCand.hoTen, matchedCand.lop) ==
+                                studentUniqueKey(poolList[faceIdx].first().hoTen, poolList[faceIdx].first().lop)
+                            val promoteCertain = (matchedCand.score >= 0.88f && margin >= 0.04f) ||
+                                (matchedCand.score >= 0.78f && margin >= 0.07f) ||
+                                (fMinDim in 1..72 && matchedCand.score >= 0.72f && margin >= 0.14f)
+                            isCertainArr[faceIdx] = if (wasTop1) (isCertainArr[faceIdx] || promoteCertain) else promoteCertain
+                        } else {
+                            isCertainArr[faceIdx] = false
+                            candsArr[faceIdx] = emptyList()
+                            scoreArr[faceIdx] = -1f
+                        }
                     }
                 }
             }
@@ -9669,7 +9882,7 @@ class FaceScanActivity : ComponentActivity() {
         val wantCapture = captureRequested.compareAndSet(true, false)
         val now = System.currentTimeMillis()
         val fastId = fastPrimaryModel().id
-        val isHeavyLive = fastId == "adaface_ir50_wf4m" || fastId == "adaface_ir50" || fastId == "adaface_ir18_wf4m" || fastId == "arcface_r50" || fastId == "arcface_r100" || fastId == "auraface_v1"
+        val isHeavyLive = fastId == "adaface_ir101_wf12m" || fastId == "adaface_ir50_wf4m" || fastId == "adaface_ir50" || fastId == "adaface_ir18_wf4m" || fastId == "arcface_r50" || fastId == "arcface_r100" || fastId == "auraface_v1"
         val frameGap = if (isHeavyLive) 420L else 85L
         if (!wantCapture && (now - lastFrameMs < frameGap || !isProcessing.compareAndSet(false, true))) {
             imageProxy.close()
@@ -9710,6 +9923,101 @@ class FaceScanActivity : ComponentActivity() {
 
         val imgW = uprightBmp.width
         val imgH = uprightBmp.height
+
+        // Nếu đã có SCRFD-10G -> quét camera trực tiếp bằng SCRFD (320x320, ~25ms) + Batch ONNX cho tối đa 6 mặt
+        if (scrfdDetectorPath.isNotEmpty()) {
+            try {
+                val scrfdFaces = emb.detectFacesScrfd(
+                    uprightBmp,
+                    scrfdDetectorPath,
+                    scrfdDetectorId.ifEmpty { "scrfd_10g" },
+                    scoreThresh = 0.45f,
+                    nmsThresh = 0.40f,
+                    inSize = 320
+                )
+                val results = mutableListOf<OverlayFace>()
+                val limited = scrfdFaces.sortedByDescending { it.box.width() * it.box.height() }.take(6)
+                val frameNow = System.currentTimeMillis()
+                val validIdx = ArrayList<Int>(limited.size)
+                val batchInputs = ArrayList<FaceEmbedder.BatchFaceInput>(limited.size)
+                for (i in limited.indices) {
+                    val box = limited[i].box
+                    if (min(box.width(), box.height()) < 18) {
+                        results.add(
+                            OverlayFace(
+                                left = box.left.toFloat(),
+                                top = box.top.toFloat(),
+                                right = box.right.toFloat(),
+                                bottom = box.bottom.toFloat(),
+                                hoTen = null,
+                                lop = null,
+                                score = -1f,
+                                qualityHint = "Đưa lại gần hơn"
+                            )
+                        )
+                    } else if (students.isNotEmpty()) {
+                        validIdx.add(i)
+                        batchInputs.add(FaceEmbedder.BatchFaceInput(null, box, limited[i].kps5))
+                    } else {
+                        results.add(
+                            OverlayFace(
+                                left = box.left.toFloat(),
+                                top = box.top.toFloat(),
+                                right = box.right.toFloat(),
+                                bottom = box.bottom.toFloat(),
+                                hoTen = null,
+                                lop = null,
+                                score = -1f
+                            )
+                        )
+                    }
+                }
+                if (batchInputs.isNotEmpty()) {
+                    val fastModel = fastPrimaryModel()
+                    val fastSpec = FaceEmbedder.ModelSpec(fastModel.id, fastModel.filePath)
+                    val batchVecs = emb.extractBatchEmbeddings(uprightBmp, batchInputs, fastSpec, useFlipTta = false)
+                    for (k in validIdx.indices) {
+                        val box = limited[validIdx[k]].box
+                        val fastVec = batchVecs.getOrNull(k)
+                        var isCertain = false
+                        var cands: List<CandidateMatch> = emptyList()
+                        var bestScore = -1f
+                        if (fastVec != null) {
+                            val smoothed = smoothLiveEmbeddings(box, mapOf(fastModel.id to fastVec), frameNow)
+                            val (cert, topList, topScore) = matchTopCandidatesMulti(smoothed, faceMinDim = min(box.width(), box.height()))
+                            isCertain = cert
+                            cands = topList
+                            bestScore = topScore
+                        }
+                        val best = cands.firstOrNull()
+                        results.add(
+                            OverlayFace(
+                                left = box.left.toFloat(),
+                                top = box.top.toFloat(),
+                                right = box.right.toFloat(),
+                                bottom = box.bottom.toFloat(),
+                                hoTen = best?.hoTen,
+                                lop = best?.lop,
+                                score = bestScore,
+                                isCertain = isCertain,
+                                candidates = cands
+                            )
+                        )
+                    }
+                }
+                try { uprightBmp.recycle() } catch (_: Throwable) {}
+                runOnUiThread {
+                    if (!isFrozen.get()) {
+                        applyOverlayAndChips(results, imgW, imgH, true)
+                    }
+                }
+                isProcessing.set(false)
+                return
+            } catch (_: Throwable) {
+                // Fallback mượt sang ML Kit nếu có lỗi tức thời
+            }
+        }
+
         val inputImg = InputImage.fromBitmap(uprightBmp, 0)
 
         det.process(inputImg)

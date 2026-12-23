@@ -90,7 +90,9 @@ class FaceEmbeddingEntry {
   final List<double> emb;
   final Map<String, List<double>> embs;
   final Map<String, List<List<double>>> extraEmbs;
+  static const int currentAlignVer = 2; // v2 = SCRFD-10G + FP32 chuẩn đồng nhất
   final String photoUrl; // URL/tên file ảnh trên vnEdu để phát hiện khi ảnh thay đổi
+  final int alignVer;
 
   const FaceEmbeddingEntry({
     required this.key,
@@ -100,6 +102,7 @@ class FaceEmbeddingEntry {
     this.embs = const {},
     this.extraEmbs = const {},
     this.photoUrl = '',
+    this.alignVer = currentAlignVer,
   });
 
   Map<String, List<double>> get effectiveEmbs {
@@ -124,6 +127,7 @@ class FaceEmbeddingEntry {
         if (embs.isNotEmpty) 'embs': embs,
         if (extraEmbs.isNotEmpty) 'extraEmbs': extraEmbs,
         if (photoUrl.isNotEmpty) 'photoUrl': photoUrl,
+        'alignVer': alignVer,
       };
 
   static FaceEmbeddingEntry? fromJson(Map<String, dynamic> m) {
@@ -197,6 +201,9 @@ class FaceEmbeddingEntry {
       embs: embsMap,
       extraEmbs: extraMap,
       photoUrl: photoUrl,
+      alignVer: (m['alignVer'] is int)
+          ? (m['alignVer'] as int)
+          : (int.tryParse('${m['alignVer'] ?? 1}') ?? 1),
     );
   }
 }
@@ -297,17 +304,17 @@ class FaceRecognitionService {
       downloadUrl: '',
     ),
     FaceModelInfo(
-      id: 'adaface_ir50_wf4m',
+      id: 'adaface_ir101_wf12m',
       name: 'Pro',
       shortName: 'Pro',
-      badge: 'Chuẩn nhất • Ảnh mờ/Xa',
+      badge: 'SOTA • 12M khuôn mặt',
       description:
-          'Nhận diện khuôn mặt Á Đông chuẩn nhất (WebFace4M) kiêm xử lý ảnh mờ, học sinh ngồi xa và ngược sáng (AdaFace IR-50 nén FP16 ~87 MB).',
-      sizeMb: 87.0,
+          'Nhận diện khuôn mặt chuẩn cao nhất (AdaFace IR-101 WebFace12M, ~130 MB FP16), chuyên trị ảnh mờ, học sinh ngồi bàn cuối và ngược sáng.',
+      sizeMb: 130.0,
       builtIn: false,
-      weight: 0.68,
+      weight: 0.74,
       downloadUrl:
-          'https://github.com/ngoctusl/plugin-Vnedu-Tools/releases/download/models/adaface_ir50_webface4m_fp16.onnx',
+          'https://github.com/ngoctusl/plugin-Vnedu-Tools/releases/download/models/adaface_ir101_webface12m_fp16.onnx',
     ),
   ];
 
@@ -1408,7 +1415,9 @@ class FaceRecognitionService {
     for (final st in students) {
       final key = makeKey(st.hoTen, st.lop);
       final existing = store[key];
-      if (existing != null && existing.hasAllModels(activeIds)) {
+      if (existing != null &&
+          existing.alignVer >= FaceEmbeddingEntry.currentAlignVer &&
+          existing.hasAllModels(activeIds)) {
         skippedExisting++;
         continue;
       }
@@ -1448,6 +1457,7 @@ class FaceRecognitionService {
     int noPhotoOrFace = 0;
     int unsaved = 0;
 
+    await StudentAvatarCache.instance.ensureLoaded();
     try {
       for (final st in pending) {
         if (_bgCancelRequested || _manualIndexingActive) break;
@@ -1460,8 +1470,37 @@ class FaceRecognitionService {
           currentName: st.hoTen,
         );
 
+        var usedLocalCache = false;
         try {
-          final entry = await _fetchAndExtractOne(
+          FaceEmbeddingEntry? entry;
+          final prevExisting = store[key];
+          final cachedAvatar = StudentAvatarCache.instance.getCachedFile(st.hoTen, st.lop);
+          if (prevExisting != null && cachedAvatar != null && await cachedAvatar.exists()) {
+            try {
+              final localBytes = await cachedAvatar.readAsBytes();
+              if (localBytes.length >= 500) {
+                final embsMap = await BackgroundPermissionService.instance
+                    .extractFaceEmbeddingsMulti(localBytes, activeSpecs);
+                if (embsMap != null && embsMap.isNotEmpty) {
+                  final primaryEmb = embsMap['arcface_mbf'] ?? embsMap.values.first;
+                  entry = FaceEmbeddingEntry(
+                    key: key,
+                    hoTen: st.hoTen,
+                    lop: st.lop,
+                    emb: primaryEmb,
+                    embs: embsMap,
+                    extraEmbs: prevExisting.extraEmbs,
+                    photoUrl: prevExisting.photoUrl.isNotEmpty
+                        ? prevExisting.photoUrl
+                        : 'bytes:${localBytes.length}',
+                    alignVer: FaceEmbeddingEntry.currentAlignVer,
+                  );
+                  usedLocalCache = true;
+                }
+              }
+            } catch (_) {}
+          }
+          entry ??= await _fetchAndExtractOne(
             st: st,
             onSearchOnline: onSearchOnline,
             onGetDetailOnline: onGetDetailOnline,
@@ -1470,6 +1509,7 @@ class FaceRecognitionService {
           if (entry != null) {
             final prev = store[key];
             if (prev != null &&
+                prev.alignVer >= FaceEmbeddingEntry.currentAlignVer &&
                 (prev.photoUrl.isEmpty || prev.photoUrl == entry.photoUrl)) {
               final mergedEmbs = <String, List<double>>{
                 ...prev.effectiveEmbs,
@@ -1521,8 +1561,8 @@ class FaceRecognitionService {
           currentName: st.hoTen,
         );
 
-        // Nghỉ nhẹ 180ms giữa mỗi học sinh để giữ giao diện mượt mà & tiết kiệm pin
-        await Future.delayed(const Duration(milliseconds: 180));
+        // Nghỉ 25ms nếu nâng cấp offline từ ảnh cache máy, 180ms nếu tải từ mạng vnEdu
+        await Future.delayed(Duration(milliseconds: usedLocalCache ? 25 : 180));
       }
 
       if (unsaved > 0) {
