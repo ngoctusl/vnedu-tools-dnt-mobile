@@ -7962,7 +7962,7 @@ class FaceScanActivity : ComponentActivity() {
         zoomBtn.visibility = View.VISIBLE
         torchBtn.visibility = View.VISIBLE
         savePhotoBtn.visibility = View.GONE
-        try { frozenBitmap?.recycle() } catch (_: Throwable) {}
+        frozenBitmap = null
         frozenBitmap = null
         userCompactOverride = null
         applyOverlayAndChips(emptyList(), 1, 1, true)
@@ -8530,6 +8530,7 @@ class FaceScanActivity : ComponentActivity() {
         return out
     }
 
+    @Synchronized
     private fun rebuildFlatStudentIndex() {
         val cur = students
         if (cur.isEmpty()) {
@@ -9082,7 +9083,9 @@ class FaceScanActivity : ComponentActivity() {
             var j0 = 0
             val minv = DoubleArray(m + 1) { Double.POSITIVE_INFINITY }
             val used = BooleanArray(m + 1)
+            var guardSteps = 0
             do {
+                if (++guardSteps > m + 2) break
                 used[j0] = true
                 val i0 = p[j0]
                 var delta = Double.POSITIVE_INFINITY
@@ -9220,7 +9223,7 @@ class FaceScanActivity : ComponentActivity() {
                         val faceIdx = activeRows[r]
                         for (c in poolList[faceIdx]) {
                             val col = studentKeyToCol[studentUniqueKey(c.hoTen, c.lop)] ?: continue
-                            if (c.score >= 0.56f) {
+                            if (c.score.isFinite() && c.score >= 0.56f) {
                                 // Thưởng nhẹ trọng số cho ca chắc chắn để ưu tiên giữ chắc chắn khi tổng điểm xấp xỉ
                                 val bonus = if (isCertainArr[faceIdx] && c == poolList[faceIdx].first()) 0.08 else 0.0
                                 weights[r][col] = c.score.toDouble() + bonus
@@ -9306,6 +9309,7 @@ class FaceScanActivity : ComponentActivity() {
      * Chỉ tự lưu khi khuôn mặt rõ (>= 48px), độ tin cậy cực cao (>= 93%, hoặc >= 90% đồng thuận >= 2 mô hình),
      * khác biệt vừa đủ so với mẫu cũ (< 0.96) và cùng người (>= 0.56), tối đa 3 mẫu tự học/mô hình.
      */
+    @Synchronized
     private fun autoLearnHighConfidenceFaces(
         overlayFaces: List<OverlayFace>,
         rawFaces: List<DetectedFaceRef>,
@@ -9409,9 +9413,7 @@ class FaceScanActivity : ComponentActivity() {
             savePhotoBtn.visibility = View.VISIBLE
             userCompactOverride = null
             applyOverlayAndChips(emptyList(), imgW, imgH, true)
-            if (oldFrozen != null && oldFrozen != bmp) {
-                try { oldFrozen.recycle() } catch (_: Throwable) {}
-            }
+            // Không recycle oldFrozen ngay trên UI thread khi cameraExecutor có thể vẫn đang đọc (tránh văng native Skia)
             updateActionButtonStyle(
                 captureToggleBtn,
                 if (isFromGallery) "Quay lại camera" else "Tiếp tục quét",
@@ -9534,10 +9536,13 @@ class FaceScanActivity : ComponentActivity() {
                         val spec = FaceEmbedder.ModelSpec(extra.id, extra.filePath)
                         val uncertainIndices = limited.indices.filter { !lockedCertainFaces[it] }
                         var updatedAny = false
+                        // Giới hạn batch = 2 cho mô hình nặng (IR-101/IR-50) để tránh tăng đột biến RAM native gây văng app trên máy 4-6GB RAM
+                        val isHeavyPro = extra.id == "adaface_ir101_wf12m" || extra.id == "adaface_ir50_wf4m" || extra.id == "adaface_ir50"
+                        val proBatchSize = if (isHeavyPro) 2 else batchSize
                         var uStart = 0
                         while (uStart < uncertainIndices.size) {
                             if (freezeEpoch.get() != myEpoch || !isFrozen.get()) return@execute
-                            val uEnd = min(uStart + batchSize, uncertainIndices.size)
+                            val uEnd = min(uStart + proBatchSize, uncertainIndices.size)
                             val chunkIndices = uncertainIndices.subList(uStart, uEnd)
                             val chunkInputs = chunkIndices.map { idx ->
                                 val ref = limited[idx]
