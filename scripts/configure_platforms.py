@@ -269,6 +269,12 @@ def configure_android():
                 '<application\n        android:usesCleartextTraffic="true"',
                 1,
             )
+        if "android:largeHeap" not in text:
+            text = text.replace(
+                "<application",
+                '<application\n        android:largeHeap="true"',
+                1,
+            )
         text = re.sub(
             r'android:label="[^"]*"',
             'android:label="VnEdu Tools DNT"',
@@ -1511,6 +1517,11 @@ class MainActivity : FlutterActivity() {{
                     }}
                     "openLiveFaceScanner" -> {{
                         try {{
+                            // Giải phóng session ONNX nền của MainActivity trước khi mở màn hình quét để tránh nhân đôi RAM gây văng app
+                            faceExecutor.execute {{
+                                try {{ faceEmbedder?.close() }} catch (_: Throwable) {{}}
+                                faceEmbedder = null
+                            }}
                             val studentsFilePath = call.argument<String>("studentsFilePath") ?: ""
                             val classFilter = call.argument<String>("classFilter") ?: ""
                             val startMode = call.argument<String>("startMode") ?: "camera"
@@ -1534,6 +1545,10 @@ class MainActivity : FlutterActivity() {{
                     }}
                     "openPersonCounter" -> {{
                         try {{
+                            faceExecutor.execute {{
+                                try {{ faceEmbedder?.close() }} catch (_: Throwable) {{}}
+                                faceEmbedder = null
+                            }}
                             val className = call.argument<String>("className") ?: ""
                             val rosterCount = call.argument<Int>("rosterCount") ?: 0
                             val startMode = call.argument<String>("startMode") ?: "camera"
@@ -6089,33 +6104,20 @@ class FaceEmbedder(context: Context) {
             return null
         }
         val threads = Runtime.getRuntime().availableProcessors().coerceIn(2, 4)
-        // Chỉ bật XNNPACK cho mô hình FP32 (w600k_mbf.onnx ~2x nhanh hơn trên ARM NEON); mô hình FP16 chạy thẳng CPU EP (MLAS)
-        val isFp16Model = f.name.contains("fp16", ignoreCase = true) || modelId == "adaface_ir50_wf4m"
-        val configs = if (!isFp16Model) {
-            listOf(
-                Pair(true, OrtSession.SessionOptions.OptLevel.ALL_OPT),
-                Pair(false, OrtSession.SessionOptions.OptLevel.ALL_OPT),
-                Pair(false, OrtSession.SessionOptions.OptLevel.BASIC_OPT),
-                Pair(false, OrtSession.SessionOptions.OptLevel.NO_OPT)
-            )
-        } else {
-            listOf(
-                Pair(false, OrtSession.SessionOptions.OptLevel.ALL_OPT),
-                Pair(false, OrtSession.SessionOptions.OptLevel.BASIC_OPT),
-                Pair(false, OrtSession.SessionOptions.OptLevel.NO_OPT)
-            )
-        }
+        // Dùng thuần CPU EP (MLAS ARM64 NEON) — không bật XNNPACK vì ORT Android 1.20.0 gây crash native C++ trên mô hình trục động
+        val optLevels = listOf(
+            OrtSession.SessionOptions.OptLevel.ALL_OPT,
+            OrtSession.SessionOptions.OptLevel.BASIC_OPT,
+            OrtSession.SessionOptions.OptLevel.NO_OPT
+        )
         var lastErr: Throwable? = null
-        for ((useXnn, lvl) in configs) {
+        for (lvl in optLevels) {
             var opts: OrtSession.SessionOptions? = null
             try {
                 opts = OrtSession.SessionOptions().apply {
                     setIntraOpNumThreads(threads)
                     setInterOpNumThreads(1)
                     setOptimizationLevel(lvl)
-                    if (useXnn) {
-                        addXnnpack(mapOf("intra_op_num_threads" to threads.toString()))
-                    }
                 }
                 val session = env.createSession(f.absolutePath, opts)
                 try { existing?.close() } catch (_: Throwable) {}
