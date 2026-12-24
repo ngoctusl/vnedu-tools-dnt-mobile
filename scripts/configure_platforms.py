@@ -15332,10 +15332,10 @@ class IdPhotoStudioActivity : ComponentActivity() {
             val fCx = bestFaceBox.centerX()
             val fCy = bestFaceBox.centerY()
             val fH = bestFaceBox.height()
-            val desiredCropH = (fH / 0.37f) / cropZoom
+            val desiredCropH = (fH / 0.34f) / cropZoom
             val desiredCropW = desiredCropH * targetAspect
-            // Shift center slightly downward so there is proper headroom and shoulder space
-            val centerY = fCy + fH * 0.24f
+            // Cân đối tỉ lệ đầu - cổ - vai chuẩn ảnh thẻ studio (mặt ~34% chiều cao ảnh)
+            val centerY = fCy + fH * 0.27f
             var left = fCx - desiredCropW / 2f
             var top = centerY - desiredCropH / 2f
             var right = left + desiredCropW
@@ -15798,17 +15798,18 @@ class IdPhotoStudioActivity : ComponentActivity() {
             val upperCutY = chinPx - fHPx * (if (detectedIsFemale) 0.20f else 0.30f)
             val upperFadeH = max(10f, fHPx * (if (detectedIsFemale) 0.18f else 0.12f))
 
-            val neckTopW = fWPx * (if (detectedIsFemale) 0.255f else 0.285f)
-            val neckBotW = fWPx * (if (detectedIsFemale) 0.46f else 0.50f)
+            val neckTopW = fWPx * (if (detectedIsFemale) 0.31f else 0.355f)
+            val neckBotW = fWPx * (if (detectedIsFemale) 0.54f else 0.62f)
             val neckTopY = chinPx - fHPx * 0.14f
-            val neckBotY = chinPx + fHPx * 0.52f
-            val collarTargetY = chinPx + fHPx * (if (detectedIsFemale) 0.20f else 0.18f) + uniformYOffset * h
-            val collarStartY = collarTargetY - fHPx * 0.05f
+            val neckBotY = chinPx + fHPx * 0.58f
+            val collarTargetY = chinPx + fHPx * (if (detectedIsFemale) 0.24f else 0.22f) + uniformYOffset * h
+            val collarStartY = chinPx + fHPx * 0.02f
             val neckBaseR = skinR * 0.96f
             val neckBaseG = skinG * 0.93f
             val neckBaseB = skinB * 0.90f
 
             val fpKeep = faceParsingKeepMask
+            val fpHairRef = faceParsingHairMask
             val fpSize = faceParsingSize
             val fpScaleX = if (fpKeep != null && fpSize > 0) fpSize.toFloat() / w.toFloat() else 0f
             val fpScaleY = if (fpKeep != null && fpSize > 0) fpSize.toFloat() / h.toFloat() else 0f
@@ -15823,9 +15824,9 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 val neckYMask = (((yf - neckTopY) / 10f).coerceIn(0f, 1f)) * (((neckBotY - yf) / 10f).coerceIn(0f, 1f))
                 val yRat = ((yf - chinPx) / max(1f, fHPx * 0.24f)).coerceIn(0f, 1f)
                 // Cổ thon hơi thắt nhẹ ở giữa cổ, chỉ loe rộng phần cơ vai ẩn dưới lá cổ áo
-                val midPinch = 1f - 0.055f * kotlin.math.sin((yRat * Math.PI).coerceIn(0.0, Math.PI)).toFloat()
-                val flareRat = ((yf - collarStartY) / max(1f, fHPx * 0.22f)).coerceIn(0f, 1f)
-                val curNeckHalfW = neckTopW * midPinch + (neckBotW - neckTopW) * flareRat * flareRat
+                val midPinch = 1f - 0.025f * kotlin.math.sin((yRat * Math.PI).coerceIn(0.0, Math.PI)).toFloat()
+                val flareRat = ((yf - collarStartY) / max(1f, fHPx * 0.26f)).coerceIn(0f, 1f)
+                val curNeckHalfW = neckTopW * midPinch + (neckBotW - neckTopW) * (0.45f * flareRat + 0.55f * flareRat * flareRat)
                 val realNeckHalfW = neckTopW * (1.06f + 0.10f * yRat)
                 val hy = (yf - headCy) / max(1f, headRy)
                 val jy = (yf - jawCy) / max(1f, jawRy)
@@ -15875,6 +15876,21 @@ class IdPhotoStudioActivity : ComponentActivity() {
                             // AI Face Parsing (SegFormer-B0 19 lớp): cắt chính xác 100% áo cũ/tựa ghế, giữ trọn tóc/tai/cổ/kính thật
                             val fpxIdx = (y * fpScaleY).toInt().coerceIn(0, fpSize - 1) * fpSize + (x * fpScaleX).toInt().coerceIn(0, fpSize - 1)
                             var semKeep = fpKeep[fpxIdx]
+                            val isHairHere = (fpHairRef != null && fpHairRef[fpxIdx] > 0.30f)
+                            // Dưới cằm: lọc bỏ viền cổ áo gốc màu lạ (vàng/xanh/đen) lỡ bị nhận nhầm là cổ để đệm da cổ 3D thay thế mịn màng
+                            if (semKeep > 0.05f && !isHairHere && yf > chinPx + fHPx * 0.01f) {
+                                val fpx = fgPixels[idx]
+                                val pr = Color.red(fpx).toFloat()
+                                val pg = Color.green(fpx).toFloat()
+                                val pb = Color.blue(fpx).toFloat()
+                                val sDist = abs(pr - skinR) * 0.45f + abs(pg - skinG) * 0.35f + abs(pb - skinB) * 0.25f
+                                val okSkin = pr > 64f && pr > pg + 2f && pr > pb + 8f && sDist < 52f
+                                if (!okSkin) {
+                                    val cRat = ((yf - (chinPx + fHPx * 0.01f)) / max(8f, fHPx * 0.07f)).coerceIn(0f, 1f)
+                                    val sKeep = ((56f - sDist) / 22f).coerceIn(0f, 1f)
+                                    semKeep *= (1f - cRat) + cRat * sKeep
+                                }
+                            }
                             // Ở phần thấp dưới cổ áo: làm mờ mềm để nối mượt vào áo đồng phục mới
                             if (yf > collarTargetY + fHPx * 0.14f) {
                                 val botFade = (1f - (yf - (collarTargetY + fHPx * 0.14f)) / max(10f, fHPx * 0.14f)).coerceIn(0f, 1f)
@@ -16120,13 +16136,13 @@ class IdPhotoStudioActivity : ComponentActivity() {
 
         // Kết hợp độ rộng vai thật đo từ AI mask với tỉ lệ giải phẫu chuẩn học sinh (nam/nữ)
         val (_, realShoulderW) = measureMaskShoulders(face, w, h)
-        val anatW = faceW * (if (detectedIsFemale) 2.58f else 2.78f)
-        val blendedW = (anatW * 0.65f + realShoulderW * 0.35f).coerceIn(w * 0.96f, w * 1.24f) * uniformScale
+        val anatW = faceW * (if (detectedIsFemale) 2.75f else 3.00f)
+        val blendedW = (anatW * 0.72f + realShoulderW * 0.28f).coerceIn(w * 0.98f, w * 1.28f) * uniformScale
         val bmpAspect = uniformBmp.height.toFloat() / max(1f, uniformBmp.width.toFloat())
 
         // Căn đúng khuyết cổ V của từng mẫu áo (effMode.collarDip) vào đúng chân cổ tự nhiên dưới cằm
         val cx = faceCx + uniformXOffset * w
-        val collarTargetY = chinY + faceH * (if (detectedIsFemale) 0.20f else 0.18f) + uniformYOffset * h
+        val collarTargetY = chinY + faceH * (if (detectedIsFemale) 0.24f else 0.22f) + uniformYOffset * h
         var targetShirtW = blendedW
         var targetShirtH = targetShirtW * bmpAspect
         var collarTopY = collarTargetY - targetShirtH * effMode.collarDip
