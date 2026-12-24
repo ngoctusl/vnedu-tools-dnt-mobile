@@ -81,6 +81,15 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   final ScrollController _tableRightScrollCtrl = ScrollController();
   final ScrollController _tableHorizScrollCtrl = ScrollController();
   bool _syncingTableScroll = false;
+  bool _initialPrefsLoaded = false;
+  Timer? _scrollSaveTimer;
+  double? _pendingRestoreScrollY;
+  double? _pendingRestoreScrollX;
+  static const String _kPrefLastClass = 'dnt_sdgv_last_class_v1';
+  static const String _kPrefLastSubject = 'dnt_sdgv_last_subject_v1';
+  static const String _kPrefLastSemester = 'dnt_sdgv_last_semester_v1';
+  static const String _kPrefLastScrollY = 'dnt_sdgv_last_scroll_y_v1';
+  static const String _kPrefLastScrollX = 'dnt_sdgv_last_scroll_x_v1';
 
   @override
   void initState() {
@@ -106,12 +115,53 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         ),
       );
       _syncingTableScroll = false;
+      _scheduleSaveScrollPosition();
     });
+    _tableLeftScrollCtrl.addListener(_scheduleSaveScrollPosition);
+    _tableHorizScrollCtrl.addListener(_scheduleSaveScrollPosition);
     _initData();
+  }
+
+  void _scheduleSaveScrollPosition() {
+    if (!_initialPrefsLoaded || _loading) return;
+    _scrollSaveTimer?.cancel();
+    _scrollSaveTimer = Timer(const Duration(milliseconds: 350), _saveLastPosition);
+  }
+
+  Future<void> _saveLastPosition({bool resetScroll = false}) async {
+    if (!_initialPrefsLoaded) return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_selectedClass.trim().isNotEmpty) {
+        await prefs.setString(_kPrefLastClass, _selectedClass.trim());
+      }
+      if (_selectedSubject.trim().isNotEmpty) {
+        await prefs.setString(_kPrefLastSubject, _selectedSubject.trim());
+      }
+      if (_selectedSemester == 'HK1' || _selectedSemester == 'HK2' || _selectedSemester == 'CN') {
+        await prefs.setString(_kPrefLastSemester, _selectedSemester);
+      }
+      await prefs.setString('dnt_sdgv_col_filter', _selectedColFilter);
+      await prefs.setString('dnt_sdgv_target_col', _aiTargetCol);
+      final sy = resetScroll
+          ? 0.0
+          : (_tableLeftScrollCtrl.hasClients
+              ? _tableLeftScrollCtrl.offset
+              : (_tableRightScrollCtrl.hasClients ? _tableRightScrollCtrl.offset : 0.0));
+      final sx = resetScroll
+          ? 0.0
+          : (_tableHorizScrollCtrl.hasClients ? _tableHorizScrollCtrl.offset : 0.0);
+      await prefs.setDouble(_kPrefLastScrollY, sy.clamp(0.0, 100000.0));
+      await prefs.setDouble(_kPrefLastScrollX, sx.clamp(0.0, 100000.0));
+    } catch (_) {}
   }
 
   @override
   void dispose() {
+    _scrollSaveTimer?.cancel();
+    if (_initialPrefsLoaded) {
+      _saveLastPosition();
+    }
     _ttsSessionId++;
     _tts.stop();
     _tableLeftScrollCtrl.dispose();
@@ -133,7 +183,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   }
 
   Future<void> _initData() async {
-    _loadVoicePrefs();
+    await _loadVoicePrefs();
+    _initialPrefsLoaded = true;
     _refreshOfflineOcrStatus();
     await _loadTeachingConfig(reloadIfNeeded: false);
     _refreshClassList(loadFirst: true);
@@ -187,6 +238,11 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   Future<void> _loadVoicePrefs() async {
     try {
       final prefs = await SharedPreferences.getInstance();
+      final savedClass = prefs.getString(_kPrefLastClass);
+      final savedSubject = prefs.getString(_kPrefLastSubject);
+      final savedSemester = prefs.getString(_kPrefLastSemester);
+      final savedScrollY = prefs.getDouble(_kPrefLastScrollY);
+      final savedScrollX = prefs.getDouble(_kPrefLastScrollX);
       final filterCol = prefs.getString('dnt_sdgv_col_filter');
       final col = prefs.getString('dnt_sdgv_target_col');
       final confirm = prefs.getBool('dnt_sdgv_voice_confirm');
@@ -214,6 +270,21 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       }
       if (!mounted) return;
       setState(() {
+        if (savedSubject != null && savedSubject.trim().isNotEmpty) {
+          _selectedSubject = savedSubject.trim();
+        }
+        if (savedClass != null && savedClass.trim().isNotEmpty) {
+          _selectedClass = savedClass.trim();
+        }
+        if (savedSemester == 'HK1' || savedSemester == 'HK2' || savedSemester == 'CN') {
+          _selectedSemester = savedSemester!;
+        }
+        if (savedScrollY != null && savedScrollY > 0.0) {
+          _pendingRestoreScrollY = savedScrollY;
+        }
+        if (savedScrollX != null && savedScrollX > 0.0) {
+          _pendingRestoreScrollX = savedScrollX;
+        }
         _customTxColsBySubject
           ..clear()
           ..addAll(loadedTxMap);
@@ -2610,15 +2681,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         cachedStudents: cached,
       );
       sheet.isCommentOnly = hk2.isCommentOnly || hk1.isCommentOnly || sheet.isCommentOnly;
-      // Bổ sung học sinh có ở HK1/HK2 nhưng chưa có ở sổ CN
-      final existing = sheet.rows.map((r) => r.hoTen.trim().toLowerCase()).toSet();
-      for (final src in [...hk1.rows, ...hk2.rows]) {
-        final key = src.hoTen.trim().toLowerCase();
-        if (key.isNotEmpty && !existing.contains(key)) {
-          sheet.rows.add(GradeStudentRow(hoTen: src.hoTen, ngaySinh: src.ngaySinh));
-          existing.add(key);
-        }
-      }
+      // Bổ sung học sinh có ở HK1/HK2 nhưng chưa có ở sổ CN (giữ đủ HS trùng tên)
+      TeacherGradebookService.mergeMissingRowsForYearly(sheet, hk1, hk2);
     }
     final rule = await _svc.loadRule(_selectedSubject);
     if (!mounted) return;
@@ -2629,15 +2693,45 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       _rule = rule;
       _loading = false;
     });
+    if (_initialPrefsLoaded) {
+      _saveLastPosition();
+    }
+    if (_pendingRestoreScrollY != null || _pendingRestoreScrollX != null) {
+      final targetY = _pendingRestoreScrollY;
+      final targetX = _pendingRestoreScrollX;
+      _pendingRestoreScrollY = null;
+      _pendingRestoreScrollX = null;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        if (targetY != null && targetY > 0.0) {
+          if (_tableLeftScrollCtrl.hasClients) {
+            _tableLeftScrollCtrl.jumpTo(
+              targetY.clamp(0.0, _tableLeftScrollCtrl.position.maxScrollExtent),
+            );
+          } else if (_tableRightScrollCtrl.hasClients) {
+            _tableRightScrollCtrl.jumpTo(
+              targetY.clamp(0.0, _tableRightScrollCtrl.position.maxScrollExtent),
+            );
+          }
+        }
+        if (targetX != null && targetX > 0.0 && _tableHorizScrollCtrl.hasClients) {
+          _tableHorizScrollCtrl.jumpTo(
+            targetX.clamp(0.0, _tableHorizScrollCtrl.position.maxScrollExtent),
+          );
+        }
+      });
+    }
   }
 
-  GradeStudentRow? _findRowByName(GradebookSheet? sheet, String hoTen) {
-    if (sheet == null) return null;
-    final norm = hoTen.trim().toLowerCase();
+  int _occurrenceIndexInSheet(GradebookSheet? sheet, GradeStudentRow target) {
+    if (sheet == null) return 0;
+    final norm = target.hoTen.trim().toLowerCase();
+    int occ = 0;
     for (final r in sheet.rows) {
-      if (r.hoTen.trim().toLowerCase() == norm) return r;
+      if (identical(r, target)) return occ;
+      if (r.hoTen.trim().toLowerCase() == norm) occ++;
     }
-    return null;
+    return 0;
   }
 
   /// Tính tổng hợp Cả năm theo Điều 9 & Điều 14 Thông tư 22/2021/TT-BGDĐT:
@@ -2645,8 +2739,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   /// - Môn điểm số: TBHK chỉ tính khi đủ ≥minTx ĐĐGtx + ĐĐGgk + ĐĐGck; ĐTBmcn = (ĐTBmhk1 + 2*ĐTBmhk2) / 3 làm tròn 1 chữ số thập phân.
   Map<String, dynamic> _yearlyMetricsFor(GradeStudentRow cnRow, bool isCommentOnly) {
     final minTx = TeacherGradebookService.minTxForSubject(_selectedSubject);
-    final r1 = _findRowByName(_hk1Sheet, cnRow.hoTen);
-    final r2 = _findRowByName(_hk2Sheet, cnRow.hoTen);
+    final occ = _occurrenceIndexInSheet(_sheet, cnRow);
+    final r1 = TeacherGradebookService.findMatchingRow(_hk1Sheet, cnRow, occurrenceIndex: occ);
+    final r2 = TeacherGradebookService.findMatchingRow(_hk2Sheet, cnRow, occurrenceIndex: occ);
     final retestRaw = cnRow.diemThiLai.trim();
     if (isCommentOnly) {
       final kq1 = r1?.computeCommentRating(requireComplete: true, minTx: minTx) ?? '';
@@ -2933,37 +3028,82 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       }
       final list = res['students'];
       if (list is List && list.isNotEmpty) {
-        final oldNotes = <String, String>{};
-        final oldAi = <String, String>{};
-        final oldDob = <String, String>{};
+        // Giữ nguyên thứ tự xuất hiện để không ghi đè ngày sinh / ghi chú khi lớp có HS trùng tên
+        final cachedDobByLow = <String, List<String>>{};
+        final cachedDobByNorm = <String, List<String>>{};
         for (final s in _cachedStudentsForClass(_selectedClass)) {
           final dob = GradeStudentRow.formatDob(s.ngaySinh);
-          if (dob.isNotEmpty) {
-            oldDob[s.hoTen.trim().toLowerCase()] = dob;
-            oldDob[OfflineCacheService.normalizeVn(s.hoTen)] = dob;
+          final low = s.hoTen.trim().toLowerCase();
+          final norm = OfflineCacheService.normalizeVn(s.hoTen).trim();
+          if (low.isNotEmpty) {
+            cachedDobByLow.putIfAbsent(low, () => <String>[]).add(dob);
+          }
+          if (norm.isNotEmpty) {
+            cachedDobByNorm.putIfAbsent(norm, () => <String>[]).add(dob);
           }
         }
+        final oldRowsByLow = <String, List<GradeStudentRow>>{};
         for (final r in _sheet!.rows) {
-          oldNotes[r.hoTen.trim().toLowerCase()] = r.ghiChuTam;
-          oldAi[r.hoTen.trim().toLowerCase()] = r.aiDetail;
-          if (r.ngaySinh.trim().isNotEmpty) {
-            oldDob[r.hoTen.trim().toLowerCase()] = r.ngaySinh.trim();
+          final low = r.hoTen.trim().toLowerCase();
+          if (low.isNotEmpty) {
+            oldRowsByLow.putIfAbsent(low, () => <GradeStudentRow>[]).add(r);
           }
         }
+        final occByLow = <String, int>{};
+        final occByNorm = <String, int>{};
+        final usedOldRows = <GradeStudentRow>{};
         final newRows = <GradeStudentRow>[];
         for (final item in list) {
           if (item is Map) {
             final name = (item['hoTen'] ?? '').toString().trim();
             if (name.isEmpty) continue;
+            final low = name.toLowerCase();
+            final norm = OfflineCacheService.normalizeVn(name).trim();
+            final occLow = occByLow[low] ?? 0;
+            occByLow[low] = occLow + 1;
+            final occNorm = occByNorm[norm] ?? 0;
+            occByNorm[norm] = occNorm + 1;
+
             final txRaw = item['tx'] is List
                 ? (item['tx'] as List).map((e) => (e ?? '').toString()).toList()
                 : <String>['', '', '', ''];
-            final rawDob = (item['ngaySinh'] ?? '').toString().trim();
+            final rawDob = GradeStudentRow.formatDob((item['ngaySinh'] ?? '').toString());
+
+            // Tìm dòng cũ khớp nhất (ưu tiên trùng cả họ tên + ngày sinh, sau đó theo thứ tự)
+            GradeStudentRow? matchedOld;
+            final candidates = oldRowsByLow[low] ?? const <GradeStudentRow>[];
+            if (rawDob.isNotEmpty) {
+              for (final c in candidates) {
+                if (!usedOldRows.contains(c) &&
+                    GradeStudentRow.formatDob(c.ngaySinh) == rawDob) {
+                  matchedOld = c;
+                  break;
+                }
+              }
+            }
+            if (matchedOld == null && occLow < candidates.length && !usedOldRows.contains(candidates[occLow])) {
+              matchedOld = candidates[occLow];
+            }
+            if (matchedOld == null) {
+              for (final c in candidates) {
+                if (!usedOldRows.contains(c)) {
+                  matchedOld = c;
+                  break;
+                }
+              }
+            }
+            if (matchedOld != null) usedOldRows.add(matchedOld);
+
+            String pickList(List<String>? l, int idx) =>
+                (l != null && idx < l.length && l[idx].isNotEmpty) ? l[idx] : '';
+            final cachedDob = pickList(cachedDobByLow[low], occLow).isNotEmpty
+                ? pickList(cachedDobByLow[low], occLow)
+                : pickList(cachedDobByNorm[norm], occNorm);
             final resolvedDob = rawDob.isNotEmpty
                 ? rawDob
-                : (oldDob[name.toLowerCase()] ??
-                    oldDob[OfflineCacheService.normalizeVn(name)] ??
-                    '');
+                : (cachedDob.isNotEmpty
+                    ? cachedDob
+                    : (matchedOld?.ngaySinh.trim() ?? ''));
             newRows.add(GradeStudentRow(
               hoTen: name,
               ngaySinh: resolvedDob,
@@ -2972,8 +3112,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
               ck: (item['ck'] ?? '').toString(),
               diemThiLai: (item['diemThiLai'] ?? '').toString(),
               nhanXet: (item['nhanXet'] ?? '').toString(),
-              ghiChuTam: oldNotes[name.toLowerCase()] ?? '',
-              aiDetail: oldAi[name.toLowerCase()] ?? '',
+              ghiChuTam: matchedOld?.ghiChuTam ?? '',
+              aiDetail: matchedOld?.aiDetail ?? '',
             ));
           }
         }
@@ -4950,17 +5090,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         );
         sheet.isCommentOnly =
             hk2.isCommentOnly || hk1.isCommentOnly || sheet.isCommentOnly;
-        final existing =
-            sheet.rows.map((r) => r.hoTen.trim().toLowerCase()).toSet();
-        for (final src in [...hk1.rows, ...hk2.rows]) {
-          final k = src.hoTen.trim().toLowerCase();
-          if (k.isNotEmpty && !existing.contains(k)) {
-            sheet.rows.add(
-              GradeStudentRow(hoTen: src.hoTen, ngaySinh: src.ngaySinh),
-            );
-            existing.add(k);
-          }
-        }
+        TeacherGradebookService.mergeMissingRowsForYearly(sheet, hk1, hk2);
       }
       if (sheet.rows.isEmpty) continue;
 
@@ -7511,6 +7641,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       onChanged: (v) {
                         if (v != null && v != _selectedClass) {
                           _selectedClass = v;
+                          _saveLastPosition(resetScroll: true);
                           _loadCurrentSheet();
                         }
                       },
@@ -7552,6 +7683,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                               _selectedClass = subCls.first;
                             }
                           });
+                          _saveLastPosition(resetScroll: true);
                           _loadCurrentSheet();
                         }
                       },
@@ -7583,6 +7715,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       onChanged: (v) {
                         if (v != null && v != _selectedSemester) {
                           _selectedSemester = v;
+                          _saveLastPosition(resetScroll: true);
                           _loadCurrentSheet();
                         }
                       },

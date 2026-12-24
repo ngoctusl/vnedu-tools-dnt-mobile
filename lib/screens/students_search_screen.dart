@@ -896,6 +896,8 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
   Future<void> _shareStudentProfile({
     required String hoTen,
     required String lop,
+    String ngaySinh = '',
+    String maHs = '',
     Map<String, dynamic>? rawOnlineItem,
   }) async {
     final key = StudentAvatarCache.makeKey(hoTen, lop);
@@ -920,14 +922,42 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
             final list = (sRes['items'] as List).whereType<Map>().toList();
             if (list.isNotEmpty) {
               final lopClean = lop.trim().toLowerCase();
-              final exact = list.where((e) =>
-                  (e['ten_lop'] ?? e['lop'] ?? '')
-                      .toString()
+              final exact = list
+                  .where((e) =>
+                      (e['ten_lop'] ?? e['lop'] ?? '')
+                          .toString()
+                          .trim()
+                          .toLowerCase() ==
+                      lopClean)
+                  .toList();
+              final pool = exact.isNotEmpty ? exact : list;
+              Map? best;
+              final maClean = maHs.trim().toLowerCase();
+              if (maClean.isNotEmpty) {
+                for (final e in pool) {
+                  final m = _pickField(Map<String, dynamic>.from(e),
+                          ['ma_hoc_sinh', 'ma_hs', 'student_code'])
                       .trim()
-                      .toLowerCase() ==
-                  lopClean);
-              target = Map<String, dynamic>.from(
-                  exact.isNotEmpty ? exact.first : list.first);
+                      .toLowerCase();
+                  if (m == maClean) {
+                    best = e;
+                    break;
+                  }
+                }
+              }
+              final dobClean = _formatDateVnQuick(ngaySinh).trim();
+              if (best == null && dobClean.isNotEmpty) {
+                for (final e in pool) {
+                  final d = _formatDateVnQuick(_pickField(
+                      Map<String, dynamic>.from(e),
+                      ['ngay_sinh_text', 'ngay_sinh', 'birthday', 'dob'])).trim();
+                  if (d == dobClean) {
+                    best = e;
+                    break;
+                  }
+                }
+              }
+              target = Map<String, dynamic>.from(best ?? pool.first);
             }
           }
         }
@@ -1117,6 +1147,8 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
 Future<void> _openStudentProfileSheet({
     required String hoTen,
     required String lop,
+    String ngaySinh = '',
+    String maHs = '',
     Map<String, dynamic>? rawOnlineItem,
   }) async {
     Map<String, dynamic>? item = rawOnlineItem;
@@ -1134,6 +1166,8 @@ Future<void> _openStudentProfileSheet({
         return _StudentProfileSheet(
           hoTen: hoTen,
           lop: lop,
+          ngaySinh: ngaySinh,
+          maHs: maHs,
           initialItem: item,
           onSearchByName: widget.onSearchOnline,
           onFetchDetail: widget.onGetDetailOnline,
@@ -1774,6 +1808,8 @@ Future<void> _openStudentProfileSheet({
                                     onTap: () => _openStudentProfileSheet(
                                       hoTen: st.hoTen,
                                       lop: st.lop,
+                                      ngaySinh: st.ngaySinh,
+                                      maHs: st.maHs,
                                     ),
                                     leading: _buildStudentLeadingAvatar(
                                       cs: cs,
@@ -1897,6 +1933,8 @@ Future<void> _openStudentProfileSheet({
                                       : () => _shareStudentProfile(
                                             hoTen: st.hoTen,
                                             lop: st.lop,
+                                            ngaySinh: st.ngaySinh,
+                                            maHs: st.maHs,
                                           ),
                                 ),
                               ),
@@ -1917,6 +1955,8 @@ Future<void> _openStudentProfileSheet({
 class _StudentProfileSheet extends StatefulWidget {
   final String hoTen;
   final String lop;
+  final String ngaySinh;
+  final String maHs;
   final Map<String, dynamic>? initialItem;
   final Future<Map<String, dynamic>> Function(String pattern, {String? lop})
       onSearchByName;
@@ -1927,6 +1967,8 @@ class _StudentProfileSheet extends StatefulWidget {
   const _StudentProfileSheet({
     required this.hoTen,
     required this.lop,
+    this.ngaySinh = '',
+    this.maHs = '',
     required this.initialItem,
     required this.onSearchByName,
     required this.onFetchDetail,
@@ -2053,14 +2095,43 @@ class _StudentProfileSheetState extends State<_StudentProfileSheet> {
         final list = (sRes['items'] as List).whereType<Map>().toList();
         if (list.isNotEmpty) {
           final lopClean = widget.lop.trim().toLowerCase();
-          final exact = list.where((e) =>
-              (e['ten_lop'] ?? e['lop'] ?? '')
-                  .toString()
+          final exact = list
+              .where((e) =>
+                  (e['ten_lop'] ?? e['lop'] ?? '')
+                      .toString()
+                      .trim()
+                      .toLowerCase() ==
+                  lopClean)
+              .toList();
+          final pool = exact.isNotEmpty ? exact : list;
+          Map? best;
+          final maClean = widget.maHs.trim().toLowerCase();
+          if (maClean.isNotEmpty) {
+            for (final e in pool) {
+              final m = widget
+                  .pickField(Map<String, dynamic>.from(e),
+                      ['ma_hoc_sinh', 'ma_hs', 'student_code'])
                   .trim()
-                  .toLowerCase() ==
-              lopClean);
-          target = Map<String, dynamic>.from(
-              exact.isNotEmpty ? exact.first : list.first);
+                  .toLowerCase();
+              if (m == maClean) {
+                best = e;
+                break;
+              }
+            }
+          }
+          final dobClean = _formatDateVn(widget.ngaySinh).trim();
+          if (best == null && dobClean.isNotEmpty) {
+            for (final e in pool) {
+              final d = _formatDateVn(widget.pickField(
+                  Map<String, dynamic>.from(e),
+                  ['ngay_sinh_text', 'ngay_sinh', 'birthday', 'dob'])).trim();
+              if (d == dobClean) {
+                best = e;
+                break;
+              }
+            }
+          }
+          target = Map<String, dynamic>.from(best ?? pool.first);
         } else {
           searchErr = 'Không tìm thấy hồ sơ "${widget.hoTen}" trên vnEdu.';
         }

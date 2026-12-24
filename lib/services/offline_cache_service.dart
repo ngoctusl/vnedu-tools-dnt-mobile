@@ -638,23 +638,27 @@ class OfflineCacheService {
       }
     }
 
-    final profileLookup = <String, Map<String, Map<String, dynamic>>>{};
+    final profileListByClass = <String, List<Map<String, dynamic>>>{};
+    final profileQueuesByClass = <String, Map<String, List<Map<String, dynamic>>>>{};
     if (rawStudentProfiles is Map) {
       for (final e in rawStudentProfiles.entries) {
         final lop = e.key.toString();
-        final byName = <String, Map<String, dynamic>>{};
+        final rawList = <Map<String, dynamic>>[];
+        final byName = <String, List<Map<String, dynamic>>>{};
         if (e.value is List) {
           for (final item in (e.value as List)) {
             if (item is Map) {
               final m = Map<String, dynamic>.from(item);
+              rawList.add(m);
               final nameKey = normalizeVn((m['n'] ?? m['hoTen'] ?? '').toString()).trim();
               if (nameKey.isNotEmpty) {
-                byName[nameKey] = m;
+                byName.putIfAbsent(nameKey, () => <Map<String, dynamic>>[]).add(m);
               }
             }
           }
         }
-        profileLookup[lop] = byName;
+        profileListByClass[lop] = rawList;
+        profileQueuesByClass[lop] = byName;
       }
     }
 
@@ -664,10 +668,29 @@ class OfflineCacheService {
         final lop = e.key.toString();
         final st = classStats[lop] ?? const {};
         final list = e.value is List ? (e.value as List) : const [];
-        final clsProf = profileLookup[lop] ?? const <String, Map<String, dynamic>>{};
-        for (final name in list) {
-          final hoTenStr = name.toString();
-          final prof = clsProf[normalizeVn(hoTenStr).trim()];
+        final clsProfList = profileListByClass[lop] ?? const <Map<String, dynamic>>[];
+        final clsProfQueues = profileQueuesByClass[lop] ?? const <String, List<Map<String, dynamic>>>{};
+        final consumedCount = <String, int>{};
+        for (int idx = 0; idx < list.length; idx++) {
+          final hoTenStr = list[idx].toString();
+          final nameKey = normalizeVn(hoTenStr).trim();
+          Map<String, dynamic>? prof;
+          // Ưu tiên khớp 1-1 theo đúng vị trí STT danh sách lớp (tránh lẫn HS trùng tên)
+          if (idx < clsProfList.length) {
+            final atIdx = clsProfList[idx];
+            final atIdxKey = normalizeVn((atIdx['n'] ?? atIdx['hoTen'] ?? '').toString()).trim();
+            if (atIdxKey == nameKey) {
+              prof = atIdx;
+            }
+          }
+          if (prof == null) {
+            final q = clsProfQueues[nameKey];
+            if (q != null && q.isNotEmpty) {
+              final used = consumedCount[nameKey] ?? 0;
+              prof = used < q.length ? q[used] : q.last;
+              consumedCount[nameKey] = used + 1;
+            }
+          }
           final btVal = prof?['bt'];
           final isBoarding = btVal == 1 || btVal == true || btVal == '1';
           students.add(

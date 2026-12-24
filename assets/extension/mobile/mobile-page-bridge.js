@@ -4930,18 +4930,43 @@
       };
     }
     const items = Array.isArray(payload?.students) ? payload.students : [];
-    const byName = new Map();
+    const normDob = (raw) => {
+      const s = String(raw || '').trim();
+      if (!s) return '';
+      const iso = s.match(/^(\d{4})[/-](\d{1,2})[/-](\d{1,2})/);
+      if (iso) return `${iso[3].padStart(2, '0')}/${iso[2].padStart(2, '0')}/${iso[1]}`;
+      const dmy = s.match(/^(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})$/);
+      if (dmy) return `${dmy[1].padStart(2, '0')}/${dmy[2].padStart(2, '0')}/${dmy[3]}`;
+      return s;
+    };
+    const byNameQueue = new Map();
+    const itemEntries = [];
     for (const it of items) {
       const key = sdgvNormName(it?.hoTen || '');
-      if (key) byName.set(key, it);
+      if (!key) continue;
+      const entry = { item: it, key, dob: normDob(it?.ngaySinh || ''), used: false };
+      itemEntries.push(entry);
+      if (!byNameQueue.has(key)) byNameQueue.set(key, []);
+      byNameQueue.get(key).push(entry);
     }
     let matchedCount = 0;
     let updatedCells = 0;
     const unmatchedNames = [];
 
     for (const r of found.rows) {
-      const item = byName.get(r.normName);
-      if (!item) continue;
+      const candidates = byNameQueue.get(r.normName);
+      if (!candidates || !candidates.length) continue;
+      const rowDob = normDob(r.ngaySinh || '');
+      let picked = null;
+      if (rowDob) {
+        picked = candidates.find((c) => !c.used && c.dob && c.dob === rowDob) || null;
+      }
+      if (!picked) {
+        picked = candidates.find((c) => !c.used) || null;
+      }
+      if (!picked) continue;
+      picked.used = true;
+      const item = picked.item;
       matchedCount++;
       const cols = sdgvClassifyInputs(r.inputs);
       const txArr = Array.isArray(item.tx) ? item.tx : [];
@@ -4962,10 +4987,8 @@
       }
     }
 
-    const foundNames = new Set(found.rows.map((r) => r.normName));
-    for (const it of items) {
-      const k = sdgvNormName(it?.hoTen || '');
-      if (k && !foundNames.has(k)) unmatchedNames.push(it.hoTen);
+    for (const entry of itemEntries) {
+      if (!entry.used) unmatchedNames.push(entry.item.hoTen);
     }
 
     let savedClicked = false;

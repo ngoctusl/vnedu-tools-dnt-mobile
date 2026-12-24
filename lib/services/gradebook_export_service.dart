@@ -161,15 +161,6 @@ class GradebookExportService {
     int countChuaDat = 0;
     int countRated = 0;
 
-    GradeStudentRow? findRow(GradebookSheet? s, String hoTen) {
-      if (s == null) return null;
-      final norm = hoTen.trim().toLowerCase();
-      for (final r in s.rows) {
-        if (r.hoTen.trim().toLowerCase() == norm) return r;
-      }
-      return null;
-    }
-
     String ratingFromDtb(double? dtb) {
       if (dtb == null) return '';
       if (dtb >= 8.0) return 'Tốt';
@@ -178,15 +169,19 @@ class GradebookExportService {
       return 'Chưa đạt';
     }
 
+    final occByNorm = <String, int>{};
     final tableRows = <List<String>>[];
     for (int i = 0; i < sheet.rows.length; i++) {
       final r = sheet.rows[i];
+      final normName = r.hoTen.trim().toLowerCase();
+      final occ = occByNorm[normName] ?? 0;
+      occByNorm[normName] = occ + 1;
       final outRow = <String>['${i + 1}', r.hoTen];
       if (includeDob) outRow.add(r.ngaySinh);
 
       if (isCn) {
-        final r1 = findRow(hk1Sheet, r.hoTen);
-        final r2 = findRow(hk2Sheet, r.hoTen);
+        final r1 = TeacherGradebookService.findMatchingRow(hk1Sheet, r, occurrenceIndex: occ);
+        final r2 = TeacherGradebookService.findMatchingRow(hk2Sheet, r, occurrenceIndex: occ);
         final d1 = r1?.computeDtb();
         final d2 = r2?.computeDtb();
         final dCn = GradeStudentRow.computeYearlyDtb(d1, d2);

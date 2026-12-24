@@ -733,12 +733,17 @@ class TeacherGradebookService {
         if (decoded is Map) {
           final sheet =
               GradebookSheet.fromJson(Map<String, dynamic>.from(decoded));
-          final dobByName = <String, String>{};
+          final dobListByLower = <String, List<String>>{};
+          final dobListByNorm = <String, List<String>>{};
           for (final s in cachedStudents) {
             final dob = GradeStudentRow.formatDob(s.ngaySinh);
-            if (dob.isNotEmpty) {
-              dobByName[s.hoTen.trim().toLowerCase()] = dob;
-              dobByName[OfflineCacheService.normalizeVn(s.hoTen)] = dob;
+            final low = s.hoTen.trim().toLowerCase();
+            final norm = OfflineCacheService.normalizeVn(s.hoTen).trim();
+            if (low.isNotEmpty) {
+              dobListByLower.putIfAbsent(low, () => <String>[]).add(dob);
+            }
+            if (norm.isNotEmpty) {
+              dobListByNorm.putIfAbsent(norm, () => <String>[]).add(dob);
             }
           }
           if (sheet.rows.isEmpty && cachedStudents.isNotEmpty) {
@@ -748,15 +753,64 @@ class TeacherGradebookService {
                       ngaySinh: s.ngaySinh,
                     ))
                 .toList();
-          } else if (dobByName.isNotEmpty) {
+          } else if (cachedStudents.isNotEmpty) {
+            // Phát hiện nhóm HS trùng tên bị lỗi ghi đè ngày sinh giống hệt nhau từ bản cũ để tự động sửa lại
+            final savedDobsByNorm = <String, List<String>>{};
             for (final r in sheet.rows) {
-              if (r.ngaySinh.trim().isEmpty) {
-                final found = dobByName[r.hoTen.trim().toLowerCase()] ??
-                    dobByName[OfflineCacheService.normalizeVn(r.hoTen)];
-                if (found != null && found.isNotEmpty) {
-                  r.ngaySinh = found;
+              final norm = OfflineCacheService.normalizeVn(r.hoTen).trim();
+              if (norm.isNotEmpty) {
+                savedDobsByNorm
+                    .putIfAbsent(norm, () => <String>[])
+                    .add(GradeStudentRow.formatDob(r.ngaySinh));
+              }
+            }
+            final repairDupNorms = <String>{};
+            for (final entry in savedDobsByNorm.entries) {
+              if (entry.value.length > 1) {
+                final cachedDobs = dobListByNorm[entry.key] ?? const <String>[];
+                final cachedDistinct =
+                    cachedDobs.where((d) => d.isNotEmpty).toSet();
+                final savedDistinct =
+                    entry.value.where((d) => d.isNotEmpty).toSet();
+                if (cachedDistinct.length > 1 && savedDistinct.length <= 1) {
+                  repairDupNorms.add(entry.key);
+                }
+              }
+            }
+
+            final occByLower = <String, int>{};
+            final occByNorm = <String, int>{};
+            for (final r in sheet.rows) {
+              final low = r.hoTen.trim().toLowerCase();
+              final norm = OfflineCacheService.normalizeVn(r.hoTen).trim();
+              final occLow = occByLower[low] ?? 0;
+              occByLower[low] = occLow + 1;
+              final occNorm = occByNorm[norm] ?? 0;
+              occByNorm[norm] = occNorm + 1;
+
+              String pickDob(List<String>? list, int occ) {
+                if (list == null || list.isEmpty) return '';
+                if (occ < list.length && list[occ].isNotEmpty) return list[occ];
+                return '';
+              }
+
+              final matchedDob = pickDob(dobListByLower[low], occLow).isNotEmpty
+                  ? pickDob(dobListByLower[low], occLow)
+                  : pickDob(dobListByNorm[norm], occNorm);
+
+              if (r.ngaySinh.trim().isEmpty || repairDupNorms.contains(norm)) {
+                if (matchedDob.isNotEmpty) {
+                  r.ngaySinh = matchedDob;
+                } else {
+                  r.ngaySinh = GradeStudentRow.formatDob(r.ngaySinh);
                 }
               } else {
+                r.ngaySinh = GradeStudentRow.formatDob(r.ngaySinh);
+              }
+            }
+          } else {
+            for (final r in sheet.rows) {
+              if (r.ngaySinh.trim().isNotEmpty) {
                 r.ngaySinh = GradeStudentRow.formatDob(r.ngaySinh);
               }
             }
@@ -1738,6 +1792,79 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
     await prefs.setStringList(_teachingClassesPref, sortedUnion);
   }
 
+  /// Khớp chính xác 1 dòng học sinh giữa các bảng điểm (ưu tiên Họ tên + Ngày sinh,
+  /// sau đó mới khớp theo thứ tự xuất hiện đối với các học sinh trùng tên trong lớp).
+  static GradeStudentRow? findMatchingRow(
+    GradebookSheet? targetSheet,
+    GradeStudentRow sourceRow, {
+    int occurrenceIndex = 0,
+  }) {
+    if (targetSheet == null) return null;
+    final norm = sourceRow.hoTen.trim().toLowerCase();
+    if (norm.isEmpty) return null;
+    final srcDob = GradeStudentRow.formatDob(sourceRow.ngaySinh);
+    final matches = <GradeStudentRow>[];
+    for (final r in targetSheet.rows) {
+      if (r.hoTen.trim().toLowerCase() == norm) {
+        matches.add(r);
+      }
+    }
+    if (matches.isEmpty) return null;
+    if (matches.length == 1) return matches.first;
+    if (srcDob.isNotEmpty) {
+      final dobMatches = matches
+          .where((r) => GradeStudentRow.formatDob(r.ngaySinh) == srcDob)
+          .toList();
+      if (dobMatches.length == 1) return dobMatches.first;
+      if (dobMatches.isNotEmpty && occurrenceIndex < dobMatches.length) {
+        return dobMatches[occurrenceIndex];
+      }
+    }
+    if (occurrenceIndex >= 0 && occurrenceIndex < matches.length) {
+      return matches[occurrenceIndex];
+    }
+    return matches.first;
+  }
+
+  /// Bổ sung học sinh có ở HK1/HK2 nhưng chưa có ở sổ Cả năm (giữ đủ cả các HS trùng tên).
+  static void mergeMissingRowsForYearly(
+    GradebookSheet cnSheet,
+    GradebookSheet? hk1,
+    GradebookSheet? hk2,
+  ) {
+    void mergeFrom(GradebookSheet? srcSheet) {
+      if (srcSheet == null) return;
+      final cnCountByName = <String, int>{};
+      final cnByNameDob = <String>{};
+      for (final r in cnSheet.rows) {
+        final k = r.hoTen.trim().toLowerCase();
+        if (k.isEmpty) continue;
+        cnCountByName[k] = (cnCountByName[k] ?? 0) + 1;
+        final dob = GradeStudentRow.formatDob(r.ngaySinh);
+        if (dob.isNotEmpty) cnByNameDob.add('$k|$dob');
+      }
+      final srcOcc = <String, int>{};
+      for (final src in srcSheet.rows) {
+        final k = src.hoTen.trim().toLowerCase();
+        if (k.isEmpty) continue;
+        final occ = (srcOcc[k] ?? 0) + 1;
+        srcOcc[k] = occ;
+        final dob = GradeStudentRow.formatDob(src.ngaySinh);
+        final alreadyHaveEnough = (cnCountByName[k] ?? 0) >= occ;
+        final hasExactDob = dob.isNotEmpty && cnByNameDob.contains('$k|$dob');
+        if (!alreadyHaveEnough && !hasExactDob) {
+          cnSheet.rows.add(
+            GradeStudentRow(hoTen: src.hoTen, ngaySinh: src.ngaySinh),
+          );
+          cnCountByName[k] = (cnCountByName[k] ?? 0) + 1;
+          if (dob.isNotEmpty) cnByNameDob.add('$k|$dob');
+        }
+      }
+    }
+    mergeFrom(hk1);
+    mergeFrom(hk2);
+  }
+
   /// Tính thống kê tỷ lệ xếp loại chuẩn TT 22/2021/TT-BGDĐT cho 1 bảng điểm (HK1 / HK2 / CN).
   GradeClassificationStats computeStatsForSheet({
     required GradebookSheet sheet,
@@ -1760,16 +1887,11 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
     final cdNames = <String>[];
     final ccNames = <String>[];
 
-    GradeStudentRow? findByName(GradebookSheet? s, String hoTen) {
-      if (s == null) return null;
-      final norm = hoTen.trim().toLowerCase();
-      for (final r in s.rows) {
-        if (r.hoTen.trim().toLowerCase() == norm) return r;
-      }
-      return null;
-    }
-
+    final occByNorm = <String, int>{};
     for (final row in sheet.rows) {
+      final normName = row.hoTen.trim().toLowerCase();
+      final occ = occByNorm[normName] ?? 0;
+      occByNorm[normName] = occ + 1;
       if (isComment) {
         String rating = '';
         if (semester == 'CN') {
@@ -1777,7 +1899,7 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
           if (retestUp == 'Đ' || retestUp == 'CĐ') {
             rating = retestUp;
           } else {
-            final r2 = findByName(hk2Sheet, row.hoTen);
+            final r2 = findMatchingRow(hk2Sheet, row, occurrenceIndex: occ);
             final kq2 = r2?.computeCommentRating(requireComplete: false, minTx: minTx) ?? '';
             rating = GradeStudentRow.computeYearlyCommentRating(kq2);
           }
@@ -1801,8 +1923,8 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
           if (retestVal != null) {
             dtb = GradeStudentRow.round1(retestVal);
           } else {
-            final r1 = findByName(hk1Sheet, row.hoTen);
-            final r2 = findByName(hk2Sheet, row.hoTen);
+            final r1 = findMatchingRow(hk1Sheet, row, occurrenceIndex: occ);
+            final r2 = findMatchingRow(hk2Sheet, row, occurrenceIndex: occ);
             final d1 = r1?.computeDtb(requireComplete: false, minTx: minTx);
             final d2 = r2?.computeDtb(requireComplete: false, minTx: minTx);
             dtb = GradeStudentRow.computeYearlyDtb(d1, d2);
@@ -1889,17 +2011,7 @@ CHỈ TRẢ VỀ JSON THUẦN (không markdown, không giải thích ngoài JSON
         );
         sheet.isCommentOnly =
             hk2.isCommentOnly || hk1.isCommentOnly || sheet.isCommentOnly;
-        final existing =
-            sheet.rows.map((r) => r.hoTen.trim().toLowerCase()).toSet();
-        for (final src in [...hk1.rows, ...hk2.rows]) {
-          final key = src.hoTen.trim().toLowerCase();
-          if (key.isNotEmpty && !existing.contains(key)) {
-            sheet.rows.add(
-              GradeStudentRow(hoTen: src.hoTen, ngaySinh: src.ngaySinh),
-            );
-            existing.add(key);
-          }
-        }
+        mergeMissingRowsForYearly(sheet, hk1, hk2);
       }
       final st = computeStatsForSheet(
         sheet: sheet,

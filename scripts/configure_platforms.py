@@ -1139,6 +1139,7 @@ class MainActivity : FlutterActivity() {{
                                     putExtra("alertsPerMilestone", alertsPerMilestone)
                                     putExtra("repeatStep", 1)
                                     putExtra("requireAck", requireAck)
+                                    putExtra("firstTriggerAtMs", triggerAtMs)
                                 }}
                                 val flags = PendingIntent.FLAG_UPDATE_CURRENT or
                                     (if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) PendingIntent.FLAG_IMMUTABLE else 0)
@@ -1178,6 +1179,7 @@ class MainActivity : FlutterActivity() {{
                                     put("alertsPerMilestone", alertsPerMilestone)
                                     put("repeatStep", 1)
                                     put("requireAck", requireAck)
+                                    put("firstTriggerAtMs", triggerAtMs)
                                 }}.toString()
                                 prefs.edit().putStringSet("ids", ids).putString("alarm_$id", payload).apply()
                             }}
@@ -4107,17 +4109,40 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
             dismissOverlayAlert(appCtx)
         }}
 
-        fun adjustRemainingMinutesText(raw: String, elapsedMin: Int): String {{
+        fun adjustRemainingMinutesText(
+            raw: String,
+            elapsedMin: Int,
+            nowMs: Long = System.currentTimeMillis(),
+            isVoice: Boolean = false,
+            prependIfNoMatch: Boolean = true
+        ): String {{
             if (raw.isBlank() || elapsedMin <= 0) return raw
-            val rx = Regex("(Còn\\\\s+)(\\\\d+)(\\\\s*phút\\\\s*nữa)", RegexOption.IGNORE_CASE)
-            return rx.replace(raw) {{ m ->
-                val orig = m.groupValues[2].toIntOrNull() ?: return@replace m.value
-                val rem = orig - elapsedMin
-                when {{
-                    rem > 0 -> "${{m.groupValues[1]}}$rem${{m.groupValues[3]}}"
-                    rem == 0 -> "Đã đến giờ"
-                    else -> "Đã quá ${{-rem}} phút so với giờ"
+            val rxRemain = Regex("(Còn\\\\s+)(\\\\d+)(\\\\s*phút(?:\\\\s*nữa)?)", RegexOption.IGNORE_CASE)
+            if (rxRemain.containsMatchIn(raw)) {{
+                return rxRemain.replace(raw) {{ m ->
+                    val orig = m.groupValues[2].toIntOrNull() ?: return@replace m.value
+                    val rem = orig - elapsedMin
+                    when {{
+                        rem > 0 -> "${{m.groupValues[1]}}$rem${{m.groupValues[3]}}"
+                        rem == 0 -> "Đã đến giờ"
+                        else -> "Đã quá ${{-rem}} phút so với giờ"
+                    }}
                 }}
+            }}
+            val rxArrived = Regex("Đã\\\\s+đến\\\\s+giờ", RegexOption.IGNORE_CASE)
+            if (rxArrived.containsMatchIn(raw)) {{
+                return rxArrived.replace(raw, "Đã quá $elapsedMin phút so với giờ")
+            }}
+            if (!prependIfNoMatch) return raw
+            val cal = java.util.Calendar.getInstance().apply {{ timeInMillis = nowMs }}
+            val hh = cal.get(java.util.Calendar.HOUR_OF_DAY)
+            val mm = cal.get(java.util.Calendar.MINUTE)
+            return if (isVoice) {{
+                val spokenClock = if (mm == 0) "$hh giờ đúng" else "$hh giờ $mm phút"
+                "Bây giờ là $spokenClock, đã quá $elapsedMin phút. $raw"
+            }} else {{
+                val clockStr = String.format(Locale.getDefault(), "%02d:%02d", hh, mm)
+                "(Đã quá $elapsedMin phút • $clockStr) $raw"
             }}
         }}
 
@@ -4725,13 +4750,16 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
         }}
         val requireAck = intent.getBooleanExtra("requireAck", isRepeating) || isRepeating
         val firstTriggerAtMs = intent.getLongExtra("firstTriggerAtMs", nowMs)
+        val byClockRounded = ((nowMs - firstTriggerAtMs + 30_000L) / 60_000L).toInt().coerceAtLeast(0)
         val elapsedMin = if (repeatStep > 1) {{
-            val byClock = ((nowMs - firstTriggerAtMs) / 60_000L).toInt().coerceAtLeast(0)
             val byStep = (repeatStep - 1) * repeatIntervalMinutes
-            if (byClock > 0) byClock else byStep
-        }} else 0
-        val adjustedBody = adjustRemainingMinutesText(body, elapsedMin)
-        val adjustedVoiceText = adjustRemainingMinutesText(voiceText, elapsedMin)
+            if (byClockRounded > 0) byClockRounded else byStep
+        }} else {{
+            byClockRounded
+        }}
+        val adjustedTitle = adjustRemainingMinutesText(title, elapsedMin, nowMs, isVoice = false, prependIfNoMatch = false)
+        val adjustedBody = adjustRemainingMinutesText(body, elapsedMin, nowMs, isVoice = false, prependIfNoMatch = true)
+        val adjustedVoiceText = adjustRemainingMinutesText(voiceText, elapsedMin, nowMs, isVoice = true, prependIfNoMatch = true)
 
         // Schedule next repeat occurrence until deadline ("quá giờ") or teacher acknowledges
         val nextTriggerAtMs = nowMs + repeatIntervalMinutes * 60_000L
@@ -4959,7 +4987,7 @@ class VnEduAlarmReceiver : BroadcastReceiver() {{
                 }}
             }} catch (_: Throwable) {{}}
         }}
-        val displayTitle = if (isRepeating && repeatStep > 1) "$title (nhắc lần $repeatStep)" else title
+        val displayTitle = if (isRepeating && repeatStep > 1) "$adjustedTitle (nhắc lần $repeatStep)" else adjustedTitle
         val displayBody = if (requireAck) "$adjustedBody • Bấm 'Đã nhận' để tắt nhắc thông báo." else adjustedBody
 
         // Build full-screen ReminderAlertActivity intent for any requireAck / repeating reminder
