@@ -58,6 +58,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
   bool _voiceListening = false;
   bool _voiceConfirmBeforeSave = true;
   bool _voiceOnlyUnscored = true;
+  // Lưu bản sao hoàn tác đợt nhập gần nhất (chỉ đặt trong menu tiện ích & cần xác nhận)
+  List<Map<String, dynamic>> _lastBatchUndoItems = const [];
+  String _lastBatchUndoCol = '';
+  String _lastBatchUndoClass = '';
+  String _lastBatchUndoSubject = '';
+  String _lastBatchUndoSemester = '';
   bool _filterOnlyUnscored = false;
   int? _activeEditRowIdx;
   String? _activeEditCol;
@@ -1062,6 +1068,19 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         return;
       }
       if (res['ok'] != true) {
+        if (continuousMode && !sheetClosed && res['cancelled'] != true) {
+          final errText = (res['error'] ?? '').toString().toLowerCase();
+          final isFatal = errText.contains('quyền') || errText.contains('dịch vụ');
+          if (!isFatal) {
+            restartTimer?.cancel();
+            restartTimer = Timer(const Duration(milliseconds: 500), () {
+              if (continuousMode && !sheetClosed) {
+                beginListeningSegment();
+              }
+            });
+            return;
+          }
+        }
         continuousMode = false;
         safeModalUpdate(() {
           listening = false;
@@ -1135,7 +1154,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         }
         if (continuousMode && !sheetClosed) {
           restartTimer?.cancel();
-          restartTimer = Timer(const Duration(milliseconds: 220), () {
+          restartTimer = Timer(const Duration(milliseconds: 360), () {
             if (continuousMode && !sheetClosed) {
               beginListeningSegment();
             }
@@ -1149,14 +1168,17 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         }
       } else if (type == 'error') {
         final code = (ev['code'] is num) ? (ev['code'] as num).toInt() : -1;
-        // ERROR_NO_MATCH (7) hoặc ERROR_SPEECH_TIMEOUT (6): tự nghe tiếp nếu chưa bấm Dừng
-        if ((code == 6 || code == 7) && continuousMode && !sheetClosed) {
+        // Chỉ tắt khi người dùng bấm Dừng hoặc lỗi quyền/micro nặng; các mã chờ/tạm thời (5,6,7,8) tự nghe tiếp
+        if ((code == 5 || code == 6 || code == 7 || code == 8) &&
+            continuousMode &&
+            !sheetClosed) {
           safeModalUpdate(() {
             livePartialText = '';
             micLevel = 0.0;
           });
+          final delayMs = (code == 8) ? 620 : (code == 5 ? 450 : 280);
           restartTimer?.cancel();
-          restartTimer = Timer(const Duration(milliseconds: 300), () {
+          restartTimer = Timer(Duration(milliseconds: delayMs), () {
             if (continuousMode && !sheetClosed) {
               beginListeningSegment();
             }
@@ -2053,30 +2075,81 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     await _persistSheet();
     if (!mounted) return;
 
+    setState(() {
+      _lastBatchUndoItems = undoBackup;
+      _lastBatchUndoCol = targetCol;
+      _lastBatchUndoClass = _selectedClass;
+      _lastBatchUndoSubject = _selectedSubject;
+      _lastBatchUndoSemester = _selectedSemester;
+    });
+
     final colName = _colLabel(targetCol);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
-          'Đã lưu ${undoBackup.length} học sinh vào cột $colName',
+          'Đã lưu ${undoBackup.length} học sinh vào cột $colName (có thể hoàn tác trong menu ⋮).',
         ),
         backgroundColor: const Color(0xFF0F766E),
         behavior: SnackBarBehavior.floating,
-        action: SnackBarAction(
-          label: 'Hoàn tác',
-          textColor: Colors.amberAccent,
-          onPressed: () async {
-            for (final b in undoBackup) {
-              final rIdx = b['idx'] as int;
-              final oldV = b['old'] as String;
-              if (rIdx >= 0 && rIdx < sheet.rows.length) {
-                _setScoreForCol(sheet.rows[rIdx], targetCol, oldV);
-              }
-            }
-            await _persistSheet();
-          },
-        ),
       ),
     );
+  }
+
+  bool get _canUndoLastBatch =>
+      _lastBatchUndoItems.isNotEmpty &&
+      _lastBatchUndoCol.isNotEmpty &&
+      _lastBatchUndoClass == _selectedClass &&
+      _lastBatchUndoSubject == _selectedSubject &&
+      _lastBatchUndoSemester == _selectedSemester;
+
+  Future<void> _confirmAndUndoLastBatch() async {
+    final sheet = _sheet;
+    if (sheet == null || !_canUndoLastBatch) {
+      _toast('Không có đợt nhập điểm gần nhất để hoàn tác.');
+      return;
+    }
+    final colName = _colLabel(_lastBatchUndoCol);
+    final count = _lastBatchUndoItems.length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Xác nhận hoàn tác'),
+        content: Text(
+          'Bạn có chắc muốn khôi phục điểm cũ của $count học sinh ở cột $colName không?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton.icon(
+            style: FilledButton.styleFrom(
+              backgroundColor: const Color(0xFFD97706),
+            ),
+            onPressed: () => Navigator.pop(ctx, true),
+            icon: const Icon(Icons.undo_rounded, size: 18),
+            label: const Text('Hoàn tác'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final items = List<Map<String, dynamic>>.from(_lastBatchUndoItems);
+    final targetCol = _lastBatchUndoCol;
+    for (final b in items) {
+      final rIdx = b['idx'] as int;
+      final oldV = b['old'] as String;
+      if (rIdx >= 0 && rIdx < sheet.rows.length) {
+        _setScoreForCol(sheet.rows[rIdx], targetCol, oldV);
+      }
+    }
+    setState(() {
+      _lastBatchUndoItems = const [];
+      _lastBatchUndoCol = '';
+    });
+    await _persistSheet();
+    if (!mounted) return;
+    _toast('Đã hoàn tác $count học sinh ở cột $colName.');
   }
 
   // ── ĐỌC ĐIỂM CHO HỌC SINH NGHE (TTS vi-VN) ──
@@ -7762,6 +7835,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         case 'excel':
                           _handleExportExcel();
                           break;
+                        case 'undo_batch':
+                          _confirmAndUndoLastBatch();
+                          break;
                         case 'add_hs':
                           _addStudentDialog();
                           break;
@@ -7831,6 +7907,21 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                           title: Text('Gửi bảng điểm (XLSX / PDF)'),
                         ),
                       ),
+                      if (_canUndoLastBatch) ...[
+                        const PopupMenuDivider(),
+                        PopupMenuItem(
+                          value: 'undo_batch',
+                          child: ListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            leading: const Icon(Icons.undo_rounded,
+                                color: Color(0xFFD97706), size: 20),
+                            title: Text(
+                              'Hoàn tác đợt nhập (${_lastBatchUndoItems.length} HS)',
+                            ),
+                          ),
+                        ),
+                      ],
                       const PopupMenuDivider(),
                       const PopupMenuItem(
                         value: 'add_hs',

@@ -723,8 +723,9 @@ class MainActivity : FlutterActivity() {{
                 putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                 putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
                 putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, packageName)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
-                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+                putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 60000L)
             }}
             liveSpeechRecognizer = sr
             liveSpeechActive = true
@@ -17204,6 +17205,59 @@ class IdPhotoStudioActivity : ComponentActivity() {
             val skinCb = 128f - 0.168736f * skinR - 0.331264f * skinG + 0.5f * skinB
             val skinCr = 128f + 0.5f * skinR - 0.418688f * skinG - 0.081312f * skinB
 
+            // Lấy mẫu màu tóc thật ở nửa đầu trên (để lọc sạch áo cũ/nền/vật thể lẫn vào mask tóc dưới cằm)
+            var hairRefLum = 44f
+            var hairRefChroma = 18f
+            if (fpHairRef != null && fpSize > 0) {
+                val hy0 = (fCyPx - fHPx * 0.95f).roundToInt().coerceIn(0, h - 1)
+                val hy1 = (fCyPx + fHPx * 0.05f).roundToInt().coerceIn(hy0 + 1, h)
+                val hx0 = (fCxPx - fWPx * 0.85f).roundToInt().coerceIn(0, w - 1)
+                val hx1 = (fCxPx + fWPx * 0.85f).roundToInt().coerceIn(hx0 + 1, w)
+                var hLumSum = 0.0
+                var hChrSum = 0.0
+                var hCnt = 0
+                val mScX = maskW.toFloat() / w.toFloat()
+                val mScY = maskH.toFloat() / h.toFloat()
+                var hyS = hy0
+                while (hyS < hy1) {
+                    val rOff = hyS * w
+                    val fpy = (hyS * fpScaleY).toInt().coerceIn(0, fpSize - 1) * fpSize
+                    val mpy = (hyS * mScY).toInt().coerceIn(0, maskH - 1) * maskW
+                    var hxS = hx0
+                    while (hxS < hx1) {
+                        val haS = fpHairRef[fpy + (hxS * fpScaleX).toInt().coerceIn(0, fpSize - 1)]
+                        val maS = mask[mpy + (hxS * mScX).toInt().coerceIn(0, maskW - 1)]
+                        if (haS > 0.72f && maS > 0.80f) {
+                            val px = fgPixels[rOff + hxS]
+                            val r = Color.red(px).toFloat()
+                            val g = Color.green(px).toFloat()
+                            val b = Color.blue(px).toFloat()
+                            hLumSum += 0.299 * r + 0.587 * g + 0.114 * b
+                            hChrSum += (max(r, max(g, b)) - min(r, min(g, b)))
+                            hCnt++
+                        }
+                        hxS += 2
+                    }
+                    hyS += 2
+                }
+                if (hCnt >= 20) {
+                    hairRefLum = (hLumSum / hCnt).toFloat().coerceIn(18f, 180f)
+                    hairRefChroma = (hChrSum / hCnt).toFloat().coerceIn(8f, 90f)
+                }
+            }
+            fun hairPixelColorWeight(px: Int): Float {
+                val r = Color.red(px).toFloat()
+                val g = Color.green(px).toFloat()
+                val b = Color.blue(px).toFloat()
+                val lum = 0.299f * r + 0.587f * g + 0.114f * b
+                val chroma = max(r, max(g, b)) - min(r, min(g, b))
+                val maxAllowedLum = if (hairRefLum < 105f) hairRefLum + 48f else hairRefLum + 62f
+                val maxAllowedChroma = max(hairRefChroma + 22f, 34f)
+                val lumW = ((maxAllowedLum + 22f - lum) / 22f).coerceIn(0f, 1f)
+                val chrW = ((maxAllowedChroma + 16f - chroma) / 16f).coerceIn(0f, 1f)
+                return lumW * chrW
+            }
+
             val collarTargetY = placement?.collarTargetY ?: (chinPx + fHPx * 0.22f)
             val collarHalfOpenPx = placement?.collarHalfOpenPx ?: (fWPx * 0.36f)
 
@@ -17375,23 +17429,46 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         else -> (rawSample - 0.035f) / 0.93f
                     }
                     var a = rawMaskAlpha
-                    if (a <= 0.01f) continue
+                    val canRescueHead = (clipOldClothes && fpKeep != null && fpSize > 0 && yf < hairPreserveCutY && abs(xf - fCxPx) < fWPx * 0.95f)
+                    if (a <= 0.01f && !canRescueHead) continue
                     if (clipOldClothes) {
                         if (fpKeep != null && fpSize > 0) {
                             val fxFp = x * fpScaleX
+                            val clothVal = if (fpClothRef != null) sampleBilinear(fpClothRef, fpSize, fpSize, fxFp, fyFp) else 0f
                             if (yf < hairPreserveCutY) {
-                                // Phía trên hàm/cằm: GIỮ NGUYÊN 100% alpha từng sợi tóc của MODNet, chỉ trừ nếu có cổ áo cao (class 16)
-                                val clothVal = if (fpClothRef != null) sampleBilinear(fpClothRef, fpSize, fpSize, fxFp, fyFp) else 0f
+                                // Phía trên hàm/cằm: giữ nguyên alpha sợi tóc của MODNet + cứu tai/tóc tối khi chụp ban đêm (nền tối làm MODNet tụt alpha)
+                                if (a < 0.92f && clothVal < 0.20f) {
+                                    val kpVal = sampleBilinear(fpKeep, fpSize, fpSize, fxFp, fyFp)
+                                    val hrVal = if (fpHairRef != null) sampleBilinear(fpHairRef, fpSize, fpSize, fxFp, fyFp) else 0f
+                                    if (kpVal > 0.62f && hrVal < 0.35f) {
+                                        // Cứu mặt/tai bị MODNet cắt hụt trong ảnh tối
+                                        val rescue = ((kpVal - 0.55f) / 0.35f).coerceIn(0f, 1f)
+                                        a = max(a, rescue * 0.96f)
+                                    } else if (hrVal > 0.58f && abs(xf - fCxPx) < fWPx * 0.92f) {
+                                        // Cứu lọn tóc tối hòa vào nền đêm nhưng chỉ khi màu pixel đúng màu tóc
+                                        val hcW = hairPixelColorWeight(fgPixels[idx])
+                                        if (hcW > 0.25f) {
+                                            val rescueH = ((hrVal - 0.52f) / 0.36f).coerceIn(0f, 1f) * hcW
+                                            a = max(a, rescueH * 0.92f)
+                                        }
+                                    }
+                                }
                                 if (clothVal > 0.35f) {
                                     val clothKeep = (1f - (clothVal - 0.35f) / 0.45f).coerceIn(0f, 1f)
                                     a *= clothKeep
                                     if (a <= 0.01f) continue
                                 }
                             } else {
-                                // Vùng hàm - cổ - vai: dùng SegFormer nội suy song tuyến để cắt sạch áo cũ, giữ nguyên 100% cổ thật + tóc dài
+                                // Vùng hàm - cổ - vai: dùng SegFormer nội suy song tuyến để cắt sạch áo cũ + vật nền lạc vào mask tóc
                                 var semKeep = sampleBilinear(fpKeep, fpSize, fpSize, fxFp, fyFp)
-                                val isHairHere = (fpHairRef != null && sampleBilinear(fpHairRef, fpSize, fpSize, fxFp, fyFp) > 0.25f)
-                                if (semKeep > 0.04f && !isHairHere && yf > chinPx - fHPx * 0.01f) {
+                                val haHere = if (fpHairRef != null) sampleBilinear(fpHairRef, fpSize, fpSize, fxFp, fyFp) else 0f
+                                val isHairHere = (haHere > 0.28f)
+                                if (isHairHere) {
+                                    val hcW = hairPixelColorWeight(fgPixels[idx])
+                                    val cRej = ((0.28f - clothVal) / 0.18f).coerceIn(0f, 1f)
+                                    val hSide = ((fWPx * 0.95f - abs(xf - fCxPx)) / max(10f, fWPx * 0.12f)).coerceIn(0f, 1f)
+                                    semKeep *= (hcW * cRej * hSide)
+                                } else if (semKeep > 0.04f && yf > chinPx - fHPx * 0.01f) {
                                     val fpx = fgPixels[idx]
                                     val pr = Color.red(fpx).toFloat()
                                     val pg = Color.green(fpx).toFloat()
@@ -17401,10 +17478,10 @@ class IdPhotoStudioActivity : ComponentActivity() {
                                     val pCr = 128f + 0.5f * pr - 0.418688f * pg - 0.081312f * pb
                                     val chromaDist = abs(pCb - skinCb) * 1.15f + abs(pCr - skinCr) * 1.05f
                                     val lumaDist = abs(pY - skinY)
-                                    val okSkin = pCb in 75f..130f && pCr in 129f..176f && chromaDist < 24f && lumaDist < 70f
+                                    val okSkin = pCb in 75f..126f && pCr in 131f..176f && chromaDist < 22f && lumaDist < 68f
                                     val cRat = ((yf - (chinPx - fHPx * 0.01f)) / max(8f, fHPx * 0.06f)).coerceIn(0f, 1f)
                                     if (!okSkin) {
-                                        val sKeep = ((26f - chromaDist) / 10f).coerceIn(0f, 1f) * ((76f - lumaDist) / 24f).coerceIn(0f, 1f)
+                                        val sKeep = ((24f - chromaDist) / 10f).coerceIn(0f, 1f) * ((74f - lumaDist) / 24f).coerceIn(0f, 1f)
                                         semKeep *= (1f - cRat) + cRat * sKeep
                                     }
                                     val dxSide = abs(xf - neckRowCx)
@@ -17455,6 +17532,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         }
                     }
 
+                    if (a <= 0.01f) continue
                     val fg = fgPixels[idx]
                     if (a >= 0.99f) {
                         bgPixels[idx] = fg
@@ -17801,43 +17879,113 @@ class IdPhotoStudioActivity : ComponentActivity() {
         face: RectF
     ) {
         val fpHair = faceParsingHairMask
+        val fpCloth = faceParsingClothMask
         val fpSz = faceParsingSize
         if (fpHair != null && fpSz > 0) {
-            // Có AI Face Parsing: dùng ĐÚNG mặt nạ lớp tóc (class 17) × MODNet alpha -> phủ mượt tóc dài thật lên áo, 0% lem áo khoác cũ!
+            // Dùng mặt nạ lớp tóc (class 17) × MODNet alpha × kiểm tra màu tóc thật + loại bỏ lớp áo cũ -> không bao giờ lem áo xanh/vật nền lên cổ áo trắng!
             val w = outBmp.width
             val h = outBmp.height
+            val fCx = face.centerX() * w
+            val fCy = face.centerY() * h
+            val fW = face.width() * w
             val fH = face.height() * h
             val chinY = face.bottom * h
-            val yStart = (chinY - fH * 0.14f).roundToInt().coerceIn(0, h - 1)
-            val yEnd = (chinY + fH * 0.65f).roundToInt().coerceIn(yStart + 1, h)
+            val mScaleX = mW.toFloat() / w.toFloat()
+            val mScaleY = mH.toFloat() / h.toFloat()
+            val fScaleX = fpSz.toFloat() / w.toFloat()
+            val fScaleY = fpSz.toFloat() / h.toFloat()
+
+            // Lấy mẫu màu tóc thật ở nửa đầu trên để lọc vật thể/áo sáng màu lạc vào mask tóc ở vùng vai
+            var hairRefLum = 44f
+            var hairRefChroma = 18f
+            val hy0 = (fCy - fH * 0.90f).roundToInt().coerceIn(0, h - 1)
+            val hy1 = (fCy + fH * 0.05f).roundToInt().coerceIn(hy0 + 1, h)
+            val hx0 = (fCx - fW * 0.85f).roundToInt().coerceIn(0, w - 1)
+            val hx1 = (fCx + fW * 0.85f).roundToInt().coerceIn(hx0 + 1, w)
+            val headW = hx1 - hx0
+            val headH = hy1 - hy0
+            if (headW >= 8 && headH >= 8) {
+                val headPx = IntArray(headW * headH)
+                personBmp.getPixels(headPx, 0, headW, hx0, hy0, headW, headH)
+                var hLumSum = 0.0
+                var hChrSum = 0.0
+                var hCnt = 0
+                var ryH = 0
+                while (ryH < headH) {
+                    val yAbs = hy0 + ryH
+                    val fpy = (yAbs * fScaleY).toInt().coerceIn(0, fpSz - 1) * fpSz
+                    val mpy = (yAbs * mScaleY).toInt().coerceIn(0, mH - 1) * mW
+                    val rOff = ryH * headW
+                    var rxH = 0
+                    while (rxH < headW) {
+                        val xAbs = hx0 + rxH
+                        if (fpHair[fpy + (xAbs * fScaleX).toInt().coerceIn(0, fpSz - 1)] > 0.72f &&
+                            mask[mpy + (xAbs * mScaleX).toInt().coerceIn(0, mW - 1)] > 0.80f
+                        ) {
+                            val px = headPx[rOff + rxH]
+                            val r = Color.red(px).toFloat()
+                            val g = Color.green(px).toFloat()
+                            val b = Color.blue(px).toFloat()
+                            hLumSum += 0.299 * r + 0.587 * g + 0.114 * b
+                            hChrSum += (max(r, max(g, b)) - min(r, min(g, b)))
+                            hCnt++
+                        }
+                        rxH += 2
+                    }
+                    ryH += 2
+                }
+                if (hCnt >= 20) {
+                    hairRefLum = (hLumSum / hCnt).toFloat().coerceIn(18f, 180f)
+                    hairRefChroma = (hChrSum / hCnt).toFloat().coerceIn(8f, 90f)
+                }
+            }
+            val maxAllowedLum = if (hairRefLum < 105f) hairRefLum + 46f else hairRefLum + 60f
+            val maxAllowedChroma = max(hairRefChroma + 22f, 34f)
+
+            val yStart = (chinY - fH * 0.12f).roundToInt().coerceIn(0, h - 1)
+            val yEnd = (chinY + fH * 0.52f).roundToInt().coerceIn(yStart + 1, h)
             val rh = yEnd - yStart
             if (rh < 4) return
             val outPx = IntArray(w * rh)
             val srcPx = IntArray(w * rh)
             outBmp.getPixels(outPx, 0, w, 0, yStart, w, rh)
             personBmp.getPixels(srcPx, 0, w, 0, yStart, w, rh)
-            val mScaleX = mW.toFloat() / w.toFloat()
-            val mScaleY = mH.toFloat() / h.toFloat()
-            val fScaleX = fpSz.toFloat() / w.toFloat()
-            val fScaleY = fpSz.toFloat() / h.toFloat()
+            val maxSideX = fW * 0.92f
             var touched = false
             for (ry in 0 until rh) {
                 val y = yStart + ry
                 val fyM = y * mScaleY
                 val fyF = y * fScaleY
                 val rOff = ry * w
+                val botFade = ((yEnd - y) / max(12f, fH * 0.10f)).coerceIn(0f, 1f)
                 for (x in 0 until w) {
-                    val ha = sampleBilinear(fpHair, fpSz, fpSz, x * fScaleX, fyF)
-                    if (ha <= 0.10f) continue
-                    val ma = sampleBilinear(mask, mW, mH, x * mScaleX, fyM)
-                    val alpha = (ha * ma).coerceIn(0f, 0.98f)
-                    if (alpha <= 0.04f) continue
+                    val dxHead = abs(x - fCx)
+                    if (dxHead > maxSideX) continue
+                    val fxF = x * fScaleX
+                    val ha = sampleBilinear(fpHair, fpSz, fpSz, fxF, fyF)
+                    if (ha <= 0.28f) continue
+                    val haRamp = ((ha - 0.28f) / 0.36f).coerceIn(0f, 1f)
+                    val clothVal = if (fpCloth != null) sampleBilinear(fpCloth, fpSz, fpSz, fxF, fyF) else 0f
+                    if (clothVal >= 0.26f) continue
+                    val clothRej = ((0.26f - clothVal) / 0.16f).coerceIn(0f, 1f)
                     val sp = srcPx[rOff + x]
+                    val sr = Color.red(sp).toFloat()
+                    val sg = Color.green(sp).toFloat()
+                    val sb = Color.blue(sp).toFloat()
+                    val sLum = 0.299f * sr + 0.587f * sg + 0.114f * sb
+                    val sChr = max(sr, max(sg, sb)) - min(sr, min(sg, sb))
+                    val colorOk = (((maxAllowedLum + 20f - sLum) / 20f).coerceIn(0f, 1f)) *
+                        (((maxAllowedChroma + 14f - sChr) / 14f).coerceIn(0f, 1f))
+                    if (colorOk <= 0.05f) continue
+                    val ma = sampleBilinear(mask, mW, mH, x * mScaleX, fyM)
+                    val sideFade = ((maxSideX - dxHead) / max(10f, fW * 0.10f)).coerceIn(0f, 1f)
+                    val alpha = (haRamp * ma * clothRej * colorOk * sideFade * botFade).coerceIn(0f, 0.96f)
+                    if (alpha <= 0.05f) continue
                     val op = outPx[rOff + x]
                     val inv = 1f - alpha
-                    val nr = (Color.red(sp) * alpha + Color.red(op) * inv).roundToInt().coerceIn(0, 255)
-                    val ng = (Color.green(sp) * alpha + Color.green(op) * inv).roundToInt().coerceIn(0, 255)
-                    val nb = (Color.blue(sp) * alpha + Color.blue(op) * inv).roundToInt().coerceIn(0, 255)
+                    val nr = (sr * alpha + Color.red(op) * inv).roundToInt().coerceIn(0, 255)
+                    val ng = (sg * alpha + Color.green(op) * inv).roundToInt().coerceIn(0, 255)
+                    val nb = (sb * alpha + Color.blue(op) * inv).roundToInt().coerceIn(0, 255)
                     outPx[rOff + x] = Color.rgb(nr, ng, nb)
                     touched = true
                 }
