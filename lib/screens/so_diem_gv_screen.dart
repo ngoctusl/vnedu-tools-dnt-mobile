@@ -7310,7 +7310,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       fillColor: isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC),
       prefixIcon: prefixIcon,
       suffixIcon: suffixIcon,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      contentPadding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
       border: OutlineInputBorder(
         borderRadius: BorderRadius.circular(10),
         borderSide: BorderSide(color: borderColor),
@@ -7480,16 +7480,17 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
           ),
           child: Column(
             children: [
-              // Hàng 1: Lớp • Môn học • Học kỳ
+              // Hàng 1: Lớp • Môn học • HK (thu gọn) + 2 nút Cài đặt & Tiện ích đưa lên trên
               Row(
                 children: [
                   Expanded(
-                    flex: 3,
+                    flex: 24,
                     child: DropdownButtonFormField<String>(
                       value: _displayClasses.contains(_selectedClass)
                           ? _selectedClass
                           : null,
                       isExpanded: true,
+                      iconSize: 18,
                       dropdownColor: cardBg,
                       style: TextStyle(
                         fontSize: 12.5,
@@ -7504,7 +7505,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       items: _displayClasses
                           .map((c) => DropdownMenuItem(
                                 value: c,
-                                child: Text(c, overflow: TextOverflow.ellipsis),
+                                child: Text(c, maxLines: 1, overflow: TextOverflow.ellipsis),
                               ))
                           .toList(),
                       onChanged: (v) {
@@ -7515,14 +7516,15 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Expanded(
-                    flex: 5,
+                    flex: 42,
                     child: DropdownButtonFormField<String>(
                       value: _displaySubjects.contains(_selectedSubject)
                           ? _selectedSubject
                           : _displaySubjects.first,
                       isExpanded: true,
+                      iconSize: 18,
                       dropdownColor: cardBg,
                       style: TextStyle(
                         fontSize: 12.5,
@@ -7537,7 +7539,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       items: _displaySubjects
                           .map((m) => DropdownMenuItem(
                                 value: m,
-                                child: Text(m, overflow: TextOverflow.ellipsis),
+                                child: Text(m, maxLines: 1, overflow: TextOverflow.ellipsis),
                               ))
                           .toList(),
                       onChanged: (v) {
@@ -7555,12 +7557,13 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       },
                     ),
                   ),
-                  const SizedBox(width: 6),
+                  const SizedBox(width: 5),
                   Expanded(
-                    flex: 3,
+                    flex: 24,
                     child: DropdownButtonFormField<String>(
                       value: _selectedSemester,
                       isExpanded: true,
+                      iconSize: 18,
                       dropdownColor: cardBg,
                       style: TextStyle(
                         fontSize: 12.5,
@@ -7573,9 +7576,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         borderColor: borderColor,
                       ),
                       items: const [
-                        DropdownMenuItem(value: 'HK1', child: Text('HK1')),
-                        DropdownMenuItem(value: 'HK2', child: Text('HK2')),
-                        DropdownMenuItem(value: 'CN', child: Text('Cả năm')),
+                        DropdownMenuItem(value: 'HK1', child: Text('HK1', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'HK2', child: Text('HK2', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        DropdownMenuItem(value: 'CN', child: Text('Cả năm', maxLines: 1, overflow: TextOverflow.ellipsis)),
                       ],
                       onChanged: (v) {
                         if (v != null && v != _selectedSemester) {
@@ -7585,206 +7588,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       },
                     ),
                   ),
-                ],
-              ),
-              const SizedBox(height: 8),
-
-              // Hàng 2: Chọn cột điểm + Giọng nói (hoặc thanh Cả năm) + Cài đặt + Menu công cụ
-              if (_selectedSemester == 'CN')
-                Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 9),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0D9488).withValues(alpha: 0.12),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(
-                            color: const Color(0xFF0D9488).withValues(alpha: 0.4),
-                          ),
-                        ),
-                        child: Text(
-                          sheet?.isCommentOnly == true
-                              ? 'Cả năm (TT 22): Lấy theo kết quả HK2'
-                              : 'ĐTBmcn = (HK1 + 2×HK2) / 3',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.w700,
-                            color: Color(0xFF14B8A6),
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Tooltip(
-                      message: 'Đọc điểm cả năm cho học sinh nghe',
-                      child: FilledButton.icon(
-                        onPressed:
-                            _ttsActive ? _stopReadingScores : _openReadScoresDialog,
-                        style: FilledButton.styleFrom(
-                          backgroundColor: _ttsActive
-                              ? const Color(0xFFDC2626)
-                              : const Color(0xFF0284C7),
-                          foregroundColor: Colors.white,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 9, vertical: 10),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                        ),
-                        icon: Icon(
-                          _ttsActive
-                              ? Icons.stop_rounded
-                              : Icons.volume_up_rounded,
-                          size: 16,
-                        ),
-                        label: Text(
-                          _ttsActive ? 'Dừng' : 'Đọc',
-                          style: const TextStyle(
-                              fontSize: 12, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 5),
-                    FilledButton.icon(
-                      onPressed: _applyAutoComments,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF059669),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
-                      label: const Text(
-                        'Tự động NX',
-                        style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ],
-                )
-              else
-                Row(
-                children: [
-                  Expanded(
-                    child: DropdownButtonFormField<String>(
-                      value: _allFilterColKeys.contains(_selectedColFilter)
-                          ? _selectedColFilter
-                          : 'all',
-                      isExpanded: true,
-                      dropdownColor: cardBg,
-                      style: TextStyle(
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w700,
-                        color: isSingleCol
-                            ? const Color(0xFF14B8A6)
-                            : (isDark ? Colors.white : const Color(0xFF0F172A)),
-                      ),
-                      decoration: _compactFieldDecoration(
-                        label: 'Cột điểm',
-                        isDark: isDark,
-                        borderColor: isSingleCol
-                            ? const Color(0xFF0D9488).withValues(alpha: 0.7)
-                            : borderColor,
-                      ),
-                      items: [
-                        const DropdownMenuItem(value: 'all', child: Text('Tất cả')),
-                        for (int t = 1; t <= _effectiveTxCount; t++)
-                          DropdownMenuItem(value: 'tx$t', child: Text('Cột TX$t')),
-                        const DropdownMenuItem(value: 'gk', child: Text('Giữa kỳ')),
-                        const DropdownMenuItem(value: 'ck', child: Text('Cuối kỳ')),
-                        const DropdownMenuItem(value: 'dtb', child: Text('ĐTB')),
-                        const DropdownMenuItem(value: 'nx', child: Text('NX')),
-                      ],
-                      onChanged: (v) {
-                        if (v == null) return;
-                        setState(() {
-                          _selectedColFilter = v;
-                          if (_editableColKeys.contains(v)) {
-                            _aiTargetCol = v;
-                          }
-                        });
-                        _saveVoicePrefs();
-                      },
-                    ),
-                  ),
                   const SizedBox(width: 5),
-                  Tooltip(
-                    message: 'Nhập điểm bằng giọng nói',
-                    child: FilledButton.icon(
-                      onPressed: _voiceListening ? null : _startVoiceGradeEntry,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: const Color(0xFF0D9488),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 9, vertical: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      icon: const Icon(Icons.mic_rounded, size: 16),
-                      label: Text(
-                        _voiceListening ? 'Nghe...' : 'Nhập',
-                        style: const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  Tooltip(
-                    message: 'Đọc điểm cho học sinh nghe',
-                    child: FilledButton.icon(
-                      onPressed:
-                          _ttsActive ? _stopReadingScores : _openReadScoresDialog,
-                      style: FilledButton.styleFrom(
-                        backgroundColor: _ttsActive
-                            ? const Color(0xFFDC2626)
-                            : const Color(0xFF0284C7),
-                        foregroundColor: Colors.white,
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 9, vertical: 10),
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(10),
-                        ),
-                      ),
-                      icon: Icon(
-                        _ttsActive
-                            ? Icons.stop_rounded
-                            : Icons.volume_up_rounded,
-                        size: 16,
-                      ),
-                      label: Text(
-                        _ttsActive ? 'Dừng' : 'Đọc',
-                        style: const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  IconButton(
-                    tooltip: 'Gửi bảng điểm (XLSX / PDF)',
-                    onPressed: _openGradeExportSheet,
-                    style: IconButton.styleFrom(
-                      backgroundColor: isDark
-                          ? const Color(0xFF0F172A)
-                          : const Color(0xFFF1F5F9),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                        side: BorderSide(color: borderColor),
-                      ),
-                      padding: const EdgeInsets.all(8),
-                      minimumSize: const Size(38, 38),
-                    ),
-                    icon: const Icon(Icons.ios_share_rounded,
-                        size: 18, color: Color(0xFF0284C7)),
-                  ),
-                  const SizedBox(width: 4),
                   IconButton(
                     tooltip: 'Tùy chọn giọng nói & kiểu điểm',
                     onPressed: _openVoiceSettingsSheet,
@@ -7796,8 +7600,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                         borderRadius: BorderRadius.circular(10),
                         side: BorderSide(color: borderColor),
                       ),
-                      padding: const EdgeInsets.all(8),
-                      minimumSize: const Size(38, 38),
+                      padding: const EdgeInsets.all(7),
+                      minimumSize: const Size(36, 36),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
                     icon: const Icon(Icons.tune_rounded, size: 18),
                   ),
@@ -7906,8 +7711,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       ),
                     ],
                     child: Container(
-                      width: 38,
-                      height: 38,
+                      width: 36,
+                      height: 36,
                       decoration: BoxDecoration(
                         color: isDark
                             ? const Color(0xFF0F172A)
@@ -7917,6 +7722,206 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
                       ),
                       child: const Icon(Icons.more_vert_rounded, size: 19),
                     ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+
+              // Hàng 2: Cột điểm rộng rãi (đủ hiển thị Cuối kỳ/Giữa kỳ) + Nhập + Đọc + Xuất file
+              if (_selectedSemester == 'CN')
+                Row(
+                  children: [
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 9),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0D9488).withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: const Color(0xFF0D9488).withValues(alpha: 0.4),
+                          ),
+                        ),
+                        child: Text(
+                          sheet?.isCommentOnly == true
+                              ? 'Cả năm (TT 22): Lấy theo kết quả HK2'
+                              : 'ĐTBmcn = (HK1 + 2×HK2) / 3',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFF14B8A6),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    Tooltip(
+                      message: 'Đọc điểm cả năm cho học sinh nghe',
+                      child: FilledButton.icon(
+                        onPressed:
+                            _ttsActive ? _stopReadingScores : _openReadScoresDialog,
+                        style: FilledButton.styleFrom(
+                          backgroundColor: _ttsActive
+                              ? const Color(0xFFDC2626)
+                              : const Color(0xFF0284C7),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 10),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                        ),
+                        icon: Icon(
+                          _ttsActive
+                              ? Icons.stop_rounded
+                              : Icons.volume_up_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          _ttsActive ? 'Dừng' : 'Đọc',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 5),
+                    FilledButton.icon(
+                      onPressed: _applyAutoComments,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF059669),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                      label: const Text(
+                        'Tự động NX',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                )
+              else
+                Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      value: _allFilterColKeys.contains(_selectedColFilter)
+                          ? _selectedColFilter
+                          : 'all',
+                      isExpanded: true,
+                      iconSize: 18,
+                      dropdownColor: cardBg,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: isSingleCol
+                            ? const Color(0xFF14B8A6)
+                            : (isDark ? Colors.white : const Color(0xFF0F172A)),
+                      ),
+                      decoration: _compactFieldDecoration(
+                        label: 'Cột điểm',
+                        isDark: isDark,
+                        borderColor: isSingleCol
+                            ? const Color(0xFF0D9488).withValues(alpha: 0.7)
+                            : borderColor,
+                      ),
+                      items: [
+                        const DropdownMenuItem(value: 'all', child: Text('Tất cả', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        for (int t = 1; t <= _effectiveTxCount; t++)
+                          DropdownMenuItem(value: 'tx$t', child: Text('Cột TX$t', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        const DropdownMenuItem(value: 'gk', child: Text('Giữa kỳ', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        const DropdownMenuItem(value: 'ck', child: Text('Cuối kỳ', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        const DropdownMenuItem(value: 'dtb', child: Text('ĐTB', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                        const DropdownMenuItem(value: 'nx', child: Text('NX', maxLines: 1, overflow: TextOverflow.ellipsis)),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        setState(() {
+                          _selectedColFilter = v;
+                          if (_editableColKeys.contains(v)) {
+                            _aiTargetCol = v;
+                          }
+                        });
+                        _saveVoicePrefs();
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Tooltip(
+                    message: 'Nhập điểm bằng giọng nói',
+                    child: FilledButton.icon(
+                      onPressed: _voiceListening ? null : _startVoiceGradeEntry,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: const Icon(Icons.mic_rounded, size: 16),
+                      label: Text(
+                        _voiceListening ? 'Nghe...' : 'Nhập',
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  Tooltip(
+                    message: 'Đọc điểm cho học sinh nghe',
+                    child: FilledButton.icon(
+                      onPressed:
+                          _ttsActive ? _stopReadingScores : _openReadScoresDialog,
+                      style: FilledButton.styleFrom(
+                        backgroundColor: _ttsActive
+                            ? const Color(0xFFDC2626)
+                            : const Color(0xFF0284C7),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 11, vertical: 10),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                      icon: Icon(
+                        _ttsActive
+                            ? Icons.stop_rounded
+                            : Icons.volume_up_rounded,
+                        size: 16,
+                      ),
+                      label: Text(
+                        _ttsActive ? 'Dừng' : 'Đọc',
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 5),
+                  IconButton(
+                    tooltip: 'Gửi bảng điểm (XLSX / PDF)',
+                    onPressed: _openGradeExportSheet,
+                    style: IconButton.styleFrom(
+                      backgroundColor: isDark
+                          ? const Color(0xFF0F172A)
+                          : const Color(0xFFF1F5F9),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        side: BorderSide(color: borderColor),
+                      ),
+                      padding: const EdgeInsets.all(8),
+                      minimumSize: const Size(38, 38),
+                    ),
+                    icon: const Icon(Icons.ios_share_rounded,
+                        size: 18, color: Color(0xFF0284C7)),
                   ),
                 ],
               ),
