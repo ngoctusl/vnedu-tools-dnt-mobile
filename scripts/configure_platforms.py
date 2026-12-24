@@ -7256,6 +7256,15 @@ class FaceScanActivity : ComponentActivity() {
     private val unknownCaptures = ArrayList<UnknownFaceCapture>()
     private val unknownTrackHits = ArrayList<UnknownTrackHit>()
     private var clearPinsBtn: TextView? = null
+    // Optical Flow nhẹ (96x72 luma, <1MB RAM, ~1-2ms/frame) kết hợp Gyroscope đo dịch chuyển tịnh tiến khi bước đi
+    private val flowW: Int = 96
+    private val flowH: Int = 72
+    private val flowPixels = IntArray(96 * 72)
+    private var prevFlowGray: ByteArray? = null
+    private var currFlowGray: ByteArray = ByteArray(96 * 72)
+    private var lastFlowFrameMs: Long = 0L
+    private var gyroSinceFlowX: Float = 0f
+    private var gyroSinceFlowY: Float = 0f
 
     private val gyroListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -7308,6 +7317,8 @@ class FaceScanActivity : ComponentActivity() {
 
             var hasLocked = false
             synchronized(stickyPinLock) {
+                gyroSinceFlowX += dxNorm
+                gyroSinceFlowY += dyNorm
                 for (a in pinnedAnchors.values) {
                     if (!a.isLocked) continue
                     hasLocked = true
@@ -10400,6 +10411,10 @@ class FaceScanActivity : ComponentActivity() {
             unknownCaptures.clear()
             unknownTrackHits.clear()
             liveTracks.clear()
+            prevFlowGray = null
+            gyroSinceFlowX = 0f
+            gyroSinceFlowY = 0f
+            lastFlowFrameMs = 0L
         }
         updateStickyPinUi()
         if (!isFrozen.get()) {
@@ -10504,6 +10519,219 @@ class FaceScanActivity : ComponentActivity() {
         }
     }
 
+    private fun extractLumaInto(bmp: Bitmap, dst: ByteArray) {
+        val small = Bitmap.createScaledBitmap(bmp, flowW, flowH, false)
+        try {
+            small.getPixels(flowPixels, 0, flowW, 0, 0, flowW, flowH)
+            for (i in flowPixels.indices) {
+                val c = flowPixels[i]
+                val r = (c shr 16) and 0xFF
+                val g = (c shr 8) and 0xFF
+                val b = c and 0xFF
+                dst[i] = ((r * 77 + g * 150 + b * 29) shr 8).toByte()
+            }
+        } finally {
+            if (small != bmp) {
+                try { small.recycle() } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun matchPatchSad(
+        prev: ByteArray,
+        curr: ByteArray,
+        px: Int,
+        py: Int,
+        predDx: Int,
+        predDy: Int,
+        halfWin: Int,
+        searchR: Int
+    ): FloatArray? {
+        if (px - halfWin < 0 || px + halfWin >= flowW || py - halfWin < 0 || py + halfWin >= flowH) return null
+        // Kiểm tra độ tương phản vùng mẫu (tránh bám vùng tường trắng trơn)
+        var sum = 0
+        var sumSq = 0
+        var cnt = 0
+        for (dy in -halfWin..halfWin) {
+            val row = (py + dy) * flowW
+            for (dx in -halfWin..halfWin) {
+                val v = prev[row + px + dx].toInt() and 0xFF
+                sum += v
+                sumSq += v * v
+                cnt++
+            }
+        }
+        if (cnt <= 0) return null
+        val mean = sum / cnt
+        val variance = (sumSq / cnt) - mean * mean
+        if (variance < 64) return null
+
+        val minCx = max(halfWin, px + predDx - searchR)
+        val maxCx = min(flowW - 1 - halfWin, px + predDx + searchR)
+        val minCy = max(halfWin, py + predDy - searchR)
+        val maxCy = min(flowH - 1 - halfWin, py + predDy + searchR)
+        if (minCx > maxCx || minCy > maxCy) return null
+
+        var bestSad = Int.MAX_VALUE
+        var bestX = px + predDx
+        var bestY = py + predDy
+        for (cy in minCy..maxCy step 2) {
+            for (cx in minCx..maxCx step 2) {
+                var sad = 0
+                var yOff = -halfWin
+                while (yOff <= halfWin) {
+                    val pRow = (py + yOff) * flowW
+                    val cRow = (cy + yOff) * flowW
+                    var xOff = -halfWin
+                    while (xOff <= halfWin) {
+                        val diff = (prev[pRow + px + xOff].toInt() and 0xFF) - (curr[cRow + cx + xOff].toInt() and 0xFF)
+                        sad += if (diff >= 0) diff else -diff
+                        xOff++
+                    }
+                    if (sad >= bestSad) break
+                    yOff++
+                }
+                if (sad < bestSad) {
+                    bestSad = sad
+                    bestX = cx
+                    bestY = cy
+                }
+            }
+        }
+        // Tinh chỉnh 1px quanh điểm tốt nhất
+        val refMinX = max(halfWin, bestX - 1)
+        val refMaxX = min(flowW - 1 - halfWin, bestX + 1)
+        val refMinY = max(halfWin, bestY - 1)
+        val refMaxY = min(flowH - 1 - halfWin, bestY + 1)
+        for (cy in refMinY..refMaxY) {
+            for (cx in refMinX..refMaxX) {
+                var sad = 0
+                var yOff = -halfWin
+                while (yOff <= halfWin) {
+                    val pRow = (py + yOff) * flowW
+                    val cRow = (cy + yOff) * flowW
+                    var xOff = -halfWin
+                    while (xOff <= halfWin) {
+                        val diff = (prev[pRow + px + xOff].toInt() and 0xFF) - (curr[cRow + cx + xOff].toInt() and 0xFF)
+                        sad += if (diff >= 0) diff else -diff
+                        xOff++
+                    }
+                    if (sad >= bestSad) break
+                    yOff++
+                }
+                if (sad < bestSad) {
+                    bestSad = sad
+                    bestX = cx
+                    bestY = cy
+                }
+            }
+        }
+        val avgDiff = bestSad.toFloat() / cnt.toFloat()
+        if (avgDiff > 24f) return null
+        return floatArrayOf((bestX - px).toFloat() / flowW.toFloat(), (bestY - py).toFloat() / flowH.toFloat(), avgDiff)
+    }
+
+    // Hợp nhất Optical Flow (bám dịch chuyển thực + độ sâu cỡ mặt khi bước đi) với Gyroscope
+    private fun applyOpticalFlowToPinnedAnchors(uprightBmp: Bitmap, frameNow: Long): Float {
+        var walkMagnitude = 0f
+        try {
+            val hasAnyLocked = pinnedAnchors.values.any { it.isLocked }
+            val curr = currFlowGray
+            extractLumaInto(uprightBmp, curr)
+            val prev = prevFlowGray
+            val gDx = gyroSinceFlowX
+            val gDy = gyroSinceFlowY
+            gyroSinceFlowX = 0f
+            gyroSinceFlowY = 0f
+            val dtMs = frameNow - lastFlowFrameMs
+            lastFlowFrameMs = frameNow
+
+            if (prev != null && hasAnyLocked && dtMs in 15L..650L) {
+                val predDxPx = (gDx * flowW).toInt().coerceIn(-16, 16)
+                val predDyPx = (gDy * flowH).toInt().coerceIn(-12, 12)
+
+                // 1. Ước lượng dịch chuyển tịnh tiến & tỷ lệ tiến/lùi toàn cảnh (lưới 4x3)
+                val gXs = ArrayList<Float>(12)
+                val gYs = ArrayList<Float>(12)
+                val radialScales = ArrayList<Float>(12)
+                val gridX = intArrayOf(18, 38, 58, 78)
+                val gridY = intArrayOf(16, 36, 56)
+                for (gy in gridY) {
+                    for (gx in gridX) {
+                        val m = matchPatchSad(prev, curr, gx, gy, predDxPx, predDyPx, halfWin = 3, searchR = 8)
+                        if (m != null) {
+                            gXs.add(m[0])
+                            gYs.add(m[1])
+                            val rx = (gx.toFloat() / flowW.toFloat()) - 0.5f
+                            val ry = (gy.toFloat() / flowH.toFloat()) - 0.5f
+                            val r2 = rx * rx + ry * ry
+                            if (r2 > 0.04f) {
+                                // Phần lệch hướng tâm sau khi trừ xoay gyro -> đo bước tiến/lùi
+                                val resX = m[0] - gDx
+                                val resY = m[1] - gDy
+                                radialScales.add(((resX * rx + resY * ry) / r2).coerceIn(-0.12f, 0.12f))
+                            }
+                        }
+                    }
+                }
+                var globalDx = gDx
+                var globalDy = gDy
+                var scaleDelta = 0f
+                if (gXs.size >= 3) {
+                    gXs.sort()
+                    gYs.sort()
+                    globalDx = gXs[gXs.size / 2]
+                    globalDy = gYs[gYs.size / 2]
+                    if (radialScales.size >= 3) {
+                        radialScales.sort()
+                        scaleDelta = radialScales[radialScales.size / 2].coerceIn(-0.08f, 0.08f)
+                    }
+                }
+                val walkResX = (globalDx - gDx).coerceIn(-0.14f, 0.14f)
+                val walkResY = (globalDy - gDy).coerceIn(-0.12f, 0.12f)
+                walkMagnitude = hypot(walkResX, walkResY)
+
+                // 2. Bám riêng từng khuôn mặt đã ghim (hỗ trợ hiệu ứng thị sai: bàn đầu trôi nhanh hơn bàn cuối khi đi ngang!)
+                for (a in pinnedAnchors.values) {
+                    if (!a.isLocked) continue
+                    // Vị trí ở frame trước (trừ ngược phần gyro vừa cộng)
+                    val prevCx = a.cx - gDx
+                    val prevCy = a.cy - gDy
+                    val px = (prevCx * flowW).toInt()
+                    val py = (prevCy * flowH).toInt()
+                    val localMatch = if (px in 8..(flowW - 9) && py in 8..(flowH - 9)) {
+                        matchPatchSad(prev, curr, px, py, predDxPx, predDyPx, halfWin = 4, searchR = 9)
+                    } else {
+                        null
+                    }
+                    if (localMatch != null) {
+                        val locResX = (localMatch[0] - gDx).coerceIn(-0.14f, 0.14f)
+                        val locResY = (localMatch[1] - gDy).coerceIn(-0.12f, 0.12f)
+                        a.cx += locResX
+                        a.cy += locResY
+                    } else {
+                        // Fallback theo độ sâu ước lượng từ kích thước mặt (mặt gần lớn hơn -> thị sai lớn hơn)
+                        val depthGain = (a.w / 0.12f).coerceIn(0.65f, 1.75f)
+                        a.cx += walkResX * depthGain
+                        a.cy += walkResY * depthGain
+                    }
+                    // Cập nhật phóng to / thu nhỏ khung mặt khi bước tiến lại gần hoặc lùi ra xa
+                    if (abs(scaleDelta) > 0.004f) {
+                        val factor = (1f + scaleDelta).coerceIn(0.92f, 1.08f)
+                        a.w = (a.w * factor).coerceIn(0.03f, 0.65f)
+                        a.h = (a.h * factor).coerceIn(0.03f, 0.75f)
+                    }
+                }
+            }
+
+            // Đổi buffer (Zero-GC)
+            val tmp = prevFlowGray ?: ByteArray(flowW * flowH)
+            prevFlowGray = curr
+            currFlowGray = tmp
+        } catch (_: Throwable) {}
+        return walkMagnitude
+    }
+
     private fun reconcileLiveStickyPins(
         rawPairs: List<Pair<OverlayFace, FloatArray?>>,
         uprightBmp: Bitmap,
@@ -10517,6 +10745,7 @@ class FaceScanActivity : ComponentActivity() {
         val claimedKeys = HashSet<String>()
 
         synchronized(stickyPinLock) {
+            val walkMag = applyOpticalFlowToPinnedAnchors(uprightBmp, frameNow)
             unknownTrackHits.removeAll { frameNow - it.lastSeenMs > 2600L }
 
             for ((f, vec) in rawPairs) {
@@ -10665,8 +10894,12 @@ class FaceScanActivity : ComponentActivity() {
                 }
             }
 
-            // Giữ ghim AR bám theo con quay hồi chuyển (giống Google Dịch) ngay cả khi học sinh vừa chớp mắt / khuất nhẹ 1-2 giây
-            val persistMs = if (attendanceMode) 3200L else 1800L
+            // Giữ ghim AR bám theo Optical Flow + Gyroscope ngay cả khi học sinh vừa chớp mắt / khuất nhẹ; rút gọn nếu đang bước đi rất nhanh
+            val persistMs = if (walkMag > 0.09f) {
+                if (attendanceMode) 1600L else 1000L
+            } else {
+                if (attendanceMode) 3200L else 1800L
+            }
             for (a in pinnedAnchors.values) {
                 if (!a.isLocked || claimedKeys.contains(a.key)) continue
                 if (frameNow - a.lastVisibleMs > persistMs) continue
@@ -10955,12 +11188,61 @@ class FaceScanActivity : ComponentActivity() {
             setShadowLayer(3.0f, 0f, 1.2f, Color.argb(220, 0, 0, 0))
         }
 
+        private val smoothLiveBoxByKey = HashMap<String, FloatArray>()
+
+        private fun liveFaceKey(f: OverlayFace): String? {
+            val nm = f.hoTen?.trim()
+            if (nm.isNullOrEmpty()) return null
+            return "${nm.lowercase()}|${(f.lop ?: "").trim().lowercase()}"
+        }
+
         fun updateFaces(newFaces: List<OverlayFace>, imgW: Int, imgH: Int, fitCenter: Boolean, pinMode: Boolean = false) {
-            faces = newFaces
             srcW = max(1, imgW)
             srcH = max(1, imgH)
             isFitCenter = fitCenter
             isPinMode = pinMode
+            if (isFrozen.get()) {
+                smoothLiveBoxByKey.clear()
+                faces = newFaces
+                invalidate()
+                return
+            }
+            val nowMs = System.currentTimeMillis()
+            val activeKeys = HashSet<String>()
+            val smoothed = newFaces.map { f ->
+                val k = liveFaceKey(f)
+                if (k == null) {
+                    f
+                } else {
+                    activeKeys.add(k)
+                    val prev = smoothLiveBoxByKey[k]
+                    if (prev != null && (nowMs - prev[4].toLong()) < 900L) {
+                        val oldCx = (prev[0] + prev[2]) * 0.5f
+                        val oldCy = (prev[1] + prev[3]) * 0.5f
+                        val newCx = (f.left + f.right) * 0.5f
+                        val newCy = (f.top + f.bottom) * 0.5f
+                        val jump = hypot(newCx - oldCx, newCy - oldCy)
+                        val alpha = when {
+                            jump > srcW * 0.22f -> 0.85f
+                            jump > srcW * 0.06f -> 0.52f
+                            else -> 0.34f
+                        }
+                        val sl = prev[0] + (f.left - prev[0]) * alpha
+                        val st = prev[1] + (f.top - prev[1]) * alpha
+                        val sr = prev[2] + (f.right - prev[2]) * alpha
+                        val sb = prev[3] + (f.bottom - prev[3]) * alpha
+                        prev[0] = sl; prev[1] = st; prev[2] = sr; prev[3] = sb; prev[4] = nowMs.toFloat()
+                        f.copy(left = sl, top = st, right = sr, bottom = sb)
+                    } else {
+                        smoothLiveBoxByKey[k] = floatArrayOf(f.left, f.top, f.right, f.bottom, nowMs.toFloat())
+                        f
+                    }
+                }
+            }
+            if (smoothLiveBoxByKey.size > 40) {
+                smoothLiveBoxByKey.entries.removeAll { !activeKeys.contains(it.key) && (nowMs - it.value[4].toLong()) > 1500L }
+            }
+            faces = smoothed
             invalidate()
         }
 
@@ -10972,12 +11254,17 @@ class FaceScanActivity : ComponentActivity() {
             val shifted = faces.map { f ->
                 if (f.isPinned) {
                     changed = true
-                    f.copy(
-                        left = f.left + dxPx,
-                        top = f.top + dyPx,
-                        right = f.right + dxPx,
-                        bottom = f.bottom + dyPx
-                    )
+                    val nl = f.left + dxPx
+                    val nt = f.top + dyPx
+                    val nr = f.right + dxPx
+                    val nb = f.bottom + dyPx
+                    val k = liveFaceKey(f)
+                    if (k != null) {
+                        smoothLiveBoxByKey[k]?.let { arr ->
+                            arr[0] = nl; arr[1] = nt; arr[2] = nr; arr[3] = nb
+                        }
+                    }
+                    f.copy(left = nl, top = nt, right = nr, bottom = nb)
                 } else {
                     f
                 }
@@ -11217,6 +11504,98 @@ class FaceScanActivity : ComponentActivity() {
                             f.faceIndex
                         )
                     )
+                }
+                return
+            }
+
+            // CHẾ ĐỘ CAMERA TRỰC TIẾP (không đóng băng): ghim tên cố định ngay trên trán từng khuôn mặt
+            // Không đổi cỡ chữ đột ngột, không đổi thứ tự, không chạy bộ xếp dây nối -> KHÔNG BAO GIỜ giật tên đi chỗ khác khi lia máy!
+            if (!isFrozen.get()) {
+                nameTextPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 12.2f, resources.displayMetrics)
+                subTextPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 9.6f, resources.displayMetrics)
+                suspectSubTextPaint.textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 9.6f, resources.displayMetrics)
+                val livePadH = dp(6.5f).toFloat()
+                val livePadV = dp(3.0f).toFloat()
+                val liveGap = dp(4.0f).toFloat()
+                val liveCorner = dp(8.0f).toFloat()
+                val liveMarginX = dp(4f).toFloat()
+                val line1H = nameTextPaint.fontSpacing
+                val line2H = subTextPaint.fontSpacing
+
+                for (f in faces) {
+                    val left = f.left * scale + dx
+                    val top = f.top * scale + dy
+                    val right = f.right * scale + dx
+                    val bottom = f.bottom * scale + dy
+                    val boxRect = RectF(left, top, right, bottom)
+                    val centerX = (left + right) * 0.5f
+
+                    if (f.hoTen != null && f.candidates.isNotEmpty()) {
+                        val bgPaint = if (f.isPinned) pinnedBgPaint else if (f.isCertain) badgeBgPaint else suspectBgPaint
+                        val borderPaint = if (f.isPinned) pinnedBorderPaint else if (f.isCertain) badgeBorderPaint else suspectBorderPaint
+                        val sPaint = if (f.isCertain) subTextPaint else suspectSubTextPaint
+                        val pct = (f.score * 100f).toInt().coerceIn(45, 99)
+                        val title = if (f.isPinned) {
+                            if (attendanceMode) "✓ ${f.hoTen}" else "📌 ${f.hoTen}"
+                        } else if (f.isCertain) {
+                            f.hoTen
+                        } else {
+                            "${f.hoTen}?"
+                        }
+                        val lopShort = if (!f.lop.isNullOrBlank()) f.lop else "HS"
+                        val sub = if (f.isCertain) "$lopShort • $pct%" else "$lopShort • $pct% ›"
+
+                        val titleW = nameTextPaint.measureText(title)
+                        val subW = sPaint.measureText(sub)
+                        val badgeW = max(titleW, subW) + livePadH * 2f
+                        val badgeH = line1H + line2H + livePadV * 2f
+
+                        val maxLeft = max(liveMarginX, vw - badgeW - liveMarginX)
+                        val bx = (centerX - badgeW * 0.5f).coerceIn(liveMarginX, maxLeft)
+                        // Ghim cố định ngay trên trán khuôn mặt (chỉ kẹp nhẹ mép trên màn hình, không nhảy xuống dưới)
+                        val by = (top - badgeH - liveGap).coerceIn(minTop, max(minTop, maxBottom - badgeH))
+                        val badgeRect = RectF(bx, by, bx + badgeW, by + badgeH)
+
+                        canvas.drawRoundRect(badgeRect, liveCorner, liveCorner, bgPaint)
+                        canvas.drawRoundRect(badgeRect, liveCorner, liveCorner, borderPaint)
+                        val tx = badgeRect.left + livePadH
+                        val y1 = badgeRect.top + livePadV - nameTextPaint.ascent()
+                        canvas.drawText(title, tx, y1, nameTextPaint)
+                        val y2 = badgeRect.top + livePadV + line1H - sPaint.ascent()
+                        canvas.drawText(sub, tx, y2, sPaint)
+
+                        hitTargets.add(
+                            HitTarget(
+                                RectF(
+                                    badgeRect.left - touchMargin,
+                                    badgeRect.top - touchMargin,
+                                    badgeRect.right + touchMargin,
+                                    badgeRect.bottom + touchMargin
+                                ),
+                                f.isCertain,
+                                f.candidates,
+                                f.faceIndex
+                            )
+                        )
+                        hitTargets.add(
+                            HitTarget(
+                                RectF(
+                                    boxRect.left - touchMargin,
+                                    boxRect.top - touchMargin,
+                                    boxRect.right + touchMargin,
+                                    boxRect.bottom + touchMargin
+                                ),
+                                f.isCertain,
+                                f.candidates,
+                                f.faceIndex
+                            )
+                        )
+                    } else if (!f.qualityHint.isNullOrBlank()) {
+                        val hintW = unknownTextPaint.measureText(f.qualityHint)
+                        val hx = (centerX - hintW * 0.5f).coerceIn(liveMarginX, max(liveMarginX, vw - hintW - liveMarginX))
+                        val hy = (top - dp(5f)).coerceIn(minTop + dp(14f), maxBottom)
+                        canvas.drawText(f.qualityHint, hx, hy, unknownTextPaint)
+                    }
                 }
                 return
             }
