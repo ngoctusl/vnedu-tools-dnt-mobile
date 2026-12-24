@@ -7180,7 +7180,9 @@ class FaceEmbedder(context: Context) {
     face_scan_kt = """package __PKG__
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.app.Activity
+import android.view.animation.DecelerateInterpolator
 import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Context
@@ -7354,7 +7356,16 @@ class FaceScanActivity : ComponentActivity() {
         val rect: RectF,
         val isCertain: Boolean,
         val candidates: List<CandidateMatch>,
-        val faceIndex: Int = -1
+        val faceIndex: Int = -1,
+        val isLabelBadge: Boolean = false
+    )
+
+    private data class StudentChipHolder(
+        val view: TextView,
+        val faceIndex: Int,
+        val faceKey: String?,
+        val isCertain: Boolean,
+        val baseLabel: String
     )
 
     private lateinit var previewView: PreviewView
@@ -7382,6 +7393,10 @@ class FaceScanActivity : ComponentActivity() {
     private val freezeEpoch = AtomicInteger(0)
     private lateinit var studentChipScroll: HorizontalScrollView
     private lateinit var studentChipRow: LinearLayout
+    private val studentChipHolders = mutableListOf<StudentChipHolder>()
+    private var resetZoomChipView: TextView? = null
+    private var focusedChipFaceIndex: Int = -1
+    private var focusedChipFaceKey: String? = null
     private var userCompactOverride: Boolean? = null
     private var lastOverlayFaces: List<OverlayFace> = emptyList()
     private var lastOverlayImgW: Int = 1
@@ -8171,6 +8186,69 @@ class FaceScanActivity : ComponentActivity() {
         return userCompactOverride ?: false
     }
 
+    private fun buildFaceFocusKey(f: OverlayFace): String? {
+        val nm = f.hoTen?.trim()
+        if (nm.isNullOrEmpty()) return null
+        return "${nm.lowercase()}|${(f.lop ?: "").trim().lowercase()}"
+    }
+
+    private fun refreshStudentChipStyles() {
+        val zoomed = isFrozen.get() && overlayView.isZoomedIn()
+        resetZoomChipView?.visibility = if (zoomed) View.VISIBLE else View.GONE
+        for (h in studentChipHolders) {
+            val isFocused = if (isFrozen.get()) {
+                focusedChipFaceIndex >= 0 && h.faceIndex == focusedChipFaceIndex && zoomed
+            } else {
+                focusedChipFaceKey != null && h.faceKey == focusedChipFaceKey
+            }
+            h.view.text = if (isFocused) "🔍 ${h.baseLabel}" else h.baseLabel
+            h.view.background = GradientDrawable().apply {
+                if (isFocused) {
+                    setColor(Color.argb(235, 3, 105, 161))
+                    cornerRadius = dp(18f).toFloat()
+                    setStroke(dp(2.0f), Color.parseColor("#38BDF8"))
+                } else {
+                    setColor(
+                        if (h.isCertain) Color.argb(190, 6, 95, 70)
+                        else Color.argb(190, 146, 64, 14)
+                    )
+                    cornerRadius = dp(18f).toFloat()
+                    setStroke(
+                        dp(1.2f),
+                        if (h.isCertain) Color.argb(230, 52, 211, 153)
+                        else Color.argb(230, 251, 191, 36)
+                    )
+                }
+            }
+        }
+    }
+
+    private fun scrollFocusedChipIntoView(faceIndex: Int, faceKey: String?) {
+        val target = studentChipHolders.firstOrNull {
+            if (isFrozen.get()) (faceIndex >= 0 && it.faceIndex == faceIndex)
+            else (faceKey != null && it.faceKey == faceKey)
+        }?.view ?: return
+        studentChipScroll.post {
+            val sx = (target.left - (studentChipScroll.width - target.width) / 2).coerceAtLeast(0)
+            studentChipScroll.smoothScrollTo(sx, 0)
+        }
+    }
+
+    private fun onFaceFocusedFromOverlay(f: OverlayFace) {
+        focusedChipFaceIndex = f.faceIndex
+        focusedChipFaceKey = buildFaceFocusKey(f)
+        refreshStudentChipStyles()
+        scrollFocusedChipIntoView(f.faceIndex, focusedChipFaceKey)
+        val nm = f.hoTen ?: "học sinh"
+        hintText.text = "🔍 Đang phóng tới $nm • Chạm lại tên hoặc khung mặt để mở hồ sơ • Chạm đúp thu nhỏ"
+    }
+
+    private fun onOverlayFocusReset() {
+        focusedChipFaceIndex = -1
+        focusedChipFaceKey = null
+        refreshStudentChipStyles()
+    }
+
     private fun applyOverlayAndChips(faces: List<OverlayFace>, imgW: Int, imgH: Int, fitCenter: Boolean) {
         lastOverlayFaces = faces
         lastOverlayImgW = imgW
@@ -8192,27 +8270,22 @@ class FaceScanActivity : ComponentActivity() {
         overlayView.updateFaces(faces, imgW, imgH, fitCenter, pinMode)
 
         studentChipRow.removeAllViews()
-        if (pinMode && recognized.isNotEmpty()) {
-            for ((idx, f) in recognized.withIndex()) {
-                val pct = (f.score * 100f).toInt().coerceIn(45, 99)
-                val nameText = if (f.isCertain) f.hoTen!! else "${f.hoTen}?"
-                val chip = TextView(this).apply {
-                    text = "${idx + 1}. $nameText • $pct%"
+        studentChipHolders.clear()
+        resetZoomChipView = null
+
+        val showChips = recognized.isNotEmpty() && (pinMode || isFrozen.get())
+        if (showChips) {
+            if (isFrozen.get()) {
+                val resetChip = TextView(this).apply {
+                    text = "↺ Toàn cảnh"
                     setTextColor(Color.WHITE)
-                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.2f)
                     typeface = Typeface.DEFAULT_BOLD
                     setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
                     background = GradientDrawable().apply {
-                        setColor(
-                            if (f.isCertain) Color.argb(190, 6, 95, 70)
-                            else Color.argb(190, 146, 64, 14)
-                        )
+                        setColor(Color.argb(220, 30, 41, 59))
                         cornerRadius = dp(18f).toFloat()
-                        setStroke(
-                            dp(1.2f),
-                            if (f.isCertain) Color.argb(230, 52, 211, 153)
-                            else Color.argb(230, 251, 191, 36)
-                        )
+                        setStroke(dp(1.3f), Color.argb(230, 148, 163, 184))
                     }
                     layoutParams = LinearLayout.LayoutParams(
                         LinearLayout.LayoutParams.WRAP_CONTENT,
@@ -8220,12 +8293,67 @@ class FaceScanActivity : ComponentActivity() {
                     ).apply {
                         marginEnd = dp(6f)
                     }
+                    visibility = if (overlayView.isZoomedIn()) View.VISIBLE else View.GONE
                     setOnClickListener {
-                        handleOverlayFaceTap(f.isCertain, f.candidates, f.faceIndex)
+                        overlayView.resetPhotoTransform()
+                        hintText.text = "Chạm tên bên dưới để phóng tới đúng khuôn mặt • Chạm khung mặt để mở hồ sơ / sửa tên"
                     }
                 }
+                resetZoomChipView = resetChip
+                studentChipRow.addView(resetChip)
+            }
+
+            for ((idx, f) in recognized.withIndex()) {
+                val pct = (f.score * 100f).toInt().coerceIn(45, 99)
+                val nameText = if (f.isCertain) f.hoTen!! else "${f.hoTen}?"
+                val baseLabel = "${idx + 1}. $nameText • $pct%"
+                val faceKey = buildFaceFocusKey(f)
+                val chip = TextView(this).apply {
+                    text = baseLabel
+                    setTextColor(Color.WHITE)
+                    setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+                    typeface = Typeface.DEFAULT_BOLD
+                    setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
+                    layoutParams = LinearLayout.LayoutParams(
+                        LinearLayout.LayoutParams.WRAP_CONTENT,
+                        LinearLayout.LayoutParams.WRAP_CONTENT
+                    ).apply {
+                        marginEnd = dp(6f)
+                    }
+                    setOnClickListener {
+                        performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        if (isFrozen.get()) {
+                            val alreadyFocused = focusedChipFaceIndex >= 0 &&
+                                focusedChipFaceIndex == f.faceIndex &&
+                                overlayView.isZoomedIn()
+                            if (!alreadyFocused) {
+                                focusedChipFaceIndex = f.faceIndex
+                                focusedChipFaceKey = faceKey
+                                overlayView.focusOnFace(f)
+                                refreshStudentChipStyles()
+                                scrollFocusedChipIntoView(f.faceIndex, faceKey)
+                                hintText.text = "🔍 Đang phóng tới ${f.hoTen} • Chạm lại tên hoặc khung mặt để mở hồ sơ • Chạm đúp thu nhỏ"
+                            } else {
+                                handleOverlayFaceTap(f.isCertain, f.candidates, f.faceIndex)
+                            }
+                        } else {
+                            val alreadyHighlighted = focusedChipFaceKey != null && focusedChipFaceKey == faceKey
+                            if (!alreadyHighlighted) {
+                                focusedChipFaceIndex = f.faceIndex
+                                focusedChipFaceKey = faceKey
+                                overlayView.highlightFaceOnLive(f)
+                                refreshStudentChipStyles()
+                                hintText.text = "🎯 Đang đánh dấu ${f.hoTen} • Chạm lại tên để mở hồ sơ"
+                            } else {
+                                handleOverlayFaceTap(f.isCertain, f.candidates, f.faceIndex)
+                            }
+                        }
+                    }
+                }
+                studentChipHolders.add(StudentChipHolder(chip, f.faceIndex, faceKey, f.isCertain, baseLabel))
                 studentChipRow.addView(chip)
             }
+            refreshStudentChipStyles()
             studentChipScroll.visibility = View.VISIBLE
         } else {
             studentChipScroll.visibility = View.GONE
@@ -11530,12 +11658,138 @@ class FaceScanActivity : ComponentActivity() {
         private var lastTouchY = 0f
         private var activePointerId = MotionEvent.INVALID_POINTER_ID
         private var lastPinchEndMs = 0L
+        private var focusAnimator: ValueAnimator? = null
+        private var targetPhotoZoom: Float = 1f
+        var focusedFaceIndex: Int = -1
+        var focusedFaceKey: String? = null
+
+        private val focusedGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(125, 56, 189, 248)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(6.5f).toFloat()
+        }
+        private val focusedBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2.6f).toFloat()
+        }
+        private val focusedBadgeBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#38BDF8")
+            style = Paint.Style.STROKE
+            strokeWidth = dp(2.0f).toFloat()
+        }
+
+        fun isZoomedIn(): Boolean = photoZoom > 1.08f || targetPhotoZoom > 1.08f
+
+        private fun isFocusedFace(f: OverlayFace): Boolean {
+            return if (isFrozen.get()) {
+                focusedFaceIndex >= 0 && f.faceIndex == focusedFaceIndex
+            } else {
+                focusedFaceKey != null && liveFaceKey(f) == focusedFaceKey
+            }
+        }
 
         fun resetPhotoTransform() {
+            focusAnimator?.cancel()
+            focusAnimator = null
+            targetPhotoZoom = 1f
+            focusedFaceIndex = -1
+            focusedFaceKey = null
             photoZoom = 1f
             photoPanX = 0f
             photoPanY = 0f
             applyFrozenImageTransform()
+            invalidate()
+            onOverlayFocusReset()
+        }
+
+        fun focusOnFace(face: OverlayFace) {
+            val vw = width.toFloat()
+            val vh = height.toFloat()
+            if (vw <= 0f || vh <= 0f) return
+            focusAnimator?.cancel()
+            focusAnimator = null
+            focusedFaceIndex = face.faceIndex
+            focusedFaceKey = liveFaceKey(face)
+
+            val baseScale = if (isFitCenter) {
+                min(vw / srcW.toFloat(), vh / srcH.toFloat())
+            } else {
+                max(vw / srcW.toFloat(), vh / srcH.toFloat())
+            }
+            val baseDx = (vw - srcW * baseScale) / 2f
+            val baseDy = (vh - srcH * baseScale) / 2f
+
+            val faceCx = (face.left + face.right) * 0.5f
+            val faceCy = (face.top + face.bottom) * 0.5f
+            val faceW = max(1f, (face.right - face.left) * baseScale)
+            val faceH = max(1f, (face.bottom - face.top) * baseScale)
+            val desiredFacePx = min(vw, vh) * 0.30f
+            val targetZoom = (desiredFacePx / max(faceW, faceH)).coerceIn(2.0f, 5.5f)
+
+            val baseScreenX = faceCx * baseScale + baseDx
+            val baseScreenY = faceCy * baseScale + baseDy
+            val targetScreenX = vw * 0.5f
+            val targetScreenY = vh * 0.44f
+
+            val rawPanX = (targetScreenX - vw / 2f) - (baseScreenX - vw / 2f) * targetZoom
+            val rawPanY = (targetScreenY - vh / 2f) - (baseScreenY - vh / 2f) * targetZoom
+
+            val fitScale = min(vw / srcW.toFloat(), vh / srcH.toFloat())
+            val maxPanX = max(0f, (srcW * fitScale * targetZoom - vw) / 2f + dp(40f))
+            val maxPanY = max(0f, (srcH * fitScale * targetZoom - vh) / 2f + dp(72f))
+            val endPanX = rawPanX.coerceIn(-maxPanX, maxPanX)
+            val endPanY = rawPanY.coerceIn(-maxPanY, maxPanY)
+
+            targetPhotoZoom = targetZoom
+            val startZoom = photoZoom
+            val startPanX = photoPanX
+            val startPanY = photoPanY
+
+            val finalScale = baseScale * targetZoom
+            val finalDx = vw / 2f + (baseDx - vw / 2f) * targetZoom + endPanX
+            val finalDy = vh / 2f + (baseDy - vh / 2f) * targetZoom + endPanY
+            val finalFaceScreenX = faceCx * finalScale + finalDx
+            val finalFaceScreenY = faceCy * finalScale + finalDy
+
+            val anim = ValueAnimator.ofFloat(0f, 1f).apply {
+                duration = 280L
+                interpolator = DecelerateInterpolator(2.2f)
+                addUpdateListener { va ->
+                    val t = va.animatedValue as Float
+                    photoZoom = startZoom + (targetZoom - startZoom) * t
+                    photoPanX = startPanX + (endPanX - startPanX) * t
+                    photoPanY = startPanY + (endPanY - startPanY) * t
+                    applyFrozenImageTransform()
+                    invalidate()
+                }
+            }
+            focusAnimator = anim
+            anim.start()
+            postDelayed({
+                if (focusedFaceIndex == face.faceIndex) {
+                    showFocusRing(finalFaceScreenX, finalFaceScreenY)
+                }
+            }, 260L)
+        }
+
+        fun highlightFaceOnLive(face: OverlayFace) {
+            focusedFaceIndex = face.faceIndex
+            focusedFaceKey = liveFaceKey(face)
+            val vw = width.toFloat()
+            val vh = height.toFloat()
+            if (vw > 0f && vh > 0f) {
+                val baseScale = if (isFitCenter) {
+                    min(vw / srcW.toFloat(), vh / srcH.toFloat())
+                } else {
+                    max(vw / srcW.toFloat(), vh / srcH.toFloat())
+                }
+                val baseDx = (vw - srcW * baseScale) / 2f
+                val baseDy = (vh - srcH * baseScale) / 2f
+                val sx = ((face.left + face.right) * 0.5f) * baseScale + baseDx
+                val sy = ((face.top + face.bottom) * 0.5f) * baseScale + baseDy
+                showFocusRing(sx, sy)
+            }
             invalidate()
         }
 
@@ -11571,21 +11825,29 @@ class FaceScanActivity : ComponentActivity() {
         }
 
         private fun zoomPhotoAround(targetZoom: Float, focusX: Float, focusY: Float) {
+            focusAnimator?.cancel()
+            focusAnimator = null
             val vw = width.toFloat()
             val vh = height.toFloat()
             if (vw <= 0f || vh <= 0f) return
             val oldZ = photoZoom
             val newZ = targetZoom.coerceIn(1f, 6f)
             if (newZ <= 1.01f) {
+                targetPhotoZoom = 1f
                 photoZoom = 1f
                 photoPanX = 0f
                 photoPanY = 0f
+                focusedFaceIndex = -1
+                focusedFaceKey = null
+                onOverlayFocusReset()
             } else {
+                targetPhotoZoom = newZ
                 val ratio = newZ / oldZ
                 photoPanX = (focusX - vw / 2f) * (1f - ratio) + photoPanX * ratio
                 photoPanY = (focusY - vh / 2f) * (1f - ratio) + photoPanY * ratio
                 photoZoom = newZ
                 clampPhotoPan()
+                refreshStudentChipStyles()
             }
             applyFrozenImageTransform()
             invalidate()
@@ -11626,6 +11888,17 @@ class FaceScanActivity : ComponentActivity() {
                 for (t in hitTargets) {
                     if (t.rect.contains(x, y)) {
                         performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                        if (isFrozen.get() && t.isLabelBadge && faces.size >= 2 && t.faceIndex >= 0) {
+                            val alreadyFocused = (focusedFaceIndex == t.faceIndex && photoZoom >= 1.35f)
+                            if (!alreadyFocused) {
+                                val targetFace = faces.firstOrNull { it.faceIndex == t.faceIndex }
+                                if (targetFace != null) {
+                                    focusOnFace(targetFace)
+                                    onFaceFocusedFromOverlay(targetFace)
+                                    return true
+                                }
+                            }
+                        }
                         onStudentTapped(t.isCertain, t.candidates, t.faceIndex)
                         return true
                     }
@@ -11988,6 +12261,7 @@ class FaceScanActivity : ComponentActivity() {
             val allFaceBoxes = mutableListOf<RectF>()
 
             // Vẽ tất cả khung mặt trước để nhãn nổi rõ ở lớp trên
+            var focusedBoxRect: RectF? = null
             for (f in faces) {
                 val boxRect = RectF(
                     f.left * scale + dx,
@@ -11996,12 +12270,20 @@ class FaceScanActivity : ComponentActivity() {
                     f.bottom * scale + dy
                 )
                 allFaceBoxes.add(boxRect)
-                val boxPaint = if (f.hoTen != null && f.candidates.isNotEmpty()) {
-                    if (f.isPinned) pinnedBoxPaint else if (f.isCertain) matchedBoxPaint else suspectBoxPaint
+                if (isFocusedFace(f)) {
+                    focusedBoxRect = boxRect
                 } else {
-                    unknownBoxPaint
+                    val boxPaint = if (f.hoTen != null && f.candidates.isNotEmpty()) {
+                        if (f.isPinned) pinnedBoxPaint else if (f.isCertain) matchedBoxPaint else suspectBoxPaint
+                    } else {
+                        unknownBoxPaint
+                    }
+                    canvas.drawRoundRect(boxRect, cornerR, cornerR, boxPaint)
                 }
-                canvas.drawRoundRect(boxRect, cornerR, cornerR, boxPaint)
+            }
+            focusedBoxRect?.let { fr ->
+                canvas.drawRoundRect(fr, cornerR, cornerR, focusedGlowPaint)
+                canvas.drawRoundRect(fr, cornerR, cornerR, focusedBoxPaint)
             }
 
             // Chế độ Đánh số gọn (1, 2, 3...) khi có nhiều học sinh -> 0% chồng chéo, nhìn rõ cả lớp
@@ -12029,7 +12311,7 @@ class FaceScanActivity : ComponentActivity() {
                     val pcy = pinRect.centerY()
                     val fillPaint = if (f.isCertain) pinCertainPaint else pinSuspectPaint
                     canvas.drawCircle(pcx, pcy, pinR, fillPaint)
-                    canvas.drawCircle(pcx, pcy, pinR, pinBorderPaint)
+                    canvas.drawCircle(pcx, pcy, pinR, if (isFocusedFace(f)) focusedBadgeBorderPaint else pinBorderPaint)
                     val numY = pcy - (pinNumPaint.ascent() + pinNumPaint.descent()) / 2f
                     canvas.drawText("${idx + 1}", pcx, numY, pinNumPaint)
 
@@ -12043,7 +12325,8 @@ class FaceScanActivity : ComponentActivity() {
                             ),
                             f.isCertain,
                             f.candidates,
-                            f.faceIndex
+                            f.faceIndex,
+                            isLabelBadge = true
                         )
                     )
                     hitTargets.add(
@@ -12464,8 +12747,9 @@ class FaceScanActivity : ComponentActivity() {
             val line2H = subTextPaint.fontSpacing
             for (plan in drawPlans) {
                 val badgeRect = plan.badgeRect
+                val isFocused = isFocusedFace(plan.face)
                 canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), plan.bgPaint)
-                canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), plan.borderPaint)
+                canvas.drawRoundRect(badgeRect, dp(9f).toFloat(), dp(9f).toFloat(), if (isFocused) focusedBadgeBorderPaint else plan.borderPaint)
 
                 val textX = badgeRect.left + padH
                 val titleY = badgeRect.top + padV - nameTextPaint.ascent()
@@ -12483,7 +12767,8 @@ class FaceScanActivity : ComponentActivity() {
                         ),
                         plan.face.isCertain,
                         plan.face.candidates,
-                        plan.face.faceIndex
+                        plan.face.faceIndex,
+                        isLabelBadge = true
                     )
                 )
                 hitTargets.add(
@@ -12507,6 +12792,8 @@ class FaceScanActivity : ComponentActivity() {
             gestureDetector.onTouchEvent(event)
             when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN -> {
+                    focusAnimator?.cancel()
+                    focusAnimator = null
                     hadMultiTouch = false
                     activePointerId = event.getPointerId(0)
                     lastTouchX = event.x
