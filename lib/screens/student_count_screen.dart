@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../services/background_permission_service.dart';
 import '../services/daily_reminder_service.dart';
 import '../services/extension_storage_service.dart';
+import '../services/face_recognition_service.dart';
 import '../services/offline_cache_service.dart';
 
 class _StudentCountRecord {
@@ -63,12 +64,150 @@ class _StudentCountRecord {
   }
 }
 
+class _FaceRecognizedItem {
+  final String hoTen;
+  final String lop;
+  final double score;
+  final int scannedAtMs;
+  final bool manualAssigned;
+
+  const _FaceRecognizedItem({
+    required this.hoTen,
+    required this.lop,
+    required this.score,
+    required this.scannedAtMs,
+    this.manualAssigned = false,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'hoTen': hoTen,
+        'lop': lop,
+        'score': score,
+        'scannedAtMs': scannedAtMs,
+        'manualAssigned': manualAssigned,
+      };
+
+  static _FaceRecognizedItem fromJson(Map<String, dynamic> m) =>
+      _FaceRecognizedItem(
+        hoTen: (m['hoTen'] ?? '').toString().trim(),
+        lop: (m['lop'] ?? '').toString().trim(),
+        score: (m['score'] is num) ? (m['score'] as num).toDouble() : 0.0,
+        scannedAtMs: (m['scannedAtMs'] is num)
+            ? (m['scannedAtMs'] as num).toInt()
+            : DateTime.now().millisecondsSinceEpoch,
+        manualAssigned: m['manualAssigned'] == true,
+      );
+}
+
+class _FaceUnknownItem {
+  final String id;
+  final String imagePath;
+  final int detectedAtMs;
+
+  const _FaceUnknownItem({
+    required this.id,
+    required this.imagePath,
+    required this.detectedAtMs,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'imagePath': imagePath,
+        'detectedAtMs': detectedAtMs,
+      };
+
+  static _FaceUnknownItem fromJson(Map<String, dynamic> m) => _FaceUnknownItem(
+        id: (m['id'] ?? '').toString(),
+        imagePath: (m['imagePath'] ?? '').toString(),
+        detectedAtMs: (m['detectedAtMs'] is num)
+            ? (m['detectedAtMs'] as num).toInt()
+            : DateTime.now().millisecondsSinceEpoch,
+      );
+}
+
+class _FaceAttendanceSession {
+  final String className;
+  final int totalRoster;
+  final int timestampMs;
+  final List<_FaceRecognizedItem> recognized;
+  final List<_FaceUnknownItem> unknownFaces;
+  final List<String> rosterNames;
+  final Map<String, String> statusByName; // hoTen -> '' (Có mặt), 'P', 'K'
+
+  const _FaceAttendanceSession({
+    required this.className,
+    required this.totalRoster,
+    required this.timestampMs,
+    required this.recognized,
+    required this.unknownFaces,
+    required this.rosterNames,
+    required this.statusByName,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'className': className,
+        'totalRoster': totalRoster,
+        'timestampMs': timestampMs,
+        'recognized': recognized.map((e) => e.toJson()).toList(),
+        'unknownFaces': unknownFaces.map((e) => e.toJson()).toList(),
+        'rosterNames': rosterNames,
+        'statusByName': statusByName,
+      };
+
+  static _FaceAttendanceSession fromJson(Map<String, dynamic> m) {
+    final rec = <_FaceRecognizedItem>[];
+    if (m['recognized'] is List) {
+      for (final x in (m['recognized'] as List)) {
+        if (x is Map) {
+          rec.add(_FaceRecognizedItem.fromJson(Map<String, dynamic>.from(x)));
+        }
+      }
+    }
+    final unk = <_FaceUnknownItem>[];
+    if (m['unknownFaces'] is List) {
+      for (final x in (m['unknownFaces'] as List)) {
+        if (x is Map) {
+          unk.add(_FaceUnknownItem.fromJson(Map<String, dynamic>.from(x)));
+        }
+      }
+    }
+    final rNames = <String>[];
+    if (m['rosterNames'] is List) {
+      for (final x in (m['rosterNames'] as List)) {
+        final s = x.toString().trim();
+        if (s.isNotEmpty) rNames.add(s);
+      }
+    }
+    final stMap = <String, String>{};
+    if (m['statusByName'] is Map) {
+      (m['statusByName'] as Map).forEach((k, v) {
+        stMap[k.toString()] = v.toString().trim().toUpperCase();
+      });
+    }
+    return _FaceAttendanceSession(
+      className: (m['className'] ?? '').toString(),
+      totalRoster:
+          (m['totalRoster'] is num) ? (m['totalRoster'] as num).toInt() : 0,
+      timestampMs: (m['timestampMs'] is num)
+          ? (m['timestampMs'] as num).toInt()
+          : DateTime.now().millisecondsSinceEpoch,
+      recognized: rec,
+      unknownFaces: unk,
+      rosterNames: rNames,
+      statusByName: stMap,
+    );
+  }
+}
+
 class StudentCountScreen extends StatefulWidget {
   final OfflineDashboardData data;
+  final void Function(String className, Map<String, String> statusByName)?
+      onSyncAttendanceToDiemDanh;
 
   const StudentCountScreen({
     super.key,
     required this.data,
+    this.onSyncAttendanceToDiemDanh,
   });
 
   @override
@@ -78,6 +217,7 @@ class StudentCountScreen extends StatefulWidget {
 class _StudentCountScreenState extends State<StudentCountScreen> {
   static const String _historyKey = 'dnt_student_count_history_v1';
   static const String _lastClassKey = 'dnt_student_count_last_class_v1';
+  static const String _faceSessionKey = 'dnt_face_attendance_session_v1';
 
   final TextEditingController _customClassCtrl = TextEditingController();
   final TextEditingController _rosterCtrl = TextEditingController();
@@ -91,6 +231,8 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
   bool _userPickedClass = false;
   bool _isLaunching = false;
   List<_StudentCountRecord> _history = [];
+  _FaceAttendanceSession? _faceSession;
+  String _faceTableFilter = 'all'; // all, recognized, unseen
 
   @override
   void initState() {
@@ -234,6 +376,18 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
       final prefs = await SharedPreferences.getInstance();
       final lastCls = (prefs.getString(_lastClassKey) ?? '').trim();
       final rawHist = prefs.getString(_historyKey);
+      final rawFaceSess = prefs.getString(_faceSessionKey);
+      _FaceAttendanceSession? loadedFaceSess;
+      if (rawFaceSess != null && rawFaceSess.isNotEmpty) {
+        try {
+          final dec = jsonDecode(rawFaceSess);
+          if (dec is Map) {
+            loadedFaceSess = _FaceAttendanceSession.fromJson(
+              Map<String, dynamic>.from(dec),
+            );
+          }
+        } catch (_) {}
+      }
       final parsed = <_StudentCountRecord>[];
       if (rawHist != null && rawHist.isNotEmpty) {
         final decoded = jsonDecode(rawHist);
@@ -278,6 +432,7 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
       if (!mounted) return;
       setState(() {
         _history = parsed;
+        _faceSession = loadedFaceSess;
         _lastSavedClass = lastCls;
         if (resolvedHr.isNotEmpty) {
           _cachedHomeroomClass = resolvedHr;
@@ -389,6 +544,345 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
         setState(() => _isLaunching = false);
       }
     }
+  }
+
+  String _normStudentName(String s) {
+    return s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  Future<void> _saveFaceSession() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (_faceSession == null) {
+        await prefs.remove(_faceSessionKey);
+      } else {
+        await prefs.setString(
+          _faceSessionKey,
+          jsonEncode(_faceSession!.toJson()),
+        );
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _startFaceAttendanceScan() async {
+    if (_isLaunching) return;
+    if (!Platform.isAndroid) {
+      _showSnack('Tính năng quét khuôn mặt điểm danh chỉ hỗ trợ trên Android.');
+      return;
+    }
+
+    final cls = _effectiveClassName;
+    final roster = _effectiveRoster;
+    final stored = await FaceRecognitionService.instance.loadAll();
+    if (!mounted) return;
+    if (stored.isEmpty) {
+      _showSnack(
+        'Chưa có dữ liệu khuôn mặt. Hãy vào tab Tra cứu -> Nhận diện khuôn mặt để đồng bộ ảnh học sinh trước.',
+      );
+      return;
+    }
+
+    final clsNorm = _normClassKey(cls);
+    final hasInClass = clsNorm.isNotEmpty &&
+        stored.values.any((e) => _normClassKey(e.lop) == clsNorm);
+    final storePath = await FaceRecognitionService.instance.getStoreFilePath();
+    final activeModelCfgs =
+        await FaceRecognitionService.instance.getActiveNativeModelConfigs();
+    final ensembleMode =
+        FaceRecognitionService.instance.modelsNotifier.value.ensembleMode;
+
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setString(_lastClassKey, cls);
+    } catch (_) {}
+
+    setState(() => _isLaunching = true);
+    try {
+      final res = await BackgroundPermissionService.instance.openLiveFaceScanner(
+        studentsFilePath: storePath,
+        classFilter: hasInClass ? cls : '',
+        startMode: 'camera',
+        modelsJson: jsonEncode(activeModelCfgs),
+        ensembleMode: ensembleMode,
+        attendanceMode: true,
+        attendanceClassName: cls,
+        attendanceRosterCount: roster,
+      );
+      if (!mounted || res == null) return;
+      final rawJson = (res['attendanceResultJson'] ?? '').toString().trim();
+      if (rawJson.isEmpty) return;
+
+      final decoded = jsonDecode(rawJson);
+      if (decoded is! Map) return;
+      final recList = <_FaceRecognizedItem>[];
+      final recByNorm = <String, _FaceRecognizedItem>{};
+      if (decoded['recognized'] is List) {
+        for (final x in (decoded['recognized'] as List)) {
+          if (x is Map) {
+            final item =
+                _FaceRecognizedItem.fromJson(Map<String, dynamic>.from(x));
+            if (item.hoTen.isNotEmpty) {
+              recList.add(item);
+              recByNorm[_normStudentName(item.hoTen)] = item;
+            }
+          }
+        }
+      }
+      final unkList = <_FaceUnknownItem>[];
+      if (decoded['unknownFaces'] is List) {
+        for (final x in (decoded['unknownFaces'] as List)) {
+          if (x is Map) {
+            final u = _FaceUnknownItem.fromJson(Map<String, dynamic>.from(x));
+            if (u.imagePath.isNotEmpty) unkList.add(u);
+          }
+        }
+      }
+
+      // Danh sách sĩ số lớp từ dữ liệu vnEdu đã đồng bộ
+      final rosterNames = <String>[];
+      final seenNorm = <String>{};
+      for (final st in widget.data.students) {
+        if (clsNorm.isNotEmpty && _normClassKey(st.lop) != clsNorm) continue;
+        final nm = st.hoTen.trim();
+        final nk = _normStudentName(nm);
+        if (nm.isNotEmpty && seenNorm.add(nk)) {
+          rosterNames.add(nm);
+        }
+      }
+      for (final r in recList) {
+        final nk = _normStudentName(r.hoTen);
+        if (seenNorm.add(nk)) {
+          rosterNames.add(r.hoTen);
+        }
+      }
+
+      // Trạng thái mặc định: đã nhận diện chắc chắn -> '' (Có mặt), chưa thấy -> 'K' (Không phép)
+      final statusMap = <String, String>{};
+      for (final name in rosterNames) {
+        final nk = _normStudentName(name);
+        statusMap[name] = recByNorm.containsKey(nk) ? '' : 'K';
+      }
+
+      final ts = (decoded['timestampMs'] is num)
+          ? (decoded['timestampMs'] as num).toInt()
+          : DateTime.now().millisecondsSinceEpoch;
+      final effectiveTotal =
+          roster > 0 ? roster : rosterNames.length;
+      final presentCount = statusMap.values.where((v) => v.isEmpty).length;
+      final absentCount =
+          (effectiveTotal - presentCount).clamp(0, effectiveTotal);
+
+      final session = _FaceAttendanceSession(
+        className: cls,
+        totalRoster: effectiveTotal,
+        timestampMs: ts,
+        recognized: recList,
+        unknownFaces: unkList,
+        rosterNames: rosterNames,
+        statusByName: statusMap,
+      );
+
+      final recSummary = _StudentCountRecord(
+        id: '$ts',
+        className: cls,
+        totalRoster: effectiveTotal,
+        detectedCount: recList.length,
+        manualAdded: 0,
+        manualRemoved: 0,
+        finalCount: presentCount,
+        absentCount: absentCount,
+        timestampMs: ts,
+      );
+
+      setState(() {
+        _faceSession = session;
+        _faceTableFilter = 'all';
+        _history = [recSummary, ..._history].take(40).toList();
+      });
+      await _saveFaceSession();
+      await _saveHistory();
+      _showSnack(
+        'Đã quét mặt lớp $cls: ${recList.length} chắc chắn, ${unkList.length} chưa rõ.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _isLaunching = false);
+      }
+    }
+  }
+
+  void _updateFaceStudentStatus(String hoTen, String newCode) {
+    final s = _faceSession;
+    if (s == null) return;
+    final nextMap = Map<String, String>.from(s.statusByName);
+    nextMap[hoTen] = newCode;
+    setState(() {
+      _faceSession = _FaceAttendanceSession(
+        className: s.className,
+        totalRoster: s.totalRoster,
+        timestampMs: s.timestampMs,
+        recognized: s.recognized,
+        unknownFaces: s.unknownFaces,
+        rosterNames: s.rosterNames,
+        statusByName: nextMap,
+      );
+    });
+    _saveFaceSession();
+  }
+
+  Future<void> _assignUnknownFaceDialog(_FaceUnknownItem unk) async {
+    final s = _faceSession;
+    if (s == null) return;
+    final recNorms =
+        s.recognized.map((e) => _normStudentName(e.hoTen)).toSet();
+    final unseen = s.rosterNames
+        .where((name) => !recNorms.contains(_normStudentName(name)))
+        .toList();
+    if (unseen.isEmpty) {
+      _showSnack('Tất cả học sinh trong danh sách lớp đều đã được nhận diện.');
+      return;
+    }
+
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.55,
+          maxChildSize: 0.85,
+          builder: (_, scrollCtrl) => Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+                child: Row(
+                  children: [
+                    if (File(unk.imagePath).existsSync())
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.file(
+                          File(unk.imagePath),
+                          width: 44,
+                          height: 44,
+                          fit: BoxFit.cover,
+                        ),
+                      ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Gán khuôn mặt vào học sinh',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 15,
+                            ),
+                          ),
+                          Text(
+                            'Chọn trong ${unseen.length} em chưa quét thấy của lớp ${s.className}',
+                            style: const TextStyle(fontSize: 12, color: Colors.grey),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView.separated(
+                  controller: scrollCtrl,
+                  itemCount: unseen.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (_, idx) {
+                    final name = unseen[idx];
+                    return ListTile(
+                      dense: true,
+                      leading: CircleAvatar(
+                        radius: 14,
+                        child: Text('${idx + 1}', style: const TextStyle(fontSize: 12)),
+                      ),
+                      title: Text(name, style: const TextStyle(fontWeight: FontWeight.w600)),
+                      trailing: const Icon(Icons.check_circle_outline_rounded, size: 19),
+                      onTap: () => Navigator.pop(ctx, name),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+
+    if (picked == null || !mounted) return;
+    final cur = _faceSession;
+    if (cur == null) return;
+    final nextRec = List<_FaceRecognizedItem>.from(cur.recognized)
+      ..add(_FaceRecognizedItem(
+        hoTen: picked,
+        lop: cur.className,
+        score: 1.0,
+        scannedAtMs: DateTime.now().millisecondsSinceEpoch,
+        manualAssigned: true,
+      ));
+    final nextUnk =
+        cur.unknownFaces.where((u) => u.id != unk.id).toList();
+    final nextStatus = Map<String, String>.from(cur.statusByName);
+    nextStatus[picked] = '';
+
+    setState(() {
+      _faceSession = _FaceAttendanceSession(
+        className: cur.className,
+        totalRoster: cur.totalRoster,
+        timestampMs: cur.timestampMs,
+        recognized: nextRec,
+        unknownFaces: nextUnk,
+        rosterNames: cur.rosterNames,
+        statusByName: nextStatus,
+      );
+    });
+    await _saveFaceSession();
+    _showSnack('Đã gán khuôn mặt cho $picked (Có mặt)');
+  }
+
+  Future<void> _copyFaceAttendanceReport(_FaceAttendanceSession s) async {
+    final present = <String>[];
+    final absentP = <String>[];
+    final absentK = <String>[];
+    for (final name in s.rosterNames) {
+      final code = s.statusByName[name] ?? '';
+      if (code == 'P') {
+        absentP.add(name);
+      } else if (code == 'K') {
+        absentK.add(name);
+      } else {
+        present.add(name);
+      }
+    }
+    final buf = StringBuffer();
+    buf.writeln('📋 ĐIỂM DANH QUÉT KHUÔN MẶT LỚP ${s.className.toUpperCase()}');
+    buf.writeln('⏰ ${_formatTime(s.timestampMs)}');
+    buf.writeln('✅ Có mặt: ${present.length}/${s.rosterNames.length}');
+    if (absentP.isNotEmpty) {
+      buf.writeln('📝 Nghỉ có phép (P - ${absentP.length}): ${absentP.join(', ')}');
+    }
+    if (absentK.isNotEmpty) {
+      buf.writeln('⚠️ Nghỉ không phép (K - ${absentK.length}): ${absentK.join(', ')}');
+    }
+    if (absentP.isEmpty && absentK.isEmpty) {
+      buf.writeln('🎉 Đủ sĩ số!');
+    }
+    if (s.unknownFaces.isNotEmpty) {
+      buf.writeln('❓ Chưa nhận diện được trên camera: ${s.unknownFaces.length} khuôn mặt');
+    }
+    await Clipboard.setData(ClipboardData(text: buf.toString().trim()));
+    _showSnack('Đã sao chép bảng điểm danh lớp ${s.className}');
   }
 
   String _formatTime(int ms) {
@@ -671,9 +1165,38 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: _isLaunching ? null : _startFaceAttendanceScan,
+                  icon: const Icon(Icons.face_retouching_natural_rounded, size: 20),
+                  label: const Text('Quét khuôn mặt điểm danh (Ghim AR)'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF4F46E5),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 13),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(11),
+                    ),
+                  ),
+                ),
+              ),
             ],
           ),
         ),
+
+        // Bảng kết quả quét khuôn mặt & đồng bộ sang Điểm danh lớp
+        if (_faceSession != null) ...[
+          const SizedBox(height: 14),
+          _buildFaceAttendanceTableCard(
+            _faceSession!,
+            cardBg,
+            borderColor,
+            mutedText,
+            isDark,
+          ),
+        ],
 
         // Latest result card
         if (latest != null) ...[
@@ -907,6 +1430,437 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
             tooltip: 'Xoá',
             icon: Icon(Icons.delete_outline_rounded, size: 18, color: mutedText),
             onPressed: () => _deleteRecord(r.id),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFaceAttendanceTableCard(
+    _FaceAttendanceSession s,
+    Color cardBg,
+    Color borderColor,
+    Color mutedText,
+    bool isDark,
+  ) {
+    final recByNorm = <String, _FaceRecognizedItem>{};
+    for (final r in s.recognized) {
+      recByNorm[_normStudentName(r.hoTen)] = r;
+    }
+
+    int presentCount = 0;
+    int absentCount = 0;
+    for (final name in s.rosterNames) {
+      final c = s.statusByName[name] ?? '';
+      if (c == 'P' || c == 'K') {
+        absentCount++;
+      } else {
+        presentCount++;
+      }
+    }
+
+    final filteredNames = s.rosterNames.where((name) {
+      final isRec = recByNorm.containsKey(_normStudentName(name));
+      if (_faceTableFilter == 'recognized') return isRec;
+      if (_faceTableFilter == 'unseen') return !isRec;
+      return true;
+    }).toList();
+
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: cardBg,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: const Color(0xFF4F46E5).withValues(alpha: 0.45),
+          width: 1.2,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.fact_check_rounded,
+                size: 19,
+                color: Color(0xFF4F46E5),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'Bảng điểm danh khuôn mặt • Lớp ${s.className}',
+                  style: const TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: 'Xoá bảng này',
+                visualDensity: VisualDensity.compact,
+                icon: Icon(Icons.close_rounded, size: 18, color: mutedText),
+                onPressed: () {
+                  setState(() => _faceSession = null);
+                  _saveFaceSession();
+                },
+              ),
+            ],
+          ),
+          Text(
+            _formatTime(s.timestampMs),
+            style: TextStyle(fontSize: 11.5, color: mutedText),
+          ),
+          const SizedBox(height: 10),
+
+          // Summary chips
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            children: [
+              _statPill(
+                '✓ Chắc chắn: ${s.recognized.length}',
+                const Color(0xFF10B981),
+              ),
+              _statPill(
+                '❓ Chưa nhận diện: ${s.unknownFaces.length}',
+                const Color(0xFFF59E0B),
+              ),
+              _statPill(
+                'Có mặt: $presentCount • Vắng: $absentCount',
+                const Color(0xFF6366F1),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+
+          // Sync to DiemDanh button + Copy
+          Row(
+            children: [
+              Expanded(
+                child: FilledButton.icon(
+                  onPressed: widget.onSyncAttendanceToDiemDanh == null
+                      ? null
+                      : () {
+                          widget.onSyncAttendanceToDiemDanh!(
+                            s.className,
+                            Map<String, String>.from(s.statusByName),
+                          );
+                        },
+                  icon: const Icon(Icons.sync_alt_rounded, size: 18),
+                  label: const Text('Đồng bộ sang Điểm danh lớp'),
+                  style: FilledButton.styleFrom(
+                    backgroundColor: const Color(0xFF059669),
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => _copyFaceAttendanceReport(s),
+                icon: const Icon(Icons.copy_rounded, size: 16),
+                label: const Text('Copy'),
+                style: OutlinedButton.styleFrom(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          // Unknown faces captured on camera
+          if (s.unknownFaces.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Container(
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: isDark
+                    ? const Color(0xFF2B2111)
+                    : const Color(0xFFFFFBEB),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: const Color(0xFFF59E0B).withValues(alpha: 0.4),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    'Khuôn mặt chưa nhận diện được (${s.unknownFaces.length}) — chạm để gán tên:',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFFD97706),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    height: 76,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: s.unknownFaces.length,
+                      separatorBuilder: (_, __) => const SizedBox(width: 8),
+                      itemBuilder: (_, idx) {
+                        final unk = s.unknownFaces[idx];
+                        final exists = File(unk.imagePath).existsSync();
+                        return InkWell(
+                          borderRadius: BorderRadius.circular(10),
+                          onTap: () => _assignUnknownFaceDialog(unk),
+                          child: Column(
+                            children: [
+                              Container(
+                                width: 52,
+                                height: 52,
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(10),
+                                  border: Border.all(
+                                    color: const Color(0xFFF59E0B),
+                                    width: 1.5,
+                                  ),
+                                ),
+                                clipBehavior: Clip.antiAlias,
+                                child: exists
+                                    ? Image.file(
+                                        File(unk.imagePath),
+                                        fit: BoxFit.cover,
+                                      )
+                                    : const Icon(
+                                        Icons.person_search_rounded,
+                                        color: Color(0xFFF59E0B),
+                                      ),
+                              ),
+                              const SizedBox(height: 3),
+                              const Text(
+                                'Gán tên',
+                                style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+
+          // Filter tabs
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 6,
+            children: [
+              ChoiceChip(
+                label: Text('Tất cả (${s.rosterNames.length})'),
+                selected: _faceTableFilter == 'all',
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => setState(() => _faceTableFilter = 'all'),
+              ),
+              ChoiceChip(
+                label: Text('Đã nhận diện (${s.recognized.length})'),
+                selected: _faceTableFilter == 'recognized',
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) =>
+                    setState(() => _faceTableFilter = 'recognized'),
+              ),
+              ChoiceChip(
+                label: Text(
+                  'Chưa thấy (${(s.rosterNames.length - s.recognized.length).clamp(0, s.rosterNames.length)})',
+                ),
+                selected: _faceTableFilter == 'unseen',
+                visualDensity: VisualDensity.compact,
+                onSelected: (_) => setState(() => _faceTableFilter = 'unseen'),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+
+          // Table header
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF1E293B)
+                  : const Color(0xFFF1F5F9),
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(9)),
+            ),
+            child: const Row(
+              children: [
+                SizedBox(
+                  width: 26,
+                  child: Text(
+                    '#',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Expanded(
+                  child: Text(
+                    'Học sinh',
+                    style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Text(
+                  'Điểm danh',
+                  style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
+          ),
+
+          // Table rows
+          Container(
+            decoration: BoxDecoration(
+              border: Border.all(color: borderColor),
+              borderRadius:
+                  const BorderRadius.vertical(bottom: Radius.circular(9)),
+            ),
+            child: filteredNames.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Center(
+                      child: Text(
+                        'Không có học sinh nào trong mục lọc này.',
+                        style: TextStyle(fontSize: 12.5, color: mutedText),
+                      ),
+                    ),
+                  )
+                : Column(
+                    children: [
+                      for (int i = 0; i < filteredNames.length; i++) ...[
+                        if (i > 0) Divider(height: 1, color: borderColor),
+                        _buildFaceAttendanceRow(
+                          index: i + 1,
+                          name: filteredNames[i],
+                          rec: recByNorm[_normStudentName(filteredNames[i])],
+                          code: s.statusByName[filteredNames[i]] ?? '',
+                          mutedText: mutedText,
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _statPill(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.13),
+        borderRadius: BorderRadius.circular(999),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+          fontSize: 11.5,
+          fontWeight: FontWeight.w700,
+          color: color,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFaceAttendanceRow({
+    required int index,
+    required String name,
+    required _FaceRecognizedItem? rec,
+    required String code,
+    required Color mutedText,
+  }) {
+    final isRec = rec != null;
+    final pct = isRec ? (rec.score * 100).round().clamp(50, 99) : 0;
+
+    Widget statusBtn(String label, String val, Color activeColor) {
+      final selected = code == val;
+      return InkWell(
+        borderRadius: BorderRadius.circular(7),
+        onTap: () => _updateFaceStudentStatus(name, val),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: BoxDecoration(
+            color: selected
+                ? activeColor
+                : activeColor.withValues(alpha: 0.08),
+            borderRadius: BorderRadius.circular(7),
+            border: Border.all(
+              color: selected
+                  ? activeColor
+                  : activeColor.withValues(alpha: 0.3),
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              fontSize: 11.5,
+              fontWeight: FontWeight.w700,
+              color: selected ? Colors.white : activeColor,
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 26,
+            child: Text(
+              '$index',
+              style: TextStyle(fontSize: 11.5, color: mutedText),
+            ),
+          ),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  name,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                const SizedBox(height: 1),
+                Text(
+                  isRec
+                      ? (rec.manualAssigned
+                          ? '✓ Đã gán tay'
+                          : '📌 Chắc chắn • $pct%')
+                      : 'Chưa quét thấy',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color: isRec
+                        ? const Color(0xFF10B981)
+                        : const Color(0xFFD97706),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              statusBtn('✓', '', const Color(0xFF10B981)),
+              const SizedBox(width: 4),
+              statusBtn('P', 'P', const Color(0xFF0EA5E9)),
+              const SizedBox(width: 4),
+              statusBtn('K', 'K', const Color(0xFFEF4444)),
+            ],
           ),
         ],
       ),

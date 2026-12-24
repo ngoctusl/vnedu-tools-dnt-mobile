@@ -59,6 +59,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   String? _giaoAnInitialMineFilter;
   bool _giaoAnAutoSelectMine = false;
   int _diemDanhOpenTrigger = 0;
+  Map<String, dynamic>? _pendingFaceAttendanceSync;
+  int _faceAttendanceSyncTrigger = 0;
   int _lopVaAnhOpenTrigger = 0;
   int _soDiemGvOpenTrigger = 0;
   int _freePeriodsOpenTrigger = 0;
@@ -5085,9 +5087,21 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               bellSettings: _bellSettings,
             ),
 
-            // 10: Đếm học sinh theo lớp (AI phát hiện người offline)
+            // 10: Đếm học sinh theo lớp (AI phát hiện người & quét khuôn mặt điểm danh)
             StudentCountScreen(
               data: _dashboardData,
+              onSyncAttendanceToDiemDanh: (className, statusByName) {
+                setState(() {
+                  _pendingFaceAttendanceSync = {
+                    'className': className,
+                    'statusByName': statusByName,
+                  };
+                  _faceAttendanceSyncTrigger++;
+                  _diemDanhOpenTrigger++;
+                  _currentTab = 13;
+                  _activeFeatureTitle = 'Điểm danh lớp';
+                });
+              },
             ),
 
             // 11: Nhật ký các tác vụ tự động
@@ -5111,6 +5125,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               openTrigger: _diemDanhOpenTrigger,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
+              pendingFaceSync: _pendingFaceAttendanceSync,
+              faceSyncTrigger: _faceAttendanceSyncTrigger,
             ),
 
             // 14: Lớp & Ảnh học sinh (GVCN + AI ảnh thẻ)

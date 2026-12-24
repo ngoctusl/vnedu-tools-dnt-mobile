@@ -141,6 +141,7 @@ class FaceEmbeddingEntry {
       for (final e in rawEmbs.entries) {
         final k = e.key.toString();
         if (k != 'arcface_mbf' &&
+            k != 'adaface_ir101_wf12m' &&
             k != 'adaface_ir50_wf4m' &&
             k != 'adaface_ir50' &&
             k != 'arcface_r50') {

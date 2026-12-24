@@ -942,6 +942,9 @@ class BackgroundPermissionService {
     String startMode = 'camera',
     String modelsJson = '',
     bool ensembleMode = true,
+    bool attendanceMode = false,
+    String attendanceClassName = '',
+    int attendanceRosterCount = 0,
   }) async {
     if (!Platform.isAndroid) return null;
     try {
@@ -953,9 +956,15 @@ class BackgroundPermissionService {
           'startMode': startMode,
           'modelsJson': modelsJson,
           'ensembleMode': ensembleMode,
+          'attendanceMode': attendanceMode,
+          'attendanceClassName': attendanceClassName,
+          'attendanceRosterCount': attendanceRosterCount,
         },
       );
-      if (res == null || (res['hoTen'] ?? '').toString().trim().isEmpty) {
+      if (res == null) return null;
+      final attJson = (res['attendanceResultJson'] ?? '').toString().trim();
+      if (attJson.isNotEmpty) return res;
+      if ((res['hoTen'] ?? '').toString().trim().isEmpty) {
         return null;
       }
       return res;

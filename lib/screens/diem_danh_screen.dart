@@ -96,12 +96,16 @@ class DiemDanhScreen extends StatefulWidget {
     Map<String, dynamic> payload,
   ) onBridgeCall;
   final VoidCallback onOpenVnEduWeb;
+  final Map<String, dynamic>? pendingFaceSync;
+  final int faceSyncTrigger;
 
   const DiemDanhScreen({
     super.key,
     required this.openTrigger,
     required this.onBridgeCall,
     required this.onOpenVnEduWeb,
+    this.pendingFaceSync,
+    this.faceSyncTrigger = 0,
   });
 
   @override
@@ -145,6 +149,8 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
 
   String _searchQuery = '';
   String _filterMode = 'all'; // all, absent_day, absent_month, unsaved
+  int _lastHandledFaceSyncTrigger = 0;
+  Map<String, dynamic>? _queuedFaceSync;
 
   @override
   void initState() {
@@ -159,13 +165,124 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
   @override
   void didUpdateWidget(covariant DiemDanhScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (widget.openTrigger != oldWidget.openTrigger) {
+    final hasNewFaceSync = widget.faceSyncTrigger > 0 &&
+        widget.faceSyncTrigger != _lastHandledFaceSyncTrigger &&
+        widget.pendingFaceSync != null;
+    if (hasNewFaceSync) {
+      _lastHandledFaceSyncTrigger = widget.faceSyncTrigger;
+      _queuedFaceSync = Map<String, dynamic>.from(widget.pendingFaceSync!);
+    }
+    if (widget.openTrigger != oldWidget.openTrigger || hasNewFaceSync) {
       _loadScheduleState();
       if (!_hasInitialized || _students.isEmpty) {
         _initData();
+      } else if (_queuedFaceSync != null) {
+        _tryApplyQueuedFaceSync();
       } else {
         _runDueSchedulesAndRefresh(silent: true);
       }
+    }
+  }
+
+  String _normClassSyncKey(String s) {
+    return s
+        .trim()
+        .toLowerCase()
+        .replaceFirst(RegExp(r'^l[ơớởỡợo]p\s*', caseSensitive: false), '')
+        .replaceAll(RegExp(r'\s+'), '');
+  }
+
+  String _normNameSyncKey(String s) {
+    return s.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+  }
+
+  Future<void> _tryApplyQueuedFaceSync() async {
+    final payload = _queuedFaceSync;
+    if (payload == null || !mounted) return;
+    final targetCls = (payload['className'] ?? '').toString().trim();
+    final targetNorm = _normClassSyncKey(targetCls);
+
+    // Nếu cần đổi sang đúng lớp vừa quét khuôn mặt
+    if (targetNorm.isNotEmpty && _lops.isNotEmpty) {
+      _DdLop? matchedLop;
+      for (final l in _lops) {
+        if (_normClassSyncKey(l.ten) == targetNorm) {
+          matchedLop = l;
+          break;
+        }
+      }
+      if (matchedLop != null && matchedLop.id != _selectedLopId) {
+        setState(() {
+          if (matchedLop!.khoi.isNotEmpty) {
+            _selectedKhoiId = matchedLop.khoi;
+          }
+          _selectedLopId = matchedLop.id;
+          _pendingChanges.clear();
+        });
+        await _loadTable(preserveDay: false);
+        return; // _loadTable sẽ gọi lại _tryApplyQueuedFaceSync() sau khi tải xong
+      }
+    }
+
+    if (_students.isEmpty) return;
+    _queuedFaceSync = null;
+
+    final rawMap = payload['statusByName'];
+    final statusByNormName = <String, String>{};
+    if (rawMap is Map) {
+      rawMap.forEach((k, v) {
+        final nk = _normNameSyncKey(k.toString());
+        if (nk.isNotEmpty) {
+          statusByNormName[nk] = v.toString().trim().toUpperCase();
+        }
+      });
+    }
+
+    // Chọn ngày hôm nay nếu có
+    int applyDay = _selectedDay;
+    for (final d in _days) {
+      if (d.isToday) {
+        applyDay = d.day;
+        break;
+      }
+    }
+
+    int appliedAbsent = 0;
+    int appliedTotal = 0;
+    setState(() {
+      _selectedDay = applyDay;
+      for (final st in _students) {
+        final nk = _normNameSyncKey(st.hoTen);
+        if (!statusByNormName.containsKey(nk)) continue;
+        final code = statusByNormName[nk]!;
+        final cell = st.cells[applyDay];
+        if (cell == null || !cell.editable || cell.name.isEmpty) continue;
+        appliedTotal++;
+        if (code == 'P' || code == 'K') appliedAbsent++;
+        if (code == cell.value) {
+          _pendingChanges.remove(cell.name);
+        } else {
+          _pendingChanges[cell.name] = code;
+        }
+      }
+      if (appliedAbsent > 0) {
+        _filterMode = 'all';
+      }
+    });
+    _scrollToSelectedDay();
+
+    if (mounted) {
+      ScaffoldMessenger.of(context).clearSnackBars();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            appliedTotal > 0
+                ? 'Đã đồng bộ $appliedTotal HS từ quét khuôn mặt ($appliedAbsent vắng) vào ngày $applyDay — kiểm tra lại rồi bấm Lưu lên vnEdu!'
+                : 'Đã mở đúng lớp $targetCls nhưng chưa khớp được ô điểm danh mở của ngày hôm nay.',
+          ),
+          duration: const Duration(seconds: 4),
+        ),
+      );
     }
   }
 
@@ -665,6 +782,11 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
       });
 
       _scrollToSelectedDay();
+      if (_queuedFaceSync != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) _tryApplyQueuedFaceSync();
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() {

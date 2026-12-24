@@ -1527,6 +1527,9 @@ class MainActivity : FlutterActivity() {{
                             val startMode = call.argument<String>("startMode") ?: "camera"
                             val modelsJson = call.argument<String>("modelsJson") ?: ""
                             val ensembleMode = call.argument<Boolean>("ensembleMode") ?: true
+                            val attendanceMode = call.argument<Boolean>("attendanceMode") ?: false
+                            val attendanceClassName = call.argument<String>("attendanceClassName") ?: ""
+                            val attendanceRosterCount = call.argument<Int>("attendanceRosterCount") ?: 0
                             pendingFaceScanResult?.success(null)
                             pendingFaceScanResult = result
                             val intent = Intent(this, FaceScanActivity::class.java).apply {{
@@ -1535,6 +1538,9 @@ class MainActivity : FlutterActivity() {{
                                 putExtra("startMode", startMode)
                                 putExtra("modelsJson", modelsJson)
                                 putExtra("ensembleMode", ensembleMode)
+                                putExtra("attendanceMode", attendanceMode)
+                                putExtra("attendanceClassName", attendanceClassName)
+                                putExtra("attendanceRosterCount", attendanceRosterCount)
                             }}
                             @Suppress("DEPRECATION")
                             startActivityForResult(intent, reqFaceScan)
@@ -3043,13 +3049,18 @@ class MainActivity : FlutterActivity() {{
             val pending = pendingFaceScanResult
             pendingFaceScanResult = null
             if (resultCode == Activity.RESULT_OK && data != null) {{
-                val hoTen = data.getStringExtra("hoTen") ?: ""
-                val lop = data.getStringExtra("lop") ?: ""
-                val score = data.getDoubleExtra("score", 0.0)
-                if (hoTen.isNotBlank()) {{
-                    pending?.success(mapOf("hoTen" to hoTen, "lop" to lop, "score" to score))
+                val attJson = data.getStringExtra("attendanceResultJson") ?: ""
+                if (attJson.isNotBlank()) {{
+                    pending?.success(mapOf("attendanceResultJson" to attJson))
                 }} else {{
-                    pending?.success(null)
+                    val hoTen = data.getStringExtra("hoTen") ?: ""
+                    val lop = data.getStringExtra("lop") ?: ""
+                    val score = data.getDoubleExtra("score", 0.0)
+                    if (hoTen.isNotBlank()) {{
+                        pending?.success(mapOf("hoTen" to hoTen, "lop" to lop, "score" to score))
+                    }} else {{
+                        pending?.success(null)
+                    }}
                 }}
             }} else {{
                 pending?.success(null)
@@ -7063,6 +7074,10 @@ import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import android.hardware.Sensor
+import android.hardware.SensorEvent
+import android.hardware.SensorEventListener
+import android.hardware.SensorManager
 import kotlin.math.sqrt
 
 class FaceScanActivity : ComponentActivity() {
@@ -7106,7 +7121,39 @@ class FaceScanActivity : ComponentActivity() {
         val isCertain: Boolean = false,
         val candidates: List<CandidateMatch> = emptyList(),
         val qualityHint: String? = null,
-        val faceIndex: Int = -1
+        val faceIndex: Int = -1,
+        val isPinned: Boolean = false
+    )
+
+    private data class PinnedFaceAnchor(
+        val key: String,
+        val hoTen: String,
+        val lop: String,
+        var score: Float,
+        var cx: Float,
+        var cy: Float,
+        var w: Float,
+        var h: Float,
+        var lastMatchedMs: Long,
+        var lastVisibleMs: Long,
+        var confirmStreak: Int = 1,
+        var isLocked: Boolean = false,
+        val scannedAtMs: Long = System.currentTimeMillis()
+    )
+
+    private data class UnknownFaceCapture(
+        val id: String,
+        val imagePath: String,
+        val vec: FloatArray,
+        val detectedAtMs: Long
+    )
+
+    private data class UnknownTrackHit(
+        var cx: Float,
+        var cy: Float,
+        var hits: Int,
+        var lastSeenMs: Long,
+        var vec: FloatArray
     )
 
     private data class HitTarget(
@@ -7196,6 +7243,93 @@ class FaceScanActivity : ComponentActivity() {
     )
     private var ensembleMode: Boolean = true
     private val liveTracks = mutableListOf<TrackedFace>()
+    private var attendanceMode: Boolean = false
+    private var attendanceClassName: String = ""
+    private var attendanceRosterCount: Int = 0
+    private val attendanceSessionId: Long = System.currentTimeMillis()
+    private var sensorManager: SensorManager? = null
+    private var gyroSensor: Sensor? = null
+    private var lastGyroTsNs: Long = 0L
+    private var lastGyroUiMs: Long = 0L
+    private val stickyPinLock = Any()
+    private val pinnedAnchors = LinkedHashMap<String, PinnedFaceAnchor>()
+    private val unknownCaptures = ArrayList<UnknownFaceCapture>()
+    private val unknownTrackHits = ArrayList<UnknownTrackHit>()
+    private var clearPinsBtn: TextView? = null
+
+    private val gyroListener = object : SensorEventListener {
+        override fun onSensorChanged(event: SensorEvent) {
+            if (isFrozen.get()) {
+                lastGyroTsNs = event.timestamp
+                return
+            }
+            val prev = lastGyroTsNs
+            lastGyroTsNs = event.timestamp
+            if (prev == 0L) return
+            val dt = ((event.timestamp - prev) / 1_000_000_000f).coerceIn(0f, 0.08f)
+            if (dt <= 0f) return
+
+            val wx = event.values.getOrNull(0) ?: 0f // pitch (around device X)
+            val wy = event.values.getOrNull(1) ?: 0f // yaw (around device Y)
+            val rot = try {
+                @Suppress("DEPRECATION")
+                windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_0
+            } catch (_: Throwable) {
+                Surface.ROTATION_0
+            }
+            val yawRate: Float
+            val pitchRate: Float
+            when (rot) {
+                Surface.ROTATION_90 -> {
+                    yawRate = -wx
+                    pitchRate = wy
+                }
+                Surface.ROTATION_270 -> {
+                    yawRate = wx
+                    pitchRate = -wy
+                }
+                Surface.ROTATION_180 -> {
+                    yawRate = -wy
+                    pitchRate = -wx
+                }
+                else -> {
+                    yawRate = wy
+                    pitchRate = wx
+                }
+            }
+            val z = currentZoomRatio.coerceAtLeast(0.5f)
+            val fovX = 1.04f / z
+            val fovY = 0.78f / z
+            val mirrorSign = if (lensFacing == CameraSelector.LENS_FACING_FRONT) -1f else 1f
+            // Quay máy sang phải (yawRate < 0) -> vật thể trên màn hình trôi sang trái (dx < 0)
+            val dxNorm = (yawRate * dt / fovX) * mirrorSign
+            val dyNorm = -(pitchRate * dt / fovY)
+            if (abs(dxNorm) < 0.00015f && abs(dyNorm) < 0.00015f) return
+
+            var hasLocked = false
+            synchronized(stickyPinLock) {
+                for (a in pinnedAnchors.values) {
+                    if (!a.isLocked) continue
+                    hasLocked = true
+                    a.cx += dxNorm
+                    a.cy += dyNorm
+                }
+            }
+            if (hasLocked) {
+                val nowMs = System.currentTimeMillis()
+                if (nowMs - lastGyroUiMs >= 16L) {
+                    lastGyroUiMs = nowMs
+                    overlayView.post {
+                        if (!isFrozen.get()) {
+                            overlayView.applyGyroDelta(dxNorm, dyNorm)
+                        }
+                    }
+                }
+            }
+        }
+
+        override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
+    }
 
     private val requestCameraLauncher = registerForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -7227,9 +7361,16 @@ class FaceScanActivity : ComponentActivity() {
 
         val studentsFilePath = intent.getStringExtra("studentsFilePath") ?: ""
         embeddingsFilePath = studentsFilePath
-        val rawFilter = (intent.getStringExtra("classFilter") ?: "").trim()
+        attendanceMode = intent.getBooleanExtra("attendanceMode", false)
+        attendanceClassName = (intent.getStringExtra("attendanceClassName") ?: "").trim()
+        attendanceRosterCount = intent.getIntExtra("attendanceRosterCount", 0)
+        val rawFilter = (intent.getStringExtra("classFilter") ?: attendanceClassName).trim()
         startMode = (intent.getStringExtra("startMode") ?: "camera").trim()
         ensembleMode = intent.getBooleanExtra("ensembleMode", false)
+        try {
+            sensorManager = getSystemService(Context.SENSOR_SERVICE) as? SensorManager
+            gyroSensor = sensorManager?.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+        } catch (_: Throwable) {}
         activeModels = parseActiveModels(intent.getStringExtra("modelsJson") ?: "")
         sensitivityLevel = 1 // Mặc định Độ nhạy: Vừa
         if (activeModels.isEmpty()) {
@@ -7547,9 +7688,28 @@ class FaceScanActivity : ComponentActivity() {
         topBar.addView(flipBtn)
 
         updateClassFilterLabels()
+        clearPinsBtn = createPillButton("📌 Đã ghim: 0 • Xoá") {
+            resetStickyPins()
+        }.apply {
+            visibility = View.GONE
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
+            setPadding(dp(11f), dp(5f), dp(11f), dp(5f))
+            background = GradientDrawable().apply {
+                setColor(Color.argb(195, 6, 95, 70))
+                cornerRadius = dp(16f).toFloat()
+                setStroke(dp(1f), Color.argb(210, 52, 211, 153))
+            }
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply {
+                topMargin = dp(4f)
+            }
+        }
         topContainer.addView(topBar)
         topContainer.addView(centerScroll)
         topContainer.addView(compactModeBtn)
+        topContainer.addView(clearPinsBtn)
         root.addView(topContainer)
 
         faceZoomBar = LinearLayout(this).apply {
@@ -7615,24 +7775,39 @@ class FaceScanActivity : ComponentActivity() {
             )
         }
 
-        galleryBtn = createActionButton("Chọn từ ảnh", Color.argb(215, 30, 41, 59), Color.argb(150, 255, 255, 255)) {
-            openGalleryPicker()
+        galleryBtn = if (attendanceMode) {
+            createActionButton("↺ Quét lại", Color.argb(215, 30, 41, 59), Color.argb(150, 255, 255, 255)) {
+                resetStickyPins()
+            }
+        } else {
+            createActionButton("Chọn từ ảnh", Color.argb(215, 30, 41, 59), Color.argb(150, 255, 255, 255)) {
+                openGalleryPicker()
+            }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginEnd = dp(8f)
             }
         }
 
-        captureToggleBtn = createActionButton("Chụp / Dừng", Color.parseColor("#0284C7"), Color.parseColor("#7DD3FC")) {
-            if (isFrozen.get()) {
-                resumeLiveCamera()
-            } else {
-                requestFreezeCurrentFrame()
+        captureToggleBtn = if (attendanceMode) {
+            createActionButton("✅ Hoàn tất (0)", Color.parseColor("#059669"), Color.parseColor("#6EE7B7")) {
+                finishAttendanceScan()
+            }
+        } else {
+            createActionButton("Chụp / Dừng", Color.parseColor("#0284C7"), Color.parseColor("#7DD3FC")) {
+                if (isFrozen.get()) {
+                    resumeLiveCamera()
+                } else {
+                    requestFreezeCurrentFrame()
+                }
             }
         }.apply {
             layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f).apply {
                 marginStart = dp(8f)
             }
+        }
+        if (attendanceMode) {
+            hintText.text = "Lia máy chậm qua lớp — Mặt nhận diện chắc chắn sẽ tự ghim dính"
         }
 
         torchBtn = createActionButton("🔦 Đèn", Color.argb(195, 30, 41, 59), Color.argb(140, 148, 163, 184)) {
@@ -8717,13 +8892,14 @@ class FaceScanActivity : ComponentActivity() {
             }
             if (wSum <= 0f) continue
             val baseCombined = scoreSum / wSum
-            // Ưu tiên nhẹ (+0.045) cho học sinh thuộc lớp chiếm ưu thế trong cùng ảnh lớp (chế độ Toàn trường)
-            val classBonus = if (dominantClass.isNotEmpty() && st.lop.equals(dominantClass, ignoreCase = true) && baseCombined >= 0.50f) {
-                0.045f
-            } else {
-                0f
+            // Ưu tiên lớp chiếm ưu thế trong ảnh lớp (chế độ Toàn trường): cộng +0.06 cùng lớp, trừ nhẹ -0.045 khác lớp (trừ khi điểm gốc >= 0.90)
+            val classAdj = when {
+                dominantClass.isEmpty() -> 0f
+                st.lop.equals(dominantClass, ignoreCase = true) && baseCombined >= 0.48f -> 0.06f
+                !st.lop.equals(dominantClass, ignoreCase = true) && baseCombined < 0.90f -> -0.045f
+                else -> 0f
             }
-            val combined = (baseCombined + classBonus).coerceAtMost(0.99f)
+            val combined = (baseCombined + classAdj).coerceIn(0f, 0.99f)
             if (maxCandidates > 3 && combined >= 0.50f) {
                 extraTopPool.add(CandidateMatch(st.hoTen, st.lop, combined))
             }
@@ -9429,7 +9605,15 @@ class FaceScanActivity : ComponentActivity() {
         val emb = embedder
         if (det == null || emb == null) return
 
-        val primary = fastPrimaryModel()
+        val requestedPrimary = fastPrimaryModel()
+        val missingPrimaryIndex = students.isNotEmpty() && !flatIndexByModel.containsKey(requestedPrimary.id)
+        val liteFallbackModel = allAvailableModels.firstOrNull { it.id == "arcface_mbf" }
+        val primary = if (missingPrimaryIndex && requestedPrimary.id != "arcface_mbf" && liteFallbackModel != null && flatIndexByModel.containsKey("arcface_mbf")) {
+            liteFallbackModel
+        } else {
+            requestedPrimary
+        }
+        val usedLiteFallbackForPro = (primary.id != requestedPrimary.id)
         val primarySpec = FaceEmbedder.ModelSpec(primary.id, primary.filePath)
         val extraModels = if (ensembleMode && activeModels.size > 1) {
             activeModels.filter { it.id != primary.id }
@@ -9521,10 +9705,12 @@ class FaceScanActivity : ComponentActivity() {
                         "Đã hiện nhanh • Tinh chỉnh $needRefineCount mặt phân vân bằng ${extraModels.size} mô hình..."
                     } else {
                         when {
+                            usedLiteFallbackForPro && (p1Certain > 0 || p1Suspect > 0) -> "Tạm dùng Lite ($p1Certain/${phase1Results.size}) — mở Tra cứu để đồng bộ thêm mẫu ${requestedPrimary.name}"
                             p1Certain > 0 && p1Suspect > 0 -> "Nhận diện chắc chắn $p1Certain, nghi ngờ $p1Suspect — Chạm vào tên để xem"
                             p1Certain > 0 -> "Đã nhận diện $p1Certain/${phase1Results.size} học sinh — Chạm vào tên để mở hồ sơ"
                             p1Suspect > 0 -> "Có $p1Suspect trường hợp nghi ngờ — Chạm vào nhãn cam để chọn gợi ý"
                             phase1Results.isNotEmpty() && faceVecsList.all { it.isEmpty() } -> "⚠️ ${emb.lastLoadError ?: "Chưa nạp được mô hình AI — vui lòng đợi tải xong rồi thử lại"}"
+                            phase1Results.isNotEmpty() && missingPrimaryIndex -> "Chưa đồng bộ mẫu cho ${requestedPrimary.name} — hãy mở tab Tra cứu để tự đồng bộ bù"
                             phase1Results.isNotEmpty() -> "Thấy ${phase1Results.size} khuôn mặt nhưng chưa khớp dữ liệu đã đồng bộ"
                             else -> "Không tìm thấy khuôn mặt rõ trong ảnh này"
                         }
@@ -9979,6 +10165,8 @@ class FaceScanActivity : ComponentActivity() {
                         )
                     }
                 }
+                val rawPairs = ArrayList<Pair<OverlayFace, FloatArray?>>(results.size + validIdx.size)
+                for (rf in results) rawPairs.add(Pair(rf, null))
                 if (batchInputs.isNotEmpty()) {
                     val fastModel = fastPrimaryModel()
                     val fastSpec = FaceEmbedder.ModelSpec(fastModel.id, fastModel.filePath)
@@ -9997,25 +10185,30 @@ class FaceScanActivity : ComponentActivity() {
                             bestScore = topScore
                         }
                         val best = cands.firstOrNull()
-                        results.add(
-                            OverlayFace(
-                                left = box.left.toFloat(),
-                                top = box.top.toFloat(),
-                                right = box.right.toFloat(),
-                                bottom = box.bottom.toFloat(),
-                                hoTen = best?.hoTen,
-                                lop = best?.lop,
-                                score = bestScore,
-                                isCertain = isCertain,
-                                candidates = cands
+                        rawPairs.add(
+                            Pair(
+                                OverlayFace(
+                                    left = box.left.toFloat(),
+                                    top = box.top.toFloat(),
+                                    right = box.right.toFloat(),
+                                    bottom = box.bottom.toFloat(),
+                                    hoTen = best?.hoTen,
+                                    lop = best?.lop,
+                                    score = bestScore,
+                                    isCertain = isCertain,
+                                    candidates = cands
+                                ),
+                                fastVec
                             )
                         )
                     }
                 }
+                val finalFaces = reconcileLiveStickyPins(rawPairs, uprightBmp, imgW, imgH, frameNow)
                 try { uprightBmp.recycle() } catch (_: Throwable) {}
                 runOnUiThread {
                     if (!isFrozen.get()) {
-                        applyOverlayAndChips(results, imgW, imgH, true)
+                        applyOverlayAndChips(finalFaces, imgW, imgH, true)
+                        updateStickyPinUi()
                     }
                 }
                 isProcessing.set(false)
@@ -10029,7 +10222,7 @@ class FaceScanActivity : ComponentActivity() {
 
         det.process(inputImg)
             .addOnSuccessListener(cameraExecutor) { faces ->
-                val results = mutableListOf<OverlayFace>()
+                val rawPairs = ArrayList<Pair<OverlayFace, FloatArray?>>()
                 val limited = faces.sortedByDescending { it.boundingBox.width() * it.boundingBox.height() }.take(4)
                 val frameNow = System.currentTimeMillis()
                 for (face in limited) {
@@ -10040,16 +10233,19 @@ class FaceScanActivity : ComponentActivity() {
                         continue
                     }
                     if (tooSmall) {
-                        results.add(
-                            OverlayFace(
-                                left = box.left.toFloat(),
-                                top = box.top.toFloat(),
-                                right = box.right.toFloat(),
-                                bottom = box.bottom.toFloat(),
-                                hoTen = null,
-                                lop = null,
-                                score = -1f,
-                                qualityHint = "Đưa lại gần hơn"
+                        rawPairs.add(
+                            Pair(
+                                OverlayFace(
+                                    left = box.left.toFloat(),
+                                    top = box.top.toFloat(),
+                                    right = box.right.toFloat(),
+                                    bottom = box.bottom.toFloat(),
+                                    hoTen = null,
+                                    lop = null,
+                                    score = -1f,
+                                    qualityHint = "Đưa lại gần hơn"
+                                ),
+                                null
                             )
                         )
                         continue
@@ -10058,6 +10254,7 @@ class FaceScanActivity : ComponentActivity() {
                     var isCertain = false
                     var cands: List<CandidateMatch> = emptyList()
                     var bestScore = -1f
+                    var extractedVec: FloatArray? = null
                     if (students.isNotEmpty()) {
                         val fastModel = fastPrimaryModel()
                         val fastSpec = FaceEmbedder.ModelSpec(fastModel.id, fastModel.filePath)
@@ -10070,6 +10267,7 @@ class FaceScanActivity : ComponentActivity() {
                             false,
                             fastDetector
                         )
+                        extractedVec = fastVec
                         if (fastVec != null) {
                             val rawVecs = mapOf(fastModel.id to fastVec)
                             val smoothed = smoothLiveEmbeddings(box, rawVecs, frameNow)
@@ -10080,24 +10278,29 @@ class FaceScanActivity : ComponentActivity() {
                         }
                     }
                     val best = cands.firstOrNull()
-                    results.add(
-                        OverlayFace(
-                            left = box.left.toFloat(),
-                            top = box.top.toFloat(),
-                            right = box.right.toFloat(),
-                            bottom = box.bottom.toFloat(),
-                            hoTen = best?.hoTen,
-                            lop = best?.lop,
-                            score = bestScore,
-                            isCertain = isCertain,
-                            candidates = cands
+                    rawPairs.add(
+                        Pair(
+                            OverlayFace(
+                                left = box.left.toFloat(),
+                                top = box.top.toFloat(),
+                                right = box.right.toFloat(),
+                                bottom = box.bottom.toFloat(),
+                                hoTen = best?.hoTen,
+                                lop = best?.lop,
+                                score = bestScore,
+                                isCertain = isCertain,
+                                candidates = cands
+                            ),
+                            extractedVec
                         )
                     )
                 }
+                val finalFaces = reconcileLiveStickyPins(rawPairs, uprightBmp, imgW, imgH, frameNow)
                 try { uprightBmp.recycle() } catch (_: Throwable) {}
                 runOnUiThread {
                     if (!isFrozen.get()) {
-                        applyOverlayAndChips(results, imgW, imgH, true)
+                        applyOverlayAndChips(finalFaces, imgW, imgH, true)
+                        updateStickyPinUi()
                     }
                 }
                 isProcessing.set(false)
@@ -10175,7 +10378,324 @@ class FaceScanActivity : ComponentActivity() {
         return nv21
     }
 
+    override fun onResume() {
+        super.onResume()
+        try {
+            val g = gyroSensor
+            if (g != null) {
+                lastGyroTsNs = 0L
+                sensorManager?.registerListener(gyroListener, g, SensorManager.SENSOR_DELAY_GAME)
+            }
+        } catch (_: Throwable) {}
+    }
+
+    override fun onPause() {
+        try { sensorManager?.unregisterListener(gyroListener) } catch (_: Throwable) {}
+        super.onPause()
+    }
+
+    private fun resetStickyPins() {
+        synchronized(stickyPinLock) {
+            pinnedAnchors.clear()
+            unknownCaptures.clear()
+            unknownTrackHits.clear()
+            liveTracks.clear()
+        }
+        updateStickyPinUi()
+        if (!isFrozen.get()) {
+            overlayView.updateFaces(emptyList(), lastOverlayImgW, lastOverlayImgH, lastOverlayFitCenter, false)
+        }
+        Toast.makeText(this, "Đã làm mới danh sách ghim", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun updateStickyPinUi() {
+        val pinnedCount: Int
+        val unknownCount: Int
+        synchronized(stickyPinLock) {
+            pinnedCount = pinnedAnchors.values.count { it.isLocked }
+            unknownCount = unknownCaptures.size
+        }
+        if (attendanceMode) {
+            captureToggleBtn.text = "✅ Hoàn tất ($pinnedCount)"
+            val rosterPart = if (attendanceRosterCount > 0) "/$attendanceRosterCount" else ""
+            val clsPart = if (attendanceClassName.isNotEmpty()) "Lớp $attendanceClassName • " else ""
+            hintText.text = "${clsPart}📌 Đã ghim: $pinnedCount$rosterPart • Chưa rõ: $unknownCount"
+            clearPinsBtn?.visibility = View.GONE
+        } else {
+            clearPinsBtn?.let { btn ->
+                if (!isFrozen.get() && pinnedCount > 0) {
+                    btn.visibility = View.VISIBLE
+                    btn.text = "📌 Đã ghim: $pinnedCount • Xoá"
+                } else {
+                    btn.visibility = View.GONE
+                }
+            }
+        }
+    }
+
+    private fun finishAttendanceScan() {
+        val recognizedArr = JSONArray()
+        val unknownArr = JSONArray()
+        synchronized(stickyPinLock) {
+            for (a in pinnedAnchors.values) {
+                if (!a.isLocked) continue
+                recognizedArr.put(
+                    JSONObject().apply {
+                        put("hoTen", a.hoTen)
+                        put("lop", a.lop)
+                        put("score", a.score.toDouble())
+                        put("scannedAtMs", a.scannedAtMs)
+                    }
+                )
+            }
+            for (u in unknownCaptures) {
+                unknownArr.put(
+                    JSONObject().apply {
+                        put("id", u.id)
+                        put("imagePath", u.imagePath)
+                        put("detectedAtMs", u.detectedAtMs)
+                    }
+                )
+            }
+        }
+        val payload = JSONObject().apply {
+            put("attendanceMode", true)
+            put("className", attendanceClassName.ifEmpty { classFilter })
+            put("rosterCount", attendanceRosterCount)
+            put("timestampMs", System.currentTimeMillis())
+            put("recognized", recognizedArr)
+            put("unknownFaces", unknownArr)
+        }
+        val out = Intent().apply {
+            putExtra("attendanceResultJson", payload.toString())
+        }
+        setResult(Activity.RESULT_OK, out)
+        finish()
+    }
+
+    private fun cosineSimVec(a: FloatArray, b: FloatArray): Float {
+        if (a.size != b.size || a.isEmpty()) return -1f
+        var dot = 0f
+        for (i in a.indices) dot += a[i] * b[i]
+        return dot
+    }
+
+    private fun saveUnknownFaceThumbnail(bmp: Bitmap, f: OverlayFace, idx: Int): String {
+        return try {
+            val bw = (f.right - f.left).coerceAtLeast(1f)
+            val bh = (f.bottom - f.top).coerceAtLeast(1f)
+            val padX = bw * 0.28f
+            val padY = bh * 0.30f
+            val l = (f.left - padX).toInt().coerceIn(0, max(0, bmp.width - 2))
+            val t = (f.top - padY).toInt().coerceIn(0, max(0, bmp.height - 2))
+            val r = (f.right + padX).toInt().coerceIn(l + 1, bmp.width)
+            val b = (f.bottom + padY).toInt().coerceIn(t + 1, bmp.height)
+            val crop = Bitmap.createBitmap(bmp, l, t, r - l, b - t)
+            val scaled = Bitmap.createScaledBitmap(crop, 112, 112, true)
+            if (scaled != crop) crop.recycle()
+            val file = File(cacheDir, "att_unk_${attendanceSessionId}_$idx.jpg")
+            FileOutputStream(file).use { fos ->
+                scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+            }
+            scaled.recycle()
+            file.absolutePath
+        } catch (_: Throwable) {
+            ""
+        }
+    }
+
+    private fun reconcileLiveStickyPins(
+        rawPairs: List<Pair<OverlayFace, FloatArray?>>,
+        uprightBmp: Bitmap,
+        imgW: Int,
+        imgH: Int,
+        frameNow: Long
+    ): List<OverlayFace> {
+        val fw = max(1, imgW).toFloat()
+        val fh = max(1, imgH).toFloat()
+        val out = ArrayList<OverlayFace>(rawPairs.size + 8)
+        val claimedKeys = HashSet<String>()
+
+        synchronized(stickyPinLock) {
+            unknownTrackHits.removeAll { frameNow - it.lastSeenMs > 2600L }
+
+            for ((f, vec) in rawPairs) {
+                val cx = ((f.left + f.right) * 0.5f) / fw
+                val cy = ((f.top + f.bottom) * 0.5f) / fh
+                val wn = ((f.right - f.left) / fw).coerceAtLeast(0.01f)
+                val hn = ((f.bottom - f.top) / fh).coerceAtLeast(0.01f)
+
+                if (f.isCertain && !f.hoTen.isNullOrBlank()) {
+                    val key = "${f.hoTen.trim().lowercase()}|${(f.lop ?: "").trim().lowercase()}"
+                    val existing = pinnedAnchors[key]
+                    val anchor = if (existing != null) {
+                        val dist = hypot(cx - existing.cx, cy - existing.cy)
+                        val near = dist < max(0.14f, max(wn, existing.w) * 1.6f)
+                        if (near) {
+                            existing.cx = existing.cx * 0.35f + cx * 0.65f
+                            existing.cy = existing.cy * 0.35f + cy * 0.65f
+                            existing.w = existing.w * 0.35f + wn * 0.65f
+                            existing.h = existing.h * 0.35f + hn * 0.65f
+                        } else {
+                            existing.cx = cx
+                            existing.cy = cy
+                            existing.w = wn
+                            existing.h = hn
+                        }
+                        existing.score = max(existing.score, f.score)
+                        existing.lastMatchedMs = frameNow
+                        existing.lastVisibleMs = frameNow
+                        existing.confirmStreak += 1
+                        if (existing.score >= 0.70f || existing.confirmStreak >= 2) {
+                            existing.isLocked = true
+                        }
+                        existing
+                    } else {
+                        val lockNow = f.score >= 0.70f
+                        PinnedFaceAnchor(
+                            key = key,
+                            hoTen = f.hoTen,
+                            lop = f.lop ?: "",
+                            score = f.score,
+                            cx = cx,
+                            cy = cy,
+                            w = wn,
+                            h = hn,
+                            lastMatchedMs = frameNow,
+                            lastVisibleMs = frameNow,
+                            confirmStreak = 1,
+                            isLocked = lockNow,
+                            scannedAtMs = frameNow
+                        ).also { pinnedAnchors[key] = it }
+                    }
+                    claimedKeys.add(key)
+
+                    // Nếu mặt vừa nhận diện trùng với một ảnh "chưa rõ" trước đó thì gỡ khỏi danh sách chưa rõ
+                    if (attendanceMode && anchor.isLocked && vec != null && unknownCaptures.isNotEmpty()) {
+                        unknownCaptures.removeAll { cosineSimVec(it.vec, vec) >= 0.56f }
+                    }
+
+                    out.add(
+                        f.copy(
+                            score = anchor.score,
+                            isCertain = true,
+                            isPinned = anchor.isLocked
+                        )
+                    )
+                } else {
+                    // Kiểm tra xem khuôn mặt này có đang nằm đúng vị trí của một học sinh ĐÃ GHIM CHẮC CHẮN hay không
+                    var bestAnchor: PinnedFaceAnchor? = null
+                    var bestDist = Float.MAX_VALUE
+                    for (a in pinnedAnchors.values) {
+                        if (!a.isLocked || claimedKeys.contains(a.key)) continue
+                        if (frameNow - a.lastVisibleMs > 3500L) continue
+                        val d = hypot(cx - a.cx, cy - a.cy)
+                        val tol = max(0.075f, max(wn, a.w) * 1.15f)
+                        val sizeRatio = wn / max(0.01f, a.w)
+                        if (d <= tol && sizeRatio in 0.45f..2.25f && d < bestDist) {
+                            bestDist = d
+                            bestAnchor = a
+                        }
+                    }
+
+                    if (bestAnchor != null) {
+                        bestAnchor.cx = bestAnchor.cx * 0.35f + cx * 0.65f
+                        bestAnchor.cy = bestAnchor.cy * 0.35f + cy * 0.65f
+                        bestAnchor.w = bestAnchor.w * 0.35f + wn * 0.65f
+                        bestAnchor.h = bestAnchor.h * 0.35f + hn * 0.65f
+                        bestAnchor.lastVisibleMs = frameNow
+                        claimedKeys.add(bestAnchor.key)
+                        out.add(
+                            OverlayFace(
+                                left = f.left,
+                                top = f.top,
+                                right = f.right,
+                                bottom = f.bottom,
+                                hoTen = bestAnchor.hoTen,
+                                lop = bestAnchor.lop,
+                                score = bestAnchor.score,
+                                isCertain = true,
+                                candidates = listOf(CandidateMatch(bestAnchor.hoTen, bestAnchor.lop, bestAnchor.score)),
+                                isPinned = true
+                            )
+                        )
+                    } else {
+                        // Trong chế độ Điểm danh khuôn mặt: tự động lưu ảnh crop khuôn mặt chưa nhận diện được (chống trùng lặp)
+                        if (attendanceMode && vec != null && min(f.right - f.left, f.bottom - f.top) >= 24f && unknownCaptures.size < 25) {
+                            var matchedTrack: UnknownTrackHit? = null
+                            for (ut in unknownTrackHits) {
+                                val near = hypot(cx - ut.cx, cy - ut.cy) <= max(0.09f, wn * 1.3f)
+                                val sim = cosineSimVec(ut.vec, vec) >= 0.56f
+                                if (near || sim) {
+                                    matchedTrack = ut
+                                    break
+                                }
+                            }
+                            if (matchedTrack != null) {
+                                matchedTrack.cx = cx
+                                matchedTrack.cy = cy
+                                matchedTrack.hits += 1
+                                matchedTrack.lastSeenMs = frameNow
+                                matchedTrack.vec = vec
+                            } else {
+                                matchedTrack = UnknownTrackHit(cx, cy, 1, frameNow, vec)
+                                unknownTrackHits.add(matchedTrack)
+                            }
+                            val clearEnough = min(f.right - f.left, f.bottom - f.top) >= 52f
+                            if (matchedTrack.hits >= 2 || clearEnough) {
+                                val alreadySaved = unknownCaptures.any { cosineSimVec(it.vec, vec) >= 0.56f }
+                                if (!alreadySaved) {
+                                    val idx = unknownCaptures.size + 1
+                                    val path = saveUnknownFaceThumbnail(uprightBmp, f, idx)
+                                    if (path.isNotEmpty()) {
+                                        unknownCaptures.add(
+                                            UnknownFaceCapture(
+                                                id = "unk_$idx",
+                                                imagePath = path,
+                                                vec = vec.copyOf(),
+                                                detectedAtMs = frameNow
+                                            )
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        out.add(f)
+                    }
+                }
+            }
+
+            // Giữ ghim AR bám theo con quay hồi chuyển (giống Google Dịch) ngay cả khi học sinh vừa chớp mắt / khuất nhẹ 1-2 giây
+            val persistMs = if (attendanceMode) 3200L else 1800L
+            for (a in pinnedAnchors.values) {
+                if (!a.isLocked || claimedKeys.contains(a.key)) continue
+                if (frameNow - a.lastVisibleMs > persistMs) continue
+                if (a.cx < -0.05f || a.cx > 1.05f || a.cy < -0.05f || a.cy > 1.05f) continue
+                val halfW = a.w * fw * 0.5f
+                val halfH = a.h * fh * 0.5f
+                val px = a.cx * fw
+                val py = a.cy * fh
+                out.add(
+                    OverlayFace(
+                        left = px - halfW,
+                        top = py - halfH,
+                        right = px + halfW,
+                        bottom = py + halfH,
+                        hoTen = a.hoTen,
+                        lop = a.lop,
+                        score = a.score,
+                        isCertain = true,
+                        candidates = listOf(CandidateMatch(a.hoTen, a.lop, a.score)),
+                        isPinned = true
+                    )
+                )
+            }
+        }
+        return out
+    }
+
     override fun onDestroy() {
+        try { sensorManager?.unregisterListener(gyroListener) } catch (_: Throwable) {}
         freezeEpoch.incrementAndGet()
         isFrozen.set(false)
         super.onDestroy()
@@ -10336,6 +10856,20 @@ class FaceScanActivity : ComponentActivity() {
             style = Paint.Style.STROKE
             strokeWidth = dp(1.1f).toFloat()
         }
+        private val pinnedBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(245, 52, 211, 153)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.8f).toFloat()
+        }
+        private val pinnedBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(192, 6, 78, 59)
+            style = Paint.Style.FILL
+        }
+        private val pinnedBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.argb(235, 110, 231, 183)
+            style = Paint.Style.STROKE
+            strokeWidth = dp(1.15f).toFloat()
+        }
         private val unknownBoxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.argb(150, 251, 191, 36)
             style = Paint.Style.STROKE
@@ -10428,6 +10962,30 @@ class FaceScanActivity : ComponentActivity() {
             isFitCenter = fitCenter
             isPinMode = pinMode
             invalidate()
+        }
+
+        fun applyGyroDelta(dxNorm: Float, dyNorm: Float) {
+            if (faces.isEmpty() || isFrozen.get()) return
+            val dxPx = dxNorm * srcW.toFloat()
+            val dyPx = dyNorm * srcH.toFloat()
+            var changed = false
+            val shifted = faces.map { f ->
+                if (f.isPinned) {
+                    changed = true
+                    f.copy(
+                        left = f.left + dxPx,
+                        top = f.top + dyPx,
+                        right = f.right + dxPx,
+                        bottom = f.bottom + dyPx
+                    )
+                } else {
+                    f
+                }
+            }
+            if (changed) {
+                faces = shifted
+                invalidate()
+            }
         }
 
         private fun placeNonOverlappingRect(
@@ -10597,7 +11155,7 @@ class FaceScanActivity : ComponentActivity() {
                 )
                 allFaceBoxes.add(boxRect)
                 val boxPaint = if (f.hoTen != null && f.candidates.isNotEmpty()) {
-                    if (f.isCertain) matchedBoxPaint else suspectBoxPaint
+                    if (f.isPinned) pinnedBoxPaint else if (f.isCertain) matchedBoxPaint else suspectBoxPaint
                 } else {
                     unknownBoxPaint
                 }
@@ -10739,12 +11297,14 @@ class FaceScanActivity : ComponentActivity() {
                 val centerY = (top + bottom) * 0.5f
 
                 if (f.hoTen != null && f.candidates.isNotEmpty()) {
-                    val bgPaint = if (f.isCertain) badgeBgPaint else suspectBgPaint
-                    val borderPaint = if (f.isCertain) badgeBorderPaint else suspectBorderPaint
+                    val bgPaint = if (f.isPinned) pinnedBgPaint else if (f.isCertain) badgeBgPaint else suspectBgPaint
+                    val borderPaint = if (f.isPinned) pinnedBorderPaint else if (f.isCertain) badgeBorderPaint else suspectBorderPaint
                     val sPaint = if (f.isCertain) subTextPaint else suspectSubTextPaint
 
                     val pct = (f.score * 100f).toInt().coerceIn(45, 99)
-                    val title = if (f.isCertain) {
+                    val title = if (f.isPinned) {
+                        if (attendanceMode) "✓ ${f.hoTen}" else "📌 ${f.hoTen}"
+                    } else if (f.isCertain) {
                         f.hoTen
                     } else if (multiCrowd) {
                         "${f.hoTen}?"
