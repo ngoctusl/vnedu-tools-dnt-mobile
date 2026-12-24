@@ -6194,6 +6194,12 @@ class FaceEmbedder(context: Context) {
     private var reusableNchwBuf: FloatArray? = null
     private var reusableScrfdBuf: FloatArray? = null
     private var reusableBatchBuf: FloatArray? = null
+    // Khóa tách biệt cho SCRFD (tìm mặt) và Nhận diện (ArcFace/AdaFace) để 2 luồng camera trực tiếp chạy song song thật sự
+    private val scrfdLock = Any()
+    private val recogLock = Any()
+    private val alignPool = java.util.concurrent.Executors.newFixedThreadPool(
+        (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4)
+    )
 
     private val accurateDetector: FaceDetector by lazy {
         val opts = FaceDetectorOptions.Builder()
@@ -6634,7 +6640,6 @@ class FaceEmbedder(context: Context) {
         }
     }
 
-    @Synchronized
     fun detectFacesScrfd(
         bitmap: Bitmap,
         modelPath: String,
@@ -6642,12 +6647,12 @@ class FaceEmbedder(context: Context) {
         scoreThresh: Float = 0.42f,
         nmsThresh: Float = 0.40f,
         inSize: Int = 640
-    ): List<ScrfdFace> {
-        val session = getOrLoadOnnxSession(modelId, modelPath) ?: return emptyList()
-        val env = ortEnv ?: return emptyList()
+    ): List<ScrfdFace> = synchronized(scrfdLock) {
+        val session = getOrLoadOnnxSession(modelId, modelPath) ?: return@synchronized emptyList()
+        val env = ortEnv ?: return@synchronized emptyList()
         val srcW = bitmap.width
         val srcH = bitmap.height
-        if (srcW < 24 || srcH < 24) return emptyList()
+        if (srcW < 24 || srcH < 24) return@synchronized emptyList()
 
         val effSize = if (inSize >= 320 && inSize % 32 == 0) inSize else 640
         val scale = min(effSize.toFloat() / srcW.toFloat(), effSize.toFloat() / srcH.toFloat())
@@ -6748,9 +6753,9 @@ class FaceEmbedder(context: Context) {
                 if (!suppressed) kept.add(cand)
                 if (kept.size >= 50) break
             }
-            return kept
+            kept
         } catch (_: Throwable) {
-            return emptyList()
+            emptyList()
         } finally {
             try { results?.close() } catch (_: Throwable) {}
             try { tensor?.close() } catch (_: Throwable) {}
@@ -6865,7 +6870,6 @@ class FaceEmbedder(context: Context) {
         }
     }
 
-    @Synchronized
     fun extractBatchEmbeddings(
         bitmap: Bitmap,
         items: List<BatchFaceInput>,
@@ -6876,16 +6880,60 @@ class FaceEmbedder(context: Context) {
         val session = getOrLoadOnnxSession(spec.id, spec.filePath) ?: return List(items.size) { null }
         val env = ortEnv ?: return List(items.size) { null }
 
+        // Cắt & căn chỉnh 5 điểm song song đa luồng khi có >= 3 khuôn mặt (ảnh tập thể / nhiều mặt)
+        val alignedArr = arrayOfNulls<IntArray>(items.size)
+        if (items.size >= 3 && !alignPool.isShutdown) {
+            try {
+                val tasks = items.indices.map { idx ->
+                    java.util.concurrent.Callable<Unit> {
+                        val item = items[idx]
+                        val aligned = createAlignedFaceBitmap(bitmap, item.face, item.rect, 112, 112, isArcFace = true, kps5 = item.kps5)
+                        if (aligned != null) {
+                            val px = IntArray(112 * 112)
+                            aligned.getPixels(px, 0, 112, 0, 0, 112, 112)
+                            enhanceAlignedPixels(px, 112, 112)
+                            try { aligned.recycle() } catch (_: Throwable) {}
+                            alignedArr[idx] = px
+                        }
+                    }
+                }
+                val futures = alignPool.invokeAll(tasks)
+                for (ft in futures) {
+                    try { ft.get() } catch (_: Throwable) {}
+                }
+            } catch (_: Throwable) {
+                for (i in items.indices) {
+                    if (alignedArr[i] != null) continue
+                    val item = items[i]
+                    val aligned = createAlignedFaceBitmap(bitmap, item.face, item.rect, 112, 112, isArcFace = true, kps5 = item.kps5)
+                    if (aligned != null) {
+                        val px = IntArray(112 * 112)
+                        aligned.getPixels(px, 0, 112, 0, 0, 112, 112)
+                        enhanceAlignedPixels(px, 112, 112)
+                        try { aligned.recycle() } catch (_: Throwable) {}
+                        alignedArr[i] = px
+                    }
+                }
+            }
+        } else {
+            for (i in items.indices) {
+                val item = items[i]
+                val aligned = createAlignedFaceBitmap(bitmap, item.face, item.rect, 112, 112, isArcFace = true, kps5 = item.kps5)
+                if (aligned != null) {
+                    val px = IntArray(112 * 112)
+                    aligned.getPixels(px, 0, 112, 0, 0, 112, 112)
+                    enhanceAlignedPixels(px, 112, 112)
+                    try { aligned.recycle() } catch (_: Throwable) {}
+                    alignedArr[i] = px
+                }
+            }
+        }
+
         val validIdx = ArrayList<Int>(items.size)
         val validPixels = ArrayList<IntArray>(items.size)
         for (i in items.indices) {
-            val item = items[i]
-            val aligned = createAlignedFaceBitmap(bitmap, item.face, item.rect, 112, 112, isArcFace = true, kps5 = item.kps5)
-            if (aligned != null) {
-                val px = IntArray(112 * 112)
-                aligned.getPixels(px, 0, 112, 0, 0, 112, 112)
-                enhanceAlignedPixels(px, 112, 112)
-                try { aligned.recycle() } catch (_: Throwable) {}
+            val px = alignedArr[i]
+            if (px != null) {
                 validIdx.add(i)
                 validPixels.add(px)
             }
@@ -6894,52 +6942,54 @@ class FaceEmbedder(context: Context) {
         val out = MutableList<FloatArray?>(items.size) { null }
         if (validPixels.isEmpty()) return out
 
-        val batchV1 = if (validPixels.size >= 2) {
-            runOnnxArcFaceBatchInference(env, session, spec.id, validPixels, 112, 112, false)
-        } else {
-            null
-        }
-
-        if (batchV1 != null && batchV1.size == validPixels.size) {
-            val batchV2 = if (useFlipTta) {
-                runOnnxArcFaceBatchInference(env, session, spec.id, validPixels, 112, 112, true)
+        synchronized(recogLock) {
+            val batchV1 = if (validPixels.size >= 2) {
+                runOnnxArcFaceBatchInference(env, session, spec.id, validPixels, 112, 112, false)
             } else {
                 null
             }
+
+            if (batchV1 != null && batchV1.size == validPixels.size) {
+                val batchV2 = if (useFlipTta) {
+                    runOnnxArcFaceBatchInference(env, session, spec.id, validPixels, 112, 112, true)
+                } else {
+                    null
+                }
+                for (k in validIdx.indices) {
+                    val v1 = batchV1[k] ?: continue
+                    if (batchV2 != null && k < batchV2.size) {
+                        val v2 = batchV2[k]
+                        if (v2 != null && v2.size == v1.size) {
+                            val merged = FloatArray(v1.size)
+                            for (j in v1.indices) merged[j] = v1[j] + v2[j]
+                            out[validIdx[k]] = l2Normalize(merged)
+                            continue
+                        }
+                    }
+                    out[validIdx[k]] = v1
+                }
+                return out
+            }
+
+            // Fallback an toàn từng khuôn mặt nếu mô hình không hỗ trợ batch động
             for (k in validIdx.indices) {
-                val v1 = batchV1[k] ?: continue
-                if (batchV2 != null && k < batchV2.size) {
-                    val v2 = batchV2[k]
+                val px = validPixels[k]
+                val v1 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, false) ?: continue
+                if (!useFlipTta) {
+                    out[validIdx[k]] = v1
+                } else {
+                    val v2 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, true)
                     if (v2 != null && v2.size == v1.size) {
                         val merged = FloatArray(v1.size)
                         for (j in v1.indices) merged[j] = v1[j] + v2[j]
                         out[validIdx[k]] = l2Normalize(merged)
-                        continue
+                    } else {
+                        out[validIdx[k]] = v1
                     }
                 }
-                out[validIdx[k]] = v1
             }
             return out
         }
-
-        // Fallback an toàn từng khuôn mặt nếu mô hình không hỗ trợ batch động
-        for (k in validIdx.indices) {
-            val px = validPixels[k]
-            val v1 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, false) ?: continue
-            if (!useFlipTta) {
-                out[validIdx[k]] = v1
-            } else {
-                val v2 = runOnnxArcFaceInference(env, session, spec.id, px, 112, 112, true)
-                if (v2 != null && v2.size == v1.size) {
-                    val merged = FloatArray(v1.size)
-                    for (j in v1.indices) merged[j] = v1[j] + v2[j]
-                    out[validIdx[k]] = l2Normalize(merged)
-                } else {
-                    out[validIdx[k]] = v1
-                }
-            }
-        }
-        return out
     }
 
     @Synchronized
@@ -7096,6 +7146,7 @@ class FaceEmbedder(context: Context) {
 
     @Synchronized
     fun close() {
+        try { alignPool.shutdownNow() } catch (_: Throwable) {}
         for (sess in onnxSessions.values) {
             try { sess.close() } catch (_: Throwable) {}
         }
@@ -7338,6 +7389,23 @@ class FaceScanActivity : ComponentActivity() {
     private var lastOverlayFitCenter: Boolean = false
 
     private val cameraExecutor = Executors.newSingleThreadExecutor()
+    // Luồng 2 tách riêng cho nhận diện ArcFace/AdaFace bất đồng bộ để Luồng 1 (SCRFD) luôn bám mặt 20-30 FPS
+    private val recogExecutor = Executors.newSingleThreadExecutor()
+    private val isRecogBusy = AtomicBoolean(false)
+    private data class AsyncRecogResult(
+        val cx: Float,
+        val cy: Float,
+        val w: Float,
+        val h: Float,
+        val hoTen: String?,
+        val lop: String?,
+        val score: Float,
+        val isCertain: Boolean,
+        val candidates: List<CandidateMatch>,
+        val vec: FloatArray?,
+        val tsMs: Long
+    )
+    private val asyncRecogCache = ArrayList<AsyncRecogResult>()
     private val isProcessing = AtomicBoolean(false)
     private val isFrozen = AtomicBoolean(false)
     private val captureRequested = AtomicBoolean(false)
@@ -10258,6 +10326,7 @@ class FaceScanActivity : ComponentActivity() {
         val analysis = ImageAnalysis.Builder()
             .setTargetAspectRatio(AspectRatio.RATIO_4_3)
             .setTargetRotation(displayRot)
+            .setOutputImageFormat(ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888)
             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
             .build()
 
@@ -10293,6 +10362,7 @@ class FaceScanActivity : ComponentActivity() {
         val fastId = fastPrimaryModel().id
         val isHeavyLive = fastId == "adaface_ir101_wf12m" || fastId == "adaface_ir50_wf4m" || fastId == "adaface_ir50" || fastId == "adaface_ir18_wf4m" || fastId == "arcface_r50" || fastId == "arcface_r100" || fastId == "auraface_v1"
         val frameGap = when {
+            scrfdDetectorPath.isNotEmpty() -> 40L
             lastFrameAllOnnxSkipped -> 45L
             isHeavyLive -> 240L
             else -> 48L
@@ -10411,24 +10481,32 @@ class FaceScanActivity : ComponentActivity() {
                 }
                 val rawPairs = ArrayList<Pair<OverlayFace, FloatArray?>>(results.size + validIdx.size)
                 for (rf in results) rawPairs.add(Pair(rf, null))
-                if (batchInputs.isNotEmpty()) {
-                    val fastModel = fastPrimaryModel()
-                    val fastSpec = FaceEmbedder.ModelSpec(fastModel.id, fastModel.filePath)
-                    val batchVecs = emb.extractBatchEmbeddings(uprightBmp, batchInputs, fastSpec, useFlipTta = false)
-                    for (k in validIdx.indices) {
-                        val box = limited[validIdx[k]].box
-                        val fastVec = batchVecs.getOrNull(k)
-                        var isCertain = false
-                        var cands: List<CandidateMatch> = emptyList()
-                        var bestScore = -1f
-                        if (fastVec != null) {
-                            val smoothed = smoothLiveEmbeddings(box, mapOf(fastModel.id to fastVec), frameNow)
-                            val (cert, topList, topScore) = matchTopCandidatesMulti(smoothed, faceMinDim = min(box.width(), box.height()))
-                            isCertain = cert
-                            cands = topList
-                            bestScore = topScore
+
+                // Đọc kết quả nhận diện mới nhất từ Luồng 2 (recogExecutor) mà không chặn Luồng 1
+                val cachedSnapshot: List<AsyncRecogResult> = synchronized(stickyPinLock) {
+                    asyncRecogCache.removeAll { frameNow - it.tsMs > 1200L }
+                    ArrayList(asyncRecogCache)
+                }
+                val needAsyncInputs = ArrayList<FaceEmbedder.BatchFaceInput>(batchInputs.size)
+                val needAsyncBoxes = ArrayList<Rect>(batchInputs.size)
+
+                for (k in validIdx.indices) {
+                    val box = limited[validIdx[k]].box
+                    val nCx = box.exactCenterX() / imgW.coerceAtLeast(1).toFloat()
+                    val nCy = box.exactCenterY() / imgH.coerceAtLeast(1).toFloat()
+                    val nW = box.width().toFloat() / imgW.coerceAtLeast(1).toFloat()
+                    val nH = box.height().toFloat() / imgH.coerceAtLeast(1).toFloat()
+                    val diag = kotlin.math.hypot(nW.toDouble(), nH.toDouble()).toFloat().coerceAtLeast(0.05f)
+                    var bestCached: AsyncRecogResult? = null
+                    var bestDist = Float.MAX_VALUE
+                    for (cr in cachedSnapshot) {
+                        val d = kotlin.math.hypot((cr.cx - nCx).toDouble(), (cr.cy - nCy).toDouble()).toFloat()
+                        if (d < diag * 0.72f && d < bestDist) {
+                            bestDist = d
+                            bestCached = cr
                         }
-                        val best = cands.firstOrNull()
+                    }
+                    if (bestCached != null) {
                         rawPairs.add(
                             Pair(
                                 OverlayFace(
@@ -10436,17 +10514,102 @@ class FaceScanActivity : ComponentActivity() {
                                     top = box.top.toFloat(),
                                     right = box.right.toFloat(),
                                     bottom = box.bottom.toFloat(),
-                                    hoTen = best?.hoTen,
-                                    lop = best?.lop,
-                                    score = bestScore,
-                                    isCertain = isCertain,
-                                    candidates = cands
+                                    hoTen = bestCached.hoTen,
+                                    lop = bestCached.lop,
+                                    score = bestCached.score,
+                                    isCertain = bestCached.isCertain,
+                                    candidates = bestCached.candidates
                                 ),
-                                fastVec
+                                bestCached.vec
                             )
                         )
+                        // Nếu đã có kết quả tươi < 280ms thì chưa cần đẩy lại sang Luồng 2
+                        if (frameNow - bestCached.tsMs > 280L) {
+                            needAsyncInputs.add(batchInputs[k])
+                            needAsyncBoxes.add(Rect(box))
+                        }
+                    } else {
+                        rawPairs.add(
+                            Pair(
+                                OverlayFace(
+                                    left = box.left.toFloat(),
+                                    top = box.top.toFloat(),
+                                    right = box.right.toFloat(),
+                                    bottom = box.bottom.toFloat(),
+                                    hoTen = null,
+                                    lop = null,
+                                    score = -1f
+                                ),
+                                null
+                            )
+                        )
+                        needAsyncInputs.add(batchInputs[k])
+                        needAsyncBoxes.add(Rect(box))
                     }
                 }
+
+                // Đẩy các mặt chưa có tên sang Luồng 2 (recogExecutor) chạy song song bất đồng bộ
+                if (needAsyncInputs.isNotEmpty() && isRecogBusy.compareAndSet(false, true)) {
+                    val bmpCopy = try { uprightBmp.copy(Bitmap.Config.ARGB_8888, false) } catch (_: Throwable) { null }
+                    if (bmpCopy != null) {
+                        val fastModel = fastPrimaryModel()
+                        val fastSpec = FaceEmbedder.ModelSpec(fastModel.id, fastModel.filePath)
+                        val snapW = imgW.coerceAtLeast(1).toFloat()
+                        val snapH = imgH.coerceAtLeast(1).toFloat()
+                        recogExecutor.execute {
+                            try {
+                                if (!isFrozen.get()) {
+                                    val batchVecs = emb.extractBatchEmbeddings(bmpCopy, needAsyncInputs, fastSpec, useFlipTta = false)
+                                    val doneNow = System.currentTimeMillis()
+                                    val freshList = ArrayList<AsyncRecogResult>(needAsyncBoxes.size)
+                                    for (j in needAsyncBoxes.indices) {
+                                        val b = needAsyncBoxes[j]
+                                        val vec = batchVecs.getOrNull(j)
+                                        var isCertain = false
+                                        var cands: List<CandidateMatch> = emptyList()
+                                        var bestScore = -1f
+                                        if (vec != null) {
+                                            val smoothed = synchronized(stickyPinLock) {
+                                                smoothLiveEmbeddings(b, mapOf(fastModel.id to vec), doneNow)
+                                            }
+                                            val (cert, topList, topScore) = matchTopCandidatesMulti(smoothed, faceMinDim = min(b.width(), b.height()))
+                                            isCertain = cert
+                                            cands = topList
+                                            bestScore = topScore
+                                        }
+                                        val best = cands.firstOrNull()
+                                        freshList.add(
+                                            AsyncRecogResult(
+                                                cx = b.exactCenterX() / snapW,
+                                                cy = b.exactCenterY() / snapH,
+                                                w = b.width().toFloat() / snapW,
+                                                h = b.height().toFloat() / snapH,
+                                                hoTen = best?.hoTen,
+                                                lop = best?.lop,
+                                                score = bestScore,
+                                                isCertain = isCertain,
+                                                candidates = cands,
+                                                vec = vec,
+                                                tsMs = doneNow
+                                            )
+                                        )
+                                    }
+                                    synchronized(stickyPinLock) {
+                                        asyncRecogCache.clear()
+                                        asyncRecogCache.addAll(freshList)
+                                    }
+                                }
+                            } catch (_: Throwable) {
+                            } finally {
+                                try { bmpCopy.recycle() } catch (_: Throwable) {}
+                                isRecogBusy.set(false)
+                            }
+                        }
+                    } else {
+                        isRecogBusy.set(false)
+                    }
+                }
+
                 lastFrameAllOnnxSkipped = (limited.isNotEmpty() && batchInputs.isEmpty())
                 val finalFaces = reconcileLiveStickyPins(rawPairs, uprightBmp, imgW, imgH, frameNow, captureGyroX, captureGyroY)
                 try { uprightBmp.recycle() } catch (_: Throwable) {}
@@ -10648,6 +10811,7 @@ class FaceScanActivity : ComponentActivity() {
             unknownCaptures.clear()
             unknownTrackHits.clear()
             liveTracks.clear()
+            asyncRecogCache.clear()
             prevFlowGray = null
             pendingUiGyroDx = 0f
             pendingUiGyroDy = 0f
@@ -11336,6 +11500,7 @@ class FaceScanActivity : ComponentActivity() {
         try { accurateDetector?.close() } catch (_: Throwable) {}
         try { frozenBitmap?.recycle() } catch (_: Throwable) {}
         try { cameraExecutor.shutdown() } catch (_: Throwable) {}
+        try { recogExecutor.shutdownNow() } catch (_: Throwable) {}
     }
 
     private inner class FaceOverlayView(
