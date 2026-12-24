@@ -104,7 +104,10 @@ jobs:
           exit 1
 
       - name: Rename APK with version
-        run: cp build/app/outputs/flutter-apk/app-release.apk "VnEduToolsDNT-v${{ steps.meta.outputs.version }}-Android.apk"
+        run: |
+          APK_NAME="VnEduToolsDNT-v${{ steps.meta.outputs.version }}-Android.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$APK_NAME"
+          echo "Built APK size: $(du -h "$APK_NAME" | cut -f1)"
 
       - name: Publish GitHub Release (direct .apk, no zip)
         uses: softprops/action-gh-release@v2

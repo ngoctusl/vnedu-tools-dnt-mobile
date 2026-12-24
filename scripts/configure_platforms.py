@@ -356,6 +356,7 @@ def configure_android():
 -dontwarn com.google.android.gms.vision.**
 -keep class androidx.camera.** { *; }
 -dontwarn androidx.camera.**
+-keep class vn.dnt.vnedutools.** { *; }
 """,
         encoding="utf-8",
     )
@@ -373,21 +374,39 @@ def configure_android():
                 1,
             )
         if "proguard-rules.pro" not in g:
+            r8_block = (
+                '\n            isMinifyEnabled = true'
+                '\n            isShrinkResources = true'
+                '\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")'
+            )
             g = g.replace(
                 'signingConfig = signingConfigs.getByName("release")',
-                'signingConfig = signingConfigs.getByName("release")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
+                'signingConfig = signingConfigs.getByName("release")' + r8_block,
                 1,
             )
             if "proguard-rules.pro" not in g:
                 g = g.replace(
                     'signingConfig = signingConfigs.getByName("debug")',
-                    'signingConfig = signingConfigs.getByName("debug")\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")',
+                    'signingConfig = signingConfigs.getByName("debug")' + r8_block,
                     1,
                 )
         if 'noCompress' not in g:
             g = g.replace(
                 "compileOptions {",
                 'androidResources {\n        noCompress += listOf("onnx")\n    }\n\n    compileOptions {',
+                1,
+            )
+        if "useLegacyPackaging" not in g:
+            g = g.replace(
+                "compileOptions {",
+                'packaging {\n'
+                '        jniLibs {\n'
+                '            useLegacyPackaging = true\n'
+                '        }\n'
+                '        resources {\n'
+                '            excludes += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES", "DebugProbesKt.bin")\n'
+                '        }\n'
+                '    }\n\n    compileOptions {',
                 1,
             )
         if "desugar_jdk_libs" not in g:
@@ -426,21 +445,39 @@ def configure_android():
                 1,
             )
         if "proguard-rules.pro" not in g:
+            r8_groovy = (
+                '\n            minifyEnabled true'
+                '\n            shrinkResources true'
+                '\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"'
+            )
             g = g.replace(
                 "signingConfig signingConfigs.release",
-                'signingConfig signingConfigs.release\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"',
+                "signingConfig signingConfigs.release" + r8_groovy,
                 1,
             )
             if "proguard-rules.pro" not in g:
                 g = g.replace(
                     "signingConfig signingConfigs.debug",
-                    'signingConfig signingConfigs.debug\n            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"',
+                    "signingConfig signingConfigs.debug" + r8_groovy,
                     1,
                 )
         if "noCompress" not in g:
             g = g.replace(
                 "compileOptions {",
                 'aaptOptions {\n        noCompress "onnx"\n    }\n\n    compileOptions {',
+                1,
+            )
+        if "useLegacyPackaging" not in g:
+            g = g.replace(
+                "compileOptions {",
+                'packagingOptions {\n'
+                '        jniLibs {\n'
+                '            useLegacyPackaging = true\n'
+                '        }\n'
+                '        resources {\n'
+                '            excludes += ["META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES", "DebugProbesKt.bin"]\n'
+                '        }\n'
+                '    }\n\n    compileOptions {',
                 1,
             )
         if "desugar_jdk_libs" not in g:
