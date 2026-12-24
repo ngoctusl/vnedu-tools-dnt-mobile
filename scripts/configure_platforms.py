@@ -7439,6 +7439,7 @@ class FaceScanActivity : ComponentActivity() {
     private var autoZoomCooldownUntilMs: Long = 0L
     private var farFaceSteadySinceMs: Long = 0L
     @Volatile private var lastSilentRoiMs: Long = 0L
+    private val autoZoomMemoryByKey = LinkedHashMap<String, PinnedFaceAnchor>()
     private val autoZoomReturnRunnable = Runnable { restoreAutoZoomSmoothly() }
     private var allAvailableModels: List<ActiveModelConfig> = listOf(
         ActiveModelConfig("arcface_mbf", "Mức 1 • Nhanh", "", 0.40f)
@@ -9058,6 +9059,53 @@ class FaceScanActivity : ComponentActivity() {
         zoomBtn.text = label
     }
 
+    private fun commitAutoZoomMemoryToBaseZoom() {
+        if (autoZoomMemoryByKey.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val snapshot = ArrayList(autoZoomMemoryByKey.values)
+        synchronized(stickyPinLock) {
+            for (m in snapshot) {
+                val existing = pinnedAnchors[m.key]
+                val boostedScore = max(m.score, 0.92f)
+                if (existing != null) {
+                    existing.cx = m.cx
+                    existing.cy = m.cy
+                    existing.w = m.w
+                    existing.h = m.h
+                    existing.score = max(existing.score, boostedScore)
+                    existing.isLocked = true
+                    existing.confirmStreak = max(existing.confirmStreak, 3)
+                    existing.lastMatchedMs = now
+                    existing.lastVisibleMs = now + 5000L
+                } else {
+                    pinnedAnchors[m.key] = m.copy(
+                        score = boostedScore,
+                        isLocked = true,
+                        confirmStreak = 3,
+                        lastMatchedMs = now,
+                        lastVisibleMs = now + 5000L
+                    )
+                }
+                asyncRecogCache.removeAll { it.hoTen == m.hoTen && it.lop == m.lop }
+                asyncRecogCache.add(
+                    AsyncRecogResult(
+                        cx = m.cx,
+                        cy = m.cy,
+                        w = m.w,
+                        h = m.h,
+                        hoTen = m.hoTen,
+                        lop = m.lop,
+                        score = boostedScore,
+                        isCertain = true,
+                        candidates = listOf(CandidateMatch(m.hoTen, m.lop, boostedScore)),
+                        vec = null,
+                        tsMs = now + 5000L
+                    )
+                )
+            }
+        }
+    }
+
     private fun cancelAutoZoom(restoreBase: Boolean, setCooldown: Boolean) {
         mainUiHandler.removeCallbacks(autoZoomReturnRunnable)
         try { autoZoomAnimator?.cancel() } catch (_: Throwable) {}
@@ -9070,7 +9118,9 @@ class FaceScanActivity : ComponentActivity() {
         }
         if (wasActive && restoreBase && !isFrozen.get()) {
             applyCameraZoom(autoZoomBaseRatio)
+            commitAutoZoomMemoryToBaseZoom()
         }
+        autoZoomMemoryByKey.clear()
         updateFarFaceBtnAppearance()
     }
 
@@ -9080,6 +9130,7 @@ class FaceScanActivity : ComponentActivity() {
         mainUiHandler.removeCallbacks(autoZoomReturnRunnable)
         try { autoZoomAnimator?.cancel() } catch (_: Throwable) {}
 
+        autoZoomMemoryByKey.clear()
         autoZoomBaseRatio = currentZoomRatio
         autoZoomActive = true
         autoZoomStartedMs = System.currentTimeMillis()
@@ -9139,8 +9190,11 @@ class FaceScanActivity : ComponentActivity() {
         }
         autoZoomAnimator = anim
         anim.start()
+        commitAutoZoomMemoryToBaseZoom()
         mainUiHandler.postDelayed({
             if (!isFrozen.get() && !isFinishing && !isDestroyed && !autoZoomActive) {
+                commitAutoZoomMemoryToBaseZoom()
+                autoZoomMemoryByKey.clear()
                 val cnt = try { cameraProvider?.availableCameraInfos?.count { it.lensFacing == lensFacing } ?: 1 } catch (_: Throwable) { 1 }
                 rebuildFaceZoomBar(cnt)
                 updateFarFaceBtnAppearance()
@@ -9156,6 +9210,41 @@ class FaceScanActivity : ComponentActivity() {
             return
         }
         if (autoZoomActive) {
+            // Chiếu ngược tọa độ các khuôn mặt vừa nhận diện được khi đang zoom về tọa độ gốc 1x để giữ ghim sau khi thu zoom!
+            val relZ = (currentZoomRatio / autoZoomBaseRatio.coerceAtLeast(0.5f)).coerceAtLeast(1.0f)
+            val fw = imgW.coerceAtLeast(1).toFloat()
+            val fh = imgH.coerceAtLeast(1).toFloat()
+            for (f in faces) {
+                val name = f.hoTen
+                if (!f.isCertain || name.isNullOrBlank()) continue
+                val lop = f.lop ?: ""
+                val key = "$name|$lop"
+                val cxZoom = ((f.left + f.right) * 0.5f) / fw
+                val cyZoom = ((f.top + f.bottom) * 0.5f) / fh
+                val wZoom = ((f.right - f.left) / fw).coerceAtLeast(0.01f)
+                val hZoom = ((f.bottom - f.top) / fh).coerceAtLeast(0.01f)
+                val baseCx = (0.5f + (cxZoom - 0.5f) / relZ).coerceIn(0.02f, 0.98f)
+                val baseCy = (0.5f + (cyZoom - 0.5f) / relZ).coerceIn(0.02f, 0.98f)
+                val baseW = (wZoom / relZ).coerceAtLeast(0.015f)
+                val baseH = (hZoom / relZ).coerceAtLeast(0.015f)
+                val prev = autoZoomMemoryByKey[key]
+                if (prev == null || f.score >= prev.score - 0.02f) {
+                    autoZoomMemoryByKey[key] = PinnedFaceAnchor(
+                        key = key,
+                        hoTen = name,
+                        lop = lop,
+                        score = max(f.score, prev?.score ?: 0f),
+                        cx = baseCx,
+                        cy = baseCy,
+                        w = baseW,
+                        h = baseH,
+                        lastMatchedMs = nowMs,
+                        lastVisibleMs = nowMs,
+                        confirmStreak = 3,
+                        isLocked = true
+                    )
+                }
+            }
             // Nếu đã nhận diện chắc chắn hết các mặt đang thấy -> trả về 1x sớm sau 650ms
             if (faces.isNotEmpty() && faces.all { it.isCertain } && (nowMs - autoZoomStartedMs >= 650L)) {
                 restoreAutoZoomSmoothly()

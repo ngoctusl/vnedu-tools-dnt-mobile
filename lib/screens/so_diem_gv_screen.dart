@@ -651,7 +651,12 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     if ((v - v.roundToDouble()).abs() < 0.001) {
       return v.round().toString();
     }
-    return v.toStringAsFixed(1);
+    if (((v * 10) - (v * 10).roundToDouble()).abs() < 0.001) {
+      return v.toStringAsFixed(1);
+    }
+    var s = v.toStringAsFixed(2);
+    if (s.endsWith('0')) s = s.substring(0, s.length - 1);
+    return s;
   }
 
   String _cleanSpokenName(String raw) {
@@ -660,15 +665,63 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     s = s.replaceAll(RegExp(r'\s+'), ' ').trim();
     s = s.replaceAll(
       RegExp(
-        r'^(?:(?:và|va|rồi|roi|tiếp theo|tiep theo|tiếp|tiep|còn|con|em|bạn|ban|học sinh|hoc sinh|hs|cho|ghi|nhập|nhap)\s+)+',
+        r'^(?:(?:và|va|rồi|roi|tiếp theo|tiep theo|tiếp|tiep|còn|con|em|bạn|ban|học sinh|hoc sinh|hs|cho|ghi|nhập|nhap|số|so|thứ tự|thu tu|à|ờ|ừ)\s+)+',
       ),
       '',
     );
     s = s.replaceAll(
-      RegExp(r'(?:\s+(?:được|duoc|là|la|điểm|diem|cho|chấm|cham))+$'),
+      RegExp(r'(?:\s+(?:được|duoc|là|la|điểm|diem|cho|chấm|cham|đạt|dat|nhé|nhe|nha|nhá|ạ|a))+$'),
       '',
     );
     return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// Chuẩn hóa âm đọc tiếng Việt để bắt đúng khi Google STT nghe nhầm phụ âm/vần tương đồng
+  String _vnPhoneticToken(String normToken) {
+    var t = normToken.trim().toLowerCase();
+    if (t.isEmpty) return t;
+    // Chuẩn hóa phụ âm đầu hay bị STT nghe lẫn (tr/ch, s/x, r/gi/d, l/n, ph/f, k/c, gh/g, ngh/ng)
+    if (t.startsWith('ngh')) {
+      t = 'ng${t.substring(3)}';
+    } else if (t.startsWith('gh')) {
+      t = 'g${t.substring(2)}';
+    } else if (t.startsWith('tr')) {
+      t = 'ch${t.substring(2)}';
+    } else if (t.startsWith('gi')) {
+      t = 'd${t.substring(2)}';
+    } else if (t.startsWith('ph')) {
+      t = 'f${t.substring(2)}';
+    } else if (t.startsWith('qu')) {
+      t = 'w${t.substring(2)}';
+    } else if (t.startsWith('ho')) {
+      // Quàng <-> Hoàng rất hay bị STT nghe nhầm
+      if (t == 'hoang') t = 'wang';
+    } else if (t.startsWith('s')) {
+      t = 'x${t.substring(1)}';
+    } else if (t.startsWith('r')) {
+      t = 'd${t.substring(1)}';
+    } else if (t.startsWith('k')) {
+      t = 'c${t.substring(1)}';
+    } else if (t.startsWith('n') && !t.startsWith('ng') && !t.startsWith('nh')) {
+      t = 'l${t.substring(1)}';
+    }
+    // Chuẩn hóa nguyên âm/vần cuối hay lẫn (y/i, iê/yê)
+    t = t.replaceAll('y', 'i');
+    return t;
+  }
+
+  int _tokenMatchScore(String qTok, String rTok) {
+    if (qTok == rTok) return 30;
+    final qp = _vnPhoneticToken(qTok);
+    final rp = _vnPhoneticToken(rTok);
+    if (qp == rp) return 26;
+    if (qTok.length >= 2 && rTok.length >= 2 && _isEditDistanceAtMost1(qTok, rTok)) {
+      return 21;
+    }
+    if (qp.length >= 2 && rp.length >= 2 && _isEditDistanceAtMost1(qp, rp)) {
+      return 18;
+    }
+    return 0;
   }
 
   bool _isEditDistanceAtMost1(String a, String b) {
@@ -697,14 +750,17 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     return edits <= 1;
   }
 
-  List<int> _matchStudentsBySpokenName(
+  List<MapEntry<int, int>> _scoreStudentsBySpokenName(
     List<GradeStudentRow> rows,
-    String spokenName,
-  ) {
+    String spokenName, {
+    Set<int> deprioritizeIndices = const {},
+  }) {
     final normQuery = OfflineCacheService.normalizeVn(spokenName).trim();
     if (normQuery.isEmpty) return const [];
     final qTokens = normQuery.split(' ').where((e) => e.isNotEmpty).toList();
+    if (qTokens.isEmpty) return const [];
     final exactAccentQ = spokenName.trim().toLowerCase();
+    final qLast = qTokens.last;
 
     final scored = <MapEntry<int, int>>[];
     for (int i = 0; i < rows.length; i++) {
@@ -716,49 +772,85 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       final fullNorm = OfflineCacheService.normalizeVn(fullRaw).trim();
       if (fullNorm.isEmpty) continue;
       final rTokens = fullNorm.split(' ').where((e) => e.isNotEmpty).toList();
-      final lastToken = rTokens.isNotEmpty ? rTokens.last : '';
+      if (rTokens.isEmpty) continue;
+      final lastToken = rTokens.last;
       final lastTwo = rTokens.length >= 2
           ? '${rTokens[rTokens.length - 2]} $lastToken'
           : lastToken;
 
       int score = 0;
       if (fullRaw == exactAccentQ) {
-        score = 100;
+        score = 120;
       } else if (fullNorm == normQuery) {
-        score = 92;
-      } else if (fullRaw.endsWith(' $exactAccentQ') || fullRaw == exactAccentQ) {
-        score = 88;
+        score = 110;
+      } else if (fullRaw.endsWith(' $exactAccentQ')) {
+        score = 104;
       } else if (lastTwo == normQuery) {
-        score = 84;
-      } else if (lastToken == normQuery) {
-        score = 78;
+        score = 98;
+      } else if (qTokens.length == 1 && lastToken == normQuery) {
+        score = 90;
       } else if (qTokens.length >= 2 && fullNorm.contains(normQuery)) {
-        score = 72;
-      } else if (qTokens.length == 1 && lastToken.startsWith(normQuery)) {
-        score = 60;
+        score = 86;
+      } else {
+        // Khớp theo ngữ âm & sai lệch 1 ký tự cho cả tên 1 từ lẫn họ-đệm-tên nhiều từ
+        final lastSim = _tokenMatchScore(qLast, lastToken);
+        if (qTokens.length == 1) {
+          if (lastSim >= 26) {
+            score = 82;
+          } else if (lastSim >= 18) {
+            score = 68;
+          } else if (normQuery.length >= 2 && lastToken.startsWith(normQuery)) {
+            score = 62;
+          }
+        } else if (lastSim >= 18) {
+          // So khớp các từ họ/đệm phía trước (cho phép STT nghe nhầm 1 chữ như Quàng/Hoàng, Lường/Lương, Mòng/Mộng)
+          int matchedPrefix = 0;
+          int prefixSimSum = 0;
+          for (int qi = 0; qi < qTokens.length - 1; qi++) {
+            int bestTokSim = 0;
+            for (int ri = 0; ri < rTokens.length - 1; ri++) {
+              final s = _tokenMatchScore(qTokens[qi], rTokens[ri]);
+              if (s > bestTokSim) bestTokSim = s;
+            }
+            if (bestTokSim >= 18) {
+              matchedPrefix++;
+              prefixSimSum += bestTokSim;
+            }
+          }
+          if (matchedPrefix > 0) {
+            score = 52 + lastSim + (prefixSimSum ~/ qTokens.length);
+            if (matchedPrefix == qTokens.length - 1) score += 10;
+          } else if (lastSim >= 26) {
+            // Họ/đệm bị STT nghe sai hẳn nhưng tên chính khớp sát -> vẫn cho vào nhóm ứng viên dự phòng
+            score = 54;
+          }
+        }
       }
-      if (score > 0) scored.add(MapEntry(i, score));
-    }
-    if (scored.isEmpty && qTokens.length == 1 && normQuery.length >= 2) {
-      for (int i = 0; i < rows.length; i++) {
-        final r = rows[i];
-        if (_voiceOnlyUnscored && _getScoreForCol(r, _aiTargetCol).trim().isNotEmpty) {
-          continue;
+
+      if (score > 0) {
+        // Nếu HS này đã có trong danh sách nháp đợt đang đọc, hạ nhẹ ưu tiên để ưu tiên bạn trùng tên chưa có điểm
+        if (deprioritizeIndices.contains(i)) {
+          score -= 12;
         }
-        final fullNorm = OfflineCacheService.normalizeVn(r.hoTen.trim().toLowerCase()).trim();
-        if (fullNorm.isEmpty) continue;
-        final rTokens = fullNorm.split(' ').where((e) => e.isNotEmpty).toList();
-        final lastToken = rTokens.isNotEmpty ? rTokens.last : '';
-        if (lastToken.length >= 2 && _isEditDistanceAtMost1(normQuery, lastToken)) {
-          scored.add(MapEntry(i, 50));
-        }
+        scored.add(MapEntry(i, score));
       }
     }
     if (scored.isEmpty) return const [];
     scored.sort((a, b) => b.value.compareTo(a.value));
     final best = scored.first.value;
-    // Giữ lại các ứng viên cùng điểm khớp cao (ví dụ 2 HS cùng tên "An")
-    return scored.where((e) => e.value >= best - 2).map((e) => e.key).toList();
+    return scored.where((e) => e.value >= best - 3).toList();
+  }
+
+  List<int> _matchStudentsBySpokenName(
+    List<GradeStudentRow> rows,
+    String spokenName, {
+    Set<int> deprioritizeIndices = const {},
+  }) {
+    return _scoreStudentsBySpokenName(
+      rows,
+      spokenName,
+      deprioritizeIndices: deprioritizeIndices,
+    ).map((e) => e.key).toList();
   }
 
   /// Tách nhiều cặp (Tên HS + Điểm) từ một lượt nói liên tục.
@@ -834,8 +926,28 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     };
 
     var s = trimmed.toLowerCase();
-    // 8,5 -> 8.5 (chỉ khi hai bên đều là chữ số)
-    s = s.replaceAllMapped(RegExp(r'(\d)\s*,\s*(\d)'), (m) => '${m.group(1)}.${m.group(2)}');
+    // 8,25 / 8,5 -> 8.25 / 8.5 (chỉ khi hai bên đều là chữ số)
+    s = s.replaceAllMapped(
+      RegExp(r'(\d)\s*,\s*(\d{1,2})'),
+      (m) => '${m.group(1)}.${m.group(2)}',
+    );
+    // "8 phẩy 25" / "tám phẩy hai lăm" / "bảy phẩy bảy năm" -> "8.25" / "7.75"
+    s = s.replaceAllMapped(
+      RegExp(
+        r'([\p{L}0-9]+)\s+(?:phẩy|phay|chấm|cham)\s+(hai\s+(?:lăm|năm|nam)|bảy\s+(?:lăm|năm|nam)|bay\s+(?:lam|nam)|25|75|50)',
+        unicode: true,
+      ),
+      (m) {
+        final aRaw = m.group(1)!;
+        final decRaw = m.group(2)!.replaceAll(RegExp(r'\s+'), ' ').trim();
+        final a = wordToDigit[aRaw] ?? (RegExp(r'^\d+$').hasMatch(aRaw) ? aRaw : null);
+        if (a == null) return m.group(0)!;
+        if (decRaw == '25' || decRaw.startsWith('hai')) return '$a.25';
+        if (decRaw == '75' || decRaw.startsWith('bảy') || decRaw.startsWith('bay')) return '$a.75';
+        if (decRaw == '50') return '$a.5';
+        return m.group(0)!;
+      },
+    );
     // "8 phẩy 5" / "tám phẩy năm" -> "8.5"
     s = s.replaceAllMapped(
       RegExp(r'([\p{L}0-9]+)\s+(?:phẩy|phay|chấm|cham)\s+([\p{L}0-9]+)', unicode: true),
@@ -848,9 +960,9 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         return m.group(0)!;
       },
     );
-    // "6 rưỡi" / "tám rưỡi" -> "6.5" / "8.5"
+    // "6 rưỡi" / "6 điểm rưỡi" / "tám rưỡi" -> "6.5" / "8.5"
     s = s.replaceAllMapped(
-      RegExp(r'([\p{L}0-9]+)\s+(?:rưỡi|ruoi)\b', unicode: true),
+      RegExp(r'([\p{L}0-9]+)\s+(?:(?:điểm|diem)\s+)?(?:rưỡi|ruoi)\b', unicode: true),
       (m) {
         final baseRaw = m.group(1)!;
         final baseNum = double.tryParse(wordToDigit[baseRaw] ?? baseRaw);
@@ -860,10 +972,33 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         return m.group(0)!;
       },
     );
+    // Đổi các số đọc bằng chữ đứng riêng ("An tám Bình chín Dương mười") sang chữ số,
+    // nhưng bảo vệ trường hợp tên HS trùng chữ số (vd "Năm 8", "Bảy 9") đứng ngay trước số khác
+    final words = s.split(RegExp(r'\s+'));
+    if (words.length >= 2) {
+      final isNumToken = (String tok) {
+        final clean = tok.replaceAll(RegExp(r'[,.;:!?]+$'), '');
+        return wordToDigit.containsKey(clean) ||
+            RegExp(r'^(?:10(?:\.00?)?|[0-9](?:\.[0-9]{1,2})?)$').hasMatch(clean);
+      };
+      for (int wi = 1; wi < words.length; wi++) {
+        final rawTok = words[wi];
+        final cleanTok = rawTok.replaceAll(RegExp(r'[,.;:!?]+$'), '');
+        final digit = wordToDigit[cleanTok];
+        if (digit == null) continue;
+        final nextIsNum = (wi + 1 < words.length) && isNumToken(words[wi + 1]);
+        final prevIsNum = isNumToken(words[wi - 1]);
+        if (!nextIsNum && !prevIsNum) {
+          final suffix = rawTok.substring(cleanTok.length);
+          words[wi] = '$digit$suffix';
+        }
+      }
+      s = words.join(' ');
+    }
 
-    // Quét lần lượt từng cặp (tên + số điểm 0..10)
+    // Quét lần lượt từng cặp (tên + số điểm 0..10, hỗ trợ cả .25 và .75)
     final scoreReg = RegExp(
-      r'(?<![0-9.])(10(?:\.0)?|[0-9](?:\.[0-9])?)(?:\s*(?:điểm|diem))?(?![0-9.])',
+      r'(?<![0-9.])(10(?:\.00?)?|[0-9](?:\.[0-9]{1,2})?)(?:\s*(?:điểm|diem))?(?![0-9.])',
       unicode: true,
     );
     int lastEnd = 0;
@@ -954,16 +1089,40 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       required bool isFinal,
     }) {
       if (rawMatches.isEmpty) return;
+      final prevTarget = _aiTargetCol;
+      _aiTargetCol = targetCol;
+      final draftedFromEarlier = drafts
+          .where((d) => d.utteranceId != utteranceId && d.studentIdx != null)
+          .map((d) => d.studentIdx!)
+          .toSet();
+
+      // Chấm điểm toàn bộ N-best từ Google STT dựa trên mức độ khớp thực tế với danh sách lớp
       List<Map<String, String>> bestEntries = const [];
       String bestRaw = rawMatches.first;
-      for (final cand in rawMatches) {
+      int bestHypothesisScore = -1;
+      for (int rIdx = 0; rIdx < rawMatches.length; rIdx++) {
+        final cand = rawMatches[rIdx];
         final entries = _parseMultipleVoiceGradeEntries(
           cand,
           isCommentOnly: sheet.isCommentOnly,
         );
-        if (entries.length > bestEntries.length) {
+        int hScore = entries.length * 10 - rIdx;
+        for (final ent in entries) {
+          final sp = ent['name'] ?? '';
+          final matched = _scoreStudentsBySpokenName(
+            sheet.rows,
+            sp,
+            deprioritizeIndices: draftedFromEarlier,
+          );
+          if (matched.isNotEmpty) {
+            hScore += 80 + matched.first.value;
+          }
+        }
+        if (entries.isNotEmpty &&
+            (bestEntries.isEmpty || hScore > bestHypothesisScore)) {
           bestEntries = entries;
           bestRaw = cand;
+          bestHypothesisScore = hScore;
         }
       }
 
@@ -975,14 +1134,20 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       }
 
       bool addedNewRow = false;
-      final prevTarget = _aiTargetCol;
-      _aiTargetCol = targetCol;
+      final usedInThisUtterance = <int>{...draftedFromEarlier};
 
       for (int slotIdx = 0; slotIdx < bestEntries.length; slotIdx++) {
         final item = bestEntries[slotIdx];
         final spoken = item['name'] ?? '';
         final score = item['score'] ?? '';
-        final cands = _matchStudentsBySpokenName(sheet.rows, spoken);
+        final cands = _matchStudentsBySpokenName(
+          sheet.rows,
+          spoken,
+          deprioritizeIndices: usedInThisUtterance,
+        );
+        if (cands.isNotEmpty) {
+          usedInThisUtterance.add(cands.first);
+        }
         final int? pickedIdx = cands.isNotEmpty ? cands.first : null;
 
         // 1) Nếu đã có dòng live của đúng lượt nói & vị trí này -> cập nhật tại chỗ (tránh trùng dòng khi ASR chỉnh lại)
