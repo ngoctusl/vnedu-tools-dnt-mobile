@@ -15044,6 +15044,7 @@ class PersonCounterActivity : ComponentActivity() {
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -16516,13 +16517,13 @@ class IdPhotoStudioActivity : ComponentActivity() {
             .setView(container)
             .setNegativeButton("Mặc định (Mặt lớn nhất)") { _, _ ->
                 if (selectedFaceIndex !in faceBoxes.indices) {
-                    val biggestIdx = faceBoxes.indices.maxByOrNull { faceBoxes[it].width() * faceBoxes[it].height() } ?: 0
+                    val biggestIdx = faceBoxes.indices.maxByOrNull { idx: Int -> faceBoxes[idx].width() * faceBoxes[idx].height() } ?: 0
                     chooseFace(biggestIdx)
                 }
             }
             .setOnCancelListener {
                 if (selectedFaceIndex !in faceBoxes.indices) {
-                    val biggestIdx = faceBoxes.indices.maxByOrNull { faceBoxes[it].width() * faceBoxes[it].height() } ?: 0
+                    val biggestIdx = faceBoxes.indices.maxByOrNull { idx: Int -> faceBoxes[idx].width() * faceBoxes[idx].height() } ?: 0
                     chooseFace(biggestIdx)
                 }
             }

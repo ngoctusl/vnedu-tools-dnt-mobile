@@ -1420,7 +1420,7 @@ class FaceRecognitionService {
         return (totalTeachers: 0, withPhoto: 0, newlyIndexed: 0, error: err);
       }
       final rawList = (res['teachers'] is List) ? (res['teachers'] as List) : const [];
-      final batch = <({String hoTen, String lop, Uint8List bytes, String photoUrl})>[];
+      final batch = <Map<String, dynamic>>[];
       for (final item in rawList) {
         if (item is! Map) continue;
         final hoTen = (item['hoTen'] ?? '').toString().trim();
@@ -1432,18 +1432,18 @@ class FaceRecognitionService {
         try {
           final bytes = base64Decode(dataUri.substring(comma + 1));
           if (bytes.length < 100) continue;
-          await StudentAvatarCache.instance.saveBytes(
+          await StudentAvatarCache.instance.saveAvatarBytes(
             hoTen: hoTen,
             lop: teacherClassTag,
             bytes: bytes,
-            photoUrl: photoUrl,
+            notify: false,
           );
-          batch.add((
-            hoTen: hoTen,
-            lop: teacherClassTag,
-            bytes: bytes,
-            photoUrl: photoUrl,
-          ));
+          batch.add(<String, dynamic>{
+            'hoTen': hoTen,
+            'lop': teacherClassTag,
+            'bytes': bytes,
+            'photoUrl': photoUrl,
+          });
         } catch (_) {}
       }
       int added = 0;
