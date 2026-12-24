@@ -7242,6 +7242,8 @@ import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Environment
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Size
 import android.util.TypedValue
@@ -7416,11 +7418,27 @@ class FaceScanActivity : ComponentActivity() {
     private lateinit var zoomBtn: TextView
     private var lastFrozenIsFromGallery: Boolean = false
     private lateinit var sensitivityBtn: TextView
+    private lateinit var farFaceBtn: TextView
     private lateinit var toolBtn: TextView
     private lateinit var savePhotoBtn: TextView
     private lateinit var torchBtn: TextView
     private var torchEnabled: Boolean = false
     private var sensitivityLevel: Int = 1 // 0=Thấp (chặt), 1=Vừa (chuẩn), 2=Cao (nhạy)
+    // Hỗ trợ nhận diện mặt xa ở chế độ Live: 0=Tắt, 1=Quét xa ngầm, 2=Tự zoom mượt, 3=Kết hợp cả hai
+    private val FAR_FACE_OFF = 0
+    private val FAR_FACE_SILENT_ROI = 1
+    private val FAR_FACE_AUTO_ZOOM = 2
+    private val FAR_FACE_BOTH = 3
+    @Volatile private var liveFarFaceMode: Int = 0
+    private val mainUiHandler = Handler(Looper.getMainLooper())
+    private var autoZoomAnimator: ValueAnimator? = null
+    private var autoZoomActive: Boolean = false
+    private var autoZoomBaseRatio: Float = 1.0f
+    private var autoZoomStartedMs: Long = 0L
+    private var autoZoomCooldownUntilMs: Long = 0L
+    private var farFaceSteadySinceMs: Long = 0L
+    @Volatile private var lastSilentRoiMs: Long = 0L
+    private val autoZoomReturnRunnable = Runnable { restoreAutoZoomSmoothly() }
     private var allAvailableModels: List<ActiveModelConfig> = listOf(
         ActiveModelConfig("arcface_mbf", "Mức 1 • Nhanh", "", 0.40f)
     )
@@ -7854,6 +7872,7 @@ class FaceScanActivity : ComponentActivity() {
                 resumeLiveCamera()
                 return@createPillButton
             }
+            cancelAutoZoom(restoreBase = false, setCooldown = false)
             lensFacing = if (lensFacing == CameraSelector.LENS_FACING_BACK) {
                 CameraSelector.LENS_FACING_FRONT
             } else {
@@ -7967,7 +7986,24 @@ class FaceScanActivity : ComponentActivity() {
         }
         row1Center.addView(toolBtn)
 
+        liveFarFaceMode = loadLiveFarFaceMode()
+        farFaceBtn = createPillButton(farFaceModeShortLabel()) {
+            showFarFaceModeDialog()
+        }.apply {
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f)
+            maxLines = 1
+            minHeight = dp(38f)
+            setPadding(dp(11f), dp(7f), dp(11f), dp(7f))
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ).apply { marginEnd = dp(6f) }
+        }
+        updateFarFaceBtnAppearance()
+
         toolRow.addView(sensitivityBtn)
+        toolRow.addView(farFaceBtn)
         toolRow.addView(classToggleBtn)
         centerScroll.layoutParams = LinearLayout.LayoutParams(
             LinearLayout.LayoutParams.MATCH_PARENT,
@@ -8395,6 +8431,7 @@ class FaceScanActivity : ComponentActivity() {
             val lbl = if (abs(z - z.toInt()) < 0.05f) "${z.toInt()}×" else String.format("%.1f×", z)
             val active = abs(currentZoomRatio - z) < 0.18f
             val pill = createPillButton(lbl) {
+                cancelAutoZoom(restoreBase = false, setCooldown = true)
                 applyCameraZoom(z)
             }.apply {
                 setTextSize(TypedValue.COMPLEX_UNIT_SP, 11.5f)
@@ -8442,6 +8479,7 @@ class FaceScanActivity : ComponentActivity() {
 
     private fun focusAtScreenPoint(x: Float, y: Float) {
         if (isFrozen.get()) return
+        cancelAutoZoom(restoreBase = false, setCooldown = true)
         val cam = boundCamera ?: return
         try {
             val factory = previewView.meteringPointFactory
@@ -8549,7 +8587,9 @@ class FaceScanActivity : ComponentActivity() {
         frozenImageView.visibility = View.GONE
         previewView.visibility = View.VISIBLE
         overlayView.resetPhotoTransform()
+        cancelAutoZoom(restoreBase = false, setCooldown = false)
         flipBtn.visibility = View.VISIBLE
+        farFaceBtn.visibility = View.VISIBLE
         zoomBtn.visibility = View.VISIBLE
         torchBtn.visibility = View.VISIBLE
         savePhotoBtn.visibility = View.GONE
@@ -8926,6 +8966,236 @@ class FaceScanActivity : ComponentActivity() {
         0 -> "Nhạy: Thấp"
         2 -> "Nhạy: Cao"
         else -> "Nhạy: Vừa"
+    }
+
+    private fun loadLiveFarFaceMode(): Int {
+        return try {
+            val prefs = getSharedPreferences("dnt_face_recog_prefs", Context.MODE_PRIVATE)
+            prefs.getInt("live_far_face_mode", FAR_FACE_OFF).coerceIn(FAR_FACE_OFF, FAR_FACE_BOTH)
+        } catch (_: Throwable) {
+            FAR_FACE_OFF
+        }
+    }
+
+    private fun saveLiveFarFaceMode(mode: Int) {
+        try {
+            val prefs = getSharedPreferences("dnt_face_recog_prefs", Context.MODE_PRIVATE)
+            prefs.edit().putInt("live_far_face_mode", mode.coerceIn(FAR_FACE_OFF, FAR_FACE_BOTH)).apply()
+        } catch (_: Throwable) {}
+    }
+
+    private fun farFaceModeShortLabel(): String {
+        if (autoZoomActive) {
+            val zStr = if (abs(currentZoomRatio - currentZoomRatio.toInt()) < 0.08f) {
+                "${currentZoomRatio.toInt()}×"
+            } else {
+                String.format(Locale.US, "%.1f×", currentZoomRatio)
+            }
+            return "🔭 Zoom $zStr"
+        }
+        return when (liveFarFaceMode) {
+            FAR_FACE_SILENT_ROI -> "🔍 Xa: Ngầm ▾"
+            FAR_FACE_AUTO_ZOOM -> "🔭 Xa: Zoom ▾"
+            FAR_FACE_BOTH -> "⚡ Xa: Cả 2 ▾"
+            else -> "🔍 Xa: Tắt ▾"
+        }
+    }
+
+    private fun updateFarFaceBtnAppearance() {
+        if (!::farFaceBtn.isInitialized) return
+        farFaceBtn.text = farFaceModeShortLabel()
+        val bgColor = when {
+            autoZoomActive -> Color.argb(220, 217, 119, 6)
+            liveFarFaceMode == FAR_FACE_SILENT_ROI -> Color.argb(200, 13, 148, 136)
+            liveFarFaceMode == FAR_FACE_AUTO_ZOOM -> Color.argb(200, 37, 99, 235)
+            liveFarFaceMode == FAR_FACE_BOTH -> Color.argb(205, 124, 58, 237)
+            else -> Color.argb(185, 51, 65, 85)
+        }
+        farFaceBtn.background = GradientDrawable().apply {
+            setColor(bgColor)
+            cornerRadius = dp(19f).toFloat()
+        }
+    }
+
+    private fun showFarFaceModeDialog() {
+        val options = arrayOf(
+            "Tắt (mặc định)\\nGiữ nguyên camera 1×, không chạy quét phụ",
+            "🔍 Quét xa ngầm (giữ khung 1×)\\nTự cắt phóng to ngầm vùng bàn cuối cho AI đọc rõ, không rung khung hình",
+            "🔭 Tự zoom mượt (2×–2.5× theo nhịp)\\nTự kéo zoom quang/AF vào mặt xa chưa rõ ~2.6s rồi thu về 1×",
+            "⚡ Kết hợp cả hai (Quét ngầm + Tự zoom)\\nƯu tiên quét ngầm ở 1×, nếu vẫn quá xa/mờ mới tự zoom hỗ trợ"
+        )
+        AlertDialog.Builder(this)
+            .setTitle("Hỗ trợ nhận diện mặt xa (Live)")
+            .setSingleChoiceItems(options, liveFarFaceMode) { dialog, which ->
+                liveFarFaceMode = which.coerceIn(FAR_FACE_OFF, FAR_FACE_BOTH)
+                saveLiveFarFaceMode(liveFarFaceMode)
+                cancelAutoZoom(restoreBase = true, setCooldown = false)
+                farFaceSteadySinceMs = 0L
+                updateFarFaceBtnAppearance()
+                val msg = when (liveFarFaceMode) {
+                    FAR_FACE_SILENT_ROI -> "Đã bật: Quét xa ngầm (khung hình giữ nguyên 1×)"
+                    FAR_FACE_AUTO_ZOOM -> "Đã bật: Tự zoom mượt vào mặt xa (chạm màn hình để hủy)"
+                    FAR_FACE_BOTH -> "Đã bật: Kết hợp Quét xa ngầm + Tự zoom mượt"
+                    else -> "Đã tắt hỗ trợ mặt xa"
+                }
+                Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+            }
+            .setNegativeButton("Đóng", null)
+            .show()
+    }
+
+    private fun applyCameraZoomSilent(targetZoom: Float) {
+        val cam = boundCamera ?: return
+        val zs = cam.cameraInfo.zoomState.value
+        val minZ = zs?.minZoomRatio ?: 1.0f
+        val maxZ = min(zs?.maxZoomRatio ?: 4.0f, 8.0f)
+        val clamped = targetZoom.coerceIn(minZ, maxZ)
+        currentZoomRatio = clamped
+        try { cam.cameraControl.setZoomRatio(clamped) } catch (_: Throwable) {}
+        val label = if (abs(clamped - clamped.toInt()) < 0.08f) "${clamped.toInt()}x" else String.format(Locale.US, "%.1fx", clamped)
+        zoomBtn.text = label
+    }
+
+    private fun cancelAutoZoom(restoreBase: Boolean, setCooldown: Boolean) {
+        mainUiHandler.removeCallbacks(autoZoomReturnRunnable)
+        try { autoZoomAnimator?.cancel() } catch (_: Throwable) {}
+        autoZoomAnimator = null
+        val wasActive = autoZoomActive
+        autoZoomActive = false
+        farFaceSteadySinceMs = 0L
+        if (setCooldown) {
+            autoZoomCooldownUntilMs = System.currentTimeMillis() + 4500L
+        }
+        if (wasActive && restoreBase && !isFrozen.get()) {
+            applyCameraZoom(autoZoomBaseRatio)
+        }
+        updateFarFaceBtnAppearance()
+    }
+
+    private fun startAutoZoomSmoothly(targetZoom: Float, normCx: Float, normCy: Float) {
+        val cam = boundCamera ?: return
+        if (isFrozen.get() || isFinishing || isDestroyed) return
+        mainUiHandler.removeCallbacks(autoZoomReturnRunnable)
+        try { autoZoomAnimator?.cancel() } catch (_: Throwable) {}
+
+        autoZoomBaseRatio = currentZoomRatio
+        autoZoomActive = true
+        autoZoomStartedMs = System.currentTimeMillis()
+        farFaceSteadySinceMs = 0L
+
+        val startZ = currentZoomRatio
+        val anim = ValueAnimator.ofFloat(startZ, targetZoom).apply {
+            duration = 420L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { va ->
+                if (!isFrozen.get() && !isFinishing && !isDestroyed) {
+                    applyCameraZoomSilent(va.animatedValue as Float)
+                    updateFarFaceBtnAppearance()
+                }
+            }
+        }
+        autoZoomAnimator = anim
+        anim.start()
+        updateFarFaceBtnAppearance()
+
+        // Lấy nét & đo sáng nhẹ vào vùng mặt xa (không hiện vòng focus gây rối)
+        try {
+            if (previewView.width > 0 && previewView.height > 0) {
+                val fx = (previewView.width * normCx.coerceIn(0.15f, 0.85f))
+                val fy = (previewView.height * normCy.coerceIn(0.15f, 0.85f))
+                val pt = previewView.meteringPointFactory.createPoint(fx, fy)
+                val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                    .build()
+                cam.cameraControl.startFocusAndMetering(action)
+            }
+        } catch (_: Throwable) {}
+
+        mainUiHandler.postDelayed(autoZoomReturnRunnable, 2600L)
+    }
+
+    private fun restoreAutoZoomSmoothly() {
+        mainUiHandler.removeCallbacks(autoZoomReturnRunnable)
+        if (!autoZoomActive) return
+        try { autoZoomAnimator?.cancel() } catch (_: Throwable) {}
+        val startZ = currentZoomRatio
+        val endZ = autoZoomBaseRatio
+        autoZoomActive = false
+        autoZoomCooldownUntilMs = System.currentTimeMillis() + 3500L
+        if (isFrozen.get() || isFinishing || isDestroyed) {
+            updateFarFaceBtnAppearance()
+            return
+        }
+        val anim = ValueAnimator.ofFloat(startZ, endZ).apply {
+            duration = 420L
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { va ->
+                if (!isFrozen.get() && !isFinishing && !isDestroyed) {
+                    applyCameraZoomSilent(va.animatedValue as Float)
+                }
+            }
+        }
+        autoZoomAnimator = anim
+        anim.start()
+        mainUiHandler.postDelayed({
+            if (!isFrozen.get() && !isFinishing && !isDestroyed && !autoZoomActive) {
+                val cnt = try { cameraProvider?.availableCameraInfos?.count { it.lensFacing == lensFacing } ?: 1 } catch (_: Throwable) { 1 }
+                rebuildFaceZoomBar(cnt)
+                updateFarFaceBtnAppearance()
+            }
+        }, 450L)
+        updateFarFaceBtnAppearance()
+    }
+
+    private fun maybeHandleLiveAutoZoom(faces: List<OverlayFace>, imgW: Int, imgH: Int, nowMs: Long) {
+        val mode = liveFarFaceMode
+        if (isFrozen.get() || (mode != FAR_FACE_AUTO_ZOOM && mode != FAR_FACE_BOTH)) {
+            if (autoZoomActive) cancelAutoZoom(restoreBase = true, setCooldown = false)
+            return
+        }
+        if (autoZoomActive) {
+            // Nếu đã nhận diện chắc chắn hết các mặt đang thấy -> trả về 1x sớm sau 650ms
+            if (faces.isNotEmpty() && faces.all { it.isCertain } && (nowMs - autoZoomStartedMs >= 650L)) {
+                restoreAutoZoomSmoothly()
+            }
+            return
+        }
+        if (nowMs < autoZoomCooldownUntilMs || currentZoomRatio >= 1.75f) {
+            farFaceSteadySinceMs = 0L
+            return
+        }
+        val cam = boundCamera ?: return
+        val zs = cam.cameraInfo.zoomState.value
+        val minZ = zs?.minZoomRatio ?: 1.0f
+        val maxZ = min(zs?.maxZoomRatio ?: 1.0f, 8.0f)
+        if (maxZ < 1.55f) return
+
+        val smallThresh = max(imgW * 0.082f, 48f)
+        val farFaces = faces.filter { f ->
+            val minD = min(f.right - f.left, f.bottom - f.top)
+            !f.isCertain && minD >= 14f && minD < smallThresh
+        }
+        if (farFaces.isEmpty()) {
+            farFaceSteadySinceMs = 0L
+            return
+        }
+        if (farFaceSteadySinceMs == 0L) {
+            farFaceSteadySinceMs = nowMs
+            return
+        }
+        val dwellMs = if (mode == FAR_FACE_BOTH) 1400L else 950L
+        if (nowMs - farFaceSteadySinceMs < dwellMs) return
+
+        val target = farFaces.maxByOrNull { (it.right - it.left) * (it.bottom - it.top) } ?: return
+        val minD = min(target.right - target.left, target.bottom - target.top).coerceAtLeast(16f)
+        val desired = (max(imgW * 0.145f, 88f) / minD).coerceIn(1.8f, 2.5f)
+        val targetZ = desired.coerceIn(minZ, min(2.5f, maxZ))
+        if (targetZ <= currentZoomRatio + 0.25f) return
+
+        val normCx = ((target.left + target.right) * 0.5f) / imgW.coerceAtLeast(1).toFloat()
+        val normCy = ((target.top + target.bottom) * 0.5f) / imgH.coerceAtLeast(1).toFloat()
+        startAutoZoomSmoothly(targetZ, normCx, normCy)
     }
 
     private fun sensitivityThresholdDelta(): Float = when (sensitivityLevel) {
@@ -9318,6 +9588,7 @@ class FaceScanActivity : ComponentActivity() {
             // Ưu tiên lớp chiếm ưu thế trong ảnh lớp (chế độ Toàn trường): cộng +0.06 cùng lớp, trừ nhẹ -0.045 khác lớp (trừ khi điểm gốc >= 0.90)
             val classAdj = when {
                 dominantClass.isEmpty() -> 0f
+                isTeacherClass(st.lop) -> 0f
                 st.lop.equals(dominantClass, ignoreCase = true) && baseCombined >= 0.48f -> 0.06f
                 !st.lop.equals(dominantClass, ignoreCase = true) && baseCombined < 0.90f -> -0.045f
                 else -> 0f
@@ -9758,7 +10029,7 @@ class FaceScanActivity : ComponentActivity() {
                 for (i in 0 until n) {
                     if (isCertainArr[i]) {
                         val lop = candsArr[i].firstOrNull()?.lop?.trim().orEmpty()
-                        if (lop.isNotEmpty()) {
+                        if (lop.isNotEmpty() && !isTeacherClass(lop)) {
                             classCounts[lop] = (classCounts[lop] ?: 0) + 1
                             totalCertain++
                         }
@@ -10078,7 +10349,9 @@ class FaceScanActivity : ComponentActivity() {
             frozenImageView.setImageBitmap(bmp)
             frozenImageView.visibility = View.VISIBLE
             overlayView.resetPhotoTransform()
+            cancelAutoZoom(restoreBase = false, setCooldown = false)
             flipBtn.visibility = if (attendanceMode) View.VISIBLE else View.GONE
+            farFaceBtn.visibility = View.GONE
             zoomBtn.visibility = View.GONE
             torchBtn.visibility = View.GONE
             savePhotoBtn.visibility = View.VISIBLE
@@ -10317,10 +10590,16 @@ class FaceScanActivity : ComponentActivity() {
         }
     }
 
+    private fun isTeacherClass(lop: String): Boolean {
+        val l = lop.trim().lowercase()
+        return l == "giáo viên" || l == "giao vien" || l == "gv"
+    }
+
     private fun filterStudentsByClass(source: List<StudentEntry>, filterLop: String): List<StudentEntry> {
         val fl = filterLop.trim().lowercase()
         if (fl.isEmpty() || fl == "all") return source
-        return source.filter { it.lop.trim().lowercase() == fl }
+        if (isTeacherClass(fl)) return source.filter { isTeacherClass(it.lop) }
+        return source.filter { !isTeacherClass(it.lop) && it.lop.trim().lowercase() == fl }
     }
 
     private fun updateClassFilterLabels() {
@@ -10329,16 +10608,20 @@ class FaceScanActivity : ComponentActivity() {
         } else {
             " • ${activeModels.first().name}"
         }
-        val filterTag = if (classFilter.isNotEmpty() && classFilter != "ALL") " • Lớp $classFilter" else ""
+        val filterTag = when {
+            classFilter.isEmpty() || classFilter.equals("ALL", ignoreCase = true) -> ""
+            isTeacherClass(classFilter) -> " • Giáo viên"
+            else -> " • Lớp $classFilter"
+        }
         if (::statusLabel.isInitialized) {
             statusLabel.text = "Nhận diện (${students.size}$filterTag)$modelTag"
         }
         if (::classToggleBtn.isInitialized) {
             classToggleBtn.visibility = if (allStudents.isNotEmpty()) View.VISIBLE else View.GONE
-            classToggleBtn.text = if (classFilter.isNotEmpty() && !classFilter.equals("ALL", ignoreCase = true)) {
-                "🏫 $classFilter ▾"
-            } else {
-                "🏫 Toàn trường ▾"
+            classToggleBtn.text = when {
+                classFilter.isEmpty() || classFilter.equals("ALL", ignoreCase = true) -> "🏫 Toàn trường ▾"
+                isTeacherClass(classFilter) -> "👨‍🏫 Giáo viên ▾"
+                else -> "🏫 $classFilter ▾"
             }
         }
     }
@@ -10352,13 +10635,20 @@ class FaceScanActivity : ComponentActivity() {
 
     private fun showClassPickerDialog() {
         if (allStudents.isEmpty()) {
-            Toast.makeText(this, "Chưa có dữ liệu khuôn mặt học sinh", Toast.LENGTH_SHORT).show()
+            Toast.makeText(this, "Chưa có dữ liệu khuôn mặt", Toast.LENGTH_SHORT).show()
             return
         }
         val countsByClass = LinkedHashMap<String, Int>()
         val canonicalNames = HashMap<String, String>()
+        var teacherCount = 0
+        var studentOnlyCount = 0
         for (st in allStudents) {
             val rawLop = st.lop.trim()
+            if (isTeacherClass(rawLop)) {
+                teacherCount++
+                continue
+            }
+            studentOnlyCount++
             if (rawLop.isEmpty()) continue
             val key = rawLop.lowercase()
             val disp = canonicalNames.getOrPut(key) { rawLop }
@@ -10369,8 +10659,18 @@ class FaceScanActivity : ComponentActivity() {
         val values = mutableListOf<String>()
 
         val isAll = classFilter.isEmpty() || classFilter.equals("ALL", ignoreCase = true)
-        labels.add((if (isAll) "✓ " else "   ") + "Toàn trường (${allStudents.size} HS)")
+        val allSummary = if (teacherCount > 0) {
+            "Toàn trường ($studentOnlyCount HS + $teacherCount GV)"
+        } else {
+            "Toàn trường (${allStudents.size} HS)"
+        }
+        labels.add((if (isAll) "✓ " else "   ") + allSummary)
         values.add("")
+        if (teacherCount > 0) {
+            val isTeacherCur = !isAll && isTeacherClass(classFilter)
+            labels.add((if (isTeacherCur) "✓ " else "   ") + "👨‍🏫 Giáo viên ($teacherCount GV)")
+            values.add("Giáo viên")
+        }
         for (cls in sortedClasses) {
             val isCur = !isAll && classFilter.equals(cls, ignoreCase = true)
             val cnt = countsByClass[cls] ?: 0
@@ -10379,11 +10679,11 @@ class FaceScanActivity : ComponentActivity() {
         }
 
         AlertDialog.Builder(this)
-            .setTitle("Chọn lớp nhận diện")
+            .setTitle("Chọn đối tượng / lớp nhận diện")
             .setItems(labels.toTypedArray()) { _, which ->
                 if (which in values.indices) {
                     classFilter = values[which]
-                    if (attendanceMode && classFilter.isNotEmpty()) {
+                    if (attendanceMode && classFilter.isNotEmpty() && !isTeacherClass(classFilter)) {
                         attendanceClassName = classFilter
                     }
                     students = filterStudentsByClass(allStudents, classFilter)
@@ -10405,10 +10705,10 @@ class FaceScanActivity : ComponentActivity() {
                             recomputeFrozenOverlay()
                         }
                     }
-                    val msg = if (classFilter.isEmpty()) {
-                        "Đang nhận diện Toàn trường (${students.size} HS)"
-                    } else {
-                        "Đang lọc Lớp $classFilter (${students.size} HS)"
+                    val msg = when {
+                        classFilter.isEmpty() -> if (teacherCount > 0) "Đang nhận diện Toàn trường ($studentOnlyCount HS + $teacherCount GV)" else "Đang nhận diện Toàn trường (${students.size} HS)"
+                        isTeacherClass(classFilter) -> "Đang nhận diện Giáo viên (${students.size} GV)"
+                        else -> "Đang lọc Lớp $classFilter (${students.size} HS)"
                     }
                     Toast.makeText(this, msg, Toast.LENGTH_SHORT).show()
                 }
@@ -10839,6 +11139,109 @@ class FaceScanActivity : ComponentActivity() {
                                             )
                                         )
                                     }
+                                    // Quét xa ngầm (Silent ROI): cắt phóng to cục bộ trên frame gốc cho mặt xa chưa chốt tên
+                                    val ffMode = liveFarFaceMode
+                                    if ((ffMode == FAR_FACE_SILENT_ROI || ffMode == FAR_FACE_BOTH) &&
+                                        scrfdDetectorPath.isNotEmpty() &&
+                                        (doneNow - lastSilentRoiMs >= 650L)
+                                    ) {
+                                        val smallPxThresh = max((snapW * 0.095f).toInt(), 56)
+                                        val farIndices = ArrayList<Int>(2)
+                                        for (j in freshList.indices) {
+                                            val b = needAsyncBoxes[j]
+                                            val fr = freshList[j]
+                                            if (!fr.isCertain && min(b.width(), b.height()) < smallPxThresh && min(b.width(), b.height()) >= 14) {
+                                                farIndices.add(j)
+                                                if (farIndices.size >= 2) break
+                                            }
+                                        }
+                                        if (farIndices.isNotEmpty()) {
+                                            lastSilentRoiMs = doneNow
+                                            for (fi in farIndices) {
+                                                if (isFrozen.get() || isFinishing || isDestroyed) break
+                                                val b = needAsyncBoxes[fi]
+                                                val maxSide = max(b.width(), b.height()).coerceAtLeast(24)
+                                                val halfRoi = (maxSide * 2.2f).toInt().coerceIn(88, min(bmpCopy.width, bmpCopy.height) / 2)
+                                                val rx = (b.centerX() - halfRoi).coerceIn(0, (bmpCopy.width - 64).coerceAtLeast(0))
+                                                val ry = (b.centerY() - halfRoi).coerceIn(0, (bmpCopy.height - 64).coerceAtLeast(0))
+                                                val rw = (halfRoi * 2).coerceAtMost(bmpCopy.width - rx)
+                                                val rh = (halfRoi * 2).coerceAtMost(bmpCopy.height - ry)
+                                                if (rw >= 64 && rh >= 64) {
+                                                    var roiBmp: Bitmap? = null
+                                                    try {
+                                                        roiBmp = Bitmap.createBitmap(bmpCopy, rx, ry, rw, rh)
+                                                        val roiFaces = emb.detectFacesScrfd(
+                                                            roiBmp,
+                                                            scrfdDetectorPath,
+                                                            scrfdDetectorId.ifEmpty { "scrfd_10g" },
+                                                            scoreThresh = 0.36f,
+                                                            nmsThresh = 0.40f,
+                                                            inSize = 320
+                                                        )
+                                                        var bestRoiFace: FaceEmbedder.ScrfdFace? = null
+                                                        var bestDistPx = Float.MAX_VALUE
+                                                        for (rf in roiFaces) {
+                                                            val fCx = rf.box.exactCenterX() + rx
+                                                            val fCy = rf.box.exactCenterY() + ry
+                                                            val d = hypot((fCx - b.exactCenterX()).toDouble(), (fCy - b.exactCenterY()).toDouble()).toFloat()
+                                                            if (d < maxSide * 0.9f && d < bestDistPx) {
+                                                                bestDistPx = d
+                                                                bestRoiFace = rf
+                                                            }
+                                                        }
+                                                        if (bestRoiFace != null) {
+                                                            val fullBox = Rect(
+                                                                bestRoiFace.box.left + rx,
+                                                                bestRoiFace.box.top + ry,
+                                                                bestRoiFace.box.right + rx,
+                                                                bestRoiFace.box.bottom + ry
+                                                            )
+                                                            val fullKps = FloatArray(bestRoiFace.kps5.size)
+                                                            var p = 0
+                                                            while (p + 1 < fullKps.size) {
+                                                                fullKps[p] = bestRoiFace.kps5[p] + rx
+                                                                fullKps[p + 1] = bestRoiFace.kps5[p + 1] + ry
+                                                                p += 2
+                                                            }
+                                                            val roiVecs = emb.extractBatchEmbeddings(
+                                                                bmpCopy,
+                                                                listOf(FaceEmbedder.BatchFaceInput(null, fullBox, fullKps)),
+                                                                fastSpec,
+                                                                useFlipTta = true
+                                                            )
+                                                            val roiVec = roiVecs.firstOrNull()
+                                                            if (roiVec != null) {
+                                                                val smoothed2 = synchronized(stickyPinLock) {
+                                                                    smoothLiveEmbeddings(fullBox, mapOf(fastModel.id to roiVec), doneNow)
+                                                                }
+                                                                val (cert2, topList2, topScore2) = matchTopCandidatesMulti(smoothed2, faceMinDim = min(fullBox.width(), fullBox.height()))
+                                                                val prev = freshList[fi]
+                                                                if (cert2 || topScore2 > prev.score + 0.015f) {
+                                                                    val best2 = topList2.firstOrNull()
+                                                                    freshList[fi] = AsyncRecogResult(
+                                                                        cx = fullBox.exactCenterX() / snapW,
+                                                                        cy = fullBox.exactCenterY() / snapH,
+                                                                        w = fullBox.width().toFloat() / snapW,
+                                                                        h = fullBox.height().toFloat() / snapH,
+                                                                        hoTen = best2?.hoTen,
+                                                                        lop = best2?.lop,
+                                                                        score = topScore2,
+                                                                        isCertain = cert2,
+                                                                        candidates = topList2,
+                                                                        vec = roiVec,
+                                                                        tsMs = doneNow
+                                                                    )
+                                                                }
+                                                            }
+                                                        }
+                                                    } catch (_: Throwable) {
+                                                    } finally {
+                                                        try { roiBmp?.recycle() } catch (_: Throwable) {}
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
                                     synchronized(stickyPinLock) {
                                         asyncRecogCache.clear()
                                         asyncRecogCache.addAll(freshList)
@@ -10866,6 +11269,7 @@ class FaceScanActivity : ComponentActivity() {
                     if (!isFrozen.get()) {
                         applyOverlayAndChips(finalFaces, imgW, imgH, true)
                         updateStickyPinUi()
+                        maybeHandleLiveAutoZoom(finalFaces, imgW, imgH, frameNow)
                     }
                 }
                 isProcessing.set(false)
@@ -10969,6 +11373,7 @@ class FaceScanActivity : ComponentActivity() {
                     if (!isFrozen.get()) {
                         applyOverlayAndChips(finalFaces, imgW, imgH, true)
                         updateStickyPinUi()
+                        maybeHandleLiveAutoZoom(finalFaces, imgW, imgH, frameNow)
                     }
                 }
                 isProcessing.set(false)
@@ -11059,6 +11464,7 @@ class FaceScanActivity : ComponentActivity() {
     }
 
     override fun onPause() {
+        cancelAutoZoom(restoreBase = false, setCooldown = false)
         stopVsyncGyroLoop()
         try { sensorManager?.unregisterListener(gyroListener) } catch (_: Throwable) {}
         super.onPause()
@@ -11757,6 +12163,7 @@ class FaceScanActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        cancelAutoZoom(restoreBase = false, setCooldown = false)
         stopVsyncGyroLoop()
         try { sensorManager?.unregisterListener(gyroListener) } catch (_: Throwable) {}
         freezeEpoch.incrementAndGet()
@@ -11995,6 +12402,7 @@ class FaceScanActivity : ComponentActivity() {
         private val scaleDetector = ScaleGestureDetector(context, object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
             override fun onScale(detector: ScaleGestureDetector): Boolean {
                 if (!isFrozen.get()) {
+                    cancelAutoZoom(restoreBase = false, setCooldown = true)
                     applyCameraZoom(currentZoomRatio * detector.scaleFactor)
                 } else {
                     zoomPhotoAround(photoZoom * detector.scaleFactor, detector.focusX, detector.focusY)
@@ -14736,19 +15144,28 @@ class IdPhotoStudioActivity : ComponentActivity() {
         RED("Đỏ", 0xFFD32F2F.toInt(), 0xFFB71C1C.toInt())
     }
 
-    private enum class UniformMode(val label: String, val assetFile: String, val collarDip: Float = 0.23f) {
-        NONE("Không đổi", "", 0.23f),
-        AUTO("✨ Tự động", "", 0.25f),
-        WHITE_SCARF("Sơ mi nam + Khăn quàng", "white_shirt_scarf.png", 0.302f),
-        GIRL_LOTUS_SCARF("Cổ sen nữ + Khăn quàng", "girl_lotus_scarf.png", 0.300f),
-        SHIRT_SCARF_GILE("Sơ mi + Gile + Khăn quàng", "shirt_scarf_gile.png", 0.269f),
-        BLUE_SCARF("Sơ mi xanh + Khăn quàng", "blue_shirt_scarf.png", 0.300f),
-        WHITE_SHIRT_BOY("Sơ mi trắng nam", "white_shirt_boy.png", 0.232f),
-        WHITE_SHIRT_GIRL("Sơ mi cổ sen nữ", "white_shirt_girl.png", 0.232f),
-        POLO_NAVY("Polo đồng phục", "polo_white_navy.png", 0.232f),
-        GILE_NAVY("Sơ mi + Gile len", "gile_navy_shirt.png", 0.230f),
-        SHIRT_TIE("Sơ mi + Cà vạt", "white_shirt_tie.png", 0.230f),
-        VEST("Vest học sinh", "navy_vest_shirt.png", 0.268f)
+    private enum class UniformMode(
+        val label: String,
+        val assetFile: String,
+        val collarDip: Float = 0.23f,
+        val collarCenterX: Float = 0.500f,
+        val collarOpenW: Float = 0.235f,
+        val neckDropFactor: Float = 0.22f,
+        val widthScale: Float = 1.00f,
+        val neckFillDepth: Float = 0.28f
+    ) {
+        NONE("Không đổi", "", 0.23f, 0.500f, 0.235f, 0.22f, 1.00f, 0.28f),
+        AUTO("✨ Tự động", "", 0.25f, 0.500f, 0.235f, 0.22f, 1.00f, 0.28f),
+        WHITE_SCARF("Sơ mi nam + Khăn quàng", "white_shirt_scarf.png", 0.295f, 0.500f, 0.245f, 0.215f, 0.99f, 0.30f),
+        GIRL_LOTUS_SCARF("Cổ sen nữ + Khăn quàng", "girl_lotus_scarf.png", 0.292f, 0.482f, 0.215f, 0.235f, 1.04f, 0.30f),
+        SHIRT_SCARF_GILE("Sơ mi + Gile + Khăn quàng", "shirt_scarf_gile.png", 0.290f, 0.490f, 0.215f, 0.220f, 1.03f, 0.30f),
+        BLUE_SCARF("Sơ mi xanh + Khăn quàng", "blue_shirt_scarf.png", 0.292f, 0.496f, 0.223f, 0.215f, 1.01f, 0.30f),
+        WHITE_SHIRT_BOY("Sơ mi trắng nam", "white_shirt_boy.png", 0.225f, 0.480f, 0.195f, 0.205f, 1.07f, 0.26f),
+        WHITE_SHIRT_GIRL("Sơ mi cổ sen nữ", "white_shirt_girl.png", 0.230f, 0.500f, 0.240f, 0.225f, 0.99f, 0.26f),
+        POLO_NAVY("Polo đồng phục", "polo_white_navy.png", 0.295f, 0.500f, 0.250f, 0.265f, 0.97f, 0.42f),
+        GILE_NAVY("Sơ mi + Gile len", "gile_navy_shirt.png", 0.340f, 0.500f, 0.225f, 0.310f, 1.01f, 0.46f),
+        SHIRT_TIE("Sơ mi + Cà vạt", "white_shirt_tie.png", 0.228f, 0.500f, 0.237f, 0.205f, 0.99f, 0.28f),
+        VEST("Vest học sinh", "navy_vest_shirt.png", 0.270f, 0.500f, 0.248f, 0.215f, 0.98f, 0.30f)
     }
 
     private var studentName: String = ""
@@ -14792,7 +15209,15 @@ class IdPhotoStudioActivity : ComponentActivity() {
     private var maskH: Int = 0
     private var faceParsingKeepMask: FloatArray? = null
     private var faceParsingHairMask: FloatArray? = null
+    private var faceParsingClothMask: FloatArray? = null
     private var faceParsingSize: Int = 0
+    private var measuredNeckCxNorm: Float = -1f
+    private var measuredNeckHalfWNorm: Float = -1f
+    private var measuredNeckBotNorm: Float = -1f
+    private var detectedSourceFaces: List<RectF> = emptyList()
+    private var selectedFaceIndex: Int = -1
+    private val renderGeneration = java.util.concurrent.atomic.AtomicInteger(0)
+    private lateinit var switchFaceBtn: TextView
     private var faceRectNorm: RectF? = null
     private var detectedAutoGain: Float = 1.0f
     private var detectedAutoOffset: Float = 0.0f
@@ -15257,6 +15682,28 @@ class IdPhotoStudioActivity : ComponentActivity() {
                 }
             }
         }
+        switchFaceBtn = TextView(this).apply {
+            text = "👥 Đổi mặt"
+            setTextColor(0xFFE0F2FE.toInt())
+            textSize = 11.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(10), dp(5), dp(10), dp(5))
+            background = roundedBg(0xCC0369A1.toInt(), 14, 0x9938BDF8.toInt(), 1)
+            visibility = View.GONE
+            setOnClickListener {
+                val raw = rawSourceBitmap
+                if (raw != null && detectedSourceFaces.size > 1) {
+                    showFacePickerDialog(raw, detectedSourceFaces)
+                }
+            }
+        }
+        previewBox.addView(
+            switchFaceBtn,
+            FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.START).apply {
+                topMargin = dp(8)
+                marginStart = dp(10)
+            }
+        )
         previewBox.addView(
             compareBtn,
             FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.END).apply {
@@ -15844,6 +16291,9 @@ class IdPhotoStudioActivity : ComponentActivity() {
                     return@execute
                 }
                 rawSourceBitmap = bmp
+                selectedFaceIndex = -1
+                detectedSourceFaces = emptyList()
+                runOnUiThread { if (::switchFaceBtn.isInitialized) switchFaceBtn.visibility = View.GONE }
                 analyzeCropAndSegment(bmp)
             } catch (e: Throwable) {
                 runOnUiThread {
@@ -15868,6 +16318,9 @@ class IdPhotoStudioActivity : ComponentActivity() {
                     return@execute
                 }
                 rawSourceBitmap = bmp
+                selectedFaceIndex = -1
+                detectedSourceFaces = emptyList()
+                runOnUiThread { if (::switchFaceBtn.isInitialized) switchFaceBtn.visibility = View.GONE }
                 analyzeCropAndSegment(bmp)
             } catch (e: Throwable) {
                 runOnUiThread {
@@ -15931,18 +16384,208 @@ class IdPhotoStudioActivity : ComponentActivity() {
         }
     }
 
+    private fun showFacePickerDialog(srcBmp: Bitmap, faceBoxes: List<RectF>) {
+        if (isFinishing || isDestroyed) return
+        val dlgHolder = arrayOfNulls<AlertDialog>(1)
+        fun chooseFace(idx: Int) {
+            selectedFaceIndex = idx.coerceIn(0, faceBoxes.lastIndex)
+            dlgHolder[0]?.dismiss()
+            reprocessWithNewCrop()
+        }
+
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(0xFF0F172A.toInt())
+            setPadding(dp(12), dp(12), dp(12), dp(10))
+        }
+        container.addView(TextView(this).apply {
+            text = "Phát hiện ${faceBoxes.size} khuôn mặt — Chạm vào khuôn mặt cần làm ảnh thẻ"
+            setTextColor(0xFFE2E8F0.toInt())
+            textSize = 13.5f
+            setTypeface(null, Typeface.BOLD)
+            setPadding(dp(4), 0, dp(4), dp(10))
+        })
+
+        val pickerView = object : View(this) {
+            private val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            private val boxPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeWidth = dp(3).toFloat()
+            }
+            private val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+            }
+            private val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                textSize = dp(13).toFloat()
+                typeface = Typeface.DEFAULT_BOLD
+                textAlign = Paint.Align.CENTER
+            }
+            private var drawRect = RectF()
+            private var scaleF = 1f
+
+            override fun onDraw(canvas: Canvas) {
+                super.onDraw(canvas)
+                val vw = width.toFloat().coerceAtLeast(1f)
+                val vh = height.toFloat().coerceAtLeast(1f)
+                val bw = srcBmp.width.toFloat().coerceAtLeast(1f)
+                val bh = srcBmp.height.toFloat().coerceAtLeast(1f)
+                scaleF = min(vw / bw, vh / bh)
+                val dw = bw * scaleF
+                val dh = bh * scaleF
+                val ox = (vw - dw) / 2f
+                val oy = (vh - dh) / 2f
+                drawRect.set(ox, oy, ox + dw, oy + dh)
+                canvas.drawBitmap(srcBmp, null, drawRect, bmpPaint)
+
+                for ((i, box) in faceBoxes.withIndex()) {
+                    val r = RectF(
+                        ox + box.left * scaleF,
+                        oy + box.top * scaleF,
+                        ox + box.right * scaleF,
+                        oy + box.bottom * scaleF
+                    )
+                    val isCur = (i == selectedFaceIndex)
+                    val accent = if (isCur) 0xFF10B981.toInt() else 0xFF38BDF8.toInt()
+                    fillPaint.color = if (isCur) 0x2A10B981 else 0x2238BDF8
+                    canvas.drawRoundRect(r, dp(8).toFloat(), dp(8).toFloat(), fillPaint)
+                    boxPaint.color = accent
+                    canvas.drawRoundRect(r, dp(8).toFloat(), dp(8).toFloat(), boxPaint)
+
+                    val rad = dp(12).toFloat()
+                    val bx = (r.left + rad).coerceIn(rad, vw - rad)
+                    val by = (r.top - rad * 0.4f).coerceIn(rad, vh - rad)
+                    fillPaint.color = accent
+                    canvas.drawCircle(bx, by, rad, fillPaint)
+                    canvas.drawText("${i + 1}", bx, by + dp(4).toFloat(), badgeTextPaint)
+                }
+            }
+
+            override fun onTouchEvent(event: MotionEvent): Boolean {
+                if (event.action == MotionEvent.ACTION_UP) {
+                    val tx = event.x
+                    val ty = event.y
+                    val pad = dp(16).toFloat()
+                    var hitIdx = -1
+                    var bestDist = Float.MAX_VALUE
+                    for ((i, box) in faceBoxes.withIndex()) {
+                        val r = RectF(
+                            drawRect.left + box.left * scaleF - pad,
+                            drawRect.top + box.top * scaleF - pad,
+                            drawRect.left + box.right * scaleF + pad,
+                            drawRect.top + box.bottom * scaleF + pad
+                        )
+                        if (r.contains(tx, ty)) {
+                            val dx = r.centerX() - tx
+                            val dy = r.centerY() - ty
+                            val d = dx * dx + dy * dy
+                            if (d < bestDist) {
+                                bestDist = d
+                                hitIdx = i
+                            }
+                        }
+                    }
+                    if (hitIdx >= 0) {
+                        chooseFace(hitIdx)
+                    }
+                }
+                return true
+            }
+        }
+        val maxPreviewH = (resources.displayMetrics.heightPixels * 0.50f).roundToInt().coerceAtLeast(dp(260))
+        container.addView(pickerView, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, maxPreviewH))
+
+        val chipScroll = HorizontalScrollView(this).apply { isHorizontalScrollBarEnabled = false }
+        val chipRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            setPadding(0, dp(10), 0, dp(2))
+        }
+        for (i in faceBoxes.indices) {
+            val isCur = (i == selectedFaceIndex)
+            val chip = makePillButton(
+                "👤 Mặt ${i + 1}",
+                if (isCur) 0xFF059669.toInt() else 0xFF1E293B.toInt(),
+                Color.WHITE
+            ) { chooseFace(i) }
+            chipRow.addView(chip, LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, dp(36)).apply { marginEnd = dp(8) })
+        }
+        chipScroll.addView(chipRow)
+        container.addView(chipScroll)
+
+        val dlg = AlertDialog.Builder(this)
+            .setView(container)
+            .setNegativeButton("Mặc định (Mặt lớn nhất)") { _, _ ->
+                if (selectedFaceIndex !in faceBoxes.indices) {
+                    val biggestIdx = faceBoxes.indices.maxByOrNull { faceBoxes[it].width() * faceBoxes[it].height() } ?: 0
+                    chooseFace(biggestIdx)
+                }
+            }
+            .setOnCancelListener {
+                if (selectedFaceIndex !in faceBoxes.indices) {
+                    val biggestIdx = faceBoxes.indices.maxByOrNull { faceBoxes[it].width() * faceBoxes[it].height() } ?: 0
+                    chooseFace(biggestIdx)
+                }
+            }
+            .create()
+        dlgHolder[0] = dlg
+        dlg.show()
+    }
+
+    private fun sampleBilinear(arr: FloatArray, w: Int, h: Int, fx: Float, fy: Float): Float {
+        val cx = fx.coerceIn(0f, (w - 1).toFloat())
+        val cy = fy.coerceIn(0f, (h - 1).toFloat())
+        val x0 = cx.toInt()
+        val y0 = cy.toInt()
+        val x1 = min(x0 + 1, w - 1)
+        val y1 = min(y0 + 1, h - 1)
+        val dx = cx - x0
+        val dy = cy - y0
+        val r0 = y0 * w
+        val r1 = y1 * w
+        val v00 = arr[r0 + x0]
+        val v10 = arr[r0 + x1]
+        val v01 = arr[r1 + x0]
+        val v11 = arr[r1 + x1]
+        val top = v00 + (v10 - v00) * dx
+        val bot = v01 + (v11 - v01) * dx
+        return top + (bot - top) * dy
+    }
+
     private fun analyzeCropAndSegment(src: Bitmap) {
         val outW = ratioMode.w
         val outH = ratioMode.h
         val targetAspect = outW.toFloat() / outH.toFloat()
 
-        // 1. Detect face for auto-straighten and standard ID framing
+        // 1. Detect faces: if >= 2 faces and user hasn't picked one yet, let user tap to select the desired face
         var workingBmp = src
         var bestFaceBox: RectF? = null
         try {
-            val faces = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(src, 0)))
+            val rawFaces = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(src, 0)))
+            val faces = rawFaces.sortedBy { it.boundingBox.centerX() }
+            detectedSourceFaces = faces.map { RectF(it.boundingBox) }
+            if (faces.size > 1 && selectedFaceIndex !in faces.indices) {
+                val boxesCopy = detectedSourceFaces
+                runOnUiThread {
+                    setEditorBusy(false, "")
+                    showFacePickerDialog(src, boxesCopy)
+                }
+                return
+            }
             if (faces.isNotEmpty()) {
-                val primary = faces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }!!
+                val chosenIdx = if (selectedFaceIndex in faces.indices) selectedFaceIndex else 0
+                selectedFaceIndex = chosenIdx
+                val primary = faces[chosenIdx]
+                val totalFaceCount = faces.size
+                runOnUiThread {
+                    if (::switchFaceBtn.isInitialized) {
+                        if (totalFaceCount > 1) {
+                            switchFaceBtn.text = "👥 Mặt ${chosenIdx + 1}/$totalFaceCount"
+                            switchFaceBtn.visibility = View.VISIBLE
+                        } else {
+                            switchFaceBtn.visibility = View.GONE
+                        }
+                    }
+                }
                 fun measureFaceTilt(f: com.google.mlkit.vision.face.Face): Float {
                     val lEye = f.getLandmark(FaceLandmark.LEFT_EYE)?.position
                     val rEye = f.getLandmark(FaceLandmark.RIGHT_EYE)?.position
@@ -15952,6 +16595,27 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         Math.toDegrees(kotlin.math.atan2((rp.y - lp.y).toDouble(), (rp.x - lp.x).toDouble())).toFloat()
                     } else {
                         f.headEulerAngleZ
+                    }
+                }
+                fun pickTrackedFace(
+                    cand: List<com.google.mlkit.vision.face.Face>,
+                    m: Matrix,
+                    srcW: Int,
+                    srcH: Int,
+                    origBox: android.graphics.Rect
+                ): com.google.mlkit.vision.face.Face? {
+                    if (cand.isEmpty()) return null
+                    if (cand.size == 1) return cand[0]
+                    val bounds = RectF(0f, 0f, srcW.toFloat(), srcH.toFloat())
+                    m.mapRect(bounds)
+                    val pt = floatArrayOf(origBox.centerX().toFloat(), origBox.centerY().toFloat())
+                    m.mapPoints(pt)
+                    val tx = pt[0] - bounds.left
+                    val ty = pt[1] - bounds.top
+                    return cand.minByOrNull { f ->
+                        val dx = f.boundingBox.centerX() - tx
+                        val dy = f.boundingBox.centerY() - ty
+                        dx * dx + dy * dy
                     }
                 }
                 val rawTilt = measureFaceTilt(primary)
@@ -15964,7 +16628,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
                     }
                     var straightened = Bitmap.createBitmap(src, 0, 0, src.width, src.height, rotM, true)
                     var faces2 = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(straightened, 0)))
-                    var p2 = faces2.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                    var p2 = pickTrackedFace(faces2, rotM, src.width, src.height, primary.boundingBox)
                     // Tự kiểm chứng sau khi xoay: nếu độ nghiêng không giảm mà lại tăng -> tự đảo chiều xoay!
                     if (p2 != null && abs(autoRot) >= 3.0f && manualPhotoRotateDeg == 0f) {
                         val remTilt = measureFaceTilt(p2)
@@ -15976,7 +16640,7 @@ class IdPhotoStudioActivity : ComponentActivity() {
                             }
                             straightened = Bitmap.createBitmap(src, 0, 0, src.width, src.height, fixM, true)
                             faces2 = Tasks.await(faceDetector!!.process(InputImage.fromBitmap(straightened, 0)))
-                            p2 = faces2.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
+                            p2 = pickTrackedFace(faces2, fixM, src.width, src.height, primary.boundingBox)
                         }
                     }
                     workingBmp = straightened
@@ -16073,7 +16737,11 @@ class IdPhotoStudioActivity : ComponentActivity() {
         studioAiActive = false
         faceParsingKeepMask = null
         faceParsingHairMask = null
+        faceParsingClothMask = null
         faceParsingSize = 0
+        measuredNeckCxNorm = -1f
+        measuredNeckHalfWNorm = -1f
+        measuredNeckBotNorm = -1f
 
         val modnetReady = CoreAiModelManager.isModelReady(this, CoreAiModelManager.MODEL_MODNET_PORTRAIT)
         val parseReady = CoreAiModelManager.isModelReady(this, CoreAiModelManager.MODEL_FACE_PARSING)
@@ -16258,6 +16926,15 @@ class IdPhotoStudioActivity : ComponentActivity() {
             val tensor = OnnxTensor.createTensor(env, FloatBuffer.wrap(floatArr), longArrayOf(1, 3, inSize.toLong(), inSize.toLong()))
             val rawKeep = FloatArray(plane)
             val rawHair = FloatArray(plane)
+            val rawCloth = FloatArray(plane)
+            val fNormRef = faceRectNorm ?: RectF(0.30f, 0.22f, 0.70f, 0.56f)
+            val neckProbeY0 = ((fNormRef.bottom - fNormRef.height() * 0.04f) * inSize).roundToInt().coerceIn(0, inSize - 1)
+            val neckProbeY1 = ((fNormRef.bottom + fNormRef.height() * 0.34f) * inSize).roundToInt().coerceIn(neckProbeY0 + 1, inSize)
+            var neckSumX = 0.0
+            var neckCnt = 0
+            var neckWidthSum = 0.0
+            var neckWidthRows = 0
+            var neckMaxY = -1
             try {
                 sess.run(mapOf(inputName to tensor)).use { res ->
                     val outTensor = res[0] as OnnxTensor
@@ -16276,6 +16953,8 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         val oy = if (outH == inSize) y else ((y * outH) / inSize).coerceIn(0, outH - 1)
                         val oRow = oy * outW
                         val row = y * inSize
+                        var rowMinNeckX = inSize
+                        var rowMaxNeckX = -1
                         for (x in 0 until inSize) {
                             val ox = if (outW == inSize) x else ((x * outW) / inSize).coerceIn(0, outW - 1)
                             val oIdx = oRow + ox
@@ -16289,13 +16968,26 @@ class IdPhotoStudioActivity : ComponentActivity() {
                                 }
                             }
                             val idx = row + x
-                            // Giữ nguyên 100% đầu, mặt, tai, kính, cổ thật (14), tóc (17), mũ (18); cắt sạch nền (0), dây chuyền (15), áo cũ (16)
                             if (bestC in 1..14 || bestC == 17 || bestC == 18) {
                                 rawKeep[idx] = 1f
                             }
                             if (bestC == 17) {
                                 rawHair[idx] = 1f
                             }
+                            if (bestC == 15 || bestC == 16) {
+                                rawCloth[idx] = 1f
+                            }
+                            if (bestC == 14 && y in neckProbeY0 until neckProbeY1) {
+                                neckSumX += x
+                                neckCnt++
+                                if (x < rowMinNeckX) rowMinNeckX = x
+                                if (x > rowMaxNeckX) rowMaxNeckX = x
+                                if (y > neckMaxY) neckMaxY = y
+                            }
+                        }
+                        if (rowMaxNeckX > rowMinNeckX + 4) {
+                            neckWidthSum += (rowMaxNeckX - rowMinNeckX)
+                            neckWidthRows++
                         }
                     }
                 }
@@ -16304,11 +16996,26 @@ class IdPhotoStudioActivity : ComponentActivity() {
             }
             faceParsingKeepMask = boxBlurMask(rawKeep, inSize)
             faceParsingHairMask = boxBlurMask(rawHair, inSize)
+            faceParsingClothMask = boxBlurMask(rawCloth, inSize)
             faceParsingSize = inSize
+            if (neckCnt >= 60 && neckWidthRows >= 4) {
+                measuredNeckCxNorm = ((neckSumX / neckCnt) / inSize.toDouble()).toFloat().coerceIn(0.15f, 0.85f)
+                measuredNeckHalfWNorm = ((neckWidthSum / neckWidthRows) / (2.0 * inSize.toDouble())).toFloat()
+                    .coerceIn(fNormRef.width() * 0.24f, fNormRef.width() * 0.46f)
+                measuredNeckBotNorm = (neckMaxY.toFloat() / inSize.toFloat()).coerceIn(fNormRef.bottom, 0.95f)
+            } else {
+                measuredNeckCxNorm = -1f
+                measuredNeckHalfWNorm = -1f
+                measuredNeckBotNorm = -1f
+            }
         } catch (_: Throwable) {
             faceParsingKeepMask = null
             faceParsingHairMask = null
+            faceParsingClothMask = null
             faceParsingSize = 0
+            measuredNeckCxNorm = -1f
+            measuredNeckHalfWNorm = -1f
+            measuredNeckBotNorm = -1f
         }
     }
 
@@ -16344,11 +17051,19 @@ class IdPhotoStudioActivity : ComponentActivity() {
 
     private fun renderCompositeAsync() {
         if (croppedPersonBitmap == null) return
+        val gen = renderGeneration.incrementAndGet()
         workerExecutor.execute {
+            if (gen != renderGeneration.get()) return@execute
             val bmp = composeFinalBitmap()
+            if (gen != renderGeneration.get()) {
+                bmp?.recycle()
+                return@execute
+            }
             renderedResultBitmap = bmp
             runOnUiThread {
-                if (bmp != null) resultImageView.setImageBitmap(bmp)
+                if (gen == renderGeneration.get() && bmp != null) {
+                    resultImageView.setImageBitmap(bmp)
+                }
             }
         }
     }
@@ -16415,47 +17130,82 @@ class IdPhotoStudioActivity : ComponentActivity() {
             val fHPx = fNorm.height() * h
             val chinPx = fNorm.bottom * h
             val clipOldClothes = (uniformMode != UniformMode.NONE)
+            val effUniform = resolveEffectiveUniform()
+            val effBmp = if (clipOldClothes) loadUniformBitmap(effUniform.assetFile) else null
+            val placement = if (clipOldClothes) computeUniformPlacement(effUniform, effBmp, w.toFloat(), h.toFloat(), fNorm) else null
 
-            // Lấy mẫu màu da thật vùng má dưới + cổ trên để dựng cổ tự nhiên 3D đồng nhất tông da
+            val fpKeep = faceParsingKeepMask
+            val fpHairRef = faceParsingHairMask
+            val fpClothRef = faceParsingClothMask
+            val fpSize = faceParsingSize
+            val fpScaleX = if (fpKeep != null && fpSize > 0) fpSize.toFloat() / w.toFloat() else 0f
+            val fpScaleY = if (fpKeep != null && fpSize > 0) fpSize.toFloat() / h.toFloat() else 0f
+
+            // Lấy mẫu màu da tổng thể vùng dưới hàm & cổ trên (chuẩn YCbCr)
             var skinR = 196f
             var skinG = 152f
             var skinB = 128f
+            val anchorNeckCx = placement?.neckCenterX ?: fCxPx
             if (clipOldClothes) {
-                val sx0 = (fCxPx - fWPx * 0.24f).roundToInt().coerceIn(0, w - 1)
-                val sx1 = (fCxPx + fWPx * 0.24f).roundToInt().coerceIn(sx0 + 1, w)
-                val sy0 = (chinPx - fHPx * 0.30f).roundToInt().coerceIn(0, h - 1)
-                val sy1 = (chinPx + fHPx * 0.09f).roundToInt().coerceIn(sy0 + 1, h)
-                var srSum = 0.0
-                var sgSum = 0.0
-                var sbSum = 0.0
-                var sCnt = 0
-                var sy = sy0
-                while (sy < sy1) {
-                    val rOff = sy * w
-                    var sx = sx0
-                    while (sx < sx1) {
-                        val px = fgPixels[rOff + sx]
-                        val pr = Color.red(px)
-                        val pg = Color.green(px)
-                        val pb = Color.blue(px)
-                        if (pr > 68 && pr >= pg + 4 && pg >= (pb * 0.84f) && (pr - pb) in 10..108 && (pr - pg) < 68) {
-                            srSum += pr
-                            sgSum += pg
-                            sbSum += pb
-                            sCnt++
+                fun sampleSkinRegion(yStart: Float, yEnd: Float, halfW: Float, requireFp: Boolean): Int {
+                    val sx0 = (anchorNeckCx - halfW).roundToInt().coerceIn(0, w - 1)
+                    val sx1 = (anchorNeckCx + halfW).roundToInt().coerceIn(sx0 + 1, w)
+                    val sy0 = yStart.roundToInt().coerceIn(0, h - 1)
+                    val sy1 = yEnd.roundToInt().coerceIn(sy0 + 1, h)
+                    var srSum = 0.0
+                    var sgSum = 0.0
+                    var sbSum = 0.0
+                    var sCnt = 0
+                    var sy = sy0
+                    while (sy < sy1) {
+                        val rOff = sy * w
+                        val fpyOff = if (requireFp && fpKeep != null && fpSize > 0) {
+                            (sy * fpScaleY).toInt().coerceIn(0, fpSize - 1) * fpSize
+                        } else -1
+                        var sx = sx0
+                        while (sx < sx1) {
+                            if (fpyOff >= 0) {
+                                val fpxIdx = fpyOff + (sx * fpScaleX).toInt().coerceIn(0, fpSize - 1)
+                                if (fpKeep!![fpxIdx] < 0.85f || (fpHairRef != null && fpHairRef[fpxIdx] > 0.25f)) {
+                                    sx += 2
+                                    continue
+                                }
+                            }
+                            val px = fgPixels[rOff + sx]
+                            val pr = Color.red(px).toFloat()
+                            val pg = Color.green(px).toFloat()
+                            val pb = Color.blue(px).toFloat()
+                            val cb = 128f - 0.168736f * pr - 0.331264f * pg + 0.5f * pb
+                            val cr = 128f + 0.5f * pr - 0.418688f * pg - 0.081312f * pb
+                            if (pr > 68f && cb in 77f..127f && cr in 133f..173f && pr > pg + 4f && pr > pb + 10f) {
+                                srSum += pr
+                                sgSum += pg
+                                sbSum += pb
+                                sCnt++
+                            }
+                            sx += 2
                         }
-                        sx += 2
+                        sy += 2
                     }
-                    sy += 2
+                    if (sCnt >= 18) {
+                        skinR = (srSum / sCnt).toFloat()
+                        skinG = (sgSum / sCnt).toFloat()
+                        skinB = (sbSum / sCnt).toFloat()
+                    }
+                    return sCnt
                 }
-                if (sCnt >= 20) {
-                    skinR = (srSum / sCnt).toFloat()
-                    skinG = (sgSum / sCnt).toFloat()
-                    skinB = (sbSum / sCnt).toFloat()
+                val gotNeck = sampleSkinRegion(chinPx - fHPx * 0.10f, chinPx + fHPx * 0.14f, fWPx * 0.24f, fpKeep != null)
+                if (gotNeck < 18) {
+                    sampleSkinRegion(chinPx - fHPx * 0.30f, chinPx + fHPx * 0.05f, fWPx * 0.24f, false)
                 }
             }
+            val skinY = 0.299f * skinR + 0.587f * skinG + 0.114f * skinB
+            val skinCb = 128f - 0.168736f * skinR - 0.331264f * skinG + 0.5f * skinB
+            val skinCr = 128f + 0.5f * skinR - 0.418688f * skinG - 0.081312f * skinB
 
-            // Thông số mặt nạ giải phẫu Đầu + Tóc + Hàm + Cổ thật (tỉ lệ cổ học sinh thon gọn, cắt sạch cổ áo cũ/ghế sau tai)
+            val collarTargetY = placement?.collarTargetY ?: (chinPx + fHPx * 0.22f)
+            val collarHalfOpenPx = placement?.collarHalfOpenPx ?: (fWPx * 0.36f)
+
             val headRx = fWPx * (if (detectedIsFemale) 0.92f else 0.68f)
             val headRy = fHPx * 0.86f
             val headCy = fCyPx - fHPx * 0.12f
@@ -16465,61 +17215,143 @@ class IdPhotoStudioActivity : ComponentActivity() {
             val upperCutY = chinPx - fHPx * (if (detectedIsFemale) 0.20f else 0.30f)
             val upperFadeH = max(10f, fHPx * (if (detectedIsFemale) 0.18f else 0.12f))
 
-            val neckTopW = fWPx * (if (detectedIsFemale) 0.31f else 0.355f)
-            val neckBotW = fWPx * (if (detectedIsFemale) 0.54f else 0.62f)
+            val measuredNeckHalfPx = if (measuredNeckHalfWNorm > 0f) measuredNeckHalfWNorm * w else (fWPx * (if (detectedIsFemale) 0.295f else 0.335f))
+            val neckTopW = measuredNeckHalfPx.coerceIn(collarHalfOpenPx * 0.72f, collarHalfOpenPx * 0.96f)
+            val neckBotW = max(neckTopW * 1.38f, collarHalfOpenPx * 1.22f)
             val neckTopY = chinPx - fHPx * 0.14f
-            val neckBotY = chinPx + fHPx * 0.58f
-            val collarTargetY = chinPx + fHPx * (if (detectedIsFemale) 0.24f else 0.22f) + uniformYOffset * h
-            val collarStartY = chinPx + fHPx * 0.02f
-            val neckBaseR = skinR * 0.96f
-            val neckBaseG = skinG * 0.93f
-            val neckBaseB = skinB * 0.90f
+            val neckBotY = collarTargetY + fHPx * effUniform.neckFillDepth
+            val collarStartY = chinPx + fHPx * 0.04f
 
-            val fpKeep = faceParsingKeepMask
-            val fpHairRef = faceParsingHairMask
-            val fpSize = faceParsingSize
-            val fpScaleX = if (fpKeep != null && fpSize > 0) fpSize.toFloat() / w.toFloat() else 0f
-            val fpScaleY = if (fpKeep != null && fpSize > 0) fpSize.toFloat() / h.toFloat() else 0f
+            // Tạo dải màu da theo TỪNG CỘT X từ chính da cổ/cằm thật -> giữ nguyên ánh sáng trái/phải tự nhiên, nối cổ không lộ vệt giả!
+            val colSkinR = FloatArray(w) { skinR }
+            val colSkinG = FloatArray(w) { skinG }
+            val colSkinB = FloatArray(w) { skinB }
+            if (clipOldClothes) {
+                val nxStart = (anchorNeckCx - neckBotW - 4f).roundToInt().coerceIn(0, w - 1)
+                val nxEnd = (anchorNeckCx + neckBotW + 4f).roundToInt().coerceIn(nxStart, w - 1)
+                val scanTop = (chinPx - fHPx * 0.10f).roundToInt().coerceIn(0, h - 1)
+                val scanBot = (collarTargetY + fHPx * 0.04f).roundToInt().coerceIn(scanTop + 1, h)
+                val rawR = FloatArray(w) { skinR }
+                val rawG = FloatArray(w) { skinG }
+                val rawB = FloatArray(w) { skinB }
+                val hasCol = BooleanArray(w)
+                for (x in nxStart..nxEnd) {
+                    var sumR = 0f
+                    var sumG = 0f
+                    var sumB = 0f
+                    var cnt = 0
+                    var y = scanBot - 1
+                    while (y >= scanTop && cnt < 8) {
+                        var keepOk = true
+                        if (fpKeep != null && fpSize > 0) {
+                            val fx = (x * fpScaleX).toInt().coerceIn(0, fpSize - 1)
+                            val fy = (y * fpScaleY).toInt().coerceIn(0, fpSize - 1)
+                            val fIdx = fy * fpSize + fx
+                            if (fpKeep[fIdx] < 0.80f || (fpHairRef != null && fpHairRef[fIdx] > 0.25f)) keepOk = false
+                        }
+                        if (keepOk) {
+                            val px = fgPixels[y * w + x]
+                            val pr = Color.red(px).toFloat()
+                            val pg = Color.green(px).toFloat()
+                            val pb = Color.blue(px).toFloat()
+                            val pY = 0.299f * pr + 0.587f * pg + 0.114f * pb
+                            val pCb = 128f - 0.168736f * pr - 0.331264f * pg + 0.5f * pb
+                            val pCr = 128f + 0.5f * pr - 0.418688f * pg - 0.081312f * pb
+                            val cDist = abs(pCb - skinCb) * 1.15f + abs(pCr - skinCr) * 1.05f
+                            if (pCb in 75f..130f && pCr in 129f..176f && cDist < 22f && abs(pY - skinY) < 62f) {
+                                sumR += pr
+                                sumG += pg
+                                sumB += pb
+                                cnt++
+                            }
+                        }
+                        y -= 2
+                    }
+                    if (cnt >= 2) {
+                        rawR[x] = sumR / cnt
+                        rawG[x] = sumG / cnt
+                        rawB[x] = sumB / cnt
+                        hasCol[x] = true
+                    }
+                }
+                var lastValid = -1
+                for (x in nxStart..nxEnd) {
+                    if (hasCol[x]) lastValid = x
+                    else if (lastValid >= 0) {
+                        rawR[x] = rawR[lastValid] * 0.96f + skinR * 0.04f
+                        rawG[x] = rawG[lastValid] * 0.96f + skinG * 0.04f
+                        rawB[x] = rawB[lastValid] * 0.96f + skinB * 0.04f
+                    }
+                }
+                lastValid = -1
+                for (x in nxEnd downTo nxStart) {
+                    if (hasCol[x]) lastValid = x
+                    else if (lastValid >= 0) {
+                        rawR[x] = rawR[lastValid] * 0.96f + skinR * 0.04f
+                        rawG[x] = rawG[lastValid] * 0.96f + skinG * 0.04f
+                        rawB[x] = rawB[lastValid] * 0.96f + skinB * 0.04f
+                    }
+                }
+                val blurRad = max(8, (neckTopW * 0.18f).roundToInt())
+                for (x in nxStart..nxEnd) {
+                    val x0 = max(nxStart, x - blurRad)
+                    val x1 = min(nxEnd, x + blurRad)
+                    var sR = 0f
+                    var sG = 0f
+                    var sB = 0f
+                    val cnt = (x1 - x0 + 1).toFloat()
+                    for (xx in x0..x1) {
+                        sR += rawR[xx]
+                        sG += rawG[xx]
+                        sB += rawB[xx]
+                    }
+                    colSkinR[x] = sR / cnt
+                    colSkinG[x] = sG / cnt
+                    colSkinB[x] = sB / cnt
+                }
+            }
+
             val scaleX = maskW.toFloat() / w.toFloat()
             val scaleY = maskH.toFloat() / h.toFloat()
+            val hairPreserveCutY = chinPx - fHPx * 0.08f
+            val neckFadeBelowCollarY = collarTargetY + fHPx * 0.04f
             for (y in 0 until h) {
-                val my = (y * scaleY).toInt().coerceIn(0, maskH - 1)
+                val fyMask = y * scaleY
+                val fyFp = y * fpScaleY
                 val rowOff = y * w
-                val mRowOff = my * maskW
                 val yf = y.toFloat()
                 val upperW = ((upperCutY - yf) / upperFadeH).coerceIn(0f, 1f)
-                val neckYMask = (((yf - neckTopY) / 10f).coerceIn(0f, 1f)) * (((neckBotY - yf) / 10f).coerceIn(0f, 1f))
-                val yRat = ((yf - chinPx) / max(1f, fHPx * 0.24f)).coerceIn(0f, 1f)
-                // Cổ thon hơi thắt nhẹ ở giữa cổ, chỉ loe rộng phần cơ vai ẩn dưới lá cổ áo
-                val midPinch = 1f - 0.025f * kotlin.math.sin((yRat * Math.PI).coerceIn(0.0, Math.PI)).toFloat()
-                val flareRat = ((yf - collarStartY) / max(1f, fHPx * 0.26f)).coerceIn(0f, 1f)
-                val curNeckHalfW = neckTopW * midPinch + (neckBotW - neckTopW) * (0.45f * flareRat + 0.55f * flareRat * flareRat)
-                val realNeckHalfW = neckTopW * (1.06f + 0.10f * yRat)
+                val neckYMask = (((yf - neckTopY) / 12f).coerceIn(0f, 1f)) * (((neckBotY - yf) / 14f).coerceIn(0f, 1f))
+                val yRat = ((yf - chinPx) / max(1f, fHPx * 0.28f)).coerceIn(0f, 1f)
+                val midPinch = 1f - 0.02f * kotlin.math.sin((yRat * Math.PI).coerceIn(0.0, Math.PI)).toFloat()
+                val flareRat = ((yf - collarStartY) / max(1f, fHPx * 0.28f)).coerceIn(0f, 1f)
+                val curNeckHalfW = neckTopW * midPinch + (neckBotW - neckTopW) * (0.40f * flareRat + 0.60f * flareRat * flareRat)
+                val realNeckHalfW = neckTopW * (1.04f + 0.06f * yRat)
+                val neckRowCx = fCxPx + (anchorNeckCx - fCxPx) * (0.35f + 0.65f * flareRat)
                 val hy = (yf - headCy) / max(1f, headRy)
                 val jy = (yf - jawCy) / max(1f, jawRy)
+
+                // CHỈ mờ dần cổ thật ở phía DƯỚI mép cổ áo mới -> giữ trọn 100% cổ thật tự nhiên của người dùng!
+                val tBelowCollar = ((yf - neckFadeBelowCollarY) / max(14f, fHPx * 0.14f)).coerceIn(0f, 1f)
+                val belowCollarFade = 1f - (tBelowCollar * tBelowCollar * (3f - 2f * tBelowCollar))
 
                 for (x in 0 until w) {
                     val idx = rowOff + x
                     val xf = x.toFloat()
                     var bg = bgPixels[idx]
 
-                    // Lớp 2 (khi ghép áo): Đệm cổ 3D có bóng đổ cong dưới cằm + bóng mờ 2 bên khối trụ + hạt da siêu mịn
+                    // Lớp 2 (khi ghép áo): Đệm nối cổ dùng đúng sắc độ ánh sáng theo từng cột X của cổ thật (chỉ lộ ra khi cổ thật bị áo cũ che hoặc ở khe cổ V sâu)
                     if (clipOldClothes && neckYMask > 0.01f) {
-                        val dxNeck = abs(xf - fCxPx)
-                        val neckXMask = ((curNeckHalfW - dxNeck) / 11f).coerceIn(0f, 1f)
+                        val dxNeck = abs(xf - neckRowCx)
+                        val neckXMask = ((curNeckHalfW - dxNeck) / 10f).coerceIn(0f, 1f)
                         val nAlpha = neckXMask * neckYMask
                         if (nAlpha > 0.01f) {
                             val xRat = (dxNeck / max(1f, curNeckHalfW)).coerceIn(0f, 1f)
-                            // Đường cong bóng đổ dưới cằm (giữa cằm thấp nhất, 2 bên hàm cong lên)
-                            val chinCurveY = chinPx - fHPx * 0.055f * (xRat * xRat)
-                            val distUnderChin = ((yf - chinCurveY) / max(1f, fHPx * 0.16f)).coerceIn(0f, 1f)
-                            val curvedChinShadow = 0.80f + 0.20f * kotlin.math.sqrt(distUnderChin.toDouble()).toFloat()
-                            val cylShade = 1f - 0.14f * xRat * xRat
-                            val shade = curvedChinShadow * cylShade
-                            val grain = ((((x * 73856093) xor (y * 19349663)) and 0xFF) / 255f - 0.5f) * 4.5f
-                            val nr = (neckBaseR * shade + grain).coerceIn(0f, 255f)
-                            val ng = (neckBaseG * shade + grain).coerceIn(0f, 255f)
-                            val nb = (neckBaseB * shade + grain).coerceIn(0f, 255f)
+                            val cylShade = 1f - 0.055f * xRat * xRat
+                            val grain = ((((x * 73856093) xor (y * 19349663)) and 0xFF) / 255f - 0.5f) * 3.0f
+                            val nr = (colSkinR[x] * cylShade + grain).coerceIn(0f, 255f)
+                            val ng = (colSkinG[x] * cylShade + grain).coerceIn(0f, 255f)
+                            val nb = (colSkinB[x] * cylShade + grain).coerceIn(0f, 255f)
                             if (nAlpha >= 0.99f) {
                                 bg = Color.rgb(nr.roundToInt(), ng.roundToInt(), nb.roundToInt())
                             } else {
@@ -16534,37 +17366,56 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         }
                     }
 
-                    // Lớp 3: Tách giữ nguyên Đầu + Tóc + Tai + Cằm + Da cổ thật
-                    val mx = (x * scaleX).toInt().coerceIn(0, maskW - 1)
-                    var a = mask[mRowOff + mx]
+                    // Lớp 3: Nội suy song tuyến (Bilinear) mặt nạ MODNet để từng sợi tóc mượt, không răng cưa
+                    val rawSample = sampleBilinear(mask, maskW, maskH, x * scaleX, fyMask)
+                    val rawMaskAlpha = when {
+                        rawSample <= 0.035f -> 0f
+                        rawSample >= 0.965f -> 1f
+                        else -> (rawSample - 0.035f) / 0.93f
+                    }
+                    var a = rawMaskAlpha
                     if (a <= 0.01f) continue
                     if (clipOldClothes) {
                         if (fpKeep != null && fpSize > 0) {
-                            // AI Face Parsing (SegFormer-B0 19 lớp): cắt chính xác 100% áo cũ/tựa ghế, giữ trọn tóc/tai/cổ/kính thật
-                            val fpxIdx = (y * fpScaleY).toInt().coerceIn(0, fpSize - 1) * fpSize + (x * fpScaleX).toInt().coerceIn(0, fpSize - 1)
-                            var semKeep = fpKeep[fpxIdx]
-                            val isHairHere = (fpHairRef != null && fpHairRef[fpxIdx] > 0.30f)
-                            // Dưới cằm: lọc bỏ viền cổ áo gốc màu lạ (vàng/xanh/đen) lỡ bị nhận nhầm là cổ để đệm da cổ 3D thay thế mịn màng
-                            if (semKeep > 0.05f && !isHairHere && yf > chinPx + fHPx * 0.01f) {
-                                val fpx = fgPixels[idx]
-                                val pr = Color.red(fpx).toFloat()
-                                val pg = Color.green(fpx).toFloat()
-                                val pb = Color.blue(fpx).toFloat()
-                                val sDist = abs(pr - skinR) * 0.45f + abs(pg - skinG) * 0.35f + abs(pb - skinB) * 0.25f
-                                val okSkin = pr > 64f && pr > pg + 2f && pr > pb + 8f && sDist < 52f
-                                if (!okSkin) {
-                                    val cRat = ((yf - (chinPx + fHPx * 0.01f)) / max(8f, fHPx * 0.07f)).coerceIn(0f, 1f)
-                                    val sKeep = ((56f - sDist) / 22f).coerceIn(0f, 1f)
-                                    semKeep *= (1f - cRat) + cRat * sKeep
+                            val fxFp = x * fpScaleX
+                            if (yf < hairPreserveCutY) {
+                                // Phía trên hàm/cằm: GIỮ NGUYÊN 100% alpha từng sợi tóc của MODNet, chỉ trừ nếu có cổ áo cao (class 16)
+                                val clothVal = if (fpClothRef != null) sampleBilinear(fpClothRef, fpSize, fpSize, fxFp, fyFp) else 0f
+                                if (clothVal > 0.35f) {
+                                    val clothKeep = (1f - (clothVal - 0.35f) / 0.45f).coerceIn(0f, 1f)
+                                    a *= clothKeep
+                                    if (a <= 0.01f) continue
                                 }
+                            } else {
+                                // Vùng hàm - cổ - vai: dùng SegFormer nội suy song tuyến để cắt sạch áo cũ, giữ nguyên 100% cổ thật + tóc dài
+                                var semKeep = sampleBilinear(fpKeep, fpSize, fpSize, fxFp, fyFp)
+                                val isHairHere = (fpHairRef != null && sampleBilinear(fpHairRef, fpSize, fpSize, fxFp, fyFp) > 0.25f)
+                                if (semKeep > 0.04f && !isHairHere && yf > chinPx - fHPx * 0.01f) {
+                                    val fpx = fgPixels[idx]
+                                    val pr = Color.red(fpx).toFloat()
+                                    val pg = Color.green(fpx).toFloat()
+                                    val pb = Color.blue(fpx).toFloat()
+                                    val pY = 0.299f * pr + 0.587f * pg + 0.114f * pb
+                                    val pCb = 128f - 0.168736f * pr - 0.331264f * pg + 0.5f * pb
+                                    val pCr = 128f + 0.5f * pr - 0.418688f * pg - 0.081312f * pb
+                                    val chromaDist = abs(pCb - skinCb) * 1.15f + abs(pCr - skinCr) * 1.05f
+                                    val lumaDist = abs(pY - skinY)
+                                    val okSkin = pCb in 75f..130f && pCr in 129f..176f && chromaDist < 24f && lumaDist < 70f
+                                    val cRat = ((yf - (chinPx - fHPx * 0.01f)) / max(8f, fHPx * 0.06f)).coerceIn(0f, 1f)
+                                    if (!okSkin) {
+                                        val sKeep = ((26f - chromaDist) / 10f).coerceIn(0f, 1f) * ((76f - lumaDist) / 24f).coerceIn(0f, 1f)
+                                        semKeep *= (1f - cRat) + cRat * sKeep
+                                    }
+                                    val dxSide = abs(xf - neckRowCx)
+                                    if (dxSide > realNeckHalfW * 0.96f) {
+                                        val sideClip = ((realNeckHalfW * 1.12f - dxSide) / max(8f, realNeckHalfW * 0.18f)).coerceIn(0f, 1f)
+                                        semKeep *= (1f - cRat) + cRat * sideClip
+                                    }
+                                    semKeep *= belowCollarFade
+                                }
+                                a *= semKeep
+                                if (a <= 0.01f) continue
                             }
-                            // Ở phần thấp dưới cổ áo: làm mờ mềm để nối mượt vào áo đồng phục mới
-                            if (yf > collarTargetY + fHPx * 0.14f) {
-                                val botFade = (1f - (yf - (collarTargetY + fHPx * 0.14f)) / max(10f, fHPx * 0.14f)).coerceIn(0f, 1f)
-                                semKeep *= botFade
-                            }
-                            a *= semKeep
-                            if (a <= 0.01f) continue
                         } else {
                             // Fallback giải phẫu khi chưa tải model Face Parsing
                             val hx = (xf - fCxPx) / max(1f, headRx)
@@ -16577,20 +17428,24 @@ class IdPhotoStudioActivity : ComponentActivity() {
                             val pr = Color.red(fpx).toFloat()
                             val pg = Color.green(fpx).toFloat()
                             val pb = Color.blue(fpx).toFloat()
-                            val skinDist = abs(pr - skinR) * 0.45f + abs(pg - skinG) * 0.35f + abs(pb - skinB) * 0.25f
-                            val isStrictSkin = pr > 64f && pr > pg + 4f && pg > pb + 1f && pr > pb + 10f && skinDist < 48f
+                            val pY = 0.299f * pr + 0.587f * pg + 0.114f * pb
+                            val pCb = 128f - 0.168736f * pr - 0.331264f * pg + 0.5f * pb
+                            val pCr = 128f + 0.5f * pr - 0.418688f * pg - 0.081312f * pb
+                            val chromaDist = abs(pCb - skinCb) * 1.15f + abs(pCr - skinCr) * 1.05f
+                            val lumaDist = abs(pY - skinY)
+                            val isStrictSkin = pCb in 75f..130f && pCr in 129f..176f && chromaDist < 22f && lumaDist < 66f
 
-                            if (yf > chinPx - fHPx * 0.05f) {
-                                val underChinRat = ((yf - (chinPx - fHPx * 0.05f)) / max(1f, fHPx * 0.08f)).coerceIn(0f, 1f)
-                                val skinKeep = if (isStrictSkin) ((48f - skinDist) / 20f).coerceIn(0f, 1f) else 0f
+                            if (yf > chinPx - fHPx * 0.04f) {
+                                val underChinRat = ((yf - (chinPx - fHPx * 0.04f)) / max(1f, fHPx * 0.08f)).coerceIn(0f, 1f)
+                                val skinKeep = if (isStrictSkin) ((24f - chromaDist) / 10f).coerceIn(0f, 1f) else 0f
                                 headKeep *= (1f - underChinRat) + underChinRat * skinKeep
                             }
 
                             if (neckYMask > 0.05f && headKeep < 0.99f && isStrictSkin) {
-                                val dxReal = abs(xf - fCxPx)
-                                val realNeckCorridor = ((realNeckHalfW - dxReal) / 14f).coerceIn(0f, 1f) * neckYMask
+                                val dxReal = abs(xf - neckRowCx)
+                                val realNeckCorridor = ((realNeckHalfW - dxReal) / 12f).coerceIn(0f, 1f) * neckYMask * belowCollarFade
                                 if (realNeckCorridor > 0.05f) {
-                                    val skinWeight = ((48f - skinDist) / 20f).coerceIn(0f, 1f)
+                                    val skinWeight = ((24f - chromaDist) / 10f).coerceIn(0f, 1f)
                                     headKeep = max(headKeep, realNeckCorridor * skinWeight)
                                 }
                             }
@@ -16606,24 +17461,24 @@ class IdPhotoStudioActivity : ComponentActivity() {
                         var fr = Color.red(fg).toFloat()
                         var fgG = Color.green(fg).toFloat()
                         var fbC = Color.blue(fg).toFloat()
-                        // Khử viền màu nền cũ (Foreground Color Decontamination) trên các điểm ảnh mép tóc bán trong suốt
-                        if (a in 0.04f..0.88f) {
+                        // Khử viền sáng/xám của nền cũ ở mép tóc bán trong suốt (mở rộng ±6px, ưu tiên kéo về màu tóc tối bên trong)
+                        if (rawMaskAlpha in 0.04f..0.90f && (!clipOldClothes || yf < chinPx)) {
                             var sR = 0f
                             var sG = 0f
                             var sB = 0f
                             var sW = 0f
-                            var dyD = -4
-                            while (dyD <= 4) {
+                            var dyD = -6
+                            while (dyD <= 6) {
                                 val nyD = y + dyD
                                 if (nyD in 0 until h) {
                                     val nMy = (nyD * scaleY).toInt().coerceIn(0, maskH - 1) * maskW
                                     val nRow = nyD * w
-                                    var dxD = -4
-                                    while (dxD <= 4) {
+                                    var dxD = -6
+                                    while (dxD <= 6) {
                                         val nxD = x + dxD
                                         if (nxD in 0 until w) {
                                             val na = mask[nMy + (nxD * scaleX).toInt().coerceIn(0, maskW - 1)]
-                                            if (na >= 0.90f) {
+                                            if (na >= 0.92f) {
                                                 val np = fgPixels[nRow + nxD]
                                                 sR += Color.red(np)
                                                 sG += Color.green(np)
@@ -16637,10 +17492,16 @@ class IdPhotoStudioActivity : ComponentActivity() {
                                 dyD += 2
                             }
                             if (sW >= 1f) {
-                                val deStr = ((0.88f - a) / 0.84f).coerceIn(0f, 0.85f)
-                                fr = fr * (1f - deStr) + (sR / sW) * deStr
-                                fgG = fgG * (1f - deStr) + (sG / sW) * deStr
-                                fbC = fbC * (1f - deStr) + (sB / sW) * deStr
+                                val avgR = sR / sW
+                                val avgG = sG / sW
+                                val avgB = sB / sW
+                                val avgLum = 0.299f * avgR + 0.587f * avgG + 0.114f * avgB
+                                val curLum = 0.299f * fr + 0.587f * fgG + 0.114f * fbC
+                                val baseStr = ((0.90f - rawMaskAlpha) / 0.86f).coerceIn(0f, 0.90f)
+                                val deStr = if (avgLum < 105f && curLum > avgLum + 24f) max(baseStr, 0.82f) else baseStr
+                                fr = fr * (1f - deStr) + avgR * deStr
+                                fgG = fgG * (1f - deStr) + avgG * deStr
+                                fbC = fbC * (1f - deStr) + avgB * deStr
                             }
                         }
                         val inv = 1f - a
@@ -16793,28 +17654,55 @@ class IdPhotoStudioActivity : ComponentActivity() {
         return presets[autoUniformIndex % presets.size]
     }
 
-    private fun drawStudentUniform(canvas: Canvas, w: Float, h: Float, face: RectF) {
-        val effMode = resolveEffectiveUniform()
-        val uniformBmp = loadUniformBitmap(effMode.assetFile) ?: return
+    private data class UniformPlacement(
+        val neckCenterX: Float,
+        val shirtDrawCx: Float,
+        val collarTargetY: Float,
+        val collarTopY: Float,
+        val targetShirtW: Float,
+        val targetShirtH: Float,
+        val collarHalfOpenPx: Float
+    )
+
+    private fun computeUniformPlacement(
+        effMode: UniformMode,
+        uniformBmp: Bitmap?,
+        w: Float,
+        h: Float,
+        face: RectF
+    ): UniformPlacement {
         val faceCx = face.centerX() * w
         val faceW = face.width() * w
         val faceH = face.height() * h
         val chinY = face.bottom * h
 
-        // Kết hợp độ rộng vai thật đo từ AI mask với tỉ lệ giải phẫu chuẩn học sinh (nam/nữ)
         val (_, realShoulderW) = measureMaskShoulders(face, w, h)
-        val anatW = faceW * (if (detectedIsFemale) 2.75f else 3.00f)
-        val blendedW = (anatW * 0.72f + realShoulderW * 0.28f).coerceIn(w * 0.98f, w * 1.28f) * uniformScale
-        val bmpAspect = uniformBmp.height.toFloat() / max(1f, uniformBmp.width.toFloat())
+        val anatW = faceW * (if (detectedIsFemale) 2.75f else 3.00f) * effMode.widthScale
+        var targetShirtW = (anatW * 0.76f + realShoulderW * effMode.widthScale * 0.24f).coerceIn(w * 0.96f, w * 1.30f)
 
-        // Căn đúng khuyết cổ V của từng mẫu áo (effMode.collarDip) vào đúng chân cổ tự nhiên dưới cằm
-        val cx = faceCx + uniformXOffset * w
-        val collarTargetY = chinY + faceH * (if (detectedIsFemale) 0.24f else 0.22f) + uniformYOffset * h
-        var targetShirtW = blendedW
+        // Tự động căn độ rộng cổ áo khớp với cổ thật đo từ AI Face Parsing (tránh cổ quá chật hoặc quá rộng khi đổi mẫu áo)
+        if (measuredNeckHalfWNorm > 0f && effMode.collarOpenW > 0.10f) {
+            val realNeckW = measuredNeckHalfWNorm * 2f * w
+            val minShirtWForNeck = (realNeckW * 1.08f) / effMode.collarOpenW
+            val maxShirtWForNeck = (realNeckW * 1.52f) / effMode.collarOpenW
+            targetShirtW = targetShirtW.coerceIn(
+                minShirtWForNeck.coerceAtMost(w * 1.32f),
+                max(minShirtWForNeck, maxShirtWForNeck).coerceAtLeast(w * 0.96f)
+            )
+        }
+        targetShirtW *= uniformScale
+
+        val bmpAspect = if (uniformBmp != null && uniformBmp.width > 0) {
+            uniformBmp.height.toFloat() / uniformBmp.width.toFloat()
+        } else {
+            384f / 600f
+        }
+
+        val genderDropBonus = if (detectedIsFemale) 0.02f else 0f
+        val collarTargetY = chinY + faceH * (effMode.neckDropFactor + genderDropBonus) + uniformYOffset * h
         var targetShirtH = targetShirtW * bmpAspect
         var collarTopY = collarTargetY - targetShirtH * effMode.collarDip
 
-        // Đảm bảo gấu áo luôn chạm kín mép dưới ảnh thẻ mà không làm biến dạng tỉ lệ
         if (collarTopY + targetShirtH < h + 8f) {
             val neededBelowCollar = (h + 8f) - collarTargetY
             val denom = max(0.35f, 1f - effMode.collarDip)
@@ -16823,35 +17711,67 @@ class IdPhotoStudioActivity : ComponentActivity() {
             collarTopY = collarTargetY - targetShirtH * effMode.collarDip
         }
 
-        // Bóng tiếp xúc mềm giữa cổ áo và da cổ (ambient occlusion) giúp áo trông như đang mặc thật
-        val aoRadius = max(16f, faceW * 0.38f)
+        // Bám trục cổ thật (kết hợp tâm mặt + tâm cổ đo từ AI) và bù lệch tâm riêng của từng file PNG áo
+        val autoNeckCx = if (measuredNeckCxNorm > 0f) {
+            (faceCx * 0.45f + measuredNeckCxNorm * w * 0.55f)
+        } else {
+            faceCx
+        }
+        val neckCenterX = autoNeckCx + uniformXOffset * w
+        val shirtDrawCx = neckCenterX + (0.5f - effMode.collarCenterX) * targetShirtW
+        val collarHalfOpenPx = targetShirtW * effMode.collarOpenW * 0.5f
+
+        return UniformPlacement(
+            neckCenterX = neckCenterX,
+            shirtDrawCx = shirtDrawCx,
+            collarTargetY = collarTargetY,
+            collarTopY = collarTopY,
+            targetShirtW = targetShirtW,
+            targetShirtH = targetShirtH,
+            collarHalfOpenPx = collarHalfOpenPx
+        )
+    }
+
+    private fun drawStudentUniform(canvas: Canvas, w: Float, h: Float, face: RectF) {
+        val effMode = resolveEffectiveUniform()
+        val uniformBmp = loadUniformBitmap(effMode.assetFile) ?: return
+        val faceW = face.width() * w
+        val faceH = face.height() * h
+        val p = computeUniformPlacement(effMode, uniformBmp, w, h, face)
+
+        // Bóng tiếp xúc tông ấm cực nhẹ sát mép cổ áo
+        val aoRadius = max(14f, faceW * 0.28f)
         val aoPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             shader = RadialGradient(
-                cx, collarTargetY - faceH * 0.02f, aoRadius,
-                intArrayOf(0x360F172A, 0x180F172A, 0x000F172A),
+                p.neckCenterX, p.collarTargetY + faceH * 0.02f, aoRadius,
+                intArrayOf(0x1426160D, 0x0826160D, 0x0026160D),
                 floatArrayOf(0f, 0.55f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
         canvas.drawOval(
-            RectF(cx - aoRadius * 1.15f, collarTargetY - aoRadius * 0.45f, cx + aoRadius * 1.15f, collarTargetY + aoRadius * 0.55f),
+            RectF(
+                p.neckCenterX - aoRadius * 1.05f,
+                p.collarTargetY - aoRadius * 0.20f,
+                p.neckCenterX + aoRadius * 1.05f,
+                p.collarTargetY + aoRadius * 0.50f
+            ),
             aoPaint
         )
 
         canvas.save()
         if (abs(uniformRotationDeg) > 0.1f) {
-            canvas.rotate(uniformRotationDeg, cx, collarTargetY)
+            canvas.rotate(uniformRotationDeg, p.neckCenterX, p.collarTargetY)
         }
 
         val dstRect = RectF(
-            cx - targetShirtW / 2f,
-            collarTopY,
-            cx + targetShirtW / 2f,
-            collarTopY + targetShirtH
+            p.shirtDrawCx - p.targetShirtW / 2f,
+            p.collarTopY,
+            p.shirtDrawCx + p.targetShirtW / 2f,
+            p.collarTopY + p.targetShirtH
         )
 
         val shirtPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        // Đồng bộ nhẹ ánh sáng & nhiệt độ màu của áo theo ảnh gốc (giữ áo trắng luôn trong trẻo)
         val extraBright = ((if (autoEnhanceEnabled) detectedAutoOffset * 0.18f else 0f) + manualBrightness * 0.32f).coerceIn(-10f, 16f)
         val sWarmR = (manualWarmth * 0.25f).coerceIn(-6f, 6f)
         val sWarmB = (-manualWarmth * 0.25f).coerceIn(-6f, 6f)
@@ -16902,15 +17822,15 @@ class IdPhotoStudioActivity : ComponentActivity() {
             var touched = false
             for (ry in 0 until rh) {
                 val y = yStart + ry
-                val mOff = (y * mScaleY).toInt().coerceIn(0, mH - 1) * mW
-                val fOff = (y * fScaleY).toInt().coerceIn(0, fpSz - 1) * fpSz
+                val fyM = y * mScaleY
+                val fyF = y * fScaleY
                 val rOff = ry * w
                 for (x in 0 until w) {
-                    val ha = fpHair[fOff + (x * fScaleX).toInt().coerceIn(0, fpSz - 1)]
-                    if (ha <= 0.12f) continue
-                    val ma = mask[mOff + (x * mScaleX).toInt().coerceIn(0, mW - 1)]
-                    val alpha = (ha * ma).coerceIn(0f, 0.96f)
-                    if (alpha <= 0.05f) continue
+                    val ha = sampleBilinear(fpHair, fpSz, fpSz, x * fScaleX, fyF)
+                    if (ha <= 0.10f) continue
+                    val ma = sampleBilinear(mask, mW, mH, x * mScaleX, fyM)
+                    val alpha = (ha * ma).coerceIn(0f, 0.98f)
+                    if (alpha <= 0.04f) continue
                     val sp = srcPx[rOff + x]
                     val op = outPx[rOff + x]
                     val inv = 1f - alpha

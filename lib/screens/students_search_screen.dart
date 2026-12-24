@@ -24,6 +24,7 @@ class StudentsSearchScreen extends StatefulWidget {
   })? onSearchOnlineScoped;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
       onGetDetailOnline;
+  final Future<Map<String, dynamic>> Function()? onFetchTeacherPhotos;
 
   const StudentsSearchScreen({
     super.key,
@@ -33,6 +34,7 @@ class StudentsSearchScreen extends StatefulWidget {
     required this.onSearchOnline,
     this.onSearchOnlineScoped,
     required this.onGetDetailOnline,
+    this.onFetchTeacherPhotos,
   });
 
   @override
@@ -653,6 +655,7 @@ class _StudentsSearchScreenState extends State<StudentsSearchScreen> {
       builder: (ctx) {
         return _FaceIndexSheet(
           allStudents: widget.data.students,
+          onFetchTeacherPhotos: widget.onFetchTeacherPhotos,
           initialClass: _selectedClass,
           autoScanHint: autoScanHint,
           onSyncStudentsList: widget.onSyncStudents,
@@ -3326,6 +3329,7 @@ class _FaceIndexSheet extends StatefulWidget {
       onSearchOnline;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
       onGetDetailOnline;
+  final Future<Map<String, dynamic>> Function()? onFetchTeacherPhotos;
   final void Function(int count) onCountChanged;
 
   const _FaceIndexSheet({
@@ -3335,6 +3339,7 @@ class _FaceIndexSheet extends StatefulWidget {
     required this.onSyncStudentsList,
     required this.onSearchOnline,
     required this.onGetDetailOnline,
+    this.onFetchTeacherPhotos,
     required this.onCountChanged,
   });
 
@@ -3345,6 +3350,7 @@ class _FaceIndexSheet extends StatefulWidget {
 class _FaceIndexSheetState extends State<_FaceIndexSheet> {
   String _targetClass = 'ALL';
   int _storedCount = 0;
+  int _storedTeacherCount = 0;
   bool _autoSyncEnabled = true;
   String _localWarning = '';
 
@@ -3358,15 +3364,37 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
   Future<void> _loadCount() async {
     final map = await FaceRecognitionService.instance.loadAll();
     final autoOn = await FaceRecognitionService.instance.isAutoSyncEnabled();
+    final gvCnt = map.values.where(FaceRecognitionService.isTeacherEntry).length;
     if (!mounted) return;
     setState(() {
       _storedCount = map.length;
+      _storedTeacherCount = gvCnt;
       _autoSyncEnabled = autoOn;
     });
     widget.onCountChanged(map.length);
   }
 
   void _startIndexing() {
+    if (_targetClass == FaceRecognitionService.teacherClassTag) {
+      if (widget.onFetchTeacherPhotos == null) {
+        setState(() {
+          _localWarning = 'Chưa kết nối phiên đăng nhập vnEdu để tải ảnh giáo viên.';
+        });
+        return;
+      }
+      setState(() => _localWarning = '');
+      FaceRecognitionService.instance
+          .indexTeachersFromBridge(
+        onFetchTeacherPhotos: widget.onFetchTeacherPhotos!,
+        isManual: true,
+        updateBgNotifier: true,
+      )
+          .then((_) {
+        if (mounted) _loadCount();
+      });
+      return;
+    }
+
     final targets = widget.allStudents.where((s) {
       if (_targetClass == 'ALL') return true;
       return s.lop == _targetClass;
@@ -3382,12 +3410,18 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
 
     setState(() => _localWarning = '');
     // Chạy bền bỉ trong singleton — không bị hủy khi đóng bảng hay chuyển sang mục khác
-    FaceRecognitionService.instance.startBackgroundAutoSync(
+    FaceRecognitionService.instance
+        .startBackgroundAutoSync(
       students: targets,
       onSearchOnline: widget.onSearchOnline,
       onGetDetailOnline: widget.onGetDetailOnline,
+      onFetchTeacherPhotos: widget.onFetchTeacherPhotos,
+      includeTeachers: _targetClass == 'ALL',
       isManual: true,
-    );
+    )
+        .then((_) {
+      if (mounted) _loadCount();
+    });
   }
 
   Future<void> _clearAllFaces() async {
@@ -3424,7 +3458,9 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
     final cs = Theme.of(context).colorScheme;
     final classes = widget.allStudents.map((s) => s.lop).toSet().toList()
       ..sort();
-    if (_targetClass != 'ALL' && !classes.contains(_targetClass)) {
+    if (_targetClass != 'ALL' &&
+        _targetClass != FaceRecognitionService.teacherClassTag &&
+        !classes.contains(_targetClass)) {
       _targetClass = 'ALL';
     }
     final targetCount = _targetClass == 'ALL'
@@ -3502,7 +3538,9 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
                     const SizedBox(width: 10),
                     Expanded(
                       child: Text(
-                        'Đã lưu offline: $storedCount khuôn mặt học sinh',
+                        _storedTeacherCount > 0
+                            ? 'Đã lưu offline: ${(storedCount - _storedTeacherCount).clamp(0, storedCount)} HS • $_storedTeacherCount GV'
+                            : 'Đã lưu offline: $storedCount khuôn mặt học sinh',
                         style: const TextStyle(
                             fontWeight: FontWeight.w700, fontSize: 13.5),
                       ),
@@ -3575,10 +3613,22 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
                         padding: const EdgeInsets.only(right: 6),
                         child: ChoiceChip(
                           selected: _targetClass == 'ALL',
-                          label: Text('Tất cả (${widget.allStudents.length})'),
+                          label: Text('Tất cả (${widget.allStudents.length} HS + GV)'),
                           onSelected: indexing
                               ? null
                               : (_) => setState(() => _targetClass = 'ALL'),
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          selected: _targetClass == FaceRecognitionService.teacherClassTag,
+                          label: Text(_storedTeacherCount > 0
+                              ? '👨‍🏫 Giáo viên ($_storedTeacherCount)'
+                              : '👨‍🏫 Giáo viên'),
+                          onSelected: indexing
+                              ? null
+                              : (_) => setState(() => _targetClass = FaceRecognitionService.teacherClassTag),
                         ),
                       ),
                       ...classes.map(
@@ -3649,9 +3699,11 @@ class _FaceIndexSheetState extends State<_FaceIndexSheet> {
                             icon:
                                 const Icon(Icons.download_for_offline_outlined),
                             label: Text(
-                              _targetClass == 'ALL'
-                                  ? 'Đồng bộ ảnh ($targetCount HS)'
-                                  : 'Đồng bộ lớp $_targetClass ($targetCount)',
+                              _targetClass == FaceRecognitionService.teacherClassTag
+                                  ? 'Đồng bộ ảnh Giáo viên'
+                                  : (_targetClass == 'ALL'
+                                      ? 'Đồng bộ ảnh ($targetCount HS + GV)'
+                                      : 'Đồng bộ lớp $_targetClass ($targetCount)'),
                               overflow: TextOverflow.ellipsis,
                             ),
                           ),

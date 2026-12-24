@@ -276,6 +276,13 @@ class FaceBgSyncState {
 }
 
 class FaceRecognitionService {
+  static const String teacherClassTag = 'Giáo viên';
+
+  static bool isTeacherEntry(FaceEmbeddingEntry e) {
+    final l = e.lop.trim().toLowerCase();
+    return l == 'giáo viên' || l == 'giao vien' || l == 'gv';
+  }
+
   FaceRecognitionService._();
   static final FaceRecognitionService instance = FaceRecognitionService._();
 
@@ -1373,6 +1380,113 @@ class FaceRecognitionService {
   }
 
     /// Tải & cập nhật dữ liệu khuôn mặt học sinh chạy bền bỉ ở chế độ nền (không bị hủy khi đóng hộp thoại hay chuyển tab).
+  /// Đồng bộ ảnh đại diện giáo viên từ vnEdu vào kho khuôn mặt (gắn nhóm 'Giáo viên').
+  Future<({int totalTeachers, int withPhoto, int newlyIndexed, String error})>
+      indexTeachersFromBridge({
+    required Future<Map<String, dynamic>> Function() onFetchTeacherPhotos,
+    bool isManual = false,
+    bool updateBgNotifier = true,
+  }) async {
+    if (!Platform.isAndroid) {
+      return (totalTeachers: 0, withPhoto: 0, newlyIndexed: 0, error: '');
+    }
+    if (updateBgNotifier) {
+      final curStore = await loadAll();
+      bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
+        isRunning: true,
+        done: 0,
+        total: 1,
+        indexedCount: curStore.length,
+        currentName: 'Giáo viên toàn trường',
+        statusMessage: 'Đang tải danh sách & ảnh giáo viên từ vnEdu...',
+      );
+    }
+    try {
+      final rawRes = await onFetchTeacherPhotos();
+      final res = (rawRes['result'] is Map)
+          ? Map<String, dynamic>.from(rawRes['result'] as Map)
+          : rawRes;
+      if (res['ok'] != true) {
+        final err = (res['error'] ?? 'Không tải được danh sách giáo viên từ vnEdu.').toString();
+        if (updateBgNotifier) {
+          final curStore = await loadAll();
+          bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
+            isRunning: false,
+            indexedCount: curStore.length,
+            currentName: '',
+            statusMessage: isManual ? err : '',
+          );
+        }
+        return (totalTeachers: 0, withPhoto: 0, newlyIndexed: 0, error: err);
+      }
+      final rawList = (res['teachers'] is List) ? (res['teachers'] as List) : const [];
+      final batch = <({String hoTen, String lop, Uint8List bytes, String photoUrl})>[];
+      for (final item in rawList) {
+        if (item is! Map) continue;
+        final hoTen = (item['hoTen'] ?? '').toString().trim();
+        final dataUri = (item['photoDataUri'] ?? '').toString().trim();
+        final photoUrl = (item['photoUrl'] ?? '').toString().trim();
+        if (hoTen.isEmpty || dataUri.isEmpty) continue;
+        final comma = dataUri.indexOf(',');
+        if (comma <= 0) continue;
+        try {
+          final bytes = base64Decode(dataUri.substring(comma + 1));
+          if (bytes.length < 100) continue;
+          await StudentAvatarCache.instance.saveBytes(
+            hoTen: hoTen,
+            lop: teacherClassTag,
+            bytes: bytes,
+            photoUrl: photoUrl,
+          );
+          batch.add((
+            hoTen: hoTen,
+            lop: teacherClassTag,
+            bytes: bytes,
+            photoUrl: photoUrl,
+          ));
+        } catch (_) {}
+      }
+      int added = 0;
+      if (batch.isNotEmpty) {
+        added = await indexBatchFromBytesIfMissing(batch);
+      }
+      final updatedStore = await loadAll();
+      final gvCount = updatedStore.values.where(isTeacherEntry).length;
+      if (updateBgNotifier) {
+        bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
+          isRunning: false,
+          done: batch.length,
+          total: batch.length,
+          newlyIndexed: added,
+          indexedCount: updatedStore.length,
+          indexedKeys: Set<String>.unmodifiable(updatedStore.keys),
+          currentName: '',
+          statusMessage: batch.isEmpty
+              ? 'Đã quét ${rawList.length} giáo viên trên vnEdu (chưa có giáo viên nào gắn ảnh đại diện).'
+              : 'Đã đồng bộ ảnh giáo viên: thêm mới $added GV (tổng đang lưu $gvCount GV trong kho).',
+        );
+      }
+      return (
+        totalTeachers: rawList.length,
+        withPhoto: batch.length,
+        newlyIndexed: added,
+        error: '',
+      );
+    } catch (e) {
+      final err = 'Lỗi tải ảnh giáo viên: $e';
+      if (updateBgNotifier) {
+        final curStore = await loadAll();
+        bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
+          isRunning: false,
+          indexedCount: curStore.length,
+          currentName: '',
+          statusMessage: isManual ? err : '',
+        );
+      }
+      return (totalTeachers: 0, withPhoto: 0, newlyIndexed: 0, error: err);
+    }
+  }
+
   Future<void> startBackgroundAutoSync({
     required List<StudentEntry> students,
     required Future<Map<String, dynamic>> Function(String pattern,
@@ -1380,6 +1494,8 @@ class FaceRecognitionService {
         onSearchOnline,
     required Future<Map<String, dynamic>> Function(Map<String, dynamic> rawItem)
         onGetDetailOnline,
+    Future<Map<String, dynamic>> Function()? onFetchTeacherPhotos,
+    bool includeTeachers = false,
     bool isManual = false,
   }) async {
     if (!Platform.isAndroid) return;
@@ -1429,6 +1545,14 @@ class FaceRecognitionService {
       pending.add(st);
     }
     if (pending.isEmpty) {
+      if (includeTeachers && onFetchTeacherPhotos != null) {
+        await indexTeachersFromBridge(
+          onFetchTeacherPhotos: onFetchTeacherPhotos,
+          isManual: isManual,
+          updateBgNotifier: true,
+        );
+        return;
+      }
       bgSyncNotifier.value = bgSyncNotifier.value.copyWith(
         isRunning: false,
         indexedCount: store.length,
@@ -1568,6 +1692,18 @@ class FaceRecognitionService {
 
       if (unsaved > 0) {
         await saveAll(store, noPhotoCheckedAt: noPhotoMap);
+      }
+      if (!_bgCancelRequested && includeTeachers && onFetchTeacherPhotos != null) {
+        final tRes = await indexTeachersFromBridge(
+          onFetchTeacherPhotos: onFetchTeacherPhotos,
+          isManual: isManual,
+          updateBgNotifier: false,
+        );
+        newlyIndexed += tRes.newlyIndexed;
+        final latest = await loadAll();
+        store
+          ..clear()
+          ..addAll(latest);
       }
     } finally {
       final stopped = _bgCancelRequested;

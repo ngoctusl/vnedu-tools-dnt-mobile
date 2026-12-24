@@ -390,6 +390,7 @@ class BackgroundBridgeService {
         'MOBILE_LBG_LOOKUP_PPCT_BATCH',
         'MOBILE_LBG_SAVE_WEEK',
         'MOBILE_FREE_PERIODS_SCAN',
+        'MOBILE_TEACHERS_FETCH_PHOTOS',
       };
 
       if (action == 'OPEN_OVERTIME_MODAL') {

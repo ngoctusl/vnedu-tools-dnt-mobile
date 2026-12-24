@@ -5013,6 +5013,206 @@
     };
   }
 
+
+  async function teachersFetchPhotos(payload) {
+    const origin = getOrigin();
+    const { token, year, uid, classes } = await getAuthContext();
+    if (!token) {
+      return { ok: false, error: 'Chưa đăng nhập vnEdu hoặc hết phiên làm việc.' };
+    }
+    const capHoc = String((classes && classes[0] && (classes[0].cap_hoc || classes[0].capHoc)) || '2');
+
+    const fetchArr = async (url) => {
+      try {
+        const ctrl = new AbortController();
+        const tm = setTimeout(() => ctrl.abort(), 8000);
+        const resp = await fetch(url, {
+          credentials: 'include',
+          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          signal: ctrl.signal,
+        });
+        clearTimeout(tm);
+        if (!resp.ok) return [];
+        const txt = await resp.text();
+        let data;
+        try { data = JSON.parse(txt); } catch (_) { return []; }
+        if (Array.isArray(data)) return data;
+        for (const k of ['data', 'rows', 'items', 'list', 'result', 'records']) {
+          if (Array.isArray(data?.[k])) return data[k];
+          if (Array.isArray(data?.data?.[k])) return data.data[k];
+        }
+        return [];
+      } catch (_) {
+        return [];
+      }
+    };
+
+    const resolveTeacherPhoto = (obj) => {
+      if (!obj || typeof obj !== 'object') return '';
+      const imgId = _hsCleanStr(obj.image_id || obj.avatar_id || obj.file_id || obj.anh_id);
+      if (imgId && imgId !== '0' && imgId !== '106512') {
+        return `${origin}/v5/file/download/${encodeURIComponent(imgId)}.html`;
+      }
+      const keys = ['avatar', 'anh_dai_dien', 'anh', 'anh_gv', 'anh_cb', 'hinh_anh', 'photo', 'avatar_url', 'image_url', 'url_anh', 'link_anh', 'path_anh', 'image', 'img'];
+      for (const k of keys) {
+        const raw = _hsCleanStr(obj[k]);
+        if (!raw || raw === 'null' || raw.includes('106512') || raw.includes('no-avatar') || raw.includes('default')) continue;
+        let url = raw;
+        if (url.includes('<img')) {
+          const m = url.match(/src=["']([^"']+)["']/i);
+          if (m && m[1]) url = m[1].trim();
+        }
+        if (/^data:image\//i.test(url) || /^https?:\/\//i.test(url)) return url;
+        if (url.startsWith('//')) return `${window.location.protocol}${url}`;
+        if (url.startsWith('/')) return `${origin}${url}`;
+        return `${origin}/v5/${url.replace(/^\/+/, '')}`;
+      }
+      return '';
+    };
+
+    const teacherMap = new Map();
+    const mergeTeacher = (item) => {
+      if (!item || typeof item !== 'object') return;
+      const id = _hsCleanStr(item.id ?? item.giao_vien_id ?? item.gv_id ?? item.can_bo_id ?? item.giaoVienId);
+      const name = _hsCleanStr(item.ho_ten ?? item.hoten ?? item.full_name ?? item.ten_giao_vien ?? item.ten_gv ?? item.ten_can_bo ?? item.name ?? item.ten);
+      if (!name || name.length < 2) return;
+      const key = id && id !== '0' ? `id:${id}` : `name:${name.toLowerCase()}`;
+      const photoUrl = resolveTeacherPhoto(item);
+      const toCm = _hsCleanStr(item.ten_to ?? item.to_chuyen_mon ?? item.ten_to_chuyen_mon ?? item.bo_mon ?? item.mon_day);
+      const cur = teacherMap.get(key);
+      if (!cur) {
+        teacherMap.set(key, { id, hoTen: name, toChuyenMon: toCm, photoUrl, raw: item });
+      } else {
+        if (!cur.photoUrl && photoUrl) cur.photoUrl = photoUrl;
+        if (!cur.toChuyenMon && toCm) cur.toChuyenMon = toCm;
+        if (!cur.id && id) cur.id = id;
+      }
+    };
+
+    const endpoints = [
+      { call: 'edu.giao_vien.getList', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+      { call: 'edu.giao_vien.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+      { call: 'edu.can_bo.getList', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+      { call: 'edu.ho_so_can_bo.getList', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+      { call: 'edu.lich_bao_giang.getGiaoVien', namHoc: year, capHoc, toChuyenMon: '0', diemTruongKHDH: '0', page: '1', start: '0', limit: '1000' },
+      { call: 'edu.gadt.listGiaoVien', nam_hoc: year, to_chuyen_mon_id: '0', page: '1', start: '0', limit: '1000' },
+      { call: 'app.sodaubai.serv.so_dau_bai.getGiaoVien', cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+    ];
+    for (const ep of endpoints) {
+      const qs = new URLSearchParams({
+        ...ep,
+        _dc: String(Date.now()),
+        my_user_id: String(uid || ''),
+        app_nam_hoc: year,
+        my_token: token,
+      });
+      const arr = await fetchArr(`${origin}/v5/?${qs.toString()}`);
+      for (const it of arr) mergeTeacher(it);
+      let hasAnyPhoto = false;
+      for (const v of teacherMap.values()) { if (v.photoUrl) { hasAnyPhoto = true; break; } }
+      if (teacherMap.size >= 5 && hasAnyPhoto) break;
+    }
+
+    const list = Array.from(teacherMap.values());
+    if (list.length === 0) {
+      return { ok: true, teachers: [], totalTeachers: 0, withPhoto: 0 };
+    }
+
+    const missingPhoto = list.filter((t) => !t.photoUrl && t.id && t.id !== '0');
+    if (missingPhoto.length > 0 && missingPhoto.length === list.length) {
+      const detailCalls = [
+        (tid) => ({ call: 'edu.giao_vien.getInfo', id: tid, giao_vien_id: tid }),
+        (tid) => ({ call: 'edu.giao_vien.getInfoById', id: tid, giao_vien_id: tid }),
+        (tid) => ({ call: 'edu.can_bo.getInfo', id: tid, can_bo_id: tid }),
+      ];
+      let workingDetailFn = null;
+      const sample = missingPhoto[0];
+      for (const fn of detailCalls) {
+        const qs = new URLSearchParams({
+          ...fn(sample.id),
+          _dc: String(Date.now()),
+          my_user_id: String(uid || ''),
+          app_nam_hoc: year,
+          my_token: token,
+        });
+        try {
+          const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+            credentials: 'include',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          });
+          if (!resp.ok) continue;
+          const j = JSON.parse(await resp.text());
+          const obj = Array.isArray(j?.data) ? j.data[0] : (j?.data && typeof j.data === 'object' ? j.data : j);
+          const pUrl = resolveTeacherPhoto(obj);
+          if (pUrl) {
+            sample.photoUrl = pUrl;
+            workingDetailFn = fn;
+            break;
+          }
+        } catch (_) {}
+      }
+      if (workingDetailFn) {
+        let idx = 1;
+        const workers = Array.from({ length: 4 }, async () => {
+          while (idx < missingPhoto.length) {
+            const cur = missingPhoto[idx++];
+            try {
+              const qs = new URLSearchParams({
+                ...workingDetailFn(cur.id),
+                _dc: String(Date.now()),
+                my_user_id: String(uid || ''),
+                app_nam_hoc: year,
+                my_token: token,
+              });
+              const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+                credentials: 'include',
+                headers: { 'X-Requested-With': 'XMLHttpRequest' },
+              });
+              if (!resp.ok) continue;
+              const j = JSON.parse(await resp.text());
+              const obj = Array.isArray(j?.data) ? j.data[0] : (j?.data && typeof j.data === 'object' ? j.data : j);
+              const pUrl = resolveTeacherPhoto(obj);
+              if (pUrl) cur.photoUrl = pUrl;
+            } catch (_) {}
+          }
+        });
+        await Promise.all(workers);
+      }
+    }
+
+    const withUrl = list.filter((t) => !!t.photoUrl);
+    let dIdx = 0;
+    const dlWorkers = Array.from({ length: 4 }, async () => {
+      while (dIdx < withUrl.length) {
+        const cur = withUrl[dIdx++];
+        let dataUri = await _hsFetchImageAsDataUrl(cur.photoUrl);
+        if (!dataUri && cur.raw && cur.raw.image_id) {
+          const thumb = _hsBuildThumbUrl(origin, cur.raw);
+          if (thumb && thumb !== cur.photoUrl) {
+            dataUri = await _hsFetchImageAsDataUrl(thumb);
+          }
+        }
+        cur.photoDataUri = dataUri || '';
+      }
+    });
+    await Promise.all(dlWorkers);
+
+    const out = list.map((t) => ({
+      id: t.id,
+      hoTen: t.hoTen,
+      toChuyenMon: t.toChuyenMon || '',
+      photoUrl: t.photoUrl || '',
+      photoDataUri: t.photoDataUri || '',
+    }));
+    const withPhoto = out.filter((t) => !!t.photoDataUri).length;
+    return {
+      ok: true,
+      teachers: out,
+      totalTeachers: out.length,
+      withPhoto,
+    };
+  }
+
   async function diemDanhSave(payload) {
     const origin = getOrigin();
     const { token, uid, year } = await getAuthContext();
@@ -6727,6 +6927,13 @@
 
       if (request.action === 'MOBILE_FREE_PERIODS_SCAN') {
         freePeriodsScan(request.payload || {})
+          .then(sendResponse)
+          .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
+        return true;
+      }
+
+      if (request.action === 'MOBILE_TEACHERS_FETCH_PHOTOS') {
+        teachersFetchPhotos(request.payload || {})
           .then(sendResponse)
           .catch((e) => sendResponse({ ok: false, error: String(e?.message || e) }));
         return true;

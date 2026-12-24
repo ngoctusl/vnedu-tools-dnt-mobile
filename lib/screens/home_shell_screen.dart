@@ -2324,6 +2324,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           students: _dashboardData.students,
           onSearchOnline: _searchStudentsOnline,
           onGetDetailOnline: _getStudentDetailOnline,
+          onFetchTeacherPhotos: () =>
+              _callBridgeAction('MOBILE_TEACHERS_FETCH_PHOTOS', const {}),
+          includeTeachers: true,
         );
       }
     } finally {
@@ -4982,6 +4985,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               onSearchOnline: _searchStudentsOnline,
               onSearchOnlineScoped: _searchStudentsOnline,
               onGetDetailOnline: _getStudentDetailOnline,
+              onFetchTeacherPhotos: () =>
+                  _callBridgeAction('MOBILE_TEACHERS_FETCH_PHOTOS', const {}),
             ),
 
             // 4: Tài khoản & Cài đặt
