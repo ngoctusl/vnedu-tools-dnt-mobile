@@ -7078,6 +7078,10 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.view.Choreographer
+import kotlin.math.atan
 import kotlin.math.sqrt
 
 class FaceScanActivity : ComponentActivity() {
@@ -7138,7 +7142,9 @@ class FaceScanActivity : ComponentActivity() {
         var lastVisibleMs: Long,
         var confirmStreak: Int = 1,
         var isLocked: Boolean = false,
-        val scannedAtMs: Long = System.currentTimeMillis()
+        val scannedAtMs: Long = System.currentTimeMillis(),
+        var overrideCandidateKey: String = "",
+        var overrideStreak: Int = 0
     )
 
     private data class UnknownFaceCapture(
@@ -7250,12 +7256,23 @@ class FaceScanActivity : ComponentActivity() {
     private var sensorManager: SensorManager? = null
     private var gyroSensor: Sensor? = null
     private var lastGyroTsNs: Long = 0L
-    private var lastGyroUiMs: Long = 0L
+    private var cameraFovLongRad: Float = 1.14f
+    private var cameraFovShortRad: Float = 0.87f
     private val stickyPinLock = Any()
     private val pinnedAnchors = LinkedHashMap<String, PinnedFaceAnchor>()
     private val unknownCaptures = ArrayList<UnknownFaceCapture>()
     private val unknownTrackHits = ArrayList<UnknownTrackHit>()
     private var clearPinsBtn: TextView? = null
+    // Tích lũy Gyroscope liên tục (0 rơi mẫu) + đồng bộ VSync 60-120 FPS + bù trễ AI (Latency Compensation)
+    private var totalGyroX: Float = 0f
+    private var totalGyroY: Float = 0f
+    private var pendingUiGyroDx: Float = 0f
+    private var pendingUiGyroDy: Float = 0f
+    private var prevCaptureGyroX: Float = 0f
+    private var prevCaptureGyroY: Float = 0f
+    private var hasPrevCaptureGyro: Boolean = false
+    private var lastFrameAllOnnxSkipped: Boolean = false
+    private var vsyncRunning: Boolean = false
     // Optical Flow nhẹ (96x72 luma, <1MB RAM, ~1-2ms/frame) kết hợp Gyroscope đo dịch chuyển tịnh tiến khi bước đi
     private val flowW: Int = 96
     private val flowH: Int = 72
@@ -7263,8 +7280,67 @@ class FaceScanActivity : ComponentActivity() {
     private var prevFlowGray: ByteArray? = null
     private var currFlowGray: ByteArray = ByteArray(96 * 72)
     private var lastFlowFrameMs: Long = 0L
-    private var gyroSinceFlowX: Float = 0f
-    private var gyroSinceFlowY: Float = 0f
+
+    private fun refreshHardwareCameraFov() {
+        try {
+            val cm = getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+            val wantFacing = if (lensFacing == CameraSelector.LENS_FACING_FRONT) {
+                CameraCharacteristics.LENS_FACING_FRONT
+            } else {
+                CameraCharacteristics.LENS_FACING_BACK
+            }
+            for (camId in cm.cameraIdList) {
+                val chars = cm.getCameraCharacteristics(camId)
+                val facing = chars.get(CameraCharacteristics.LENS_FACING) ?: continue
+                if (facing != wantFacing) continue
+                val focals = chars.get(CameraCharacteristics.LENS_INFO_AVAILABLE_FOCAL_LENGTHS)
+                val sensorSize = chars.get(CameraCharacteristics.SENSOR_INFO_PHYSICAL_SIZE)
+                if (focals != null && focals.isNotEmpty() && sensorSize != null && focals[0] > 0.5f) {
+                    val f = focals[0]
+                    val longMm = max(sensorSize.width, sensorSize.height)
+                    val shortMm = min(sensorSize.width, sensorSize.height)
+                    if (longMm > 1f && shortMm > 1f) {
+                        cameraFovLongRad = (2.0 * atan((longMm / (2.0 * f)).toDouble())).toFloat().coerceIn(0.65f, 1.85f)
+                        cameraFovShortRad = (2.0 * atan((shortMm / (2.0 * f)).toDouble())).toFloat().coerceIn(0.45f, 1.50f)
+                        return
+                    }
+                }
+            }
+        } catch (_: Throwable) {}
+    }
+
+    private val vsyncFrameCallback = object : Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            if (!vsyncRunning) return
+            if (!isFrozen.get()) {
+                val dx: Float
+                val dy: Float
+                synchronized(stickyPinLock) {
+                    dx = pendingUiGyroDx
+                    dy = pendingUiGyroDy
+                    pendingUiGyroDx = 0f
+                    pendingUiGyroDy = 0f
+                }
+                if (abs(dx) >= 0.00005f || abs(dy) >= 0.00005f) {
+                    overlayView.applyGyroDelta(dx, dy)
+                }
+            }
+            if (vsyncRunning) {
+                try { Choreographer.getInstance().postFrameCallback(this) } catch (_: Throwable) {}
+            }
+        }
+    }
+
+    private fun startVsyncGyroLoop() {
+        if (vsyncRunning) return
+        vsyncRunning = true
+        try { Choreographer.getInstance().postFrameCallback(vsyncFrameCallback) } catch (_: Throwable) {}
+    }
+
+    private fun stopVsyncGyroLoop() {
+        vsyncRunning = false
+        try { Choreographer.getInstance().removeFrameCallback(vsyncFrameCallback) } catch (_: Throwable) {}
+    }
 
     private val gyroListener = object : SensorEventListener {
         override fun onSensorChanged(event: SensorEvent) {
@@ -7275,66 +7351,57 @@ class FaceScanActivity : ComponentActivity() {
             val prev = lastGyroTsNs
             lastGyroTsNs = event.timestamp
             if (prev == 0L) return
-            val dt = ((event.timestamp - prev) / 1_000_000_000f).coerceIn(0f, 0.08f)
+            val dt = ((event.timestamp - prev) / 1_000_000_000f).coerceIn(0f, 0.06f)
             if (dt <= 0f) return
 
-            val wx = event.values.getOrNull(0) ?: 0f // pitch (around device X)
-            val wy = event.values.getOrNull(1) ?: 0f // yaw (around device Y)
+            val wx = event.values.getOrNull(0) ?: 0f // quanh trục +X thiết bị (nghiêng lên/xuống ở chế độ dọc)
+            val wy = event.values.getOrNull(1) ?: 0f // quanh trục +Y thiết bị (xoay trái/phải ở chế độ dọc)
             val rot = try {
                 @Suppress("DEPRECATION")
                 windowManager.defaultDisplay?.rotation ?: Surface.ROTATION_0
             } catch (_: Throwable) {
                 Surface.ROTATION_0
             }
-            val yawRate: Float
-            val pitchRate: Float
+            val isPortrait = (rot == Surface.ROTATION_0 || rot == Surface.ROTATION_180)
+            val z = currentZoomRatio.coerceAtLeast(0.5f)
+            // Dùng đúng góc nhìn FOV thực tế của cảm biến theo hướng dọc/ngang
+            val fovX = (if (isPortrait) cameraFovShortRad else cameraFovLongRad) / z
+            val fovY = (if (isPortrait) cameraFovLongRad else cameraFovShortRad) / z
+
+            // Phép chiếu dv = v × dθ đã kiểm chứng dấu cho cả 4 hướng xoay (Canvas +X phải, +Y xuống)
+            val screenRateX: Float
+            val screenRateY: Float
             when (rot) {
                 Surface.ROTATION_90 -> {
-                    yawRate = -wx
-                    pitchRate = wy
+                    screenRateX = wx
+                    screenRateY = -wy
                 }
                 Surface.ROTATION_270 -> {
-                    yawRate = wx
-                    pitchRate = -wy
+                    screenRateX = -wx
+                    screenRateY = wy
                 }
                 Surface.ROTATION_180 -> {
-                    yawRate = -wy
-                    pitchRate = -wx
+                    screenRateX = -wy
+                    screenRateY = -wx
                 }
                 else -> {
-                    yawRate = wy
-                    pitchRate = wx
+                    screenRateX = wy
+                    screenRateY = wx
                 }
             }
-            val z = currentZoomRatio.coerceAtLeast(0.5f)
-            val fovX = 1.04f / z
-            val fovY = 0.78f / z
-            val mirrorSign = if (lensFacing == CameraSelector.LENS_FACING_FRONT) -1f else 1f
-            // Quay máy sang phải (yawRate < 0) -> vật thể trên màn hình trôi sang trái (dx < 0)
-            val dxNorm = (yawRate * dt / fovX) * mirrorSign
-            val dyNorm = -(pitchRate * dt / fovY)
-            if (abs(dxNorm) < 0.00015f && abs(dyNorm) < 0.00015f) return
+            val isFront = (lensFacing == CameraSelector.LENS_FACING_FRONT)
+            val dxNorm = (screenRateX * dt / fovX)
+            val dyNorm = ((if (isFront) -screenRateY else screenRateY) * dt / fovY)
+            if (abs(dxNorm) < 0.00004f && abs(dyNorm) < 0.00004f) return
 
-            var hasLocked = false
             synchronized(stickyPinLock) {
-                gyroSinceFlowX += dxNorm
-                gyroSinceFlowY += dyNorm
+                totalGyroX += dxNorm
+                totalGyroY += dyNorm
+                pendingUiGyroDx += dxNorm
+                pendingUiGyroDy += dyNorm
                 for (a in pinnedAnchors.values) {
-                    if (!a.isLocked) continue
-                    hasLocked = true
                     a.cx += dxNorm
                     a.cy += dyNorm
-                }
-            }
-            if (hasLocked) {
-                val nowMs = System.currentTimeMillis()
-                if (nowMs - lastGyroUiMs >= 16L) {
-                    lastGyroUiMs = nowMs
-                    overlayView.post {
-                        if (!isFrozen.get()) {
-                            overlayView.applyGyroDelta(dxNorm, dyNorm)
-                        }
-                    }
                 }
             }
         }
@@ -10074,6 +10141,7 @@ class FaceScanActivity : ComponentActivity() {
         try {
             provider.unbindAll()
             boundCamera = provider.bindToLifecycle(this, selector, preview, analysis, capture)
+            refreshHardwareCameraFov()
             applyCameraZoom(currentZoomRatio)
         } catch (_: Throwable) {}
     }
@@ -10087,7 +10155,11 @@ class FaceScanActivity : ComponentActivity() {
         val now = System.currentTimeMillis()
         val fastId = fastPrimaryModel().id
         val isHeavyLive = fastId == "adaface_ir101_wf12m" || fastId == "adaface_ir50_wf4m" || fastId == "adaface_ir50" || fastId == "adaface_ir18_wf4m" || fastId == "arcface_r50" || fastId == "arcface_r100" || fastId == "auraface_v1"
-        val frameGap = if (isHeavyLive) 420L else 85L
+        val frameGap = when {
+            lastFrameAllOnnxSkipped -> 45L
+            isHeavyLive -> 240L
+            else -> 48L
+        }
         if (!wantCapture && (now - lastFrameMs < frameGap || !isProcessing.compareAndSet(false, true))) {
             imageProxy.close()
             return
@@ -10127,6 +10199,12 @@ class FaceScanActivity : ComponentActivity() {
 
         val imgW = uprightBmp.width
         val imgH = uprightBmp.height
+        val captureGyroX: Float
+        val captureGyroY: Float
+        synchronized(stickyPinLock) {
+            captureGyroX = totalGyroX
+            captureGyroY = totalGyroY
+        }
 
         // Nếu đã có SCRFD-10G -> quét camera trực tiếp bằng SCRFD (320x320, ~25ms) + Batch ONNX cho tối đa 6 mặt
         if (scrfdDetectorPath.isNotEmpty()) {
@@ -10160,8 +10238,26 @@ class FaceScanActivity : ComponentActivity() {
                             )
                         )
                     } else if (students.isNotEmpty()) {
-                        validIdx.add(i)
-                        batchInputs.add(FaceEmbedder.BatchFaceInput(null, box, limited[i].kps5))
+                        val ultraPinned = findUltraCertainPinnedAnchorForBox(box, imgW, imgH, frameNow, captureGyroX, captureGyroY)
+                        if (ultraPinned != null) {
+                            results.add(
+                                OverlayFace(
+                                    left = box.left.toFloat(),
+                                    top = box.top.toFloat(),
+                                    right = box.right.toFloat(),
+                                    bottom = box.bottom.toFloat(),
+                                    hoTen = ultraPinned.hoTen,
+                                    lop = ultraPinned.lop,
+                                    score = ultraPinned.score,
+                                    isCertain = true,
+                                    candidates = listOf(CandidateMatch(ultraPinned.hoTen, ultraPinned.lop, ultraPinned.score)),
+                                    isPinned = true
+                                )
+                            )
+                        } else {
+                            validIdx.add(i)
+                            batchInputs.add(FaceEmbedder.BatchFaceInput(null, box, limited[i].kps5))
+                        }
                     } else {
                         results.add(
                             OverlayFace(
@@ -10214,7 +10310,8 @@ class FaceScanActivity : ComponentActivity() {
                         )
                     }
                 }
-                val finalFaces = reconcileLiveStickyPins(rawPairs, uprightBmp, imgW, imgH, frameNow)
+                lastFrameAllOnnxSkipped = (limited.isNotEmpty() && batchInputs.isEmpty())
+                val finalFaces = reconcileLiveStickyPins(rawPairs, uprightBmp, imgW, imgH, frameNow, captureGyroX, captureGyroY)
                 try { uprightBmp.recycle() } catch (_: Throwable) {}
                 runOnUiThread {
                     if (!isFrozen.get()) {
@@ -10306,7 +10403,8 @@ class FaceScanActivity : ComponentActivity() {
                         )
                     )
                 }
-                val finalFaces = reconcileLiveStickyPins(rawPairs, uprightBmp, imgW, imgH, frameNow)
+                lastFrameAllOnnxSkipped = false
+                val finalFaces = reconcileLiveStickyPins(rawPairs, uprightBmp, imgW, imgH, frameNow, captureGyroX, captureGyroY)
                 try { uprightBmp.recycle() } catch (_: Throwable) {}
                 runOnUiThread {
                     if (!isFrozen.get()) {
@@ -10395,12 +10493,14 @@ class FaceScanActivity : ComponentActivity() {
             val g = gyroSensor
             if (g != null) {
                 lastGyroTsNs = 0L
-                sensorManager?.registerListener(gyroListener, g, SensorManager.SENSOR_DELAY_GAME)
+                sensorManager?.registerListener(gyroListener, g, SensorManager.SENSOR_DELAY_FASTEST)
             }
         } catch (_: Throwable) {}
+        startVsyncGyroLoop()
     }
 
     override fun onPause() {
+        stopVsyncGyroLoop()
         try { sensorManager?.unregisterListener(gyroListener) } catch (_: Throwable) {}
         super.onPause()
     }
@@ -10412,8 +10512,10 @@ class FaceScanActivity : ComponentActivity() {
             unknownTrackHits.clear()
             liveTracks.clear()
             prevFlowGray = null
-            gyroSinceFlowX = 0f
-            gyroSinceFlowY = 0f
+            pendingUiGyroDx = 0f
+            pendingUiGyroDy = 0f
+            hasPrevCaptureGyro = false
+            lastFrameAllOnnxSkipped = false
             lastFlowFrameMs = 0L
         }
         updateStickyPinUi()
@@ -10631,18 +10733,26 @@ class FaceScanActivity : ComponentActivity() {
         return floatArrayOf((bestX - px).toFloat() / flowW.toFloat(), (bestY - py).toFloat() / flowH.toFloat(), avgDiff)
     }
 
-    // Hợp nhất Optical Flow (bám dịch chuyển thực + độ sâu cỡ mặt khi bước đi) với Gyroscope
-    private fun applyOpticalFlowToPinnedAnchors(uprightBmp: Bitmap, frameNow: Long): Float {
+    // Hợp nhất Optical Flow (bám dịch chuyển thực + độ sâu cỡ mặt khi bước đi) với Gyroscope khớp đúng mốc chụp ảnh
+    private fun applyOpticalFlowToPinnedAnchors(
+        uprightBmp: Bitmap,
+        frameNow: Long,
+        captureGyroX: Float,
+        captureGyroY: Float
+    ): Float {
         var walkMagnitude = 0f
         try {
             val hasAnyLocked = pinnedAnchors.values.any { it.isLocked }
             val curr = currFlowGray
             extractLumaInto(uprightBmp, curr)
             val prev = prevFlowGray
-            val gDx = gyroSinceFlowX
-            val gDy = gyroSinceFlowY
-            gyroSinceFlowX = 0f
-            gyroSinceFlowY = 0f
+            val gDx = if (hasPrevCaptureGyro) (captureGyroX - prevCaptureGyroX) else 0f
+            val gDy = if (hasPrevCaptureGyro) (captureGyroY - prevCaptureGyroY) else 0f
+            prevCaptureGyroX = captureGyroX
+            prevCaptureGyroY = captureGyroY
+            hasPrevCaptureGyro = true
+            val lagDx = totalGyroX - captureGyroX
+            val lagDy = totalGyroY - captureGyroY
             val dtMs = frameNow - lastFlowFrameMs
             lastFlowFrameMs = frameNow
 
@@ -10694,9 +10804,9 @@ class FaceScanActivity : ComponentActivity() {
                 // 2. Bám riêng từng khuôn mặt đã ghim (hỗ trợ hiệu ứng thị sai: bàn đầu trôi nhanh hơn bàn cuối khi đi ngang!)
                 for (a in pinnedAnchors.values) {
                     if (!a.isLocked) continue
-                    // Vị trí ở frame trước (trừ ngược phần gyro vừa cộng)
-                    val prevCx = a.cx - gDx
-                    val prevCy = a.cy - gDy
+                    // Vị trí ở frame trước (trừ ngược phần gyro từ lúc chụp frame trước đến hiện tại)
+                    val prevCx = a.cx - lagDx - gDx
+                    val prevCy = a.cy - lagDy - gDy
                     val px = (prevCx * flowW).toInt()
                     val py = (prevCy * flowH).toInt()
                     val localMatch = if (px in 8..(flowW - 9) && py in 8..(flowH - 9)) {
@@ -10732,12 +10842,47 @@ class FaceScanActivity : ComponentActivity() {
         return walkMagnitude
     }
 
+    private fun findUltraCertainPinnedAnchorForBox(
+        box: Rect,
+        imgW: Int,
+        imgH: Int,
+        frameNow: Long,
+        captureGyroX: Float,
+        captureGyroY: Float
+    ): PinnedFaceAnchor? {
+        val fw = max(1, imgW).toFloat()
+        val fh = max(1, imgH).toFloat()
+        val wn = (box.width().toFloat() / fw).coerceAtLeast(0.01f)
+        synchronized(stickyPinLock) {
+            val lagDx = totalGyroX - captureGyroX
+            val lagDy = totalGyroY - captureGyroY
+            val cx = (box.exactCenterX() / fw) + lagDx
+            val cy = (box.exactCenterY() / fh) + lagDy
+            var best: PinnedFaceAnchor? = null
+            var bestD = Float.MAX_VALUE
+            for (a in pinnedAnchors.values) {
+                if (!a.isLocked || a.score < 0.90f) continue
+                if (frameNow - a.lastVisibleMs > 2200L) continue
+                val d = hypot(cx - a.cx, cy - a.cy)
+                val tol = max(0.065f, max(wn, a.w) * 1.05f)
+                val ratio = wn / max(0.01f, a.w)
+                if (d <= tol && ratio in 0.55f..1.85f && d < bestD) {
+                    bestD = d
+                    best = a
+                }
+            }
+            return best
+        }
+    }
+
     private fun reconcileLiveStickyPins(
         rawPairs: List<Pair<OverlayFace, FloatArray?>>,
         uprightBmp: Bitmap,
         imgW: Int,
         imgH: Int,
-        frameNow: Long
+        frameNow: Long,
+        captureGyroX: Float,
+        captureGyroY: Float
     ): List<OverlayFace> {
         val fw = max(1, imgW).toFloat()
         val fh = max(1, imgH).toFloat()
@@ -10745,10 +10890,25 @@ class FaceScanActivity : ComponentActivity() {
         val claimedKeys = HashSet<String>()
 
         synchronized(stickyPinLock) {
-            val walkMag = applyOpticalFlowToPinnedAnchors(uprightBmp, frameNow)
+            val walkMag = applyOpticalFlowToPinnedAnchors(uprightBmp, frameNow, captureGyroX, captureGyroY)
+            // Bù trễ AI (Latency Compensation): tịnh tiến các khung mặt từ mốc chụp t0 sang mốc hiện tại t1 theo Gyroscope
+            val lagDx = (totalGyroX - captureGyroX).coerceIn(-0.45f, 0.45f)
+            val lagDy = (totalGyroY - captureGyroY).coerceIn(-0.45f, 0.45f)
+            val lagPxX = lagDx * fw
+            val lagPxY = lagDy * fh
             unknownTrackHits.removeAll { frameNow - it.lastSeenMs > 2600L }
 
-            for ((f, vec) in rawPairs) {
+            for ((rawF, vec) in rawPairs) {
+                val f = if (abs(lagPxX) > 0.25f || abs(lagPxY) > 0.25f) {
+                    rawF.copy(
+                        left = rawF.left + lagPxX,
+                        top = rawF.top + lagPxY,
+                        right = rawF.right + lagPxX,
+                        bottom = rawF.bottom + lagPxY
+                    )
+                } else {
+                    rawF
+                }
                 val cx = ((f.left + f.right) * 0.5f) / fw
                 val cy = ((f.top + f.bottom) * 0.5f) / fh
                 val wn = ((f.right - f.left) / fw).coerceAtLeast(0.01f)
@@ -10756,7 +10916,104 @@ class FaceScanActivity : ComponentActivity() {
 
                 if (f.isCertain && !f.hoTen.isNullOrBlank()) {
                     val key = "${f.hoTen.trim().lowercase()}|${(f.lop ?: "").trim().lowercase()}"
+
+                    // Lớp bảo vệ 2 (Tự sửa ghim thông minh): kiểm tra xem vị trí mặt này có đang mang ghim của em KHÁC không
+                    var spatialOther: PinnedFaceAnchor? = null
+                    var spatialDist = Float.MAX_VALUE
+                    for (a in pinnedAnchors.values) {
+                        if (!a.isLocked || a.key == key || claimedKeys.contains(a.key)) continue
+                        if (frameNow - a.lastVisibleMs > 3500L) continue
+                        val d = hypot(cx - a.cx, cy - a.cy)
+                        val tol = max(0.075f, max(wn, a.w) * 1.15f)
+                        if (d <= tol && d < spatialDist) {
+                            spatialDist = d
+                            spatialOther = a
+                        }
+                    }
+
+                    if (spatialOther != null) {
+                        val strongOverrideNow = (f.score >= 0.88f && f.score >= spatialOther.score + 0.06f)
+                        val betterBy10 = (f.score >= spatialOther.score + 0.10f)
+                        if (strongOverrideNow) {
+                            pinnedAnchors.remove(spatialOther.key)
+                        } else if (betterBy10) {
+                            if (spatialOther.overrideCandidateKey == key) {
+                                spatialOther.overrideStreak += 1
+                            } else {
+                                spatialOther.overrideCandidateKey = key
+                                spatialOther.overrideStreak = 1
+                            }
+                            if (spatialOther.overrideStreak >= 2) {
+                                pinnedAnchors.remove(spatialOther.key)
+                            } else {
+                                // Chưa đủ 2 nhịp liên tiếp -> giữ nguyên ghim cũ
+                                spatialOther.cx = spatialOther.cx * 0.15f + cx * 0.85f
+                                spatialOther.cy = spatialOther.cy * 0.15f + cy * 0.85f
+                                spatialOther.w = spatialOther.w * 0.20f + wn * 0.80f
+                                spatialOther.h = spatialOther.h * 0.20f + hn * 0.80f
+                                spatialOther.lastVisibleMs = frameNow
+                                claimedKeys.add(spatialOther.key)
+                                out.add(
+                                    OverlayFace(
+                                        left = f.left,
+                                        top = f.top,
+                                        right = f.right,
+                                        bottom = f.bottom,
+                                        hoTen = spatialOther.hoTen,
+                                        lop = spatialOther.lop,
+                                        score = spatialOther.score,
+                                        isCertain = true,
+                                        candidates = listOf(CandidateMatch(spatialOther.hoTen, spatialOther.lop, spatialOther.score)),
+                                        isPinned = true
+                                    )
+                                )
+                                continue
+                            }
+                        } else {
+                            // Kết quả mới không mạnh hơn ghim cũ -> giữ nguyên ghim cũ và reset bộ đếm ghi đè
+                            spatialOther.overrideCandidateKey = ""
+                            spatialOther.overrideStreak = 0
+                            spatialOther.cx = spatialOther.cx * 0.35f + cx * 0.65f
+                            spatialOther.cy = spatialOther.cy * 0.35f + cy * 0.65f
+                            spatialOther.w = spatialOther.w * 0.35f + wn * 0.65f
+                            spatialOther.h = spatialOther.h * 0.35f + hn * 0.65f
+                            spatialOther.lastVisibleMs = frameNow
+                            claimedKeys.add(spatialOther.key)
+                            out.add(
+                                OverlayFace(
+                                    left = f.left,
+                                    top = f.top,
+                                    right = f.right,
+                                    bottom = f.bottom,
+                                    hoTen = spatialOther.hoTen,
+                                    lop = spatialOther.lop,
+                                    score = spatialOther.score,
+                                    isCertain = true,
+                                    candidates = listOf(CandidateMatch(spatialOther.hoTen, spatialOther.lop, spatialOther.score)),
+                                    isPinned = true
+                                )
+                            )
+                            continue
+                        }
+                    }
+
+                    // Lớp bảo vệ 1 (Khóa ghim 2 tầng): dưới 75% không khóa ghim; >=86% khóa ngay; 75-85% cần 3 nhịp xanh liên tiếp
+                    if (f.score < 0.75f) {
+                        out.add(f.copy(isCertain = true, isPinned = false))
+                        continue
+                    }
+
                     val existing = pinnedAnchors[key]
+                    // Lớp bảo vệ 3 (Chống trùng 1 tên ở 2 chỗ ngồi): nếu tên này đã ghim rất chắc ở chỗ khác, không cho điểm yếu cướp ghim
+                    if (existing != null && existing.isLocked) {
+                        val dist = hypot(cx - existing.cx, cy - existing.cy)
+                        val isFar = dist >= max(0.18f, max(wn, existing.w) * 1.8f)
+                        if (isFar && (frameNow - existing.lastVisibleMs) < 1500L && f.score < existing.score + 0.04f && f.score < 0.86f) {
+                            out.add(f.copy(isCertain = false, isPinned = false))
+                            continue
+                        }
+                    }
+
                     val anchor = if (existing != null) {
                         val dist = hypot(cx - existing.cx, cy - existing.cy)
                         val near = dist < max(0.14f, max(wn, existing.w) * 1.6f)
@@ -10766,6 +11023,7 @@ class FaceScanActivity : ComponentActivity() {
                             existing.w = existing.w * 0.35f + wn * 0.65f
                             existing.h = existing.h * 0.35f + hn * 0.65f
                         } else {
+                            // Chuyển ghim sang đúng vị trí mới có điểm tin cậy cao hơn
                             existing.cx = cx
                             existing.cy = cy
                             existing.w = wn
@@ -10774,13 +11032,15 @@ class FaceScanActivity : ComponentActivity() {
                         existing.score = max(existing.score, f.score)
                         existing.lastMatchedMs = frameNow
                         existing.lastVisibleMs = frameNow
+                        existing.overrideCandidateKey = ""
+                        existing.overrideStreak = 0
                         existing.confirmStreak += 1
-                        if (existing.score >= 0.70f || existing.confirmStreak >= 2) {
+                        if (existing.score >= 0.86f || existing.confirmStreak >= 3) {
                             existing.isLocked = true
                         }
                         existing
                     } else {
-                        val lockNow = f.score >= 0.70f
+                        val lockNow = f.score >= 0.86f
                         PinnedFaceAnchor(
                             key = key,
                             hoTen = f.hoTen,
@@ -10828,10 +11088,10 @@ class FaceScanActivity : ComponentActivity() {
                     }
 
                     if (bestAnchor != null) {
-                        bestAnchor.cx = bestAnchor.cx * 0.35f + cx * 0.65f
-                        bestAnchor.cy = bestAnchor.cy * 0.35f + cy * 0.65f
-                        bestAnchor.w = bestAnchor.w * 0.35f + wn * 0.65f
-                        bestAnchor.h = bestAnchor.h * 0.35f + hn * 0.65f
+                        bestAnchor.cx = bestAnchor.cx * 0.15f + cx * 0.85f
+                        bestAnchor.cy = bestAnchor.cy * 0.15f + cy * 0.85f
+                        bestAnchor.w = bestAnchor.w * 0.20f + wn * 0.80f
+                        bestAnchor.h = bestAnchor.h * 0.20f + hn * 0.80f
                         bestAnchor.lastVisibleMs = frameNow
                         claimedKeys.add(bestAnchor.key)
                         out.add(
@@ -10875,7 +11135,7 @@ class FaceScanActivity : ComponentActivity() {
                                 val alreadySaved = unknownCaptures.any { cosineSimVec(it.vec, vec) >= 0.56f }
                                 if (!alreadySaved) {
                                     val idx = unknownCaptures.size + 1
-                                    val path = saveUnknownFaceThumbnail(uprightBmp, f, idx)
+                                    val path = saveUnknownFaceThumbnail(uprightBmp, rawF, idx)
                                     if (path.isNotEmpty()) {
                                         unknownCaptures.add(
                                             UnknownFaceCapture(
@@ -10928,6 +11188,7 @@ class FaceScanActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        stopVsyncGyroLoop()
         try { sensorManager?.unregisterListener(gyroListener) } catch (_: Throwable) {}
         freezeEpoch.incrementAndGet()
         isFrozen.set(false)
@@ -11223,9 +11484,9 @@ class FaceScanActivity : ComponentActivity() {
                         val newCy = (f.top + f.bottom) * 0.5f
                         val jump = hypot(newCx - oldCx, newCy - oldCy)
                         val alpha = when {
-                            jump > srcW * 0.22f -> 0.85f
-                            jump > srcW * 0.06f -> 0.52f
-                            else -> 0.34f
+                            jump > srcW * 0.12f -> 0.94f
+                            jump > srcW * 0.025f -> 0.80f
+                            else -> 0.56f
                         }
                         val sl = prev[0] + (f.left - prev[0]) * alpha
                         val st = prev[1] + (f.top - prev[1]) * alpha
@@ -11250,29 +11511,21 @@ class FaceScanActivity : ComponentActivity() {
             if (faces.isEmpty() || isFrozen.get()) return
             val dxPx = dxNorm * srcW.toFloat()
             val dyPx = dyNorm * srcH.toFloat()
-            var changed = false
             val shifted = faces.map { f ->
-                if (f.isPinned) {
-                    changed = true
-                    val nl = f.left + dxPx
-                    val nt = f.top + dyPx
-                    val nr = f.right + dxPx
-                    val nb = f.bottom + dyPx
-                    val k = liveFaceKey(f)
-                    if (k != null) {
-                        smoothLiveBoxByKey[k]?.let { arr ->
-                            arr[0] = nl; arr[1] = nt; arr[2] = nr; arr[3] = nb
-                        }
+                val nl = f.left + dxPx
+                val nt = f.top + dyPx
+                val nr = f.right + dxPx
+                val nb = f.bottom + dyPx
+                val k = liveFaceKey(f)
+                if (k != null) {
+                    smoothLiveBoxByKey[k]?.let { arr ->
+                        arr[0] = nl; arr[1] = nt; arr[2] = nr; arr[3] = nb
                     }
-                    f.copy(left = nl, top = nt, right = nr, bottom = nb)
-                } else {
-                    f
                 }
+                f.copy(left = nl, top = nt, right = nr, bottom = nb)
             }
-            if (changed) {
-                faces = shifted
-                invalidate()
-            }
+            faces = shifted
+            invalidate()
         }
 
         private fun placeNonOverlappingRect(
