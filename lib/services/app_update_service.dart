@@ -19,6 +19,7 @@ class AppUpdateInfo {
   final String apkDownloadUrl;
   final String apkFileName;
   final int apkSizeBytes;
+  final String apkSha256;
   final String publishedAt;
 
   const AppUpdateInfo({
@@ -29,6 +30,7 @@ class AppUpdateInfo {
     required this.apkDownloadUrl,
     required this.apkFileName,
     required this.apkSizeBytes,
+    this.apkSha256 = '',
     required this.publishedAt,
   });
 
@@ -288,6 +290,13 @@ class AppUpdateService {
     return items.join('\n');
   }
 
+  static String _parseSha256Digest(dynamic raw) {
+    final s = (raw ?? '').toString().trim().toLowerCase();
+    if (s.isEmpty) return '';
+    final cleaned = s.startsWith('sha256:') ? s.substring(7).trim() : s;
+    return RegExp(r'^[0-9a-f]{64}$').hasMatch(cleaned) ? cleaned : '';
+  }
+
   static Map<String, dynamic>? _pickBestApkAsset(List<dynamic> assets) {
     final apks = <Map<String, dynamic>>[];
     for (final a in assets) {
@@ -339,6 +348,7 @@ class AppUpdateService {
       apkFileName:
           (apk['name'] ?? 'vnedu_tools_dnt_v$verClean.apk').toString().trim(),
       apkSizeBytes: (apk['size'] as num?)?.toInt() ?? 0,
+      apkSha256: _parseSha256Digest(apk['digest']),
       publishedAt: (data['published_at'] ?? '').toString().trim(),
     );
   }
@@ -607,8 +617,26 @@ class AppUpdateService {
       final f = File(path);
       if (!f.existsSync()) return null;
       final len = f.lengthSync();
-      if (len <= 0) return null;
-      if (info.apkSizeBytes > 0 && len != info.apkSizeBytes) return null;
+      if (len < 5 * 1024 * 1024 ||
+          (info.apkSizeBytes > 0 && len != info.apkSizeBytes)) {
+        try {
+          await f.delete();
+        } catch (_) {}
+        return null;
+      }
+      if (Platform.isAndroid) {
+        final ok = await BackgroundPermissionService.instance.verifyApkIntegrity(
+          filePath: path,
+          expectedSize: info.apkSizeBytes,
+          expectedSha256: info.apkSha256,
+        );
+        if (!ok) {
+          try {
+            await f.delete();
+          } catch (_) {}
+          return null;
+        }
+      }
       return path;
     } catch (_) {
       return null;
@@ -764,11 +792,27 @@ class AppUpdateService {
           throw Exception('HTTP ${streamed.statusCode}');
         }
 
+        // Fail-Fast Lớp 1 (0%): Kiểm tra Header trước khi ghi bất kỳ byte nào
+        final contentType = (streamed.headers['content-type'] ?? '').toLowerCase();
+        if (contentType.startsWith('text/') || contentType.contains('application/json')) {
+          try {
+            if (partFile.existsSync()) await partFile.delete();
+          } catch (_) {}
+          throw Exception('invalid_content_type:$contentType');
+        }
+
         final isResumed = streamed.statusCode == 206 && existingLen > 0;
         int received = isResumed ? existingLen : 0;
         final contentLen = streamed.contentLength ?? 0;
         if (contentLen > 0) {
-          totalBytes = isResumed ? (existingLen + contentLen) : contentLen;
+          final predictedTotal = isResumed ? (existingLen + contentLen) : contentLen;
+          if (info.apkSizeBytes > 0 && predictedTotal != info.apkSizeBytes) {
+            try {
+              if (partFile.existsSync()) await partFile.delete();
+            } catch (_) {}
+            throw Exception('size_header_mismatch:$predictedTotal!=${info.apkSizeBytes}');
+          }
+          totalBytes = predictedTotal;
         }
 
         sink = partFile.openWrite(
@@ -776,13 +820,46 @@ class AppUpdateService {
         );
         int lastEmitMs = 0;
         int lastNotifMs = 0;
+        final headerProbe = <int>[];
+        bool headerVerified = isResumed;
 
         await for (final chunk in streamed.stream.timeout(const Duration(seconds: 30))) {
           if (_cancelRequested) {
             throw Exception('cancelled');
           }
+          // Fail-Fast Lớp 2 (< 1 giây): Kiểm tra ngay 4 byte chữ ký ZIP/APK ở gói đầu tiên
+          if (!headerVerified && chunk.isNotEmpty) {
+            for (final b in chunk) {
+              headerProbe.add(b);
+              if (headerProbe.length >= 4) break;
+            }
+            if (headerProbe.length >= 4) {
+              final validPk = headerProbe[0] == 0x50 &&
+                  headerProbe[1] == 0x4B &&
+                  headerProbe[2] == 0x03 &&
+                  headerProbe[3] == 0x04;
+              if (!validPk) {
+                await sink.close();
+                sink = null;
+                try {
+                  if (partFile.existsSync()) await partFile.delete();
+                } catch (_) {}
+                throw Exception('invalid_apk_magic_early');
+              }
+              headerVerified = true;
+            }
+          }
           sink.add(chunk);
           received += chunk.length;
+          // Fail-Fast giữa luồng: ngắt ngay nếu vượt dung lượng chuẩn
+          if (info.apkSizeBytes > 0 && received > info.apkSizeBytes) {
+            await sink.close();
+            sink = null;
+            try {
+              if (partFile.existsSync()) await partFile.delete();
+            } catch (_) {}
+            throw Exception('size_overflow:$received>${info.apkSizeBytes}');
+          }
           final nowMs = DateTime.now().millisecondsSinceEpoch;
           if (nowMs - lastEmitMs >= 160) {
             lastEmitMs = nowMs;
@@ -810,38 +887,32 @@ class AppUpdateService {
           return null;
         }
 
-        bool hasValidApkMagic = false;
-        try {
-          if (partFile.existsSync() && partFile.lengthSync() >= 5 * 1024 * 1024) {
-            final raf = await partFile.open(mode: FileMode.read);
-            try {
-              final hdr = await raf.read(4);
-              hasValidApkMagic = hdr.length == 4 &&
-                  hdr[0] == 0x50 &&
-                  hdr[1] == 0x4B &&
-                  hdr[2] == 0x03 &&
-                  hdr[3] == 0x04;
-            } finally {
-              await raf.close();
-            }
-          }
-        } catch (_) {}
+        // Đối chiếu toàn vẹn ở tầng native: đúng dung lượng + SHA-256 + cấu trúc gói APK thật
+        final expectedTotal = info.apkSizeBytes > 0 ? info.apkSizeBytes : totalBytes;
+        bool integrityOk = received >= 5 * 1024 * 1024 &&
+            (expectedTotal <= 0 || received == expectedTotal);
+        if (integrityOk && Platform.isAndroid) {
+          integrityOk = await BackgroundPermissionService.instance.verifyApkIntegrity(
+            filePath: partFile.path,
+            expectedSize: expectedTotal,
+            expectedSha256: info.apkSha256,
+          );
+        }
 
-        if (received <= 0 ||
-            !hasValidApkMagic ||
-            (info.apkSizeBytes > 0 && received != info.apkSizeBytes)) {
+        if (!integrityOk) {
+          // Luôn xóa file .part hỏng trước khi tải lại từ đầu (không nối đè lên file lỗi)
+          try {
+            if (partFile.existsSync()) await partFile.delete();
+          } catch (_) {}
           if (attempt < 2) {
-            await Future.delayed(const Duration(seconds: 3));
+            await Future.delayed(const Duration(seconds: 2));
             continue;
           }
-          try {
-            await partFile.delete();
-          } catch (_) {}
           await _cancelDownloadProgressNotif();
           downloadState.value = AppUpdateDownloadState(
             isDownloading: false,
             version: info.version,
-            error: 'Tệp tải về không đầy đủ. Vui lòng thử lại.',
+            error: 'Tệp tải về bị lỗi kiểm tra toàn vẹn sau 3 lần thử. Vui lòng thử lại.',
           );
           return null;
         }

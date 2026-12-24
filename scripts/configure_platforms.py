@@ -1252,6 +1252,52 @@ class MainActivity : FlutterActivity() {{
                             result.success("error")
                         }}
                     }}
+                    "verifyApkIntegrity" -> {{
+                        val path = (call.argument<String>("path") ?: "").trim()
+                        val expectedSize = (call.argument<Number>("expectedSize")?.toLong() ?: 0L)
+                        val expectedSha256 = (call.argument<String>("expectedSha256") ?: "").trim().lowercase()
+                        Thread {{
+                            val ok = try {{
+                                val f = java.io.File(path)
+                                if (!f.exists() || !f.isFile) {{
+                                    false
+                                }} else {{
+                                    val len = f.length()
+                                    val sizeOk = len >= 5L * 1024L * 1024L && (expectedSize <= 0L || len == expectedSize)
+                                    if (!sizeOk) {{
+                                        false
+                                    }} else {{
+                                        val zipOk = try {{
+                                            java.util.zip.ZipFile(f).use {{ zf ->
+                                                zf.getEntry("AndroidManifest.xml") != null
+                                            }}
+                                        }} catch (_: Throwable) {{ false }}
+                                        val pkgOk = if (zipOk) {{
+                                            try {{
+                                                @Suppress("DEPRECATION")
+                                                packageManager.getPackageArchiveInfo(f.absolutePath, 0) != null
+                                            }} catch (_: Throwable) {{ false }}
+                                        }} else false
+                                        val shaOk = if (pkgOk && expectedSha256.length == 64) {{
+                                            val md = java.security.MessageDigest.getInstance("SHA-256")
+                                            val buf = ByteArray(64 * 1024)
+                                            java.io.FileInputStream(f).use {{ fis ->
+                                                while (true) {{
+                                                    val r = fis.read(buf)
+                                                    if (r <= 0) break
+                                                    md.update(buf, 0, r)
+                                                }}
+                                            }}
+                                            val actual = md.digest().joinToString("") {{ "%02x".format(it) }}
+                                            actual.equals(expectedSha256, ignoreCase = true)
+                                        }} else pkgOk
+                                        zipOk && pkgOk && shaOk
+                                    }}
+                                }}
+                            }} catch (_: Throwable) {{ false }}
+                            runOnUiThread {{ result.success(ok) }}
+                        }}.start()
+                    }}
                     "showUpdateReadyNotification" -> {{
                         try {{
                             val ver = (call.argument<String>("version") ?: "").trim()
@@ -5851,6 +5897,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
             var remoteVer = ""
             var apkUrl = ""
             var apkSize = 0L
+            var apkSha256 = prefs.getString("dnt_bg_update_etag_sha256", "") ?: "" 
             val code = try {{ apiConn.responseCode }} catch (_: Throwable) {{ -1 }}
             if (code == 304) {{
                 apiConn.disconnect()
@@ -5875,6 +5922,9 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                         if (apkUrl.isEmpty() || name.contains("arm64") || name.contains("universal")) {{
                             apkUrl = dl
                             apkSize = a.optLong("size", 0L)
+                            val rawDigest = a.optString("digest", "").trim().lowercase()
+                            val cleanDigest = if (rawDigest.startsWith("sha256:")) rawDigest.substring(7).trim() else rawDigest
+                            if (cleanDigest.length == 64) apkSha256 = cleanDigest
                             if (name.contains("arm64")) break
                         }}
                     }}
@@ -5884,6 +5934,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                         .putString("dnt_bg_update_etag", newEtag)
                         .putString("dnt_bg_update_etag_ver", remoteVer)
                         .putLong("dnt_bg_update_etag_size", apkSize)
+                        .putString("dnt_bg_update_etag_sha256", apkSha256)
                         .apply()
                 }}
             }} else {{
@@ -5917,10 +5968,41 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
             val targetFile = File(baseDir, "vnedu_tools_dnt_v${{safeVer}}.apk")
             val partFile = File(baseDir, "vnedu_tools_dnt_v${{safeVer}}.apk.part")
 
-            // Already fully downloaded -> just ensure ready notification was shown
-            if (targetFile.exists() && targetFile.length() > 0L && (apkSize <= 0L || targetFile.length() == apkSize)) {{
-                postBgUpdateReadyNotificationIfNeeded(prefs, remoteVer, targetFile)
-                return
+            fun verifyBgApk(file: File, expectedSize: Long, expectedSha: String, precomputedSha: String = ""): Boolean {{
+                if (!file.exists() || !file.isFile) return false
+                val len = file.length()
+                if (len < 5L * 1024L * 1024L) return false
+                if (expectedSize > 0L && len != expectedSize) return false
+                val zipOk = try {{
+                    java.util.zip.ZipFile(file).use {{ zf -> zf.getEntry("AndroidManifest.xml") != null }}
+                }} catch (_: Throwable) {{ false }}
+                if (!zipOk) return false
+                if (expectedSha.length == 64) {{
+                    val actual = if (precomputedSha.length == 64) precomputedSha else try {{
+                        val md = java.security.MessageDigest.getInstance("SHA-256")
+                        val b = ByteArray(64 * 1024)
+                        java.io.FileInputStream(file).use {{ fis ->
+                            while (true) {{
+                                val r = fis.read(b)
+                                if (r <= 0) break
+                                md.update(b, 0, r)
+                            }}
+                        }}
+                        md.digest().joinToString("") {{ "%02x".format(it) }}
+                    }} catch (_: Throwable) {{ "" }}
+                    if (!actual.equals(expectedSha, ignoreCase = true)) return false
+                }}
+                return true
+            }}
+
+            // Already fully downloaded -> verify integrity; if corrupt, delete and re-download
+            if (targetFile.exists()) {{
+                if (verifyBgApk(targetFile, apkSize, apkSha256)) {{
+                    postBgUpdateReadyNotificationIfNeeded(prefs, remoteVer, targetFile)
+                    return
+                }} else {{
+                    try {{ targetFile.delete() }} catch (_: Throwable) {{}}
+                }}
             }}
 
             // Skip if Flutter foreground is actively writing to .part right now
@@ -5940,8 +6022,8 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                 }}
             }} catch (_: Throwable) {{}}
 
-            // Download with Range resume (up to 2 attempts)
-            for (attempt in 1..2) {{
+            // Download with Fail-Fast header/first-chunk check + streaming SHA-256 + auto-retry (up to 3 attempts)
+            for (attempt in 1..3) {{
                 var dlConn: HttpURLConnection? = null
                 try {{
                     var existingBytes = if (partFile.exists()) partFile.length() else 0L
@@ -5960,9 +6042,21 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                         dlConn.disconnect()
                         continue
                     }}
+                    // Fail-Fast 0%: chặn trang lỗi HTML/JSON ngay từ Header
+                    val ct = (dlConn.contentType ?: "").lowercase()
+                    if (ct.startsWith("text/") || ct.contains("application/json")) {{
+                        try {{ partFile.delete() }} catch (_: Throwable) {{}}
+                        dlConn.disconnect()
+                        continue
+                    }}
                     val append = (dlCode == 206 && existingBytes > 0L)
                     if (!append) existingBytes = 0L
                     val contentLen = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) dlConn.contentLengthLong else dlConn.contentLength.toLong()
+                    if (apkSize > 0L && contentLen > 0L && (existingBytes + contentLen) != apkSize) {{
+                        try {{ partFile.delete() }} catch (_: Throwable) {{}}
+                        dlConn.disconnect()
+                        continue
+                    }}
                     val totalBytes = when {{
                         apkSize > 0L -> apkSize
                         contentLen > 0L -> existingBytes + contentLen
@@ -5971,6 +6065,10 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
 
                     var received = existingBytes
                     var lastNotifMs = 0L
+                    val streamMd = if (!append && apkSha256.length == 64) java.security.MessageDigest.getInstance("SHA-256") else null
+                    val hdrProbe = ByteArray(4)
+                    var hdrProbeLen = 0
+                    var hdrChecked = append
                     showBgUpdateProgressNotif(remoteVer, received, totalBytes)
 
                     FileOutputStream(partFile, append).use {{ fos ->
@@ -5979,8 +6077,23 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                             while (true) {{
                                 val read = ins.read(buf)
                                 if (read == -1) break
+                                if (!hdrChecked) {{
+                                    val need = minOf(4 - hdrProbeLen, read)
+                                    System.arraycopy(buf, 0, hdrProbe, hdrProbeLen, need)
+                                    hdrProbeLen += need
+                                    if (hdrProbeLen >= 4) {{
+                                        val isPk = hdrProbe[0] == 0x50.toByte() && hdrProbe[1] == 0x4B.toByte() &&
+                                            hdrProbe[2] == 0x03.toByte() && hdrProbe[3] == 0x04.toByte()
+                                        if (!isPk) throw java.io.IOException("invalid_apk_magic_early")
+                                        hdrChecked = true
+                                    }}
+                                }}
                                 fos.write(buf, 0, read)
+                                streamMd?.update(buf, 0, read)
                                 received += read
+                                if (apkSize > 0L && received > apkSize) {{
+                                    throw java.io.IOException("apk_size_overflow")
+                                }}
                                 val nowMs = System.currentTimeMillis()
                                 if (nowMs - lastNotifMs >= 1_200L) {{
                                     lastNotifMs = nowMs
@@ -5993,19 +6106,14 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                     dlConn.disconnect()
                     dlConn = null
 
-                    val validApkHeader = try {{
-                        if (partFile.exists() && partFile.length() >= 5L * 1024L * 1024L) {{
-                            val hdr = ByteArray(4)
-                            java.io.FileInputStream(partFile).use {{ fis -> fis.read(hdr) == 4 }} &&
-                                hdr[0] == 0x50.toByte() && hdr[1] == 0x4B.toByte() &&
-                                hdr[2] == 0x03.toByte() && hdr[3] == 0x04.toByte()
-                        }} else false
-                    }} catch (_: Throwable) {{ false }}
-                    if (!validApkHeader || (apkSize > 0L && partFile.length() != apkSize)) {{
-                        if (!validApkHeader) {{
-                            try {{ partFile.delete() }} catch (_: Throwable) {{}}
+                    val streamSha = streamMd?.digest()?.joinToString("") {{ "%02x".format(it) }} ?: ""
+                    val expectedTotal = if (apkSize > 0L) apkSize else totalBytes
+                    if (!verifyBgApk(partFile, expectedTotal, apkSha256, streamSha)) {{
+                        try {{ partFile.delete() }} catch (_: Throwable) {{}}
+                        if (attempt < 3) {{
+                            try {{ Thread.sleep(1_500L * attempt) }} catch (_: InterruptedException) {{}}
+                            continue
                         }}
-                        if (attempt < 2) continue
                         return
                     }}
                     if (targetFile.exists()) {{
@@ -6018,7 +6126,8 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                     }}
                 }} catch (_: Throwable) {{
                     try {{ dlConn?.disconnect() }} catch (_: Throwable) {{}}
-                    if (attempt >= 2) break
+                    if (attempt >= 3) break
+                    try {{ Thread.sleep(1_500L * attempt) }} catch (_: InterruptedException) {{}}
                 }}
             }}
         }} finally {{
@@ -17240,6 +17349,11 @@ class OfflineExamOcrEngine(private val ctx: Context) {
                 if (code != 200 && code != 206) {
                     throw RuntimeException("HTTP $code khi tải ${dst.name}")
                 }
+                val ct = (conn.contentType ?: "").lowercase()
+                if (ct.startsWith("text/") || ct.contains("application/json")) {
+                    try { part.delete() } catch (_: Throwable) {}
+                    throw RuntimeException("Server trả về $ct thay vì tệp nhị phân (${dst.name})")
+                }
                 val append = (code == 206 && existing > 0L)
                 if (!append) existing = 0L
                 val contentLen = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
@@ -17248,13 +17362,27 @@ class OfflineExamOcrEngine(private val ctx: Context) {
                     conn.contentLength.toLong()
                 }
                 val expectedTotal = if (contentLen > 0L) existing + contentLen else -1L
+                var written = existing
+                var checkedHead = append
                 conn.inputStream.use { inp ->
                     FileOutputStream(part, append).use { out ->
                         val buf = ByteArray(64 * 1024)
                         while (true) {
                             val n = inp.read(buf)
                             if (n <= 0) break
+                            if (!checkedHead) {
+                                val headStr = String(buf, 0, minOf(n, 32), Charsets.UTF_8).trimStart().lowercase()
+                                if (headStr.startsWith("<!doc") || headStr.startsWith("<html") ||
+                                    headStr.startsWith("<?xml") || headStr.startsWith("{\"")) {
+                                    throw RuntimeException("Gói đầu của ${dst.name} là HTML/JSON lỗi")
+                                }
+                                checkedHead = true
+                            }
                             out.write(buf, 0, n)
+                            written += n
+                            if (expectedTotal > 0L && written > expectedTotal) {
+                                throw RuntimeException("Tệp ${dst.name} vượt dung lượng chuẩn")
+                            }
                         }
                         out.flush()
                     }
@@ -17263,6 +17391,7 @@ class OfflineExamOcrEngine(private val ctx: Context) {
                 conn = null
                 val finalLen = part.length()
                 if (finalLen <= 0L || (expectedTotal > 0L && finalLen != expectedTotal)) {
+                    try { part.delete() } catch (_: Throwable) {}
                     throw RuntimeException("Tệp ${dst.name} chưa đầy đủ ($finalLen / $expectedTotal)")
                 }
                 if (dst.exists()) dst.delete()
@@ -19335,6 +19464,102 @@ object CoreAiModelManager {
         )
     ).associateBy { it.fileName }
 
+    private data class RemoteAssetMeta(val size: Long, val sha256: String)
+
+    private const val RELEASE_API_URL =
+        "https://api.github.com/repos/ngoctusl/plugin-Vnedu-Tools/releases/tags/models"
+
+    @Volatile
+    private var cachedManifest: Map<String, RemoteAssetMeta> = emptyMap()
+    @Volatile
+    private var cachedManifestAtMs: Long = 0L
+    private val manifestLock = Any()
+
+    private fun fetchRemoteAssetMeta(fileName: String): RemoteAssetMeta? {
+        val now = System.currentTimeMillis()
+        if (cachedManifest.isNotEmpty() && (now - cachedManifestAtMs) < 6L * 60L * 60L * 1000L) {
+            return cachedManifest[fileName]
+        }
+        synchronized(manifestLock) {
+            val now2 = System.currentTimeMillis()
+            if (cachedManifest.isNotEmpty() && (now2 - cachedManifestAtMs) < 6L * 60L * 60L * 1000L) {
+                return cachedManifest[fileName]
+            }
+            var conn: HttpURLConnection? = null
+            try {
+                conn = (URL(RELEASE_API_URL).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "GET"
+                    connectTimeout = 8_000
+                    readTimeout = 10_000
+                    setRequestProperty("Accept", "application/vnd.github+json")
+                    setRequestProperty("User-Agent", "VnEduToolsDNT-Android/1.5")
+                }
+                if (conn.responseCode == 200) {
+                    val body = conn.inputStream.bufferedReader().use { it.readText() }
+                    val obj = org.json.JSONObject(body)
+                    val assets = obj.optJSONArray("assets")
+                    val map = HashMap<String, RemoteAssetMeta>()
+                    if (assets != null) {
+                        for (i in 0 until assets.length()) {
+                            val a = assets.optJSONObject(i) ?: continue
+                            val name = a.optString("name", "").trim()
+                            val size = a.optLong("size", 0L)
+                            val rawDigest = a.optString("digest", "").trim().lowercase()
+                            val sha = if (rawDigest.startsWith("sha256:")) rawDigest.substring(7).trim() else rawDigest
+                            if (name.isNotEmpty() && size > 0L) {
+                                map[name] = RemoteAssetMeta(size, if (sha.length == 64) sha else "")
+                            }
+                        }
+                    }
+                    if (map.isNotEmpty()) {
+                        cachedManifest = map
+                        cachedManifestAtMs = System.currentTimeMillis()
+                    }
+                }
+            } catch (_: Throwable) {
+                // Best-effort: fallback to Content-Length + minBytes when offline/rate-limited
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
+            }
+            return cachedManifest[fileName]
+        }
+    }
+
+    private fun computeFileSha256(f: File): String {
+        return try {
+            val md = java.security.MessageDigest.getInstance("SHA-256")
+            val buf = ByteArray(64 * 1024)
+            java.io.FileInputStream(f).use { fis ->
+                while (true) {
+                    val n = fis.read(buf)
+                    if (n <= 0) break
+                    md.update(buf, 0, n)
+                }
+            }
+            md.digest().joinToString("") { "%02x".format(it) }
+        } catch (_: Throwable) { "" }
+    }
+
+    private fun isFileValidForMeta(f: File, minBytes: Long, meta: RemoteAssetMeta?): Boolean {
+        if (!f.exists() || !f.isFile) return false
+        val len = f.length()
+        if (len < minBytes) return false
+        if (meta != null) {
+            if (meta.size > 0L && len != meta.size) return false
+            if (meta.sha256.length == 64) {
+                val actual = computeFileSha256(f)
+                if (!actual.equals(meta.sha256, ignoreCase = true)) return false
+            }
+        }
+        return true
+    }
+
+    fun invalidateCorruptModel(ctx: Context, fileName: String) {
+        synchronized(lockFor(fileName)) {
+            try { getModelFile(ctx.applicationContext, fileName).delete() } catch (_: Throwable) {}
+        }
+    }
+
     private val fileLocks = ConcurrentHashMap<String, Any>()
 
     private fun lockFor(fileName: String): Any =
@@ -19357,13 +19582,19 @@ object CoreAiModelManager {
         val appCtx = ctx.applicationContext
         synchronized(lockFor(fileName)) {
             val target = getModelFile(appCtx, fileName)
+            val remoteMeta = if (allowDownload) fetchRemoteAssetMeta(fileName) else cachedManifest[fileName]
             if (target.exists() && target.length() >= spec.minBytes) {
-                // Clean up any leftover legacy duplicate in cacheDir / ocr_models
-                spec.legacyCacheName?.let { try { File(appCtx.cacheDir, it).delete() } catch (_: Throwable) {} }
-                spec.legacyOcrName?.let { try { File(File(appCtx.filesDir, "ocr_models"), it).delete() } catch (_: Throwable) {} }
-                try { File(appCtx.cacheDir, "w600k_mbf_fp16.onnx").delete() } catch (_: Throwable) {}
-                try { File(getModelsDir(appCtx), "w600k_mbf_fp16.onnx").delete() } catch (_: Throwable) {}
-                return target
+                if (remoteMeta != null && !isFileValidForMeta(target, spec.minBytes, remoteMeta)) {
+                    // Phát hiện file model cũ bị hỏng/thiếu byte -> xóa sạch để tải lại
+                    try { target.delete() } catch (_: Throwable) {}
+                } else {
+                    // Clean up any leftover legacy duplicate in cacheDir / ocr_models
+                    spec.legacyCacheName?.let { try { File(appCtx.cacheDir, it).delete() } catch (_: Throwable) {} }
+                    spec.legacyOcrName?.let { try { File(File(appCtx.filesDir, "ocr_models"), it).delete() } catch (_: Throwable) {} }
+                    try { File(appCtx.cacheDir, "w600k_mbf_fp16.onnx").delete() } catch (_: Throwable) {}
+                    try { File(getModelsDir(appCtx), "w600k_mbf_fp16.onnx").delete() } catch (_: Throwable) {}
+                    return target
+                }
             }
 
             // 1. Migrate from legacy cacheDir or filesDir/ocr_models if already present
@@ -19406,10 +19637,16 @@ object CoreAiModelManager {
                 // Expected once APK switches to slim mode (models hosted on GitHub Release plugin-Vnedu-Tools)
             }
 
-            // 3. Auto-download from GitHub Release plugin-Vnedu-Tools
+            // 3. Auto-download from GitHub Release plugin-Vnedu-Tools (Fail-Fast + Streaming SHA-256 + 3x retry)
             if (!allowDownload) return null
             val url = "$RELEASE_BASE_URL/$fileName"
-            val ok = downloadFileWithRedirects(url, target, spec.minBytes)
+            val ok = downloadFileWithRedirects(
+                urlStr = url,
+                dest = target,
+                minBytes = spec.minBytes,
+                expectedSize = remoteMeta?.size ?: 0L,
+                expectedSha256 = remoteMeta?.sha256 ?: ""
+            )
             return if (ok && target.exists() && target.length() >= spec.minBytes) target else null
         }
     }
@@ -19432,64 +19669,118 @@ object CoreAiModelManager {
         )
     }
 
-    private fun downloadFileWithRedirects(urlStr: String, dest: File, minBytes: Long): Boolean {
+    private fun downloadFileWithRedirects(
+        urlStr: String,
+        dest: File,
+        minBytes: Long,
+        expectedSize: Long = 0L,
+        expectedSha256: String = ""
+    ): Boolean {
         val tmp = File(dest.parentFile, "${dest.name}.dl.tmp")
-        var currentUrl = urlStr
-        var conn: HttpURLConnection? = null
-        return try {
-            var redirects = 0
-            while (redirects < 6) {
-                conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
-                    requestMethod = "GET"
-                    instanceFollowRedirects = false
-                    connectTimeout = 25_000
-                    readTimeout = 90_000
-                    setRequestProperty("User-Agent", "VnEduToolsDNT-Android/1.5")
-                    setRequestProperty("Accept", "application/octet-stream, */*")
-                }
-                val code = conn.responseCode
-                if (code == HttpURLConnection.HTTP_MOVED_PERM ||
-                    code == HttpURLConnection.HTTP_MOVED_TEMP ||
-                    code == HttpURLConnection.HTTP_SEE_OTHER ||
-                    code == 307 || code == 308
-                ) {
-                    val loc = conn.getHeaderField("Location")
-                    conn.disconnect()
-                    conn = null
-                    if (loc.isNullOrBlank()) return false
-                    currentUrl = URL(URL(currentUrl), loc).toString()
-                    redirects++
-                    continue
-                }
-                if (code !in 200..299) {
-                    return false
-                }
-                break
-            }
-            val activeConn = conn ?: return false
-            activeConn.inputStream.use { inp ->
-                FileOutputStream(tmp).use { out ->
-                    val buf = ByteArray(32 * 1024)
-                    while (true) {
-                        val n = inp.read(buf)
-                        if (n <= 0) break
-                        out.write(buf, 0, n)
+        for (attempt in 1..3) {
+            var currentUrl = urlStr
+            var conn: HttpURLConnection? = null
+            try {
+                try { if (tmp.exists()) tmp.delete() } catch (_: Throwable) {}
+                var redirects = 0
+                while (redirects < 6) {
+                    conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                        requestMethod = "GET"
+                        instanceFollowRedirects = false
+                        connectTimeout = 25_000
+                        readTimeout = 60_000
+                        setRequestProperty("User-Agent", "VnEduToolsDNT-Android/1.5")
+                        setRequestProperty("Accept", "application/octet-stream, */*")
                     }
-                    out.flush()
+                    val code = conn.responseCode
+                    if (code == HttpURLConnection.HTTP_MOVED_PERM ||
+                        code == HttpURLConnection.HTTP_MOVED_TEMP ||
+                        code == HttpURLConnection.HTTP_SEE_OTHER ||
+                        code == 307 || code == 308
+                    ) {
+                        val loc = conn.getHeaderField("Location")
+                        conn.disconnect()
+                        conn = null
+                        if (loc.isNullOrBlank()) throw java.io.IOException("empty_redirect")
+                        currentUrl = URL(URL(currentUrl), loc).toString()
+                        redirects++
+                        continue
+                    }
+                    if (code !in 200..299) {
+                        throw java.io.IOException("http_$code")
+                    }
+                    break
                 }
+                val activeConn = conn ?: throw java.io.IOException("no_conn")
+                // Fail-Fast Lớp 1 (0%): Chặn ngay nếu server trả trang lỗi HTML/JSON hoặc sai Content-Length
+                val ct = (activeConn.contentType ?: "").lowercase()
+                if (ct.startsWith("text/") || ct.contains("application/json")) {
+                    throw java.io.IOException("bad_content_type:$ct")
+                }
+                val contentLen = if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+                    activeConn.contentLengthLong
+                } else {
+                    activeConn.contentLength.toLong()
+                }
+                if (contentLen > 0L) {
+                    if (contentLen < minBytes) throw java.io.IOException("content_len_too_small:$contentLen")
+                    if (expectedSize > 0L && contentLen != expectedSize) {
+                        throw java.io.IOException("content_len_mismatch:$contentLen!=$expectedSize")
+                    }
+                }
+                val targetSize = if (expectedSize > 0L) expectedSize else contentLen
+                val md = if (expectedSha256.length == 64) java.security.MessageDigest.getInstance("SHA-256") else null
+                var written = 0L
+                var checkedHead = false
+
+                activeConn.inputStream.use { inp ->
+                    FileOutputStream(tmp).use { out ->
+                        val buf = ByteArray(64 * 1024)
+                        while (true) {
+                            val n = inp.read(buf)
+                            if (n <= 0) break
+                            // Fail-Fast Lớp 2 (< 1 giây): kiểm tra gói đầu không phải trang HTML/JSON lỗi
+                            if (!checkedHead) {
+                                val head = String(buf, 0, minOf(n, 32), Charsets.UTF_8).trimStart().lowercase()
+                                if (head.startsWith("<!doc") || head.startsWith("<html") ||
+                                    head.startsWith("<?xml") || head.startsWith("{\"")) {
+                                    throw java.io.IOException("html_or_json_payload")
+                                }
+                                checkedHead = true
+                            }
+                            out.write(buf, 0, n)
+                            md?.update(buf, 0, n)
+                            written += n
+                            if (targetSize > 0L && written > targetSize) {
+                                throw java.io.IOException("size_overflow:$written>$targetSize")
+                            }
+                        }
+                        out.flush()
+                    }
+                }
+                val actualLen = tmp.length()
+                if (actualLen < minBytes || (targetSize > 0L && actualLen != targetSize)) {
+                    throw java.io.IOException("incomplete_file:$actualLen/$targetSize")
+                }
+                if (md != null) {
+                    val actualSha = md.digest().joinToString("") { "%02x".format(it) }
+                    if (!actualSha.equals(expectedSha256, ignoreCase = true)) {
+                        throw java.io.IOException("sha256_mismatch")
+                    }
+                }
+                if (dest.exists()) dest.delete()
+                if (tmp.renameTo(dest)) return true
+                throw java.io.IOException("rename_failed")
+            } catch (_: Throwable) {
+                try { tmp.delete() } catch (_: Throwable) {}
+                if (attempt < 3) {
+                    try { Thread.sleep(1_500L * attempt) } catch (_: InterruptedException) {}
+                }
+            } finally {
+                try { conn?.disconnect() } catch (_: Throwable) {}
             }
-            if (tmp.length() < minBytes) {
-                tmp.delete()
-                return false
-            }
-            if (dest.exists()) dest.delete()
-            tmp.renameTo(dest)
-        } catch (_: Throwable) {
-            try { tmp.delete() } catch (_: Throwable) {}
-            false
-        } finally {
-            try { conn?.disconnect() } catch (_: Throwable) {}
         }
+        return false
     }
 }
 """.replace("__PKG__", pkg_name)

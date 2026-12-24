@@ -438,6 +438,26 @@ class BackgroundPermissionService {
     }
   }
 
+  /// Kiểm tra toàn vẹn tệp APK ở tầng native Android: đúng dung lượng, đúng SHA-256 (nếu có),
+  /// mở được cấu trúc ZIP chứa AndroidManifest.xml và đọc được gói qua PackageManager.
+  Future<bool> verifyApkIntegrity({
+    required String filePath,
+    int expectedSize = 0,
+    String expectedSha256 = '',
+  }) async {
+    if (!Platform.isAndroid || filePath.trim().isEmpty) return true;
+    try {
+      final res = await _channel.invokeMethod<bool>('verifyApkIntegrity', {
+        'path': filePath.trim(),
+        'expectedSize': expectedSize,
+        'expectedSha256': expectedSha256.trim().toLowerCase(),
+      });
+      return res == true;
+    } catch (_) {
+      return false;
+    }
+  }
+
   Future<String> installApk(String filePath) async {
     if (!Platform.isAndroid || filePath.trim().isEmpty) return 'error';
     try {
