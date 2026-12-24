@@ -815,9 +815,10 @@ class AppUpdateService {
           totalBytes = predictedTotal;
         }
 
-        sink = partFile.openWrite(
+        final activeSink = partFile.openWrite(
           mode: isResumed ? FileMode.append : FileMode.write,
         );
+        sink = activeSink;
         int lastEmitMs = 0;
         int lastNotifMs = 0;
         final headerProbe = <int>[];
@@ -839,7 +840,7 @@ class AppUpdateService {
                   headerProbe[2] == 0x03 &&
                   headerProbe[3] == 0x04;
               if (!validPk) {
-                await sink.close();
+                await activeSink.close();
                 sink = null;
                 try {
                   if (partFile.existsSync()) await partFile.delete();
@@ -849,11 +850,11 @@ class AppUpdateService {
               headerVerified = true;
             }
           }
-          sink.add(chunk);
+          activeSink.add(chunk);
           received += chunk.length;
           // Fail-Fast giữa luồng: ngắt ngay nếu vượt dung lượng chuẩn
           if (info.apkSizeBytes > 0 && received > info.apkSizeBytes) {
-            await sink.close();
+            await activeSink.close();
             sink = null;
             try {
               if (partFile.existsSync()) await partFile.delete();
@@ -877,8 +878,8 @@ class AppUpdateService {
             unawaited(_showDownloadProgressNotif(info.version, received, totalBytes));
           }
         }
-        await sink.flush();
-        await sink.close();
+        await activeSink.flush();
+        await activeSink.close();
         sink = null;
 
         if (_cancelRequested) {
