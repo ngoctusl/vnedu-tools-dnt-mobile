@@ -564,44 +564,44 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
     } catch (_) {}
   }
 
-  Future<void> _startFaceAttendanceScan() async {
+  Future<void> _startFaceAttendanceScan([String startMode = 'camera']) async {
     if (_isLaunching) return;
     if (!Platform.isAndroid) {
       _showSnack('Tính năng quét khuôn mặt điểm danh chỉ hỗ trợ trên Android.');
       return;
     }
 
-    final cls = _effectiveClassName;
-    final roster = _effectiveRoster;
-    final stored = await FaceRecognitionService.instance.loadAll();
-    if (!mounted) return;
-    if (stored.isEmpty) {
-      _showSnack(
-        'Chưa có dữ liệu khuôn mặt. Hãy vào tab Tra cứu -> Nhận diện khuôn mặt để đồng bộ ảnh học sinh trước.',
-      );
-      return;
-    }
-
-    final clsNorm = _normClassKey(cls);
-    final hasInClass = clsNorm.isNotEmpty &&
-        stored.values.any((e) => _normClassKey(e.lop) == clsNorm);
-    final storePath = await FaceRecognitionService.instance.getStoreFilePath();
-    final activeModelCfgs =
-        await FaceRecognitionService.instance.getActiveNativeModelConfigs();
-    final ensembleMode =
-        FaceRecognitionService.instance.modelsNotifier.value.ensembleMode;
-
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_lastClassKey, cls);
-    } catch (_) {}
-
     setState(() => _isLaunching = true);
     try {
+      final cls = _effectiveClassName;
+      final roster = _effectiveRoster;
+      final stored = await FaceRecognitionService.instance.loadAll();
+      if (!mounted) return;
+      if (stored.isEmpty) {
+        _showSnack(
+          'Chưa có dữ liệu khuôn mặt. Hãy vào tab Tra cứu -> Nhận diện khuôn mặt để đồng bộ ảnh học sinh trước.',
+        );
+        return;
+      }
+
+      final clsNorm = _normClassKey(cls);
+      final hasInClass = clsNorm.isNotEmpty &&
+          stored.values.any((e) => _normClassKey(e.lop) == clsNorm);
+      final storePath = await FaceRecognitionService.instance.getStoreFilePath();
+      final activeModelCfgs =
+          await FaceRecognitionService.instance.getActiveNativeModelConfigs();
+      final ensembleMode =
+          FaceRecognitionService.instance.modelsNotifier.value.ensembleMode;
+
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(_lastClassKey, cls);
+      } catch (_) {}
+
       final res = await BackgroundPermissionService.instance.openLiveFaceScanner(
         studentsFilePath: storePath,
         classFilter: hasInClass ? cls : '',
-        startMode: 'camera',
+        startMode: startMode,
         modelsJson: jsonEncode(activeModelCfgs),
         ensembleMode: ensembleMode,
         attendanceMode: true,
@@ -704,6 +704,10 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
       _showSnack(
         'Đã quét mặt lớp $cls: ${recList.length} chắc chắn, ${unkList.length} chưa rõ.',
       );
+    } catch (e) {
+      if (mounted) {
+        _showSnack('Lỗi khi quét khuôn mặt điểm danh: $e');
+      }
     } finally {
       if (mounted) {
         setState(() => _isLaunching = false);
@@ -1166,21 +1170,44 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
                 ],
               ),
               const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  onPressed: _isLaunching ? null : _startFaceAttendanceScan,
-                  icon: const Icon(Icons.face_retouching_natural_rounded, size: 20),
-                  label: const Text('Quét khuôn mặt điểm danh (Ghim AR)'),
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF4F46E5),
-                    foregroundColor: Colors.white,
-                    padding: const EdgeInsets.symmetric(vertical: 13),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(11),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      onPressed: _isLaunching
+                          ? null
+                          : () => _startFaceAttendanceScan('camera'),
+                      icon: const Icon(Icons.face_retouching_natural_rounded,
+                          size: 19),
+                      label: const Text('Quét mặt điểm danh'),
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF4F46E5),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                      ),
                     ),
                   ),
-                ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: FilledButton.tonalIcon(
+                      onPressed: _isLaunching
+                          ? null
+                          : () => _startFaceAttendanceScan('gallery'),
+                      icon: const Icon(Icons.add_photo_alternate_rounded,
+                          size: 19),
+                      label: const Text('Điểm danh từ ảnh'),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 13),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
@@ -1630,6 +1657,10 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
                                     ? Image.file(
                                         File(unk.imagePath),
                                         fit: BoxFit.cover,
+                                        errorBuilder: (_, __, ___) => const Icon(
+                                          Icons.person_search_rounded,
+                                          color: Color(0xFFF59E0B),
+                                        ),
                                       )
                                     : const Icon(
                                         Icons.person_search_rounded,
