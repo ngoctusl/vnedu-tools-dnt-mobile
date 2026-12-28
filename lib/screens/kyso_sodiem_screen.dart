@@ -1246,6 +1246,92 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
           ),
         ),
 
+        if (_trangThaiKy == 1 && !_loading && _error == null && selectableIds.isNotEmpty)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
+            decoration: BoxDecoration(
+              color: isDark
+                  ? const Color(0xFF1E293B)
+                  : const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: allSelected
+                    ? cs.primary.withValues(alpha: 0.55)
+                    : (isDark
+                        ? const Color(0xFF334155)
+                        : const Color(0xFFCBD5E1)),
+              ),
+            ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: _signing
+                  ? null
+                  : () {
+                      setState(() {
+                        if (allSelected) {
+                          _selectedIds.removeAll(selectableIds);
+                        } else {
+                          _selectedIds.addAll(selectableIds);
+                        }
+                      });
+                    },
+              child: Row(
+                children: [
+                  SizedBox(
+                    width: 36,
+                    height: 36,
+                    child: Checkbox(
+                      value: allSelected,
+                      tristate: false,
+                      materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      onChanged: _signing
+                          ? null
+                          : (v) {
+                              setState(() {
+                                if (v == true) {
+                                  _selectedIds.addAll(selectableIds);
+                                } else {
+                                  _selectedIds.removeAll(selectableIds);
+                                }
+                              });
+                            },
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Expanded(
+                    child: Text(
+                      allSelected
+                          ? 'Đã chọn tất cả (${selectableIds.length} hồ sơ)'
+                          : 'Chọn tất cả (${selectableIds.length} hồ sơ đủ điều kiện)',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w700,
+                        color: cs.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (_selectedIds.isNotEmpty)
+                    TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed: _signing
+                          ? null
+                          : () => setState(() => _selectedIds.clear()),
+                      child: Text(
+                        'Bỏ chọn (${_selectedIds.length})',
+                        style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+
         if (_signError != null && _signError!.isNotEmpty)
           Container(
             width: double.infinity,
