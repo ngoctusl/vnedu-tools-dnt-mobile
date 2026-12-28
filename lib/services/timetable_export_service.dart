@@ -55,7 +55,7 @@ class TimetableExportService {
       for (int start = 0; start < classes.length; start += chunkSize) {
         final chunk = classes.sublist(
           start,
-          (start + chunkSize).clamp(0, classes.length),
+          (start + chunkSize).clamp(0, classes.length).toInt(),
         );
         final headers = <String>[
           'Thứ',
@@ -125,7 +125,7 @@ class TimetableExportService {
       for (int start = 0; start < listT.length; start += chunkSize) {
         final chunk = listT.sublist(
           start,
-          (start + chunkSize).clamp(0, listT.length),
+          (start + chunkSize).clamp(0, listT.length).toInt(),
         );
         final headers = <String>[
           'Thứ',

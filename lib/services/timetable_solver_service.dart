@@ -110,7 +110,7 @@ class TimetableSolverService {
     final out = <_TimeSlot>[];
     for (int day = 2; day <= 7; day++) {
       final spec = config.daySpec(day);
-      final mCount = spec.morningForGrade(cls.grade).clamp(0, 5);
+      final mCount = spec.morningForGrade(cls.grade).clamp(0, 5).toInt();
       for (int p = 1; p <= mCount; p++) {
         out.add(_TimeSlot(
           day: day,
@@ -119,7 +119,7 @@ class TimetableSolverService {
           maxPeriodInSession: mCount,
         ));
       }
-      final aCount = spec.afternoonForGrade(cls.grade).clamp(0, 5);
+      final aCount = spec.afternoonForGrade(cls.grade).clamp(0, 5).toInt();
       for (int p = 1; p <= aCount; p++) {
         out.add(_TimeSlot(
           day: day,
@@ -204,7 +204,7 @@ class TimetableSolverService {
             ? spec.morningForGrade(cls.grade)
             : spec.afternoonForGrade(cls.grade);
         if (maxP > 0) {
-          final effPeriod = slotConfig.shlPeriod.clamp(1, maxP);
+          final effPeriod = slotConfig.shlPeriod.clamp(1, maxP).toInt();
           final key = '${slotConfig.shlDay}|${slotConfig.shlSession}|$effPeriod';
           if (!fixedClassSlotKeys.contains('${cls.id}|$key')) {
             fixedEntries.add(TkbSlotEntry(
@@ -244,7 +244,7 @@ class TimetableSolverService {
         final effectiveCampus =
             a.campus.trim().isNotEmpty ? a.campus.trim() : cls.campus;
         final doubles = constraints.preferDoublePeriods
-            ? a.doublePeriodCount.clamp(0, effectivePeriods ~/ 2)
+            ? a.doublePeriodCount.clamp(0, effectivePeriods ~/ 2).toInt()
             : 0;
         final singles = effectivePeriods - doubles * 2;
 
@@ -712,7 +712,7 @@ class TimetableSolverService {
 
     final placedCount = entries.length;
     final ratio = totalRequested > 0 ? (placedCount / totalRequested) : 1.0;
-    final score = (ratio * 100).round().clamp(0, 100);
+    final score = (ratio * 100).round().clamp(0, 100).toInt();
 
     return TimetableSolveResult(
       entries: entries,

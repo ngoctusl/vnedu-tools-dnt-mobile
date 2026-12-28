@@ -381,16 +381,16 @@ class TkbAssignment {
   int effectivePeriodsForTerm(String termKey) {
     if (termKey != 'all') {
       if (periodsByTerm.containsKey(termKey)) {
-        return periodsByTerm[termKey]!.clamp(0, 12);
+        return periodsByTerm[termKey]!.clamp(0, 12).toInt();
       }
       if (termKey.startsWith('hk1_') && periodsByTerm.containsKey('hk1')) {
-        return periodsByTerm['hk1']!.clamp(0, 12);
+        return periodsByTerm['hk1']!.clamp(0, 12).toInt();
       }
       if (termKey.startsWith('hk2_') && periodsByTerm.containsKey('hk2')) {
-        return periodsByTerm['hk2']!.clamp(0, 12);
+        return periodsByTerm['hk2']!.clamp(0, 12).toInt();
       }
     }
-    return periodsPerWeek.clamp(0, 12);
+    return periodsPerWeek.clamp(0, 12).toInt();
   }
 
   /// Nhãn tóm tắt số tiết theo HK1/HK2 nếu có tách riêng.
@@ -823,7 +823,7 @@ class TkbSharedResourceRule {
         teacherIds: (j['teacherIds'] is List)
             ? (j['teacherIds'] as List).map((e) => e.toString()).toList()
             : const [],
-        maxConcurrent: ((j['maxConcurrent'] as num?)?.toInt() ?? 1).clamp(1, 20),
+        maxConcurrent: ((j['maxConcurrent'] as num?)?.toInt() ?? 1).clamp(1, 20).toInt(),
       );
 }
 

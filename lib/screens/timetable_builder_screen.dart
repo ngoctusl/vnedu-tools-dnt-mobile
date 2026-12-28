@@ -255,7 +255,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           classIds: (m['classIds'] is List)
               ? (m['classIds'] as List).map((e) => e.toString()).toList()
               : const [],
-          periodsPerWeek: ((m['periodsPerWeek'] as num?)?.toInt() ?? 2).clamp(1, 10),
+          periodsPerWeek: ((m['periodsPerWeek'] as num?)?.toInt() ?? 2).clamp(1, 10).toInt(),
         ));
       }
 
