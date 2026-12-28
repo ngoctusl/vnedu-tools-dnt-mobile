@@ -109,6 +109,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   int _webErrorRetryCount = 0;
   DateTime? _last401RecoverAt;
   int _consecutive401Count = 0;
+  bool _vnEduOnline = true;
+  bool _checkingReconnect = false;
+  DateTime? _lastReachableOkAt;
+  Timer? _offlineReconnectTimer;
 
   String _bridgeJs = '';
   String _autoLoginJs = '';
@@ -1098,6 +1102,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     _attendanceScheduleTimer?.cancel();
     _postLessonExactTimer?.cancel();
     _storageReloadDebounce?.cancel();
+    _offlineReconnectTimer?.cancel();
     super.dispose();
   }
 
@@ -1598,6 +1603,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       return;
     }
 
+    final reachable = await _checkVnEduReachable(forceFresh: true);
+    if (!reachable) {
+      _showToast(
+          'Không kết nối được máy chủ vnEdu. Đang hiển thị dữ liệu đã lưu trên máy.');
+      return;
+    }
+
     final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
     if (!_isVnEduWorkspaceUrl(url)) {
       final ok = await _ensureVnEduLoggedInSilently();
@@ -1859,6 +1871,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (_bridge.pageController == null) {
       if (!silent) _showToast('Trang vnEdu chưa sẵn sàng.');
+      return;
+    }
+
+    final reachable = await _checkVnEduReachable(forceFresh: !silent);
+    if (!reachable) {
+      if (!silent) {
+        _showToast(
+            'Không kết nối được máy chủ vnEdu. Đang hiển thị dữ liệu đã lưu trên máy.');
+      }
       return;
     }
 
@@ -2610,6 +2631,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         .toLowerCase();
     if (err.isEmpty) return false;
     return err.contains('không có quyền truy cập api') ||
+        err.contains('vnedu401') ||
+        err.contains('hết hiệu lực') ||
         err.contains('hết hạn') ||
         err.contains('chưa có phiên') ||
         err.contains('chưa đăng nhập') ||
@@ -2649,6 +2672,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   Future<bool> _doSilentVnEduLogin({bool forceReload = false}) async {
     final controller = _bridge.pageController;
     if (controller == null) return false;
+    final reachable = await _checkVnEduReachable(forceFresh: forceReload);
+    if (!reachable) return false;
     final acc = _activeAccount;
     if (acc == null || acc.username.trim().isEmpty || acc.password.isEmpty) {
       return false;
@@ -2737,9 +2762,25 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       return {'ok': false, 'error': 'Chưa kết nối phiên đăng nhập vnEdu.'};
     }
 
+    final reachable = await _checkVnEduReachable();
+    if (!reachable) {
+      return {
+        'ok': false,
+        'offline': true,
+        'error':
+            'Không kết nối được máy chủ vnEdu. Vui lòng kiểm tra mạng (dữ liệu trên máy vẫn dùng bình thường).',
+      };
+    }
+
     final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
     if (!_isVnEduWorkspaceUrl(url)) {
-      await _ensureVnEduLoggedInSilently();
+      final loggedIn = await _ensureVnEduLoggedInSilently();
+      if (!loggedIn) {
+        return {
+          'ok': false,
+          'error': 'Chưa kết nối được phiên đăng nhập vnEdu.',
+        };
+      }
     }
 
     Future<Map<String, dynamic>> invokeOnce() async {
@@ -4282,6 +4323,164 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     await _openSsoLogin(clearCookiesFirst: clearCookies);
   }
 
+  /// Kiểm tra kết nối thực tế tới máy chủ vnEdu (DNS + TCP 443) trước khi tải dữ liệu.
+  /// Cache kết quả online trong 4 giây để tránh gọi mạng thừa khi chạy nhiều bước liên tiếp.
+  Future<bool> _checkVnEduReachable({bool forceFresh = false}) async {
+    final now = DateTime.now();
+    if (!forceFresh &&
+        _vnEduOnline &&
+        _lastReachableOkAt != null &&
+        now.difference(_lastReachableOkAt!) < const Duration(seconds: 4)) {
+      return true;
+    }
+
+    bool ok = false;
+    try {
+      final addrs = await InternetAddress.lookup('vnedu.vn')
+          .timeout(const Duration(seconds: 2));
+      if (addrs.isNotEmpty && addrs.first.rawAddress.isNotEmpty) {
+        final sock = await Socket.connect(
+          addrs.first,
+          443,
+          timeout: const Duration(milliseconds: 2200),
+        );
+        sock.destroy();
+        ok = true;
+      }
+    } catch (_) {
+      ok = false;
+    }
+
+    if (ok) {
+      final wasOffline = !_vnEduOnline;
+      _lastReachableOkAt = DateTime.now();
+      _offlineReconnectTimer?.cancel();
+      _offlineReconnectTimer = null;
+      if (mounted && wasOffline) {
+        setState(() {
+          _vnEduOnline = true;
+          _checkingReconnect = false;
+        });
+        unawaited(_onVnEduBackOnline());
+      } else if (!_vnEduOnline) {
+        _vnEduOnline = true;
+      }
+      return true;
+    }
+
+    _markVnEduOffline();
+    return false;
+  }
+
+  void _markVnEduOffline() {
+    _lastReachableOkAt = null;
+    if (mounted) {
+      if (_vnEduOnline || _checkingReconnect) {
+        setState(() {
+          _vnEduOnline = false;
+          _checkingReconnect = false;
+          _statusBanner = 'Mất kết nối vnEdu — đang dùng dữ liệu trên máy';
+        });
+      }
+    } else {
+      _vnEduOnline = false;
+    }
+    _startOfflineReconnectWatcher();
+  }
+
+  void _startOfflineReconnectWatcher() {
+    if (_offlineReconnectTimer != null && _offlineReconnectTimer!.isActive) {
+      return;
+    }
+    _offlineReconnectTimer = Timer.periodic(const Duration(seconds: 6), (_) async {
+      if (!mounted) {
+        _offlineReconnectTimer?.cancel();
+        _offlineReconnectTimer = null;
+        return;
+      }
+      if (_vnEduOnline) {
+        _offlineReconnectTimer?.cancel();
+        _offlineReconnectTimer = null;
+        return;
+      }
+      await _checkVnEduReachable(forceFresh: true);
+    });
+  }
+
+  Future<void> _onVnEduBackOnline() async {
+    _webErrorRetryCount = 0;
+    _consecutive401Count = 0;
+    if (mounted) {
+      setState(() {
+        _statusBanner = 'Đã có mạng trở lại — đang kết nối vnEdu...';
+      });
+    }
+    final ok = await _ensureVnEduLoggedInSilently(forceReload: true);
+    if (!mounted) return;
+    if (ok) {
+      setState(() => _statusBanner = 'Đã kết nối lại vnEdu');
+      if (!_hasAutoSyncedThisSession) {
+        unawaited(_syncAllOfflineData(silent: true));
+      }
+    }
+  }
+
+  Widget _buildOfflineBanner() {
+    return Material(
+      color: const Color(0xFF92400E),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(
+          children: [
+            const Icon(Icons.wifi_off_rounded, color: Colors.white, size: 16),
+            const SizedBox(width: 8),
+            const Expanded(
+              child: Text(
+                'Mất kết nối vnEdu — đang dùng dữ liệu trên máy',
+                style: TextStyle(
+                  color: Colors.white,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            const SizedBox(width: 8),
+            InkWell(
+              onTap: _checkingReconnect
+                  ? null
+                  : () async {
+                      if (mounted) setState(() => _checkingReconnect = true);
+                      final ok = await _checkVnEduReachable(forceFresh: true);
+                      if (mounted && !ok) {
+                        setState(() => _checkingReconnect = false);
+                        _showToast('Vẫn chưa kết nối được máy chủ vnEdu.');
+                      }
+                    },
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  _checkingReconnect ? 'Đang thử...' : 'Thử lại',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   String get _appBarTitle {
     switch (_currentTab) {
       case 0:
@@ -4835,7 +5034,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             ),
           ),
         ),
-        body: IndexedStack(
+        body: Column(
+          children: [
+            if (!_vnEduOnline) _buildOfflineBanner(),
+            Expanded(
+              child: IndexedStack(
           index: _currentTab,
           children: [
             // 0: Trang chủ vnEdu Web (Auto-SSO)
@@ -4875,6 +5078,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 final urlStr = url?.toString() ?? '';
                 if (_isVnEduWorkspaceUrl(urlStr)) {
                   _webErrorRetryCount = 0;
+                  _lastReachableOkAt = DateTime.now();
+                  if (!_vnEduOnline && mounted) {
+                    _offlineReconnectTimer?.cancel();
+                    _offlineReconnectTimer = null;
+                    setState(() {
+                      _vnEduOnline = true;
+                      _checkingReconnect = false;
+                    });
+                  }
                 }
                 if (mounted && urlStr.isNotEmpty) {
                   setState(() {
@@ -4886,12 +5098,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 await _injectExtensionAndAutoLogin(controller, urlStr);
               },
               onReceivedError: (controller, request, error) {
-                if (request.isForMainFrame == true && _webErrorRetryCount < 3) {
-                  _webErrorRetryCount++;
-                  Future.delayed(const Duration(seconds: 4), () {
-                    if (!mounted) return;
-                    _ensureVnEduLoggedInSilently(forceReload: true);
-                  });
+                if (request.isForMainFrame == true) {
+                  _markVnEduOffline();
+                  if (_webErrorRetryCount < 3) {
+                    _webErrorRetryCount++;
+                    Future.delayed(const Duration(seconds: 4), () {
+                      if (!mounted) return;
+                      _ensureVnEduLoggedInSilently(forceReload: true);
+                    });
+                  }
                 }
               },
               onDownloadStartRequest: (controller, req) async {
@@ -5192,6 +5407,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             // 17: Scan chữ viết tay -> Soạn thảo & Xuất Word (.docx)
             HandwritingScanScreen(
               openTrigger: _handwritingScanOpenTrigger,
+            ),
+          ],
+        ),
             ),
           ],
         ),
