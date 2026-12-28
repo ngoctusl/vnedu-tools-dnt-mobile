@@ -1038,6 +1038,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         setState(() => _currentTab = 0);
       }
     };
+    _bridge.onEnsureVnEduReady = ({bool forceReload = false}) async {
+      final reachable = await _checkVnEduReachable(forceFresh: forceReload);
+      if (!reachable) return false;
+      final url = (await _bridge.pageController?.getUrl())?.toString() ?? '';
+      if (!forceReload && _isVnEduWorkspaceUrl(url)) {
+        return true;
+      }
+      return await _ensureVnEduLoggedInSilently(forceReload: forceReload);
+    };
     _bridge.onAutoSignSdbDone = (wk, sm) {
       if (mounted) {
         _schedulePostWorkProgressVerify('TRIGGER_SILENT_AUTO_SIGN');
@@ -2625,6 +2634,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   }
 
   bool _isAuthOrResourceError(Map<String, dynamic> r) {
+    if (r['offline'] == true) return false;
     if (r['sessionExpired'] == true) return true;
     final err = (r['error'] ?? r['msg'] ?? r['message'] ?? '')
         .toString()

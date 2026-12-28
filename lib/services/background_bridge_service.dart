@@ -26,6 +26,7 @@ class BackgroundBridgeService {
   void Function()? onStorageUpdated;
   void Function()? onSwitchToVnEduTab;
   void Function(String week, String summary)? onAutoSignSdbDone;
+  Future<bool> Function({bool forceReload})? onEnsureVnEduReady;
   int _reqCounter = 0;
   final Map<String, Completer<dynamic>> _pendingReplies = {};
 
@@ -311,6 +312,16 @@ class BackgroundBridgeService {
 
     // 3. On-demand script injection into vnEdu page (opens/runs directly on vnEdu tab)
     if (action == 'START_AUTO') {
+      if (onEnsureVnEduReady != null) {
+        final ready = await onEnsureVnEduReady!(forceReload: false);
+        if (!ready) {
+          return {
+            'success': false,
+            'offline': true,
+            'error': 'Không kết nối được máy chủ vnEdu. Vui lòng kiểm tra mạng.',
+          };
+        }
+      }
       final res = await injectAssetScriptIntoPage('assets/extension/scripts/auto-sign.js');
       if (res['success'] == true) {
         onSwitchToVnEduTab?.call();
@@ -319,6 +330,16 @@ class BackgroundBridgeService {
     }
 
     if (action == 'RUN_SO_KET') {
+      if (onEnsureVnEduReady != null) {
+        final ready = await onEnsureVnEduReady!(forceReload: false);
+        if (!ready) {
+          return {
+            'success': false,
+            'offline': true,
+            'error': 'Không kết nối được máy chủ vnEdu. Vui lòng kiểm tra mạng.',
+          };
+        }
+      }
       final res = await injectAssetScriptIntoPage('assets/extension/scripts/so-ket-gvcn.js');
       if (res['success'] == true) {
         onSwitchToVnEduTab?.call();
@@ -328,16 +349,12 @@ class BackgroundBridgeService {
 
     // 4. Relay panel -> vnEdu page (matching background.js wrapper format)
     if (source == 'panel') {
+      if (action == 'STOP_FETCH_SDB') {
+        return {'success': true};
+      }
       if (pageController == null) {
         return {'success': false, 'error': 'Chưa mở trang vnEdu. Hãy đăng nhập trước.'};
       }
-      final resp = await dispatchToController(
-        pageController,
-        message,
-        timeout: (action == 'MOBILE_SDTH_SIGN_HASH' || action == 'MOBILE_GADT_SIGN_SMARTCA' || action == 'MOBILE_FREE_PERIODS_SCAN')
-            ? const Duration(seconds: 360)
-            : const Duration(seconds: 90),
-      );
 
       // Match background.js wrapped response format for known actions
       const wrappedActions = {
@@ -393,6 +410,52 @@ class BackgroundBridgeService {
         'MOBILE_TEACHERS_FETCH_PHOTOS',
       };
 
+      if (onEnsureVnEduReady != null) {
+        final ready = await onEnsureVnEduReady!(forceReload: false);
+        if (!ready) {
+          const offlineErr =
+              'Không kết nối được máy chủ vnEdu. Vui lòng kiểm tra mạng.';
+          if (wrappedActions.contains(action)) {
+            return {
+              'success': false,
+              'offline': true,
+              'error': offlineErr,
+              'result': {'ok': false, 'offline': true, 'error': offlineErr},
+            };
+          }
+          return {
+            'success': false,
+            'ok': false,
+            'offline': true,
+            'error': offlineErr,
+          };
+        }
+      }
+
+      final reqTimeout = (action == 'MOBILE_SDTH_SIGN_HASH' ||
+              action == 'MOBILE_GADT_SIGN_SMARTCA' ||
+              action == 'MOBILE_FREE_PERIODS_SCAN')
+          ? const Duration(seconds: 360)
+          : const Duration(seconds: 90);
+
+      var resp = await dispatchToController(
+        pageController,
+        message,
+        timeout: reqTimeout,
+      );
+
+      // Tự động tải lại & đăng nhập lại vnEdu 1 lần nếu tải ẩn/nền gặp lỗi hết phiên (vnedu401/401/403)
+      if (_isSessionOrAuthError(resp) && onEnsureVnEduReady != null) {
+        final relogged = await onEnsureVnEduReady!(forceReload: true);
+        if (relogged && pageController != null) {
+          resp = await dispatchToController(
+            pageController,
+            message,
+            timeout: reqTimeout,
+          );
+        }
+      }
+
       if (action == 'OPEN_OVERTIME_MODAL') {
         final ok = resp is Map && resp['ok'] == true;
         if (ok) {
@@ -436,6 +499,25 @@ class BackgroundBridgeService {
     return null;
   }
 
+  bool _isSessionOrAuthError(dynamic resp) {
+    if (resp is! Map) return false;
+    if (resp['ok'] == true || resp['success'] == true) return false;
+    if (resp['offline'] == true) return false;
+    final err = (resp['error'] ?? resp['message'] ?? '').toString().toLowerCase();
+    if (err.isEmpty) return false;
+    return err.contains('vnedu401') ||
+        err.contains('phiên') ||
+        err.contains('hết hiệu lực') ||
+        err.contains('hết hạn') ||
+        err.contains('chưa đăng nhập') ||
+        err.contains('đăng nhập') ||
+        err.contains('login') ||
+        err.contains('unauthorized') ||
+        err.contains('401') ||
+        err.contains('403') ||
+        err.contains('trang vnedu chưa sẵn sàng');
+  }
+
   Future<Map<String, dynamic>> injectAssetScriptIntoPage(String assetPath) async {
     if (pageController == null) {
       return {'success': false, 'error': 'Trang vnEdu chưa sẵn sàng.'};
@@ -463,6 +545,16 @@ class BackgroundBridgeService {
     }
     if (resolvedUrl.isEmpty || !resolvedUrl.startsWith('http')) {
       return {'ok': false, 'error': 'URL PDF không hợp lệ'};
+    }
+    if (resolvedUrl.toLowerCase().contains('vnedu.vn') && onEnsureVnEduReady != null) {
+      final ready = await onEnsureVnEduReady!(forceReload: false);
+      if (!ready) {
+        return {
+          'ok': false,
+          'offline': true,
+          'error': 'Không kết nối được máy chủ vnEdu.',
+        };
+      }
     }
     try {
       final headers = <String, String>{

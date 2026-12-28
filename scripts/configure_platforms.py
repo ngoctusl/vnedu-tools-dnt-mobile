@@ -5424,9 +5424,14 @@ import android.os.Handler
 import android.os.Looper
 import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URI
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -5502,6 +5507,11 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
             }}
         }} catch (_: Exception) {{}}
 
+        // Pre-flight reachability check to vnEdu before spinning up headless WebView
+        if (!isVnEduHostReachable(origin)) {{
+            return Result.success()
+        }}
+
         // Read notification preference
         var notifyOnAutoSign = true
         var autoDismissAutoSign = false
@@ -5535,6 +5545,7 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
 
         val latch = CountDownLatch(1)
         val injected = AtomicBoolean(false)
+        val reloadRetried = AtomicBoolean(false)
         val mainHandler = Handler(Looper.getMainLooper())
         var webView: WebView? = null
 
@@ -5579,6 +5590,21 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                   }}
                 }}
               }};
+              // Watch for vnedu401 session-expired dialog in headless background WebView
+              var _dnt401Ticks = 0;
+              var _dnt401Timer = setInterval(function() {{
+                _dnt401Ticks++;
+                if (_dnt401Ticks > 20) {{ clearInterval(_dnt401Timer); return; }}
+                try {{
+                  var txt = (document.body && document.body.innerText) || '';
+                  if (txt.indexOf('vnedu401') !== -1 || txt.indexOf('Phiên làm việc hết hiệu lực') !== -1) {{
+                    clearInterval(_dnt401Timer);
+                    if (window.__dntBgBridge && window.__dntBgBridge.onSessionExpired) {{
+                      window.__dntBgBridge.onSessionExpired();
+                    }}
+                  }}
+                }} catch (_) {{}}
+              }}, 1500);
             }})();
         """.trimIndent()
 
@@ -5653,9 +5679,47 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
                         }}
                         latch.countDown()
                     }}
+
+                    @JavascriptInterface
+                    fun onSessionExpired() {{
+                        if (reloadRetried.compareAndSet(false, true)) {{
+                            injected.set(false)
+                            mainHandler.postDelayed({{
+                                try {{
+                                    webView?.loadUrl("$origin/v5/")
+                                }} catch (_: Exception) {{
+                                    latch.countDown()
+                                }}
+                            }}, 800L)
+                        }} else {{
+                            latch.countDown()
+                        }}
+                    }}
                 }}, "__dntBgBridge")
 
                 wv.webViewClient = object : WebViewClient() {{
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?
+                    ) {{
+                        super.onReceivedError(view, request, error)
+                        if (request?.isForMainFrame == true) {{
+                            if (reloadRetried.compareAndSet(false, true)) {{
+                                injected.set(false)
+                                mainHandler.postDelayed({{
+                                    try {{
+                                        view?.loadUrl("$origin/v5/")
+                                    }} catch (_: Exception) {{
+                                        latch.countDown()
+                                    }}
+                                }}, 1500L)
+                            }} else {{
+                                latch.countDown()
+                            }}
+                        }}
+                    }}
+
                     override fun onPageFinished(view: WebView?, url: String?) {{
                         val u = url ?: return
                         if (u.contains("user.vnedu.vn") || u.contains("/sso")) {{
@@ -5693,6 +5757,18 @@ class VnEduBgWorker(appContext: Context, params: WorkerParameters) : Worker(appC
             }} catch (_: Exception) {{}}
         }}
         return Result.success()
+    }}
+
+    private fun isVnEduHostReachable(originUrl: String): Boolean {{
+        return try {{
+            val host = URI(originUrl).host?.takeIf {{ it.isNotBlank() }} ?: "vnedu.vn"
+            Socket().use {{ sock ->
+                sock.connect(InetSocketAddress(host, 443), 4000)
+            }}
+            true
+        }} catch (_: Throwable) {{
+            false
+        }}
     }}
 
     private fun parseJsonVal(raw: String): Any {{
