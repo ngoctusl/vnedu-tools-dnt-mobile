@@ -7586,17 +7586,24 @@
     // =========================================================================
     async function fetchTkbVnEduData() {
         try {
+            try {
+                window.postMessage({ type: 'VNEDU_REFRESH_LOGIN_INFO' }, '*');
+                await new Promise(r => setTimeout(r, 300));
+            } catch (_) {}
+
             const st = await new Promise(resolve =>
-                safeStorageGet(['loginInfo', 'schoolClassesInfo', 'lbgKhdhData'], resolve)
+                safeStorageGet(['loginInfo', 'schoolClassesInfo', 'lbgKhdhData', 'dayThayMeta'], resolve)
             );
-            let loginInfo = st.loginInfo || {};
-            const uid = String(loginInfo.userId || loginInfo.id || '');
-            const token = String(loginInfo.token || '');
-            const year = String(loginInfo.namHoc || (new Date().getMonth() >= 7 ? new Date().getFullYear() : new Date().getFullYear() - 1));
-            const capHoc = String(loginInfo.capHoc || '2');
-            const origin = window.location.origin || 'https://vnedu.vn';
+            const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+            const uid = String(info.myUserId || info.userId || info.id || '').trim();
+            const token = String(info.myToken || info.token || '').trim();
+            const year = String(info.namHoc || (new Date().getMonth() >= 7 ? new Date().getFullYear() : new Date().getFullYear() - 1)).trim();
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'https://vnedu.vn';
 
             const safeFetchArr = async (params) => {
+                if (!uid || !token) return [];
                 try {
                     const qs = new URLSearchParams({
                         _dc: String(Date.now()),
@@ -7610,7 +7617,10 @@
                     const txt = (await res.text()).trim();
                     if (!txt || (txt[0] !== '{' && txt[0] !== '[')) return [];
                     const data = JSON.parse(txt);
-                    return findFirstObjectArray(data) || [];
+                    const arr = Array.isArray(data)
+                        ? data
+                        : (data?.data || data?.rows || data?.items || data?.list || findFirstObjectArray(data) || []);
+                    return Array.isArray(arr) ? arr : [];
                 } catch (_) {
                     return [];
                 }
@@ -7620,14 +7630,14 @@
             let rawClasses = (st.schoolClassesInfo && Array.isArray(st.schoolClassesInfo.classes))
                 ? st.schoolClassesInfo.classes
                 : [];
-            if (rawClasses.length === 0) {
+            if (rawClasses.length === 0 && uid && token) {
                 const lopArr = await safeFetchArr({ call: 'edu.lop_hoc.getLop', nam_hoc: year, page: '1', start: '0', limit: '300' });
                 rawClasses = lopArr.map(c => ({
                     id: String(c.id || c.lop_id || ''),
                     tenLop: String(c.ten || c.ten_lop || c.name || '').trim(),
-                    khoiId: String(c.khoi_id || c.khoi || ''),
+                    khoi: String(c.khoi || c.khoi_id || ''),
                     gvcnId: String(c.gvcn_id || c.giao_vien_cn_id || ''),
-                    gvcnName: String(c.ten_gvcn || c.gvcn || c.ho_ten_gvcn || '').trim(),
+                    tenGvcn: String(c.ten_gvcn || c.gvcn || c.ho_ten_gvcn || '').trim(),
                     diemTruong: String(c.ten_diem_truong || c.diem_truong || '').trim()
                 })).filter(c => c.id && c.tenLop);
             }
@@ -7641,32 +7651,71 @@
                     name,
                     grade,
                     homeroomTeacherId: String(c.gvcnId || c.gvcn_id || c.homeroomTeacherId || '').trim(),
-                    homeroomTeacherName: String(c.gvcnName || c.ten_gvcn || c.gvcn || c.homeroomTeacherName || '').trim(),
+                    homeroomTeacherName: String(c.tenGvcn || c.gvcnName || c.ten_gvcn || c.gvcn || c.homeroomTeacherName || '').trim(),
                     campus: String(c.diemTruong || c.ten_diem_truong || c.campus || '').trim()
                 };
             }).filter(c => c.id && c.name);
 
-            // 2. Danh sách giáo viên
-            let gvArr = await safeFetchArr({ call: 'edu.giao_vien.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' });
-            if (gvArr.length === 0) {
-                gvArr = await safeFetchArr({ call: 'edu.giao_vien.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' });
-            }
+            // Xác định cấp học (ưu tiên API getCapHoc2, fallback từ khối lớp)
+            const firstKhoi = parseInt(String(classes[0]?.grade || '6'), 10) || 6;
+            let capHoc = firstKhoi >= 10 ? '3' : (firstKhoi <= 5 ? '1' : '2');
+            try {
+                const capArr = await safeFetchArr({ call: 'edu.lich_bao_giang.getCapHoc2', namHoc: year });
+                if (capArr.length > 0) {
+                    const cid = String(capArr[0]?.id ?? capArr[0]?.cap_hoc ?? capArr[0]?.value ?? '').trim();
+                    if (/^[1-4]$/.test(cid)) capHoc = cid;
+                }
+            } catch (_) {}
+
+            // 2. Danh sách giáo viên (dùng đầy đủ 6 endpoint chuẩn giống Dạy thay + parse cả dạng array & object)
             const teacherMap = new Map();
-            for (const g of gvArr) {
-                const id = String(g.id || g.giao_vien_id || g.user_id || '').trim();
-                const name = String(g.ho_ten || g.ten || g.full_name || g.name || '').trim();
-                if (!id || !name) continue;
+            const addTeacherItem = (item) => {
+                if (!item) return;
+                let id = '';
+                let name = '';
+                let dept = '';
+                if (Array.isArray(item)) {
+                    id = String(item[0] ?? '').trim();
+                    name = String(item.find((v, idx) => idx > 0 && typeof v === 'string' && v.trim().length >= 2) || '').trim();
+                } else if (typeof item === 'object') {
+                    id = String(item.giao_vien_id ?? item.gv_id ?? item.id ?? item.can_bo_id ?? item.user_id ?? item.value ?? '').trim();
+                    name = String(item.ho_ten ?? item.hoten ?? item.full_name ?? item.ten_giao_vien ?? item.ten_gv ?? item.ten_can_bo ?? item.ten ?? item.name ?? item.text ?? '').replace(/\s+/g, ' ').trim();
+                    dept = String(item.ten_to_chuyen_mon ?? item.ten_to_bo_mon ?? item.ten_to ?? item.to_bo_mon ?? item.to_chuyen_mon_ten ?? item.toName ?? '').trim();
+                }
+                if (!id || id === '0' || id === '-1' || !name || name.length < 2) return;
                 const lower = name.toLowerCase();
-                if (lower.includes('admin') || lower.includes('nhà trường') || lower.includes('trường th')) continue;
+                if (lower.includes('tất cả') || lower.includes('chọn giáo viên') || lower.includes('admin') || lower.includes('nhà trường') || lower.startsWith('trường th')) return;
                 if (!teacherMap.has(id)) {
-                    teacherMap.set(id, {
-                        id,
-                        name,
-                        department: String(g.ten_to_bo_mon || g.to_bo_mon || g.bo_mon || '').trim()
-                    });
+                    teacherMap.set(id, { id, name, department: dept });
+                } else if (dept && !teacherMap.get(id).department) {
+                    teacherMap.get(id).department = dept;
+                }
+            };
+
+            const teacherEndpoints = [
+                { call: 'edu.lich_bao_giang.getGiaoVien', namHoc: year, capHoc, toChuyenMon: '0', diemTruongKHDH: '0', page: '1', start: '0', limit: '1000' },
+                { call: 'edu.lich_bao_giang.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+                { call: 'edu.giao_vien.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' },
+                { call: 'edu.giao_vien.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+                { call: 'edu.gadt.listGiaoVien', nam_hoc: year, to_chuyen_mon_id: '0', page: '1', start: '0', limit: '1000' },
+                { call: 'app.sodaubai.serv.so_dau_bai.getGiaoVien', cap_hoc: capHoc, page: '1', start: '0', limit: '1000' }
+            ];
+            for (const ep of teacherEndpoints) {
+                const arr = await safeFetchArr(ep);
+                if (arr.length > 0) {
+                    for (const item of arr) addTeacherItem(item);
+                    if (teacherMap.size > 0) break;
                 }
             }
-            // Bổ sung GVCN từ DS lớp nếu chưa có trong DS GV
+
+            // Fallback từ cache dayThayMeta (nếu đã từng tải DS GV toàn trường)
+            if (teacherMap.size === 0 && st.dayThayMeta && Array.isArray(st.dayThayMeta.teachers)) {
+                for (const t of st.dayThayMeta.teachers) {
+                    addTeacherItem({ id: t.id, ho_ten: t.name, ten_to: t.toName || '' });
+                }
+            }
+
+            // Bổ sung GVCN từ DS lớp và GV đang đăng nhập nếu chưa có
             for (const c of classes) {
                 if (c.homeroomTeacherId && c.homeroomTeacherName && !teacherMap.has(c.homeroomTeacherId)) {
                     teacherMap.set(c.homeroomTeacherId, {
@@ -7675,6 +7724,13 @@
                         department: ''
                     });
                 }
+            }
+            if (info.giaoVienId && info.hoTen && !teacherMap.has(String(info.giaoVienId))) {
+                teacherMap.set(String(info.giaoVienId), {
+                    id: String(info.giaoVienId),
+                    name: String(info.hoTen).trim(),
+                    department: String(info.toChuyenMonTen || '').trim()
+                });
             }
             const teachers = Array.from(teacherMap.values());
 
@@ -7724,6 +7780,10 @@
                 for (const item of grouped.values()) {
                     assignments.push(item);
                 }
+            }
+
+            if (classes.length === 0 && teachers.length === 0 && (!uid || !token)) {
+                return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy mở tab vnEdu và tải lại trang trước khi đồng bộ.' };
             }
 
             return {
