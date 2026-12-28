@@ -107,6 +107,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   bool _autoCreateWeekendLbgRunning = false;
   Future<bool>? _silentLoginFuture;
   int _webErrorRetryCount = 0;
+  DateTime? _last401RecoverAt;
+  int _consecutive401Count = 0;
 
   String _bridgeJs = '';
   String _autoLoginJs = '';
@@ -4231,6 +4233,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       javaScriptEnabled: true,
       domStorageEnabled: true,
       databaseEnabled: true,
+      thirdPartyCookiesEnabled: true,
+      sharedCookiesEnabled: true,
+      cacheEnabled: true,
+      clearSessionCache: false,
       useWideViewPort: true,
       loadWithOverviewMode: true,
       supportZoom: true,
@@ -4249,6 +4255,31 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       useOnDownloadStart: true,
       userAgent: _desktopUserAgent,
     );
+  }
+
+  Future<void> _handleVnEdu401Recovery() async {
+    final now = DateTime.now();
+    if (_last401RecoverAt != null &&
+        now.difference(_last401RecoverAt!) < const Duration(seconds: 20)) {
+      return;
+    }
+    if (_last401RecoverAt != null &&
+        now.difference(_last401RecoverAt!) > const Duration(minutes: 3)) {
+      _consecutive401Count = 0;
+    }
+    if (_consecutive401Count >= 2) {
+      _showToast('Phiên vnEdu hết hiệu lực (vnedu401). Vui lòng đăng nhập lại.');
+      return;
+    }
+    _last401RecoverAt = now;
+    _consecutive401Count++;
+    final clearCookies = _consecutive401Count >= 2;
+    _showToast(
+      clearCookies
+          ? 'Phiên vnEdu bị lỗi cookie (vnedu401) — đang làm mới cookie & đăng nhập lại...'
+          : 'Phiên vnEdu hết hiệu lực (vnedu401) — đang tự đăng nhập lại...',
+    );
+    await _openSsoLogin(clearCookiesFirst: clearCookies);
   }
 
   String get _appBarTitle {
@@ -4831,6 +4862,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                     if (status == 'captcha_required' ||
                         status == 'login_error') {
                       _showToast(detail);
+                    } else if (status == 'session_expired_401') {
+                      _handleVnEdu401Recovery();
                     }
                   },
                 );

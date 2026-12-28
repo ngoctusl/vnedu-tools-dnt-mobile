@@ -206,5 +206,43 @@
 
       tryClickTeacher(0);
     }
+
+    // ---- STEP 3: WATCH FOR vnedu401 SESSION-EXPIRED POPUP ----
+    if (!window.__dnt401WatcherInstalled && host.includes('vnedu.vn') && !host.includes('user.vnedu.vn')) {
+      window.__dnt401WatcherInstalled = true;
+      const checkVnEdu401Dialog = () => {
+        try {
+          const lastAt = Number(sessionStorage.getItem('__dnt_last_401_ms') || '0');
+          if (Date.now() - lastAt < 25000) return;
+
+          const dialogs = Array.from(
+            document.querySelectorAll('.x-message-box, .x-window, [role="alertdialog"], [role="dialog"], .modal')
+          ).filter((el) => isVisible(el));
+
+          for (const dlg of dialogs) {
+            const txt = normVn(dlg.innerText || dlg.textContent || '');
+            if (txt.includes('vnedu401') || (txt.includes('phien lam viec het hieu luc') && txt.includes('cookies'))) {
+              sessionStorage.setItem('__dnt_last_401_ms', String(Date.now()));
+              const okBtn = Array.from(dlg.querySelectorAll('button, a, .x-btn')).find((b) => {
+                const bt = normVn(b.innerText || b.textContent || '');
+                return isVisible(b) && (bt === 'ok' || bt === 'dong y' || bt === 'dong');
+              });
+              if (okBtn) {
+                try { okBtn.click(); } catch (_) {}
+              }
+              notifyNative('session_expired_401', 'Phiên vnEdu hết hiệu lực (vnedu401) — đang tự đăng nhập lại...');
+              return;
+            }
+          }
+        } catch (_) {}
+      };
+
+      setTimeout(checkVnEdu401Dialog, 600);
+      setInterval(checkVnEdu401Dialog, 2500);
+      try {
+        const obs = new MutationObserver(() => checkVnEdu401Dialog());
+        if (document.body) obs.observe(document.body, { childList: true, subtree: true });
+      } catch (_) {}
+    }
   };
 })();
