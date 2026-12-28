@@ -1946,6 +1946,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       // Nếu bật tự động ký SĐB: kiểm tra và ký ngay các tiết đã hoàn thành theo giờ dạy
       await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 35);
       await Future.delayed(Duration(milliseconds: silent ? 300 : 150));
+      // Kiểm tra trạng thái BGH duyệt LBG & tuần chưa kết chuyển ngay khi đồng bộ (không cần chờ mở Tiện ích)
+      await safeStep({'action': 'CHECK_LBG_APPROVAL_STATUS', 'options': {}}, 25);
+      await Future.delayed(Duration(milliseconds: silent ? 300 : 150));
 
       if (_bellSettings.autoSyncKySoSdbEnabled) {
         try {
