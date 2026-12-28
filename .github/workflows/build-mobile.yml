@@ -110,15 +110,33 @@ jobs:
           echo "Built APK size: $(du -h "$APK_NAME" | cut -f1)"
 
       - name: Publish GitHub Release (direct .apk, no zip)
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: v${{ steps.meta.outputs.version }}
-          name: VnEdu Tools - DNT Mobile v${{ steps.meta.outputs.version }}
-          make_latest: true
-          body: |
-            - Tối ưu gói cài đặt Android 64-bit (arm64-v8a) giúp giảm hơn một nửa dung lượng tải về.
-            - Cải thiện hiệu năng, sửa lỗi và nâng cao độ ổn định của ứng dụng.
-          files: VnEduToolsDNT-v${{ steps.meta.outputs.version }}-Android.apk
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VER="${{ steps.meta.outputs.version }}"
+          TAG="v${VER}"
+          APK_NAME="VnEduToolsDNT-v${VER}-Android.apk"
+          NOTES="- Tối ưu gói cài đặt Android 64-bit (arm64-v8a) giúp giảm hơn một nửa dung lượng tải về.
+          - Cải thiện hiệu năng, sửa lỗi và nâng cao độ ổn định của ứng dụng."
+
+          for attempt in 1 2 3; do
+            echo "Publishing release ${TAG} (attempt ${attempt}/3)..."
+            if gh release view "$TAG" >/dev/null 2>&1; then
+              if gh release upload "$TAG" "$APK_NAME" --clobber; then
+                exit 0
+              fi
+            else
+              if gh release create "$TAG" "$APK_NAME" \
+                --title "VnEdu Tools - DNT Mobile ${TAG}" \
+                --notes "$NOTES" \
+                --latest; then
+                exit 0
+              fi
+            fi
+            echo "Release upload failed, waiting 15s before retry..."
+            sleep 15
+          done
+          exit 1
 
       - name: Print Direct Download Links to Actions Summary
         run: |
