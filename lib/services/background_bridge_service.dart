@@ -371,6 +371,7 @@ class BackgroundBridgeService {
         'REFRESH_LOGIN_INFO',
         'FETCH_KYSO_FOLDERS',
         'CHECK_LBG_APPROVAL_STATUS',
+        'MOBILE_TKB_FETCH_VNEDU_DATA',
         'OPEN_KYSO_FOLDER_FILES',
         'LIST_KYSO_FOLDER_FILES',
         'DELETE_KYSO_FOLDER_FILE',

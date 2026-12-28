@@ -7580,6 +7580,164 @@
     }
 
     if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
+
+    // =========================================================================
+    // TẠO TKB THÔNG MINH: LẤY DS LỚP, GV, MÔN HỌC, PCCM TỪ VNEDU
+    // =========================================================================
+    async function fetchTkbVnEduData() {
+        try {
+            const st = await new Promise(resolve =>
+                safeStorageGet(['loginInfo', 'schoolClassesInfo', 'lbgKhdhData'], resolve)
+            );
+            let loginInfo = st.loginInfo || {};
+            const uid = String(loginInfo.userId || loginInfo.id || '');
+            const token = String(loginInfo.token || '');
+            const year = String(loginInfo.namHoc || (new Date().getMonth() >= 7 ? new Date().getFullYear() : new Date().getFullYear() - 1));
+            const capHoc = String(loginInfo.capHoc || '2');
+            const origin = window.location.origin || 'https://vnedu.vn';
+
+            const safeFetchArr = async (params) => {
+                try {
+                    const qs = new URLSearchParams({
+                        _dc: String(Date.now()),
+                        my_user_id: uid,
+                        app_nam_hoc: year,
+                        my_token: token,
+                        ...params
+                    }).toString();
+                    const res = await fetch(`${origin}/v5/?${qs}`, { credentials: 'include' });
+                    if (!res.ok) return [];
+                    const txt = (await res.text()).trim();
+                    if (!txt || (txt[0] !== '{' && txt[0] !== '[')) return [];
+                    const data = JSON.parse(txt);
+                    return findFirstObjectArray(data) || [];
+                } catch (_) {
+                    return [];
+                }
+            };
+
+            // 1. Danh sách lớp & GVCN
+            let rawClasses = (st.schoolClassesInfo && Array.isArray(st.schoolClassesInfo.classes))
+                ? st.schoolClassesInfo.classes
+                : [];
+            if (rawClasses.length === 0) {
+                const lopArr = await safeFetchArr({ call: 'edu.lop_hoc.getLop', nam_hoc: year, page: '1', start: '0', limit: '300' });
+                rawClasses = lopArr.map(c => ({
+                    id: String(c.id || c.lop_id || ''),
+                    tenLop: String(c.ten || c.ten_lop || c.name || '').trim(),
+                    khoiId: String(c.khoi_id || c.khoi || ''),
+                    gvcnId: String(c.gvcn_id || c.giao_vien_cn_id || ''),
+                    gvcnName: String(c.ten_gvcn || c.gvcn || c.ho_ten_gvcn || '').trim(),
+                    diemTruong: String(c.ten_diem_truong || c.diem_truong || '').trim()
+                })).filter(c => c.id && c.tenLop);
+            }
+
+            const classes = rawClasses.map(c => {
+                const name = String(c.tenLop || c.ten || c.name || '').trim();
+                const mGrade = name.match(/\d+/);
+                const grade = String(c.khoi || c.grade || (mGrade ? mGrade[0] : '') || '').trim();
+                return {
+                    id: String(c.id || c.lop_id || name),
+                    name,
+                    grade,
+                    homeroomTeacherId: String(c.gvcnId || c.gvcn_id || c.homeroomTeacherId || '').trim(),
+                    homeroomTeacherName: String(c.gvcnName || c.ten_gvcn || c.gvcn || c.homeroomTeacherName || '').trim(),
+                    campus: String(c.diemTruong || c.ten_diem_truong || c.campus || '').trim()
+                };
+            }).filter(c => c.id && c.name);
+
+            // 2. Danh sách giáo viên
+            let gvArr = await safeFetchArr({ call: 'edu.giao_vien.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' });
+            if (gvArr.length === 0) {
+                gvArr = await safeFetchArr({ call: 'edu.giao_vien.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' });
+            }
+            const teacherMap = new Map();
+            for (const g of gvArr) {
+                const id = String(g.id || g.giao_vien_id || g.user_id || '').trim();
+                const name = String(g.ho_ten || g.ten || g.full_name || g.name || '').trim();
+                if (!id || !name) continue;
+                const lower = name.toLowerCase();
+                if (lower.includes('admin') || lower.includes('nhà trường') || lower.includes('trường th')) continue;
+                if (!teacherMap.has(id)) {
+                    teacherMap.set(id, {
+                        id,
+                        name,
+                        department: String(g.ten_to_bo_mon || g.to_bo_mon || g.bo_mon || '').trim()
+                    });
+                }
+            }
+            // Bổ sung GVCN từ DS lớp nếu chưa có trong DS GV
+            for (const c of classes) {
+                if (c.homeroomTeacherId && c.homeroomTeacherName && !teacherMap.has(c.homeroomTeacherId)) {
+                    teacherMap.set(c.homeroomTeacherId, {
+                        id: c.homeroomTeacherId,
+                        name: c.homeroomTeacherName,
+                        department: ''
+                    });
+                }
+            }
+            const teachers = Array.from(teacherMap.values());
+
+            // 3. Danh sách môn học (nếu lấy được)
+            const subjectSet = new Set();
+            const monArr = await safeFetchArr({ call: 'edu.mon_hoc.getList', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '200' });
+            for (const m of monArr) {
+                const sName = String(m.ten || m.ten_mon || m.ten_mon_hoc || m.name || '').trim();
+                if (sName) subjectSet.add(sName);
+            }
+
+            // 4. Phân công chuyên môn (PCCM) từ API vnEdu (nếu tài khoản có quyền)
+            const assignments = [];
+            let pcArr = await safeFetchArr({ call: 'edu.phan_cong_giang_day.getList', nam_hoc: year, page: '1', start: '0', limit: '2000' });
+            if (pcArr.length === 0) {
+                pcArr = await safeFetchArr({ call: 'edu.pcgd.getList', nam_hoc: year, page: '1', start: '0', limit: '2000' });
+            }
+            if (pcArr.length > 0) {
+                const classById = new Map(classes.map(c => [c.id, c]));
+                const teacherById = new Map(teachers.map(t => [t.id, t]));
+                const grouped = new Map();
+                for (const row of pcArr) {
+                    const tId = String(row.giao_vien_id || row.gv_id || row.teacher_id || '').trim();
+                    const tName = String(row.ten_giao_vien || row.ho_ten || (teacherById.get(tId)?.name) || '').trim();
+                    const sub = String(row.ten_mon || row.ten_mon_hoc || row.mon_hoc || '').trim();
+                    const cId = String(row.lop_id || row.lop_hoc_id || '').trim();
+                    const cls = classById.get(cId);
+                    const grade = String(row.khoi || cls?.grade || '').trim();
+                    const periods = parseInt(row.so_tiet || row.so_tiet_tuan || row.tiet_tuan || '0', 10) || 2;
+                    if (!tName || !sub) continue;
+                    subjectSet.add(sub);
+                    const gKey = `${tId || tName}|${sub}|${grade}|${periods}`;
+                    if (!grouped.has(gKey)) {
+                        grouped.set(gKey, {
+                            teacherId: tId,
+                            teacherName: tName,
+                            subject: sub,
+                            grade,
+                            classIds: [],
+                            periodsPerWeek: periods
+                        });
+                    }
+                    if (cId && !grouped.get(gKey).classIds.includes(cId)) {
+                        grouped.get(gKey).classIds.push(cId);
+                    }
+                }
+                for (const item of grouped.values()) {
+                    assignments.push(item);
+                }
+            }
+
+            return {
+                ok: true,
+                classes,
+                teachers,
+                subjects: Array.from(subjectSet),
+                assignments
+            };
+        } catch (err) {
+            return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+    }
+
         chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             if (request && request.action === 'REFRESH_LOGIN_INFO') {
                 hasAutoFetchedClassesThisLoad = false;
@@ -7603,6 +7761,10 @@
             }
             if (request && request.action === 'FIND_SUBSTITUTE_TEACHERS') {
                 findSubstituteTeachersFromVnEdu(request.options || {}).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'MOBILE_TKB_FETCH_VNEDU_DATA') {
+                fetchTkbVnEduData().then(sendResponse);
                 return true;
             }
             if (request && request.action === 'CHECK_LBG_APPROVAL_STATUS') {

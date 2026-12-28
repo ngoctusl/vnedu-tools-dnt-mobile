@@ -1,0 +1,2887 @@
+import 'package:flutter/material.dart';
+import '../models/timetable_builder_models.dart';
+import '../services/timetable_export_service.dart';
+import '../services/timetable_solver_service.dart';
+
+class TimetableBuilderScreen extends StatefulWidget {
+  final int openTrigger;
+  final Future<Map<String, dynamic>> Function(
+    String action,
+    Map<String, dynamic> payload,
+  ) onBridgeCall;
+  final VoidCallback onOpenVnEduWeb;
+
+  const TimetableBuilderScreen({
+    super.key,
+    required this.openTrigger,
+    required this.onBridgeCall,
+    required this.onOpenVnEduWeb,
+  });
+
+  @override
+  State<TimetableBuilderScreen> createState() => _TimetableBuilderScreenState();
+}
+
+class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
+    with SingleTickerProviderStateMixin {
+  late final TabController _tabCtrl;
+
+  // Dữ liệu đang làm việc
+  String _activeBatchId = '';
+  String _activeBatchName = 'Đợt TKB mới';
+  List<TkbClassItem> _classes = [];
+  List<TkbTeacherItem> _teachers = [];
+  List<String> _subjects = List<String>.from(kDefaultVnEduSubjects);
+  List<TkbAssignment> _assignments = [];
+  TkbSlotConfig _slotConfig = TkbSlotConfig.presetSchoolCustomSat();
+  TkbConstraintConfig _constraints = const TkbConstraintConfig();
+  List<TkbTeacherRule> _teacherRules = [];
+  List<TkbSharedResourceRule> _resourceRules = [];
+  List<TkbSlotEntry> _entries = [];
+  int _lastScore = 0;
+  int _lastPlaced = 0;
+  int _lastRequested = 0;
+  List<String> _warnings = [];
+
+  List<SavedTimetableBatch> _savedBatches = [];
+
+  bool _syncing = false;
+  bool _solving = false;
+  bool _exporting = false;
+
+  // Bộ lọc UI
+  String _pccmSearch = '';
+  String _pccmGradeFilter = '';
+  int _resultViewMode = 0; // 0: Theo lớp, 1: Theo GV, 2: Bảng PCCM
+  String _selectedClassId = '';
+  String _selectedTeacherId = '';
+  TkbSlotEntry? _swapFirst;
+
+  @override
+  void initState() {
+    super.initState();
+    _tabCtrl = TabController(length: 4, vsync: this);
+    _loadInitialData();
+  }
+
+  @override
+  void didUpdateWidget(covariant TimetableBuilderScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.openTrigger != oldWidget.openTrigger && _classes.isEmpty) {
+      _syncFromVnEdu(silent: true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _tabCtrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadInitialData() async {
+    final batches = await TimetableSolverService.loadBatches();
+    final draft = await TimetableSolverService.loadDraft();
+    if (!mounted) return;
+    setState(() {
+      _savedBatches = batches;
+      if (draft != null) {
+        _applyBatchToWorkspace(draft, keepId: draft.id.isNotEmpty);
+      } else if (batches.isNotEmpty) {
+        final applied = batches.where((b) => b.isApplied).toList();
+        _applyBatchToWorkspace(
+          applied.isNotEmpty ? applied.first : batches.first,
+          keepId: true,
+        );
+      }
+    });
+  }
+
+  void _applyBatchToWorkspace(SavedTimetableBatch b, {bool keepId = true}) {
+    _activeBatchId = keepId ? b.id : '';
+    _activeBatchName = b.name;
+    _classes = List<TkbClassItem>.from(b.classes);
+    _teachers = List<TkbTeacherItem>.from(b.teachers);
+    _assignments = List<TkbAssignment>.from(b.assignments);
+    _slotConfig = b.slotConfig;
+    _constraints = b.constraints;
+    _teacherRules = List<TkbTeacherRule>.from(b.teacherRules);
+    _resourceRules = List<TkbSharedResourceRule>.from(b.resourceRules);
+    _entries = List<TkbSlotEntry>.from(b.entries);
+    _lastScore = b.score;
+    _lastPlaced = b.entries.length;
+    _lastRequested = b.entries.length;
+    _warnings = List<String>.from(b.warnings);
+    _swapFirst = null;
+    if (_classes.isNotEmpty && !_classes.any((c) => c.id == _selectedClassId)) {
+      _selectedClassId = _classes.first.id;
+    }
+    if (_teachers.isNotEmpty &&
+        !_teachers.any((t) => t.id == _selectedTeacherId)) {
+      _selectedTeacherId = _teachers.first.id;
+    }
+  }
+
+  Future<void> _persistDraft() async {
+    final draft = SavedTimetableBatch(
+      id: _activeBatchId,
+      name: _activeBatchName,
+      createdAt: _nowStamp(),
+      classes: _classes,
+      teachers: _teachers,
+      assignments: _assignments,
+      slotConfig: _slotConfig,
+      constraints: _constraints,
+      teacherRules: _teacherRules,
+      resourceRules: _resourceRules,
+      entries: _entries,
+      score: _lastScore,
+      warnings: _warnings,
+    );
+    await TimetableSolverService.saveDraft(draft);
+  }
+
+  String _nowStamp() {
+    final n = DateTime.now();
+    return '${n.hour.toString().padLeft(2, '0')}:${n.minute.toString().padLeft(2, '0')} '
+        '${n.day.toString().padLeft(2, '0')}/${n.month.toString().padLeft(2, '0')}/${n.year}';
+  }
+
+  void _toast(String msg, {bool isError = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(msg),
+        backgroundColor: isError ? Colors.red.shade700 : null,
+        duration: const Duration(seconds: 3),
+      ),
+    );
+  }
+
+  Future<void> _syncFromVnEdu({bool silent = false}) async {
+    if (_syncing) return;
+    setState(() => _syncing = true);
+    try {
+      final res = await widget.onBridgeCall('MOBILE_TKB_FETCH_VNEDU_DATA', {});
+      if (!mounted) return;
+      if (res['ok'] != true) {
+        if (!silent) {
+          _toast(
+            (res['error'] ?? 'Không lấy được dữ liệu lớp/GV từ vnEdu.').toString(),
+            isError: true,
+          );
+        }
+        return;
+      }
+
+      final rawClasses = (res['classes'] is List) ? res['classes'] as List : [];
+      final rawTeachers = (res['teachers'] is List) ? res['teachers'] as List : [];
+      final rawSubjects = (res['subjects'] is List) ? res['subjects'] as List : [];
+      final rawPccm = (res['assignments'] is List) ? res['assignments'] as List : [];
+
+      final existingCampusByClass = {
+        for (final c in _classes) c.id: c.campus,
+      };
+      final parsedClasses = <TkbClassItem>[];
+      for (final item in rawClasses) {
+        if (item is! Map) continue;
+        final m = Map<String, dynamic>.from(item);
+        final id = (m['id'] ?? '').toString().trim();
+        final name = (m['name'] ?? '').toString().trim();
+        if (id.isEmpty || name.isEmpty) continue;
+        parsedClasses.add(TkbClassItem(
+          id: id,
+          name: name,
+          grade: (m['grade'] ?? TkbClassItem.inferGradeFromClassName(name))
+              .toString(),
+          homeroomTeacherId: (m['homeroomTeacherId'] ?? '').toString().trim(),
+          homeroomTeacherName:
+              (m['homeroomTeacherName'] ?? '').toString().trim(),
+          campus: existingCampusByClass[id] ??
+              ((m['campus'] ?? '').toString().trim().isNotEmpty
+                  ? (m['campus'] ?? '').toString().trim()
+                  : 'Điểm chính'),
+        ));
+      }
+
+      final existingTeacherMeta = {
+        for (final t in _teachers) t.id: t,
+      };
+      final parsedTeachers = <TkbTeacherItem>[];
+      for (final item in rawTeachers) {
+        if (item is! Map) continue;
+        final m = Map<String, dynamic>.from(item);
+        final id = (m['id'] ?? '').toString().trim();
+        final name = (m['name'] ?? '').toString().trim();
+        if (id.isEmpty || name.isEmpty) continue;
+        final prev = existingTeacherMeta[id];
+        final hrClass = parsedClasses.where((c) => c.homeroomTeacherId == id);
+        parsedTeachers.add(TkbTeacherItem(
+          id: id,
+          name: name,
+          department: (m['department'] ?? prev?.department ?? '').toString(),
+          maxPeriodsPerWeek: prev?.maxPeriodsPerWeek ?? 0,
+          maxPeriodsPerDay: prev?.maxPeriodsPerDay ?? 0,
+          maxConsecutivePeriods: prev?.maxConsecutivePeriods ?? 0,
+          homeroomClassId: hrClass.isNotEmpty
+              ? hrClass.first.id
+              : (prev?.homeroomClassId ?? ''),
+        ));
+      }
+
+      final subjectSet = <String>{...kDefaultVnEduSubjects};
+      for (final s in rawSubjects) {
+        final str = s.toString().trim();
+        if (str.isNotEmpty) subjectSet.add(str);
+      }
+
+      final parsedPccm = <TkbAssignment>[];
+      for (int i = 0; i < rawPccm.length; i++) {
+        final item = rawPccm[i];
+        if (item is! Map) continue;
+        final m = Map<String, dynamic>.from(item);
+        final tName = (m['teacherName'] ?? '').toString().trim();
+        final sub = (m['subject'] ?? '').toString().trim();
+        if (tName.isEmpty || sub.isEmpty) continue;
+        parsedPccm.add(TkbAssignment(
+          id: 'vnedu_${DateTime.now().millisecondsSinceEpoch}_$i',
+          teacherId: (m['teacherId'] ?? '').toString().trim(),
+          teacherName: tName,
+          subject: sub,
+          grade: (m['grade'] ?? '').toString().trim(),
+          classIds: (m['classIds'] is List)
+              ? (m['classIds'] as List).map((e) => e.toString()).toList()
+              : const [],
+          periodsPerWeek: ((m['periodsPerWeek'] as num?)?.toInt() ?? 2).clamp(1, 10),
+        ));
+      }
+
+      setState(() {
+        if (parsedClasses.isNotEmpty) _classes = parsedClasses;
+        if (parsedTeachers.isNotEmpty) _teachers = parsedTeachers;
+        _subjects = subjectSet.toList();
+        if (_assignments.isEmpty && parsedPccm.isNotEmpty) {
+          _assignments = parsedPccm;
+        }
+        if (_classes.isNotEmpty &&
+            !_classes.any((c) => c.id == _selectedClassId)) {
+          _selectedClassId = _classes.first.id;
+        }
+        if (_teachers.isNotEmpty &&
+            !_teachers.any((t) => t.id == _selectedTeacherId)) {
+          _selectedTeacherId = _teachers.first.id;
+        }
+      });
+      await _persistDraft();
+      if (!silent) {
+        _toast(
+          'Đã đồng bộ ${_classes.length} lớp, ${_teachers.length} GV'
+          '${parsedPccm.isNotEmpty ? ', ${parsedPccm.length} mục PCCM' : ''} từ vnEdu.',
+        );
+      }
+    } catch (e) {
+      if (!silent) _toast('Lỗi đồng bộ vnEdu: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _syncing = false);
+    }
+  }
+
+  Future<void> _runAutoSolve() async {
+    if (_classes.isEmpty) {
+      _toast('Chưa có danh sách lớp. Hãy bấm "Đồng bộ vnEdu" hoặc thêm lớp trước.',
+          isError: true);
+      return;
+    }
+    if (_assignments.isEmpty) {
+      _toast('Chưa có phân công chuyên môn (PCCM). Hãy thêm ở tab PCCM trước.',
+          isError: true);
+      _tabCtrl.animateTo(0);
+      return;
+    }
+    setState(() => _solving = true);
+    await Future.delayed(const Duration(milliseconds: 80));
+    try {
+      final result = TimetableSolverService.solve(
+        classes: _classes,
+        teachers: _teachers,
+        assignments: _assignments,
+        slotConfig: _slotConfig,
+        constraints: _constraints,
+        teacherRules: _teacherRules,
+        resourceRules: _resourceRules,
+      );
+      if (!mounted) return;
+      setState(() {
+        _entries = result.entries;
+        _lastScore = result.score;
+        _lastPlaced = result.placedPeriods;
+        _lastRequested = result.totalRequestedPeriods;
+        _warnings = result.warnings;
+        _swapFirst = null;
+      });
+      await _persistDraft();
+      _toast(
+        'Đã xếp xong ${result.placedPeriods}/${result.totalRequestedPeriods} tiết (${result.score}%).',
+      );
+    } finally {
+      if (mounted) setState(() => _solving = false);
+    }
+  }
+
+  Future<void> _saveOrApplyBatch({bool applyImmediately = false}) async {
+    final nameCtrl = TextEditingController(
+      text: _activeBatchName.trim().isEmpty
+          ? 'TKB Đợt ${_savedBatches.length + 1}'
+          : _activeBatchName,
+    );
+    final noteCtrl = TextEditingController();
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(applyImmediately ? 'Xác nhận lưu & áp dụng TKB' : 'Lưu đợt TKB'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: nameCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Tên đợt TKB',
+                hintText: 'VD: TKB Đợt 1 - HK1 (từ 05/09)',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 10),
+            TextField(
+              controller: noteCtrl,
+              decoration: const InputDecoration(
+                labelText: 'Ghi chú (tùy chọn)',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(applyImmediately ? 'Lưu & Áp dụng' : 'Lưu đợt'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+
+    final now = _nowStamp();
+    final batchId = _activeBatchId.isNotEmpty
+        ? _activeBatchId
+        : 'tkb_${DateTime.now().millisecondsSinceEpoch}';
+    final newBatch = SavedTimetableBatch(
+      id: batchId,
+      name: nameCtrl.text.trim().isEmpty ? 'Đợt TKB' : nameCtrl.text.trim(),
+      createdAt: now,
+      appliedAt: applyImmediately ? now : '',
+      isApplied: applyImmediately,
+      note: noteCtrl.text.trim(),
+      classes: List<TkbClassItem>.from(_classes),
+      teachers: List<TkbTeacherItem>.from(_teachers),
+      assignments: List<TkbAssignment>.from(_assignments),
+      slotConfig: _slotConfig,
+      constraints: _constraints,
+      teacherRules: List<TkbTeacherRule>.from(_teacherRules),
+      resourceRules: List<TkbSharedResourceRule>.from(_resourceRules),
+      entries: List<TkbSlotEntry>.from(_entries),
+      score: _lastScore,
+      warnings: List<String>.from(_warnings),
+    );
+
+    final updated = <SavedTimetableBatch>[];
+    bool replaced = false;
+    for (final b in _savedBatches) {
+      if (b.id == batchId) {
+        updated.add(newBatch);
+        replaced = true;
+      } else {
+        updated.add(applyImmediately ? b.copyWith(isApplied: false) : b);
+      }
+    }
+    if (!replaced) {
+      updated.insert(0, newBatch);
+    }
+
+    await TimetableSolverService.saveBatches(updated);
+    if (!mounted) return;
+    setState(() {
+      _savedBatches = updated;
+      _activeBatchId = batchId;
+      _activeBatchName = newBatch.name;
+    });
+    await _persistDraft();
+    _toast(applyImmediately
+        ? 'Đã lưu và áp dụng "${newBatch.name}".'
+        : 'Đã lưu "${newBatch.name}".');
+  }
+
+  Future<void> _exportFormat(String format, {SavedTimetableBatch? batch}) async {
+    if (_exporting) return;
+    final bName = batch?.name ?? _activeBatchName;
+    final bClasses = batch?.classes ?? _classes;
+    final bTeachers = batch?.teachers ?? _teachers;
+    final bAssignments = batch?.assignments ?? _assignments;
+    final bSlotConfig = batch?.slotConfig ?? _slotConfig;
+    final bEntries = batch?.entries ?? _entries;
+
+    if (bEntries.isEmpty && bAssignments.isEmpty) {
+      _toast('Chưa có dữ liệu TKB hoặc PCCM để xuất.', isError: true);
+      return;
+    }
+
+    setState(() => _exporting = true);
+    try {
+      final sections = TimetableExportService.buildExportSections(
+        batchName: bName,
+        classes: bClasses,
+        teachers: bTeachers,
+        assignments: bAssignments,
+        slotConfig: bSlotConfig,
+        entries: bEntries,
+      );
+      if (sections.isEmpty) {
+        _toast('Không có bảng dữ liệu để xuất.', isError: true);
+        return;
+      }
+      if (format == 'excel') {
+        await TimetableExportService.exportExcel(
+          batchName: bName,
+          sections: sections,
+        );
+      } else if (format == 'pdf') {
+        await TimetableExportService.exportPdf(
+          batchName: bName,
+          sections: sections,
+        );
+      } else if (format == 'word') {
+        await TimetableExportService.exportWord(
+          batchName: bName,
+          sections: sections,
+        );
+      }
+    } catch (e) {
+      _toast('Lỗi xuất $format: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _exporting = false);
+    }
+  }
+
+  List<String> get _allGrades {
+    final s = <String>{};
+    for (final c in _classes) {
+      if (c.grade.isNotEmpty) s.add(c.grade);
+    }
+    if (s.isEmpty) s.addAll(['6', '7', '8', '9']);
+    final list = s.toList()
+      ..sort((a, b) => (int.tryParse(a) ?? 99).compareTo(int.tryParse(b) ?? 99));
+    return list;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    return Column(
+      children: [
+        // Thanh công cụ trên cùng gọn gàng
+        Container(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          color: cs.surface,
+          child: Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _activeBatchName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                    Text(
+                      '${_classes.length} lớp • ${_teachers.length} GV • ${_assignments.length} PCCM',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: cs.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                  minimumSize: const Size(0, 34),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                ),
+                onPressed: _syncing ? null : () => _syncFromVnEdu(),
+                icon: _syncing
+                    ? const SizedBox(
+                        width: 14,
+                        height: 14,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.cloud_download_rounded, size: 16),
+                label: Text(
+                  _syncing ? 'Đang lấy...' : 'Lấy từ vnEdu',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Material(
+          color: isDark ? const Color(0xFF0F172A) : Colors.white,
+          child: TabBar(
+            controller: _tabCtrl,
+            labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            tabs: const [
+              Tab(text: '📋 PCCM'),
+              Tab(text: '⚙️ Ràng buộc'),
+              Tab(text: '📅 Xếp TKB'),
+              Tab(text: '🗂️ Đợt lưu'),
+            ],
+          ),
+        ),
+        Expanded(
+          child: TabBarView(
+            controller: _tabCtrl,
+            children: [
+              _buildPccmTab(cs, isDark),
+              _buildConstraintsTab(cs, isDark),
+              _buildResultTab(cs, isDark),
+              _buildBatchesTab(cs, isDark),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  // =========================================================================
+  // TAB 1: PHÂN CÔNG CHUYÊN MÔN (PCCM)
+  // =========================================================================
+  Widget _buildPccmTab(ColorScheme cs, bool isDark) {
+    final q = _pccmSearch.trim().toLowerCase();
+    final filtered = _assignments.where((a) {
+      if (_pccmGradeFilter.isNotEmpty && a.grade != _pccmGradeFilter) {
+        return false;
+      }
+      if (q.isEmpty) return true;
+      return a.teacherName.toLowerCase().contains(q) ||
+          a.subject.toLowerCase().contains(q) ||
+          a.roomGroup.toLowerCase().contains(q);
+    }).toList();
+
+    final totalPeriodsAll = _assignments.fold<int>(0, (sum, a) {
+      final cnt = a.resolveClasses(_classes).length;
+      return sum + a.periodsPerWeek * (cnt > 0 ? cnt : 1);
+    });
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: _miniStatButton(
+                      icon: Icons.class_rounded,
+                      label: '${_classes.length} Lớp & Điểm trường',
+                      onTap: _showClassesManagerSheet,
+                      cs: cs,
+                      isDark: isDark,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: _miniStatButton(
+                      icon: Icons.badge_rounded,
+                      label: '${_teachers.length} GV & Định mức',
+                      onTap: _showTeachersManagerSheet,
+                      cs: cs,
+                      isDark: isDark,
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      onChanged: (v) => setState(() => _pccmSearch = v),
+                      decoration: InputDecoration(
+                        hintText: 'Tìm GV, môn học, phòng...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 8),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 10),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: () => _showAssignmentEditorSheet(),
+                    icon: const Icon(Icons.add_rounded, size: 18),
+                    label: const Text('Thêm', style: TextStyle(fontSize: 12.5)),
+                  ),
+                ],
+              ),
+              if (_allGrades.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 32,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: ChoiceChip(
+                          label: Text('Tất cả ($totalPeriodsAll tiết)',
+                              style: const TextStyle(fontSize: 11.5)),
+                          selected: _pccmGradeFilter.isEmpty,
+                          onSelected: (_) =>
+                              setState(() => _pccmGradeFilter = ''),
+                        ),
+                      ),
+                      for (final g in _allGrades)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: ChoiceChip(
+                            label: Text('Khối $g',
+                                style: const TextStyle(fontSize: 11.5)),
+                            selected: _pccmGradeFilter == g,
+                            onSelected: (_) => setState(() =>
+                                _pccmGradeFilter =
+                                    _pccmGradeFilter == g ? '' : g),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: filtered.isEmpty
+              ? Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.assignment_ind_outlined,
+                            size: 46, color: cs.onSurfaceVariant),
+                        const SizedBox(height: 10),
+                        Text(
+                          _classes.isEmpty
+                              ? 'Bấm "Lấy từ vnEdu" ở góc trên để tải danh sách lớp, giáo viên & PCCM.'
+                              : 'Chưa có mục phân công nào. Bấm "+ Thêm" để chọn GV, môn, khối/lớp dạy.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: cs.onSurfaceVariant),
+                        ),
+                      ],
+                    ),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 24),
+                  itemCount: filtered.length,
+                  itemBuilder: (ctx, i) {
+                    final a = filtered[i];
+                    final resolved = a.resolveClasses(_classes);
+                    final classLabel = a.classIds.isEmpty
+                        ? (a.grade.isNotEmpty
+                            ? 'Cả khối ${a.grade} (${resolved.length} lớp)'
+                            : 'Toàn trường (${resolved.length} lớp)')
+                        : resolved.map((c) => c.name).join(', ');
+                    final total = a.periodsPerWeek *
+                        (resolved.isNotEmpty ? resolved.length : 1);
+
+                    return Card(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      child: ListTile(
+                        dense: true,
+                        onTap: () => _showAssignmentEditorSheet(editing: a),
+                        title: Text(
+                          '${a.teacherName} • ${a.subject}',
+                          style: const TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        subtitle: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const SizedBox(height: 2),
+                            Text(
+                              '$classLabel • ${a.periodsPerWeek} tiết/lớp (Tổng $total tiết)',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                            if (a.doublePeriodCount > 0 ||
+                                a.roomGroup.isNotEmpty ||
+                                a.campus.isNotEmpty ||
+                                a.preferredSession != 'any')
+                              Padding(
+                                padding: const EdgeInsets.only(top: 4),
+                                child: Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    if (a.doublePeriodCount > 0)
+                                      _tinyTag(
+                                          '${a.doublePeriodCount} cặp tiết đôi',
+                                          const Color(0xFF0284C7)),
+                                    if (a.roomGroup.isNotEmpty)
+                                      _tinyTag(a.roomGroup,
+                                          const Color(0xFF7C3AED)),
+                                    if (a.campus.isNotEmpty)
+                                      _tinyTag(
+                                          a.campus, const Color(0xFFD97706)),
+                                    if (a.preferredSession != 'any')
+                                      _tinyTag(
+                                          'Ưu tiên ${tkbSessionLabel(a.preferredSession)}',
+                                          const Color(0xFF059669)),
+                                  ],
+                                ),
+                              ),
+                          ],
+                        ),
+                        trailing: IconButton(
+                          icon: const Icon(Icons.delete_outline_rounded,
+                              size: 20, color: Colors.redAccent),
+                          onPressed: () async {
+                            setState(() => _assignments
+                                .removeWhere((x) => x.id == a.id));
+                            await _persistDraft();
+                          },
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Widget _miniStatButton({
+    required IconData icon,
+    required String label,
+    required VoidCallback onTap,
+    required ColorScheme cs,
+    required bool isDark,
+  }) {
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(10),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(
+            color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
+          ),
+        ),
+        child: Row(
+          children: [
+            Icon(icon, size: 16, color: cs.primary),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style:
+                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+              ),
+            ),
+            Icon(Icons.tune_rounded, size: 14, color: cs.onSurfaceVariant),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _tinyTag(String text, Color color) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Text(
+        text,
+        style: TextStyle(
+            fontSize: 10.5, fontWeight: FontWeight.w700, color: color),
+      ),
+    );
+  }
+
+  // =========================================================================
+  // TAB 2: RÀNG BUỘC KHOA HỌC (4 NHÓM GẬP / MỞ)
+  // =========================================================================
+  Widget _buildConstraintsTab(ColorScheme cs, bool isDark) {
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
+      children: [
+        // NHÓM 1: KHUNG NGÀY & TIẾT XẾP TKB
+        Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ExpansionTile(
+            initiallyExpanded: true,
+            leading: const Icon(Icons.calendar_view_week_rounded,
+                color: Color(0xFF0284C7)),
+            title: const Text(
+              '1. Khung Ngày & Tiết xếp TKB',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+            ),
+            subtitle: const Text(
+              'Cấu hình số tiết Sáng/Chiều từng thứ & lệch tiết T7 theo khối',
+              style: TextStyle(fontSize: 11.5),
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            children: [
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  ChoiceChip(
+                    label: const Text('Mẫu lệch T7 (C.T2-T3, S.T3-T7)',
+                        style: TextStyle(fontSize: 11.5)),
+                    selected: _slotConfig.presetId == 'truong_lech_t7',
+                    onSelected: (_) async {
+                      setState(() =>
+                          _slotConfig = TkbSlotConfig.presetSchoolCustomSat());
+                      await _persistDraft();
+                    },
+                  ),
+                  ChoiceChip(
+                    label: const Text('Sáng T2–T7 (5 tiết)',
+                        style: TextStyle(fontSize: 11.5)),
+                    selected: _slotConfig.presetId == 'sang_t2_t7',
+                    onSelected: (_) async {
+                      setState(() =>
+                          _slotConfig = TkbSlotConfig.presetMorningMonSat());
+                      await _persistDraft();
+                    },
+                  ),
+                  ChoiceChip(
+                    label: const Text('2 buổi T2–T6',
+                        style: TextStyle(fontSize: 11.5)),
+                    selected: _slotConfig.presetId == 'hai_buoi_t2_t6',
+                    onSelected: (_) async {
+                      setState(() => _slotConfig =
+                          TkbSlotConfig.presetTwoSessionsMonFri());
+                      await _persistDraft();
+                    },
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              for (int d = 2; d <= 7; d++) _buildDaySlotRow(d, cs),
+              const SizedBox(height: 8),
+              // Chỉnh lệch tiết Sáng Thứ 7 theo từng Khối
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xFF1E293B)
+                      : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Lệch tiết Sáng Thứ 7 theo từng Khối (0–5 tiết):',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        for (final g in _allGrades)
+                          _gradeSatStepper(g, cs),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 8),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  'Cố định Chào cờ (${tkbDayShort(_slotConfig.chaoCoDay)} ${tkbSessionLabel(_slotConfig.chaoCoSession)} T${_slotConfig.chaoCoPeriod})',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                value: _slotConfig.enableChaoCo,
+                onChanged: (v) async {
+                  setState(
+                      () => _slotConfig = _slotConfig.copyWith(enableChaoCo: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  'Cố định Sinh hoạt lớp (${tkbDayShort(_slotConfig.shlDay)} ${tkbSessionLabel(_slotConfig.shlSession)} T${_slotConfig.shlPeriod})',
+                  style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                value: _slotConfig.enableShl,
+                onChanged: (v) async {
+                  setState(
+                      () => _slotConfig = _slotConfig.copyWith(enableShl: v));
+                  await _persistDraft();
+                },
+              ),
+            ],
+          ),
+        ),
+
+        // NHÓM 2: RÀNG BUỘC CHUNG, 2 ĐIỂM TRƯỜNG & THỰC HÀNH
+        Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ExpansionTile(
+            leading: const Icon(Icons.tune_rounded, color: Color(0xFF059669)),
+            title: const Text(
+              '2. Ràng buộc Nhà trường & 2 Điểm trường',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+            ),
+            subtitle: const Text(
+              'Chuyển điểm trường, tiết đôi/KT 2 tiết, rải đều môn, tiết BGH',
+              style: TextStyle(fontSize: 11.5),
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            children: [
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Ràng buộc 2 điểm trường (cách tiết chuyển điểm)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                    'Không xếp cùng 1 GV dạy 2 điểm trường khác nhau ở 2 tiết liền nhau',
+                    style: TextStyle(fontSize: 11.5)),
+                value: _constraints.twoCampusTravelGap,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(twoCampusTravelGap: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Ưu tiên ghép tiết đôi (KT 2 tiết / Thực hành)',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                value: _constraints.preferDoublePeriods,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(preferDoublePeriods: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Dồn tiết lệch giữa các khối vào Sáng Thứ 7',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                value: _constraints.putExtraGradePeriodsOnSaturday,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(putExtraGradePeriodsOnSaturday: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Giảm tiết trống (lõng chõng) giữa buổi của GV',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                value: _constraints.minimizeTeacherGaps,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(minimizeTeacherGaps: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Rải đều các tiết của cùng 1 môn trong tuần',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                value: _constraints.spreadSubjectAcrossWeek,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(spreadSubjectAcrossWeek: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Tự gán GVCN cho tiết Chào cờ & Sinh hoạt lớp',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                value: _constraints.homeroomTeachesShl,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(homeroomTeachesShl: v));
+                  await _persistDraft();
+                },
+              ),
+              _intSettingRow(
+                label: 'Tối đa tiết cùng 1 môn / ngày / lớp',
+                value: _constraints.maxSameSubjectPerDay,
+                minVal: 1,
+                maxVal: 3,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(maxSameSubjectPerDay: v));
+                  await _persistDraft();
+                },
+              ),
+              _intSettingRow(
+                label: 'Tối đa tiết / ngày mặc định của GV (0 = không giới hạn)',
+                value: _constraints.defaultMaxPeriodsPerDay,
+                minVal: 0,
+                maxVal: 8,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(defaultMaxPeriodsPerDay: v));
+                  await _persistDraft();
+                },
+              ),
+              _intSettingRow(
+                label: 'Tối đa tiết liên tiếp / buổi của GV (0 = không giới hạn)',
+                value: _constraints.defaultMaxConsecutive,
+                minVal: 0,
+                maxVal: 5,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(defaultMaxConsecutive: v));
+                  await _persistDraft();
+                },
+              ),
+            ],
+          ),
+        ),
+
+        // NHÓM 3: RÀNG BUỘC CÁ NHÂN GIÁO VIÊN
+        Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ExpansionTile(
+            leading: const Icon(Icons.person_off_rounded,
+                color: Color(0xFFEA580C)),
+            title: Text(
+              '3. Ràng buộc riêng theo Giáo viên (${_teacherRules.length})',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+            ),
+            subtitle: const Text(
+              'Chỉ dạy / Không dạy vào ngày, buổi, tiết cụ thể theo hoàn cảnh',
+              style: TextStyle(fontSize: 11.5),
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.tonalIcon(
+                  onPressed: _showAddTeacherRuleSheet,
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text('Thêm ràng buộc GV',
+                      style: TextStyle(fontSize: 12.5)),
+                ),
+              ),
+              if (_teacherRules.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Chưa có ràng buộc cá nhân nào.',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ),
+              for (final r in _teacherRules)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(r.teacherName,
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w700)),
+                  subtitle: Text(r.describe(),
+                      style: const TextStyle(fontSize: 11.5)),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded,
+                        size: 19, color: Colors.redAccent),
+                    onPressed: () async {
+                      setState(() =>
+                          _teacherRules.removeWhere((x) => x.id == r.id));
+                      await _persistDraft();
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+
+        // NHÓM 4: HẠN CHẾ TRÙNG TIẾT (PHÒNG BỘ MÔN / SÂN TẬP / NHÓM GV)
+        Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          child: ExpansionTile(
+            leading: const Icon(Icons.meeting_room_rounded,
+                color: Color(0xFF7C3AED)),
+            title: Text(
+              '4. Hạn chế trùng tiết (Phòng / Sân tập / Nhóm GV) (${_resourceRules.length})',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+            ),
+            subtitle: const Text(
+              'Tránh trùng sân Thể dục, phòng Tin học, phòng thực hành hoặc nhóm GV',
+              style: TextStyle(fontSize: 11.5),
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: FilledButton.tonalIcon(
+                  onPressed: _showAddResourceRuleSheet,
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text('Thêm giới hạn trùng',
+                      style: TextStyle(fontSize: 12.5)),
+                ),
+              ),
+              if (_resourceRules.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'Ví dụ: Phòng Tin học (tối đa 1 lớp/tiết), Sân Thể dục (tối đa 2 lớp/tiết).',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ),
+              for (final rr in _resourceRules)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('${rr.name} (Tối đa ${rr.maxConcurrent} cùng tiết)',
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w700)),
+                  subtitle: Text(
+                    rr.type == 'subject'
+                        ? 'Môn: ${rr.subjects.join(', ')}'
+                        : 'Nhóm GV (${rr.teacherIds.length} người)',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  trailing: IconButton(
+                    icon: const Icon(Icons.delete_outline_rounded,
+                        size: 19, color: Colors.redAccent),
+                    onPressed: () async {
+                      setState(() =>
+                          _resourceRules.removeWhere((x) => x.id == rr.id));
+                      await _persistDraft();
+                    },
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildDaySlotRow(int day, ColorScheme cs) {
+    final spec = _slotConfig.daySpec(day);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 3),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 52,
+            child: Text(
+              tkbDayLabel(day),
+              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            ),
+          ),
+          Expanded(
+            child: Row(
+              children: [
+                const Text('Sáng:', style: TextStyle(fontSize: 11.5)),
+                const SizedBox(width: 4),
+                _miniStepper(
+                  value: spec.morningPeriods,
+                  onChanged: (v) async {
+                    final nextDays = _slotConfig.days.map((d) {
+                      return d.day == day ? d.copyWith(morningPeriods: v) : d;
+                    }).toList();
+                    setState(() => _slotConfig =
+                        _slotConfig.copyWith(presetId: 'custom', days: nextDays));
+                    await _persistDraft();
+                  },
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: Row(
+              children: [
+                const Text('Chiều:', style: TextStyle(fontSize: 11.5)),
+                const SizedBox(width: 4),
+                _miniStepper(
+                  value: spec.afternoonPeriods,
+                  onChanged: (v) async {
+                    final nextDays = _slotConfig.days.map((d) {
+                      return d.day == day ? d.copyWith(afternoonPeriods: v) : d;
+                    }).toList();
+                    setState(() => _slotConfig =
+                        _slotConfig.copyWith(presetId: 'custom', days: nextDays));
+                    await _persistDraft();
+                  },
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _gradeSatStepper(String grade, ColorScheme cs) {
+    final sat = _slotConfig.daySpec(7);
+    final cur = sat.morningForGrade(grade);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: cs.outlineVariant),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text('K$grade: ',
+              style:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+          _miniStepper(
+            value: cur,
+            onChanged: (v) async {
+              final nextOv = Map<String, int>.from(sat.gradeMorningOverrides);
+              nextOv[grade] = v;
+              final nextDays = _slotConfig.days.map((d) {
+                return d.day == 7
+                    ? d.copyWith(gradeMorningOverrides: nextOv)
+                    : d;
+              }).toList();
+              setState(() => _slotConfig =
+                  _slotConfig.copyWith(presetId: 'custom', days: nextDays));
+              await _persistDraft();
+            },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _miniStepper({
+    required int value,
+    required ValueChanged<int> onChanged,
+    int minVal = 0,
+    int maxVal = 5,
+  }) {
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        InkWell(
+          onTap: value > minVal ? () => onChanged(value - 1) : null,
+          child: const Padding(
+            padding: EdgeInsets.all(4),
+            child: Icon(Icons.remove_circle_outline_rounded, size: 18),
+          ),
+        ),
+        SizedBox(
+          width: 20,
+          child: Text(
+            '$value',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
+          ),
+        ),
+        InkWell(
+          onTap: value < maxVal ? () => onChanged(value + 1) : null,
+          child: const Padding(
+            padding: EdgeInsets.all(4),
+            child: Icon(Icons.add_circle_outline_rounded, size: 18),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _intSettingRow({
+    required String label,
+    required int value,
+    required int minVal,
+    required int maxVal,
+    required ValueChanged<int> onChanged,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(label,
+                style:
+                    const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+          ),
+          _miniStepper(
+            value: value,
+            minVal: minVal,
+            maxVal: maxVal,
+            onChanged: onChanged,
+          ),
+        ],
+      ),
+    );
+  }
+
+  // =========================================================================
+  // TAB 3: KẾT QUẢ XẾP TKB + CHỈNH TAY + XUẤT EXCEL / PDF / WORD
+  // =========================================================================
+  Widget _buildResultTab(ColorScheme cs, bool isDark) {
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                      ),
+                      onPressed: _solving ? null : _runAutoSolve,
+                      icon: _solving
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.auto_awesome_rounded, size: 18),
+                      label: Text(
+                        _solving
+                            ? 'Đang tối ưu TKB...'
+                            : 'Xếp TKB tự động (${_assignments.length} PCCM)',
+                        style: const TextStyle(
+                            fontSize: 13, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              if (_entries.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    _tinyTag('Đạt $_lastScore% ($_lastPlaced/$_lastRequested tiết)',
+                        _lastScore >= 95
+                            ? const Color(0xFF059669)
+                            : const Color(0xFFD97706)),
+                    const Spacer(),
+                    SegmentedButton<int>(
+                      showSelectedIcon: false,
+                      style: ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        textStyle: WidgetStateProperty.all(
+                          const TextStyle(
+                              fontSize: 11.5, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                      segments: const [
+                        ButtonSegment(value: 0, label: Text('Lớp')),
+                        ButtonSegment(value: 1, label: Text('Giáo viên')),
+                        ButtonSegment(value: 2, label: Text('PCCM')),
+                      ],
+                      selected: {_resultViewMode},
+                      onSelectionChanged: (s) => setState(() {
+                        _resultViewMode = s.first;
+                        _swapFirst = null;
+                      }),
+                    ),
+                  ],
+                ),
+              ],
+              if (_warnings.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border:
+                        Border.all(color: Colors.amber.withValues(alpha: 0.45)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final w in _warnings.take(4))
+                        Text('⚠️ $w', style: const TextStyle(fontSize: 11.5)),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+        Expanded(
+          child: _entries.isEmpty
+              ? Center(
+                  child: Text(
+                    'Bấm "Xếp TKB tự động" để tạo thời khóa biểu theo ràng buộc.',
+                    style: TextStyle(color: cs.onSurfaceVariant),
+                  ),
+                )
+              : _resultViewMode == 2
+                  ? _buildPccmSummaryTable()
+                  : _buildTimetableGrid(cs, isDark),
+        ),
+        if (_entries.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
+            decoration: BoxDecoration(
+              color: cs.surface,
+              border: Border(top: BorderSide(color: cs.outlineVariant)),
+            ),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 12, vertical: 8),
+                      backgroundColor: const Color(0xFF059669),
+                    ),
+                    onPressed: () => _saveOrApplyBatch(applyImmediately: true),
+                    icon: const Icon(Icons.check_circle_rounded, size: 16),
+                    label: const Text('Lưu & Áp dụng',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                    ),
+                    onPressed: _exporting ? null : () => _exportFormat('excel'),
+                    icon: const Icon(Icons.table_chart_rounded, size: 16),
+                    label: const Text('Excel', style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                    ),
+                    onPressed: _exporting ? null : () => _exportFormat('pdf'),
+                    icon: const Icon(Icons.picture_as_pdf_rounded, size: 16),
+                    label: const Text('PDF', style: TextStyle(fontSize: 12)),
+                  ),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 8),
+                    ),
+                    onPressed: _exporting ? null : () => _exportFormat('word'),
+                    icon: const Icon(Icons.description_rounded, size: 16),
+                    label: const Text('Word', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildTimetableGrid(ColorScheme cs, bool isDark) {
+    final isClassView = _resultViewMode == 0;
+    final items = isClassView
+        ? _classes.map((c) => MapEntry(c.id, c.name)).toList()
+        : _teachers.map((t) => MapEntry(t.id, t.name)).toList();
+    if (items.isEmpty) {
+      return const Center(child: Text('Không có dữ liệu hiển thị.'));
+    }
+    final currentId = isClassView
+        ? (_classes.any((c) => c.id == _selectedClassId)
+            ? _selectedClassId
+            : _classes.first.id)
+        : (_teachers.any((t) => t.id == _selectedTeacherId)
+            ? _selectedTeacherId
+            : _teachers.first.id);
+
+    final filtered = _entries.where((e) {
+      return isClassView ? e.classId == currentId : e.teacherId == currentId;
+    }).toList();
+    final byKey = {for (final e in filtered) e.timeKey: e};
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+          child: Row(
+            children: [
+              Expanded(
+                child: DropdownButtonFormField<String>(
+                  value: currentId,
+                  isDense: true,
+                  decoration: InputDecoration(
+                    labelText: isClassView ? 'Chọn lớp xem TKB' : 'Chọn giáo viên',
+                    border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10)),
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  ),
+                  items: [
+                    for (final it in items)
+                      DropdownMenuItem(value: it.key, child: Text(it.value)),
+                  ],
+                  onChanged: (v) {
+                    if (v == null) return;
+                    setState(() {
+                      if (isClassView) {
+                        _selectedClassId = v;
+                      } else {
+                        _selectedTeacherId = v;
+                      }
+                      _swapFirst = null;
+                    });
+                  },
+                ),
+              ),
+              if (_swapFirst != null) ...[
+                const SizedBox(width: 8),
+                TextButton(
+                  onPressed: () => setState(() => _swapFirst = null),
+                  child: const Text('Hủy đổi', style: TextStyle(fontSize: 12)),
+                ),
+              ],
+            ],
+          ),
+        ),
+        if (isClassView)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+            child: Text(
+              _swapFirst == null
+                  ? 'Mẹo: Chạm vào 2 tiết để hoán đổi thủ công (có kiểm tra trùng lịch tự động).'
+                  : 'Đang chọn ${_swapFirst!.subject} (${tkbDayShort(_swapFirst!.day)} T${_swapFirst!.period}) — chạm ô khác để đổi.',
+              style: TextStyle(
+                fontSize: 11,
+                color: _swapFirst != null ? cs.primary : cs.onSurfaceVariant,
+                fontWeight:
+                    _swapFirst != null ? FontWeight.w700 : FontWeight.normal,
+              ),
+            ),
+          ),
+        Expanded(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(10, 2, 10, 16),
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: DataTable(
+                columnSpacing: 10,
+                horizontalMargin: 8,
+                dataRowMinHeight: 42,
+                dataRowMaxHeight: 58,
+                headingRowHeight: 36,
+                border: TableBorder.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.6),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                columns: const [
+                  DataColumn(
+                      label: Text('Buổi/Tiết',
+                          style: TextStyle(
+                              fontSize: 11.5, fontWeight: FontWeight.w800))),
+                  DataColumn(label: Text('T2', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
+                  DataColumn(label: Text('T3', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
+                  DataColumn(label: Text('T4', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
+                  DataColumn(label: Text('T5', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
+                  DataColumn(label: Text('T6', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
+                  DataColumn(label: Text('T7', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
+                ],
+                rows: [
+                  for (final sess in ['morning', 'afternoon'])
+                    for (int p = 1; p <= 5; p++)
+                      if (_sessionPeriodActive(sess, p))
+                        DataRow(
+                          cells: [
+                            DataCell(Text(
+                              '${sess == 'morning' ? 'Sáng' : 'Chiều'} T$p',
+                              style: const TextStyle(
+                                  fontSize: 11.5, fontWeight: FontWeight.w700),
+                            )),
+                            for (int d = 2; d <= 7; d++)
+                              _buildSlotCell(
+                                byKey['$d|$sess|$p'],
+                                isClassView: isClassView,
+                                cs: cs,
+                                isDark: isDark,
+                              ),
+                          ],
+                        ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  bool _sessionPeriodActive(String sess, int p) {
+    for (int d = 2; d <= 7; d++) {
+      final spec = _slotConfig.daySpec(d);
+      int maxP = sess == 'morning' ? spec.morningPeriods : spec.afternoonPeriods;
+      final ov = sess == 'morning'
+          ? spec.gradeMorningOverrides
+          : spec.gradeAfternoonOverrides;
+      for (final v in ov.values) {
+        if (v > maxP) maxP = v;
+      }
+      if (p <= maxP) return true;
+    }
+    return false;
+  }
+
+  DataCell _buildSlotCell(
+    TkbSlotEntry? entry, {
+    required bool isClassView,
+    required ColorScheme cs,
+    required bool isDark,
+  }) {
+    if (entry == null) {
+      return const DataCell(
+        SizedBox(
+          width: 96,
+          child: Center(
+              child: Text('—', style: TextStyle(fontSize: 11, color: Colors.grey))),
+        ),
+      );
+    }
+    final isSelected = _swapFirst != null && identical(_swapFirst, entry);
+    return DataCell(
+      InkWell(
+        onTap: isClassView ? () => _onTapSlotForSwap(entry) : null,
+        child: Container(
+          width: 98,
+          padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+          decoration: BoxDecoration(
+            color: isSelected
+                ? cs.primary.withValues(alpha: 0.22)
+                : (entry.isFixed
+                    ? Colors.amber.withValues(alpha: isDark ? 0.16 : 0.14)
+                    : null),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                isClassView ? entry.subject : '${entry.className} • ${entry.subject}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                    fontSize: 11.5, fontWeight: FontWeight.w700),
+              ),
+              if (isClassView && entry.teacherName.isNotEmpty)
+                Text(
+                  entry.teacherName,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _onTapSlotForSwap(TkbSlotEntry tapped) async {
+    if (_swapFirst == null) {
+      setState(() => _swapFirst = tapped);
+      return;
+    }
+    if (identical(_swapFirst, tapped)) {
+      setState(() => _swapFirst = null);
+      return;
+    }
+    final a = _swapFirst!;
+    final b = tapped;
+    final conflicts = TimetableSolverService.checkManualSwapConflicts(
+      entries: _entries,
+      a: a,
+      b: b,
+      teacherRules: _teacherRules,
+      resourceRules: _resourceRules,
+      constraints: _constraints,
+    );
+    if (conflicts.isNotEmpty) {
+      final force = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Cảnh báo xung đột khi đổi tiết'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              for (final c in conflicts)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 6),
+                  child: Text('• $c', style: const TextStyle(fontSize: 13)),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Vẫn đổi'),
+            ),
+          ],
+        ),
+      );
+      if (force != true) {
+        setState(() => _swapFirst = null);
+        return;
+      }
+    }
+
+    setState(() {
+      final idxA = _entries.indexOf(a);
+      final idxB = _entries.indexOf(b);
+      if (idxA >= 0 && idxB >= 0) {
+        _entries[idxA] = a.copyWith(day: b.day, session: b.session, period: b.period);
+        _entries[idxB] = b.copyWith(day: a.day, session: a.session, period: a.period);
+      }
+      _swapFirst = null;
+    });
+    await _persistDraft();
+    _toast('Đã hoán đổi ${a.subject} ↔ ${b.subject}.');
+  }
+
+  Widget _buildPccmSummaryTable() {
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
+      itemCount: _assignments.length,
+      itemBuilder: (ctx, i) {
+        final a = _assignments[i];
+        final resolved = a.resolveClasses(_classes);
+        return Card(
+          margin: const EdgeInsets.only(bottom: 6),
+          child: ListTile(
+            dense: true,
+            title: Text('${i + 1}. ${a.teacherName} — ${a.subject}',
+                style:
+                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
+            subtitle: Text(
+              'Lớp: ${resolved.map((c) => c.name).join(', ')} • ${a.periodsPerWeek} tiết/lớp',
+              style: const TextStyle(fontSize: 12),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // =========================================================================
+  // TAB 4: QUẢN LÝ CÁC ĐỢT TKB ĐÃ LƯU (LƯU / SỬA / XÓA / XÁC NHẬN ÁP DỤNG)
+  // =========================================================================
+  Widget _buildBatchesTab(ColorScheme cs, bool isDark) {
+    if (_savedBatches.isEmpty) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(
+            'Chưa có đợt TKB nào được lưu. Sau khi xếp TKB ở tab "Xếp TKB", bấm "Lưu & Áp dụng" để lưu theo từng đợt.',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: cs.onSurfaceVariant),
+          ),
+        ),
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
+      itemCount: _savedBatches.length,
+      itemBuilder: (ctx, i) {
+        final b = _savedBatches[i];
+        return Card(
+          margin: const EdgeInsets.only(bottom: 10),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+            side: b.isApplied
+                ? const BorderSide(color: Color(0xFF059669), width: 1.5)
+                : BorderSide.none,
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(12),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        b.name,
+                        style: const TextStyle(
+                            fontSize: 14, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    if (b.isApplied)
+                      _tinyTag('Đang áp dụng', const Color(0xFF059669)),
+                  ],
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  'Tạo: ${b.createdAt} • ${b.classes.length} lớp • ${b.entries.length} tiết (${b.score}%)',
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                ),
+                if (b.note.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  Text('Ghi chú: ${b.note}',
+                      style: const TextStyle(fontSize: 12)),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    FilledButton.tonalIcon(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 6),
+                        minimumSize: Size.zero,
+                      ),
+                      onPressed: () {
+                        setState(() => _applyBatchToWorkspace(b, keepId: true));
+                        _tabCtrl.animateTo(2);
+                        _toast('Đã mở "${b.name}" để xem & chỉnh sửa.');
+                      },
+                      icon: const Icon(Icons.edit_rounded, size: 15),
+                      label: const Text('Mở & Sửa',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                    if (!b.isApplied)
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: const Color(0xFF059669),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 6),
+                          minimumSize: Size.zero,
+                        ),
+                        onPressed: () async {
+                          final ok = await showDialog<bool>(
+                            context: context,
+                            builder: (dCtx) => AlertDialog(
+                              title: const Text('Xác nhận áp dụng TKB'),
+                              content: Text(
+                                  'Đặt "${b.name}" làm Thời khóa biểu chính thức đang áp dụng?'),
+                              actions: [
+                                TextButton(
+                                    onPressed: () => Navigator.pop(dCtx, false),
+                                    child: const Text('Hủy')),
+                                FilledButton(
+                                    onPressed: () => Navigator.pop(dCtx, true),
+                                    child: const Text('Áp dụng')),
+                              ],
+                            ),
+                          );
+                          if (ok != true) return;
+                          final now = _nowStamp();
+                          final next = _savedBatches
+                              .map((x) => x.id == b.id
+                                  ? x.copyWith(isApplied: true, appliedAt: now)
+                                  : x.copyWith(isApplied: false))
+                              .toList();
+                          await TimetableSolverService.saveBatches(next);
+                          if (mounted) setState(() => _savedBatches = next);
+                          _toast('Đã xác nhận áp dụng "${b.name}".');
+                        },
+                        icon: const Icon(Icons.check_rounded, size: 15),
+                        label: const Text('Áp dụng',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        minimumSize: Size.zero,
+                      ),
+                      onPressed: () => _exportFormat('excel', batch: b),
+                      icon: const Icon(Icons.table_chart_rounded, size: 14),
+                      label: const Text('Excel', style: TextStyle(fontSize: 11.5)),
+                    ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        minimumSize: Size.zero,
+                      ),
+                      onPressed: () => _exportFormat('pdf', batch: b),
+                      icon: const Icon(Icons.picture_as_pdf_rounded, size: 14),
+                      label: const Text('PDF', style: TextStyle(fontSize: 11.5)),
+                    ),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 6),
+                        minimumSize: Size.zero,
+                      ),
+                      onPressed: () => _exportFormat('word', batch: b),
+                      icon: const Icon(Icons.description_rounded, size: 14),
+                      label: const Text('Word', style: TextStyle(fontSize: 11.5)),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.delete_outline_rounded,
+                          size: 19, color: Colors.redAccent),
+                      onPressed: () async {
+                        final ok = await showDialog<bool>(
+                          context: context,
+                          builder: (dCtx) => AlertDialog(
+                            title: const Text('Xóa đợt TKB?'),
+                            content: Text('Bạn có chắc muốn xóa "${b.name}"?'),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(dCtx, false),
+                                  child: const Text('Hủy')),
+                              FilledButton(
+                                style: FilledButton.styleFrom(
+                                    backgroundColor: Colors.red),
+                                onPressed: () => Navigator.pop(dCtx, true),
+                                child: const Text('Xóa'),
+                              ),
+                            ],
+                          ),
+                        );
+                        if (ok != true) return;
+                        final next =
+                            _savedBatches.where((x) => x.id != b.id).toList();
+                        await TimetableSolverService.saveBatches(next);
+                        if (mounted) setState(() => _savedBatches = next);
+                        _toast('Đã xóa "${b.name}".');
+                      },
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  // =========================================================================
+  // BOTTOM SHEETS: THÊM/SỬA PCCM, LỚP, GV, RÀNG BUỘC GV, PHÒNG BỘ MÔN
+  // =========================================================================
+  Future<void> _showAssignmentEditorSheet({TkbAssignment? editing}) async {
+    String teacherId = editing?.teacherId ??
+        (_teachers.isNotEmpty ? _teachers.first.id : '');
+    String teacherName = editing?.teacherName ??
+        (_teachers.isNotEmpty ? _teachers.first.name : '');
+    final customTeacherCtrl = TextEditingController(
+      text: _teachers.any((t) => t.id == teacherId) ? '' : teacherName,
+    );
+    String subject = editing?.subject ?? _subjects.first;
+    String grade = editing?.grade ?? '';
+    final selectedClassIds = Set<String>.from(editing?.classIds ?? const []);
+    int periodsPerWeek = editing?.periodsPerWeek ?? 2;
+    int doubleCount = editing?.doublePeriodCount ?? 0;
+    String roomGroup = editing?.roomGroup ?? '';
+    String preferredSession = editing?.preferredSession ?? 'any';
+    String campus = editing?.campus ?? '';
+
+    final curTeacher = _teachers.where((t) => t.id == teacherId).toList();
+    String homeroomClassId =
+        curTeacher.isNotEmpty ? curTeacher.first.homeroomClassId : '';
+    final maxWeekCtrl = TextEditingController(
+      text: (curTeacher.isNotEmpty && curTeacher.first.maxPeriodsPerWeek > 0)
+          ? '${curTeacher.first.maxPeriodsPerWeek}'
+          : '',
+    );
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final gradeClasses = grade.isEmpty
+              ? _classes
+              : _classes.where((c) => c.grade == grade).toList();
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              14,
+              16,
+              MediaQuery.of(ctx).viewInsets.bottom + 16,
+            ),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    editing == null
+                        ? 'Thêm phân công giảng dạy (PCCM)'
+                        : 'Sửa phân công giảng dạy',
+                    style: const TextStyle(
+                        fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                  const SizedBox(height: 12),
+                  if (_teachers.isNotEmpty)
+                    DropdownButtonFormField<String>(
+                      value: _teachers.any((t) => t.id == teacherId)
+                          ? teacherId
+                          : _teachers.first.id,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Giáo viên (từ vnEdu)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: [
+                        for (final t in _teachers)
+                          DropdownMenuItem(value: t.id, child: Text(t.name)),
+                      ],
+                      onChanged: (v) {
+                        if (v == null) return;
+                        final t = _teachers.firstWhere((x) => x.id == v);
+                        setS(() {
+                          teacherId = t.id;
+                          teacherName = t.name;
+                          homeroomClassId = t.homeroomClassId;
+                          maxWeekCtrl.text = t.maxPeriodsPerWeek > 0
+                              ? '${t.maxPeriodsPerWeek}'
+                              : '';
+                        });
+                      },
+                    )
+                  else
+                    TextField(
+                      controller: customTeacherCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Tên giáo viên',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: _subjects.contains(subject) ? subject : _subjects.first,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Môn học',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      for (final s in _subjects)
+                        DropdownMenuItem(value: s, child: Text(s)),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setS(() => subject = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  const Text('Khối dạy:',
+                      style:
+                          TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Tất cả'),
+                        selected: grade.isEmpty,
+                        onSelected: (_) => setS(() {
+                          grade = '';
+                          selectedClassIds.clear();
+                        }),
+                      ),
+                      for (final g in _allGrades)
+                        ChoiceChip(
+                          label: Text('Khối $g'),
+                          selected: grade == g,
+                          onSelected: (_) => setS(() {
+                            grade = g;
+                            selectedClassIds.clear();
+                          }),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Lớp dạy (không chọn = áp dụng cả khối ${grade.isEmpty ? "tất cả" : grade}):',
+                    style: const TextStyle(
+                        fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final c in gradeClasses)
+                        FilterChip(
+                          label: Text(c.name, style: const TextStyle(fontSize: 12)),
+                          selected: selectedClassIds.contains(c.id),
+                          onSelected: (sel) => setS(() {
+                            if (sel) {
+                              selectedClassIds.add(c.id);
+                            } else {
+                              selectedClassIds.remove(c.id);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Số tiết / tuần / lớp',
+                                style: TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w700)),
+                            _miniStepper(
+                              value: periodsPerWeek,
+                              minVal: 1,
+                              maxVal: 10,
+                              onChanged: (v) => setS(() {
+                                periodsPerWeek = v;
+                                if (doubleCount * 2 > v) {
+                                  doubleCount = v ~/ 2;
+                                }
+                              }),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text('Số cặp tiết đôi (KT/TH)',
+                                style: TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w700)),
+                            _miniStepper(
+                              value: doubleCount,
+                              minVal: 0,
+                              maxVal: periodsPerWeek ~/ 2,
+                              onChanged: (v) => setS(() => doubleCount = v),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: homeroomClassId,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Lớp chủ nhiệm (nếu có)',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                                value: '', child: Text('Không chủ nhiệm')),
+                            for (final c in _classes)
+                              DropdownMenuItem(value: c.id, child: Text(c.name)),
+                          ],
+                          onChanged: (v) =>
+                              setS(() => homeroomClassId = v ?? ''),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: maxWeekCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Tổng tiết tối đa/tuần',
+                            hintText: 'VD: 19',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: roomGroup,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Phòng bộ môn / Sân tập',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: [
+                            const DropdownMenuItem(
+                                value: '', child: Text('Phòng lớp thường')),
+                            for (final r in kDefaultRoomGroups)
+                              DropdownMenuItem(value: r, child: Text(r)),
+                          ],
+                          onChanged: (v) => setS(() => roomGroup = v ?? ''),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: preferredSession,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Ưu tiên buổi',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: const [
+                            DropdownMenuItem(value: 'any', child: Text('Bất kỳ')),
+                            DropdownMenuItem(
+                                value: 'morning', child: Text('Buổi Sáng')),
+                            DropdownMenuItem(
+                                value: 'afternoon', child: Text('Buổi Chiều')),
+                          ],
+                          onChanged: (v) =>
+                              setS(() => preferredSession = v ?? 'any'),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  DropdownButtonFormField<String>(
+                    value: campus,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Điểm trường (ràng buộc 2 điểm trường)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                          value: '', child: Text('Mặc định theo điểm trường của lớp')),
+                      for (final cp in kDefaultCampuses)
+                        DropdownMenuItem(value: cp, child: Text(cp)),
+                    ],
+                    onChanged: (v) => setS(() => campus = v ?? ''),
+                  ),
+                  const SizedBox(height: 14),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Lưu phân công'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+
+    if (saved != true) return;
+
+    if (teacherId.isEmpty && customTeacherCtrl.text.trim().isNotEmpty) {
+      teacherName = customTeacherCtrl.text.trim();
+      teacherId = 'gv_${DateTime.now().millisecondsSinceEpoch}';
+      _teachers.add(TkbTeacherItem(id: teacherId, name: teacherName));
+    }
+
+    // Cập nhật tổng tiết tối đa & lớp chủ nhiệm cho GV
+    final maxW = int.tryParse(maxWeekCtrl.text.trim()) ?? 0;
+    setState(() {
+      _teachers = _teachers.map((t) {
+        if (t.id == teacherId) {
+          return t.copyWith(
+            maxPeriodsPerWeek: maxW,
+            homeroomClassId: homeroomClassId,
+          );
+        }
+        return t;
+      }).toList();
+      if (homeroomClassId.isNotEmpty) {
+        _classes = _classes.map((c) {
+          if (c.id == homeroomClassId) {
+            return c.copyWith(
+              homeroomTeacherId: teacherId,
+              homeroomTeacherName: teacherName,
+            );
+          }
+          return c;
+        }).toList();
+      }
+      final newItem = TkbAssignment(
+        id: editing?.id ?? 'asg_${DateTime.now().millisecondsSinceEpoch}',
+        teacherId: teacherId,
+        teacherName: teacherName,
+        subject: subject,
+        grade: grade,
+        classIds: selectedClassIds.toList(),
+        periodsPerWeek: periodsPerWeek,
+        doublePeriodCount: doubleCount,
+        roomGroup: roomGroup,
+        preferredSession: preferredSession,
+        campus: campus,
+      );
+      if (editing != null) {
+        _assignments =
+            _assignments.map((x) => x.id == editing.id ? newItem : x).toList();
+      } else {
+        _assignments.insert(0, newItem);
+      }
+    });
+    await _persistDraft();
+  }
+
+  Future<void> _showClassesManagerSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.72,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text('Danh sách Lớp & Điểm trường',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w800)),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final nameCtrl = TextEditingController();
+                        final ok = await showDialog<bool>(
+                          context: ctx,
+                          builder: (dCtx) => AlertDialog(
+                            title: const Text('Thêm lớp học'),
+                            content: TextField(
+                              controller: nameCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Tên lớp (VD: 6A, 7B)',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(dCtx, false),
+                                  child: const Text('Hủy')),
+                              FilledButton(
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  child: const Text('Thêm')),
+                            ],
+                          ),
+                        );
+                        if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+                          final nm = nameCtrl.text.trim();
+                          final cls = TkbClassItem(
+                            id: 'cls_${DateTime.now().millisecondsSinceEpoch}',
+                            name: nm,
+                            grade: TkbClassItem.inferGradeFromClassName(nm),
+                          );
+                          setState(() => _classes.add(cls));
+                          setS(() {});
+                          await _persistDraft();
+                        }
+                      },
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: const Text('Thêm lớp'),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: _classes.length,
+                  itemBuilder: (_, i) {
+                    final c = _classes[i];
+                    return ListTile(
+                      dense: true,
+                      title: Text('${c.name} (Khối ${c.grade})',
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text(
+                        'GVCN: ${c.homeroomTeacherName.isEmpty ? "Chưa gán" : c.homeroomTeacherName}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: DropdownButton<String>(
+                        value: kDefaultCampuses.contains(c.campus)
+                            ? c.campus
+                            : kDefaultCampuses.first,
+                        underline: const SizedBox.shrink(),
+                        items: [
+                          for (final cp in kDefaultCampuses)
+                            DropdownMenuItem(
+                              value: cp,
+                              child:
+                                  Text(cp, style: const TextStyle(fontSize: 12)),
+                            ),
+                        ],
+                        onChanged: (v) async {
+                          if (v == null) return;
+                          setState(() {
+                            _classes[i] = c.copyWith(campus: v);
+                          });
+                          setS(() {});
+                          await _persistDraft();
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showTeachersManagerSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => SizedBox(
+          height: MediaQuery.of(ctx).size.height * 0.72,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+                child: Row(
+                  children: [
+                    const Expanded(
+                      child: Text('Danh sách Giáo viên & Định mức tối đa',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w800)),
+                    ),
+                    TextButton.icon(
+                      onPressed: () async {
+                        final nameCtrl = TextEditingController();
+                        final ok = await showDialog<bool>(
+                          context: ctx,
+                          builder: (dCtx) => AlertDialog(
+                            title: const Text('Thêm giáo viên'),
+                            content: TextField(
+                              controller: nameCtrl,
+                              decoration: const InputDecoration(
+                                labelText: 'Họ và tên giáo viên',
+                                border: OutlineInputBorder(),
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(dCtx, false),
+                                  child: const Text('Hủy')),
+                              FilledButton(
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  child: const Text('Thêm')),
+                            ],
+                          ),
+                        );
+                        if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+                          setState(() => _teachers.add(TkbTeacherItem(
+                                id: 'gv_${DateTime.now().millisecondsSinceEpoch}',
+                                name: nameCtrl.text.trim(),
+                              )));
+                          setS(() {});
+                          await _persistDraft();
+                        }
+                      },
+                      icon: const Icon(Icons.add_rounded, size: 17),
+                      label: const Text('Thêm GV'),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView.builder(
+                  itemCount: _teachers.length,
+                  itemBuilder: (_, i) {
+                    final t = _teachers[i];
+                    return ListTile(
+                      dense: true,
+                      title: Text(t.name,
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: Text(
+                        'Tối đa/tuần: ${t.maxPeriodsPerWeek == 0 ? "Không giới hạn" : "${t.maxPeriodsPerWeek} tiết"}',
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                      trailing: _miniStepper(
+                        value: t.maxPeriodsPerWeek,
+                        minVal: 0,
+                        maxVal: 35,
+                        onChanged: (v) async {
+                          setState(() {
+                            _teachers[i] = t.copyWith(maxPeriodsPerWeek: v);
+                          });
+                          setS(() {});
+                          await _persistDraft();
+                        },
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showAddTeacherRuleSheet() async {
+    if (_teachers.isEmpty) {
+      _toast('Chưa có danh sách giáo viên. Hãy lấy từ vnEdu trước.',
+          isError: true);
+      return;
+    }
+    String teacherId = _teachers.first.id;
+    String mode = 'avoid';
+    int day = 2;
+    String session = 'morning';
+    final periods = <int>{};
+    final reasonCtrl = TextEditingController();
+
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            14,
+            16,
+            MediaQuery.of(ctx).viewInsets.bottom + 16,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('Thêm ràng buộc thời gian cho Giáo viên',
+                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+              const SizedBox(height: 12),
+              DropdownButtonFormField<String>(
+                value: teacherId,
+                isExpanded: true,
+                decoration: const InputDecoration(
+                    labelText: 'Chọn giáo viên',
+                    border: OutlineInputBorder(),
+                    isDense: true),
+                items: [
+                  for (final t in _teachers)
+                    DropdownMenuItem(value: t.id, child: Text(t.name)),
+                ],
+                onChanged: (v) {
+                  if (v != null) setS(() => teacherId = v);
+                },
+              ),
+              const SizedBox(height: 10),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'avoid', label: Text('Không dạy vào')),
+                  ButtonSegment(value: 'only', label: Text('Chỉ dạy vào')),
+                ],
+                selected: {mode},
+                onSelectionChanged: (s) => setS(() => mode = s.first),
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: DropdownButtonFormField<int>(
+                      value: day,
+                      decoration: const InputDecoration(
+                          labelText: 'Thứ',
+                          border: OutlineInputBorder(),
+                          isDense: true),
+                      items: [
+                        const DropdownMenuItem(value: 0, child: Text('Mọi ngày')),
+                        for (int d = 2; d <= 7; d++)
+                          DropdownMenuItem(
+                              value: d, child: Text(tkbDayLabel(d))),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setS(() => day = v);
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: DropdownButtonFormField<String>(
+                      value: session,
+                      decoration: const InputDecoration(
+                          labelText: 'Buổi',
+                          border: OutlineInputBorder(),
+                          isDense: true),
+                      items: const [
+                        DropdownMenuItem(value: 'both', child: Text('Cả 2 buổi')),
+                        DropdownMenuItem(value: 'morning', child: Text('Sáng')),
+                        DropdownMenuItem(value: 'afternoon', child: Text('Chiều')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setS(() => session = v);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const Text('Tiết cụ thể (để trống = cả buổi):',
+                  style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+              Wrap(
+                spacing: 6,
+                children: [
+                  for (int p = 1; p <= 5; p++)
+                    FilterChip(
+                      label: Text('T$p'),
+                      selected: periods.contains(p),
+                      onSelected: (sel) => setS(() {
+                        if (sel) {
+                          periods.add(p);
+                        } else {
+                          periods.remove(p);
+                        }
+                      }),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: reasonCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Lý do (VD: Con nhỏ, Họp tổ, Trực BGH)',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: const Text('Lưu ràng buộc'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+
+    if (ok != true) return;
+    final t = _teachers.firstWhere((x) => x.id == teacherId);
+    setState(() {
+      _teacherRules.add(TkbTeacherRule(
+        id: 'tr_${DateTime.now().millisecondsSinceEpoch}',
+        teacherId: t.id,
+        teacherName: t.name,
+        mode: mode,
+        day: day,
+        session: session,
+        periods: periods.toList()..sort(),
+        reason: reasonCtrl.text.trim(),
+      ));
+    });
+    await _persistDraft();
+  }
+
+  Future<void> _showAddResourceRuleSheet() async {
+    final nameCtrl = TextEditingController(text: 'Phòng Tin học');
+    String type = 'subject';
+    final pickedSubjects = <String>{'Tin học'};
+    final pickedTeachers = <String>{};
+    int maxConcurrent = 1;
+
+    final ok = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => Padding(
+          padding: EdgeInsets.fromLTRB(
+            16,
+            14,
+            16,
+            MediaQuery.of(ctx).viewInsets.bottom + 16,
+          ),
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Hạn chế trùng tiết (Phòng / Sân tập / Nhóm GV)',
+                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+                const SizedBox(height: 10),
+                TextField(
+                  controller: nameCtrl,
+                  decoration: const InputDecoration(
+                    labelText: 'Tên nhóm / Phòng (VD: Sân Thể dục, Phòng Tin)',
+                    border: OutlineInputBorder(),
+                    isDense: true,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'subject', label: Text('Theo Môn học')),
+                    ButtonSegment(
+                        value: 'teacher_group', label: Text('Theo Nhóm GV')),
+                  ],
+                  selected: {type},
+                  onSelectionChanged: (s) => setS(() => type = s.first),
+                ),
+                const SizedBox(height: 10),
+                _intSettingRow(
+                  label: 'Tối đa số lớp / GV dạy cùng 1 tiết',
+                  value: maxConcurrent,
+                  minVal: 1,
+                  maxVal: 6,
+                  onChanged: (v) => setS(() => maxConcurrent = v),
+                ),
+                const SizedBox(height: 6),
+                if (type == 'subject')
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final s in _subjects.take(16))
+                        FilterChip(
+                          label: Text(s, style: const TextStyle(fontSize: 11.5)),
+                          selected: pickedSubjects.contains(s),
+                          onSelected: (sel) => setS(() {
+                            if (sel) {
+                              pickedSubjects.add(s);
+                            } else {
+                              pickedSubjects.remove(s);
+                            }
+                          }),
+                        ),
+                    ],
+                  )
+                else
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final t in _teachers)
+                        FilterChip(
+                          label: Text(t.name,
+                              style: const TextStyle(fontSize: 11.5)),
+                          selected: pickedTeachers.contains(t.id),
+                          onSelected: (sel) => setS(() {
+                            if (sel) {
+                              pickedTeachers.add(t.id);
+                            } else {
+                              pickedTeachers.remove(t.id);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                const SizedBox(height: 12),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton(
+                    onPressed: () => Navigator.pop(ctx, true),
+                    child: const Text('Lưu giới hạn'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+
+    if (ok != true) return;
+    setState(() {
+      _resourceRules.add(TkbSharedResourceRule(
+        id: 'rr_${DateTime.now().millisecondsSinceEpoch}',
+        name: nameCtrl.text.trim().isEmpty
+            ? 'Nhóm hạn chế trùng'
+            : nameCtrl.text.trim(),
+        type: type,
+        subjects: pickedSubjects.toList(),
+        teacherIds: pickedTeachers.toList(),
+        maxConcurrent: maxConcurrent,
+      ));
+    });
+    await _persistDraft();
+  }
+}
