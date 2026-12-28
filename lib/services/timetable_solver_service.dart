@@ -42,6 +42,7 @@ class _TeachUnit {
   final String teacherId;
   final String teacherName;
   final String subject;
+  final String subSubject;
   final int length; // 1 = tiết đơn, 2 = tiết đôi (KT 2 tiết / thực hành)
   final String roomGroup;
   final String preferredSession;
@@ -55,6 +56,7 @@ class _TeachUnit {
     required this.teacherId,
     required this.teacherName,
     required this.subject,
+    this.subSubject = '',
     required this.length,
     required this.roomGroup,
     required this.preferredSession,
@@ -139,6 +141,7 @@ class TimetableSolverService {
     required TkbConstraintConfig constraints,
     required List<TkbTeacherRule> teacherRules,
     required List<TkbSharedResourceRule> resourceRules,
+    String activeTerm = 'hk1',
     int attempts = 10,
   }) {
     if (classes.isEmpty) {
@@ -234,15 +237,16 @@ class TimetableSolverService {
     final classWeeklyAssigned = <String, int>{};
 
     for (final a in assignments) {
-      if (a.periodsPerWeek <= 0) continue;
+      final effectivePeriods = a.effectivePeriodsForTerm(activeTerm);
+      if (effectivePeriods <= 0) continue;
       final targetClasses = a.resolveClasses(classes);
       for (final cls in targetClasses) {
         final effectiveCampus =
             a.campus.trim().isNotEmpty ? a.campus.trim() : cls.campus;
         final doubles = constraints.preferDoublePeriods
-            ? a.doublePeriodCount.clamp(0, a.periodsPerWeek ~/ 2)
+            ? a.doublePeriodCount.clamp(0, effectivePeriods ~/ 2)
             : 0;
-        final singles = a.periodsPerWeek - doubles * 2;
+        final singles = effectivePeriods - doubles * 2;
 
         final hasRules = (rulesByTeacher[a.teacherId] ?? const []).isNotEmpty;
         final hasOnlyRule = (rulesByTeacher[a.teacherId] ?? const [])
@@ -269,6 +273,7 @@ class TimetableSolverService {
             teacherId: a.teacherId,
             teacherName: a.teacherName,
             subject: a.subject,
+            subSubject: a.subSubject,
             length: 2,
             roomGroup: a.roomGroup,
             preferredSession: a.preferredSession,
@@ -284,6 +289,7 @@ class TimetableSolverService {
             teacherId: a.teacherId,
             teacherName: a.teacherName,
             subject: a.subject,
+            subSubject: a.subSubject,
             length: 1,
             roomGroup: a.roomGroup,
             preferredSession: a.preferredSession,
@@ -294,10 +300,10 @@ class TimetableSolverService {
 
         if (a.teacherId.isNotEmpty) {
           teacherWeeklyAssigned[a.teacherId] =
-              (teacherWeeklyAssigned[a.teacherId] ?? 0) + a.periodsPerWeek;
+              (teacherWeeklyAssigned[a.teacherId] ?? 0) + effectivePeriods;
         }
         classWeeklyAssigned[cls.id] =
-            (classWeeklyAssigned[cls.id] ?? 0) + a.periodsPerWeek;
+            (classWeeklyAssigned[cls.id] ?? 0) + effectivePeriods;
       }
     }
 
@@ -632,6 +638,7 @@ class TimetableSolverService {
             classId: u.classId,
             className: u.className,
             subject: u.subject,
+            subSubject: u.subSubject,
             teacherId: u.teacherId,
             teacherName: u.teacherName,
             isDoublePart: u.length == 2,

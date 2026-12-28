@@ -29,6 +29,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   // Dữ liệu đang làm việc
   String _activeBatchId = '';
   String _activeBatchName = 'Đợt TKB mới';
+  String _activeTerm = 'hk1';
   List<TkbClassItem> _classes = [];
   List<TkbTeacherItem> _teachers = [];
   List<String> _subjects = List<String>.from(kDefaultVnEduSubjects);
@@ -99,6 +100,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   void _applyBatchToWorkspace(SavedTimetableBatch b, {bool keepId = true}) {
     _activeBatchId = keepId ? b.id : '';
     _activeBatchName = b.name;
+    _activeTerm = b.activeTerm;
     _classes = List<TkbClassItem>.from(b.classes);
     _teachers = List<TkbTeacherItem>.from(b.teachers);
     _assignments = List<TkbAssignment>.from(b.assignments);
@@ -126,6 +128,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       id: _activeBatchId,
       name: _activeBatchName,
       createdAt: _nowStamp(),
+      activeTerm: _activeTerm,
       classes: _classes,
       teachers: _teachers,
       assignments: _assignments,
@@ -218,6 +221,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         parsedTeachers.add(TkbTeacherItem(
           id: id,
           name: name,
+          displayName: prev?.displayName ?? '',
           department: (m['department'] ?? prev?.department ?? '').toString(),
           maxPeriodsPerWeek: prev?.maxPeriodsPerWeek ?? 0,
           maxPeriodsPerDay: prev?.maxPeriodsPerDay ?? 0,
@@ -308,6 +312,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         constraints: _constraints,
         teacherRules: _teacherRules,
         resourceRules: _resourceRules,
+        activeTerm: _activeTerm,
       );
       if (!mounted) return;
       setState(() {
@@ -433,6 +438,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     final bAssignments = batch?.assignments ?? _assignments;
     final bSlotConfig = batch?.slotConfig ?? _slotConfig;
     final bEntries = batch?.entries ?? _entries;
+    final bTerm = batch?.activeTerm ?? _activeTerm;
 
     if (bEntries.isEmpty && bAssignments.isEmpty) {
       _toast('Chưa có dữ liệu TKB hoặc PCCM để xuất.', isError: true);
@@ -448,6 +454,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         assignments: bAssignments,
         slotConfig: bSlotConfig,
         entries: bEntries,
+        activeTerm: bTerm,
       );
       if (sections.isEmpty) {
         _toast('Không có bảng dữ liệu để xuất.', isError: true);
@@ -588,12 +595,13 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       if (q.isEmpty) return true;
       return a.teacherName.toLowerCase().contains(q) ||
           a.subject.toLowerCase().contains(q) ||
+          a.subSubject.toLowerCase().contains(q) ||
           a.roomGroup.toLowerCase().contains(q);
     }).toList();
 
     final totalPeriodsAll = _assignments.fold<int>(0, (sum, a) {
       final cnt = a.resolveClasses(_classes).length;
-      return sum + a.periodsPerWeek * (cnt > 0 ? cnt : 1);
+      return sum + a.effectivePeriodsForTerm(_activeTerm) * (cnt > 0 ? cnt : 1);
     });
 
     return Column(
@@ -622,6 +630,52 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                       cs: cs,
                       isDark: isDark,
                     ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 8),
+              // Thanh chọn Học kì / Đợt áp dụng & nút Khung tiết HK1/HK2
+              Row(
+                children: [
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final t in kTkbTerms)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 6),
+                              child: ChoiceChip(
+                                label: Text(
+                                  t['short']!,
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                visualDensity: VisualDensity.compact,
+                                selected: _activeTerm == t['key'],
+                                onSelected: (_) async {
+                                  setState(() => _activeTerm = t['key']!);
+                                  await _persistDraft();
+                                },
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 6),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    onPressed: _showCurriculumTermPresetSheet,
+                    icon: const Icon(Icons.tune_rounded, size: 15),
+                    label: const Text('Khung tiết',
+                        style: TextStyle(fontSize: 11.5)),
                   ),
                 ],
               ),
@@ -727,7 +781,8 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                             ? 'Cả khối ${a.grade} (${resolved.length} lớp)'
                             : 'Toàn trường (${resolved.length} lớp)')
                         : resolved.map((c) => c.name).join(', ');
-                    final total = a.periodsPerWeek *
+                    final pTerm = a.effectivePeriodsForTerm(_activeTerm);
+                    final total = pTerm *
                         (resolved.isNotEmpty ? resolved.length : 1);
 
                     return Card(
@@ -736,10 +791,11 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                         dense: true,
                         onTap: () => _showAssignmentEditorSheet(editing: a),
                         title: Text(
-                          '${a.teacherName} • ${a.subject}',
-                          style: const TextStyle(
+                          '${a.teacherName} • ${a.displaySubject}',
+                          style: TextStyle(
                             fontSize: 13.5,
                             fontWeight: FontWeight.w700,
+                            color: pTerm == 0 ? cs.onSurfaceVariant : null,
                           ),
                         ),
                         subtitle: Column(
@@ -747,10 +803,14 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                           children: [
                             const SizedBox(height: 2),
                             Text(
-                              '$classLabel • ${a.periodsPerWeek} tiết/lớp (Tổng $total tiết)',
+                              pTerm == 0
+                                  ? '$classLabel • Nghỉ ${tkbTermShortLabel(_activeTerm)} (0 tiết)'
+                                  : '$classLabel • $pTerm tiết/lớp (${tkbTermShortLabel(_activeTerm)}, Tổng $total tiết)',
                               style: const TextStyle(fontSize: 12),
                             ),
-                            if (a.doublePeriodCount > 0 ||
+                            if (pTerm == 0 ||
+                                a.termSummaryLabel.isNotEmpty ||
+                                a.doublePeriodCount > 0 ||
                                 a.roomGroup.isNotEmpty ||
                                 a.campus.isNotEmpty ||
                                 a.preferredSession != 'any')
@@ -760,6 +820,10 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                   spacing: 6,
                                   runSpacing: 4,
                                   children: [
+                                    if (pTerm == 0)
+                                      _tinyTag('Nghỉ kì này', Colors.orange),
+                                    if (a.termSummaryLabel.isNotEmpty)
+                                      _tinyTag(a.termSummaryLabel, Colors.indigo),
                                     if (a.doublePeriodCount > 0)
                                       _tinyTag(
                                           '${a.doublePeriodCount} cặp tiết đôi',
@@ -1731,7 +1795,9 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                isClassView ? entry.subject : '${entry.className} • ${entry.subject}',
+                isClassView
+                    ? entry.gridSubjectLabel
+                    : '${entry.className} • ${entry.gridSubjectLabel}',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: const TextStyle(
@@ -1739,7 +1805,11 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
               ),
               if (isClassView && entry.teacherName.isNotEmpty)
                 Text(
-                  entry.teacherName,
+                  tkbTeacherDisplayName(
+                    entry.teacherId,
+                    entry.teacherName,
+                    _teachers,
+                  ),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontSize: 10, color: cs.onSurfaceVariant),
@@ -1814,7 +1884,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       _swapFirst = null;
     });
     await _persistDraft();
-    _toast('Đã hoán đổi ${a.subject} ↔ ${b.subject}.');
+    _toast('Đã hoán đổi ${a.gridSubjectLabel} ↔ ${b.gridSubjectLabel}.');
   }
 
   Widget _buildPccmSummaryTable() {
@@ -1828,11 +1898,11 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           margin: const EdgeInsets.only(bottom: 6),
           child: ListTile(
             dense: true,
-            title: Text('${i + 1}. ${a.teacherName} — ${a.subject}',
+            title: Text('${i + 1}. ${a.teacherName} — ${a.displaySubject}',
                 style:
                     const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
             subtitle: Text(
-              'Lớp: ${resolved.map((c) => c.name).join(', ')} • ${a.periodsPerWeek} tiết/lớp',
+              'Lớp: ${resolved.map((c) => c.name).join(', ')} • ${a.effectivePeriodsForTerm(_activeTerm)} tiết/lớp (${tkbTermShortLabel(_activeTerm)})',
               style: const TextStyle(fontSize: 12),
             ),
           ),
@@ -2041,9 +2111,27 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       text: _teachers.any((t) => t.id == teacherId) ? '' : teacherName,
     );
     String subject = editing?.subject ?? _subjects.first;
+    String subSubject = editing?.subSubject ?? '';
+    final customSubCtrl = TextEditingController(text: subSubject);
     String grade = editing?.grade ?? '';
     final selectedClassIds = Set<String>.from(editing?.classIds ?? const []);
     int periodsPerWeek = editing?.periodsPerWeek ?? 2;
+    bool useTermPeriods = (editing?.periodsByTerm.isNotEmpty ?? false);
+    bool showSubPhases = (editing?.periodsByTerm.keys
+            .any((k) => k.contains('_p')) ??
+        false);
+    final termPeriods = <String, int>{
+      'hk1': editing?.periodsByTerm['hk1'] ?? periodsPerWeek,
+      'hk2': editing?.periodsByTerm['hk2'] ?? periodsPerWeek,
+      if (editing?.periodsByTerm.containsKey('hk1_p1') == true)
+        'hk1_p1': editing!.periodsByTerm['hk1_p1']!,
+      if (editing?.periodsByTerm.containsKey('hk1_p2') == true)
+        'hk1_p2': editing!.periodsByTerm['hk1_p2']!,
+      if (editing?.periodsByTerm.containsKey('hk2_p1') == true)
+        'hk2_p1': editing!.periodsByTerm['hk2_p1']!,
+      if (editing?.periodsByTerm.containsKey('hk2_p2') == true)
+        'hk2_p2': editing!.periodsByTerm['hk2_p2']!,
+    };
     int doubleCount = editing?.doublePeriodCount ?? 0;
     String roomGroup = editing?.roomGroup ?? '';
     String preferredSession = editing?.preferredSession ?? 'any';
@@ -2056,6 +2144,9 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       text: (curTeacher.isNotEmpty && curTeacher.first.maxPeriodsPerWeek > 0)
           ? '${curTeacher.first.maxPeriodsPerWeek}'
           : '',
+    );
+    final teacherDisplayCtrl = TextEditingController(
+      text: curTeacher.isNotEmpty ? curTeacher.first.displayName : '',
     );
 
     final saved = await showModalBottomSheet<bool>(
@@ -2112,6 +2203,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                           maxWeekCtrl.text = t.maxPeriodsPerWeek > 0
                               ? '${t.maxPeriodsPerWeek}'
                               : '';
+                          teacherDisplayCtrl.text = t.displayName;
                         });
                       },
                     )
@@ -2138,9 +2230,75 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                         DropdownMenuItem(value: s, child: Text(s)),
                     ],
                     onChanged: (v) {
-                      if (v != null) setS(() => subject = v);
+                      if (v != null) {
+                        setS(() {
+                          subject = v;
+                          final subs = tkbSubSubjectsFor(v);
+                          if (subs.isNotEmpty && !subs.contains(subSubject)) {
+                            subSubject = '';
+                            customSubCtrl.text = '';
+                          }
+                        });
+                      }
                     },
                   ),
+                  const SizedBox(height: 8),
+                  Builder(builder: (_) {
+                    final presetSubs = tkbSubSubjectsFor(subject);
+                    return Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          presetSubs.isNotEmpty
+                              ? 'Phân môn (trên TKB chỉ hiện tên phân môn nếu chọn):'
+                              : 'Phân môn (tùy chọn, để trống nếu dạy cả môn):',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                        if (presetSubs.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              ChoiceChip(
+                                label: const Text('Cả môn',
+                                    style: TextStyle(fontSize: 12)),
+                                visualDensity: VisualDensity.compact,
+                                selected: subSubject.trim().isEmpty,
+                                onSelected: (_) => setS(() {
+                                  subSubject = '';
+                                  customSubCtrl.text = '';
+                                }),
+                              ),
+                              for (final sub in presetSubs)
+                                ChoiceChip(
+                                  label: Text(sub,
+                                      style: const TextStyle(fontSize: 12)),
+                                  visualDensity: VisualDensity.compact,
+                                  selected: subSubject.trim() == sub,
+                                  onSelected: (_) => setS(() {
+                                    subSubject = sub;
+                                    customSubCtrl.text = sub;
+                                  }),
+                                ),
+                            ],
+                          ),
+                        ],
+                        const SizedBox(height: 6),
+                        TextField(
+                          controller: customSubCtrl,
+                          onChanged: (v) => subSubject = v.trim(),
+                          decoration: const InputDecoration(
+                            labelText: 'Tên phân môn (VD: Vật lí, Hóa học, Lịch sử...)',
+                            hintText: 'Để trống nếu không tách phân môn',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ],
+                    );
+                  }),
                   const SizedBox(height: 10),
                   const Text('Khối dạy:',
                       style:
@@ -2234,6 +2392,197 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                         ),
                       ),
                     ],
+                  ),
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text(
+                      'Tách số tiết riêng theo Học kì / Đợt (hỗ trợ 0 tiết)',
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                    value: useTermPeriods,
+                    onChanged: (v) => setS(() {
+                      useTermPeriods = v;
+                      if (v) {
+                        termPeriods.putIfAbsent('hk1', () => periodsPerWeek);
+                        termPeriods.putIfAbsent('hk2', () => periodsPerWeek);
+                      }
+                    }),
+                  ),
+                  if (useTermPeriods)
+                    Container(
+                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(bottom: 8),
+                      decoration: BoxDecoration(
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: Colors.indigo.withValues(alpha: 0.3)),
+                        color: Colors.indigo.withValues(alpha: 0.05),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('Học kì 1 (tiết/tuần)',
+                                        style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700)),
+                                    _miniStepper(
+                                      value: termPeriods['hk1'] ?? periodsPerWeek,
+                                      minVal: 0,
+                                      maxVal: 10,
+                                      onChanged: (v) => setS(
+                                          () => termPeriods['hk1'] = v),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    const Text('Học kì 2 (tiết/tuần)',
+                                        style: TextStyle(
+                                            fontSize: 11.5,
+                                            fontWeight: FontWeight.w700)),
+                                    _miniStepper(
+                                      value: termPeriods['hk2'] ?? periodsPerWeek,
+                                      minVal: 0,
+                                      maxVal: 10,
+                                      onChanged: (v) => setS(
+                                          () => termPeriods['hk2'] = v),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                          Align(
+                            alignment: Alignment.centerLeft,
+                            child: TextButton(
+                              style: TextButton.styleFrom(
+                                padding: EdgeInsets.zero,
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              onPressed: () => setS(() {
+                                showSubPhases = !showSubPhases;
+                                if (showSubPhases) {
+                                  final h1 = termPeriods['hk1'] ?? periodsPerWeek;
+                                  final h2 = termPeriods['hk2'] ?? periodsPerWeek;
+                                  termPeriods.putIfAbsent('hk1_p1', () => h1);
+                                  termPeriods.putIfAbsent('hk1_p2', () => h1);
+                                  termPeriods.putIfAbsent('hk2_p1', () => h2);
+                                  termPeriods.putIfAbsent('hk2_p2', () => h2);
+                                }
+                              }),
+                              child: Text(
+                                showSubPhases
+                                    ? 'Ẩn chia nửa đầu / nửa cuối kì'
+                                    : '+ Chia nhỏ theo Đợt 1 / Đợt 2 trong kì',
+                                style: const TextStyle(fontSize: 12),
+                              ),
+                            ),
+                          ),
+                          if (showSubPhases) ...[
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text('HK1 - Đợt 1',
+                                          style: TextStyle(fontSize: 11)),
+                                      _miniStepper(
+                                        value: termPeriods['hk1_p1'] ??
+                                            termPeriods['hk1'] ??
+                                            periodsPerWeek,
+                                        minVal: 0,
+                                        maxVal: 10,
+                                        onChanged: (v) => setS(
+                                            () => termPeriods['hk1_p1'] = v),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text('HK1 - Đợt 2',
+                                          style: TextStyle(fontSize: 11)),
+                                      _miniStepper(
+                                        value: termPeriods['hk1_p2'] ??
+                                            termPeriods['hk1'] ??
+                                            periodsPerWeek,
+                                        minVal: 0,
+                                        maxVal: 10,
+                                        onChanged: (v) => setS(
+                                            () => termPeriods['hk1_p2'] = v),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            Row(
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text('HK2 - Đợt 1',
+                                          style: TextStyle(fontSize: 11)),
+                                      _miniStepper(
+                                        value: termPeriods['hk2_p1'] ??
+                                            termPeriods['hk2'] ??
+                                            periodsPerWeek,
+                                        minVal: 0,
+                                        maxVal: 10,
+                                        onChanged: (v) => setS(
+                                            () => termPeriods['hk2_p1'] = v),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      const Text('HK2 - Đợt 2',
+                                          style: TextStyle(fontSize: 11)),
+                                      _miniStepper(
+                                        value: termPeriods['hk2_p2'] ??
+                                            termPeriods['hk2'] ??
+                                            periodsPerWeek,
+                                        minVal: 0,
+                                        maxVal: 10,
+                                        onChanged: (v) => setS(
+                                            () => termPeriods['hk2_p2'] = v),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  TextField(
+                    controller: teacherDisplayCtrl,
+                    decoration: const InputDecoration(
+                      labelText: 'Tên hiển thị GV trên TKB lớp (tránh trùng tên)',
+                      hintText: 'Để trống = tự lấy tên ngắn (VD: Hùng V., Tú Tin)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
                   ),
                   const SizedBox(height: 10),
                   Row(
@@ -2365,6 +2714,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           return t.copyWith(
             maxPeriodsPerWeek: maxW,
             homeroomClassId: homeroomClassId,
+            displayName: teacherDisplayCtrl.text.trim(),
           );
         }
         return t;
@@ -2380,14 +2730,27 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           return c;
         }).toList();
       }
+      final savedTermMap = <String, int>{};
+      if (useTermPeriods) {
+        savedTermMap['hk1'] = termPeriods['hk1'] ?? periodsPerWeek;
+        savedTermMap['hk2'] = termPeriods['hk2'] ?? periodsPerWeek;
+        if (showSubPhases) {
+          savedTermMap['hk1_p1'] = termPeriods['hk1_p1'] ?? savedTermMap['hk1']!;
+          savedTermMap['hk1_p2'] = termPeriods['hk1_p2'] ?? savedTermMap['hk1']!;
+          savedTermMap['hk2_p1'] = termPeriods['hk2_p1'] ?? savedTermMap['hk2']!;
+          savedTermMap['hk2_p2'] = termPeriods['hk2_p2'] ?? savedTermMap['hk2']!;
+        }
+      }
       final newItem = TkbAssignment(
         id: editing?.id ?? 'asg_${DateTime.now().millisecondsSinceEpoch}',
         teacherId: teacherId,
         teacherName: teacherName,
         subject: subject,
+        subSubject: customSubCtrl.text.trim(),
         grade: grade,
         classIds: selectedClassIds.toList(),
         periodsPerWeek: periodsPerWeek,
+        periodsByTerm: savedTermMap,
         doublePeriodCount: doubleCount,
         roomGroup: roomGroup,
         preferredSession: preferredSession,
@@ -2401,6 +2764,102 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       }
     });
     await _persistDraft();
+  }
+
+  Future<void> _showCurriculumTermPresetSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => SizedBox(
+        height: MediaQuery.of(ctx).size.height * 0.72,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 12, 8),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Khung số tiết HK1 / HK2 (GDPT 2018)',
+                      style: TextStyle(
+                          fontSize: 15, fontWeight: FontWeight.w800),
+                    ),
+                  ),
+                  FilledButton(
+                    onPressed: () async {
+                      int updated = 0;
+                      setState(() {
+                        _assignments = _assignments.map((a) {
+                          for (final p in kGdpt2018ThcsTermPresets) {
+                            final pSub = (p['subject'] as String).toLowerCase();
+                            final pSub2 =
+                                (p['subSubject'] as String).toLowerCase();
+                            final matchMain =
+                                a.subject.toLowerCase() == pSub &&
+                                    a.subSubject.toLowerCase() == pSub2;
+                            final matchFlat = pSub2.isNotEmpty &&
+                                a.subject.toLowerCase() == pSub2 &&
+                                a.subSubject.isEmpty;
+                            if (matchMain || matchFlat) {
+                              updated++;
+                              final h1 = p['hk1'] as int;
+                              final h2 = p['hk2'] as int;
+                              return a.copyWith(
+                                periodsPerWeek: h1,
+                                periodsByTerm: {'hk1': h1, 'hk2': h2},
+                              );
+                            }
+                          }
+                          return a;
+                        }).toList();
+                      });
+                      await _persistDraft();
+                      if (ctx.mounted) Navigator.pop(ctx);
+                      _toast(updated > 0
+                          ? 'Đã áp khung tiết HK1/HK2 cho $updated mục PCCM.'
+                          : 'Chưa có mục PCCM nào khớp tên môn để áp tự động.');
+                    },
+                    child: const Text('Áp vào PCCM'),
+                  ),
+                ],
+              ),
+            ),
+            const Padding(
+              padding: EdgeInsets.symmetric(horizontal: 16),
+              child: Text(
+                'Bấm "Áp vào PCCM" để tự điền số tiết HK1 & HK2 cho các môn/phân môn đã có trong PCCM. Bạn vẫn có thể bấm vào từng mục để chỉnh riêng.',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Expanded(
+              child: ListView.separated(
+                itemCount: kGdpt2018ThcsTermPresets.length,
+                separatorBuilder: (_, __) => const Divider(height: 1),
+                itemBuilder: (_, i) {
+                  final p = kGdpt2018ThcsTermPresets[i];
+                  final label = tkbFormatSubjectDisplay(
+                    p['subject'] as String,
+                    p['subSubject'] as String,
+                  );
+                  return ListTile(
+                    dense: true,
+                    title: Text(label,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    trailing: Text(
+                      'HK1: ${p['hk1']}t  •  HK2: ${p['hk2']}t',
+                      style: const TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Future<void> _showClassesManagerSheet() async {
@@ -2573,13 +3032,61 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                   itemCount: _teachers.length,
                   itemBuilder: (_, i) {
                     final t = _teachers[i];
+                    final shownName =
+                        tkbTeacherDisplayName(t.id, t.name, _teachers);
                     return ListTile(
                       dense: true,
+                      onTap: () async {
+                        final dispCtrl =
+                            TextEditingController(text: t.displayName);
+                        final ok = await showDialog<bool>(
+                          context: ctx,
+                          builder: (dCtx) => AlertDialog(
+                            title: Text('Tên hiển thị trên TKB'),
+                            content: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(t.name,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700)),
+                                const SizedBox(height: 8),
+                                TextField(
+                                  controller: dispCtrl,
+                                  decoration: InputDecoration(
+                                    labelText: 'Tên ngắn hiển thị trong TKB lớp',
+                                    hintText: 'Mặc định: $shownName',
+                                    border: const OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                              ],
+                            ),
+                            actions: [
+                              TextButton(
+                                  onPressed: () => Navigator.pop(dCtx, false),
+                                  child: const Text('Hủy')),
+                              FilledButton(
+                                  onPressed: () => Navigator.pop(dCtx, true),
+                                  child: const Text('Lưu')),
+                            ],
+                          ),
+                        );
+                        if (ok == true) {
+                          setState(() {
+                            _teachers[i] = t.copyWith(
+                              displayName: dispCtrl.text.trim(),
+                            );
+                          });
+                          setS(() {});
+                          await _persistDraft();
+                        }
+                      },
                       title: Text(t.name,
                           style: const TextStyle(fontWeight: FontWeight.w700)),
                       subtitle: Text(
-                        'Tối đa/tuần: ${t.maxPeriodsPerWeek == 0 ? "Không giới hạn" : "${t.maxPeriodsPerWeek} tiết"}',
-                        style: const TextStyle(fontSize: 12),
+                        'Hiển thị TKB: $shownName${t.displayName.isNotEmpty ? " (tùy chỉnh)" : ""} • Tối đa: ${t.maxPeriodsPerWeek == 0 ? "KGH" : "${t.maxPeriodsPerWeek}t"}',
+                        style: const TextStyle(fontSize: 11.5),
                       ),
                       trailing: _miniStepper(
                         value: t.maxPeriodsPerWeek,

@@ -18,11 +18,13 @@ class TimetableExportService {
     required List<TkbAssignment> assignments,
     required TkbSlotConfig slotConfig,
     required List<TkbSlotEntry> entries,
+    String activeTerm = 'hk1',
     bool includeByClass = true,
     bool includeByTeacher = true,
     bool includePccm = true,
   }) {
     final sections = <GradeExportSection>[];
+    final termText = tkbTermLabel(activeTerm);
 
     // Thu thập các khung (Thứ, Buổi, Tiết) thực tế có dùng
     final activeSlotKeys = <({int day, String session, int period})>[];
@@ -80,8 +82,10 @@ class TimetableExportService {
             final e = byClassSlot['${c.id}|$tk'];
             if (e != null) {
               anyCell = true;
-              final gvShort = _shortTeacherName(e.teacherName);
-              row.add(gvShort.isNotEmpty ? '${e.subject} ($gvShort)' : e.subject);
+              final gvShort = tkbTeacherDisplayName(e.teacherId, e.teacherName, teachers);
+              row.add(gvShort.isNotEmpty
+                  ? '${e.gridSubjectLabel} ($gvShort)'
+                  : e.gridSubjectLabel);
             } else {
               row.add('');
             }
@@ -93,7 +97,7 @@ class TimetableExportService {
         sections.add(GradeExportSection(
           sheetTabName: 'TKB_Lop$partIdx',
           title: 'THỜI KHÓA BIỂU THEO LỚP$suffix',
-          subtitle: '$batchName • Tổng ${chunk.length} lớp',
+          subtitle: '$batchName • $termText • Tổng ${chunk.length} lớp',
           headers: headers,
           colWeights: colWeights,
           numericCols: const {0, 1, 2},
@@ -148,7 +152,7 @@ class TimetableExportService {
             final e = byTeacherSlot['${t.id}|$tk'];
             if (e != null) {
               anyCell = true;
-              row.add('${e.className} - ${e.subject}');
+              row.add('${e.className} - ${e.gridSubjectLabel}');
             } else {
               row.add('');
             }
@@ -160,7 +164,7 @@ class TimetableExportService {
         sections.add(GradeExportSection(
           sheetTabName: 'TKB_GV$partIdx',
           title: 'THỜI KHÓA BIỂU THEO GIÁO VIÊN$suffix',
-          subtitle: '$batchName • Tổng ${chunk.length} giáo viên',
+          subtitle: '$batchName • $termText • Tổng ${chunk.length} giáo viên',
           headers: headers,
           colWeights: colWeights,
           numericCols: const {0, 1, 2},
@@ -179,18 +183,20 @@ class TimetableExportService {
         final classNames = resolved.isNotEmpty
             ? resolved.map((c) => c.name).join(', ')
             : (a.grade.isNotEmpty ? 'Cả khối ${a.grade}' : 'Toàn trường');
-        final totalPeriods = a.periodsPerWeek *
+        final pTerm = a.effectivePeriodsForTerm(activeTerm);
+        final totalPeriods = pTerm *
             (resolved.isNotEmpty ? resolved.length : 1);
         final extra = <String>[];
+        if (a.termSummaryLabel.isNotEmpty) extra.add(a.termSummaryLabel);
         if (a.doublePeriodCount > 0) extra.add('${a.doublePeriodCount} cặp tiết đôi');
         if (a.roomGroup.isNotEmpty) extra.add(a.roomGroup);
         if (a.campus.isNotEmpty) extra.add(a.campus);
         rows.add([
           '${stt++}',
           a.teacherName,
-          a.subject,
+          a.displaySubject,
           classNames,
-          '${a.periodsPerWeek}',
+          '$pTerm',
           '$totalPeriods',
           extra.join(' • '),
         ]);
@@ -198,7 +204,7 @@ class TimetableExportService {
       sections.add(GradeExportSection(
         sheetTabName: 'PCCM',
         title: 'BẢNG PHÂN CÔNG CHUYÊN MÔN (PCCM)',
-        subtitle: '$batchName • ${assignments.length} mục phân công',
+        subtitle: '$batchName • $termText • ${assignments.length} mục phân công',
         headers: const [
           'STT',
           'Giáo viên',

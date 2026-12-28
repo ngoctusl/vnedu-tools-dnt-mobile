@@ -24,7 +24,150 @@ const List<String> kDefaultVnEduSubjects = [
   'Đạo đức',
   'Tự nhiên và Xã hội',
   'Khoa học',
+  'Nghệ thuật',
 ];
+
+/// Danh sách Học kì / Giai đoạn áp dụng cho TKB.
+const List<Map<String, String>> kTkbTerms = [
+  {'key': 'hk1', 'label': 'Học kì 1', 'short': 'HK1'},
+  {'key': 'hk2', 'label': 'Học kì 2', 'short': 'HK2'},
+  {'key': 'hk1_p1', 'label': 'HK1 - Đợt 1', 'short': 'HK1 Đ1'},
+  {'key': 'hk1_p2', 'label': 'HK1 - Đợt 2', 'short': 'HK1 Đ2'},
+  {'key': 'hk2_p1', 'label': 'HK2 - Đợt 1', 'short': 'HK2 Đ1'},
+  {'key': 'hk2_p2', 'label': 'HK2 - Đợt 2', 'short': 'HK2 Đ2'},
+  {'key': 'all', 'label': 'Cả năm', 'short': 'Cả năm'},
+];
+
+String tkbTermLabel(String key) {
+  for (final t in kTkbTerms) {
+    if (t['key'] == key) return t['label']!;
+  }
+  return 'Học kì 1';
+}
+
+String tkbTermShortLabel(String key) {
+  for (final t in kTkbTerms) {
+    if (t['key'] == key) return t['short']!;
+  }
+  return 'HK1';
+}
+
+/// Phân môn mặc định của các môn tích hợp (GDPT 2018).
+const Map<String, List<String>> kIntegratedSubSubjects = {
+  'Khoa học tự nhiên': ['Vật lí', 'Hóa học', 'Sinh học'],
+  'Lịch sử và Địa lí': ['Lịch sử', 'Địa lí'],
+  'Nghệ thuật': ['Âm nhạc', 'Mĩ thuật'],
+  'Hoạt động trải nghiệm': ['Chủ đề', 'Sinh hoạt dưới cờ', 'Sinh hoạt lớp'],
+  'Hoạt động trải nghiệm, hướng nghiệp': [
+    'Chủ đề',
+    'Sinh hoạt dưới cờ',
+    'Sinh hoạt lớp',
+  ],
+};
+
+List<String> tkbSubSubjectsFor(String subject) {
+  final lower = subject.trim().toLowerCase();
+  for (final entry in kIntegratedSubSubjects.entries) {
+    if (entry.key.toLowerCase() == lower) return entry.value;
+  }
+  if (lower.contains('khoa học tự nhiên') || lower == 'khtn') {
+    return kIntegratedSubSubjects['Khoa học tự nhiên']!;
+  }
+  if (lower.contains('lịch sử') && lower.contains('địa')) {
+    return kIntegratedSubSubjects['Lịch sử và Địa lí']!;
+  }
+  if (lower == 'nghệ thuật') {
+    return kIntegratedSubSubjects['Nghệ thuật']!;
+  }
+  if (lower.contains('trải nghiệm')) {
+    return kIntegratedSubSubjects['Hoạt động trải nghiệm']!;
+  }
+  return const [];
+}
+
+String tkbFormatSubjectDisplay(String subject, String subSubject) {
+  final s = subject.trim();
+  final sub = subSubject.trim();
+  if (sub.isEmpty) return s;
+  final lower = s.toLowerCase();
+  String shortParent = s;
+  if (lower.contains('khoa học tự nhiên') || lower == 'khtn') {
+    shortParent = 'KHTN';
+  } else if (lower.contains('lịch sử') && lower.contains('địa')) {
+    shortParent = 'LS&ĐL';
+  } else if (lower.contains('hoạt động trải nghiệm') || lower.startsWith('hđtn')) {
+    shortParent = 'HĐTN';
+  } else if (lower == 'nghệ thuật') {
+    shortParent = 'NT';
+  }
+  String shortSub = sub;
+  if (sub == 'Vật lí') shortSub = 'Lí';
+  if (sub == 'Hóa học') shortSub = 'Hóa';
+  if (sub == 'Sinh học') shortSub = 'Sinh';
+  if (sub == 'Lịch sử') shortSub = 'Sử';
+  if (sub == 'Địa lí') shortSub = 'Địa';
+  if (sub == 'Sinh hoạt dưới cờ') shortSub = 'Chào cờ';
+  if (sub == 'Sinh hoạt lớp') shortSub = 'SHL';
+  return '$shortParent ($shortSub)';
+}
+
+/// Khung số tiết tham khảo GDPT 2018 (THCS) theo HK1 & HK2.
+const List<Map<String, dynamic>> kGdpt2018ThcsTermPresets = [
+  {'subject': 'Toán', 'subSubject': '', 'hk1': 4, 'hk2': 4},
+  {'subject': 'Ngữ văn', 'subSubject': '', 'hk1': 4, 'hk2': 4},
+  {'subject': 'Tiếng Anh', 'subSubject': '', 'hk1': 3, 'hk2': 3},
+  {'subject': 'Khoa học tự nhiên', 'subSubject': 'Vật lí', 'hk1': 2, 'hk2': 1},
+  {'subject': 'Khoa học tự nhiên', 'subSubject': 'Hóa học', 'hk1': 1, 'hk2': 2},
+  {'subject': 'Khoa học tự nhiên', 'subSubject': 'Sinh học', 'hk1': 1, 'hk2': 1},
+  {'subject': 'Lịch sử và Địa lí', 'subSubject': 'Lịch sử', 'hk1': 2, 'hk2': 1},
+  {'subject': 'Lịch sử và Địa lí', 'subSubject': 'Địa lí', 'hk1': 1, 'hk2': 2},
+  {'subject': 'GDCD', 'subSubject': '', 'hk1': 1, 'hk2': 1},
+  {'subject': 'Tin học', 'subSubject': '', 'hk1': 1, 'hk2': 1},
+  {'subject': 'Công nghệ', 'subSubject': '', 'hk1': 1, 'hk2': 1},
+  {'subject': 'Giáo dục thể chất', 'subSubject': '', 'hk1': 2, 'hk2': 2},
+  {'subject': 'Nghệ thuật', 'subSubject': 'Âm nhạc', 'hk1': 1, 'hk2': 1},
+  {'subject': 'Nghệ thuật', 'subSubject': 'Mĩ thuật', 'hk1': 1, 'hk2': 1},
+  {'subject': 'Nội dung GD địa phương', 'subSubject': '', 'hk1': 1, 'hk2': 1},
+  {'subject': 'Hoạt động trải nghiệm', 'subSubject': 'Chủ đề', 'hk1': 1, 'hk2': 1},
+];
+
+/// Tên hiển thị ngắn của GV trên lưới TKB lớp (ưu tiên tên tùy chỉnh;
+/// nếu chưa đặt và có >= 2 GV trùng tên chính -> tự ghép thêm tên đệm để phân biệt).
+String tkbTeacherDisplayName(
+  String teacherId,
+  String fallbackFullName,
+  List<TkbTeacherItem> teachers,
+) {
+  TkbTeacherItem? found;
+  if (teacherId.isNotEmpty) {
+    for (final t in teachers) {
+      if (t.id == teacherId) {
+        found = t;
+        break;
+      }
+    }
+  }
+  final full = (found?.name ?? fallbackFullName).trim();
+  if (found != null && found.displayName.trim().isNotEmpty) {
+    return found.displayName.trim();
+  }
+  if (full.isEmpty) return '';
+  final parts = full.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+  if (parts.length <= 1) return full;
+  final last = parts.last;
+  // Kiểm tra có GV khác trùng tên chính không
+  int sameLastCount = 0;
+  for (final t in teachers) {
+    final p = t.name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    if (p.isNotEmpty && p.last.toLowerCase() == last.toLowerCase()) {
+      sameLastCount++;
+    }
+  }
+  if (sameLastCount >= 2 && parts.length >= 2) {
+    return '${parts[parts.length - 2]} $last';
+  }
+  return last;
+}
 
 const List<String> kDefaultCampuses = [
   'Điểm chính',
@@ -136,6 +279,7 @@ class TkbClassItem {
 class TkbTeacherItem {
   final String id;
   final String name;
+  final String displayName; // Tên hiển thị ngắn trên TKB lớp (tránh trùng tên)
   final String department;
   final int maxPeriodsPerWeek; // 0 = không giới hạn
   final int maxPeriodsPerDay; // 0 = theo mặc định chung
@@ -145,6 +289,7 @@ class TkbTeacherItem {
   const TkbTeacherItem({
     required this.id,
     required this.name,
+    this.displayName = '',
     this.department = '',
     this.maxPeriodsPerWeek = 0,
     this.maxPeriodsPerDay = 0,
@@ -155,6 +300,7 @@ class TkbTeacherItem {
   TkbTeacherItem copyWith({
     String? id,
     String? name,
+    String? displayName,
     String? department,
     int? maxPeriodsPerWeek,
     int? maxPeriodsPerDay,
@@ -164,6 +310,7 @@ class TkbTeacherItem {
     return TkbTeacherItem(
       id: id ?? this.id,
       name: name ?? this.name,
+      displayName: displayName ?? this.displayName,
       department: department ?? this.department,
       maxPeriodsPerWeek: maxPeriodsPerWeek ?? this.maxPeriodsPerWeek,
       maxPeriodsPerDay: maxPeriodsPerDay ?? this.maxPeriodsPerDay,
@@ -175,6 +322,7 @@ class TkbTeacherItem {
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
+        'displayName': displayName,
         'department': department,
         'maxPeriodsPerWeek': maxPeriodsPerWeek,
         'maxPeriodsPerDay': maxPeriodsPerDay,
@@ -185,6 +333,7 @@ class TkbTeacherItem {
   factory TkbTeacherItem.fromJson(Map<String, dynamic> j) => TkbTeacherItem(
         id: (j['id'] ?? '').toString(),
         name: (j['name'] ?? '').toString(),
+        displayName: (j['displayName'] ?? '').toString(),
         department: (j['department'] ?? '').toString(),
         maxPeriodsPerWeek: (j['maxPeriodsPerWeek'] as num?)?.toInt() ?? 0,
         maxPeriodsPerDay: (j['maxPeriodsPerDay'] as num?)?.toInt() ?? 0,
@@ -198,9 +347,11 @@ class TkbAssignment {
   final String teacherId;
   final String teacherName;
   final String subject;
+  final String subSubject; // Phân môn (VD: Vật lí / Hóa học / Sinh học; rỗng = cả môn)
   final String grade; // Khối dạy (vd '6', '7', '8', '9'); rỗng = mọi khối
   final List<String> classIds; // Rỗng = áp dụng cả khối!
-  final int periodsPerWeek; // Số tiết / tuần / lớp
+  final int periodsPerWeek; // Số tiết mặc định / tuần / lớp
+  final Map<String, int> periodsByTerm; // Số tiết riêng theo kì/đợt (VD: {'hk1': 2, 'hk2': 1})
   final int doublePeriodCount; // Số cặp tiết đôi (KT 2 tiết / thực hành / Văn-Toán)
   final String roomGroup; // Phòng bộ môn / sân tập (rỗng nếu phòng lớp thường)
   final String preferredSession; // 'any' | 'morning' | 'afternoon'
@@ -211,23 +362,61 @@ class TkbAssignment {
     required this.teacherId,
     required this.teacherName,
     required this.subject,
+    this.subSubject = '',
     this.grade = '',
     this.classIds = const [],
     this.periodsPerWeek = 2,
+    this.periodsByTerm = const {},
     this.doublePeriodCount = 0,
     this.roomGroup = '',
     this.preferredSession = 'any',
     this.campus = '',
   });
 
+  String get displaySubject => tkbFormatSubjectDisplay(subject, subSubject);
+  /// Trên ô TKB chỉ hiển thị tên phân môn nếu có.
+  String get gridSubjectLabel => subSubject.trim().isNotEmpty ? subSubject.trim() : subject.trim();
+
+  /// Số tiết/tuần/lớp áp dụng cho kì/đợt đang chọn (hỗ trợ 0 = nghỉ kì/đợt đó).
+  int effectivePeriodsForTerm(String termKey) {
+    if (termKey != 'all') {
+      if (periodsByTerm.containsKey(termKey)) {
+        return periodsByTerm[termKey]!.clamp(0, 12);
+      }
+      if (termKey.startsWith('hk1_') && periodsByTerm.containsKey('hk1')) {
+        return periodsByTerm['hk1']!.clamp(0, 12);
+      }
+      if (termKey.startsWith('hk2_') && periodsByTerm.containsKey('hk2')) {
+        return periodsByTerm['hk2']!.clamp(0, 12);
+      }
+    }
+    return periodsPerWeek.clamp(0, 12);
+  }
+
+  /// Nhãn tóm tắt số tiết theo HK1/HK2 nếu có tách riêng.
+  String get termSummaryLabel {
+    if (periodsByTerm.isEmpty) return '';
+    final parts = <String>[];
+    for (final t in kTkbTerms) {
+      final k = t['key']!;
+      if (k == 'all') continue;
+      if (periodsByTerm.containsKey(k)) {
+        parts.add('${t['short']}: ${periodsByTerm[k]}t');
+      }
+    }
+    return parts.join(' • ');
+  }
+
   TkbAssignment copyWith({
     String? id,
     String? teacherId,
     String? teacherName,
     String? subject,
+    String? subSubject,
     String? grade,
     List<String>? classIds,
     int? periodsPerWeek,
+    Map<String, int>? periodsByTerm,
     int? doublePeriodCount,
     String? roomGroup,
     String? preferredSession,
@@ -238,9 +427,11 @@ class TkbAssignment {
       teacherId: teacherId ?? this.teacherId,
       teacherName: teacherName ?? this.teacherName,
       subject: subject ?? this.subject,
+      subSubject: subSubject ?? this.subSubject,
       grade: grade ?? this.grade,
       classIds: classIds ?? this.classIds,
       periodsPerWeek: periodsPerWeek ?? this.periodsPerWeek,
+      periodsByTerm: periodsByTerm ?? this.periodsByTerm,
       doublePeriodCount: doublePeriodCount ?? this.doublePeriodCount,
       roomGroup: roomGroup ?? this.roomGroup,
       preferredSession: preferredSession ?? this.preferredSession,
@@ -265,30 +456,43 @@ class TkbAssignment {
         'teacherId': teacherId,
         'teacherName': teacherName,
         'subject': subject,
+        'subSubject': subSubject,
         'grade': grade,
         'classIds': classIds,
         'periodsPerWeek': periodsPerWeek,
+        'periodsByTerm': periodsByTerm,
         'doublePeriodCount': doublePeriodCount,
         'roomGroup': roomGroup,
         'preferredSession': preferredSession,
         'campus': campus,
       };
 
-  factory TkbAssignment.fromJson(Map<String, dynamic> j) => TkbAssignment(
-        id: (j['id'] ?? '').toString(),
-        teacherId: (j['teacherId'] ?? '').toString(),
-        teacherName: (j['teacherName'] ?? '').toString(),
-        subject: (j['subject'] ?? '').toString(),
-        grade: (j['grade'] ?? '').toString(),
-        classIds: (j['classIds'] is List)
-            ? (j['classIds'] as List).map((e) => e.toString()).toList()
-            : const [],
-        periodsPerWeek: (j['periodsPerWeek'] as num?)?.toInt() ?? 2,
-        doublePeriodCount: (j['doublePeriodCount'] as num?)?.toInt() ?? 0,
-        roomGroup: (j['roomGroup'] ?? '').toString(),
-        preferredSession: (j['preferredSession'] ?? 'any').toString(),
-        campus: (j['campus'] ?? '').toString(),
-      );
+  factory TkbAssignment.fromJson(Map<String, dynamic> j) {
+    final pbt = <String, int>{};
+    if (j['periodsByTerm'] is Map) {
+      (j['periodsByTerm'] as Map).forEach((k, v) {
+        final iv = (v as num?)?.toInt();
+        if (iv != null) pbt[k.toString()] = iv;
+      });
+    }
+    return TkbAssignment(
+      id: (j['id'] ?? '').toString(),
+      teacherId: (j['teacherId'] ?? '').toString(),
+      teacherName: (j['teacherName'] ?? '').toString(),
+      subject: (j['subject'] ?? '').toString(),
+      subSubject: (j['subSubject'] ?? '').toString(),
+      grade: (j['grade'] ?? '').toString(),
+      classIds: (j['classIds'] is List)
+          ? (j['classIds'] as List).map((e) => e.toString()).toList()
+          : const [],
+      periodsPerWeek: (j['periodsPerWeek'] as num?)?.toInt() ?? 2,
+      periodsByTerm: pbt,
+      doublePeriodCount: (j['doublePeriodCount'] as num?)?.toInt() ?? 0,
+      roomGroup: (j['roomGroup'] ?? '').toString(),
+      preferredSession: (j['preferredSession'] ?? 'any').toString(),
+      campus: (j['campus'] ?? '').toString(),
+    );
+  }
 }
 
 class TkbDaySessionSpec {
@@ -724,6 +928,7 @@ class TkbSlotEntry {
   final String classId;
   final String className;
   final String subject;
+  final String subSubject;
   final String teacherId;
   final String teacherName;
   final bool isFixed;
@@ -738,6 +943,7 @@ class TkbSlotEntry {
     required this.classId,
     required this.className,
     required this.subject,
+    this.subSubject = '',
     required this.teacherId,
     required this.teacherName,
     this.isFixed = false,
@@ -747,6 +953,9 @@ class TkbSlotEntry {
   });
 
   String get timeKey => '$day|$session|$period';
+  String get displaySubject => tkbFormatSubjectDisplay(subject, subSubject);
+  /// Trên ô TKB chỉ hiển thị tên phân môn nếu có.
+  String get gridSubjectLabel => subSubject.trim().isNotEmpty ? subSubject.trim() : subject.trim();
 
   TkbSlotEntry copyWith({
     int? day,
@@ -755,6 +964,7 @@ class TkbSlotEntry {
     String? classId,
     String? className,
     String? subject,
+    String? subSubject,
     String? teacherId,
     String? teacherName,
     bool? isFixed,
@@ -769,6 +979,7 @@ class TkbSlotEntry {
       classId: classId ?? this.classId,
       className: className ?? this.className,
       subject: subject ?? this.subject,
+      subSubject: subSubject ?? this.subSubject,
       teacherId: teacherId ?? this.teacherId,
       teacherName: teacherName ?? this.teacherName,
       isFixed: isFixed ?? this.isFixed,
@@ -785,6 +996,7 @@ class TkbSlotEntry {
         'classId': classId,
         'className': className,
         'subject': subject,
+        'subSubject': subSubject,
         'teacherId': teacherId,
         'teacherName': teacherName,
         'isFixed': isFixed,
@@ -800,6 +1012,7 @@ class TkbSlotEntry {
         classId: (j['classId'] ?? '').toString(),
         className: (j['className'] ?? '').toString(),
         subject: (j['subject'] ?? '').toString(),
+        subSubject: (j['subSubject'] ?? '').toString(),
         teacherId: (j['teacherId'] ?? '').toString(),
         teacherName: (j['teacherName'] ?? '').toString(),
         isFixed: j['isFixed'] == true,
@@ -816,6 +1029,7 @@ class SavedTimetableBatch {
   final String appliedAt;
   final bool isApplied;
   final String note;
+  final String activeTerm;
   final List<TkbClassItem> classes;
   final List<TkbTeacherItem> teachers;
   final List<TkbAssignment> assignments;
@@ -834,6 +1048,7 @@ class SavedTimetableBatch {
     this.appliedAt = '',
     this.isApplied = false,
     this.note = '',
+    this.activeTerm = 'hk1',
     this.classes = const [],
     this.teachers = const [],
     this.assignments = const [],
@@ -853,6 +1068,7 @@ class SavedTimetableBatch {
     String? appliedAt,
     bool? isApplied,
     String? note,
+    String? activeTerm,
     List<TkbClassItem>? classes,
     List<TkbTeacherItem>? teachers,
     List<TkbAssignment>? assignments,
@@ -871,6 +1087,7 @@ class SavedTimetableBatch {
       appliedAt: appliedAt ?? this.appliedAt,
       isApplied: isApplied ?? this.isApplied,
       note: note ?? this.note,
+      activeTerm: activeTerm ?? this.activeTerm,
       classes: classes ?? this.classes,
       teachers: teachers ?? this.teachers,
       assignments: assignments ?? this.assignments,
@@ -891,6 +1108,7 @@ class SavedTimetableBatch {
         'appliedAt': appliedAt,
         'isApplied': isApplied,
         'note': note,
+        'activeTerm': activeTerm,
         'classes': classes.map((e) => e.toJson()).toList(),
         'teachers': teachers.map((e) => e.toJson()).toList(),
         'assignments': assignments.map((e) => e.toJson()).toList(),
@@ -911,6 +1129,7 @@ class SavedTimetableBatch {
         appliedAt: (j['appliedAt'] ?? '').toString(),
         isApplied: j['isApplied'] == true,
         note: (j['note'] ?? '').toString(),
+        activeTerm: (j['activeTerm'] ?? 'hk1').toString(),
         classes: (j['classes'] is List)
             ? (j['classes'] as List)
                 .whereType<Map>()
