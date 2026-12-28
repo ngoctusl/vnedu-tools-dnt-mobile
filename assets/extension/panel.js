@@ -2673,6 +2673,8 @@ document.addEventListener('DOMContentLoaded', () => {
     // ==================== MODULE 5: INFO ĐĂNG NHẬP ====================
     const infoUpdatedAt = document.getElementById('infoUpdatedAt');
     const infoHoTen = document.getElementById('infoHoTen');
+    const infoEmail = document.getElementById('infoEmail');
+    const infoSdt = document.getElementById('infoSdt');
     const infoNamHoc = document.getElementById('infoNamHoc');
     const infoTruongId = document.getElementById('infoTruongId');
     const infoUserId = document.getElementById('infoUserId');
@@ -3018,6 +3020,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!info) {
             if (infoUpdatedAt) infoUpdatedAt.textContent = 'Chưa quét';
             if (infoHoTen) infoHoTen.value = '';
+            if (infoEmail) infoEmail.value = '';
+            if (infoSdt) infoSdt.value = '';
             if (infoNamHoc) infoNamHoc.value = '';
             if (infoTruongId) infoTruongId.value = '';
             if (infoUserId) infoUserId.value = '';
@@ -3029,6 +3033,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (infoUpdatedAt) infoUpdatedAt.textContent = info.updatedAt ? `Lúc ${info.updatedAt}` : 'Đã cập nhật';
         if (infoHoTen) infoHoTen.value = info.hoTen || '';
+        if (infoEmail) infoEmail.value = info.email || '';
+        if (infoSdt) infoSdt.value = info.sdt || '';
         if (infoNamHoc) infoNamHoc.value = info.namHoc || '';
         if (infoTruongId) infoTruongId.value = info.truongId || '';
         if (infoUserId) infoUserId.value = info.myUserId || '';
@@ -3080,6 +3086,8 @@ document.addEventListener('DOMContentLoaded', () => {
         copyLoginInfoJsonBtn.addEventListener('click', async () => {
             const data = latestLoginInfo || {
                 hoTen: infoHoTen?.value || '',
+                email: infoEmail?.value || '',
+                sdt: infoSdt?.value || '',
                 namHoc: infoNamHoc?.value || '',
                 truongId: infoTruongId?.value || '',
                 myUserId: infoUserId?.value || '',
@@ -3088,6 +3096,8 @@ document.addEventListener('DOMContentLoaded', () => {
             };
             const text = JSON.stringify({
                 hoTen: data.hoTen || '',
+                email: data.email || '',
+                sdt: data.sdt || '',
                 namHoc: data.namHoc || '',
                 truongId: data.truongId || '',
                 myUserId: data.myUserId || '',

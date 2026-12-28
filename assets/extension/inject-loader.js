@@ -399,6 +399,89 @@
 
     let isFetchingToChuyenMon = false;
     let hasAutoFetchedTcmThisLoad = false;
+    let hasAutoEnrichedContactThisLoad = false;
+
+    async function enrichLoginContactFromTeacherApi(info) {
+        try {
+            if (!info || !info.myToken) return;
+            if (info.email && info.sdt) return;
+            const origin = window.location.origin || 'https://vnedu.vn';
+            const uid = String(info.myUserId || '').trim();
+            const gvId = String(info.giaoVienId || '').trim();
+            const year = String(info.namHoc || new Date().getFullYear()).trim();
+            const normName = (s) => String(s || '')
+                .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+                .replace(/đ/g, 'd').replace(/Đ/g, 'D')
+                .toLowerCase().replace(/\s+/g, ' ').trim();
+            const myNormName = normName(info.hoTen);
+            const isValidEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(String(s || '').trim());
+            const normPhone = (s) => {
+                const c = String(s || '').replace(/[^\d+]/g, '');
+                return /^(0|\+?84)\d{8,10}$/.test(c) ? c : '';
+            };
+
+            const calls = [
+                { call: 'edu.giao_vien.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' },
+                { call: 'edu.giao_vien.getGiaoVien', nam_hoc: year, page: '1', start: '0', limit: '1000' }
+            ];
+            let foundEmail = info.email || '';
+            let foundSdt = info.sdt || '';
+
+            for (const c of calls) {
+                if (foundEmail && foundSdt) break;
+                try {
+                    const qs = new URLSearchParams({
+                        ...c,
+                        _dc: String(Date.now()),
+                        my_user_id: uid,
+                        app_nam_hoc: year,
+                        my_token: info.myToken
+                    });
+                    const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
+                        method: 'GET',
+                        credentials: 'include',
+                        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+                    });
+                    if (!resp.ok) continue;
+                    const j = await resp.json().catch(() => null);
+                    const rows = Array.isArray(j) ? j : (Array.isArray(j?.data) ? j.data : (Array.isArray(j?.aRoot) ? j.aRoot : (Array.isArray(j?.rows) ? j.rows : [])));
+                    for (const row of rows) {
+                        if (!row || typeof row !== 'object') continue;
+                        const rIds = [row.giao_vien_id, row.gv_id, row.id, row.can_bo_id, row.user_id]
+                            .map(x => String(x ?? '').trim()).filter(Boolean);
+                        const rName = normName(row.ho_ten ?? row.hoten ?? row.full_name ?? row.ten_giao_vien ?? row.ten_gv ?? row.name ?? '');
+                        const idMatch = (gvId && rIds.includes(gvId)) || (uid && rIds.includes(uid));
+                        const nameMatch = myNormName && rName && rName === myNormName;
+                        if (!idMatch && !nameMatch) continue;
+
+                        if (!foundEmail) {
+                            const emCand = row.email ?? row.mail ?? row.gmail ?? row.user_email ?? row.thu_dien_tu ?? '';
+                            if (isValidEmail(emCand)) foundEmail = String(emCand).trim();
+                        }
+                        if (!foundSdt) {
+                            const phCand = row.dien_thoai ?? row.so_dien_thoai ?? row.sdt ?? row.mobile ?? row.phone ?? row.tel ?? row.so_dt ?? row.dt_di_dong ?? row.dien_thoai_di_dong ?? '';
+                            const ph = normPhone(phCand);
+                            if (ph) foundSdt = ph;
+                        }
+                        if (foundEmail && foundSdt) break;
+                    }
+                } catch (_) {}
+            }
+
+            if ((foundEmail && foundEmail !== info.email) || (foundSdt && foundSdt !== info.sdt)) {
+                safeStorageGet(['loginInfo'], (st) => {
+                    const cur = st.loginInfo || {};
+                    const updated = {
+                        ...cur,
+                        ...(foundEmail ? { email: foundEmail } : {}),
+                        ...(foundSdt ? { sdt: foundSdt } : {})
+                    };
+                    latestLoginInfoFromPage = updated;
+                    safeStorageSet({ loginInfo: updated });
+                });
+            }
+        } catch (_) {}
+    }
 
     async function fetchToChuyenMonFromVnEdu(info) {
         if (isFetchingToChuyenMon) return null;
@@ -6893,6 +6976,10 @@
                 hasAutoFetchedTcmThisLoad = true;
                 fetchToChuyenMonFromVnEdu(event.data.info);
             }
+            if (!hasAutoEnrichedContactThisLoad && event.data.info.myToken && (!event.data.info.email || !event.data.info.sdt)) {
+                hasAutoEnrichedContactThisLoad = true;
+                enrichLoginContactFromTeacherApi(latestLoginInfoFromPage || event.data.info);
+            }
             if (!hasAutoFetchedUnsignedThisLoad && event.data.info.myToken && event.data.info.myUserId) {
                 hasAutoFetchedUnsignedThisLoad = true;
                 lbgPromise.then(async () => {
@@ -7497,6 +7584,7 @@
             if (request && request.action === 'REFRESH_LOGIN_INFO') {
                 hasAutoFetchedClassesThisLoad = false;
                 hasAutoFetchedTcmThisLoad = false;
+                hasAutoEnrichedContactThisLoad = false;
                 window.postMessage({ type: 'VNEDU_REFRESH_LOGIN_INFO' }, '*');
                 sendResponse({ ok: true });
                 return true;

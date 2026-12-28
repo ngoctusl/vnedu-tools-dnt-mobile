@@ -9,7 +9,17 @@
             giaoVienId: (window.phpviet_gv_id ? String(window.phpviet_gv_id).trim() : '') || window.__autoGiaoVienId || '',
             namHoc: '',
             truongId: window.__autoTruongId || '',
-            hoTen: (window.phpviet_user && window.phpviet_user.full_name ? String(window.phpviet_user.full_name).trim() : '')
+            hoTen: (window.phpviet_user && window.phpviet_user.full_name ? String(window.phpviet_user.full_name).trim() : ''),
+            email: '',
+            sdt: '',
+            username: ''
+        };
+
+        const isValidEmail = (s) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/i.test(String(s || '').trim());
+        const normalizePhone = (s) => {
+            const cleaned = String(s || '').replace(/[^\d+]/g, '');
+            if (/^(0|\+?84)\d{8,10}$/.test(cleaned)) return cleaned;
+            return '';
         };
 
         const nameCandidates = [];
@@ -73,6 +83,16 @@
                     if (typeof v === 'string' && /(ho_ten|hoten|full_?name|fullname|user_?name|ten_nguoi_dung|tennguoidung|ten_hien_thi|display_?name|can_bo_ten|giao_vien_ten|ten_gv)/i.test(key)) {
                         addName(v);
                     }
+                    if (!info.email && /^(email|mail|user_?email|gv_?email|gmail|thu_?dien_?tu)$/i.test(key) && isValidEmail(val)) {
+                        info.email = val;
+                    }
+                    if (!info.sdt && /^(sdt|so_?dien_?thoai|dien_?thoai|dien_?thoai_?di_?dong|phone|mobile|tel|phone_?number|so_?dt|dt_?di_?dong)$/i.test(key)) {
+                        const ph = normalizePhone(val);
+                        if (ph) info.sdt = ph;
+                    }
+                    if (!info.username && /^(username|user_?name|login_?name|ten_?dang_?nhap)$/i.test(key) && !/\s/.test(val) && val.length >= 3 && val.length <= 64) {
+                        info.username = val;
+                    }
                 } else if (v && typeof v === 'object') {
                     const ho = v.ho_dem ?? v.hoDem ?? v.ho ?? '';
                     const ten = v.ten ?? v.ten_nguoi_dung ?? v.first_name ?? '';
@@ -103,8 +123,23 @@
         for (const w of wins) {
             try {
                 if (!info.giaoVienId && w.phpviet_gv_id) info.giaoVienId = String(w.phpviet_gv_id).trim();
-                if (!info.hoTen && w.phpviet_user && w.phpviet_user.full_name) info.hoTen = String(w.phpviet_user.full_name).trim();
-                if (!info.myUserId && w.phpviet_user && w.phpviet_user.id) info.myUserId = String(w.phpviet_user.id).trim();
+                if (w.phpviet_user && typeof w.phpviet_user === 'object') {
+                    const pu = w.phpviet_user;
+                    if (!info.hoTen && pu.full_name) info.hoTen = String(pu.full_name).trim();
+                    if (!info.myUserId && pu.id) info.myUserId = String(pu.id).trim();
+                    if (!info.email) {
+                        const em = pu.email || pu.mail || pu.user_email || pu.gmail || '';
+                        if (isValidEmail(em)) info.email = String(em).trim();
+                    }
+                    if (!info.sdt) {
+                        const ph = normalizePhone(pu.phone || pu.mobile || pu.sdt || pu.dien_thoai || pu.so_dien_thoai || pu.tel || pu.phone_number || '');
+                        if (ph) info.sdt = ph;
+                    }
+                    if (!info.username) {
+                        const un = String(pu.username || pu.user_name || pu.account || pu.login_name || '').trim();
+                        if (un && !/\s/.test(un)) info.username = un;
+                    }
+                }
             } catch (e) {}
             try {
                 if (w.Ext?.Ajax?.extraParams) scanObj(w.Ext.Ajax.extraParams, 0);
