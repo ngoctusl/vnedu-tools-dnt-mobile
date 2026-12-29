@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/timetable_builder_models.dart';
@@ -375,18 +376,22 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           allowExtraForDeptDeputy: _optAllowExtraDeptDeputy,
           ensureFullCoverage: true,
         );
-        // Bước 2: Sinh nhiều phương án TKB từ phân công tối ưu vừa tạo để BGH chọn
-        final candidates = TimetableSolverService.solveMultipleCandidates(
-          classes: _classes,
-          teachers: opt.updatedTeachers,
-          assignments: opt.assignments,
-          slotConfig: _slotConfig,
-          constraints: _constraints,
-          teacherRules: _teacherRules,
-          resourceRules: _resourceRules,
-          gradeCurricula: opt.updatedGradeCurricula,
-          lockedEntries: _entries.where((e) => e.isLocked && !e.isFixed).toList(),
-          activeTerm: _activeTerm,
+        // Bước 2: Chạy bộ giải đa phương án trên Background Isolate (không bao giờ treo UI)
+        final candidates = await compute(
+          runTimetableSolveInIsolate,
+          TkbIsolateSolveRequest(
+            classes: _classes,
+            teachers: opt.updatedTeachers,
+            assignments: opt.assignments,
+            slotConfig: _slotConfig,
+            constraints: _constraints,
+            teacherRules: _teacherRules,
+            resourceRules: _resourceRules,
+            gradeCurricula: opt.updatedGradeCurricula,
+            lockedEntries:
+                _entries.where((e) => e.isLocked && !e.isFixed).toList(),
+            activeTerm: _activeTerm,
+          ),
         );
         final result = candidates.first.result;
         if (!mounted) return;
@@ -434,7 +439,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     }
     final pccmConstraints =
         _constraints.copyWith(enforceGradeCurriculumCap: false);
-    final preIssues = TimetableSolverService.runPreFlightCheck(
+    final feasibility = TimetableSolverService.analyzeFeasibilityBeforeSolve(
       classes: _classes,
       teachers: _teachers,
       assignments: _assignments,
@@ -444,18 +449,19 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       resourceRules: _resourceRules,
       activeTerm: _activeTerm,
     );
-    if (preIssues.isNotEmpty) {
+    if (feasibility.hasHardBlocker) {
       final proceed = await showDialog<bool>(
         context: context,
         builder: (dCtx) => AlertDialog(
-          title: const Row(
+          title: Row(
             children: [
-              Icon(Icons.warning_amber_rounded, color: Color(0xFFD97706)),
-              SizedBox(width: 8),
+              const Icon(Icons.calculate_rounded, color: Color(0xFFDC2626)),
+              const SizedBox(width: 8),
               Expanded(
                 child: Text(
-                  'Cảnh báo trước khi xếp TKB',
-                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  'Dự trù khả thi: ${feasibility.feasibilityPercent}%',
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w800),
                 ),
               ),
             ],
@@ -468,23 +474,42 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    'Phát hiện ${preIssues.length} điểm nghẽn có thể khiến TKB không đạt 100%:',
+                    'Công thức toán học phát hiện ${feasibility.blockers.length} điểm nghẽn cứng (nếu xếp ngay chắc chắn thiếu tiết):',
                     style: const TextStyle(
-                        fontSize: 12.5, fontWeight: FontWeight.w700),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFB91C1C)),
                   ),
                   const SizedBox(height: 8),
-                  for (final msg in preIssues.take(12))
+                  for (final msg in feasibility.blockers.take(10))
                     Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
+                      padding: const EdgeInsets.only(bottom: 5),
                       child:
                           Text('• $msg', style: const TextStyle(fontSize: 12)),
                     ),
-                  if (preIssues.length > 12)
+                  if (feasibility.blockers.length > 10)
                     Text(
-                      '... và ${preIssues.length - 12} cảnh báo khác.',
+                      '... và ${feasibility.blockers.length - 10} điểm nghẽn khác.',
                       style: const TextStyle(
                           fontSize: 11.5, fontStyle: FontStyle.italic),
                     ),
+                  if (feasibility.tightWarnings.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Cảnh báo sát trần (${feasibility.tightWarnings.length}):',
+                      style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFB45309)),
+                    ),
+                    const SizedBox(height: 4),
+                    for (final w in feasibility.tightWarnings.take(4))
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text('• $w',
+                            style: const TextStyle(fontSize: 11.5)),
+                      ),
+                  ],
                 ],
               ),
             ),
@@ -506,19 +531,23 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       if (proceed != true) return;
     }
     setState(() => _solving = true);
-    await Future.delayed(const Duration(milliseconds: 60));
+    await Future.delayed(const Duration(milliseconds: 40));
     try {
-      final candidates = TimetableSolverService.solveMultipleCandidates(
-        classes: _classes,
-        teachers: _teachers,
-        assignments: _assignments,
-        slotConfig: _slotConfig,
-        constraints: pccmConstraints,
-        teacherRules: _teacherRules,
-        resourceRules: _resourceRules,
-        gradeCurricula: const [], // Lấy PCCM làm chuẩn, không cắt theo định mức khối
-        lockedEntries: _entries.where((e) => e.isLocked && !e.isFixed).toList(),
-        activeTerm: _activeTerm,
+      final candidates = await compute(
+        runTimetableSolveInIsolate,
+        TkbIsolateSolveRequest(
+          classes: _classes,
+          teachers: _teachers,
+          assignments: _assignments,
+          slotConfig: _slotConfig,
+          constraints: pccmConstraints,
+          teacherRules: _teacherRules,
+          resourceRules: _resourceRules,
+          gradeCurricula: const [], // Lấy PCCM làm chuẩn, không cắt theo định mức khối
+          lockedEntries:
+              _entries.where((e) => e.isLocked && !e.isFixed).toList(),
+          activeTerm: _activeTerm,
+        ),
       );
       final result = candidates.first.result;
       if (!mounted) return;
@@ -4459,7 +4488,11 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
               ),
             ),
           ),
-          const SizedBox(height: 16),
+          if (_assignments.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            _buildFeasibilityPreviewCard(cs, isDark),
+          ],
+          const SizedBox(height: 14),
 
           FilledButton.icon(
             style: FilledButton.styleFrom(
@@ -4579,6 +4612,38 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                       _lastScore >= 95
                           ? const Color(0xFF059669)
                           : const Color(0xFFD97706),
+                    ),
+                    const SizedBox(width: 6),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: _showFeasibilitySheet,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF7C3AED).withValues(alpha: 0.13),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                              color: const Color(0xFF7C3AED)
+                                  .withValues(alpha: 0.38)),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.calculate_rounded,
+                                size: 13.5, color: Color(0xFF7C3AED)),
+                            SizedBox(width: 4),
+                            Text(
+                              'Dự trù',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: Color(0xFF7C3AED),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 6),
                     InkWell(

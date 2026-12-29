@@ -302,6 +302,76 @@ class _TeachUnit {
   });
 }
 
+/// Báo cáo dự trù khả thi tức thì (< 5ms) bằng công thức toán học trước khi chạy bộ giải.
+class TkbFeasibilityReport {
+  final int feasibilityPercent; // 0..100
+  final String statusLabel;
+  final bool hasHardBlocker;
+  final int totalRequestedPeriods;
+  final int maxClassLoadPercent;
+  final int maxTeacherLoadPercent;
+  final int maxResourceLoadPercent;
+  final List<String> blockers; // Vi phạm bất đẳng thức cứng (chắc chắn thiếu tiết nếu không sửa)
+  final List<String> tightWarnings; // Sát trần (>= 85% tải) - dễ phải nới ràng buộc mềm
+  final List<String> formulaSummary; // Tóm tắt thông số toán học
+
+  const TkbFeasibilityReport({
+    required this.feasibilityPercent,
+    required this.statusLabel,
+    required this.hasHardBlocker,
+    required this.totalRequestedPeriods,
+    required this.maxClassLoadPercent,
+    required this.maxTeacherLoadPercent,
+    required this.maxResourceLoadPercent,
+    this.blockers = const [],
+    this.tightWarnings = const [],
+    this.formulaSummary = const [],
+  });
+}
+
+/// Tham số đóng gói bất biến để chạy bộ giải TKB trên Background Isolate (không bao giờ treo UI).
+class TkbIsolateSolveRequest {
+  final List<TkbClassItem> classes;
+  final List<TkbTeacherItem> teachers;
+  final List<TkbAssignment> assignments;
+  final TkbSlotConfig slotConfig;
+  final TkbConstraintConfig constraints;
+  final List<TkbTeacherRule> teacherRules;
+  final List<TkbSharedResourceRule> resourceRules;
+  final List<TkbGradeCurriculumRule> gradeCurricula;
+  final List<TkbSlotEntry> lockedEntries;
+  final String activeTerm;
+
+  const TkbIsolateSolveRequest({
+    required this.classes,
+    required this.teachers,
+    required this.assignments,
+    required this.slotConfig,
+    required this.constraints,
+    required this.teacherRules,
+    required this.resourceRules,
+    this.gradeCurricula = const [],
+    this.lockedEntries = const [],
+    this.activeTerm = 'hk1',
+  });
+}
+
+/// Top-level entrypoint cho Flutter compute() -> chạy hoàn toàn trên nền Isolate.
+List<TkbCandidateOption> runTimetableSolveInIsolate(TkbIsolateSolveRequest req) {
+  return TimetableSolverService.solveMultipleCandidates(
+    classes: req.classes,
+    teachers: req.teachers,
+    assignments: req.assignments,
+    slotConfig: req.slotConfig,
+    constraints: req.constraints,
+    teacherRules: req.teacherRules,
+    resourceRules: req.resourceRules,
+    gradeCurricula: req.gradeCurricula,
+    lockedEntries: req.lockedEntries,
+    activeTerm: req.activeTerm,
+  );
+}
+
 class TimetableSolverService {
   static const String _kBatchesKey = 'dnt_tkb_builder_batches_v1';
   static const String _kDraftKey = 'dnt_tkb_builder_draft_v1';
@@ -1553,6 +1623,18 @@ class TimetableSolverService {
       slotEntries.putIfAbsent(e.timeKey, () => []).add(e);
     }
 
+    void removeEntry(TkbSlotEntry e) {
+      entries.remove(e);
+      if (identical(classOccupied['${e.classId}|${e.timeKey}'], e)) {
+        classOccupied.remove('${e.classId}|${e.timeKey}');
+      }
+      if (e.teacherId.isNotEmpty &&
+          identical(teacherOccupied['${e.teacherId}|${e.timeKey}'], e)) {
+        teacherOccupied.remove('${e.teacherId}|${e.timeKey}');
+      }
+      slotEntries[e.timeKey]?.remove(e);
+    }
+
     for (final e in fixedEntries) {
       classOccupied['${e.classId}|${e.timeKey}'] = e;
       if (e.teacherId.isNotEmpty) {
@@ -1570,10 +1652,16 @@ class TimetableSolverService {
       return a.className.compareTo(b.className);
     });
 
+    /// Kiểm tra tính hợp lệ theo thang bậc ưu tiên ràng buộc (từ CAO -> THẤP):
+    /// - relaxLevel 0: Giữ 100% mọi ràng buộc (Mức 0 + Mức 1 + Mức 2 + Mức 3).
+    /// - relaxLevel 1: Nới Mức 3 (sư phạm phụ: ra chơi lớn, tách tiết, lặp sáng/chiều, trần môn/ngày).
+    /// - relaxLevel 2: Nới thêm Mức 2 (y tế GDTC giờ nóng/2 tiết ngày, trần tiết/ngày & liên tiếp GV).
+    /// - relaxLevel 3: Nới thêm Mức 1 (phòng/sân dùng chung, 2 điểm trường, lịch SHCM, lịch bận GV).
+    /// - MỨC 0 (Trùng lớp, trùng GV) BẤT KHẢ XÂM PHẠM — không bao giờ nới.
     bool canPlaceAt(
       _TeachUnit u,
       List<_TimeSlot> candidateSlots, {
-      bool relaxPedagogical = false,
+      int relaxLevel = 0,
     }) {
       if (candidateSlots.isEmpty) return false;
       final tRules = rulesByTeacher[u.teacherId] ?? const [];
@@ -1589,149 +1677,155 @@ class TimetableSolverService {
       final s0 = candidateSlots.first;
 
       for (final s in candidateSlots) {
-        // 1. Trùng lớp (Bất khả xâm phạm)
+        // MỨC 0 — BẤT KHẢ XÂM PHẠM: Trùng lớp & Trùng GV
         if (classOccupied.containsKey('${u.classId}|${s.key}')) return false;
-        // 2. Trùng GV (Bất khả xâm phạm)
         if (u.teacherId.isNotEmpty &&
             teacherOccupied.containsKey('${u.teacherId}|${s.key}')) {
           return false;
         }
-        // 3. Ràng buộc thời gian cá nhân của GV (avoid / only)
-        if (u.teacherId.isNotEmpty && tRules.isNotEmpty) {
-          for (final r in tRules) {
-            if (r.mode == 'avoid' && r.matchesSlot(s.day, s.session, s.period)) {
-              return false;
+
+        // MỨC 1 — Ràng buộc thực tế cao (chỉ nới ở relaxLevel >= 3 để cứu đủ 100% tiết)
+        if (relaxLevel < 3) {
+          // 3. Ràng buộc thời gian cá nhân của GV (avoid / only)
+          if (u.teacherId.isNotEmpty && tRules.isNotEmpty) {
+            for (final r in tRules) {
+              if (r.mode == 'avoid' && r.matchesSlot(s.day, s.session, s.period)) {
+                return false;
+              }
+            }
+            if (hasOnlyRules) {
+              final matchedAnyOnly = tRules.any((r) =>
+                  r.mode == 'only' && r.matchesSlot(s.day, s.session, s.period));
+              if (!matchedAnyOnly) return false;
             }
           }
-          if (hasOnlyRules) {
-            final matchedAnyOnly = tRules.any((r) =>
-                r.mode == 'only' && r.matchesSlot(s.day, s.session, s.period));
-            if (!matchedAnyOnly) return false;
-          }
-        }
-        // 4. Hạn chế trùng tiết phòng bộ môn / sân tập / nhóm GV
-        final existingAtTime = slotEntries[s.key] ?? const [];
-        if (u.roomGroup.isNotEmpty) {
-          final customRule = resourceRules.where((rr) =>
-              rr.name.toLowerCase() == u.roomGroup.toLowerCase());
-          final cap = customRule.isNotEmpty ? customRule.first.maxConcurrent : 1;
-          final used = existingAtTime
-              .where((e) => e.roomGroup.toLowerCase() == u.roomGroup.toLowerCase())
-              .length;
-          if (used >= cap) return false;
-        }
-        for (final rr in resourceRules) {
-          if (rr.type == 'subject' &&
-              rr.subjects.any((sub) =>
-                  tkbCanonicalSubjectKey(sub) ==
-                  tkbCanonicalSubjectKey(u.subject))) {
+          // 4. Hạn chế trùng tiết phòng bộ môn / sân tập / nhóm GV
+          final existingAtTime = slotEntries[s.key] ?? const [];
+          if (u.roomGroup.isNotEmpty) {
+            final customRule = resourceRules.where((rr) =>
+                rr.name.toLowerCase() == u.roomGroup.toLowerCase());
+            final cap = customRule.isNotEmpty ? customRule.first.maxConcurrent : 1;
             final used = existingAtTime
-                .where((e) => rr.subjects.any((sub) =>
+                .where((e) => e.roomGroup.toLowerCase() == u.roomGroup.toLowerCase())
+                .length;
+            if (used >= cap) return false;
+          }
+          for (final rr in resourceRules) {
+            if (rr.type == 'subject' &&
+                rr.subjects.any((sub) =>
                     tkbCanonicalSubjectKey(sub) ==
-                    tkbCanonicalSubjectKey(e.subject)))
-                .length;
-            if (used >= rr.maxConcurrent) return false;
-          } else if (rr.type == 'teacher_group' &&
+                    tkbCanonicalSubjectKey(u.subject))) {
+              final used = existingAtTime
+                  .where((e) => rr.subjects.any((sub) =>
+                      tkbCanonicalSubjectKey(sub) ==
+                      tkbCanonicalSubjectKey(e.subject)))
+                  .length;
+              if (used >= rr.maxConcurrent) return false;
+            } else if (rr.type == 'teacher_group' &&
+                u.teacherId.isNotEmpty &&
+                rr.teacherIds.contains(u.teacherId)) {
+              final used = existingAtTime
+                  .where((e) => rr.teacherIds.contains(e.teacherId))
+                  .length;
+              if (used >= rr.maxConcurrent) return false;
+            }
+          }
+
+          // 4b. Lịch Sinh hoạt chuyên môn (SHCM) theo Tổ chuyên môn
+          if (u.teacherId.isNotEmpty && constraints.deptMeetingRules.isNotEmpty) {
+            for (final dm in constraints.deptMeetingRules) {
+              if (dm.teacherIds.contains(u.teacherId) &&
+                  dm.matchesSlot(s.day, s.session, s.period)) {
+                return false;
+              }
+            }
+          }
+
+          // 5a. 2 điểm trường xa: 1 GV chỉ dạy tối đa 1 điểm trường trong cùng 1 buổi
+          if (constraints.singleCampusPerTeacherSession &&
               u.teacherId.isNotEmpty &&
-              rr.teacherIds.contains(u.teacherId)) {
-            final used = existingAtTime
-                .where((e) => rr.teacherIds.contains(e.teacherId))
-                .length;
-            if (used >= rr.maxConcurrent) return false;
+              u.campus.isNotEmpty) {
+            for (final e in entries) {
+              if (e.teacherId == u.teacherId &&
+                  e.day == s.day &&
+                  e.session == s.session &&
+                  e.campus.isNotEmpty &&
+                  e.campus != u.campus) {
+                return false;
+              }
+            }
           }
-        }
 
-        // 4b. Lịch Sinh hoạt chuyên môn (SHCM) theo Tổ chuyên môn (cả tổ trống giờ chung)
-        if (u.teacherId.isNotEmpty && constraints.deptMeetingRules.isNotEmpty) {
-          for (final dm in constraints.deptMeetingRules) {
-            if (dm.teacherIds.contains(u.teacherId) &&
-                dm.matchesSlot(s.day, s.session, s.period)) {
-              return false;
+          // 5b. 2 điểm trường: GV không dạy 2 điểm trường khác nhau ở 2 tiết liền kề
+          if (constraints.twoCampusTravelGap && u.teacherId.isNotEmpty) {
+            for (final adjP in [s.period - 1, s.period + 1]) {
+              if (adjP < 1 || adjP > 5) continue;
+              final adjEntry =
+                  teacherOccupied['${u.teacherId}|${s.day}|${s.session}|$adjP'];
+              if (adjEntry != null &&
+                  adjEntry.campus.isNotEmpty &&
+                  u.campus.isNotEmpty &&
+                  adjEntry.campus != u.campus) {
+                return false;
+              }
             }
           }
         }
 
-        // 5a. 2 điểm trường xa: 1 GV chỉ dạy tối đa 1 điểm trường trong cùng 1 buổi
-        if (constraints.singleCampusPerTeacherSession &&
-            u.teacherId.isNotEmpty &&
-            u.campus.isNotEmpty) {
+        // MỨC 2 — Y tế học đường (chỉ nới ở relaxLevel >= 2 nếu không còn chỗ)
+        if (relaxLevel < 2) {
+          if (constraints.peAvoidHotPeriods && isPhysical) {
+            if (s.session == 'morning' && s.period >= 5) return false;
+            if (s.session == 'afternoon' && s.period == 1) return false;
+          }
+        }
+      }
+
+      if (relaxLevel < 2) {
+        // 7. Y tế học đường: GDTC / GDQP&AN tối đa 1 tiết / ngày / lớp
+        if (constraints.peNoSameDay && isPhysical) {
+          if (candidateSlots.length > 1) return false;
           for (final e in entries) {
-            if (e.teacherId == u.teacherId &&
-                e.day == s.day &&
-                e.session == s.session &&
-                e.campus.isNotEmpty &&
-                e.campus != u.campus) {
+            if (e.classId == u.classId &&
+                e.day == s0.day &&
+                tkbIsPhysicalSubject(e.subject)) {
               return false;
             }
           }
         }
 
-                // 5. Ràng buộc 2 điểm trường: GV không thể dạy 2 điểm trường khác nhau ở 2 tiết liền kề trong cùng buổi
-        if (constraints.twoCampusTravelGap && u.teacherId.isNotEmpty) {
-          for (final adjP in [s.period - 1, s.period + 1]) {
-            if (adjP < 1 || adjP > 5) continue;
-            final adjEntry =
-                teacherOccupied['${u.teacherId}|${s.day}|${s.session}|$adjP'];
-            if (adjEntry != null &&
-                adjEntry.campus.isNotEmpty &&
-                u.campus.isNotEmpty &&
-                adjEntry.campus != u.campus) {
-              return false;
+        // 8. Giới hạn tổng tiết / ngày & số tiết liên tiếp của GV
+        if (u.teacherId.isNotEmpty) {
+          final day = s0.day;
+          final session = s0.session;
+          int dayCount = candidateSlots.length;
+          final sessionPeriods = <int>{for (final s in candidateSlots) s.period};
+          for (final e in entries) {
+            if (e.teacherId == u.teacherId && e.day == day) {
+              dayCount++;
+              if (e.session == session) {
+                sessionPeriods.add(e.period);
+              }
             }
           }
-        }
-
-        // 6. Y tế học đường (CỨNG): GDTC / GDQP&AN không xếp Tiết 5 Sáng & Tiết 1 Chiều
-        if (constraints.peAvoidHotPeriods && isPhysical) {
-          if (s.session == 'morning' && s.period >= 5) return false;
-          if (s.session == 'afternoon' && s.period == 1) return false;
-        }
-      }
-
-      // 7. Y tế học đường (CỨNG): GDTC / GDQP&AN tối đa 1 tiết / ngày / lớp
-      if (constraints.peNoSameDay && isPhysical) {
-        if (candidateSlots.length > 1) return false;
-        for (final e in entries) {
-          if (e.classId == u.classId &&
-              e.day == s0.day &&
-              tkbIsPhysicalSubject(e.subject)) {
-            return false;
-          }
-        }
-      }
-
-      // 8. Kiểm tra tổng tiết / ngày & số tiết liên tiếp của GV
-      if (u.teacherId.isNotEmpty) {
-        final day = s0.day;
-        final session = s0.session;
-        int dayCount = candidateSlots.length;
-        final sessionPeriods = <int>{for (final s in candidateSlots) s.period};
-        for (final e in entries) {
-          if (e.teacherId == u.teacherId && e.day == day) {
-            dayCount++;
-            if (e.session == session) {
-              sessionPeriods.add(e.period);
-            }
-          }
-        }
-        if (maxPerDay > 0 && dayCount > maxPerDay) return false;
-        if (maxConsec > 0 && sessionPeriods.length > maxConsec) {
-          final sortedP = sessionPeriods.toList()..sort();
-          int run = 1;
-          for (int i = 1; i < sortedP.length; i++) {
-            if (sortedP[i] == sortedP[i - 1] + 1) {
-              run++;
-              if (run > maxConsec) return false;
-            } else {
-              run = 1;
+          if (maxPerDay > 0 && dayCount > maxPerDay) return false;
+          if (maxConsec > 0 && sessionPeriods.length > maxConsec) {
+            final sortedP = sessionPeriods.toList()..sort();
+            int run = 1;
+            for (int i = 1; i < sortedP.length; i++) {
+              if (sortedP[i] == sortedP[i - 1] + 1) {
+                run++;
+                if (run > maxConsec) return false;
+              } else {
+                run = 1;
+              }
             }
           }
         }
       }
 
-      // --- CÁC RÀNG BUỘC CỨNG SƯ PHẠM (có thể tự nới lỏng ở vòng cứu tiết kẹt kèm cảnh báo) ---
-      if (!relaxPedagogical) {
-        // 9. Tiết đôi không vắt ngang giờ ra chơi lớn (VD ra chơi sau T2 -> cấm cặp T2-T3)
+      // MỨC 3 — Sư phạm phụ (nới đầu tiên ở relaxLevel >= 1 trước khi đụng tới Mức 2 & Mức 1)
+      if (relaxLevel < 1) {
         if (candidateSlots.length == 2 && constraints.longBreakAfterPeriod > 0) {
           final p1 = candidateSlots[0].period;
           final p2 = candidateSlots[1].period;
@@ -1763,7 +1857,6 @@ class TimetableSolverService {
           }
         }
 
-        // 10. Chặn cứng vượt tối đa tiết cùng môn/ngày/lớp (tự nới trần với môn > số ngày học như Tiếng Việt Tiểu học)
         if (constraints.hardCapSameSubjectPerDay) {
           final minRequiredPerDay = (weeklyCnt / teachingDays).ceil();
           final effectiveCap = max(constraints.maxSameSubjectPerDay, minRequiredPerDay);
@@ -1772,14 +1865,12 @@ class TimetableSolverService {
           }
         }
 
-        // 11. Cấm lặp cùng 1 môn/phân môn cả Sáng & Chiều cùng ngày (miễn với môn > số ngày học)
         if (constraints.noSameSubjectBothSessions &&
             weeklyCnt <= teachingDays &&
             sameSubOtherSession) {
           return false;
         }
 
-        // 12. Cấm tách rời 2 tiết cùng môn/phân môn trong cùng 1 buổi (bắt buộc phải liền nhau)
         if (constraints.noSplitSameSubjectInSession &&
             sameSubSessionPeriods.length >= 2) {
           final sortedP = sameSubSessionPeriods.toList()..sort();
@@ -2013,7 +2104,7 @@ class TimetableSolverService {
     bool tryPlaceUnit(
       _TeachUnit u,
       List<_TimeSlot> clsSlots, {
-      required bool relaxPedagogical,
+      required int relaxLevel,
     }) {
       List<_TimeSlot>? bestPick;
       int bestPen = 1 << 30;
@@ -2024,7 +2115,7 @@ class TimetableSolverService {
           final b = clsSlots[i + 1];
           if (a.day == b.day && a.session == b.session && b.period == a.period + 1) {
             final pair = [a, b];
-            if (canPlaceAt(u, pair, relaxPedagogical: relaxPedagogical)) {
+            if (canPlaceAt(u, pair, relaxLevel: relaxLevel)) {
               final pen = evaluatePenalty(u, pair);
               if (pen < bestPen) {
                 bestPen = pen;
@@ -2036,7 +2127,7 @@ class TimetableSolverService {
       } else {
         for (final s in clsSlots) {
           final single = [s];
-          if (canPlaceAt(u, single, relaxPedagogical: relaxPedagogical)) {
+          if (canPlaceAt(u, single, relaxLevel: relaxLevel)) {
             final pen = evaluatePenalty(u, single);
             if (pen < bestPen) {
               bestPen = pen;
@@ -2069,14 +2160,95 @@ class TimetableSolverService {
       return false;
     }
 
-    // Vòng 1: Xếp với 100% ràng buộc cứng
+    /// Hoán đổi 1 bước trong cùng lớp để cứu tiết bị kẹt (đẩy 1 tiết đang chiếm chỗ sang ô trống khác
+    /// cùng mức relaxLevel, nhường ô đó cho tiết đang kẹt) — tránh phải nới ràng buộc không cần thiết!
+    bool trySwapRescue(
+      _TeachUnit u,
+      List<_TimeSlot> clsSlots, {
+      required int relaxLevel,
+    }) {
+      if (u.length != 1) return false;
+      final emptySlots = clsSlots
+          .where((s) => !classOccupied.containsKey('${u.classId}|${s.key}'))
+          .toList();
+      if (emptySlots.isEmpty) return false;
+
+      for (final occSlot in clsSlots) {
+        final blocker = classOccupied['${u.classId}|${occSlot.key}'];
+        if (blocker == null || blocker.isFixed || blocker.isLocked) continue;
+        // Nhanh: GV của u phải đang rảnh ở occSlot
+        if (u.teacherId.isNotEmpty &&
+            teacherOccupied.containsKey('${u.teacherId}|${occSlot.key}')) {
+          continue;
+        }
+        removeEntry(blocker);
+        final uFitsAtOcc = canPlaceAt(u, [occSlot], relaxLevel: relaxLevel);
+        if (uFitsAtOcc) {
+          final newEntryU = TkbSlotEntry(
+            day: occSlot.day,
+            session: occSlot.session,
+            period: occSlot.period,
+            classId: u.classId,
+            className: u.className,
+            subject: u.subject,
+            subSubject: u.subSubject,
+            teacherId: u.teacherId,
+            teacherName: u.teacherName,
+            isDoublePart: false,
+            roomGroup: u.roomGroup,
+            campus: u.campus,
+          );
+          addEntry(newEntryU);
+          final blockerUnit = _TeachUnit(
+            classId: blocker.classId,
+            className: blocker.className,
+            grade: u.grade,
+            teacherId: blocker.teacherId,
+            teacherName: blocker.teacherName,
+            subject: blocker.subject,
+            subSubject: blocker.subSubject,
+            length: 1,
+            roomGroup: blocker.roomGroup,
+            preferredSession: 'any',
+            campus: blocker.campus,
+            priority: 0,
+          );
+          _TimeSlot? bestTarget;
+          int bestPen = 1 << 30;
+          for (final targetSlot in emptySlots) {
+            if (canPlaceAt(blockerUnit, [targetSlot], relaxLevel: relaxLevel)) {
+              final pen = evaluatePenalty(blockerUnit, [targetSlot]);
+              if (pen < bestPen) {
+                bestPen = pen;
+                bestTarget = targetSlot;
+              }
+            }
+          }
+          if (bestTarget != null) {
+            addEntry(blocker.copyWith(
+              day: bestTarget.day,
+              session: bestTarget.session,
+              period: bestTarget.period,
+              isDoublePart: false,
+            ));
+            totalPenalty += bestPen;
+            return true;
+          }
+          removeEntry(newEntryU);
+        }
+        addEntry(blocker);
+      }
+      return false;
+    }
+
+    // Vòng 1: Xếp với 100% ràng buộc cứng (relaxLevel = 0)
     for (final u in ordered) {
       final clsSlots = classSlotsMap[u.classId] ?? const [];
-      if (tryPlaceUnit(u, clsSlots, relaxPedagogical: false)) {
+      if (tryPlaceUnit(u, clsSlots, relaxLevel: 0)) {
         continue;
       }
       if (u.length == 2) {
-        // Nếu không tìm được 2 tiết liền kề hợp lệ, thử tách thành 2 tiết đơn (vẫn giữ ràng buộc cứng)
+        // Nếu không tìm được 2 tiết liền kề hợp lệ, thử tách thành 2 tiết đơn (vẫn giữ 100% ràng buộc cứng)
         splitDoubleCount++;
         for (int k = 0; k < 2; k++) {
           final splitUnit = _TeachUnit(
@@ -2093,27 +2265,43 @@ class TimetableSolverService {
             campus: u.campus,
             priority: u.priority,
           );
-          if (!tryPlaceUnit(splitUnit, clsSlots, relaxPedagogical: false)) {
+          if (!tryPlaceUnit(splitUnit, clsSlots, relaxLevel: 0) &&
+              !trySwapRescue(splitUnit, clsSlots, relaxLevel: 0)) {
             unplacedStrict.add(splitUnit);
           }
         }
       } else {
-        unplacedStrict.add(u);
+        if (!trySwapRescue(u, clsSlots, relaxLevel: 0)) {
+          unplacedStrict.add(u);
+        }
       }
     }
 
-    // Vòng 2 (Cứu tiết kẹt): Chỉ nới lỏng ràng buộc sư phạm phụ (ra chơi / lặp buổi / tách tiết),
-    // vẫn GIỮ NGUYÊN 100% bất khả xâm phạm (trùng lớp, trùng GV, lịch cá nhân GV, phòng, 2 điểm trường, GDTC giờ nắng nóng).
+    // Vòng 2 (Cứu đủ 100% tiết theo đúng thang bậc ưu tiên từ THẤP -> CAO):
+    // Tuyệt đối không bỏ thiếu tiết chỉ vì ràng buộc ưu tiên thấp hơn!
+    // Tầng 1: Nới Mức 3 (sư phạm phụ) -> Tầng 2: Nới Mức 2 (GDTC/giới hạn tiết ngày GV)
+    // -> Tầng 3: Nới Mức 1 (phòng/2 điểm/SHCM/lịch bận GV). Luôn giữ Mức 0 (không trùng lớp/GV).
     final unplaced = <_TeachUnit>[];
-    int relaxedCount = 0;
+    int relaxedPedagogicalCount = 0;
+    int relaxedHealthLimitCount = 0;
+    int relaxedScheduleRuleCount = 0;
     for (final u in unplacedStrict) {
       final clsSlots = classSlotsMap[u.classId] ?? const [];
-      if (tryPlaceUnit(u, clsSlots, relaxPedagogical: true)) {
-        relaxedCount += u.length;
+      if (tryPlaceUnit(u, clsSlots, relaxLevel: 1) ||
+          trySwapRescue(u, clsSlots, relaxLevel: 1)) {
+        relaxedPedagogicalCount += u.length;
+      } else if (tryPlaceUnit(u, clsSlots, relaxLevel: 2) ||
+          trySwapRescue(u, clsSlots, relaxLevel: 2)) {
+        relaxedHealthLimitCount += u.length;
+      } else if (tryPlaceUnit(u, clsSlots, relaxLevel: 3) ||
+          trySwapRescue(u, clsSlots, relaxLevel: 3)) {
+        relaxedScheduleRuleCount += u.length;
       } else {
         unplaced.add(u);
       }
     }
+    final int relaxedCount =
+        relaxedPedagogicalCount + relaxedHealthLimitCount + relaxedScheduleRuleCount;
 
     // Vòng 3: Dồn tiết trống giữa buổi của lớp học lên trên (tuyệt đối tránh học sinh trống tiết giữa buổi)
     if (constraints.noClassSessionGaps) {
@@ -2167,7 +2355,7 @@ class TimetableSolverService {
                   campus: srcEntry.campus,
                   priority: 0,
                 );
-                if (canPlaceAt(probeUnit, [gapSlot], relaxPedagogical: false)) {
+                if (canPlaceAt(probeUnit, [gapSlot], relaxLevel: 0)) {
                   final moved = srcEntry.copyWith(
                     day: gapSlot.day,
                     session: gapSlot.session,
@@ -2193,9 +2381,19 @@ class TimetableSolverService {
         'Có $splitDoubleCount cặp tiết đôi (KT >45p / thực hành) chưa ghép liền được do kẹt khung giờ, đã tách thành tiết đơn.',
       );
     }
-    if (relaxedCount > 0) {
+    if (relaxedPedagogicalCount > 0) {
       warnings.add(
-        'Đã tự động nới lỏng ràng buộc sư phạm phụ cho $relaxedCount tiết bị kẹt khung giờ (vẫn đảm bảo không trùng GV/lớp, lịch GV & y tế GDTC).',
+        'Đã nới ràng buộc Mức 3 (sư phạm phụ: ra chơi/tách tiết/lặp buổi) cho $relaxedPedagogicalCount tiết để xếp đủ 100% tiết cho lớp.',
+      );
+    }
+    if (relaxedHealthLimitCount > 0) {
+      warnings.add(
+        'Đã nới ràng buộc Mức 2 (GDTC giờ nóng / giới hạn tiết ngày GV) cho $relaxedHealthLimitCount tiết để không bị thiếu tiết của lớp.',
+      );
+    }
+    if (relaxedScheduleRuleCount > 0) {
+      warnings.add(
+        'Đã nới ràng buộc Mức 1 (phòng dùng chung / 2 điểm trường / SHCM / lịch bận GV) cho $relaxedScheduleRuleCount tiết để giữ đủ 100% tiết (vẫn tuyệt đối không trùng lớp/GV).',
       );
     }
     if (unplaced.isNotEmpty) {
@@ -3871,6 +4069,321 @@ class TimetableSolverService {
   // PRE-FLIGHT CHECK TRƯỚC KHI XẾP TKB
   // =========================================================================
 
+  /// Dự trù độ khả thi tức thì (< 5ms) bằng 5 bất đẳng thức toán học (nguyên lý Dirichlet / công suất)
+  /// TRƯỚC KHI chạy bộ giải, giúp BGH biết trước có bị tắc cứng hay phải nới ràng buộc mềm hay không.
+  static TkbFeasibilityReport analyzeFeasibilityBeforeSolve({
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbAssignment> assignments,
+    required TkbSlotConfig slotConfig,
+    required TkbConstraintConfig constraints,
+    required List<TkbTeacherRule> teacherRules,
+    required List<TkbSharedResourceRule> resourceRules,
+    String activeTerm = 'hk1',
+  }) {
+    if (classes.isEmpty || assignments.isEmpty) {
+      return const TkbFeasibilityReport(
+        feasibilityPercent: 100,
+        statusLabel: 'Chưa có dữ liệu PCCM để dự trù',
+        hasHardBlocker: false,
+        totalRequestedPeriods: 0,
+        maxClassLoadPercent: 0,
+        maxTeacherLoadPercent: 0,
+        maxResourceLoadPercent: 0,
+        formulaSummary: ['Hãy nạp danh sách lớp, GV hoặc PCCM để hệ thống tự tính công thức dự trù.'],
+      );
+    }
+
+    final blockers = <String>[];
+    final tightWarnings = <String>[];
+    final allSchoolSlots = <({int day, String session, int period})>[];
+    final seenSlotKey = <String>{};
+    final classFrameCount = <String, int>{};
+    final classActiveDays = <String, Set<int>>{};
+
+    for (final c in classes) {
+      final slots = _slotsForClass(c, slotConfig);
+      int usable = slots.length;
+      if (slotConfig.enableChaoCo &&
+          slots.any((s) =>
+              s.day == slotConfig.chaoCoDay &&
+              s.session == slotConfig.chaoCoSession &&
+              s.period == slotConfig.chaoCoPeriod)) {
+        usable--;
+      }
+      if (slotConfig.enableShl &&
+          slots.any((s) =>
+              s.day == slotConfig.shlDay &&
+              s.session == slotConfig.shlSession &&
+              s.period == slotConfig.shlPeriod)) {
+        usable--;
+      }
+      classFrameCount[c.id] = usable < 0 ? 0 : usable;
+      classActiveDays[c.id] = slots.map((s) => s.day).toSet();
+      for (final s in slots) {
+        final k = '${s.day}|${s.session}|${s.period}';
+        if (seenSlotKey.add(k)) {
+          allSchoolSlots.add((day: s.day, session: s.session, period: s.period));
+        }
+      }
+    }
+
+    final classPeriods = <String, int>{};
+    final classPePeriods = <String, int>{};
+    final teacherPeriods = <String, int>{};
+    final teacherPePeriods = <String, int>{};
+    final subjectPeriods = <String, int>{};
+    int totalRequested = 0;
+
+    for (final a in assignments) {
+      final p = a.effectivePeriodsForTerm(activeTerm);
+      if (p <= 0) continue;
+      if (_isRedundantFixedPccm(a, slotConfig)) continue;
+      final resolved = a.resolveClasses(classes);
+      final count = resolved.length;
+      if (count == 0) continue;
+      final isPe = tkbIsPhysicalSubject(a.subject);
+      totalRequested += p * count;
+      for (final c in resolved) {
+        classPeriods[c.id] = (classPeriods[c.id] ?? 0) + p;
+        if (isPe) {
+          classPePeriods[c.id] = (classPePeriods[c.id] ?? 0) + p;
+        }
+      }
+      if (a.teacherId.isNotEmpty) {
+        teacherPeriods[a.teacherId] = (teacherPeriods[a.teacherId] ?? 0) + p * count;
+        if (isPe) {
+          teacherPePeriods[a.teacherId] = (teacherPePeriods[a.teacherId] ?? 0) + p * count;
+        }
+      }
+      final subjNorm = tkbCanonicalSubjectKey(a.subject);
+      subjectPeriods[subjNorm] = (subjectPeriods[subjNorm] ?? 0) + p * count;
+    }
+
+    // CÔNG THỨC 1: Bất đẳng thức khung tiết Lớp (N_c <= C_c)
+    int maxClassLoadPct = 0;
+    String? tightestClass;
+    for (final c in classes) {
+      final need = classPeriods[c.id] ?? 0;
+      final cap = classFrameCount[c.id] ?? 0;
+      if (need == 0) continue;
+      final pct = cap <= 0 ? 999 : ((need * 100) / cap).round();
+      if (pct > maxClassLoadPct) {
+        maxClassLoadPct = pct;
+        tightestClass = '${c.name} ($need/$cap tiết)';
+      }
+      if (need > cap) {
+        blockers.add(
+          'Khung lớp ${c.name}: cần $need tiết > khung trống $cap tiết (dư ${need - cap} tiết).',
+        );
+      } else if (pct >= 96) {
+        tightWarnings.add(
+          'Lớp ${c.name} kín $need/$cap tiết ($pct%) — hầu như không còn khe trống để đảo tiết.',
+        );
+      }
+    }
+
+    // CÔNG THỨC 2: Bất đẳng thức khung tiết & trần ngày Giáo viên (N_t <= min(A_t, D_t * M_t))
+    final teacherById = {for (final t in teachers) t.id: t};
+    final homeroomTeacherIds = classes
+        .where((c) => c.homeroomTeacherId.isNotEmpty)
+        .map((c) => c.homeroomTeacherId)
+        .toSet();
+    int maxTeacherLoadPct = 0;
+    String? tightestTeacher;
+
+    for (final entry in teacherPeriods.entries) {
+      final tid = entry.key;
+      final need = entry.value;
+      final tObj = teacherById[tid];
+      if (tObj == null || tObj.isPlaceholder) continue;
+      final tName = tkbCleanTeacherName(tObj.name);
+      final rulesForT = teacherRules.where((r) => r.teacherId == tid).toList();
+      final onlyRules = rulesForT.where((r) => r.mode == 'only').toList();
+      final avoidRules = rulesForT.where((r) => r.mode == 'avoid').toList();
+      final deptRules = constraints.deptMeetingRules
+          .where((m) => m.teacherIds.contains(tid))
+          .toList();
+      final isGvcn = homeroomTeacherIds.contains(tid);
+
+      int availSlots = 0;
+      final validDays = <int>{};
+      int nonHotSlots = 0;
+
+      for (final s in allSchoolSlots) {
+        // GVCN bận tiết Chào cờ / SHL cố định
+        if (isGvcn &&
+            slotConfig.enableChaoCo &&
+            s.day == slotConfig.chaoCoDay &&
+            s.session == slotConfig.chaoCoSession &&
+            s.period == slotConfig.chaoCoPeriod) {
+          continue;
+        }
+        if (isGvcn &&
+            constraints.homeroomTeachesShl &&
+            slotConfig.enableShl &&
+            s.day == slotConfig.shlDay &&
+            s.session == slotConfig.shlSession &&
+            s.period == slotConfig.shlPeriod) {
+          continue;
+        }
+        if (onlyRules.isNotEmpty) {
+          final okOnly = onlyRules.any((r) =>
+              (r.day == 0 || r.day == s.day) &&
+              (r.session == 'both' || r.session == s.session) &&
+              (r.periods.isEmpty || r.periods.contains(s.period)));
+          if (!okOnly) continue;
+        }
+        final blockedAvoid = avoidRules.any((r) =>
+            (r.day == 0 || r.day == s.day) &&
+            (r.session == 'both' || r.session == s.session) &&
+            (r.periods.isEmpty || r.periods.contains(s.period)));
+        if (blockedAvoid) continue;
+        final blockedDept = deptRules.any((m) =>
+            m.day == s.day &&
+            m.session == s.session &&
+            (m.periods.isEmpty || m.periods.contains(s.period)));
+        if (blockedDept) continue;
+
+        availSlots++;
+        validDays.add(s.day);
+        final isHot = (s.session == 'morning' && s.period >= 5) ||
+            (s.session == 'afternoon' && s.period == 1);
+        if (!isHot) nonHotSlots++;
+      }
+
+      final maxPerDay = tObj.maxPeriodsPerDay > 0
+          ? tObj.maxPeriodsPerDay
+          : constraints.defaultMaxPeriodsPerDay;
+      final dayCap = maxPerDay > 0 ? validDays.length * maxPerDay : availSlots;
+      final effectiveCap = availSlots < dayCap ? availSlots : dayCap;
+      final pct = effectiveCap <= 0 ? 999 : ((need * 100) / effectiveCap).round();
+
+      if (pct > maxTeacherLoadPct) {
+        maxTeacherLoadPct = pct;
+        tightestTeacher = '$tName ($need/$effectiveCap tiết)';
+      }
+
+      if (need > availSlots) {
+        blockers.add(
+          'GV $tName: được phân $need tiết > $availSlots khe rảnh (sau trừ lịch bận/SHCM).',
+        );
+      } else if (maxPerDay > 0 && need > dayCap) {
+        tightWarnings.add(
+          'GV $tName: $need tiết > trần $maxPerDay tiết/ngày × ${validDays.length} ngày = $dayCap tiết (sẽ phải nới trần tiết/ngày).',
+        );
+      } else if (pct >= 85) {
+        tightWarnings.add(
+          'GV $tName tải cao $need/$effectiveCap tiết ($pct%) — dễ thiếu ngày nghỉ trọn vẹn.',
+        );
+      }
+
+      // CÔNG THỨC 4A: Trần GDTC tránh nắng nóng cho GV
+      final peNeed = teacherPePeriods[tid] ?? 0;
+      if (constraints.peAvoidHotPeriods && peNeed > nonHotSlots) {
+        tightWarnings.add(
+          'GV $tName dạy $peNeed tiết GDTC/GDQP > $nonHotSlots khe mát (sẽ phải nới tránh tiết nóng).',
+        );
+      }
+    }
+
+    // CÔNG THỨC 3: Bất đẳng thức Phòng bộ môn / Sân bãi dùng chung (N_r <= K_r * S)
+    final totalFrameSlots = allSchoolSlots.length;
+    int maxResourceLoadPct = 0;
+    String? tightestResource;
+    for (final r in resourceRules) {
+      if (r.maxConcurrent <= 0) continue;
+      int demanded = 0;
+      if (r.type == 'subject') {
+        final normSet = r.subjects.map(tkbCanonicalSubjectKey).toSet();
+        for (final kv in subjectPeriods.entries) {
+          if (normSet.contains(kv.key)) demanded += kv.value;
+        }
+      } else if (r.type == 'teacher_group') {
+        for (final tid in r.teacherIds) {
+          demanded += teacherPeriods[tid] ?? 0;
+        }
+      }
+      final maxCap = r.maxConcurrent * totalFrameSlots;
+      final pct = maxCap <= 0 ? 999 : ((demanded * 100) / maxCap).round();
+      if (pct > maxResourceLoadPct) {
+        maxResourceLoadPct = pct;
+        tightestResource = '${r.name} ($demanded/$maxCap)';
+      }
+      if (demanded > maxCap) {
+        blockers.add(
+          'Phòng/Sân "${r.name}": tổng cầu $demanded tiết > sức chứa $maxCap tiết (${r.maxConcurrent} lớp/tiết × $totalFrameSlots khe).',
+        );
+      } else if (pct >= 85) {
+        tightWarnings.add(
+          'Phòng/Sân "${r.name}" bão hòa $pct% ($demanded/$maxCap tiết).',
+        );
+      }
+    }
+
+    // CÔNG THỨC 4B: Trần GDTC tối đa 1 tiết/ngày/lớp
+    if (constraints.peNoSameDay) {
+      for (final c in classes) {
+        final peC = classPePeriods[c.id] ?? 0;
+        final daysC = classActiveDays[c.id]?.length ?? 0;
+        if (peC > daysC && daysC > 0) {
+          tightWarnings.add(
+            'Lớp ${c.name} có $peC tiết GDTC > $daysC ngày học (sẽ phải xếp 2 tiết GDTC trong 1 ngày).',
+          );
+        }
+      }
+    }
+
+    // CÔNG THỨC 5: Điểm dự trù khả thi tổng hợp (0..100%)
+    int score = 100;
+    if (blockers.isNotEmpty) {
+      score = (58 - blockers.length * 14).clamp(5, 55);
+    } else {
+      if (maxClassLoadPct >= 96) score -= 6;
+      if (maxTeacherLoadPct >= 92) {
+        score -= 14;
+      } else if (maxTeacherLoadPct >= 85) {
+        score -= 7;
+      }
+      if (maxResourceLoadPct >= 92) {
+        score -= 12;
+      } else if (maxResourceLoadPct >= 85) {
+        score -= 6;
+      }
+      score -= (tightWarnings.length * 3).clamp(0, 18);
+      score = score.clamp(55, 100);
+    }
+
+    final statusLabel = blockers.isNotEmpty
+        ? 'Có ${blockers.length} điểm nghẽn cứng — cần sửa trước'
+        : (score >= 88
+            ? 'Khả thi cao — dự kiến xếp đủ 100%'
+            : 'Hơi căng — xếp đủ tiết nhưng có thể nới ràng buộc mềm');
+
+    final summary = <String>[
+      'Tổng cầu PCCM: $totalRequested tiết (${classes.length} lớp)',
+      if (tightestClass != null)
+        'Tải khung lớp cao nhất: ${maxClassLoadPct > 100 ? ">100" : maxClassLoadPct}% ($tightestClass)',
+      if (tightestTeacher != null)
+        'Tải khung GV cao nhất: ${maxTeacherLoadPct > 100 ? ">100" : maxTeacherLoadPct}% ($tightestTeacher)',
+      if (tightestResource != null)
+        'Tải phòng/sân cao nhất: ${maxResourceLoadPct > 100 ? ">100" : maxResourceLoadPct}% ($tightestResource)',
+    ];
+
+    return TkbFeasibilityReport(
+      feasibilityPercent: score,
+      statusLabel: statusLabel,
+      hasHardBlocker: blockers.isNotEmpty,
+      totalRequestedPeriods: totalRequested,
+      maxClassLoadPercent: maxClassLoadPct,
+      maxTeacherLoadPercent: maxTeacherLoadPct,
+      maxResourceLoadPercent: maxResourceLoadPct,
+      blockers: blockers,
+      tightWarnings: tightWarnings,
+      formulaSummary: summary,
+    );
+  }
+
   /// Quét nhanh các điểm nghẽn toán học bất khả thi trước khi chạy bộ giải.
   static List<String> runPreFlightCheck({
     required List<TkbClassItem> classes,
@@ -4568,7 +5081,8 @@ class TimetableSolverService {
         if (cleanW.isEmpty) continue;
         if (missing.length < 5 && !missing.any((m) => m == cleanW)) {
           // Chỉ đưa thêm các cảnh báo thực sự quan trọng chưa trùng lặp
-          if (cleanW.contains('không xếp') ||
+          if (cleanW.contains('Đã nới ràng buộc') ||
+              cleanW.contains('không xếp') ||
               cleanW.contains('thiếu') ||
               cleanW.contains('vi phạm') ||
               cleanW.contains('trùng')) {
@@ -4595,12 +5109,16 @@ class TimetableSolverService {
       );
     }
 
-    // BƯỚC 1: Tìm các phương án ĐẠT ĐỦ 100% ràng buộc gốc bằng nhiều hướng tìm kiếm khác nhau
+    // BƯỚC 1: Tìm các phương án ĐẠT ĐỦ 100% ràng buộc gốc (có giới hạn thời gian chống treo)
+    final sw = Stopwatch()..start();
     final fullSolutions = <TkbCandidateOption>[];
     final seenFullSigs = <String>{};
     TkbCandidateOption? bestStrictFallback;
 
-    for (int seed = 0; seed < 5; seed++) {
+    for (int seed = 0; seed < 3; seed++) {
+      if (seed > 0 && (fullSolutions.length >= 3 || sw.elapsedMilliseconds > 2200)) {
+        break;
+      }
       final res = solve(
         classes: classes,
         teachers: teachers,
@@ -4612,7 +5130,7 @@ class TimetableSolverService {
         gradeCurricula: gradeCurricula,
         lockedEntries: lockedEntries,
         activeTerm: activeTerm,
-        attempts: seed == 0 ? 12 : 6,
+        attempts: seed == 0 ? 6 : 4,
         seedOffset: seed,
       );
       final sig = scheduleSignature(res);
@@ -4747,6 +5265,7 @@ class TimetableSolverService {
     }
 
     for (final v in relaxedVariants) {
+      if (out.isNotEmpty && sw.elapsedMilliseconds > 3600) break;
       final res = solve(
         classes: classes,
         teachers: teachers,
@@ -4758,7 +5277,7 @@ class TimetableSolverService {
         gradeCurricula: gradeCurricula,
         lockedEntries: lockedEntries,
         activeTerm: activeTerm,
-        attempts: 8,
+        attempts: 4,
         seedOffset: v.seed,
       );
       final sig = scheduleSignature(res);
