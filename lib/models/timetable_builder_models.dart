@@ -40,16 +40,16 @@ String tkbLevelForGrade(String grade) {
   return 'thcs';
 }
 
-/// Định mức chuẩn tiết dạy/tuần của GV theo Thông tư 05/2025/TT-BGDĐT
-/// (Tiểu học: 23t, THCS: 19t, THPT: 17t).
+/// Định mức chuẩn tiết dạy/tuần của GV theo Thông tư 99/2026/TT-BGDĐT (hiệu lực 30/11/2026)
+/// (Tiểu học: 24t, THCS: 20t, THPT: 18t).
 int tkbDefaultStandardPeriodsForGrade(String grade) {
   switch (tkbLevelForGrade(grade)) {
     case 'th':
-      return 23;
+      return 24;
     case 'thpt':
-      return 17;
+      return 18;
     default:
-      return 19;
+      return 20;
   }
 }
 
@@ -359,8 +359,8 @@ class TkbTeacherItem {
   final String name;
   final String displayName; // Tên hiển thị ngắn trên TKB lớp (tránh trùng tên)
   final String department;
-  final int standardPeriodsPerWeek; // 0 = tự động theo cấp học TT 05/2025 (TH:23, THCS:19, THPT:17); >0 = định mức riêng (GVCN/BGH/kiêm nhiệm)
-  final int maxPeriodsPerWeek; // Trần tối đa (tăng giờ), 0 = tự tính (chuẩn + 4, không quá +50% TT 05/2025)
+  final int standardPeriodsPerWeek; // 0 = tự động theo cấp học TT 99/2026 (TH:24, THCS:20, THPT:18); >0 = định mức riêng (GVCN/BGH/kiêm nhiệm)
+  final int maxPeriodsPerWeek; // Trần tối đa (tăng giờ), 0 = tự tính (chuẩn + 4, không quá +50% TT 99/2026)
   final String appointedLevel; // '' (Tự động) | 'th' (Tiểu học 23t) | 'thcs' (THCS 19t) | 'thpt' (THPT 17t)
   final String schoolRole; // '' (GV) | 'principal' (Hiệu trưởng 2t) | 'vice_principal' (Phó HT 4t) | 'dept_head' (Tổ trưởng -3t) | 'dept_deputy' (Tổ phó -1t)
   final int extraReductionPeriods; // Tiết giảm kiêm nhiệm khác (Công đoàn, Đoàn Đội, thiết bị, tập sự, con nhỏ...)
@@ -400,13 +400,17 @@ class TkbTeacherItem {
           : mainSubject.trim());
 
   bool get isBghRole =>
-      schoolRole == 'principal' || schoolRole == 'vice_principal';
+      schoolRole == 'principal' ||
+      schoolRole == 'vice_principal' ||
+      schoolRole == 'vice_principal_branch';
 
   int get effectiveStandardPeriods {
     if (standardPeriodsPerWeek > 0) return standardPeriodsPerWeek;
     if (schoolRole == 'principal') return 2;
+    if (schoolRole == 'vice_principal_branch') return 3;
     if (schoolRole == 'vice_principal') return 4;
-    int base = 19;
+    if (schoolRole == 'tpt') return 8;
+    int base = 20;
     if (appointedLevel.isNotEmpty) {
       base = tkbStandardPeriodsForLevel(appointedLevel);
     } else if (preferredGrades.isNotEmpty) {
@@ -420,7 +424,7 @@ class TkbTeacherItem {
     return base.clamp(2, 30).toInt();
   }
 
-  /// Trần tăng giờ tối đa theo Khoản 2 Điều 3 TT 05/2025/TT-BGDĐT (không quá +50%/tuần).
+  /// Trần tăng giờ tối đa theo Khoản 2 Điều 3 TT 99/2026/TT-BGDĐT (không quá +50%/tuần).
   int get legalMaxPeriodsPerWeek => (effectiveStandardPeriods * 1.5).floor();
 
   int get effectiveOvertimeCap => maxPeriodsPerWeek > 0
@@ -2241,17 +2245,17 @@ String tkbSchoolLevelShort(String level) {
   }
 }
 
-/// Định mức tiết dạy chuẩn / tuần theo Khoản 3 Điều 7 Thông tư 05/2025/TT-BGDĐT.
+/// Định mức tiết dạy chuẩn / tuần theo Điều 7 Thông tư 99/2026/TT-BGDĐT (hiệu lực 30/11/2026).
 int tkbStandardPeriodsForLevel(String level) {
   switch (level) {
     case 'th':
-      return 23;
+      return 24;
     case 'thcs':
-      return 19;
+      return 20;
     case 'thpt':
-      return 17;
+      return 18;
     default:
-      return 19;
+      return 20;
   }
 }
 
@@ -2260,11 +2264,11 @@ class TkbTeacherNormInfo {
   final bool isExplicitLevel;
   final bool isCustomStandard;
   final bool isMultiLevel;
-  final int baseLevelPeriods; // Định mức gốc theo cấp học (TH 23 / THCS 19 / THPT 17)
+  final int baseLevelPeriods; // Định mức gốc theo cấp học (TH 24 / THCS 20 / THPT 18)
   final int totalReductionPeriods; // Tổng tiết giảm kiêm nhiệm (GVCN + Tổ trưởng/phó + khác)
   final int standardPeriods; // Định mức đứng lớp sau khi trừ kiêm nhiệm
   final int softOvertimeCap; // Mục tiêu phân công tối đa thông thường
-  final int legalMaxPeriods; // Trần tối đa +50% theo Khoản 2 Điều 3 TT 05/2025
+  final int legalMaxPeriods; // Trần tối đa +50% theo Khoản 2 Điều 3 TT 99/2026
   final Map<String, int> periodsByLevel; // {'th': 6, 'thcs': 12}
 
   const TkbTeacherNormInfo({
@@ -2272,7 +2276,7 @@ class TkbTeacherNormInfo {
     required this.isExplicitLevel,
     required this.isCustomStandard,
     required this.isMultiLevel,
-    this.baseLevelPeriods = 19,
+    this.baseLevelPeriods = 20,
     this.totalReductionPeriods = 0,
     required this.standardPeriods,
     required this.softOvertimeCap,
@@ -2303,8 +2307,8 @@ class TkbTeacherNormInfo {
   }
 }
 
-/// Tính định mức tiết chuẩn hợp lý cho 1 GV theo Thông tư 05/2025/TT-BGDĐT:
-/// - Khoản 3 Điều 7: Tiểu học 23t, THCS 19t, THPT 17t.
+/// Tính định mức tiết chuẩn hợp lý cho 1 GV theo Thông tư 99/2026/TT-BGDĐT:
+/// - Khoản 3 Điều 7: Tiểu học 24t, THCS 20t, THPT 18t.
 /// - Khoản 4 Điều 3 (Trường nhiều cấp học): GV bổ nhiệm ở cấp nào áp dụng định mức cấp đó;
 ///   mỗi tiết dạy ở cấp học khác được tính bằng 01 tiết định mức (quy đổi 1:1).
 /// - Khoản 2 Điều 3: Tổng số tiết dạy vượt trong 1 tuần không quá 50% định mức.
@@ -2382,11 +2386,18 @@ TkbTeacherNormInfo tkbComputeTeacherNorm({
   int levelStd = baseLevelStd;
   int totalReduction = 0;
   if (teacher.schoolRole == 'principal') {
-    levelStd = 2; // Điều 8 TT 05/2025: Hiệu trưởng 2 tiết/tuần
+    levelStd = 2; // TT 99/2026: Hiệu trưởng 2 tiết/tuần
     totalReduction = (baseLevelStd - 2).clamp(0, 30).toInt();
+  } else if (teacher.schoolRole == 'vice_principal_branch') {
+    levelStd = 3; // TT 99/2026: Phó HT trường có phân hiệu / phụ trách điểm trường 3 tiết/tuần
+    totalReduction = (baseLevelStd - 3).clamp(0, 30).toInt();
   } else if (teacher.schoolRole == 'vice_principal') {
-    levelStd = 4; // Điều 8 TT 05/2025: Phó Hiệu trưởng 4 tiết/tuần
+    levelStd = 4; // TT 99/2026: Phó Hiệu trưởng 4 tiết/tuần
     totalReduction = (baseLevelStd - 4).clamp(0, 30).toInt();
+  } else if (teacher.schoolRole == 'tpt') {
+    final int tptStd = classes.length >= 28 ? 6 : 8; // TT 99/2026: TPT Đội 6t (>=28 lớp) / 8t (<=27 lớp)
+    levelStd = tptStd;
+    totalReduction = (baseLevelStd - tptStd).clamp(0, 30).toInt();
   } else {
     if (teacher.schoolRole == 'dept_head') {
       levelStd -= 3; // Khoản 3 Điều 9: Tổ trưởng -3t
@@ -2406,13 +2417,11 @@ TkbTeacherNormInfo tkbComputeTeacherNorm({
     }
     if (levelStd < 2) levelStd = 2;
   }
-  final bool legacyHardcoded19 = teacher.standardPeriodsPerWeek == 19 &&
+  final bool legacyHardcoded19 = (teacher.standardPeriodsPerWeek == 19 ||
+          teacher.standardPeriodsPerWeek == 23 ||
+          teacher.standardPeriodsPerWeek == 17) &&
       !isExplicitLevel &&
-      !isMultiLevel &&
-      (effectiveLevel == 'th' ||
-          effectiveLevel == 'thpt' ||
-          teacher.schoolRole.isNotEmpty ||
-          teacher.extraReductionPeriods > 0);
+      !isMultiLevel;
   final bool isCustomStandard =
       teacher.standardPeriodsPerWeek > 0 && !legacyHardcoded19;
   final int standardPeriods =
@@ -2448,6 +2457,10 @@ String tkbSchoolRoleLabel(String role) {
       return 'Hiệu trưởng';
     case 'vice_principal':
       return 'Phó HT';
+    case 'vice_principal_branch':
+      return 'Phó HT (phân hiệu)';
+    case 'tpt':
+      return 'TPT Đội';
     case 'dept_head':
       return 'Tổ trưởng';
     case 'dept_deputy':

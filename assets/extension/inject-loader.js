@@ -7559,7 +7559,7 @@
 
         const baseSalary = Number(st.schoolOvertimeConfig?.baseSalary) > 0
             ? Number(st.schoolOvertimeConfig.baseSalary)
-            : 2340000;
+            : 2530000;
 
         const payload = {
             ok: true,
@@ -8229,6 +8229,7 @@
                     const roleCodeToApp = {
                         HT: 'principal',
                         PHT: 'vice_principal',
+                        TPT: 'tpt',
                         TT: 'dept_head',
                         TP: 'dept_deputy'
                     };
@@ -8236,8 +8237,9 @@
                         '': 0,
                         dept_deputy: 1,
                         dept_head: 2,
-                        vice_principal: 3,
-                        principal: 4
+                        tpt: 3,
+                        vice_principal: 4,
+                        principal: 5
                     };
                     const teacherByNormName = new Map();
                     for (const t of teacherMap.values()) {
@@ -8302,8 +8304,8 @@
 
             // 2C. Tổng hợp bổ sung từ TẤT CẢ các tiện ích cũ đã lưu (Thừa giờ toàn trường, Dạy thay, Xuất LBG) + Đồng bộ ID GVCN theo tên
             try {
-                const roleCodeToApp2 = { HT: 'principal', PHT: 'vice_principal', TT: 'dept_head', TP: 'dept_deputy' };
-                const appRolePrio2 = { '': 0, dept_deputy: 1, dept_head: 2, vice_principal: 3, principal: 4 };
+                const roleCodeToApp2 = { HT: 'principal', PHT: 'vice_principal', TPT: 'tpt', TT: 'dept_head', TP: 'dept_deputy' };
+                const appRolePrio2 = { '': 0, dept_deputy: 1, dept_head: 2, tpt: 3, vice_principal: 4, principal: 5 };
                 const teacherByNorm2 = new Map();
                 for (const t of teacherMap.values()) {
                     const nk = normVnStr(t.name || '');
@@ -8425,7 +8427,7 @@
                                 if (mapped) applyRole(target, mapped, s.departmentName || '');
                             }
                             if (s.isTpt || s.roleCode === 'TPT') {
-                                target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, 3);
+                                applyRole(target, 'tpt', s.departmentName || '');
                             }
                             if (s.actualDutyPeriods > 0 && !target.schoolRole) {
                                 target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, Math.min(Math.round(s.actualDutyPeriods), 10));

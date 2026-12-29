@@ -328,10 +328,10 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
   String? _error;
   String _schoolName = '';
   int _fetchedAtMs = 0;
-  double _baseSalary = 2340000;
+  double _baseSalary = 2530000;
   double _newBaseSalary = 0; // nếu tăng lương cơ sở giữa năm học
   String _newBaseSalaryDate = ''; // dd/MM/yyyy
-  int _weeklyQuota = 19;
+  int _weeklyQuota = 20;
   String _filterMode = 'all'; // all, due, seniority, role, custom
   String _searchQuery = '';
   List<_StaffSalaryProfile> _staff = [];
@@ -821,7 +821,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
                       keyboardType: TextInputType.number,
                       decoration: const InputDecoration(
                         labelText: 'Mức lương cơ sở hiện hành (VNĐ)',
-                        helperText: 'NĐ 73/2024/NĐ-CP: 2.340.000 đ',
+                        helperText: 'NĐ 161/2026/NĐ-CP (từ 01/7/2026): 2.530.000 đ',
                         border: OutlineInputBorder(),
                         isDense: true,
                       ),
@@ -862,7 +862,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
                     ),
                     const SizedBox(height: 14),
                     const Text(
-                      'Định mức chuẩn tính 1 tiết thừa giờ (chia 52 tuần):',
+                      'Định mức chuẩn TT 99/2026 (tính 1 tiết thừa giờ chia 52 tuần):',
                       style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
                     ),
                     const SizedBox(height: 8),
@@ -870,19 +870,19 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
                       spacing: 8,
                       children: [
                         ChoiceChip(
-                          label: const Text('THPT (17t)'),
-                          selected: selectedQuota == 17,
-                          onSelected: (_) => setDlgState(() => selectedQuota = 17),
+                          label: const Text('THPT (18t)'),
+                          selected: selectedQuota == 18,
+                          onSelected: (_) => setDlgState(() => selectedQuota = 18),
                         ),
                         ChoiceChip(
-                          label: const Text('THCS (19t)'),
-                          selected: selectedQuota == 19,
-                          onSelected: (_) => setDlgState(() => selectedQuota = 19),
+                          label: const Text('THCS (20t)'),
+                          selected: selectedQuota == 20,
+                          onSelected: (_) => setDlgState(() => selectedQuota = 20),
                         ),
                         ChoiceChip(
-                          label: const Text('Tiểu học (23t)'),
-                          selected: selectedQuota == 23,
-                          onSelected: (_) => setDlgState(() => selectedQuota = 23),
+                          label: const Text('Tiểu học (24t)'),
+                          selected: selectedQuota == 24,
+                          onSelected: (_) => setDlgState(() => selectedQuota = 24),
                         ),
                       ],
                     ),

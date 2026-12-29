@@ -2104,7 +2104,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                   ),
                   const SizedBox(height: 10),
                   const Text(
-                    'Chức vụ (tự giảm tiết theo Điều 8 & 9 TT 05/2025):',
+                    'Chức vụ (tự giảm tiết theo Điều 8 & 9 TT 99/2026):',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 4),
@@ -2116,6 +2116,8 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                         ('', 'GV'),
                         ('principal', 'Hiệu trưởng (2t)'),
                         ('vice_principal', 'Phó HT (4t)'),
+                        ('vice_principal_branch', 'PHT phân hiệu (3t)'),
+                        ('tpt', 'TPT Đội (6-8t)'),
                         ('dept_head', 'Tổ trưởng (-3t)'),
                         ('dept_deputy', 'Tổ phó (-1t)'),
                       ])
@@ -2129,7 +2131,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                   ),
                   const SizedBox(height: 8),
                   const Text(
-                    'Cấp chức danh bổ nhiệm (TT 05/2025):',
+                    'Cấp chức danh bổ nhiệm (TT 99/2026):',
                     style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 4),
@@ -2139,9 +2141,9 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     children: [
                       for (final opt in const [
                         ('', 'Tự động'),
-                        ('th', 'Tiểu học (23t)'),
-                        ('thcs', 'THCS (19t)'),
-                        ('thpt', 'THPT (17t)'),
+                        ('th', 'Tiểu học (24t)'),
+                        ('thcs', 'THCS (20t)'),
+                        ('thpt', 'THPT (18t)'),
                       ])
                         ChoiceChip(
                           label: Text(opt.$2, style: const TextStyle(fontSize: 11.5)),
@@ -6370,7 +6372,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                               ],
                       ),
                       _auditCard(
-                        title: '5. Định mức tiết GV (TT 05/2025) & Chờ GV',
+                        title: '5. Định mức tiết GV (TT 99/2026) & Chờ GV',
                         ok: report.placeholderPeriods == 0 &&
                             report.teacherOverloadWarnings.isEmpty,
                         summary: report.placeholderPeriods > 0
@@ -8383,7 +8385,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                     ),
                                     const SizedBox(height: 10),
                                     const Text(
-                                      'Chức vụ (Điều 8 & 9 TT 05/2025):',
+                                      'Chức vụ (Điều 8 & 9 TT 99/2026):',
                                       style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w700),
@@ -8397,6 +8399,8 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                           ('', 'GV'),
                                           ('principal', 'Hiệu trưởng (2t)'),
                                           ('vice_principal', 'Phó HT (4t)'),
+                                          ('vice_principal_branch', 'PHT phân hiệu (3t)'),
+                                          ('tpt', 'TPT Đội (6-8t)'),
                                           ('dept_head', 'Tổ trưởng (-3t)'),
                                           ('dept_deputy', 'Tổ phó (-1t)'),
                                         ])
@@ -8414,7 +8418,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                     ),
                                     const SizedBox(height: 8),
                                     const Text(
-                                      'Cấp chức danh (TT 05/2025/TT-BGDĐT):',
+                                      'Cấp chức danh (TT 99/2026/TT-BGDĐT):',
                                       style: TextStyle(
                                           fontSize: 12,
                                           fontWeight: FontWeight.w700),

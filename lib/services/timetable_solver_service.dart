@@ -3050,7 +3050,7 @@ class TimetableSolverService {
       }
     }
 
-    // 4. Định mức tiết GV theo cấp học & liên cấp (Thông tư 05/2025/TT-BGDĐT)
+    // 4. Định mức tiết GV theo cấp học & liên cấp (Thông tư 99/2026/TT-BGDĐT)
     final classByIdAudit = {for (final c in classes) c.id: c};
     final teacherLevelLoads = <String, Map<String, int>>{};
     for (final e in entries) {
@@ -3078,7 +3078,7 @@ class TimetableSolverService {
           : ' • ${tkbSchoolLevelShort(norm.effectiveLevel)} chuẩn ${std}t';
       if (kv.value > legalMax) {
         teacherOverloadWarnings.add(
-            '⛔ ${tkbCleanTeacherName(t.name)}: ${kv.value}t — VƯỢT TRẦN +50% TT 05/2025 (tối đa ${legalMax}t)$lvNote');
+            '⛔ ${tkbCleanTeacherName(t.name)}: ${kv.value}t — VƯỢT TRẦN +50% TT 99/2026 (tối đa ${legalMax}t)$lvNote');
       } else if (kv.value > cap) {
         teacherOverloadWarnings.add(
             '${tkbCleanTeacherName(t.name)}: ${kv.value}t (vượt trần ${cap}t$lvNote)');
@@ -5211,7 +5211,7 @@ class TimetableSolverService {
       }
 
       // 2. Suy luận dự phòng từ số tiết PCCM & định mức (nếu vnEdu không trả chức vụ):
-      // Hiệu trưởng dạy 2t/tuần, Phó HT dạy 4t/tuần (Điều 8 TT 05/2025)
+      // Hiệu trưởng dạy 2t/tuần, Phó HT dạy 4t/tuần (Điều 8 TT 99/2026)
       if (role.isEmpty) {
         final load = loadByTeacher[t.id] ?? 0;
         if (t.standardPeriodsPerWeek == 2 || (load > 0 && load <= 2)) {
