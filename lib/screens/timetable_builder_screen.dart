@@ -1230,7 +1230,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                 ListTile(
                   dense: true,
                   contentPadding: EdgeInsets.zero,
-                  title: Text(r.teacherName,
+                  title: Text(tkbCleanTeacherName(r.teacherName),
                       style: const TextStyle(
                           fontSize: 13, fontWeight: FontWeight.w700)),
                   subtitle: Text(r.describe(),
@@ -2298,7 +2298,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           }).toList();
           final tRules = _teacherRules.where((r) {
             if (teacherId.isNotEmpty && r.teacherId == teacherId) return true;
-            return tkbCleanTeacherName(r.teacherName).toLowerCase() ==
+            return tkbCleanTeacherName(tkbCleanTeacherName(r.teacherName)).toLowerCase() ==
                 cleanName.toLowerCase();
           }).toList();
           final tIdx = _teachers.indexWhere((t) =>

@@ -131,7 +131,7 @@ class TimetableExportService {
           'Thứ',
           'Buổi',
           'Tiết',
-          ...chunk.map((t) => _shortTeacherName(t.name)),
+          ...chunk.map((t) => tkbTeacherDisplayName(t.id, t.name, teachers)),
         ];
         final colWeights = <double>[
           0.9,
@@ -193,7 +193,7 @@ class TimetableExportService {
         if (a.campus.isNotEmpty) extra.add(a.campus);
         rows.add([
           '${stt++}',
-          a.teacherName,
+          tkbCleanTeacherName(a.teacherName),
           a.displaySubject,
           classNames,
           '$pTerm',
