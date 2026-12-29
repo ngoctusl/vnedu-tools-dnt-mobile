@@ -157,6 +157,54 @@ class TkbMoveStep {
   }
 }
 
+class TkbTeacherLoadSummary {
+  final String teacherId;
+  final String teacherName;
+  final int periods;
+  final int standardPeriods;
+  final int overtimeCap;
+  final int distinctGrades;
+  final int classCount;
+  final String subjectsSummary;
+  final bool isPlaceholder;
+
+  const TkbTeacherLoadSummary({
+    required this.teacherId,
+    required this.teacherName,
+    required this.periods,
+    required this.standardPeriods,
+    required this.overtimeCap,
+    required this.distinctGrades,
+    required this.classCount,
+    required this.subjectsSummary,
+    this.isPlaceholder = false,
+  });
+}
+
+class TkbPccmOptimizeResult {
+  final List<TkbAssignment> assignments;
+  final List<TkbTeacherItem> updatedTeachers;
+  final List<TkbGradeCurriculumRule> updatedGradeCurricula;
+  final List<TkbTeacherLoadSummary> teacherSummaries;
+  final int totalRequiredPeriods;
+  final int mainSubjectPeriods;
+  final int crossSubjectPeriods;
+  final int placeholderPeriods;
+  final int beforeRowCount;
+
+  const TkbPccmOptimizeResult({
+    required this.assignments,
+    required this.updatedTeachers,
+    required this.updatedGradeCurricula,
+    required this.teacherSummaries,
+    required this.totalRequiredPeriods,
+    required this.mainSubjectPeriods,
+    required this.crossSubjectPeriods,
+    required this.placeholderPeriods,
+    required this.beforeRowCount,
+  });
+}
+
 class TkbMovePlan {
   final TkbMoveStatus status;
   final List<TkbMoveStep> steps;
@@ -3075,5 +3123,446 @@ class TimetableSolverService {
         return evaluateSteps(steps, isChain: steps.length > 2 || clashC1 != null || clashC2 != null);
       }
     }
+  }
+
+  /// Tự động tối ưu toàn bộ PCCM theo số lượng môn & tiết định mức của từng khối lớp:
+  /// - Tầng 1: Môn chính trong chuẩn (ưu tiên GVCN dạy lớp chủ nhiệm, gom trọn khối & điểm trường, cân bằng tải).
+  /// - Tầng 2: Môn chính tăng giờ hợp lý (chia đều phần tăng giờ giữa các GV cùng tổ).
+  /// - Tầng 3: Tự động ghép môn kiêm nhiệm / môn phụ (HĐTN, GDĐP, GDCD, Công nghệ, Đạo đức) cho GV còn thiếu tiết chuẩn.
+  /// - Tầng 4: Tạo [Chờ GV - Tên môn] cho phần thực sự thiếu biên chế để lớp vẫn đủ 100% tiết.
+  /// - Gom gọn các dòng trùng (GV, Môn, Phân môn, Số tiết, Điểm trường) thành 1 dòng nhiều lớp.
+  static TkbPccmOptimizeResult optimizePccmAuto({
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbAssignment> existingAssignments,
+    required List<TkbGradeCurriculumRule> gradeCurricula,
+    required TkbSlotConfig slotConfig,
+    required String activeTerm,
+    bool keepGvcnOnHomeroom = true,
+    bool allowCrossSubjectAutoFill = true,
+    bool balanceOvertimeEvenly = true,
+  }) {
+    if (classes.isEmpty) {
+      return TkbPccmOptimizeResult(
+        assignments: const [],
+        updatedTeachers: teachers,
+        updatedGradeCurricula: gradeCurricula,
+        teacherSummaries: const [],
+        totalRequiredPeriods: 0,
+        mainSubjectPeriods: 0,
+        crossSubjectPeriods: 0,
+        placeholderPeriods: 0,
+        beforeRowCount: existingAssignments.length,
+      );
+    }
+
+    // 0a. Tự suy luận môn chính cho GV chưa khai báo từ PCCM hiện có
+    final inferredTeachers = inferMainSubjectsFromAssignments(
+      teachers: teachers,
+      assignments: existingAssignments,
+      classes: classes,
+      activeTerm: activeTerm,
+    );
+    final workingTeachers = List<TkbTeacherItem>.from(inferredTeachers);
+
+    // 0b. Tự nạp định mức GDPT 2018 cho các khối chưa có rule
+    final ruleByGrade = <String, TkbGradeCurriculumRule>{
+      for (final r in gradeCurricula) r.grade.trim(): r,
+    };
+    final updatedCurricula = List<TkbGradeCurriculumRule>.from(gradeCurricula);
+    for (final c in classes) {
+      final g = c.grade.trim();
+      if (g.isNotEmpty && !ruleByGrade.containsKey(g)) {
+        final preset = TkbGradeCurriculumRule.presetGdpt2018(g);
+        ruleByGrade[g] = preset;
+        updatedCurricula.add(preset);
+      }
+    }
+    updatedCurricula.sort((a, b) => a.grade.compareTo(b.grade));
+
+    final realTeachers =
+        workingTeachers.where((t) => !t.isPlaceholder).toList();
+    final teacherLoads = <String, int>{for (final t in workingTeachers) t.id: 0};
+    final teacherGrades = <String, Set<String>>{};
+    final teacherCampuses = <String, Set<String>>{};
+
+    // Sắp xếp lớp theo Khối -> Điểm trường -> Tên lớp
+    final sortedClasses = List<TkbClassItem>.from(classes)
+      ..sort((a, b) {
+        final cg = a.grade.compareTo(b.grade);
+        if (cg != 0) return cg;
+        final cc = a.campus.compareTo(b.campus);
+        if (cc != 0) return cc;
+        return a.name.compareTo(b.name);
+      });
+
+    // 1. Xây dựng danh sách toàn bộ nhu cầu (class, subject, subSubject, periods) theo định mức khối
+    final demands = <({
+      TkbClassItem cls,
+      String subject,
+      String subSubject,
+      int periods,
+    })>[];
+
+    for (final cls in sortedClasses) {
+      final rule = ruleByGrade[cls.grade.trim()];
+      if (rule == null) continue;
+      final seenKeys = <String>{};
+      final allKeys = <String>{
+        ...rule.subjectPeriods.keys,
+        ...(rule.subjectPeriodsByTerm[activeTerm]?.keys ?? const []),
+      };
+      for (final rawSub in allKeys) {
+        final exp = rule.expectedPeriodsForSubject(rawSub, activeTerm);
+        if (exp == null || exp <= 0) continue;
+        final ck = tkbCurriculumItemKey(rawSub);
+        if (!seenKeys.add(ck)) continue;
+        if (slotConfig.enableChaoCo && ck == 'hdtn::chaoco') continue;
+        if (slotConfig.enableShl && ck == 'hdtn::shl') continue;
+        final sp = tkbSplitCurriculumLabel(rawSub);
+        demands.add((
+          cls: cls,
+          subject: sp.subject,
+          subSubject: sp.subSubject,
+          periods: exp,
+        ));
+      }
+    }
+
+    // Ưu tiên phân bổ các môn nhiều tiết/tuần trước (Toán, Văn, Anh, KHTN...) rồi đến môn ít tiết
+    demands.sort((a, b) {
+      final cp = b.periods.compareTo(a.periods);
+      if (cp != 0) return cp;
+      final cg = a.cls.grade.compareTo(b.cls.grade);
+      if (cg != 0) return cg;
+      final cc = a.cls.campus.compareTo(b.cls.campus);
+      if (cc != 0) return cc;
+      return a.cls.name.compareTo(b.cls.name);
+    });
+
+    final allocated = <({
+      TkbClassItem cls,
+      TkbTeacherItem teacher,
+      String subject,
+      String subSubject,
+      int periods,
+      int tier, // 1-2 = main, 3 = cross, 4 = placeholder
+    })>[];
+
+    bool matchesMain(TkbTeacherItem t, String subject, String subSubject) {
+      if (t.mainSubject.trim().isEmpty) return false;
+      if (tkbCanonicalSubjectKey(t.mainSubject) !=
+          tkbCanonicalSubjectKey(subject)) {
+        return false;
+      }
+      final wantSub = subSubject.trim().toLowerCase();
+      final tSub = t.mainSubSubject.trim().toLowerCase();
+      if (wantSub.isNotEmpty && tSub.isNotEmpty && tSub != wantSub) {
+        return false;
+      }
+      return true;
+    }
+
+    bool matchesCross(TkbTeacherItem t, String subject, String subSubject) {
+      final ck = tkbCanonicalSubjectKey(subject);
+      final ik = tkbCurriculumItemKey(subject, subSubject);
+      for (final cs in t.crossSubjects) {
+        if (tkbCurriculumItemKey(cs) == ik ||
+            tkbCanonicalSubjectKey(cs) == ck) {
+          return true;
+        }
+      }
+      return false;
+    }
+
+    bool isMinorCrossSubject(String subject) {
+      final k = tkbCanonicalSubjectKey(subject);
+      return k == 'hdtn' ||
+          k == 'gddp' ||
+          k == 'gdcd' ||
+          k == 'daoduc' ||
+          k == 'congnghe' ||
+          k == 'tnxh';
+    }
+
+    TkbTeacherItem? pickBest({
+      required List<TkbTeacherItem> pool,
+      required TkbClassItem cls,
+      required int need,
+      required bool overtimeMode,
+    }) {
+      final eligible = pool.where((t) {
+        final cur = teacherLoads[t.id] ?? 0;
+        final cap =
+            overtimeMode ? t.effectiveOvertimeCap : t.effectiveStandardPeriods;
+        return cur + need <= cap;
+      }).toList();
+      if (eligible.isEmpty) return null;
+
+      eligible.sort((a, b) {
+        // 1. Ưu tiên GVCN dạy lớp mình chủ nhiệm
+        if (keepGvcnOnHomeroom) {
+          final aH = cls.homeroomTeacherId == a.id ? 0 : 1;
+          final bH = cls.homeroomTeacherId == b.id ? 0 : 1;
+          if (aH != bH) return aH.compareTo(bH);
+        }
+        // 2. Trong chế độ tăng giờ cân bằng -> ưu tiên người tăng giờ ít nhất
+        if (overtimeMode && balanceOvertimeEvenly) {
+          final aOt = (teacherLoads[a.id] ?? 0) - a.effectiveStandardPeriods;
+          final bOt = (teacherLoads[b.id] ?? 0) - b.effectiveStandardPeriods;
+          if (aOt != bOt) return aOt.compareTo(bOt);
+        }
+        // 3. Khối ưu tiên khớp lớp
+        final aPref = a.preferredGrades.isEmpty
+            ? 1
+            : (a.preferredGrades.contains(cls.grade) ? 0 : 2);
+        final bPref = b.preferredGrades.isEmpty
+            ? 1
+            : (b.preferredGrades.contains(cls.grade) ? 0 : 2);
+        if (aPref != bPref) return aPref.compareTo(bPref);
+        // 4. Gom cùng khối (ít giáo án nhất)
+        final aSameG = (teacherGrades[a.id]?.contains(cls.grade) ?? false) ? 0 : 1;
+        final bSameG = (teacherGrades[b.id]?.contains(cls.grade) ?? false) ? 0 : 1;
+        if (aSameG != bSameG) return aSameG.compareTo(bSameG);
+        // 5. Gom cùng điểm trường
+        final aSameC = (teacherCampuses[a.id]?.contains(cls.campus) ?? false) ? 0 : 1;
+        final bSameC = (teacherCampuses[b.id]?.contains(cls.campus) ?? false) ? 0 : 1;
+        if (aSameC != bSameC) return aSameC.compareTo(bSameC);
+        // 6. Cân bằng tỷ lệ tải so với định mức chuẩn
+        final aRatio = (teacherLoads[a.id] ?? 0) / max(1, a.effectiveStandardPeriods);
+        final bRatio = (teacherLoads[b.id] ?? 0) / max(1, b.effectiveStandardPeriods);
+        return aRatio.compareTo(bRatio);
+      });
+      return eligible.first;
+    }
+
+    void assignItem(
+      ({TkbClassItem cls, String subject, String subSubject, int periods}) d,
+      TkbTeacherItem t,
+      int tier,
+    ) {
+      allocated.add((
+        cls: d.cls,
+        teacher: t,
+        subject: d.subject,
+        subSubject: d.subSubject,
+        periods: d.periods,
+        tier: tier,
+      ));
+      teacherLoads[t.id] = (teacherLoads[t.id] ?? 0) + d.periods;
+      teacherGrades.putIfAbsent(t.id, () => <String>{}).add(d.cls.grade);
+      teacherCampuses.putIfAbsent(t.id, () => <String>{}).add(d.cls.campus);
+    }
+
+    // Vòng 1: Môn chính trong chuẩn
+    final afterTier1 = <({
+      TkbClassItem cls,
+      String subject,
+      String subSubject,
+      int periods,
+    })>[];
+    for (final d in demands) {
+      final pool = realTeachers
+          .where((t) => matchesMain(t, d.subject, d.subSubject))
+          .toList();
+      final picked = pickBest(
+        pool: pool,
+        cls: d.cls,
+        need: d.periods,
+        overtimeMode: false,
+      );
+      if (picked != null) {
+        assignItem(d, picked, 1);
+      } else {
+        afterTier1.add(d);
+      }
+    }
+
+    // Vòng 2: Môn chính tăng giờ hợp lý (chia đều)
+    final afterTier2 = <({
+      TkbClassItem cls,
+      String subject,
+      String subSubject,
+      int periods,
+    })>[];
+    for (final d in afterTier1) {
+      final pool = realTeachers
+          .where((t) => matchesMain(t, d.subject, d.subSubject))
+          .toList();
+      final picked = pickBest(
+        pool: pool,
+        cls: d.cls,
+        need: d.periods,
+        overtimeMode: true,
+      );
+      if (picked != null) {
+        assignItem(d, picked, 2);
+      } else {
+        afterTier2.add(d);
+      }
+    }
+
+    // Vòng 3: Kiêm nhiệm / Môn phụ cho GV còn thiếu định mức chuẩn
+    final afterTier3 = <({
+      TkbClassItem cls,
+      String subject,
+      String subSubject,
+      int periods,
+    })>[];
+    if (allowCrossSubjectAutoFill) {
+      for (final d in afterTier2) {
+        final crossPool = realTeachers
+            .where((t) => matchesCross(t, d.subject, d.subSubject))
+            .toList();
+        var picked = pickBest(
+          pool: crossPool,
+          cls: d.cls,
+          need: d.periods,
+          overtimeMode: false,
+        );
+        if (picked == null && isMinorCrossSubject(d.subject)) {
+          picked = pickBest(
+            pool: realTeachers,
+            cls: d.cls,
+            need: d.periods,
+            overtimeMode: false,
+          );
+        }
+        picked ??= pickBest(
+          pool: crossPool,
+          cls: d.cls,
+          need: d.periods,
+          overtimeMode: true,
+        );
+        if (picked != null) {
+          assignItem(d, picked, 3);
+        } else {
+          afterTier3.add(d);
+        }
+      }
+    } else {
+      afterTier3.addAll(afterTier2);
+    }
+
+    // Vòng 4: Tạo [Chờ GV - Tên môn] cho phần thực sự thiếu biên chế
+    final placeholderByKey = <String, TkbTeacherItem>{
+      for (final t in workingTeachers.where((x) => x.isPlaceholder))
+        tkbCurriculumItemKey(t.mainSubject, t.mainSubSubject): t,
+    };
+    for (final d in afterTier3) {
+      final itemKey = tkbCurriculumItemKey(d.subject, d.subSubject);
+      var ph = placeholderByKey[itemKey];
+      if (ph == null) {
+        final disp = tkbFormatSubjectDisplay(d.subject, d.subSubject);
+        ph = TkbTeacherItem(
+          id: 'ph_${itemKey.replaceAll(RegExp(r'[^a-z0-9]'), '_')}',
+          name: '[Chờ GV - $disp]',
+          mainSubject: d.subject,
+          mainSubSubject: d.subSubject,
+          standardPeriodsPerWeek: tkbDefaultStandardPeriodsForGrade(d.cls.grade),
+          isPlaceholder: true,
+        );
+        placeholderByKey[itemKey] = ph;
+        workingTeachers.add(ph);
+      }
+      assignItem(d, ph, 4);
+    }
+
+    // Gom gọn các dòng trùng (GV, Môn, Phân môn, Số tiết, Điểm trường) thành 1 dòng nhiều lớp
+    final grouped = <String, List<({
+      TkbClassItem cls,
+      TkbTeacherItem teacher,
+      String subject,
+      String subSubject,
+      int periods,
+      int tier,
+    })>>{};
+    int mainP = 0;
+    int crossP = 0;
+    int phP = 0;
+    for (final item in allocated) {
+      if (item.tier <= 2) {
+        mainP += item.periods;
+      } else if (item.tier == 3) {
+        crossP += item.periods;
+      } else {
+        phP += item.periods;
+      }
+      final gKey =
+          '${item.teacher.id}|${item.subject}|${item.subSubject}|${item.periods}|${item.cls.campus}';
+      grouped.putIfAbsent(gKey, () => []).add(item);
+    }
+
+    final mergedAssignments = <TkbAssignment>[];
+    int seq = 0;
+    for (final list in grouped.values) {
+      final first = list.first;
+      seq++;
+      final clsList = list.map((e) => e.cls).toList()
+        ..sort((a, b) => a.name.compareTo(b.name));
+      mergedAssignments.add(TkbAssignment(
+        id: 'opt_${DateTime.now().millisecondsSinceEpoch}_$seq',
+        teacherId: first.teacher.id,
+        teacherName: first.teacher.name,
+        subject: first.subject,
+        subSubject: first.subSubject,
+        classIds: clsList.map((c) => c.id).toList(),
+        classNames: clsList.map((c) => c.name).toList(),
+        periodsPerWeek: first.periods,
+        campus: first.cls.campus,
+      ));
+    }
+    mergedAssignments.sort((a, b) {
+      final ct = tkbCleanTeacherName(a.teacherName)
+          .compareTo(tkbCleanTeacherName(b.teacherName));
+      if (ct != 0) return ct;
+      return a.displaySubject.compareTo(b.displaySubject);
+    });
+
+    // Tổng hợp tải từng GV để hiển thị cho BGH duyệt
+    final subsByTeacher = <String, Set<String>>{};
+    final classesByTeacher = <String, Set<String>>{};
+    for (final item in allocated) {
+      subsByTeacher
+          .putIfAbsent(item.teacher.id, () => <String>{})
+          .add(tkbGridSubjectLabel(item.subject, item.subSubject));
+      classesByTeacher
+          .putIfAbsent(item.teacher.id, () => <String>{})
+          .add(item.cls.id);
+    }
+    final summaries = <TkbTeacherLoadSummary>[];
+    for (final t in workingTeachers) {
+      final load = teacherLoads[t.id] ?? 0;
+      if (load == 0 && t.isPlaceholder) continue;
+      summaries.add(TkbTeacherLoadSummary(
+        teacherId: t.id,
+        teacherName: tkbCleanTeacherName(t.name),
+        periods: load,
+        standardPeriods: t.effectiveStandardPeriods,
+        overtimeCap: t.effectiveOvertimeCap,
+        distinctGrades: teacherGrades[t.id]?.length ?? 0,
+        classCount: classesByTeacher[t.id]?.length ?? 0,
+        subjectsSummary: (subsByTeacher[t.id]?.toList() ?? const []).join(', '),
+        isPlaceholder: t.isPlaceholder,
+      ));
+    }
+    summaries.sort((a, b) {
+      if (a.isPlaceholder != b.isPlaceholder) {
+        return a.isPlaceholder ? 1 : -1;
+      }
+      return b.periods.compareTo(a.periods);
+    });
+
+    return TkbPccmOptimizeResult(
+      assignments: mergedAssignments,
+      updatedTeachers: workingTeachers,
+      updatedGradeCurricula: updatedCurricula,
+      teacherSummaries: summaries,
+      totalRequiredPeriods: mainP + crossP + phP,
+      mainSubjectPeriods: mainP,
+      crossSubjectPeriods: crossP,
+      placeholderPeriods: phP,
+      beforeRowCount: existingAssignments.length,
+    );
   }
 }
