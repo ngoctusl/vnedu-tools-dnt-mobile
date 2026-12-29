@@ -133,6 +133,75 @@ class TimetableSolverService {
   }
 
   /// Thuật toán xếp TKB đa khởi tạo (Multi-start MCV + Soft-Penalty Optimization).
+  /// Đối soát PCCM hiện tại với Định mức số tiết môn học & tổng tiết theo từng Khối.
+  static List<String> auditGradeCurricula({
+    required List<TkbClassItem> classes,
+    required List<TkbAssignment> assignments,
+    required List<TkbGradeCurriculumRule> gradeCurricula,
+    required TkbSlotConfig slotConfig,
+    required String activeTerm,
+  }) {
+    if (gradeCurricula.isEmpty || classes.isEmpty) return const [];
+    final ruleByGrade = <String, TkbGradeCurriculumRule>{
+      for (final r in gradeCurricula) r.grade.trim(): r,
+    };
+    final issues = <String>[];
+    final fixedPerClass = (slotConfig.enableChaoCo ? 1 : 0) +
+        (slotConfig.enableShl ? 1 : 0);
+
+    for (final cls in classes) {
+      final rule = ruleByGrade[cls.grade.trim()];
+      if (rule == null) continue;
+
+      // Gom tổng số tiết theo môn mẹ (tự cộng gộp các phân môn con như Lí + Hóa + Sinh vào KHTN)
+      final assignedByParentSub = <String, int>{};
+      final originalSubName = <String, String>{};
+      int totalAssigned = fixedPerClass;
+
+      for (final a in assignments) {
+        final eff = a.effectivePeriodsForTerm(activeTerm);
+        if (eff <= 0) continue;
+        final targets = a.resolveClasses(classes);
+        if (!targets.any((c) => c.id == cls.id)) continue;
+        final subKey = a.subject.trim().toLowerCase();
+        assignedByParentSub[subKey] = (assignedByParentSub[subKey] ?? 0) + eff;
+        originalSubName.putIfAbsent(subKey, () => a.subject.trim());
+        totalAssigned += eff;
+      }
+
+      // Kiểm tra từng môn quy định trong khối
+      final checkedKeys = <String>{};
+      final allConfiguredSubs = <String>{
+        ...rule.subjectPeriods.keys,
+        ...(rule.subjectPeriodsByTerm[activeTerm]?.keys ?? const []),
+      };
+      for (final sub in allConfiguredSubs) {
+        final exp = rule.expectedPeriodsForSubject(sub, activeTerm);
+        if (exp == null) continue;
+        final k = sub.trim().toLowerCase();
+        if (!checkedKeys.add(k)) continue;
+        final actual = assignedByParentSub[k] ?? 0;
+        if (actual > exp) {
+          issues.add(
+            'Lớp ${cls.name} (Khối ${cls.grade}): môn $sub đang phân công $actual/$exp tiết (dư ${actual - exp} tiết).',
+          );
+        } else if (actual < exp) {
+          issues.add(
+            'Lớp ${cls.name} (Khối ${cls.grade}): môn $sub đang phân công $actual/$exp tiết (thiếu ${exp - actual} tiết).',
+          );
+        }
+      }
+
+      if (rule.maxTotalPeriodsPerWeek > 0 &&
+          totalAssigned > rule.maxTotalPeriodsPerWeek) {
+        issues.add(
+          'Lớp ${cls.name} (Khối ${cls.grade}): tổng $totalAssigned/${rule.maxTotalPeriodsPerWeek} tiết/tuần (vượt định mức khối ${totalAssigned - rule.maxTotalPeriodsPerWeek} tiết).',
+        );
+      }
+    }
+    return issues;
+  }
+
   static TimetableSolveResult solve({
     required List<TkbClassItem> classes,
     required List<TkbTeacherItem> teachers,
@@ -141,6 +210,7 @@ class TimetableSolverService {
     required TkbConstraintConfig constraints,
     required List<TkbTeacherRule> teacherRules,
     required List<TkbSharedResourceRule> resourceRules,
+    List<TkbGradeCurriculumRule> gradeCurricula = const [],
     String activeTerm = 'hk1',
     int attempts = 10,
   }) {
@@ -231,16 +301,42 @@ class TimetableSolverService {
       }
     }
 
+    // 1b. Đối soát định mức môn học & tổng tiết theo Khối
+    final gradeRuleByGrade = <String, TkbGradeCurriculumRule>{
+      for (final r in gradeCurricula) r.grade.trim(): r,
+    };
+    preWarnings.addAll(auditGradeCurricula(
+      classes: classes,
+      assignments: assignments,
+      gradeCurricula: gradeCurricula,
+      slotConfig: slotConfig,
+      activeTerm: activeTerm,
+    ));
+
     // 2. Mở rộng PCCM thành các đơn vị tiết dạy (_TeachUnit)
     final units = <_TeachUnit>[];
     final teacherWeeklyAssigned = <String, int>{};
     final classWeeklyAssigned = <String, int>{};
+    final classSubScheduled = <String, int>{};
 
     for (final a in assignments) {
-      final effectivePeriods = a.effectivePeriodsForTerm(activeTerm);
-      if (effectivePeriods <= 0) continue;
+      final baseEffective = a.effectivePeriodsForTerm(activeTerm);
+      if (baseEffective <= 0) continue;
       final targetClasses = a.resolveClasses(classes);
       for (final cls in targetClasses) {
+        int effectivePeriods = baseEffective;
+        if (constraints.enforceGradeCurriculumCap) {
+          final gRule = gradeRuleByGrade[cls.grade.trim()];
+          final exp = gRule?.expectedPeriodsForSubject(a.subject, activeTerm);
+          if (exp != null) {
+            final csKey = '${cls.id}|${a.subject.trim().toLowerCase()}';
+            final already = classSubScheduled[csKey] ?? 0;
+            final remain = (exp - already).clamp(0, baseEffective).toInt();
+            effectivePeriods = remain;
+            classSubScheduled[csKey] = already + effectivePeriods;
+            if (effectivePeriods <= 0) continue;
+          }
+        }
         final effectiveCampus =
             a.campus.trim().isNotEmpty ? a.campus.trim() : cls.campus;
         final doubles = constraints.preferDoublePeriods

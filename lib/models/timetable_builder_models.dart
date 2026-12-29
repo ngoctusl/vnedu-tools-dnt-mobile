@@ -827,6 +827,146 @@ class TkbSharedResourceRule {
       );
 }
 
+
+/// Định mức số tiết môn học & tổng số tiết/tuần theo từng Khối học (VD: Khối 6, 7, 8, 9).
+class TkbGradeCurriculumRule {
+  final String grade; // VD: '6', '7', '8', '9'
+  final int maxTotalPeriodsPerWeek; // 0 = không giới hạn (đã gồm Chào cờ + SHL)
+  final Map<String, int> subjectPeriods; // Môn học (môn mẹ) -> số tiết mặc định/tuần
+  final Map<String, Map<String, int>> subjectPeriodsByTerm; // termKey -> {môn -> tiết}
+
+  const TkbGradeCurriculumRule({
+    required this.grade,
+    this.maxTotalPeriodsPerWeek = 29,
+    this.subjectPeriods = const {},
+    this.subjectPeriodsByTerm = const {},
+  });
+
+  /// Trả về số tiết quy định của môn (môn mẹ) theo kì đang chọn, hoặc null nếu không ràng buộc.
+  int? expectedPeriodsForSubject(String subject, String termKey) {
+    final target = subject.trim().toLowerCase();
+    if (target.isEmpty) return null;
+
+    int? findInMap(Map<String, int>? mp) {
+      if (mp == null || mp.isEmpty) return null;
+      for (final e in mp.entries) {
+        if (e.key.trim().toLowerCase() == target) return e.value;
+      }
+      return null;
+    }
+
+    if (termKey != 'all') {
+      final direct = findInMap(subjectPeriodsByTerm[termKey]);
+      if (direct != null) return direct;
+      if (termKey.startsWith('hk1_')) {
+        final h1 = findInMap(subjectPeriodsByTerm['hk1']);
+        if (h1 != null) return h1;
+      }
+      if (termKey.startsWith('hk2_')) {
+        final h2 = findInMap(subjectPeriodsByTerm['hk2']);
+        if (h2 != null) return h2;
+      }
+    }
+    return findInMap(subjectPeriods);
+  }
+
+  /// Tổng số tiết các môn đã quy định cho kì đang chọn (chưa gồm Chào cờ/SHL cố định).
+  int sumConfiguredSubjects(String termKey) {
+    final keys = <String>{...subjectPeriods.keys};
+    if (termKey != 'all') {
+      keys.addAll(subjectPeriodsByTerm[termKey]?.keys ?? const []);
+      if (termKey.startsWith('hk1_')) {
+        keys.addAll(subjectPeriodsByTerm['hk1']?.keys ?? const []);
+      }
+      if (termKey.startsWith('hk2_')) {
+        keys.addAll(subjectPeriodsByTerm['hk2']?.keys ?? const []);
+      }
+    }
+    int sum = 0;
+    for (final k in keys) {
+      sum += expectedPeriodsForSubject(k, termKey) ?? 0;
+    }
+    return sum;
+  }
+
+  TkbGradeCurriculumRule copyWith({
+    String? grade,
+    int? maxTotalPeriodsPerWeek,
+    Map<String, int>? subjectPeriods,
+    Map<String, Map<String, int>>? subjectPeriodsByTerm,
+  }) {
+    return TkbGradeCurriculumRule(
+      grade: grade ?? this.grade,
+      maxTotalPeriodsPerWeek:
+          maxTotalPeriodsPerWeek ?? this.maxTotalPeriodsPerWeek,
+      subjectPeriods: subjectPeriods ?? this.subjectPeriods,
+      subjectPeriodsByTerm: subjectPeriodsByTerm ?? this.subjectPeriodsByTerm,
+    );
+  }
+
+  /// Mẫu chuẩn GDPT 2018 cấp THCS (Khối 6-9): 29 tiết/tuần (đã gồm 2 tiết Chào cờ + SHL).
+  factory TkbGradeCurriculumRule.presetGdpt2018(String grade) {
+    final g = grade.trim();
+    final isGrade9 = g == '9';
+    return TkbGradeCurriculumRule(
+      grade: g,
+      maxTotalPeriodsPerWeek: isGrade9 ? 30 : 29,
+      subjectPeriods: {
+        'Toán': 4,
+        'Ngữ văn': 4,
+        'Tiếng Anh': 3,
+        'Khoa học tự nhiên': 4,
+        'Lịch sử và Địa lí': 3,
+        'GDCD': 1,
+        'Tin học': 1,
+        'Công nghệ': 1,
+        'Giáo dục thể chất': 2,
+        'Nghệ thuật': 2,
+        'Nội dung GD địa phương': 1,
+        'Hoạt động trải nghiệm': 1,
+      },
+      subjectPeriodsByTerm: const {},
+    );
+  }
+
+  Map<String, dynamic> toJson() => {
+        'grade': grade,
+        'maxTotalPeriodsPerWeek': maxTotalPeriodsPerWeek,
+        'subjectPeriods': subjectPeriods,
+        'subjectPeriodsByTerm': subjectPeriodsByTerm,
+      };
+
+  factory TkbGradeCurriculumRule.fromJson(Map<String, dynamic> j) {
+    final sp = <String, int>{};
+    if (j['subjectPeriods'] is Map) {
+      (j['subjectPeriods'] as Map).forEach((k, v) {
+        final iv = (v as num?)?.toInt();
+        if (iv != null) sp[k.toString()] = iv;
+      });
+    }
+    final sbt = <String, Map<String, int>>{};
+    if (j['subjectPeriodsByTerm'] is Map) {
+      (j['subjectPeriodsByTerm'] as Map).forEach((tk, tv) {
+        if (tv is Map) {
+          final inner = <String, int>{};
+          tv.forEach((sk, sv) {
+            final iv = (sv as num?)?.toInt();
+            if (iv != null) inner[sk.toString()] = iv;
+          });
+          sbt[tk.toString()] = inner;
+        }
+      });
+    }
+    return TkbGradeCurriculumRule(
+      grade: (j['grade'] ?? '').toString(),
+      maxTotalPeriodsPerWeek:
+          ((j['maxTotalPeriodsPerWeek'] as num?)?.toInt() ?? 29).clamp(0, 45).toInt(),
+      subjectPeriods: sp,
+      subjectPeriodsByTerm: sbt,
+    );
+  }
+}
+
 class TkbConstraintConfig {
   final bool twoCampusTravelGap; // 2 điểm trường: không xếp GV dạy 2 điểm liền tiết nhau trong 1 buổi
   final bool preferDoublePeriods; // Ưu tiên ghép tiết đôi (KT 2 tiết / thực hành / Văn-Toán)
@@ -838,7 +978,8 @@ class TkbConstraintConfig {
   final bool putExtraGradePeriodsOnSaturday; // Dồn tiết lệch khối vào sáng T7
   final bool homeroomTeachesShl; // Tự gán GVCN dạy tiết Sinh hoạt lớp
   final int defaultMaxPeriodsPerDay; // 0 = không giới hạn, mặc định 5
-  final int defaultMaxConsecutive; // 0 = không giới hạn, mặc định 4
+  final int defaultMaxConsecutive;
+  final bool enforceGradeCurriculumCap; // 0 = không giới hạn, mặc định 4
 
   const TkbConstraintConfig({
     this.twoCampusTravelGap = true,
@@ -852,6 +993,7 @@ class TkbConstraintConfig {
     this.homeroomTeachesShl = true,
     this.defaultMaxPeriodsPerDay = 5,
     this.defaultMaxConsecutive = 4,
+    this.enforceGradeCurriculumCap = false,
   });
 
   TkbConstraintConfig copyWith({
@@ -866,6 +1008,7 @@ class TkbConstraintConfig {
     bool? homeroomTeachesShl,
     int? defaultMaxPeriodsPerDay,
     int? defaultMaxConsecutive,
+    bool? enforceGradeCurriculumCap,
   }) {
     return TkbConstraintConfig(
       twoCampusTravelGap: twoCampusTravelGap ?? this.twoCampusTravelGap,
@@ -898,6 +1041,7 @@ class TkbConstraintConfig {
         'homeroomTeachesShl': homeroomTeachesShl,
         'defaultMaxPeriodsPerDay': defaultMaxPeriodsPerDay,
         'defaultMaxConsecutive': defaultMaxConsecutive,
+        'enforceGradeCurriculumCap': enforceGradeCurriculumCap,
       };
 
   factory TkbConstraintConfig.fromJson(Map<String, dynamic> j) =>
@@ -918,6 +1062,7 @@ class TkbConstraintConfig {
             (j['defaultMaxPeriodsPerDay'] as num?)?.toInt() ?? 5,
         defaultMaxConsecutive:
             (j['defaultMaxConsecutive'] as num?)?.toInt() ?? 4,
+        enforceGradeCurriculumCap: j['enforceGradeCurriculumCap'] == true,
       );
 }
 
@@ -1037,6 +1182,7 @@ class SavedTimetableBatch {
   final TkbConstraintConfig constraints;
   final List<TkbTeacherRule> teacherRules;
   final List<TkbSharedResourceRule> resourceRules;
+  final List<TkbGradeCurriculumRule> gradeCurricula;
   final List<TkbSlotEntry> entries;
   final int score;
   final List<String> warnings;
@@ -1056,6 +1202,7 @@ class SavedTimetableBatch {
     this.constraints = const TkbConstraintConfig(),
     this.teacherRules = const [],
     this.resourceRules = const [],
+    this.gradeCurricula = const [],
     this.entries = const [],
     this.score = 0,
     this.warnings = const [],
@@ -1076,6 +1223,7 @@ class SavedTimetableBatch {
     TkbConstraintConfig? constraints,
     List<TkbTeacherRule>? teacherRules,
     List<TkbSharedResourceRule>? resourceRules,
+    List<TkbGradeCurriculumRule>? gradeCurricula,
     List<TkbSlotEntry>? entries,
     int? score,
     List<String>? warnings,
@@ -1095,6 +1243,7 @@ class SavedTimetableBatch {
       constraints: constraints ?? this.constraints,
       teacherRules: teacherRules ?? this.teacherRules,
       resourceRules: resourceRules ?? this.resourceRules,
+      gradeCurricula: gradeCurricula ?? this.gradeCurricula,
       entries: entries ?? this.entries,
       score: score ?? this.score,
       warnings: warnings ?? this.warnings,
@@ -1116,6 +1265,7 @@ class SavedTimetableBatch {
         'constraints': constraints.toJson(),
         'teacherRules': teacherRules.map((e) => e.toJson()).toList(),
         'resourceRules': resourceRules.map((e) => e.toJson()).toList(),
+        'gradeCurricula': gradeCurricula.map((e) => e.toJson()).toList(),
         'entries': entries.map((e) => e.toJson()).toList(),
         'score': score,
         'warnings': warnings,

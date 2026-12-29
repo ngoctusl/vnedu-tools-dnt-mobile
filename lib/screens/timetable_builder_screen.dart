@@ -38,6 +38,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   TkbConstraintConfig _constraints = const TkbConstraintConfig();
   List<TkbTeacherRule> _teacherRules = [];
   List<TkbSharedResourceRule> _resourceRules = [];
+  List<TkbGradeCurriculumRule> _gradeCurricula = [];
   List<TkbSlotEntry> _entries = [];
   int _lastScore = 0;
   int _lastPlaced = 0;
@@ -109,6 +110,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     _constraints = b.constraints;
     _teacherRules = List<TkbTeacherRule>.from(b.teacherRules);
     _resourceRules = List<TkbSharedResourceRule>.from(b.resourceRules);
+    _gradeCurricula = List<TkbGradeCurriculumRule>.from(b.gradeCurricula);
     _entries = List<TkbSlotEntry>.from(b.entries);
     _lastScore = b.score;
     _lastPlaced = b.entries.length;
@@ -137,6 +139,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       constraints: _constraints,
       teacherRules: _teacherRules,
       resourceRules: _resourceRules,
+      gradeCurricula: _gradeCurricula,
       entries: _entries,
       score: _lastScore,
       warnings: _warnings,
@@ -313,6 +316,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         constraints: _constraints,
         teacherRules: _teacherRules,
         resourceRules: _resourceRules,
+        gradeCurricula: _gradeCurricula,
         activeTerm: _activeTerm,
       );
       if (!mounted) return;
@@ -399,6 +403,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       constraints: _constraints,
       teacherRules: List<TkbTeacherRule>.from(_teacherRules),
       resourceRules: List<TkbSharedResourceRule>.from(_resourceRules),
+      gradeCurricula: List<TkbGradeCurriculumRule>.from(_gradeCurricula),
       entries: List<TkbSlotEntry>.from(_entries),
       score: _lastScore,
       warnings: List<String>.from(_warnings),
@@ -1306,6 +1311,158 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     },
                   ),
                 ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 8),
+
+        // NHÓM 5: ĐỊNH MỨC SỐ TIẾT MÔN HỌC & TỔNG TIẾT THEO KHỐI
+        Card(
+          margin: EdgeInsets.zero,
+          child: ExpansionTile(
+            leading: const Icon(Icons.school_rounded, color: Color(0xFF0284C7)),
+            title: Text(
+              '5. Định mức số tiết theo Khối học (${_gradeCurricula.length})',
+              style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+            ),
+            subtitle: const Text(
+              'Quy định số tiết từng môn & tổng tiết/tuần cho từng khối (6, 7, 8, 9...)',
+              style: TextStyle(fontSize: 11.5),
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            children: [
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text('Chặn không xếp vượt định mức môn của khối',
+                    style:
+                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                subtitle: const Text(
+                  'Bật = tự cắt phần tiết dư khi xếp; Tắt = chỉ cảnh báo để bạn tự chỉnh',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.enforceGradeCurriculumCap,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(enforceGradeCurriculumCap: v));
+                  await _persistDraft();
+                },
+              ),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: [
+                  FilledButton.tonalIcon(
+                    onPressed: () async {
+                      final targetGrades = _allGrades.isNotEmpty
+                          ? _allGrades
+                          : ['6', '7', '8', '9'];
+                      setState(() {
+                        for (final g in targetGrades) {
+                          if (!_gradeCurricula.any((r) => r.grade == g)) {
+                            _gradeCurricula.add(
+                                TkbGradeCurriculumRule.presetGdpt2018(g));
+                          }
+                        }
+                        _gradeCurricula
+                            .sort((a, b) => a.grade.compareTo(b.grade));
+                      });
+                      await _persistDraft();
+                      _toast(
+                          'Đã nạp khung định mức GDPT 2018 cho ${targetGrades.length} khối.');
+                    },
+                    icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                    label: const Text('Nạp chuẩn GDPT 2018',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                  OutlinedButton.icon(
+                    onPressed: () => _showGradeCurriculumEditorSheet(),
+                    icon: const Icon(Icons.add_rounded, size: 16),
+                    label: const Text('Thêm / Sửa khối',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              if (_gradeCurricula.isEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 6),
+                  child: Text(
+                    'Chưa thiết lập định mức khối. Bấm "Nạp chuẩn GDPT 2018" để tự tạo cho các khối hiện có rồi chỉnh lại theo trường bạn.',
+                    style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  ),
+                ),
+              for (final gr in _gradeCurricula)
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  onTap: () => _showGradeCurriculumEditorSheet(editing: gr),
+                  title: Text(
+                    'Khối ${gr.grade} • Tối đa ${gr.maxTotalPeriodsPerWeek == 0 ? "KGH" : "${gr.maxTotalPeriodsPerWeek} tiết/tuần"}',
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: Text(
+                    '${gr.subjectPeriods.length} môn quy định (${gr.sumConfiguredSubjects(_activeTerm)}t môn học + cố định)',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        icon: const Icon(Icons.edit_rounded, size: 18),
+                        onPressed: () =>
+                            _showGradeCurriculumEditorSheet(editing: gr),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.delete_outline_rounded,
+                            size: 19, color: Colors.redAccent),
+                        onPressed: () async {
+                          setState(() => _gradeCurricula
+                              .removeWhere((x) => x.grade == gr.grade));
+                          await _persistDraft();
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              Builder(builder: (_) {
+                final issues = TimetableSolverService.auditGradeCurricula(
+                  classes: _classes,
+                  assignments: _assignments,
+                  gradeCurricula: _gradeCurricula,
+                  slotConfig: _slotConfig,
+                  activeTerm: _activeTerm,
+                );
+                if (issues.isEmpty) return const SizedBox.shrink();
+                return Container(
+                  width: double.infinity,
+                  margin: const EdgeInsets.only(top: 8),
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: Colors.amber.withValues(alpha: isDark ? 0.16 : 0.14),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(
+                        color: Colors.amber.withValues(alpha: 0.45)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Đối soát PCCM (${tkbTermShortLabel(_activeTerm)}): ${issues.length} chênh lệch định mức khối',
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w800),
+                      ),
+                      const SizedBox(height: 4),
+                      for (final msg in issues.take(6))
+                        Text('• $msg', style: const TextStyle(fontSize: 11.5)),
+                      if (issues.length > 6)
+                        Text('... và ${issues.length - 6} mục khác.',
+                            style: const TextStyle(fontSize: 11)),
+                    ],
+                  ),
+                );
+              }),
             ],
           ),
         ),
@@ -3527,6 +3684,248 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         periods: periods.toList()..sort(),
         reason: reasonCtrl.text.trim(),
       ));
+    });
+    await _persistDraft();
+  }
+
+  Future<void> _showGradeCurriculumEditorSheet(
+      {TkbGradeCurriculumRule? editing}) async {
+    final gradesList = _allGrades.isNotEmpty
+        ? _allGrades
+        : ['6', '7', '8', '9'];
+    String grade = editing?.grade ??
+        gradesList.firstWhere(
+          (g) => !_gradeCurricula.any((r) => r.grade == g),
+          orElse: () => gradesList.first,
+        );
+    int maxTotal = editing?.maxTotalPeriodsPerWeek ?? 29;
+    final subjectMap = Map<String, int>.from(
+      editing?.subjectPeriods ??
+          TkbGradeCurriculumRule.presetGdpt2018(grade).subjectPeriods,
+    );
+    final termOverrides = <String, Map<String, int>>{};
+    if (editing != null) {
+      editing.subjectPeriodsByTerm.forEach((k, v) {
+        termOverrides[k] = Map<String, int>.from(v);
+      });
+    }
+    String editTerm = 'default'; // 'default' | 'hk1' | 'hk2'
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final activeMap = editTerm == 'default'
+              ? subjectMap
+              : termOverrides.putIfAbsent(
+                  editTerm, () => Map<String, int>.from(subjectMap));
+          final entries = activeMap.entries.toList();
+          final totalSubPeriods =
+              entries.fold<int>(0, (s, e) => s + e.value);
+
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.82,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          editing == null
+                              ? 'Thêm định mức số tiết theo Khối'
+                              : 'Sửa định mức Khối ${editing.grade}',
+                          style: const TextStyle(
+                              fontSize: 15.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(ctx, true),
+                        child: const Text('Lưu'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: DropdownButtonFormField<String>(
+                          value: gradesList.contains(grade)
+                              ? grade
+                              : gradesList.first,
+                          isExpanded: true,
+                          decoration: const InputDecoration(
+                            labelText: 'Khối học',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                          items: [
+                            for (final g in gradesList)
+                              DropdownMenuItem(
+                                  value: g, child: Text('Khối $g')),
+                          ],
+                          onChanged: editing != null
+                              ? null
+                              : (v) {
+                                  if (v != null) setS(() => grade = v);
+                                },
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Tổng tiết tối đa/tuần',
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w700)),
+                          _miniStepper(
+                            value: maxTotal,
+                            minVal: 0,
+                            maxVal: 45,
+                            onChanged: (v) => setS(() => maxTotal = v),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      ChoiceChip(
+                        label: const Text('Mặc định',
+                            style: TextStyle(fontSize: 12)),
+                        visualDensity: VisualDensity.compact,
+                        selected: editTerm == 'default',
+                        onSelected: (_) => setS(() => editTerm = 'default'),
+                      ),
+                      const SizedBox(width: 6),
+                      ChoiceChip(
+                        label: const Text('Riêng HK1',
+                            style: TextStyle(fontSize: 12)),
+                        visualDensity: VisualDensity.compact,
+                        selected: editTerm == 'hk1',
+                        onSelected: (_) => setS(() => editTerm = 'hk1'),
+                      ),
+                      const SizedBox(width: 6),
+                      ChoiceChip(
+                        label: const Text('Riêng HK2',
+                            style: TextStyle(fontSize: 12)),
+                        visualDensity: VisualDensity.compact,
+                        selected: editTerm == 'hk2',
+                        onSelected: (_) => setS(() => editTerm = 'hk2'),
+                      ),
+                      const Spacer(),
+                      Text('Tổng: ${totalSubPeriods}t',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w800)),
+                    ],
+                  ),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: ListView.separated(
+                      itemCount: entries.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (_, i) {
+                        final e = entries[i];
+                        return ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(e.key,
+                              style: const TextStyle(
+                                  fontSize: 13, fontWeight: FontWeight.w700)),
+                          trailing: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              _miniStepper(
+                                value: e.value,
+                                minVal: 0,
+                                maxVal: 10,
+                                onChanged: (v) =>
+                                    setS(() => activeMap[e.key] = v),
+                              ),
+                              IconButton(
+                                icon: const Icon(Icons.delete_outline_rounded,
+                                    size: 18, color: Colors.redAccent),
+                                onPressed: () =>
+                                    setS(() => activeMap.remove(e.key)),
+                              ),
+                            ],
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final available = _subjects
+                            .where((s) => !activeMap.containsKey(s))
+                            .toList();
+                        if (available.isEmpty) return;
+                        String picked = available.first;
+                        final ok = await showDialog<bool>(
+                          context: ctx,
+                          builder: (dCtx) => StatefulBuilder(
+                            builder: (dCtx, setD) => AlertDialog(
+                              title: const Text('Thêm môn vào định mức khối'),
+                              content: DropdownButtonFormField<String>(
+                                value: picked,
+                                isExpanded: true,
+                                items: [
+                                  for (final s in available)
+                                    DropdownMenuItem(value: s, child: Text(s)),
+                                ],
+                                onChanged: (v) {
+                                  if (v != null) setD(() => picked = v);
+                                },
+                              ),
+                              actions: [
+                                TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dCtx, false),
+                                    child: const Text('Hủy')),
+                                FilledButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dCtx, true),
+                                    child: const Text('Thêm')),
+                              ],
+                            ),
+                          ),
+                        );
+                        if (ok == true) {
+                          setS(() => activeMap[picked] = 1);
+                        }
+                      },
+                      icon: const Icon(Icons.add_rounded, size: 16),
+                      label: const Text('Thêm môn học',
+                          style: TextStyle(fontSize: 12)),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (saved != true) return;
+    final newRule = TkbGradeCurriculumRule(
+      grade: grade,
+      maxTotalPeriodsPerWeek: maxTotal,
+      subjectPeriods: subjectMap,
+      subjectPeriodsByTerm: termOverrides,
+    );
+    setState(() {
+      _gradeCurricula.removeWhere((x) => x.grade == grade);
+      _gradeCurricula.add(newRule);
+      _gradeCurricula.sort((a, b) => a.grade.compareTo(b.grade));
     });
     await _persistDraft();
   }
