@@ -5087,6 +5087,7 @@ document.addEventListener('DOMContentLoaded', () => {
         activeOvertimeModalState = { type: 'personal', schoolRep: null, singleRep: rep, filename };
         const titleEl = document.getElementById('sdbOtModalTitle');
         if (titleEl) titleEl.textContent = '📊 Thống kê thừa giờ (SĐB cá nhân)';
+        if (sdbOtCopyBtn) { sdbOtCopyBtn.textContent = '📤 Chia sẻ'; sdbOtCopyBtn.title = 'Chia sẻ hình ảnh bảng Thống kê thừa giờ'; }
         const moneyText = (typeof sdbResTotalMoney !== 'undefined' && sdbResTotalMoney ? sdbResTotalMoney.textContent : '')?.trim() || '';
         const moneyPart = moneyText && moneyText !== '—' ? ` • Tiền TG: ${moneyText}` : '';
         const metaText = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${rep.totalTeachingAndExtra} • Định mức: ${rep.totalQuota} • Thừa giờ: ${rep.totalOvertime}${moneyPart}`;
@@ -5132,6 +5133,47 @@ document.addEventListener('DOMContentLoaded', () => {
                 ? (sdbOtPreviewWrap.querySelector('.school-ot-export-root') || sdbOtPreviewWrap.querySelector('table'))
                 : null;
             if (!targetEl) return;
+            // Riêng Thống kê thừa giờ TOÀN TRƯỜNG: xuất và chia sẻ file PDF (khổ A4 ngang đa trang sắc nét) thay vì gửi 1 ảnh dài
+            if (mode === 'school_full' && window.VnEduExcelReader?.renderDomTableToPdfBytes) {
+                const pdfName = (activeOvertimeModalState?.filename || 'Thong_ke_thua_gio_toan_truong.xlsx').replace(/\.xlsx?$/i, '.pdf');
+                try {
+                    showToast('⏳ Đang tạo file PDF Thống kê thừa giờ toàn trường...');
+                    const zoomStageEl = sdbOtPreviewWrap?.querySelector('.ot-zoom-stage');
+                    const prevZoomStr = zoomStageEl ? zoomStageEl.style.zoom : '';
+                    if (zoomStageEl) zoomStageEl.style.zoom = '1';
+                    let pdfBytes = null;
+                    try {
+                        pdfBytes = await window.VnEduExcelReader.renderDomTableToPdfBytes(targetEl);
+                    } finally {
+                        if (zoomStageEl) zoomStageEl.style.zoom = prevZoomStr;
+                    }
+                    if (pdfBytes && pdfBytes.length > 0) {
+                        if (typeof window.__dntShareFile === 'function') {
+                            const ok = await window.__dntShareFile(pdfBytes, pdfName, 'application/pdf');
+                            if (ok) {
+                                showToast('📄 Đã mở chia sẻ file PDF Thống kê thừa giờ toàn trường!');
+                                return;
+                            }
+                        } else {
+                            const blob = new Blob([pdfBytes], { type: 'application/pdf' });
+                            const url = URL.createObjectURL(blob);
+                            const a = document.createElement('a');
+                            a.href = url;
+                            a.download = pdfName;
+                            document.body.appendChild(a);
+                            a.click();
+                            a.remove();
+                            setTimeout(() => URL.revokeObjectURL(url), 1500);
+                            showToast('📄 Đã xuất file PDF Thống kê thừa giờ toàn trường!');
+                            return;
+                        }
+                    }
+                } catch (e) {
+                    console.warn('⚠️ [VnEdu Tools - DNT] Xuất/chia sẻ PDF Thừa giờ toàn trường lỗi:', e);
+                    showToast('⚠️ Lỗi tạo file PDF Thừa giờ toàn trường!', true);
+                    return;
+                }
+            }
             const pngName = (activeOvertimeModalState?.filename || (rep ? `Thong_ke_thua_gio_${(rep.teacherName || 'GiaoVien').replace(/\s+/g, '_')}.xlsx` : 'Thong_ke_thua_gio.xlsx')).replace(/\.xlsx?$/i, '.png');
             if (typeof window.__dntShareFile === 'function' && window.VnEduExcelReader?.renderDomTableToPngBlob) {
                 try {
@@ -7595,6 +7637,7 @@ document.addEventListener('DOMContentLoaded', () => {
             const modalEl = document.getElementById('sdbOvertimeModal');
             const totalMoney = schoolRep.summaryRows.reduce((s, r) => s + Math.round(r.totalMoney || 0), 0);
             if (titleEl) titleEl.textContent = '📊 Thống kê thừa giờ toàn trường';
+            if (sdbOtCopyBtn) { sdbOtCopyBtn.textContent = '📄 Chia sẻ PDF'; sdbOtCopyBtn.title = 'Xuất và chia sẻ file PDF Thống kê thừa giờ toàn trường'; }
             if (metaEl) metaEl.textContent = `${schoolRep.subtitle} • Tổng tiền TG: ${fmtMoneyShort(totalMoney)}`;
             renderOvertimeModalPreview(buildFullSchoolOvertimeHtml(schoolRep));
             if (modalEl) {
@@ -7884,6 +7927,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 const wrapEl = document.getElementById('sdbOtPreviewWrap');
                 const modalEl = document.getElementById('sdbOvertimeModal');
                 if (titleEl) titleEl.textContent = `📊 Thống kê thừa giờ — ${rep.teacherName}`;
+            if (sdbOtCopyBtn) { sdbOtCopyBtn.textContent = '📤 Chia sẻ'; sdbOtCopyBtn.title = 'Chia sẻ hình ảnh bảng Thống kê thừa giờ'; }
                 if (metaEl) metaEl.textContent = `GV: ${rep.teacherName} • ${rep.weekNums.length} tuần • Thực dạy (gồm CN/KN): ${fmtNum(rep.totalTeachingAndExtra)} • Định mức: ${fmtNum(rep.totalQuota)} • Thừa/Thiếu: ${rep.totalOvertime > 0 ? '+' : ''}${fmtNum(rep.totalOvertime)} tiết • Tiền TG: ${fmtMoneyShort(stat.totalMoney)}`;
                 renderOvertimeModalPreview(buildOvertimeHtmlTables(rep, false));
                 if (modalEl) {

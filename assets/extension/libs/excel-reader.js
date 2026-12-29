@@ -3110,6 +3110,360 @@
         return await new Promise(resolve => cv.toBlob(resolve, 'image/png'));
     }
 
+    /// Đóng gói danh sách trang ảnh JPEG thành file PDF 1.4 chuẩn (khổ A4 ngang, nhiều trang sắc nét).
+    function buildPdfFromJpegPages(pages) {
+        if (!Array.isArray(pages) || pages.length === 0) return null;
+        const enc = new TextEncoder();
+        const chunks = [];
+        let byteLen = 0;
+        const pushStr = (s) => {
+            const b = enc.encode(s);
+            chunks.push(b);
+            byteLen += b.length;
+        };
+        const pushBytes = (b) => {
+            chunks.push(b);
+            byteLen += b.length;
+        };
+
+        pushStr('%PDF-1.4\n%\xE2\xE3\xCF\xD3\n');
+        // Obj 1: Catalog, Obj 2: Pages
+        // Với mỗi trang i (0..N-1):
+        //   pageObjId    = 3 + i * 3
+        //   contentObjId = 4 + i * 3
+        //   imageObjId   = 5 + i * 3
+        const totalObjs = 2 + pages.length * 3;
+        const offsets = new Array(totalObjs + 1).fill(0);
+
+        const startObj = (id) => {
+            offsets[id] = byteLen;
+            pushStr(`${id} 0 obj\n`);
+        };
+        const endObj = () => pushStr('endobj\n');
+
+        startObj(1);
+        pushStr('<< /Type /Catalog /Pages 2 0 R >>\n');
+        endObj();
+
+        const kids = pages.map((_, i) => `${3 + i * 3} 0 R`).join(' ');
+        startObj(2);
+        pushStr(`<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>\n`);
+        endObj();
+
+        for (let i = 0; i < pages.length; i++) {
+            const pg = pages[i];
+            const pageId = 3 + i * 3;
+            const contentId = 4 + i * 3;
+            const imgId = 5 + i * 3;
+            const pw = pg.pageW.toFixed(2);
+            const ph = pg.pageH.toFixed(2);
+            const dw = pg.drawW.toFixed(2);
+            const dh = pg.drawH.toFixed(2);
+            const dx = pg.drawX.toFixed(2);
+            const dy = pg.drawY.toFixed(2);
+
+            startObj(pageId);
+            pushStr(
+                `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] ` +
+                `/Resources << /XObject << /Im0 ${imgId} 0 R >> >> /Contents ${contentId} 0 R >>\n`
+            );
+            endObj();
+
+            const contentStr = `q\n${dw} 0 0 ${dh} ${dx} ${dy} cm\n/Im0 Do\nQ\n`;
+            const contentBytes = enc.encode(contentStr);
+            startObj(contentId);
+            pushStr(`<< /Length ${contentBytes.length} >>\nstream\n`);
+            pushBytes(contentBytes);
+            pushStr('endstream\n');
+            endObj();
+
+            startObj(imgId);
+            pushStr(
+                `<< /Type /XObject /Subtype /Image /Width ${pg.pxW} /Height ${pg.pxH} ` +
+                `/ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${pg.jpegBytes.length} >>\nstream\n`
+            );
+            pushBytes(pg.jpegBytes);
+            pushStr('\nendstream\n');
+            endObj();
+        }
+
+        const xrefPos = byteLen;
+        pushStr(`xref\n0 ${totalObjs + 1}\n`);
+        pushStr('0000000000 65535 f \n');
+        for (let id = 1; id <= totalObjs; id++) {
+            pushStr(`${String(offsets[id]).padStart(10, '0')} 00000 n \n`);
+        }
+        pushStr(
+            `trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`
+        );
+
+        const out = new Uint8Array(byteLen);
+        let pos = 0;
+        for (const c of chunks) {
+            out.set(c, pos);
+            pos += c.length;
+        }
+        return out;
+    }
+
+    /// Kết xuất bảng DOM Thống kê thừa giờ toàn trường thành file PDF đa trang khổ A4 ngang sắc nét
+    /// (tự ngắt trang theo ranh giới dòng/khối GV, không cắt ngang chữ).
+    async function renderDomTableToPdfBytes(tableEl) {
+        if (!tableEl || typeof document === 'undefined') return null;
+        const tRect = tableEl.getBoundingClientRect();
+        if (!tRect || tRect.width < 10 || tRect.height < 10) return null;
+
+        const doc = tableEl.ownerDocument || document;
+        const win = doc.defaultView || window;
+        const pad = 12;
+        const wTotal = Math.ceil(tRect.width + pad * 2);
+        const hTotal = Math.ceil(tRect.height + pad * 2);
+
+        // Khổ A4 ngang (points): 841.89 x 595.28, lề 18pt, chừa 14pt chân trang
+        const PAGE_W = 841.89;
+        const PAGE_H = 595.28;
+        const MARGIN = 18;
+        const FOOTER_H = 14;
+        const PRINT_W = PAGE_W - MARGIN * 2;
+        const PRINT_H = PAGE_H - MARGIN * 2 - FOOTER_H;
+
+        const scaleToPt = PRINT_W / wTotal;
+        const maxSliceDomH = Math.max(240, Math.floor(PRINT_H / scaleToPt));
+
+        // Thu thập tất cả thành phần hiển thị (tiêu đề mục + ô bảng + ghi chú) kèm tọa độ tương đối
+        const titleItems = [];
+        tableEl.querySelectorAll('.school-ot-section-title').forEach(el => {
+            const r = el.getBoundingClientRect();
+            const text = (el.innerText || '').trim();
+            if (r.width <= 0 || r.height <= 0 || !text) return;
+            titleItems.push({
+                x: r.left - tRect.left + pad,
+                y: r.top - tRect.top + pad,
+                w: r.width,
+                h: r.height,
+                text
+            });
+        });
+
+        const cellItems = [];
+        tableEl.querySelectorAll('th, td').forEach(cell => {
+            const r = cell.getBoundingClientRect();
+            if (r.width <= 0 || r.height <= 0) return;
+            const cs = win.getComputedStyle(cell);
+            cellItems.push({
+                x: r.left - tRect.left + pad,
+                y: r.top - tRect.top + pad,
+                w: r.width,
+                h: r.height,
+                bg: cs.backgroundColor,
+                btW: cs.borderTopWidth, btC: cs.borderTopColor,
+                bbW: cs.borderBottomWidth, bbC: cs.borderBottomColor,
+                blW: cs.borderLeftWidth, blC: cs.borderLeftColor,
+                brW: cs.borderRightWidth, brC: cs.borderRightColor,
+                fontSize: Math.max(10, Math.min(16, parseFloat(cs.fontSize) || 12)),
+                isBold: cs.fontWeight === 'bold' || parseInt(cs.fontWeight, 10) >= 600,
+                color: cs.color || '#0f172a',
+                textAlign: cs.textAlign,
+                whiteSpace: cs.whiteSpace,
+                text: (cell.innerText || '').trim()
+            });
+        });
+
+        // Tìm các điểm cắt an toàn (ranh giới không đi xuyên qua ô có rowspan)
+        const candidateBreaks = new Set([0, hTotal]);
+        tableEl.querySelectorAll('tr').forEach(tr => {
+            const r = tr.getBoundingClientRect();
+            if (r.height > 0) {
+                candidateBreaks.add(Math.round(r.top - tRect.top + pad));
+                candidateBreaks.add(Math.round(r.bottom - tRect.top + pad));
+            }
+        });
+        titleItems.forEach(t => {
+            candidateBreaks.add(Math.max(0, Math.round(t.y - 6)));
+        });
+        const sortedBreaks = Array.from(candidateBreaks).sort((a, b) => a - b);
+        const isSafeBreak = (yPos) => {
+            for (let i = 0; i < cellItems.length; i++) {
+                const c = cellItems[i];
+                if (c.y + 3 < yPos && c.y + c.h - 3 > yPos) return false;
+            }
+            return true;
+        };
+        const safeBreaks = sortedBreaks.filter(y => y === 0 || y === hTotal || isSafeBreak(y));
+
+        const slices = [];
+        let curY = 0;
+        while (curY < hTotal - 2) {
+            const targetEnd = curY + maxSliceDomH;
+            if (targetEnd >= hTotal) {
+                slices.push({ y0: curY, y1: hTotal });
+                break;
+            }
+            let bestBreak = -1;
+            for (let i = safeBreaks.length - 1; i >= 0; i--) {
+                const b = safeBreaks[i];
+                if (b > curY + 80 && b <= targetEnd) {
+                    bestBreak = b;
+                    break;
+                }
+            }
+            if (bestBreak <= curY) {
+                // Fallback nếu 1 khối quá cao hơn 1 trang
+                bestBreak = Math.min(hTotal, targetEnd);
+            }
+            slices.push({ y0: curY, y1: bestBreak });
+            curY = bestBreak;
+        }
+
+        // Độ phân giải canvas sắc nét (khoảng 1800-2200px chiều ngang mỗi trang A4 ngang)
+        const targetPxW = Math.min(2200, Math.max(1500, Math.round(wTotal * 1.85)));
+        const dpr = targetPxW / wTotal;
+
+        const pdfPages = [];
+        for (let pi = 0; pi < slices.length; pi++) {
+            const sl = slices[pi];
+            const sliceH = Math.max(40, sl.y1 - sl.y0);
+            const footerDomH = Math.ceil(FOOTER_H / scaleToPt);
+            const canvasDomH = sliceH + footerDomH;
+
+            const cv = doc.createElement('canvas');
+            cv.width = Math.max(1, Math.round(wTotal * dpr));
+            cv.height = Math.max(1, Math.round(canvasDomH * dpr));
+            const ctx = cv.getContext('2d');
+            ctx.scale(dpr, dpr);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, wTotal, canvasDomH);
+
+            ctx.save();
+            ctx.beginPath();
+            ctx.rect(0, 0, wTotal, sliceH);
+            ctx.clip();
+            ctx.translate(0, -sl.y0);
+
+            // Vẽ tiêu đề mục thuộc trang này
+            for (let ti = 0; ti < titleItems.length; ti++) {
+                const t = titleItems[ti];
+                if (t.y + t.h < sl.y0 || t.y > sl.y1) continue;
+                ctx.font = 'bold 14px "Segoe UI", Arial, sans-serif';
+                ctx.fillStyle = '#0f172a';
+                ctx.textAlign = 'left';
+                ctx.textBaseline = 'middle';
+                ctx.fillText(t.text, t.x, t.y + t.h / 2, Math.max(20, wTotal - pad * 2));
+            }
+
+            // Vẽ các ô bảng thuộc trang này
+            const drawEdge = (bw, bc, x1, y1, x2, y2) => {
+                const lw = parseFloat(bw);
+                if (!lw || lw <= 0 || !bc || bc === 'rgba(0, 0, 0, 0)' || bc === 'transparent') return;
+                ctx.strokeStyle = bc;
+                ctx.lineWidth = lw;
+                ctx.beginPath();
+                ctx.moveTo(x1, y1);
+                ctx.lineTo(x2, y2);
+                ctx.stroke();
+            };
+
+            for (let ci = 0; ci < cellItems.length; ci++) {
+                const c = cellItems[ci];
+                if (c.y + c.h < sl.y0 || c.y > sl.y1) continue;
+                if (c.bg && c.bg !== 'rgba(0, 0, 0, 0)' && c.bg !== 'transparent') {
+                    ctx.fillStyle = c.bg;
+                    ctx.fillRect(c.x, c.y, c.w, c.h);
+                }
+                drawEdge(c.btW, c.btC, c.x, c.y + 0.5, c.x + c.w, c.y + 0.5);
+                drawEdge(c.bbW, c.bbC, c.x, c.y + c.h - 0.5, c.x + c.w, c.y + c.h - 0.5);
+                drawEdge(c.blW, c.blC, c.x + 0.5, c.y, c.x + 0.5, c.y + c.h);
+                drawEdge(c.brW, c.brC, c.x + c.w - 0.5, c.y, c.x + c.w - 0.5, c.y + c.h);
+
+                if (!c.text) continue;
+                const rawParas = c.text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+                if (!rawParas.length) continue;
+
+                ctx.font = `${c.isBold ? 'bold ' : ''}${c.fontSize}px "Segoe UI", Arial, sans-serif`;
+                ctx.fillStyle = c.color;
+                ctx.textBaseline = 'middle';
+                const align = c.textAlign === 'left' || c.textAlign === 'start' ? 'left'
+                    : (c.textAlign === 'right' || c.textAlign === 'end' ? 'right' : 'center');
+                ctx.textAlign = align;
+                const padX = 6;
+                const maxW = Math.max(12, c.w - padX * 2);
+                const tx = align === 'left' ? c.x + padX : (align === 'right' ? c.x + c.w - padX : c.x + c.w / 2);
+
+                const wrappedLines = [];
+                const noWrap = c.whiteSpace === 'nowrap';
+                rawParas.forEach(para => {
+                    if (noWrap || ctx.measureText(para).width <= maxW) {
+                        wrappedLines.push(para);
+                        return;
+                    }
+                    const words = para.split(/\s+/);
+                    let curLine = '';
+                    for (let wi = 0; wi < words.length; wi++) {
+                        const word = words[wi];
+                        const testLine = curLine ? `${curLine} ${word}` : word;
+                        if (ctx.measureText(testLine).width <= maxW) {
+                            curLine = testLine;
+                        } else {
+                            if (curLine) wrappedLines.push(curLine);
+                            curLine = word;
+                        }
+                    }
+                    if (curLine) wrappedLines.push(curLine);
+                });
+
+                const lineH = c.fontSize * 1.32;
+                const blockH = wrappedLines.length * lineH;
+                let startY = c.y + Math.max(lineH / 2 + 2, (c.h - blockH) / 2 + lineH / 2);
+                ctx.save();
+                ctx.beginPath();
+                ctx.rect(c.x + 1, c.y + 1, Math.max(1, c.w - 2), Math.max(1, c.h - 2));
+                ctx.clip();
+                wrappedLines.forEach(line => {
+                    if (ctx.measureText(line).width > maxW) {
+                        ctx.fillText(line, tx, startY, maxW);
+                    } else {
+                        ctx.fillText(line, tx, startY);
+                    }
+                    startY += lineH;
+                });
+                ctx.restore();
+            }
+            ctx.restore();
+
+            // Chân trang: số trang
+            ctx.font = '11px "Segoe UI", Arial, sans-serif';
+            ctx.fillStyle = '#64748b';
+            ctx.textAlign = 'right';
+            ctx.textBaseline = 'middle';
+            ctx.fillText(`Trang ${pi + 1} / ${slices.length}`, wTotal - pad, sliceH + footerDomH / 2);
+
+            const dataUrl = cv.toDataURL('image/jpeg', 0.92);
+            const b64 = dataUrl.split(',')[1] || '';
+            const bin = atob(b64);
+            const jpegBytes = new Uint8Array(bin.length);
+            for (let bi = 0; bi < bin.length; bi++) jpegBytes[bi] = bin.charCodeAt(bi);
+
+            const drawW = PRINT_W;
+            const drawH = Math.min(PAGE_H - MARGIN * 2, canvasDomH * scaleToPt);
+            const drawX = MARGIN;
+            const drawY = PAGE_H - MARGIN - drawH;
+
+            pdfPages.push({
+                pageW: PAGE_W,
+                pageH: PAGE_H,
+                drawX,
+                drawY,
+                drawW,
+                drawH,
+                pxW: cv.width,
+                pxH: cv.height,
+                jpegBytes
+            });
+        }
+
+        return buildPdfFromJpegPages(pdfPages);
+    }
+
 
     async function buildDayThayXlsxBytes(data, options = {}) {
         if (!data || !Array.isArray(data.lessons)) return null;
@@ -3241,6 +3595,6 @@
         });
     }
 
-    global.VnEduExcelReader = { parseStudentArrayBuffer, parseStudentDetailsFromArrayBuffer, parseLbgArrayBuffer, analyzeLbgLessons, normalizeSchoolWeeks, parseSdbArrayBuffer, parseSdbFastHtml, buildOvertimeXlsxBytes, buildSchoolOvertimeXlsxBytes, buildDayThayXlsxBytes, renderDomTableToPngBlob };
+    global.VnEduExcelReader = { parseStudentArrayBuffer, parseStudentDetailsFromArrayBuffer, parseLbgArrayBuffer, analyzeLbgLessons, normalizeSchoolWeeks, parseSdbArrayBuffer, parseSdbFastHtml, buildOvertimeXlsxBytes, buildSchoolOvertimeXlsxBytes, buildDayThayXlsxBytes, renderDomTableToPngBlob, renderDomTableToPdfBytes };
 
 })(typeof window !== 'undefined' ? window : globalThis);
