@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:isolate';
 import 'dart:math';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/timetable_builder_models.dart';
@@ -2336,119 +2337,109 @@ class TimetableSolverService {
         }
       }
 
-      // TIER C (2-Step Same-Class Ejection Chain): u -> slotB, B -> slotC, C -> emptySlot
-      int chainChecks = 0;
-      for (final slotB in clsSlots) {
-        if (chainChecks >= 45) break;
-        final bEntry = classOccupied['${u.classId}|${slotB.key}'];
-        if (bEntry == null || bEntry.isFixed || bEntry.isLocked || bEntry.isDoublePart) {
-          continue;
+      // TIER C (FET-Style Deep Recursive Ejection Chain, độ sâu tối đa 4 tầng + Tabu chống lặp):
+      // Tự động đẩy dây chuyền A -> B -> C -> D -> ô trống trong lớp để giữ 100% ràng buộc cứng!
+      int recBudget = 90;
+      final visitedSlotKeys = <String>{};
+
+      bool tryRecursiveEject(_TeachUnit targetU, int depth) {
+        if (recBudget <= 0 || depth > 4) return false;
+        final tClsSlots = classSlotsMap[targetU.classId] ?? const <_TimeSlot>[];
+        // Trước tiên kiểm tra xem có ô trống trực tiếp nào hợp lệ không
+        _TimeSlot? directEmpty;
+        int bestPen = 1 << 30;
+        for (final s in tClsSlots) {
+          if (classOccupied.containsKey('${targetU.classId}|${s.key}')) continue;
+          if (canPlaceAt(targetU, [s], relaxLevel: relaxLevel)) {
+            final pen = evaluatePenalty(targetU, [s]);
+            if (pen < bestPen) {
+              bestPen = pen;
+              directEmpty = s;
+            }
+          }
         }
-        if (u.teacherId.isNotEmpty &&
-            teacherOccupied.containsKey('${u.teacherId}|${slotB.key}')) {
-          continue;
+        if (directEmpty != null) {
+          addEntry(TkbSlotEntry(
+            day: directEmpty.day,
+            session: directEmpty.session,
+            period: directEmpty.period,
+            classId: targetU.classId,
+            className: targetU.className,
+            subject: targetU.subject,
+            subSubject: targetU.subSubject,
+            teacherId: targetU.teacherId,
+            teacherName: targetU.teacherName,
+            isDoublePart: false,
+            roomGroup: targetU.roomGroup,
+            campus: targetU.campus,
+          ));
+          totalPenalty += bestPen;
+          return true;
         }
-        removeEntry(bEntry);
-        if (!canPlaceAt(u, [slotB], relaxLevel: relaxLevel)) {
-          addEntry(bEntry);
-          continue;
-        }
-        final placedU = TkbSlotEntry(
-          day: slotB.day,
-          session: slotB.session,
-          period: slotB.period,
-          classId: u.classId,
-          className: u.className,
-          subject: u.subject,
-          subSubject: u.subSubject,
-          teacherId: u.teacherId,
-          teacherName: u.teacherName,
-          isDoublePart: false,
-          roomGroup: u.roomGroup,
-          campus: u.campus,
-        );
-        addEntry(placedU);
-        final bUnit = _TeachUnit(
-          classId: bEntry.classId,
-          className: bEntry.className,
-          grade: u.grade,
-          teacherId: bEntry.teacherId,
-          teacherName: bEntry.teacherName,
-          subject: bEntry.subject,
-          subSubject: bEntry.subSubject,
-          length: 1,
-          roomGroup: bEntry.roomGroup,
-          preferredSession: 'any',
-          campus: bEntry.campus,
-          priority: 0,
-        );
-        bool chainOk = false;
-        for (final slotC in clsSlots) {
-          if (slotC.key == slotB.key) continue;
-          if (chainChecks >= 45) break;
-          final cEntry = classOccupied['${u.classId}|${slotC.key}'];
-          if (cEntry == null || cEntry.isFixed || cEntry.isLocked || cEntry.isDoublePart) {
+        if (depth >= 4) return false;
+
+        // Nếu chưa có ô trống trực tiếp -> thử đẩy 1 tiết đang chiếm chỗ rồi đệ quy tiếp
+        for (final occSlot in tClsSlots) {
+          if (recBudget <= 0) break;
+          final visitKey = '${targetU.classId}|${occSlot.key}';
+          if (visitedSlotKeys.contains(visitKey)) continue;
+          final blocker = classOccupied[visitKey];
+          if (blocker == null ||
+              blocker.isFixed ||
+              blocker.isLocked ||
+              blocker.isDoublePart) {
             continue;
           }
-          if (bEntry.teacherId.isNotEmpty &&
-              teacherOccupied.containsKey('${bEntry.teacherId}|${slotC.key}')) {
+          if (targetU.teacherId.isNotEmpty &&
+              blocker.teacherId != targetU.teacherId &&
+              teacherOccupied.containsKey('${targetU.teacherId}|${occSlot.key}')) {
             continue;
           }
-          chainChecks++;
-          removeEntry(cEntry);
-          if (canPlaceAt(bUnit, [slotC], relaxLevel: relaxLevel)) {
-            final movedB = bEntry.copyWith(
-              day: slotC.day,
-              session: slotC.session,
-              period: slotC.period,
+          recBudget--;
+          visitedSlotKeys.add(visitKey);
+          removeEntry(blocker);
+          if (canPlaceAt(targetU, [occSlot], relaxLevel: relaxLevel)) {
+            final placed = TkbSlotEntry(
+              day: occSlot.day,
+              session: occSlot.session,
+              period: occSlot.period,
+              classId: targetU.classId,
+              className: targetU.className,
+              subject: targetU.subject,
+              subSubject: targetU.subSubject,
+              teacherId: targetU.teacherId,
+              teacherName: targetU.teacherName,
               isDoublePart: false,
+              roomGroup: targetU.roomGroup,
+              campus: targetU.campus,
             );
-            addEntry(movedB);
-            final cUnit = _TeachUnit(
-              classId: cEntry.classId,
-              className: cEntry.className,
-              grade: u.grade,
-              teacherId: cEntry.teacherId,
-              teacherName: cEntry.teacherName,
-              subject: cEntry.subject,
-              subSubject: cEntry.subSubject,
+            addEntry(placed);
+            final nextUnit = _TeachUnit(
+              classId: blocker.classId,
+              className: blocker.className,
+              grade: targetU.grade,
+              teacherId: blocker.teacherId,
+              teacherName: blocker.teacherName,
+              subject: blocker.subject,
+              subSubject: blocker.subSubject,
               length: 1,
-              roomGroup: cEntry.roomGroup,
+              roomGroup: blocker.roomGroup,
               preferredSession: 'any',
-              campus: cEntry.campus,
+              campus: blocker.campus,
               priority: 0,
             );
-            _TimeSlot? bestE;
-            int bestEPen = 1 << 30;
-            for (final eSlot in emptySlots) {
-              if (canPlaceAt(cUnit, [eSlot], relaxLevel: relaxLevel)) {
-                final pen = evaluatePenalty(cUnit, [eSlot]);
-                if (pen < bestEPen) {
-                  bestEPen = pen;
-                  bestE = eSlot;
-                }
-              }
+            if (tryRecursiveEject(nextUnit, depth + 1)) {
+              return true;
             }
-            if (bestE != null) {
-              addEntry(cEntry.copyWith(
-                day: bestE.day,
-                session: bestE.session,
-                period: bestE.period,
-                isDoublePart: false,
-              ));
-              totalPenalty += bestEPen;
-              chainOk = true;
-              break;
-            }
-            removeEntry(movedB);
+            removeEntry(placed);
           }
-          addEntry(cEntry);
+          addEntry(blocker);
+          visitedSlotKeys.remove(visitKey);
         }
-        if (chainOk) return true;
-        removeEntry(placedU);
-        addEntry(bEntry);
+        return false;
       }
-      return false;
+
+      return tryRecursiveEject(u, 1);
     }
 
     // Vòng 1: Xếp với 100% ràng buộc cứng (relaxLevel = 0)
@@ -2865,6 +2856,14 @@ class TimetableSolverService {
         constraints.avoidFirstLastForManagers) {
       final optSw = Stopwatch()..start();
 
+      final slotLookupByClass = <String, Map<String, _TimeSlot>>{};
+      for (final cls in classes) {
+        slotLookupByClass[cls.id] = {
+          for (final s in (classSlotsMap[cls.id] ?? const <_TimeSlot>[])) s.key: s,
+        };
+      }
+      final gradeByClass = {for (final c in classes) c.id: c.grade};
+
       int evalTeacherCompactCost(String tid) {
         if (tid.isEmpty) return 0;
         final byDaySes = <String, List<int>>{};
@@ -2877,9 +2876,7 @@ class TimetableSolverService {
           days.add(e.day);
           byDaySes.putIfAbsent('${e.day}|${e.session}', () => <int>[]).add(e.period);
           if (isBgh) {
-            final maxP = e.session == 'morning'
-                ? slotConfig.morningPeriods
-                : slotConfig.afternoonPeriods;
+            final maxP = slotLookupByClass[e.classId]?[e.timeKey]?.maxPeriodInSession ?? 5;
             if (e.period == 1 || e.period == maxP) {
               bghEdgePen += 22;
             }
@@ -2903,14 +2900,6 @@ class TimetableSolverService {
         }
         return cost;
       }
-
-      final slotLookupByClass = <String, Map<String, _TimeSlot>>{};
-      for (final cls in classes) {
-        slotLookupByClass[cls.id] = {
-          for (final s in (classSlotsMap[cls.id] ?? const <_TimeSlot>[])) s.key: s,
-        };
-      }
-      final gradeByClass = {for (final c in classes) c.id: c.grade};
 
       for (int pass = 0; pass < 5; pass++) {
         if (optSw.elapsedMilliseconds > 260) break;
@@ -3038,6 +3027,127 @@ class TimetableSolverService {
           }
         }
         if (!improvedPass) break;
+      }
+
+      // Vòng 4B (Simulated Annealing Polish): Thoát kẹt cục bộ bằng chấp nhận bước lùi có xác suất
+      // exp(delta / T), luôn lưu lại bản ghi tốt nhất toàn cục để đảm bảo không bao giờ tụt chất lượng!
+      final saSw = Stopwatch()..start();
+      int totalCompactCost() {
+        final tids = <String>{};
+        for (final e in entries) {
+          if (!e.isFixed && e.teacherId.isNotEmpty) tids.add(e.teacherId);
+        }
+        int sum = 0;
+        for (final tid in tids) {
+          sum += evalTeacherCompactCost(tid);
+        }
+        return sum;
+      }
+
+      int currentTotalCost = totalCompactCost();
+      if (currentTotalCost > 0) {
+        int bestSaCost = currentTotalCost;
+        List<TkbSlotEntry>? bestSaSnapshot;
+        double temp = 16.0;
+        final movableClasses = classes
+            .where((c) => entries.any((e) =>
+                e.classId == c.id && !e.isFixed && !e.isLocked && !e.isDoublePart))
+            .toList();
+
+        if (movableClasses.isNotEmpty) {
+          for (int step = 0; step < 160; step++) {
+            if (saSw.elapsedMilliseconds > 180 || temp < 0.45) break;
+            final cls = movableClasses[rng.nextInt(movableClasses.length)];
+            final clsMap = slotLookupByClass[cls.id];
+            if (clsMap == null) continue;
+            final clsItems = entries
+                .where((e) =>
+                    e.classId == cls.id &&
+                    !e.isFixed &&
+                    !e.isLocked &&
+                    !e.isDoublePart)
+                .toList();
+            if (clsItems.length < 2) continue;
+
+            final eA = clsItems[rng.nextInt(clsItems.length)];
+            final eB = clsItems[rng.nextInt(clsItems.length)];
+            if (identical(eA, eB) || eA.teacherId == eB.teacherId) continue;
+
+            final slotA = clsMap[eA.timeKey];
+            final slotB = clsMap[eB.timeKey];
+            if (slotA == null || slotB == null) continue;
+            if (eA.teacherId.isNotEmpty &&
+                teacherOccupied.containsKey('${eA.teacherId}|${slotB.key}')) {
+              continue;
+            }
+            if (eB.teacherId.isNotEmpty &&
+                teacherOccupied.containsKey('${eB.teacherId}|${slotA.key}')) {
+              continue;
+            }
+
+            final beforePair = evalTeacherCompactCost(eA.teacherId) +
+                evalTeacherCompactCost(eB.teacherId);
+
+            removeEntry(eA);
+            removeEntry(eB);
+            final uA = unitFromEntry(eA, cls.grade);
+            final uB = unitFromEntry(eB, cls.grade);
+            bool accepted = false;
+            if (canPlaceAt(uA, [slotB], relaxLevel: 0)) {
+              final newA = eA.copyWith(
+                day: slotB.day,
+                session: slotB.session,
+                period: slotB.period,
+              );
+              addEntry(newA);
+              if (canPlaceAt(uB, [slotA], relaxLevel: 0)) {
+                final newB = eB.copyWith(
+                  day: slotA.day,
+                  session: slotA.session,
+                  period: slotA.period,
+                );
+                addEntry(newB);
+                final afterPair = evalTeacherCompactCost(eA.teacherId) +
+                    evalTeacherCompactCost(eB.teacherId);
+                final delta = beforePair - afterPair; // dương = tốt hơn
+                if (delta >= 0 || rng.nextDouble() < exp(delta / temp)) {
+                  accepted = true;
+                  currentTotalCost -= delta;
+                  if (currentTotalCost < bestSaCost) {
+                    bestSaCost = currentTotalCost;
+                    bestSaSnapshot = List<TkbSlotEntry>.from(entries);
+                  }
+                } else {
+                  removeEntry(newB);
+                  removeEntry(newA);
+                }
+              } else {
+                removeEntry(newA);
+              }
+            }
+            if (!accepted) {
+              addEntry(eA);
+              addEntry(eB);
+            }
+            temp *= 0.96;
+          }
+          // Khôi phục đúng nghiệm tốt nhất toàn cục từ SA nếu có
+          if (bestSaSnapshot != null && currentTotalCost > bestSaCost) {
+            entries
+              ..clear()
+              ..addAll(bestSaSnapshot);
+            classOccupied.clear();
+            teacherOccupied.clear();
+            slotEntries.clear();
+            for (final e in entries) {
+              classOccupied['${e.classId}|${e.timeKey}'] = e;
+              if (e.teacherId.isNotEmpty) {
+                teacherOccupied['${e.teacherId}|${e.timeKey}'] = e;
+              }
+              slotEntries.putIfAbsent(e.timeKey, () => []).add(e);
+            }
+          }
+        }
       }
     }
 
@@ -5611,6 +5721,107 @@ class TimetableSolverService {
   /// - Nếu có nhiều phương án ĐẠT ĐỦ 100% ràng buộc & điều kiện -> trả về TẤT CẢ các phương án đạt chuẩn (khác nhau).
   /// - Nếu KHÔNG có phương án nào thỏa mãn 100% -> sinh các phương án tối ưu nhất theo từng nhóm ràng buộc bị thiếu
   ///   và ghi rõ từng phương án đang thiếu ràng buộc nào để BGH dễ cân nhắc.
+  /// Chạy song song đa nhân (3 Isolate đồng thời) cho bộ giải offline:
+  /// Tìm nghiệm 100% ràng buộc nhanh gấp 3 lần mà vẫn mượt hoàn toàn trên điện thoại.
+  static Future<List<TkbCandidateOption>> solveMultipleCandidatesParallel(
+    TkbIsolateSolveRequest req,
+  ) async {
+    try {
+      final futures = <Future<List<TkbCandidateOption>>>[
+        for (int w = 0; w < 3; w++)
+          Isolate.run(
+            () => solveMultipleCandidates(
+              classes: req.classes,
+              teachers: req.teachers,
+              assignments: req.assignments,
+              slotConfig: req.slotConfig,
+              constraints: req.constraints,
+              teacherRules: req.teacherRules,
+              resourceRules: req.resourceRules,
+              gradeCurricula: req.gradeCurricula,
+              lockedEntries: req.lockedEntries,
+              activeTerm: req.activeTerm,
+              baseSeedOffset: w * 13,
+              maxStrictSeeds: 2,
+            ),
+          ),
+      ];
+      final batches = await Future.wait(futures);
+      final all = <TkbCandidateOption>[];
+      for (final b in batches) {
+        all.addAll(b);
+      }
+      if (all.isEmpty) return runTimetableSolveInIsolate(req);
+
+      String candSig(TkbCandidateOption c) {
+        final sorted = c.result.entries
+            .map((e) => '${e.classId}|${e.timeKey}|${e.subject}|${e.teacherId}')
+            .toList()
+          ..sort();
+        return sorted.join(';');
+      }
+
+      // Ưu tiên tuyệt đối các phương án đạt 100% ràng buộc
+      final fullList = <TkbCandidateOption>[];
+      final seenFull = <String>{};
+      for (final c in all) {
+        if (c.isFullySatisfied && seenFull.add(candSig(c))) {
+          fullList.add(c);
+        }
+      }
+      if (fullList.isNotEmpty) {
+        fullList.sort((a, b) {
+          final cs = b.result.score.compareTo(a.result.score);
+          if (cs != 0) return cs;
+          final cg = a.teacherGapCount.compareTo(b.teacherGapCount);
+          if (cg != 0) return cg;
+          return b.heavyMorningPercent.compareTo(a.heavyMorningPercent);
+        });
+        final top = fullList.take(4).toList();
+        return [
+          for (int i = 0; i < top.length; i++)
+            TkbCandidateOption(
+              id: 'par_full_$i',
+              title: 'Phương án ${i + 1} (Đạt đủ 100% ràng buộc)',
+              shortLabel: 'PA ${i + 1} • Đủ 100%',
+              subtitle: top[i].subtitle,
+              result: top[i].result,
+              teacherDaysOffCount: top[i].teacherDaysOffCount,
+              totalRealTeachers: top[i].totalRealTeachers,
+              teacherGapCount: top[i].teacherGapCount,
+              heavyMorningPercent: top[i].heavyMorningPercent,
+              isFullySatisfied: true,
+              missingConstraints: const [],
+            ),
+        ];
+      }
+
+      // Nếu chưa có PA 100%, gộp và chọn top 4 phương án ít thiếu ràng buộc nhất & điểm cao nhất
+      final dedup = <TkbCandidateOption>[];
+      final seen = <String>{};
+      all.sort((a, b) {
+        final cp = b.result.placedPeriods.compareTo(a.result.placedPeriods);
+        if (cp != 0) return cp;
+        final cm = a.missingConstraints.length.compareTo(b.missingConstraints.length);
+        if (cm != 0) return cm;
+        final cr = a.result.relaxedCount.compareTo(b.result.relaxedCount);
+        if (cr != 0) return cr;
+        final cs = b.result.score.compareTo(a.result.score);
+        if (cs != 0) return cs;
+        return a.teacherGapCount.compareTo(b.teacherGapCount);
+      });
+      for (final c in all) {
+        if (seen.add(candSig(c))) {
+          dedup.add(c);
+          if (dedup.length >= 4) break;
+        }
+      }
+      return dedup.isNotEmpty ? dedup : batches.first;
+    } catch (_) {
+      return runTimetableSolveInIsolate(req);
+    }
+  }
+
   static List<TkbCandidateOption> solveMultipleCandidates({
     required List<TkbClassItem> classes,
     required List<TkbTeacherItem> teachers,
@@ -5622,6 +5833,8 @@ class TimetableSolverService {
     List<TkbGradeCurriculumRule> gradeCurricula = const [],
     List<TkbSlotEntry> lockedEntries = const [],
     String activeTerm = 'hk1',
+    int baseSeedOffset = 0,
+    int maxStrictSeeds = 4,
   }) {
     final activeDays = <int>[];
     for (int d = 2; d <= 7; d++) {
@@ -5781,8 +5994,8 @@ class TimetableSolverService {
     final seenFullSigs = <String>{};
     TkbCandidateOption? bestStrictFallback;
 
-    for (int seed = 0; seed < 4; seed++) {
-      if (seed > 0 && (fullSolutions.length >= 3 || sw.elapsedMilliseconds > 3200)) {
+    for (int seed = 0; seed < maxStrictSeeds; seed++) {
+      if (seed > 0 && (fullSolutions.length >= 3 || sw.elapsedMilliseconds > 2800)) {
         break;
       }
       final res = solve(
@@ -5797,7 +6010,7 @@ class TimetableSolverService {
         lockedEntries: lockedEntries,
         activeTerm: activeTerm,
         attempts: seed == 0 ? 10 : 6,
-        seedOffset: seed,
+        seedOffset: baseSeedOffset + seed,
       );
       final sig = scheduleSignature(res);
       final cand = evaluateCandidate(

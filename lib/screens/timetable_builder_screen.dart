@@ -406,8 +406,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           ensureFullCoverage: true,
         );
         // Bước 2: Chạy bộ giải đa phương án trên Background Isolate (không bao giờ treo UI)
-        final candidates = await compute(
-          runTimetableSolveInIsolate,
+        final candidates = await TimetableSolverService.solveMultipleCandidatesParallel(
           TkbIsolateSolveRequest(
             classes: _classes,
             teachers: opt.updatedTeachers,
@@ -562,8 +561,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     setState(() => _solving = true);
     await Future.delayed(const Duration(milliseconds: 40));
     try {
-      final candidates = await compute(
-        runTimetableSolveInIsolate,
+      final candidates = await TimetableSolverService.solveMultipleCandidatesParallel(
         TkbIsolateSolveRequest(
           classes: _classes,
           teachers: _teachers,
