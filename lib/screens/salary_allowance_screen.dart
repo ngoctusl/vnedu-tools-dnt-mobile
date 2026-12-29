@@ -7,6 +7,7 @@ class _StaffSalaryProfile {
   final String gvId;
   final String userId;
   final String fullName;
+  final String normName;
   final String departmentName;
   final String highestPosition;
   final String roleCode;
@@ -44,6 +45,7 @@ class _StaffSalaryProfile {
     required this.gvId,
     required this.userId,
     required this.fullName,
+    required this.normName,
     required this.departmentName,
     required this.highestPosition,
     required this.roleCode,
@@ -102,6 +104,7 @@ class _StaffSalaryProfile {
       gvId: (m['gvId'] ?? '').toString().trim(),
       userId: (m['userId'] ?? '').toString().trim(),
       fullName: (m['fullName'] ?? '').toString().trim(),
+      normName: (m['normName'] ?? '').toString().trim(),
       departmentName: (m['departmentName'] ?? '').toString().trim(),
       highestPosition: (m['highestPosition'] ?? '').toString().trim(),
       roleCode: (m['roleCode'] ?? '').toString().trim(),
@@ -137,6 +140,8 @@ class _StaffSalaryProfile {
     );
   }
 
+  String get overrideKey => gvId.isNotEmpty ? gvId : normName;
+
   String get roleDisplay {
     switch (roleCode) {
       case 'HT':
@@ -155,6 +160,89 @@ class _StaffSalaryProfile {
   }
 }
 
+class _TeacherSalaryOverride {
+  /// Âm = nâng lương trước hạn (-6, -12), Dương = chậm / kéo dài (+6, +12)
+  final int raiseShiftMonths;
+  final String customRaiseDate; // dd/MM/yyyy hoặc yyyy-MM-dd
+  final double? customNextHsl;
+  final int seniorityPauseMonths; // số tháng không tính thâm niên (tập sự, nghỉ không lương...)
+  final String note;
+
+  const _TeacherSalaryOverride({
+    this.raiseShiftMonths = 0,
+    this.customRaiseDate = '',
+    this.customNextHsl,
+    this.seniorityPauseMonths = 0,
+    this.note = '',
+  });
+
+  bool get isEmpty =>
+      raiseShiftMonths == 0 &&
+      customRaiseDate.trim().isEmpty &&
+      (customNextHsl == null || customNextHsl! <= 0) &&
+      seniorityPauseMonths == 0 &&
+      note.trim().isEmpty;
+
+  String get shortBadge {
+    if (customRaiseDate.trim().isNotEmpty) return 'Mốc riêng';
+    if (raiseShiftMonths < 0) return 'Trước hạn ${raiseShiftMonths}th';
+    if (raiseShiftMonths > 0) return 'Chậm +${raiseShiftMonths}th';
+    if (seniorityPauseMonths > 0) return 'Gián đoạn TN ${seniorityPauseMonths}th';
+    if (customNextHsl != null && customNextHsl! > 0) return 'HSL sau ${customNextHsl!.toStringAsFixed(2)}';
+    return 'Đã điều chỉnh';
+  }
+
+  Map<String, dynamic> toMap() => {
+        'raiseShiftMonths': raiseShiftMonths,
+        'customRaiseDate': customRaiseDate,
+        'customNextHsl': customNextHsl,
+        'seniorityPauseMonths': seniorityPauseMonths,
+        'note': note,
+      };
+
+  factory _TeacherSalaryOverride.fromMap(Map<String, dynamic> m) {
+    return _TeacherSalaryOverride(
+      raiseShiftMonths: (m['raiseShiftMonths'] is num)
+          ? (m['raiseShiftMonths'] as num).toInt()
+          : 0,
+      customRaiseDate: (m['customRaiseDate'] ?? '').toString().trim(),
+      customNextHsl: (m['customNextHsl'] is num)
+          ? (m['customNextHsl'] as num).toDouble()
+          : double.tryParse((m['customNextHsl'] ?? '').toString()),
+      seniorityPauseMonths: (m['seniorityPauseMonths'] is num)
+          ? (m['seniorityPauseMonths'] as num).toInt()
+          : 0,
+      note: (m['note'] ?? '').toString().trim(),
+    );
+  }
+}
+
+class _SchoolYearSalaryPhase {
+  final String fromLabel; // e.g. T9/2025
+  final String toLabel; // e.g. T2/2026
+  final int monthCount;
+  final double hsl;
+  final double pcTn;
+  final double pcVk;
+  final double baseSalary;
+  final double totalHs;
+  final double monthlyAmount;
+
+  const _SchoolYearSalaryPhase({
+    required this.fromLabel,
+    required this.toLabel,
+    required this.monthCount,
+    required this.hsl,
+    required this.pcTn,
+    required this.pcVk,
+    required this.baseSalary,
+    required this.totalHs,
+    required this.monthlyAmount,
+  });
+
+  double get phaseTotal => monthlyAmount * monthCount;
+}
+
 class _StatutoryAnalysis {
   final int maxStep;
   final int cycleYears;
@@ -171,6 +259,9 @@ class _StatutoryAnalysis {
   final double baseHsForPct;
   final double totalHs;
   final double estimatedMonthlySalary;
+  final double total12MonthSalary;
+  final String schoolYearLabel;
+  final List<_SchoolYearSalaryPhase> phases;
   final double estimatedOvertimePerPeriod;
 
   const _StatutoryAnalysis({
@@ -189,6 +280,9 @@ class _StatutoryAnalysis {
     required this.baseHsForPct,
     required this.totalHs,
     required this.estimatedMonthlySalary,
+    required this.total12MonthSalary,
+    required this.schoolYearLabel,
+    required this.phases,
     required this.estimatedOvertimePerPeriod,
   });
 
@@ -222,7 +316,10 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
     with SingleTickerProviderStateMixin {
   static const String _kCacheKey = 'salary_allowance_staff_cache_v1';
   static const String _kBaseSalaryKey = 'salary_allowance_base_salary_v1';
+  static const String _kNewBaseSalaryKey = 'salary_allowance_new_base_salary_v1';
+  static const String _kNewBaseSalaryDateKey = 'salary_allowance_new_base_date_v1';
   static const String _kWeeklyQuotaKey = 'salary_allowance_weekly_quota_v1';
+  static const String _kOverridesKey = 'salary_allowance_overrides_v1';
 
   late final TabController _tabController;
   final TextEditingController _searchCtrl = TextEditingController();
@@ -232,10 +329,13 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
   String _schoolName = '';
   int _fetchedAtMs = 0;
   double _baseSalary = 2340000;
+  double _newBaseSalary = 0; // nếu tăng lương cơ sở giữa năm học
+  String _newBaseSalaryDate = ''; // dd/MM/yyyy
   int _weeklyQuota = 19;
-  String _filterMode = 'all'; // all, due, seniority, role
+  String _filterMode = 'all'; // all, due, seniority, role, custom
   String _searchQuery = '';
   List<_StaffSalaryProfile> _staff = [];
+  Map<String, _TeacherSalaryOverride> _overrides = {};
 
   @override
   void initState() {
@@ -263,13 +363,36 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
     try {
       final prefs = await SharedPreferences.getInstance();
       final savedBase = prefs.getDouble(_kBaseSalaryKey);
+      final savedNewBase = prefs.getDouble(_kNewBaseSalaryKey);
+      final savedNewDate = prefs.getString(_kNewBaseSalaryDateKey);
       final savedQuota = prefs.getInt(_kWeeklyQuotaKey);
       final raw = prefs.getString(_kCacheKey);
+      final rawOv = prefs.getString(_kOverridesKey);
+
       if (savedBase != null && savedBase >= 1000000) {
         _baseSalary = savedBase;
       }
+      if (savedNewBase != null && savedNewBase >= 1000000) {
+        _newBaseSalary = savedNewBase;
+      }
+      if (savedNewDate != null && savedNewDate.isNotEmpty) {
+        _newBaseSalaryDate = savedNewDate;
+      }
       if (savedQuota != null && savedQuota >= 10 && savedQuota <= 30) {
         _weeklyQuota = savedQuota;
+      }
+      if (rawOv != null && rawOv.isNotEmpty) {
+        final decOv = jsonDecode(rawOv);
+        if (decOv is Map) {
+          final map = <String, _TeacherSalaryOverride>{};
+          decOv.forEach((k, v) {
+            if (v is Map) {
+              final ov = _TeacherSalaryOverride.fromMap(Map<String, dynamic>.from(v));
+              if (!ov.isEmpty) map[k.toString()] = ov;
+            }
+          });
+          _overrides = map;
+        }
       }
       if (raw != null && raw.isNotEmpty) {
         final decoded = jsonDecode(raw);
@@ -281,6 +404,18 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
       if (_staff.isEmpty) {
         await _syncFromVnEdu(force: false);
       }
+    } catch (_) {}
+  }
+
+  Future<void> _persistOverrides() async {
+    final map = <String, dynamic>{};
+    _overrides.forEach((k, v) {
+      if (!v.isEmpty) map[k] = v.toMap();
+    });
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kOverridesKey, jsonEncode(map));
+    try {
+      await widget.onBridgeCall('MOBILE_SAVE_SALARY_OVERRIDES', map);
     } catch (_) {}
   }
 
@@ -401,11 +536,11 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
   _StatutoryAnalysis _analyze(_StaffSalaryProfile p) {
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
+    final ov = _overrides[p.overrideKey];
 
     final hangLower = p.hangTen.toLowerCase();
     final ngachUpper = p.ngachCode.toUpperCase();
 
-    // Hạng III (A1) có 9 bậc; Hạng II / Hạng I (A2) có 8 bậc
     final bool isHang3 = hangLower.contains('iii') ||
         ngachUpper.endsWith('.12') ||
         ngachUpper.endsWith('.32') ||
@@ -413,35 +548,50 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
         ngachUpper.endsWith('.15') ||
         ngachUpper.endsWith('.26');
     final int maxStep = isHang3 ? 9 : 8;
-    // Chu kỳ nâng bậc: 3 năm (loại A0, A1, A2, A3 - V.07.*), 2 năm (loại B/C)
+    final double stepDelta = isHang3 ? 0.33 : 0.34;
     final bool is2YearCycle =
         ngachUpper.startsWith('01.004') || ngachUpper.startsWith('01.005');
     final int cycleYears = is2YearCycle ? 2 : 3;
     final bool isAtMaxStep = p.bac >= maxStep && p.bac > 0;
 
-    DateTime? nextRaise = _parseVnDate(p.mocTinhLuongSau);
-    final ngayHuong = _parseVnDate(p.ngayHuongNgach);
+    final int shiftMonths = ov?.raiseShiftMonths ?? 0;
+    final DateTime? customRaiseDt =
+        (ov != null && ov.customRaiseDate.isNotEmpty)
+            ? _parseVnDate(ov.customRaiseDate)
+            : null;
+    final DateTime? ngayHuong = _parseVnDate(p.ngayHuongNgach);
+    DateTime? nextRaise = customRaiseDt ?? _parseVnDate(p.mocTinhLuongSau);
+
+    if (nextRaise == null && ngayHuong != null) {
+      final baseMonths = (isAtMaxStep && p.pcVuotKhung >= 5) ? 12 : (cycleYears * 12);
+      nextRaise = _addMonths(ngayHuong, baseMonths + shiftMonths);
+    } else if (nextRaise != null && customRaiseDt == null && shiftMonths != 0) {
+      nextRaise = _addMonths(nextRaise, shiftMonths);
+    }
+
     String raiseLabel = isAtMaxStep
         ? (p.pcVuotKhung >= 5
             ? 'Tăng TNVK lên ${(p.pcVuotKhung + 1).toInt()}%'
             : 'Hưởng TNVK 5%')
         : (p.bac > 0 ? 'Nâng lên Bậc ${p.bac + 1}' : 'Nâng bậc lương');
-
-    if (nextRaise == null && ngayHuong != null) {
-      if (isAtMaxStep && p.pcVuotKhung >= 5) {
-        nextRaise = _addMonths(ngayHuong, 12);
-      } else {
-        nextRaise = _addMonths(ngayHuong, cycleYears * 12);
-      }
+    if (shiftMonths < 0) {
+      raiseLabel = '$raiseLabel (Trước hạn ${-shiftMonths}th)';
+    } else if (shiftMonths > 0) {
+      raiseLabel = '$raiseLabel (Kéo dài +${shiftMonths}th)';
     }
+
     final int? daysUntilRaise =
         nextRaise != null ? nextRaise.difference(today).inDays : null;
 
-    // Thâm niên nhà giáo theo NĐ 77/2021/NĐ-CP
-    final DateTime? senStart = _parseVnDate(p.ngayVaoNganh) ??
+    // Thâm niên nhà giáo theo NĐ 77/2021/NĐ-CP (+ gián đoạn nếu có)
+    final DateTime? rawSenStart = _parseVnDate(p.ngayVaoNganh) ??
         _parseVnDate(p.ngayHuongTtn) ??
         _parseVnDate(p.ngayTuyenDung) ??
         _parseVnDate(p.ngayBhxh);
+    final int senPause = ov?.seniorityPauseMonths ?? 0;
+    final DateTime? senStart =
+        rawSenStart != null ? _addMonths(rawSenStart, senPause) : null;
+
     int completedYears = 0;
     int legalSenPct = 0;
     DateTime? nextSenDate;
@@ -457,23 +607,140 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
         legalSenPct > 0 &&
         (legalSenPct - p.pcThamNien).abs() >= 1.0;
 
-    // Tính tổng hệ số & ước tính lương tháng + 1 tiết thừa giờ (TT 21/2025/TT-BGDĐT)
+    // Lương tháng hiện tại
+    double calcTotalHs(double h, double tn, double vk) {
+      final b = h + p.pcChucVu + h * (vk / 100.0);
+      final pct = tn + p.pcUuDai + p.pcThuHut + p.pcDacBiet + p.pcDacThu;
+      return b * (1.0 + pct / 100.0) +
+          p.pcKhuVuc +
+          p.pcTrachNhiem +
+          p.pcDocHai +
+          p.pcKhac +
+          p.chenhLechBaoLuu;
+    }
+
     final double baseHsForPct =
         p.hsl + p.pcChucVu + p.hsl * (p.pcVuotKhung / 100.0);
-    final double pctTotal = p.pcThamNien +
-        p.pcUuDai +
-        p.pcThuHut +
-        p.pcDacBiet +
-        p.pcDacThu;
-    final double totalHs = baseHsForPct * (1.0 + pctTotal / 100.0) +
-        p.pcKhuVuc +
-        p.pcTrachNhiem +
-        p.pcDocHai +
-        p.pcKhac +
-        p.chenhLechBaoLuu;
+    final double totalHs = calcTotalHs(p.hsl, p.pcThamNien, p.pcVuotKhung);
     final double estMonthly = totalHs * _baseSalary;
+
+    // Tính Tổng tiền lương 12 tháng trong năm học (T9 năm trước -> T8 năm sau) theo từng tháng
+    // (Điều 5 Thông tư 21/2025/TT-BGDĐT)
+    final int syStartYear = now.month >= 9 ? now.year : (now.year - 1);
+    final String syLabel = '$syStartYear–${syStartYear + 1}';
+    final DateTime? newBaseDt =
+        (_newBaseSalary >= 1000000 && _newBaseSalaryDate.isNotEmpty)
+            ? _parseVnDate(_newBaseSalaryDate)
+            : null;
+    final double? customNextHsl =
+        (ov?.customNextHsl != null && ov!.customNextHsl! > 1.0)
+            ? ov.customNextHsl
+            : null;
+
+    double sum12 = 0;
+    final phases = <_SchoolYearSalaryPhase>[];
+    String? curPhaseStart;
+    String? curPhaseEnd;
+    int curPhaseCount = 0;
+    double curPhaseHsl = 0;
+    double curPhaseTn = 0;
+    double curPhaseVk = 0;
+    double curPhaseBase = 0;
+    double curPhaseTotalHs = 0;
+    double curPhaseMonthly = 0;
+
+    void flushPhase() {
+      if (curPhaseCount > 0 && curPhaseStart != null && curPhaseEnd != null) {
+        phases.add(_SchoolYearSalaryPhase(
+          fromLabel: curPhaseStart!,
+          toLabel: curPhaseEnd!,
+          monthCount: curPhaseCount,
+          hsl: curPhaseHsl,
+          pcTn: curPhaseTn,
+          pcVk: curPhaseVk,
+          baseSalary: curPhaseBase,
+          totalHs: curPhaseTotalHs,
+          monthlyAmount: curPhaseMonthly,
+        ));
+      }
+    }
+
+    for (int i = 0; i < 12; i++) {
+      final mDate = DateTime(syStartYear, 9 + i, 15);
+      final mLabel = 'T${mDate.month}/${mDate.year}';
+
+      double mHsl = p.hsl;
+      double mVk = p.pcVuotKhung;
+      if (ngayHuong != null &&
+          mDate.isBefore(DateTime(ngayHuong.year, ngayHuong.month, 1))) {
+        if (mVk > 5) {
+          mVk = (mVk - 1).clamp(0, 100).toDouble();
+        } else if (mVk == 5) {
+          mVk = 0;
+        } else if (mHsl > 2.34) {
+          mHsl = double.parse((mHsl - stepDelta).clamp(1.86, 12.0).toStringAsFixed(2));
+        }
+      } else if (nextRaise != null &&
+          !mDate.isBefore(DateTime(nextRaise.year, nextRaise.month, 1))) {
+        if (customNextHsl != null) {
+          mHsl = customNextHsl;
+        } else if (isAtMaxStep) {
+          mVk = mVk >= 5 ? (mVk + 1) : 5;
+        } else {
+          mHsl = double.parse((mHsl + stepDelta).toStringAsFixed(2));
+        }
+      }
+
+      double mTn = p.pcThamNien;
+      if (senStart != null) {
+        final yrsM = _fullYearsBetween(senStart, mDate);
+        final legalM = yrsM >= 5 ? yrsM.clamp(5, 45) : 0;
+        final diff = legalM - legalSenPct;
+        if (diff != 0) {
+          mTn = (p.pcThamNien + diff).clamp(0, 45).toDouble();
+        }
+      }
+
+      double mBaseSal = _baseSalary;
+      if (newBaseDt != null &&
+          !mDate.isBefore(DateTime(newBaseDt.year, newBaseDt.month, 1))) {
+        mBaseSal = _newBaseSalary;
+      }
+
+      final mTotalHs = calcTotalHs(mHsl, mTn, mVk);
+      final mAmount = mTotalHs * mBaseSal;
+      sum12 += mAmount;
+
+      final sameAsPrev = curPhaseCount > 0 &&
+          (mHsl - curPhaseHsl).abs() < 0.001 &&
+          (mTn - curPhaseTn).abs() < 0.01 &&
+          (mVk - curPhaseVk).abs() < 0.01 &&
+          (mBaseSal - curPhaseBase).abs() < 1.0;
+
+      if (sameAsPrev) {
+        curPhaseCount++;
+        curPhaseEnd = mLabel;
+      } else {
+        flushPhase();
+        curPhaseStart = mLabel;
+        curPhaseEnd = mLabel;
+        curPhaseCount = 1;
+        curPhaseHsl = mHsl;
+        curPhaseTn = mTn;
+        curPhaseVk = mVk;
+        curPhaseBase = mBaseSal;
+        curPhaseTotalHs = mTotalHs;
+        curPhaseMonthly = mAmount;
+      }
+    }
+    flushPhase();
+
+    // Điều 5 Thông tư 21/2025/TT-BGDĐT:
+    // Tiền lương 1 tiết dạy = (Tổng tiền lương 12 tháng / (Định mức tuần × 35)) × (35 / 52)
+    //                       = Tổng tiền lương 12 tháng / (Định mức tuần × 52)
+    // Tiền lương 1 tiết dạy thêm = Tiền lương 1 tiết dạy × 150%
     final double estOvertime =
-        (estMonthly * 12.0 / (_weeklyQuota * 37.0)) * 1.5;
+        (sum12 / (_weeklyQuota * 52.0)) * 1.5;
 
     return _StatutoryAnalysis(
       maxStep: maxStep,
@@ -491,6 +758,9 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
       baseHsForPct: baseHsForPct,
       totalHs: totalHs,
       estimatedMonthlySalary: estMonthly,
+      total12MonthSalary: sum12,
+      schoolYearLabel: syLabel,
+      phases: phases,
       estimatedOvertimePerPeriod: estOvertime,
     );
   }
@@ -528,54 +798,96 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
 
   Future<void> _showSalarySettingsDialog() async {
     final baseCtrl = TextEditingController(text: _baseSalary.round().toString());
+    final newBaseCtrl = TextEditingController(
+      text: _newBaseSalary >= 1000000 ? _newBaseSalary.round().toString() : '',
+    );
+    final newDateCtrl = TextEditingController(text: _newBaseSalaryDate);
     int selectedQuota = _weeklyQuota;
+
     final saved = await showDialog<bool>(
       context: context,
       builder: (ctx) {
         return StatefulBuilder(
           builder: (ctx, setDlgState) {
             return AlertDialog(
-              title: const Text('Cấu hình tính lương & thừa giờ'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  TextField(
-                    controller: baseCtrl,
-                    keyboardType: TextInputType.number,
-                    decoration: const InputDecoration(
-                      labelText: 'Mức lương cơ sở (VNĐ/tháng)',
-                      helperText: 'NĐ 73/2024/NĐ-CP hiện hành: 2.340.000 đ',
-                      border: OutlineInputBorder(),
+              title: const Text('Cấu hình lương & thừa giờ (TT 21/2025)'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextField(
+                      controller: baseCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Mức lương cơ sở hiện hành (VNĐ)',
+                        helperText: 'NĐ 73/2024/NĐ-CP: 2.340.000 đ',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 14),
-                  const Text(
-                    'Định mức chuẩn tính tiền 1 tiết thừa giờ:',
-                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      ChoiceChip(
-                        label: const Text('THPT (17t)'),
-                        selected: selectedQuota == 17,
-                        onSelected: (_) => setDlgState(() => selectedQuota = 17),
-                      ),
-                      ChoiceChip(
-                        label: const Text('THCS (19t)'),
-                        selected: selectedQuota == 19,
-                        onSelected: (_) => setDlgState(() => selectedQuota = 19),
-                      ),
-                      ChoiceChip(
-                        label: const Text('Tiểu học (23t)'),
-                        selected: selectedQuota == 23,
-                        onSelected: (_) => setDlgState(() => selectedQuota = 23),
-                      ),
-                    ],
-                  ),
-                ],
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Điều chỉnh lương cơ sở giữa năm học (nếu có):',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 6),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: TextField(
+                            controller: newBaseCtrl,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'LCS mới (VNĐ)',
+                              hintText: 'VD: 2530000',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: TextField(
+                            controller: newDateCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Từ ngày',
+                              hintText: '01/07/2026',
+                              border: OutlineInputBorder(),
+                              isDense: true,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 14),
+                    const Text(
+                      'Định mức chuẩn tính 1 tiết thừa giờ (chia 52 tuần):',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('THPT (17t)'),
+                          selected: selectedQuota == 17,
+                          onSelected: (_) => setDlgState(() => selectedQuota = 17),
+                        ),
+                        ChoiceChip(
+                          label: const Text('THCS (19t)'),
+                          selected: selectedQuota == 19,
+                          onSelected: (_) => setDlgState(() => selectedQuota = 19),
+                        ),
+                        ChoiceChip(
+                          label: const Text('Tiểu học (23t)'),
+                          selected: selectedQuota == 23,
+                          onSelected: (_) => setDlgState(() => selectedQuota = 23),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
               ),
               actions: [
                 TextButton(
@@ -595,16 +907,177 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
 
     if (saved == true) {
       final parsed = double.tryParse(baseCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''));
-      if (parsed != null && parsed >= 1000000) {
-        _baseSalary = parsed;
-      }
+      if (parsed != null && parsed >= 1000000) _baseSalary = parsed;
+      final parsedNew =
+          double.tryParse(newBaseCtrl.text.replaceAll(RegExp(r'[^0-9]'), ''));
+      _newBaseSalary = (parsedNew != null && parsedNew >= 1000000) ? parsedNew : 0;
+      _newBaseSalaryDate = newDateCtrl.text.trim();
       _weeklyQuota = selectedQuota;
+
       final prefs = await SharedPreferences.getInstance();
       await prefs.setDouble(_kBaseSalaryKey, _baseSalary);
+      await prefs.setDouble(_kNewBaseSalaryKey, _newBaseSalary);
+      await prefs.setString(_kNewBaseSalaryDateKey, _newBaseSalaryDate);
       await prefs.setInt(_kWeeklyQuotaKey, _weeklyQuota);
       if (mounted) setState(() {});
     }
     baseCtrl.dispose();
+    newBaseCtrl.dispose();
+    newDateCtrl.dispose();
+  }
+
+  Future<void> _showTeacherOverrideDialog(_StaffSalaryProfile p) async {
+    final cur = _overrides[p.overrideKey] ?? const _TeacherSalaryOverride();
+    int shiftMonths = cur.raiseShiftMonths;
+    final dateCtrl = TextEditingController(text: cur.customRaiseDate);
+    final nextHslCtrl = TextEditingController(
+      text: cur.customNextHsl != null ? cur.customNextHsl!.toStringAsFixed(2) : '',
+    );
+    final pauseCtrl = TextEditingController(
+      text: cur.seniorityPauseMonths > 0 ? cur.seniorityPauseMonths.toString() : '',
+    );
+    final noteCtrl = TextEditingController(text: cur.note);
+
+    final action = await showDialog<String>(
+      context: context,
+      builder: (ctx) {
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) {
+            return AlertDialog(
+              title: Text(
+                'Điều chỉnh mốc riêng\n${p.fullName}',
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+              ),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Nâng lương trước hạn / chậm (kéo dài):',
+                      style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final entry in const [
+                          MapEntry(-12, 'Trước hạn 12th'),
+                          MapEntry(-6, 'Trước hạn 6th'),
+                          MapEntry(0, 'Bình thường'),
+                          MapEntry(6, 'Chậm +6th'),
+                          MapEntry(12, 'Chậm +12th'),
+                        ])
+                          ChoiceChip(
+                            label: Text(entry.value, style: const TextStyle(fontSize: 11.5)),
+                            selected: shiftMonths == entry.key,
+                            onSelected: (_) => setDlgState(() => shiftMonths = entry.key),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    TextField(
+                      controller: dateCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Hoặc nhập ngày nâng bậc thực tế (tùy chọn)',
+                        hintText: 'dd/MM/yyyy (VD: 01/03/2026)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: nextHslCtrl,
+                      keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                      decoration: const InputDecoration(
+                        labelText: 'HSL sau nâng / chuyển hạng (tùy chọn)',
+                        hintText: 'Để trống = tự tăng 1 bậc chuẩn',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: pauseCtrl,
+                      keyboardType: TextInputType.number,
+                      decoration: const InputDecoration(
+                        labelText: 'Số tháng không tính thâm niên (tập sự/nghỉ KL)',
+                        hintText: 'VD: 12',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: noteCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'Ghi chú quyết định',
+                        hintText: 'VD: QĐ nâng trước hạn 12 tháng',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                if (!cur.isEmpty)
+                  TextButton(
+                    onPressed: () => Navigator.pop(ctx, 'reset'),
+                    child: const Text('Xóa mốc riêng', style: TextStyle(color: Colors.red)),
+                  ),
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, 'cancel'),
+                  child: const Text('Hủy'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, 'save'),
+                  child: const Text('Lưu & Tính lại'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    if (action == 'reset') {
+      _overrides.remove(p.overrideKey);
+      await _persistOverrides();
+      if (mounted) setState(() {});
+    } else if (action == 'save') {
+      final parsedHsl = double.tryParse(nextHslCtrl.text.trim().replaceAll(',', '.'));
+      final parsedPause = int.tryParse(pauseCtrl.text.trim()) ?? 0;
+      final nextOv = _TeacherSalaryOverride(
+        raiseShiftMonths: shiftMonths,
+        customRaiseDate: dateCtrl.text.trim(),
+        customNextHsl: (parsedHsl != null && parsedHsl > 1.0) ? parsedHsl : null,
+        seniorityPauseMonths: parsedPause.clamp(0, 120),
+        note: noteCtrl.text.trim(),
+      );
+      if (nextOv.isEmpty) {
+        _overrides.remove(p.overrideKey);
+      } else {
+        _overrides[p.overrideKey] = nextOv;
+      }
+      await _persistOverrides();
+      if (mounted) {
+        setState(() {});
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Đã lưu mốc điều chỉnh & đồng bộ sang Thừa giờ toàn trường'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+      }
+    }
+
+    dateCtrl.dispose();
+    nextHslCtrl.dispose();
+    pauseCtrl.dispose();
+    noteCtrl.dispose();
   }
 
   void _copySummary(_StaffSalaryProfile p, _StatutoryAnalysis a) {
@@ -614,9 +1087,12 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
       ..writeln('• Ngạch / Hạng / Bậc: ${p.hangTen.isNotEmpty ? p.hangTen : p.ngachCode} (${p.ngachCode}) — Bậc ${p.bac}/${a.maxStep} — HSL: ${p.hsl.toStringAsFixed(2)}')
       ..writeln('• Mốc nâng lương (${a.raiseTargetLabel}): ${_fmtDate(a.nextRaiseDate)} (${_fmtCountdown(a.daysUntilRaise)})')
       ..writeln('• Thâm niên nhà giáo: Hồ sơ ${p.pcThamNien.toStringAsFixed(0)}% | Theo NĐ 77/2021 (${a.completedSeniorityYears} năm): ${a.legalSeniorityPct}%')
-      ..writeln('• Phụ cấp: Ưu đãi ${p.pcUuDai.toStringAsFixed(0)}%, Khu vực ${p.pcKhuVuc.toStringAsFixed(2)}, Chức vụ ${p.pcChucVu.toStringAsFixed(2)}, TNVK ${p.pcVuotKhung.toStringAsFixed(0)}%')
-      ..writeln('• Tổng hệ số ước tính: ${a.totalHs.toStringAsFixed(3)} → Lương tháng: ${_fmtMoney(a.estimatedMonthlySalary)}')
-      ..writeln('• Ước tính 1 tiết thừa giờ (150%, $_weeklyQuota t/tuần): ${_fmtMoney(a.estimatedOvertimePerPeriod)}');
+      ..writeln('• Tổng lương 12 tháng năm học ${a.schoolYearLabel}: ${_fmtMoney(a.total12MonthSalary)}');
+    for (final ph in a.phases) {
+      final range = ph.fromLabel == ph.toLabel ? ph.fromLabel : '${ph.fromLabel}–${ph.toLabel}';
+      buf.writeln('   - $range (${ph.monthCount}th): HSL ${ph.hsl.toStringAsFixed(2)}, TN ${ph.pcTn.toInt()}% → ${_fmtMoney(ph.monthlyAmount)}/th');
+    }
+    buf.writeln('• Đơn giá 1 tiết dạy thêm (150%, $_weeklyQuota t/tuần, TT 21/2025): ${_fmtMoney(a.estimatedOvertimePerPeriod)}');
 
     Clipboard.setData(ClipboardData(text: buf.toString()));
     ScaffoldMessenger.of(context).showSnackBar(
@@ -628,7 +1104,6 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
   }
 
   void _showTeacherDetailSheet(_StaffSalaryProfile p) {
-    final a = _analyze(p);
     final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet(
       context: context,
@@ -638,61 +1113,82 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
-        return DraggableScrollableSheet(
-          initialChildSize: 0.78,
-          minChildSize: 0.5,
-          maxChildSize: 0.94,
-          expand: false,
-          builder: (_, scrollCtrl) {
-            return ListView(
-              controller: scrollCtrl,
-              padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
-              children: [
-                Center(
-                  child: Container(
-                    width: 40,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 14),
-                    decoration: BoxDecoration(
-                      color: Colors.grey.withValues(alpha: 0.4),
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                Row(
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final a = _analyze(p);
+            return DraggableScrollableSheet(
+              initialChildSize: 0.82,
+              minChildSize: 0.5,
+              maxChildSize: 0.95,
+              expand: false,
+              builder: (_, scrollCtrl) {
+                return ListView(
+                  controller: scrollCtrl,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 28),
                   children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            p.fullName,
-                            style: const TextStyle(
-                              fontSize: 18,
-                              fontWeight: FontWeight.w700,
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          Text(
-                            '${p.roleDisplay}${p.departmentName.isNotEmpty ? ' • ${p.departmentName}' : ''}',
-                            style: TextStyle(
-                              fontSize: 13,
-                              color: isDark ? Colors.white70 : Colors.black54,
-                            ),
-                          ),
-                        ],
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        margin: const EdgeInsets.only(bottom: 14),
+                        decoration: BoxDecoration(
+                          color: Colors.grey.withValues(alpha: 0.4),
+                          borderRadius: BorderRadius.circular(2),
+                        ),
                       ),
                     ),
-                    IconButton(
-                      tooltip: 'Sao chép tóm tắt',
-                      onPressed: () => _copySummary(p, a),
-                      icon: const Icon(Icons.copy_rounded),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                p.fullName,
+                                style: const TextStyle(
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '${p.roleDisplay}${p.departmentName.isNotEmpty ? ' • ${p.departmentName}' : ''}',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  color: isDark ? Colors.white70 : Colors.black54,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Điều chỉnh mốc tăng trước hạn / chậm lương',
+                          onPressed: () async {
+                            await _showTeacherOverrideDialog(p);
+                            setSheetState(() {});
+                          },
+                          icon: const Icon(Icons.edit_calendar_rounded),
+                        ),
+                        IconButton(
+                          tooltip: 'Sao chép tóm tắt',
+                          onPressed: () => _copySummary(p, a),
+                          icon: const Icon(Icons.copy_rounded),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _buildProfileDetailBody(
+                      p,
+                      a,
+                      isDark,
+                      onEditOverride: () async {
+                        await _showTeacherOverrideDialog(p);
+                        setSheetState(() {});
+                      },
                     ),
                   ],
-                ),
-                const SizedBox(height: 12),
-                _buildProfileDetailBody(p, a, isDark),
-              ],
+                );
+              },
             );
           },
         );
@@ -703,11 +1199,13 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
   Widget _buildProfileDetailBody(
     _StaffSalaryProfile p,
     _StatutoryAnalysis a,
-    bool isDark,
-  ) {
+    bool isDark, {
+    VoidCallback? onEditOverride,
+  }) {
     final cardBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC);
     final borderCol =
         isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0);
+    final ov = _overrides[p.overrideKey];
 
     Color raiseColor = const Color(0xFF059669);
     if (a.isRaiseOverdue) {
@@ -748,11 +1246,39 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                'Nhắc hạn theo quy định pháp luật',
-                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+              Row(
+                children: [
+                  const Expanded(
+                    child: Text(
+                      'Nhắc hạn theo quy định pháp luật',
+                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                    ),
+                  ),
+                  TextButton.icon(
+                    onPressed: onEditOverride ?? () => _showTeacherOverrideDialog(p),
+                    icon: const Icon(Icons.edit_calendar_rounded, size: 15),
+                    label: Text(ov != null && !ov.isEmpty ? ov.shortBadge : 'Mốc riêng'),
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ),
+                ],
               ),
-              const SizedBox(height: 10),
+              if (ov != null && ov.note.isNotEmpty) ...[
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 8),
+                  child: Text(
+                    'Ghi chú QĐ: ${ov.note}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontStyle: FontStyle.italic,
+                      color: Color(0xFF0284C7),
+                    ),
+                  ),
+                ),
+              ],
+              const SizedBox(height: 6),
               _infoBanner(
                 icon: a.isRaiseOverdue
                     ? Icons.warning_amber_rounded
@@ -784,7 +1310,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
         ),
         const SizedBox(height: 12),
 
-        // 2. Hạng, bậc & Ước tính lương + thừa giờ
+        // 2. Bảng tách lương 12 tháng năm học (Điều 5 TT 21/2025/TT-BGDĐT)
         Container(
           padding: const EdgeInsets.all(14),
           decoration: BoxDecoration(
@@ -797,15 +1323,15 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
             children: [
               Row(
                 children: [
-                  const Expanded(
+                  Expanded(
                     child: Text(
-                      'Ngạch bậc & Ước tính thu nhập',
-                      style: TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
+                      'Lương 12 tháng năm học ${a.schoolYearLabel}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 14),
                     ),
                   ),
                   TextButton.icon(
                     onPressed: _showSalarySettingsDialog,
-                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    icon: const Icon(Icons.tune_rounded, size: 15),
                     label: Text('LCS ${_fmtMoney(_baseSalary)}'),
                     style: TextButton.styleFrom(
                       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -825,7 +1351,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
                     isDark,
                   ),
                   _metricPill(
-                    'Bậc / Hệ số lương',
+                    'Bậc / HSL hiện tại',
                     'Bậc ${p.bac}/${a.maxStep} • HS ${p.hsl.toStringAsFixed(2)}',
                     isDark,
                   ),
@@ -835,14 +1361,76 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
                     _metricPill('Kiêm dạy', p.crossSubjects.join(', '), isDark),
                 ],
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 10),
+              ...a.phases.map((ph) {
+                final range = ph.fromLabel == ph.toLabel
+                    ? ph.fromLabel
+                    : '${ph.fromLabel} – ${ph.toLabel}';
+                return Container(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.white.withValues(alpha: 0.04)
+                        : Colors.white,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: borderCol),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '$range (${ph.monthCount} tháng)',
+                              style: const TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                            Text(
+                              'HSL ${ph.hsl.toStringAsFixed(2)} • TN ${ph.pcTn.toInt()}%${ph.pcVk > 0 ? " • VK ${ph.pcVk.toInt()}%" : ""} • Tổng HS ${ph.totalHs.toStringAsFixed(3)}',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: isDark ? Colors.white60 : Colors.black54,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Text(
+                            '${_fmtMoney(ph.monthlyAmount)}/th',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF059669),
+                            ),
+                          ),
+                          Text(
+                            'Cộng: ${_fmtMoney(ph.phaseTotal)}',
+                            style: TextStyle(
+                              fontSize: 11,
+                              color: isDark ? Colors.white60 : Colors.black54,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                );
+              }),
+              const SizedBox(height: 8),
               Row(
                 children: [
                   Expanded(
                     child: _highlightAmountCard(
-                      label: 'Lương tháng ước tính',
-                      value: _fmtMoney(a.estimatedMonthlySalary),
-                      sub: 'Tổng HS: ${a.totalHs.toStringAsFixed(3)}',
+                      label: 'Tổng lương 12 tháng',
+                      value: _fmtMoney(a.total12MonthSalary),
+                      sub: 'Hiện tại: ${_fmtMoney(a.estimatedMonthlySalary)}/th',
                       color: const Color(0xFF059669),
                       isDark: isDark,
                     ),
@@ -852,7 +1440,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
                     child: _highlightAmountCard(
                       label: '1 tiết thừa giờ (150%)',
                       value: _fmtMoney(a.estimatedOvertimePerPeriod),
-                      sub: 'Chuẩn $_weeklyQuota t/tuần (TT 21/2025)',
+                      sub: 'TT 21/2025 • $_weeklyQuota t × 52 tuần',
                       color: const Color(0xFF7C3AED),
                       isDark: isDark,
                     ),
@@ -1010,7 +1598,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
           Text(
             value,
             style: TextStyle(
-              fontSize: 15.5,
+              fontSize: 15,
               fontWeight: FontWeight.w800,
               color: color,
             ),
@@ -1019,7 +1607,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
           Text(
             sub,
             style: TextStyle(
-              fontSize: 11,
+              fontSize: 10.5,
               color: isDark ? Colors.white60 : Colors.black54,
             ),
           ),
@@ -1109,6 +1697,9 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
     final senMismatchCount =
         analyzed.where((e) => e.value.hasSeniorityMismatch).length;
     final hasHslCount = analyzed.where((e) => e.key.hsl > 0).length;
+    final customCount = analyzed
+        .where((e) => _overrides[e.key.overrideKey] != null && !_overrides[e.key.overrideKey]!.isEmpty)
+        .length;
 
     final q = _searchQuery.trim().toLowerCase();
     final filtered = analyzed.where((entry) {
@@ -1121,6 +1712,10 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
         return false;
       }
       if (_filterMode == 'role' && p.roleCode.isEmpty && !p.isTpt) {
+        return false;
+      }
+      if (_filterMode == 'custom' &&
+          (_overrides[p.overrideKey] == null || _overrides[p.overrideKey]!.isEmpty)) {
         return false;
       }
       if (q.isNotEmpty) {
@@ -1137,7 +1732,6 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
       child: ListView(
         padding: const EdgeInsets.fromLTRB(14, 12, 14, 24),
         children: [
-          // KPI Row
           Row(
             children: [
               _kpiBox('Tổng GV', '${_staff.length}', const Color(0xFF0284C7), isDark),
@@ -1150,8 +1744,6 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
             ],
           ),
           const SizedBox(height: 10),
-
-          // Search + filter
           TextField(
             controller: _searchCtrl,
             onChanged: (v) => setState(() => _searchQuery = v),
@@ -1184,12 +1776,13 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
                 const SizedBox(width: 6),
                 _filterChip('Lệch thâm niên ($senMismatchCount)', 'seniority'),
                 const SizedBox(width: 6),
+                _filterChip('Mốc riêng ($customCount)', 'custom'),
+                const SizedBox(width: 6),
                 _filterChip('Chức vụ / TPT', 'role'),
               ],
             ),
           ),
           const SizedBox(height: 10),
-
           if (filtered.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 32),
@@ -1262,6 +1855,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
     final borderCol = a.needsAttention
         ? const Color(0xFFD97706).withValues(alpha: 0.45)
         : (isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0));
+    final ov = _overrides[p.overrideKey];
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
@@ -1321,6 +1915,8 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
                 spacing: 6,
                 runSpacing: 6,
                 children: [
+                  if (ov != null && !ov.isEmpty)
+                    _statusBadge(ov.shortBadge, const Color(0xFF0284C7)),
                   if (a.isRaiseOverdue)
                     _statusBadge('Quá hạn nâng lương', const Color(0xFFDC2626))
                   else if (a.isRaiseDueSoon)
@@ -1337,6 +1933,11 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
                     _statusBadge(
                       'TN ${p.pcThamNien.toInt()}%',
                       const Color(0xFF0284C7),
+                    ),
+                  if (a.phases.length > 1)
+                    _statusBadge(
+                      '${a.phases.length} mức lương/năm',
+                      const Color(0xFF0D9488),
                     ),
                   if (a.estimatedOvertimePerPeriod > 0)
                     _statusBadge(

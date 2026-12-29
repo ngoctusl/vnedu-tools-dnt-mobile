@@ -6225,6 +6225,18 @@ document.addEventListener('DOMContentLoaded', () => {
         const baseSalaryInput = document.getElementById('schoolOtBaseSalary');
         const refreshBaseSalaryBtn = document.getElementById('schoolOtRefreshBaseSalaryBtn');
         const ratePctInput = document.getElementById('schoolOtRatePct');
+        try {
+            chrome.storage.local.get(['salaryAllowanceOverrides'], (resOv) => {
+                if (resOv && resOv.salaryAllowanceOverrides) {
+                    window.__dntSalaryOverrides = resOv.salaryAllowanceOverrides;
+                }
+            });
+            chrome.storage.onChanged.addListener((changes, area) => {
+                if (area === 'local' && changes.salaryAllowanceOverrides) {
+                    window.__dntSalaryOverrides = changes.salaryAllowanceOverrides.newValue || {};
+                }
+            });
+        } catch (_) {}
         const commonPcKvInput = document.getElementById('schoolOtCommonPcKv');
         const commonPcUdInput = document.getElementById('schoolOtCommonPcUd');
         const commonPcThInput = document.getElementById('schoolOtCommonPcTh');
@@ -6978,13 +6990,94 @@ document.addEventListener('DOMContentLoaded', () => {
                 const rawPositiveOt = Math.max(0, overtime);
                 const payableOt = cap200 ? Math.min(rawPositiveOt, maxCapPeriods) : rawPositiveOt;
 
-                // Điều 5 TT 21/2025/TT-BGDĐT & giải đáp Bộ GD&ĐT (02/2026):
-                // Tổng HS tháng = (HSL + PC CV + HSL * VK%) * (1 + TN% + PC ưu đãi chung% + PC thu hút chung%) + PC khu vực chung + PC riêng
-                // CBQL/TPT Đội (quotaPerWeek < defQuota) dùng định mức GV cùng cấp học làm mẫu số (Điều 5.1.c)
+                // Điều 5 TT 21/2025/TT-BGDĐT: tính Tổng tiền lương 12 tháng trong năm học (T9 -> T8) theo từng tháng
+                // Có xét mốc nâng bậc lương (kể cả nâng trước hạn / chậm lương), tăng % thâm niên & đổi lương cơ sở giữa năm
                 const baseQuotaForUnit = (quotaPerWeek > 0 && quotaPerWeek < defQuota) ? defQuota : (quotaPerWeek || defQuota);
                 const baseHsForPct = hsl + pcCv + hsl * (pcVk / 100);
                 const tongHeSoThang = baseHsForPct * (1 + (pcTn + commonPcUd + commonPcTh) / 100) + commonPcKv + pcKhac;
-                const tongLuong12Thang = tongHeSoThang * baseSalary * 12;
+
+                const profFor12m = profileMap?.get(k) || null;
+                const ovMap = window.__dntSalaryOverrides || {};
+                const ov = (profFor12m?.gvId && ovMap[profFor12m.gvId]) || ovMap[k] || null;
+                const compute12mSalary = () => {
+                    const parseDt = (raw) => {
+                        const s = String(raw || '').trim();
+                        if (!s) return null;
+                        let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+                        if (m) return new Date(+m[1], +m[2] - 1, +m[3]);
+                        m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})/);
+                        if (m) return new Date(+m[3], +m[2] - 1, +m[1]);
+                        return null;
+                    };
+                    const addM = (dt, mons) => new Date(dt.getFullYear(), dt.getMonth() + mons, Math.min(dt.getDate(), 28));
+                    const nowD = new Date();
+                    const syStartYear = (nowD.getMonth() + 1 >= 9) ? nowD.getFullYear() : (nowD.getFullYear() - 1);
+                    const hangLow = String(profFor12m?.hangTen || '').toLowerCase();
+                    const ngachUp = String(profFor12m?.ngachCode || '').toUpperCase();
+                    const isH3 = hangLow.includes('iii') || ngachUp.endsWith('.12') || ngachUp.endsWith('.32') || ngachUp.endsWith('.29');
+                    const maxBac = isH3 ? 9 : 8;
+                    const stepDelta = isH3 ? 0.33 : 0.34;
+                    const cycleM = (ngachUp.startsWith('01.004') || ngachUp.startsWith('01.005')) ? 24 : 36;
+                    const curBac = Number(profFor12m?.bac) || 0;
+                    const isMaxBac = curBac >= maxBac && curBac > 0;
+                    const ngayHuong = parseDt(profFor12m?.ngayHuongNgach);
+                    const shiftMonths = Number(ov?.raiseShiftMonths) || 0; // âm = nâng trước hạn, dương = chậm lương
+                    let nextRaiseDt = parseDt(ov?.customRaiseDate) || parseDt(profFor12m?.mocTinhLuongSau);
+                    if (!nextRaiseDt && ngayHuong) {
+                        nextRaiseDt = addM(ngayHuong, (isMaxBac && pcVk >= 5 ? 12 : cycleM) + shiftMonths);
+                    } else if (nextRaiseDt && !ov?.customRaiseDate && shiftMonths !== 0) {
+                        nextRaiseDt = addM(nextRaiseDt, shiftMonths);
+                    }
+                    const nextHslOverride = Number(ov?.customNextHsl) > 1 ? Number(ov.customNextHsl) : null;
+                    const senStart = parseDt(ov?.customSeniorityStartDate)
+                        || parseDt(profFor12m?.ngayVaoNganh)
+                        || parseDt(profFor12m?.ngayHuongTtn)
+                        || parseDt(profFor12m?.ngayTuyenDung)
+                        || parseDt(profFor12m?.ngayBhxh);
+                    const senPauseM = Number(ov?.seniorityPauseMonths) || 0;
+                    const effSenStart = senStart ? addM(senStart, senPauseM) : null;
+
+                    if (!ngayHuong && !nextRaiseDt && !effSenStart) {
+                        return tongHeSoThang * baseSalary * 12;
+                    }
+                    let sum12 = 0;
+                    for (let idx = 0; idx < 12; idx++) {
+                        const mDate = new Date(syStartYear, 8 + idx, 15); // T9 -> T8
+                        let mHsl = hsl;
+                        let mVk = pcVk;
+                        // Nếu vừa nâng bậc trong năm học này -> các tháng trước ngày hưởng dùng HSL bậc trước
+                        if (ngayHuong && mDate < new Date(ngayHuong.getFullYear(), ngayHuong.getMonth(), 1)) {
+                            if (mVk > 5) mVk = Math.max(0, mVk - 1);
+                            else if (mVk === 5) mVk = 0;
+                            else if (mHsl > 2.34) mHsl = Math.max(1.86, Number((mHsl - stepDelta).toFixed(2)));
+                        } else if (nextRaiseDt && mDate >= new Date(nextRaiseDt.getFullYear(), nextRaiseDt.getMonth(), 1)) {
+                            if (nextHslOverride) {
+                                mHsl = nextHslOverride;
+                            } else if (isMaxBac) {
+                                mVk = mVk >= 5 ? (mVk + 1) : 5;
+                            } else {
+                                mHsl = Number((mHsl + stepDelta).toFixed(2));
+                            }
+                        }
+                        let mTn = pcTn;
+                        if (effSenStart) {
+                            let yrs = mDate.getFullYear() - effSenStart.getFullYear();
+                            if (mDate.getMonth() < effSenStart.getMonth()) yrs--;
+                            const legalM = yrs >= 5 ? Math.min(45, yrs) : 0;
+                            // Điều chỉnh tương đối theo tháng tăng thâm niên trong năm học
+                            let yrsNow = nowD.getFullYear() - effSenStart.getFullYear();
+                            if (nowD.getMonth() < effSenStart.getMonth()) yrsNow--;
+                            const legalNow = yrsNow >= 5 ? Math.min(45, yrsNow) : 0;
+                            const diff = legalM - legalNow;
+                            if (diff !== 0) mTn = Math.max(0, Math.min(45, pcTn + diff));
+                        }
+                        const mBase = mHsl + pcCv + mHsl * (mVk / 100);
+                        const mTotalHs = mBase * (1 + (mTn + commonPcUd + commonPcTh) / 100) + commonPcKv + pcKhac;
+                        sum12 += mTotalHs * baseSalary;
+                    }
+                    return sum12;
+                };
+                const tongLuong12Thang = compute12mSalary();
                 const tien1TietChuan = baseQuotaForUnit > 0 ? (tongLuong12Thang / (baseQuotaForUnit * 52)) : 0;
                 const tien1TietThem = tien1TietChuan * (ratePct / 100);
                 const totalMoney = payableOt * tien1TietThem;

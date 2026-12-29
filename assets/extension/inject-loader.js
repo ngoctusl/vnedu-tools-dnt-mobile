@@ -7972,6 +7972,16 @@
                         if (s.pcChucVu > 0 && s.pcChucVu <= 3) cur.pcCv = s.pcChucVu;
                         if (extraPcSum > 0) cur.pcKhac = extraPcSum;
                         if (startYr) cur.startYear = startYr;
+                        cur.gvId = s.gvId || cur.gvId || '';
+                        cur.hangTen = s.hangTen || cur.hangTen || '';
+                        cur.ngachCode = s.ngachCode || cur.ngachCode || '';
+                        cur.bac = s.bac || cur.bac || 0;
+                        cur.ngayHuongNgach = s.ngayHuongNgach || cur.ngayHuongNgach || '';
+                        cur.mocTinhLuongSau = s.mocTinhLuongSau || cur.mocTinhLuongSau || '';
+                        cur.ngayVaoNganh = s.ngayVaoNganh || cur.ngayVaoNganh || '';
+                        cur.ngayTuyenDung = s.ngayTuyenDung || cur.ngayTuyenDung || '';
+                        cur.ngayBhxh = s.ngayBhxh || cur.ngayBhxh || '';
+                        cur.ngayHuongTtn = s.ngayHuongTtn || cur.ngayHuongTtn || '';
                         profileMap.set(nKey, cur);
                     }
                 }
@@ -8944,6 +8954,18 @@
             }
             if (request && request.action === 'MOBILE_FETCH_STAFF_PROFILES') {
                 fetchSchoolStaffHoSoFromVnEdu(request.options || {}).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'MOBILE_SAVE_SALARY_OVERRIDES') {
+                const overrides = (request.options && typeof request.options === 'object') ? request.options : {};
+                try {
+                    chrome.storage.local.set({ salaryAllowanceOverrides: overrides }, () => {
+                        void chrome.runtime.lastError;
+                        sendResponse({ ok: true });
+                    });
+                } catch (e) {
+                    sendResponse({ ok: false, error: String(e) });
+                }
                 return true;
             }
             if (request && request.action === 'CHECK_LBG_APPROVAL_STATUS') {
