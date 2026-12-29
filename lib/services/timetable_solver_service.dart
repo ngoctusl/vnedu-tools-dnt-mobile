@@ -4427,68 +4427,6 @@ class TimetableSolverService {
       deputyCount: depCnt,
     );
   }
-}
-
-class TkbSubstituteCandidate {
-  final String teacherId;
-  final String teacherName;
-  final String mainSubject;
-  final bool isSameSubject;
-  final bool isCrossSubject;
-  final bool isSameCampus;
-  final int dayPeriods;
-  final String reasonLabel;
-
-  const TkbSubstituteCandidate({
-    required this.teacherId,
-    required this.teacherName,
-    required this.mainSubject,
-    required this.isSameSubject,
-    required this.isCrossSubject,
-    required this.isSameCampus,
-    required this.dayPeriods,
-    required this.reasonLabel,
-  });
-}
-
-class TkbSubstituteSlotPlan {
-  final TkbSlotEntry entry;
-  final List<TkbSubstituteCandidate> candidates;
-
-  const TkbSubstituteSlotPlan({
-    required this.entry,
-    required this.candidates,
-  });
-}
-
-class TkbBatchDiffItem {
-  final String id;
-  final String name;
-  final List<String> changes;
-
-  const TkbBatchDiffItem({
-    required this.id,
-    required this.name,
-    required this.changes,
-  });
-}
-
-class TkbBatchDiffResult {
-  final String oldBatchName;
-  final String newBatchName;
-  final List<TkbBatchDiffItem> classDiffs;
-  final List<TkbBatchDiffItem> teacherDiffs;
-  final String zaloSummaryText;
-
-  const TkbBatchDiffResult({
-    required this.oldBatchName,
-    required this.newBatchName,
-    required this.classDiffs,
-    required this.teacherDiffs,
-    required this.zaloSummaryText,
-  });
-
-  bool get hasChanges => classDiffs.isNotEmpty || teacherDiffs.isNotEmpty;
 
   /// Tìm nhiều phương án TKB cho Ban Giám hiệu lựa chọn:
   /// - Nếu có nhiều phương án ĐẠT ĐỦ 100% ràng buộc & điều kiện -> trả về TẤT CẢ các phương án đạt chuẩn (khác nhau).
@@ -4844,4 +4782,67 @@ class TkbBatchDiffResult {
     });
     return out;
   }
+}
+
+class TkbSubstituteCandidate {
+  final String teacherId;
+  final String teacherName;
+  final String mainSubject;
+  final bool isSameSubject;
+  final bool isCrossSubject;
+  final bool isSameCampus;
+  final int dayPeriods;
+  final String reasonLabel;
+
+  const TkbSubstituteCandidate({
+    required this.teacherId,
+    required this.teacherName,
+    required this.mainSubject,
+    required this.isSameSubject,
+    required this.isCrossSubject,
+    required this.isSameCampus,
+    required this.dayPeriods,
+    required this.reasonLabel,
+  });
+}
+
+class TkbSubstituteSlotPlan {
+  final TkbSlotEntry entry;
+  final List<TkbSubstituteCandidate> candidates;
+
+  const TkbSubstituteSlotPlan({
+    required this.entry,
+    required this.candidates,
+  });
+}
+
+class TkbBatchDiffItem {
+  final String id;
+  final String name;
+  final List<String> changes;
+
+  const TkbBatchDiffItem({
+    required this.id,
+    required this.name,
+    required this.changes,
+  });
+}
+
+class TkbBatchDiffResult {
+  final String oldBatchName;
+  final String newBatchName;
+  final List<TkbBatchDiffItem> classDiffs;
+  final List<TkbBatchDiffItem> teacherDiffs;
+  final String zaloSummaryText;
+
+  const TkbBatchDiffResult({
+    required this.oldBatchName,
+    required this.newBatchName,
+    required this.classDiffs,
+    required this.teacherDiffs,
+    required this.zaloSummaryText,
+  });
+
+  bool get hasChanges => classDiffs.isNotEmpty || teacherDiffs.isNotEmpty;
+
 }
