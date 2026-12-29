@@ -4314,6 +4314,233 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   // =========================================================================
   // TAB 3: KẾT QUẢ XẾP TKB + CHỈNH TAY + XUẤT EXCEL / PDF / WORD
   // =========================================================================
+  Widget _buildFeasibilityPreviewCard(ColorScheme cs, bool isDark) {
+    final report = TimetableSolverService.analyzeFeasibilityBeforeSolve(
+      classes: _classes,
+      teachers: _teachers,
+      assignments: _assignments,
+      slotConfig: _slotConfig,
+      constraints: _solveMode == 'pccm'
+          ? _constraints.copyWith(enforceGradeCurriculumCap: false)
+          : _constraints,
+      teacherRules: _teacherRules,
+      resourceRules: _resourceRules,
+      activeTerm: _activeTerm,
+    );
+    final accent = report.hasHardBlocker
+        ? const Color(0xFFDC2626)
+        : (report.feasibilityPercent >= 88
+            ? const Color(0xFF059669)
+            : const Color(0xFFD97706));
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(12),
+      onTap: _showFeasibilitySheet,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: accent.withValues(alpha: isDark ? 0.14 : 0.07),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: accent.withValues(alpha: 0.45)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.calculate_rounded, size: 18, color: accent),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    'Dự trù khả thi (Toán học): ${report.feasibilityPercent}%',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w800,
+                      color: accent,
+                    ),
+                  ),
+                ),
+                Text(
+                  'Chi tiết ›',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w700,
+                    color: accent,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              report.statusLabel,
+              style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                  color: cs.onSurface),
+            ),
+            const SizedBox(height: 5),
+            for (final line in report.formulaSummary.take(3))
+              Text(
+                '• $line',
+                style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+              ),
+            if (report.blockers.isNotEmpty) ...[
+              const SizedBox(height: 5),
+              Text(
+                'Điểm nghẽn cứng đầu tiên: ${report.blockers.first}',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFFB91C1C),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showFeasibilitySheet() {
+    final report = TimetableSolverService.analyzeFeasibilityBeforeSolve(
+      classes: _classes,
+      teachers: _teachers,
+      assignments: _assignments,
+      slotConfig: _slotConfig,
+      constraints: _solveMode == 'pccm'
+          ? _constraints.copyWith(enforceGradeCurriculumCap: false)
+          : _constraints,
+      teacherRules: _teacherRules,
+      resourceRules: _resourceRules,
+      activeTerm: _activeTerm,
+    );
+    final accent = report.hasHardBlocker
+        ? const Color(0xFFDC2626)
+        : (report.feasibilityPercent >= 88
+            ? const Color(0xFF059669)
+            : const Color(0xFFD97706));
+
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return DraggableScrollableSheet(
+          initialChildSize: 0.72,
+          minChildSize: 0.45,
+          maxChildSize: 0.92,
+          expand: false,
+          builder: (ctx, sc) => ListView(
+            controller: sc,
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.calculate_rounded, color: accent),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'Dự trù khả thi trước khi xếp: ${report.feasibilityPercent}%',
+                      style: TextStyle(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w800,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close_rounded),
+                    onPressed: () => Navigator.pop(ctx),
+                  ),
+                ],
+              ),
+              Text(
+                report.statusLabel,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w700,
+                  color: cs.onSurface,
+                ),
+              ),
+              const SizedBox(height: 10),
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Chỉ số công thức kiểm tra nhanh (Nguyên lý Dirichlet & Công suất)',
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w800),
+                    ),
+                    const SizedBox(height: 6),
+                    for (final s in report.formulaSummary)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text('• $s', style: const TextStyle(fontSize: 12)),
+                      ),
+                  ],
+                ),
+              ),
+              if (report.blockers.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Điểm nghẽn cứng (${report.blockers.length}) — Bắt buộc sửa để đủ 100% tiết:',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFB91C1C),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (final b in report.blockers)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Text('• $b', style: const TextStyle(fontSize: 12)),
+                  ),
+              ],
+              if (report.tightWarnings.isNotEmpty) ...[
+                const SizedBox(height: 12),
+                Text(
+                  'Cảnh báo sát trần (${report.tightWarnings.length}) — Dễ phải nới ràng buộc mềm:',
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFB45309),
+                  ),
+                ),
+                const SizedBox(height: 6),
+                for (final w in report.tightWarnings)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 5),
+                    child: Text('• $w', style: const TextStyle(fontSize: 12)),
+                  ),
+              ],
+              if (report.blockers.isEmpty && report.tightWarnings.isEmpty) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'Tất cả 5 bất đẳng thức công suất (Khung lớp, Khung GV, Trần tiết/ngày, Phòng/Sân dùng chung, Y tế GDTC) đều thông thoáng. Có thể bấm xếp TKB ngay!',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF047857),
+                  ),
+                ),
+              ],
+            ],
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildResultTab(ColorScheme cs, bool isDark) {
     final isAutoMode = _solveMode == 'auto';
     if (_entries.isEmpty) {
