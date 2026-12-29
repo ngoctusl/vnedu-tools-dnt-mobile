@@ -249,7 +249,9 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           schoolRole: (m['schoolRole'] ?? '').toString().trim().isNotEmpty
               ? (m['schoolRole'] ?? '').toString().trim()
               : (prev?.schoolRole ?? ''),
-          extraReductionPeriods: prev?.extraReductionPeriods ?? 0,
+          extraReductionPeriods: (prev?.extraReductionPeriods ?? 0) > 0
+              ? prev!.extraReductionPeriods
+              : ((m['extraReductionPeriods'] as num?)?.toInt() ?? 0),
           maxPeriodsPerWeek: prev?.maxPeriodsPerWeek ?? 0,
           maxPeriodsPerDay: prev?.maxPeriodsPerDay ?? 0,
           maxConsecutivePeriods: prev?.maxConsecutivePeriods ?? 0,
@@ -329,8 +331,19 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       });
       await _persistDraft();
       if (!silent) {
+        final htCnt = _teachers.where((t) => t.schoolRole == 'principal').length;
+        final phtCnt = _teachers.where((t) => t.schoolRole == 'vice_principal').length;
+        final ttCnt = _teachers.where((t) => t.schoolRole == 'dept_head').length;
+        final tpCnt = _teachers.where((t) => t.schoolRole == 'dept_deputy').length;
+        final roleParts = <String>[
+          if (htCnt > 0) '$htCnt HT',
+          if (phtCnt > 0) '$phtCnt PHT',
+          if (ttCnt > 0) '$ttCnt TT',
+          if (tpCnt > 0) '$tpCnt TP',
+        ];
+        final roleSuffix = roleParts.isNotEmpty ? ' (${roleParts.join(', ')})' : '';
         _toast(
-          'Đã đồng bộ ${_classes.length} lớp, ${_teachers.length} GV'
+          'Đã đồng bộ ${_classes.length} lớp, ${_teachers.length} GV$roleSuffix'
           '${parsedPccm.isNotEmpty ? ', ${parsedPccm.length} mục PCCM' : ''} từ vnEdu.',
         );
       }

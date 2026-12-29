@@ -7360,6 +7360,7 @@
         // BƯỚC 1: Tải danh sách giáo viên để ánh xạ ID -> Tên + kiểm tra trực tiếp trường chức vụ
         const gvEndpoints = [
             { call: 'edu.giao_vien.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' },
+            { call: 'edu.ho_so_can_bo.getList', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
             { call: 'edu.giao_vien.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
             { call: 'edu.lich_bao_giang.getGiaoVien', namHoc: year, capHoc, toChuyenMon: '0', diemTruongKHDH: '0', page: '1', start: '0', limit: '1000' },
             { call: 'edu.gadt.listGiaoVien', nam_hoc: year, to_chuyen_mon_id: '0', page: '1', start: '0', limit: '1000' }
@@ -7759,6 +7760,85 @@
                     department: String(info.toChuyenMonTen || '').trim()
                 });
             }
+            // 2B. Lấy chức danh BGH (HT, PHT), Tổ trưởng, Tổ phó, Tổng phụ trách & kiêm nhiệm từ các API chuyên dụng của vnEdu
+            // (edu.giao_vien.getBanGiamHieu, listToBoMonByTruong, getGiaoVienByToBoMon, edu.ho_so_can_bo.getList...)
+            try {
+                const roleRes = await fetchSchoolLeadershipRolesFromVnEdu();
+                if (roleRes && roleRes.ok) {
+                    const roleCodeToApp = {
+                        HT: 'principal',
+                        PHT: 'vice_principal',
+                        TT: 'dept_head',
+                        TP: 'dept_deputy'
+                    };
+                    const appRolePrio = {
+                        '': 0,
+                        dept_deputy: 1,
+                        dept_head: 2,
+                        vice_principal: 3,
+                        principal: 4
+                    };
+                    const teacherByNormName = new Map();
+                    for (const t of teacherMap.values()) {
+                        const nk = normVnStr(t.name || '');
+                        if (nk && !teacherByNormName.has(nk)) {
+                            teacherByNormName.set(nk, t);
+                        }
+                    }
+                    const findTeacherByRoleName = (rawName, normName) => {
+                        const nk = normName || normVnStr(rawName || '');
+                        if (!nk) return null;
+                        if (teacherByNormName.has(nk)) return teacherByNormName.get(nk);
+                        // Fallback khớp tương đối khi tên có kèm ký tự phụ
+                        for (const [k, t] of teacherByNormName.entries()) {
+                            if (k.length >= 6 && (k.includes(nk) || nk.includes(k))) return t;
+                        }
+                        return null;
+                    };
+
+                    if (Array.isArray(roleRes.roles)) {
+                        for (const r of roleRes.roles) {
+                            if (!r || !r.role) continue;
+                            const target = findTeacherByRoleName(r.name, r.normName);
+                            if (!target) continue;
+                            if (r.groupName && !target.department) {
+                                target.department = String(r.groupName).trim();
+                            }
+                            const mappedRole = roleCodeToApp[r.role] || '';
+                            if (mappedRole) {
+                                const curPrio = appRolePrio[target.schoolRole || ''] || 0;
+                                const newPrio = appRolePrio[mappedRole] || 0;
+                                if (newPrio > curPrio) {
+                                    target.schoolRole = mappedRole;
+                                }
+                            } else if (r.role === 'TPT') {
+                                // Tổng phụ trách Đội: tự động ghi nhận tiết giảm kiêm nhiệm nếu chưa có
+                                target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, 3);
+                            }
+                        }
+                    }
+
+                    if (Array.isArray(roleRes.profiles)) {
+                        for (const p of roleRes.profiles) {
+                            if (!p || !Array.isArray(p.duties) || p.duties.length === 0) continue;
+                            const target = findTeacherByRoleName(p.name, p.normName);
+                            if (!target) continue;
+                            let extraRed = 0;
+                            for (const d of p.duties) {
+                                if (d === 'BT_CB' || d === 'CT_CD' || d === 'CNTT' || d === 'THIET_BI' || d === 'THU_VIEN' || d === 'TU_VAN') {
+                                    extraRed += 3;
+                                } else if (d === 'BT_DOAN' || d === 'TAP_SU') {
+                                    extraRed += 2;
+                                }
+                            }
+                            if (extraRed > 0) {
+                                target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, Math.min(extraRed, 6));
+                            }
+                        }
+                    }
+                }
+            } catch (_) {}
+
             const teachers = Array.from(teacherMap.values());
 
             // 3. Danh sách môn học (nếu lấy được)
