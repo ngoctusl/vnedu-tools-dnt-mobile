@@ -309,6 +309,14 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         if (_assignments.isEmpty && parsedPccm.isNotEmpty) {
           _assignments = parsedPccm;
         }
+        if (_teachers.isNotEmpty) {
+          _teachers = TimetableSolverService.inferMainSubjectsFromAssignments(
+            teachers: _teachers,
+            assignments: _assignments,
+            classes: _classes,
+            activeTerm: _activeTerm,
+          );
+        }
         if (_classes.isNotEmpty &&
             !_classes.any((c) => c.id == _selectedClassId)) {
           _selectedClassId = _classes.first.id;
@@ -846,6 +854,59 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                   ),
                                 ],
                               ),
+                              const SizedBox(height: 6),
+                              if (opt.isFullySatisfied)
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 5),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFF059669)
+                                        .withValues(alpha: 0.12),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: const Text(
+                                    '✅ Đạt đủ 100% ràng buộc & điều kiện đã chọn',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700,
+                                      color: Color(0xFF059669),
+                                    ),
+                                  ),
+                                )
+                              else if (opt.missingConstraints.isNotEmpty)
+                                Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 6),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFD97706)
+                                        .withValues(alpha: isDark ? 0.16 : 0.10),
+                                    borderRadius: BorderRadius.circular(8),
+                                    border: Border.all(
+                                        color: const Color(0xFFD97706)
+                                            .withValues(alpha: 0.35)),
+                                  ),
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        '⚠️ Thiếu ${opt.missingConstraints.length} ràng buộc:',
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w800,
+                                          color: Color(0xFFB45309),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      for (final m in opt.missingConstraints)
+                                        Text(
+                                          '• $m',
+                                          style: const TextStyle(fontSize: 11),
+                                        ),
+                                    ],
+                                  ),
+                                ),
                             ],
                           ),
                         ),
@@ -4661,40 +4722,91 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                   ],
                 ),
               ),
-              if (_solveCandidates.length >= 2) ...[
+              if (_solveCandidates.isNotEmpty) ...[
                 const SizedBox(height: 5),
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: Row(
+                Builder(builder: (_) {
+                  final hasFull =
+                      _solveCandidates.any((c) => c.isFullySatisfied);
+                  final curOpt = _activeCandidateIndex < _solveCandidates.length
+                      ? _solveCandidates[_activeCandidateIndex]
+                      : _solveCandidates.first;
+                  return Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      for (int i = 0; i < _solveCandidates.length; i++) ...[
-                        ChoiceChip(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          label: Text(
-                            '${_solveCandidates[i].shortLabel} (${_solveCandidates[i].result.score}%)',
-                            style: const TextStyle(
-                                fontSize: 11, fontWeight: FontWeight.w700),
+                      if (_solveCandidates.length >= 2)
+                        SingleChildScrollView(
+                          scrollDirection: Axis.horizontal,
+                          child: Row(
+                            children: [
+                              for (int i = 0; i < _solveCandidates.length; i++) ...[
+                                ChoiceChip(
+                                  visualDensity: VisualDensity.compact,
+                                  padding:
+                                      const EdgeInsets.symmetric(horizontal: 6),
+                                  label: Text(
+                                    _solveCandidates[i].isFullySatisfied
+                                        ? '✅ ${_solveCandidates[i].shortLabel}'
+                                        : '${_solveCandidates[i].shortLabel} (thiếu ${_solveCandidates[i].missingConstraints.length})',
+                                    style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700),
+                                  ),
+                                  selected: i == _activeCandidateIndex,
+                                  onSelected: (_) => _applyCandidateOption(i),
+                                ),
+                                const SizedBox(width: 5),
+                              ],
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  visualDensity: VisualDensity.compact,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 8, vertical: 4),
+                                ),
+                                onPressed: _showCompareCandidatesSheet,
+                                icon: const Icon(Icons.compare_arrows_rounded,
+                                    size: 14),
+                                label: const Text('So sánh chi tiết',
+                                    style: TextStyle(fontSize: 11)),
+                              ),
+                            ],
                           ),
-                          selected: i == _activeCandidateIndex,
-                          onSelected: (_) => _applyCandidateOption(i),
                         ),
-                        const SizedBox(width: 5),
-                      ],
-                      OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 8, vertical: 4),
+                      if (!hasFull && curOpt.missingConstraints.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: InkWell(
+                            onTap: _solveCandidates.length >= 2
+                                ? _showCompareCandidatesSheet
+                                : null,
+                            child: Text(
+                              '⚠️ Chưa đạt 100% — Phương án đang xem thiếu: ${curOpt.missingConstraints.take(2).join(" • ")}${curOpt.missingConstraints.length > 2 ? " (+${curOpt.missingConstraints.length - 2})" : ""}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFFB45309),
+                              ),
+                            ),
+                          ),
+                        )
+                      else if (hasFull && _solveCandidates.length >= 2)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 2),
+                          child: Text(
+                            '✅ Tìm thấy ${_solveCandidates.length} phương án đạt đủ 100% ràng buộc — chạm từng PA để xem & chọn.',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF059669),
+                            ),
+                          ),
                         ),
-                        onPressed: _showCompareCandidatesSheet,
-                        icon: const Icon(Icons.compare_arrows_rounded, size: 14),
-                        label: const Text('So sánh',
-                            style: TextStyle(fontSize: 11)),
-                      ),
                     ],
-                  ),
-                ),
+                  );
+                }),
               ],
               const SizedBox(height: 6),
               // Hàng 2: Chuyển nhanh giữa TKB Lớp / TKB Giáo viên / Bảng PCCM
@@ -7609,11 +7721,18 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
             }
           }
         }
+        // Tự lọc Môn chính + tối đa 1 Môn phụ từ LBG & tự gán HĐTN, HN cho GVCN
+        _teachers = TimetableSolverService.inferMainSubjectsFromAssignments(
+          teachers: _teachers,
+          assignments: _assignments,
+          classes: _classes,
+          activeTerm: _activeTerm,
+        );
       });
       await _persistDraft();
       _toast(
         'Đã tạo ${built.length} mục PCCM từ ${scannedWeeks.length} tuần LBG '
-        '(${scannedWeeks.join(", ")}) của $scannedTeachers GV.',
+        '(${scannedWeeks.join(", ")}) của $scannedTeachers GV & tự lọc Môn chính/phụ.',
       );
     } catch (e) {
       if (mounted) _toast('Lỗi tự tạo PCCM từ LBG: $e', isError: true);

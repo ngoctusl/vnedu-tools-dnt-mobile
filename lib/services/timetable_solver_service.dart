@@ -104,6 +104,8 @@ class TkbCandidateOption {
   final int totalRealTeachers;
   final int teacherGapCount;
   final int heavyMorningPercent;
+  final bool isFullySatisfied;
+  final List<String> missingConstraints;
 
   const TkbCandidateOption({
     required this.id,
@@ -115,6 +117,8 @@ class TkbCandidateOption {
     required this.totalRealTeachers,
     required this.teacherGapCount,
     required this.heavyMorningPercent,
+    this.isFullySatisfied = false,
+    this.missingConstraints = const [],
   });
 }
 
@@ -374,21 +378,23 @@ class TimetableSolverService {
     return out;
   }
 
-  /// Tự suy luận môn dạy chính + phân môn + khối ưu tiên từ PCCM hiện có
-  /// cho những GV chưa thiết lập mainSubject (giúp đỡ phải chọn tay lại từ đầu).
+  /// Tự lọc Môn dạy chính (nhiều tiết nhất) + tối đa 1 Môn phụ (nhiều tiết nhì)
+  /// từ LBG / PCCM hiện có, và tự gán HĐTN, HN làm môn phụ cho GVCN.
   static List<TkbTeacherItem> inferMainSubjectsFromAssignments({
     required List<TkbTeacherItem> teachers,
     required List<TkbAssignment> assignments,
     required List<TkbClassItem> classes,
     required String activeTerm,
   }) {
-    if (teachers.isEmpty || assignments.isEmpty) return teachers;
+    if (teachers.isEmpty) return teachers;
     final byTeacherSub = <String, Map<String, int>>{};
     final subMeta = <String, ({String subject, String subSubject})>{};
     final byTeacherGrades = <String, Set<String>>{};
 
     for (final a in assignments) {
       if (a.teacherId.isEmpty) continue;
+      final ik = tkbCurriculumItemKey(a.subject, a.subSubject);
+      if (ik == 'hdtn::chaoco' || ik == 'hdtn::shl') continue;
       final eff = a.effectivePeriodsForTerm(activeTerm);
       if (eff <= 0) continue;
       final targets = a.resolveClasses(classes);
@@ -411,17 +417,63 @@ class TimetableSolverService {
     }
 
     return teachers.map((t) {
-      if (t.isPlaceholder || t.mainSubject.trim().isNotEmpty) return t;
+      if (t.isPlaceholder) return t;
+      String nextMain = t.mainSubject.trim();
+      String nextSub = t.mainSubSubject.trim();
+      List<String> nextGrades = List<String>.from(t.preferredGrades);
+      final nextCross = List<String>.from(t.crossSubjects);
+
       final subMap = byTeacherSub[t.id];
-      if (subMap == null || subMap.isEmpty) return t;
-      final sorted = subMap.entries.toList()
-        ..sort((a, b) => b.value.compareTo(a.value));
-      final top = subMeta[sorted.first.key]!;
-      final grades = (byTeacherGrades[t.id]?.toList() ?? <String>[])..sort();
+      if (subMap != null && subMap.isNotEmpty) {
+        final sorted = subMap.entries.toList()
+          ..sort((a, b) => b.value.compareTo(a.value));
+        if (nextMain.isEmpty) {
+          final top = subMeta[sorted.first.key]!;
+          nextMain = top.subject;
+          nextSub = top.subSubject;
+        }
+        if (nextGrades.isEmpty) {
+          nextGrades = (byTeacherGrades[t.id]?.toList() ?? <String>[])..sort();
+        }
+        // Tự nhặt tối đa 1 môn phụ (môn dạy nhiều thứ 2, khác môn chính) nếu GV chưa tự chọn môn phụ
+        if (nextCross.isEmpty && nextMain.isNotEmpty) {
+          final mainCanon = tkbCanonicalSubjectKey(nextMain);
+          final secTotals = <String, ({String label, int periods})>{};
+          for (final entry in sorted) {
+            final meta = subMeta[entry.key]!;
+            final cKey = tkbCanonicalSubjectKey(meta.subject);
+            if (cKey.isEmpty || cKey == mainCanon) continue;
+            // Nếu là GVCN thì HĐTN sẽ tự gán riêng ở dưới, ưu tiên nhặt 1 môn phụ thực sự khác nếu có
+            if (t.homeroomClassId.isNotEmpty && cKey == 'hdtn') continue;
+            final prev = secTotals[cKey];
+            secTotals[cKey] = (
+              label: prev?.label ?? meta.subject,
+              periods: (prev?.periods ?? 0) + entry.value,
+            );
+          }
+          if (secTotals.isNotEmpty) {
+            final secSorted = secTotals.entries.toList()
+              ..sort((a, b) => b.value.periods.compareTo(a.value.periods));
+            nextCross.add(secSorted.first.value.label);
+          }
+        }
+      }
+
+      // Riêng GVCN: luôn gán sẵn HĐTN, HN làm môn phụ (trừ khi môn chính đã là HĐTN)
+      if (t.homeroomClassId.isNotEmpty &&
+          tkbCanonicalSubjectKey(nextMain) != 'hdtn') {
+        final alreadyHasHdtn =
+            nextCross.any((s) => tkbCanonicalSubjectKey(s) == 'hdtn');
+        if (!alreadyHasHdtn) {
+          nextCross.add('Hoạt động trải nghiệm');
+        }
+      }
+
       return t.copyWith(
-        mainSubject: top.subject,
-        mainSubSubject: top.subSubject,
-        preferredGrades: t.preferredGrades.isNotEmpty ? t.preferredGrades : grades,
+        mainSubject: nextMain,
+        mainSubSubject: nextSub,
+        preferredGrades: nextGrades,
+        crossSubjects: nextCross,
       );
     }).toList();
   }
@@ -1112,6 +1164,7 @@ class TimetableSolverService {
     List<TkbSlotEntry> lockedEntries = const [],
     String activeTerm = 'hk1',
     int attempts = 15,
+    int seedOffset = 0,
   }) {
     if (classes.isEmpty) {
       return const TimetableSolveResult(
@@ -1413,7 +1466,7 @@ class TimetableSolverService {
         fixedEntries.length + units.fold<int>(0, (s, u) => s + u.length);
 
     TimetableSolveResult? bestResult;
-    final rng = Random(42);
+    final rng = Random(42 + seedOffset * 997);
 
     for (int attempt = 0; attempt < attempts; attempt++) {
       final res = _runSingleAttempt(
@@ -3294,6 +3347,9 @@ class TimetableSolverService {
         ...rule.subjectPeriods.keys,
         ...(rule.subjectPeriodsByTerm[activeTerm]?.keys ?? const []),
       };
+      // Gom cùng 1 môn trong 1 lớp thành 1 khối duy nhất để đảm bảo 1 người dạy trọn vẹn
+      // (tránh tình trạng 3 tiết HĐTN, HN 1 lớp lại chia 2–3 người dạy)
+      final mergedByKey = <String, ({String subject, String subSubject, int periods})>{};
       for (final rawSub in allKeys) {
         final exp = rule.expectedPeriodsForSubject(rawSub, activeTerm);
         if (exp == null || exp <= 0) continue;
@@ -3302,11 +3358,24 @@ class TimetableSolverService {
         if (slotConfig.enableChaoCo && ck == 'hdtn::chaoco') continue;
         if (slotConfig.enableShl && ck == 'hdtn::shl') continue;
         final sp = tkbSplitCurriculumLabel(rawSub);
+        final canon = tkbCanonicalSubjectKey(sp.subject);
+        // Với HĐTN, HN (hoặc các môn không tách phân môn): gộp chung mọi tiết vào 1 khối duy nhất cho 1 GV
+        final mergeKey = canon == 'hdtn'
+            ? 'hdtn'
+            : '$canon|${sp.subSubject.trim().toLowerCase()}';
+        final prev = mergedByKey[mergeKey];
+        mergedByKey[mergeKey] = (
+          subject: canon == 'hdtn' ? 'Hoạt động trải nghiệm' : (prev?.subject ?? sp.subject),
+          subSubject: canon == 'hdtn' ? '' : (prev?.subSubject ?? sp.subSubject),
+          periods: (prev?.periods ?? 0) + exp,
+        );
+      }
+      for (final m in mergedByKey.values) {
         demands.add((
           cls: cls,
-          subject: sp.subject,
-          subSubject: sp.subSubject,
-          periods: exp,
+          subject: m.subject,
+          subSubject: m.subSubject,
+          periods: m.periods,
         ));
       }
     }
@@ -3521,6 +3590,8 @@ class TimetableSolverService {
     }
 
     // Vòng 3: Môn phụ / năng khiếu GV đã khai báo (ưu tiên sẵn)
+    // Riêng HĐTN, HN: ưu tiên GVCN dạy trọn vẹn lớp mình chủ nhiệm NẾU chưa đủ định mức môn chính;
+    // nếu GVCN đã đủ tiết môn chính rồi thì đẩy sang GV khác còn thiếu tiết!
     final afterTier3 = <({
       TkbClassItem cls,
       String subject,
@@ -3529,21 +3600,41 @@ class TimetableSolverService {
     })>[];
     if (allowCrossSubjectAutoFill) {
       for (final d in afterTier2) {
-        final crossPool = realTeachers
-            .where((t) => matchesCross(t, d.subject, d.subSubject))
-            .toList();
-        var picked = pickBest(
-          pool: crossPool,
-          cls: d.cls,
-          need: d.periods,
-          overtimeMode: false,
-        );
-        picked ??= pickBest(
-          pool: crossPool,
-          cls: d.cls,
-          need: d.periods,
-          overtimeMode: true,
-        );
+        TkbTeacherItem? picked;
+        final isHdtn = tkbCanonicalSubjectKey(d.subject) == 'hdtn';
+        if (isHdtn && keepGvcnOnHomeroom && d.cls.homeroomTeacherId.isNotEmpty) {
+          final gvcnList = realTeachers
+              .where((t) => t.id == d.cls.homeroomTeacherId)
+              .toList();
+          if (gvcnList.isNotEmpty) {
+            final gvcn = gvcnList.first;
+            final cur = teacherLoads[gvcn.id] ?? 0;
+            final std = normByTeacher[gvcn.id]!.standardPeriods;
+            // Chỉ giao HĐTN cho GVCN khi họ CHƯA đủ định mức chuẩn từ môn chính
+            if (cur + d.periods <= std) {
+              picked = gvcn;
+            }
+          }
+        }
+        if (picked == null) {
+          final crossPool = realTeachers
+              .where((t) =>
+                  matchesCross(t, d.subject, d.subSubject) &&
+                  !(isHdtn && t.id == d.cls.homeroomTeacherId))
+              .toList();
+          picked = pickBest(
+            pool: crossPool,
+            cls: d.cls,
+            need: d.periods,
+            overtimeMode: false,
+          );
+          picked ??= pickBest(
+            pool: crossPool,
+            cls: d.cls,
+            need: d.periods,
+            overtimeMode: true,
+          );
+        }
         if (picked != null) {
           assignItem(d, picked, 3);
         } else {
@@ -4399,8 +4490,10 @@ class TkbBatchDiffResult {
 
   bool get hasChanges => classDiffs.isNotEmpty || teacherDiffs.isNotEmpty;
 
-  /// Tạo nhiều phương án TKB khác nhau (Cân bằng / Ưu tiên GV / Ưu tiên Học sinh)
-  /// để Ban Giám hiệu xem xét, so sánh chỉ số và lựa chọn phương án tốt nhất.
+  /// Tìm nhiều phương án TKB cho Ban Giám hiệu lựa chọn:
+  /// - Nếu có nhiều phương án ĐẠT ĐỦ 100% ràng buộc & điều kiện -> trả về TẤT CẢ các phương án đạt chuẩn (khác nhau).
+  /// - Nếu KHÔNG có phương án nào thỏa mãn 100% -> sinh các phương án tối ưu nhất theo từng nhóm ràng buộc bị thiếu
+  ///   và ghi rõ từng phương án đang thiếu ràng buộc nào để BGH dễ cân nhắc.
   static List<TkbCandidateOption> solveMultipleCandidates({
     required List<TkbClassItem> classes,
     required List<TkbTeacherItem> teachers,
@@ -4413,50 +4506,6 @@ class TkbBatchDiffResult {
     List<TkbSlotEntry> lockedEntries = const [],
     String activeTerm = 'hk1',
   }) {
-    final configs = <({
-      String id,
-      String title,
-      String shortLabel,
-      String subtitle,
-      TkbConstraintConfig cfg,
-    })>[
-      (
-        id: 'balanced',
-        title: 'Phương án 1: Cân bằng toàn diện',
-        shortLabel: 'PA 1 • Cân bằng',
-        subtitle: 'Hài hòa giữa quyền lợi GV (ngày nghỉ, ít trống) và nhịp học của HS',
-        cfg: constraints,
-      ),
-      (
-        id: 'teacher_focus',
-        title: 'Phương án 2: Ưu tiên Giáo viên',
-        shortLabel: 'PA 2 • Ưu tiên GV',
-        subtitle: 'Tối đa hóa số GV có ngày nghỉ trọn vẹn, gom buổi & giảm tiết trống giữa buổi',
-        cfg: constraints.copyWith(
-          compactTeacherSessions: true,
-          preferTeacherDayOff: true,
-          minimizeTeacherGaps: true,
-          preferMorningForHeavySubjects: false,
-          balanceClassDailyLoad: false,
-        ),
-      ),
-      (
-        id: 'student_focus',
-        title: 'Phương án 3: Ưu tiên Học sinh',
-        shortLabel: 'PA 3 • Ưu tiên HS',
-        subtitle: 'Đẩy tối đa môn tư duy nặng vào giờ vàng T1–T3 sáng & rải đều độ nặng cả tuần',
-        cfg: constraints.copyWith(
-          preferMorningForHeavySubjects: true,
-          avoidHeavyConsecutiveForClass: true,
-          balanceClassDailyLoad: true,
-          spreadSubjectAcrossWeek: true,
-          compactTeacherSessions: false,
-        ),
-      ),
-    ];
-
-    final out = <TkbCandidateOption>[];
-    final seenSigs = <String>{};
     final activeDays = <int>[];
     for (int d = 2; d <= 7; d++) {
       final sp = slotConfig.daySpec(d);
@@ -4468,39 +4517,51 @@ class TkbBatchDiffResult {
         .where((t) => !t.isPlaceholder && t.id.isNotEmpty)
         .map((t) => t.id)
         .toSet();
+    final bghIds = <String>{
+      ...constraints.managerTeacherIds,
+      ...teachers.where((t) => t.isBghRole).map((t) => t.id),
+    };
 
-    for (final spec in configs) {
-      final res = solve(
-        classes: classes,
-        teachers: teachers,
-        assignments: assignments,
-        slotConfig: slotConfig,
-        constraints: spec.cfg,
-        teacherRules: teacherRules,
-        resourceRules: resourceRules,
-        gradeCurricula: gradeCurricula,
-        lockedEntries: lockedEntries,
-        activeTerm: activeTerm,
-        attempts: 10,
-      );
+    String scheduleSignature(TimetableSolveResult res) {
       final sigParts = res.entries
-          .map((e) => '${e.classId}|${e.day}|${e.session}|${e.period}|${e.subject}|${e.teacherId}')
+          .map((e) =>
+              '${e.classId}|${e.day}|${e.session}|${e.period}|${e.subject}|${e.teacherId}')
           .toList()
         ..sort();
-      final sig = sigParts.join(';');
-      if (!seenSigs.add(sig)) continue;
+      return sigParts.join(';');
+    }
 
-      // Tính các chỉ số so sánh trực quan cho BGH
+    TkbCandidateOption evaluateCandidate({
+      required String id,
+      required String title,
+      required String shortLabel,
+      required String subtitle,
+      required TimetableSolveResult res,
+    }) {
       final teachDaysByTeacher = <String, Set<int>>{};
       final periodsByTeacherSession = <String, List<int>>{};
       int heavyTotal = 0;
       int heavyMorningGold = 0;
+      int bghFirstLastCount = 0;
+
       for (final e in res.entries) {
-        if (!e.isFixed && e.teacherId.isNotEmpty && realTeacherIds.contains(e.teacherId)) {
+        if (!e.isFixed &&
+            e.teacherId.isNotEmpty &&
+            realTeacherIds.contains(e.teacherId)) {
           teachDaysByTeacher.putIfAbsent(e.teacherId, () => <int>{}).add(e.day);
           periodsByTeacherSession
               .putIfAbsent('${e.teacherId}|${e.day}|${e.session}', () => <int>[])
               .add(e.period);
+          if (constraints.avoidFirstLastForManagers &&
+              bghIds.contains(e.teacherId)) {
+            final sp = slotConfig.daySpec(e.day);
+            final maxP = e.session == 'morning'
+                ? sp.morningPeriods
+                : sp.afternoonPeriods;
+            if (e.period == 1 || (maxP > 0 && e.period == maxP)) {
+              bghFirstLastCount++;
+            }
+          }
         }
         if (!e.isFixed && tkbIsHeavySubject(e.subject)) {
           heavyTotal++;
@@ -4511,10 +4572,14 @@ class TkbBatchDiffResult {
       }
 
       int daysOffCount = 0;
+      int priorityNoDayOff = 0;
       final activeTeachers = teachDaysByTeacher.keys.length;
       for (final tid in teachDaysByTeacher.keys) {
-        if (teachDaysByTeacher[tid]!.length < activeDays.length) {
+        final hasOff = teachDaysByTeacher[tid]!.length < activeDays.length;
+        if (hasOff) {
           daysOffCount++;
+        } else if (constraints.priorityDayOffTeacherIds.contains(tid)) {
+          priorityNoDayOff++;
         }
       }
 
@@ -4532,26 +4597,251 @@ class TkbBatchDiffResult {
           ? 100
           : ((heavyMorningGold * 100) / heavyTotal).round();
 
-      out.add(TkbCandidateOption(
-        id: spec.id,
-        title: spec.title,
-        shortLabel: spec.shortLabel,
-        subtitle: spec.subtitle,
+      // Kiểm tra chính xác các ràng buộc bị thiếu so với yêu cầu gốc của người dùng
+      final missing = <String>[];
+      final unplaced = res.totalRequestedPeriods - res.placedPeriods;
+      if (unplaced > 0) {
+        missing.add('Chưa xếp được $unplaced/${res.totalRequestedPeriods} tiết');
+      }
+      if (res.relaxedCount > 0) {
+        missing.add('Phải nới ${res.relaxedCount} tiết ràng buộc cứng');
+      }
+      if (constraints.preferTeacherDayOff && activeTeachers > 0) {
+        if (priorityNoDayOff > 0) {
+          missing.add('$priorityNoDayOff GV ưu tiên chưa có ngày nghỉ trọn vẹn');
+        } else if (daysOffCount < activeTeachers) {
+          missing.add(
+              'Còn ${activeTeachers - daysOffCount}/$activeTeachers GV chưa có ngày nghỉ trọn vẹn');
+        }
+      }
+      if (constraints.minimizeTeacherGaps && gapCount > 0) {
+        missing.add('Còn $gapCount tiết trống giữa buổi của GV');
+      }
+      if (constraints.avoidFirstLastForManagers && bghFirstLastCount > 0) {
+        missing.add('BGH còn $bghFirstLastCount tiết ở Tiết 1 hoặc Tiết cuối');
+      }
+      if (constraints.preferMorningForHeavySubjects &&
+          heavyTotal > 0 &&
+          heavyPct < 70) {
+        missing.add('Môn nặng vào giờ vàng T1–T3 sáng chỉ đạt $heavyPct%');
+      }
+      for (final w in res.warnings) {
+        final cleanW = w.trim();
+        if (cleanW.isEmpty) continue;
+        if (missing.length < 5 && !missing.any((m) => m == cleanW)) {
+          // Chỉ đưa thêm các cảnh báo thực sự quan trọng chưa trùng lặp
+          if (cleanW.contains('không xếp') ||
+              cleanW.contains('thiếu') ||
+              cleanW.contains('vi phạm') ||
+              cleanW.contains('trùng')) {
+            missing.add(cleanW);
+          }
+        }
+      }
+
+      final isFull =
+          missing.isEmpty && unplaced <= 0 && res.relaxedCount == 0;
+
+      return TkbCandidateOption(
+        id: id,
+        title: title,
+        shortLabel: shortLabel,
+        subtitle: subtitle,
         result: res,
         teacherDaysOffCount: daysOffCount,
         totalRealTeachers: activeTeachers,
         teacherGapCount: gapCount,
         heavyMorningPercent: heavyPct,
+        isFullySatisfied: isFull,
+        missingConstraints: missing,
+      );
+    }
+
+    // BƯỚC 1: Tìm các phương án ĐẠT ĐỦ 100% ràng buộc gốc bằng nhiều hướng tìm kiếm khác nhau
+    final fullSolutions = <TkbCandidateOption>[];
+    final seenFullSigs = <String>{};
+    TkbCandidateOption? bestStrictFallback;
+
+    for (int seed = 0; seed < 5; seed++) {
+      final res = solve(
+        classes: classes,
+        teachers: teachers,
+        assignments: assignments,
+        slotConfig: slotConfig,
+        constraints: constraints,
+        teacherRules: teacherRules,
+        resourceRules: resourceRules,
+        gradeCurricula: gradeCurricula,
+        lockedEntries: lockedEntries,
+        activeTerm: activeTerm,
+        attempts: seed == 0 ? 12 : 6,
+        seedOffset: seed,
+      );
+      final sig = scheduleSignature(res);
+      final cand = evaluateCandidate(
+        id: 'strict_$seed',
+        title: 'Phương án ${fullSolutions.length + 1} (Đủ 100% ràng buộc)',
+        shortLabel: 'PA ${fullSolutions.length + 1} • Đủ 100%',
+        subtitle: 'Thỏa mãn đầy đủ toàn bộ ràng buộc & điều kiện đã thiết lập',
+        res: res,
+      );
+      if (cand.isFullySatisfied) {
+        if (seenFullSigs.add(sig)) {
+          fullSolutions.add(cand);
+        }
+      } else {
+        if (bestStrictFallback == null ||
+            cand.result.placedPeriods >
+                bestStrictFallback.result.placedPeriods ||
+            (cand.result.placedPeriods ==
+                    bestStrictFallback.result.placedPeriods &&
+                cand.missingConstraints.length <
+                    bestStrictFallback.missingConstraints.length) ||
+            (cand.result.placedPeriods ==
+                    bestStrictFallback.result.placedPeriods &&
+                cand.missingConstraints.length ==
+                    bestStrictFallback.missingConstraints.length &&
+                cand.result.score > bestStrictFallback.result.score)) {
+          bestStrictFallback = cand;
+        }
+      }
+    }
+
+    // NHÁNH 1: Nếu có ít nhất 1 phương án đạt đủ 100% ràng buộc -> trả về TẤT CẢ các phương án đạt chuẩn
+    if (fullSolutions.isNotEmpty) {
+      fullSolutions.sort((a, b) {
+        final cs = b.result.score.compareTo(a.result.score);
+        if (cs != 0) return cs;
+        return b.heavyMorningPercent.compareTo(a.heavyMorningPercent);
+      });
+      return [
+        for (int i = 0; i < fullSolutions.length; i++)
+          TkbCandidateOption(
+            id: fullSolutions[i].id,
+            title: 'Phương án ${i + 1} (Đạt đủ 100% ràng buộc)',
+            shortLabel: 'PA ${i + 1} • Đủ 100%',
+            subtitle:
+                'Ngày nghỉ: ${fullSolutions[i].teacherDaysOffCount}/${fullSolutions[i].totalRealTeachers} GV • Tiết trống: ${fullSolutions[i].teacherGapCount} • Giờ vàng: ${fullSolutions[i].heavyMorningPercent}%',
+            result: fullSolutions[i].result,
+            teacherDaysOffCount: fullSolutions[i].teacherDaysOffCount,
+            totalRealTeachers: fullSolutions[i].totalRealTeachers,
+            teacherGapCount: fullSolutions[i].teacherGapCount,
+            heavyMorningPercent: fullSolutions[i].heavyMorningPercent,
+            isFullySatisfied: true,
+            missingConstraints: const [],
+          ),
+      ];
+    }
+
+    // NHÁNH 2: Không có phương án nào thỏa mãn 100% -> đưa ra vài phương án tối ưu nhất
+    // cho từng nhóm ràng buộc bị thiếu & chỉ rõ mỗi phương án thiếu ràng buộc gì
+    final relaxedVariants = <({
+      String id,
+      String title,
+      String shortLabel,
+      String subtitle,
+      TkbConstraintConfig cfg,
+      int seed,
+    })>[
+      (
+        id: 'tradeoff_teacher',
+        title: 'Phương án Ưu tiên Giáo viên',
+        shortLabel: 'Ưu tiên GV',
+        subtitle:
+            'Tối ưu ngày nghỉ, gom buổi & giảm tiết trống GV (chấp nhận nới giờ vàng HS)',
+        cfg: constraints.copyWith(
+          compactTeacherSessions: true,
+          preferTeacherDayOff: true,
+          minimizeTeacherGaps: true,
+          preferMorningForHeavySubjects: false,
+          balanceClassDailyLoad: false,
+        ),
+        seed: 11,
+      ),
+      (
+        id: 'tradeoff_student',
+        title: 'Phương án Ưu tiên Học sinh & Sư phạm',
+        shortLabel: 'Ưu tiên HS',
+        subtitle:
+            'Tối ưu giờ vàng T1–T3 sáng & rải đều môn (chấp nhận nới gom buổi / ngày nghỉ GV)',
+        cfg: constraints.copyWith(
+          preferMorningForHeavySubjects: true,
+          avoidHeavyConsecutiveForClass: true,
+          balanceClassDailyLoad: true,
+          spreadSubjectAcrossWeek: true,
+          compactTeacherSessions: false,
+          preferTeacherDayOff: false,
+        ),
+        seed: 22,
+      ),
+      (
+        id: 'tradeoff_max_periods',
+        title: 'Phương án Tối đa số tiết (Nới tiết trống & BGH)',
+        shortLabel: 'Tối đa tiết',
+        subtitle:
+            'Ưu tiên xếp đủ 100% số tiết (chấp nhận nới tiết trống GV & Tiết 1/cuối BGH)',
+        cfg: constraints.copyWith(
+          minimizeTeacherGaps: false,
+          avoidFirstLastForManagers: false,
+          compactTeacherSessions: false,
+        ),
+        seed: 33,
+      ),
+    ];
+
+    final out = <TkbCandidateOption>[];
+    final seenSigs = <String>{};
+    if (bestStrictFallback != null) {
+      seenSigs.add(scheduleSignature(bestStrictFallback.result));
+      out.add(TkbCandidateOption(
+        id: 'balanced_best',
+        title: 'Phương án Cân bằng (Giữ tối đa ràng buộc gốc)',
+        shortLabel: 'PA 1 • Cân bằng',
+        subtitle: 'Giữ toàn bộ tiêu chí gốc, tối ưu điểm tổng thể cao nhất',
+        result: bestStrictFallback.result,
+        teacherDaysOffCount: bestStrictFallback.teacherDaysOffCount,
+        totalRealTeachers: bestStrictFallback.totalRealTeachers,
+        teacherGapCount: bestStrictFallback.teacherGapCount,
+        heavyMorningPercent: bestStrictFallback.heavyMorningPercent,
+        isFullySatisfied: bestStrictFallback.isFullySatisfied,
+        missingConstraints: bestStrictFallback.missingConstraints,
       ));
     }
 
-    // Sắp xếp phương án đạt nhiều tiết nhất & điểm cao nhất lên đầu (nhưng giữ PA 1 nếu ngang nhau)
+    for (final v in relaxedVariants) {
+      final res = solve(
+        classes: classes,
+        teachers: teachers,
+        assignments: assignments,
+        slotConfig: slotConfig,
+        constraints: v.cfg,
+        teacherRules: teacherRules,
+        resourceRules: resourceRules,
+        gradeCurricula: gradeCurricula,
+        lockedEntries: lockedEntries,
+        activeTerm: activeTerm,
+        attempts: 8,
+        seedOffset: v.seed,
+      );
+      final sig = scheduleSignature(res);
+      if (!seenSigs.add(sig)) continue;
+      final idxLabel = out.length + 1;
+      out.add(evaluateCandidate(
+        id: v.id,
+        title: 'PA $idxLabel • ${v.title}',
+        shortLabel: 'PA $idxLabel • ${v.shortLabel}',
+        subtitle: v.subtitle,
+        res: res,
+      ));
+    }
+
     out.sort((a, b) {
       final cp = b.result.placedPeriods.compareTo(a.result.placedPeriods);
       if (cp != 0) return cp;
+      final cm = a.missingConstraints.length.compareTo(b.missingConstraints.length);
+      if (cm != 0) return cm;
       return b.result.score.compareTo(a.result.score);
     });
     return out;
   }
-
 }
