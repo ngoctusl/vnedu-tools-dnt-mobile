@@ -6900,14 +6900,14 @@ document.addEventListener('DOMContentLoaded', () => {
 
             if (changed) saveSchoolConfig();
             return {
-                discovered, homeroomMap, leadershipMap,
+                discovered, homeroomMap, leadershipMap, profileMap,
                 meta: { defQuota, pcCvFilledCount, profileFilledCount, extraDutyCount, autoClasses, autoStudents, cbqlDetected }
             };
         }
 
         function computeSchoolOvertimeStats() {
             const rawLessons = Array.isArray(latestSchoolData?.lessons) ? latestSchoolData.lessons : [];
-            const { discovered, homeroomMap, leadershipMap } = syncTeachersRegistry(false);
+            const { discovered, homeroomMap, leadershipMap, profileMap } = syncTeachersRegistry(false);
 
             const isRange = rangeModeSel?.value === 'range';
             let rTu = parseInt(tuTuanInput?.value, 10) || 1;
@@ -7077,7 +7077,11 @@ document.addEventListener('DOMContentLoaded', () => {
                     }
                     return sum12;
                 };
-                const tongLuong12Thang = compute12mSalary();
+                let tongLuong12Thang = tongHeSoThang * baseSalary * 12;
+                try {
+                    const v12 = compute12mSalary();
+                    if (Number.isFinite(v12) && v12 > 0) tongLuong12Thang = v12;
+                } catch (_) {}
                 const tien1TietChuan = baseQuotaForUnit > 0 ? (tongLuong12Thang / (baseQuotaForUnit * 52)) : 0;
                 const tien1TietThem = tien1TietChuan * (ratePct / 100);
                 const totalMoney = payableOt * tien1TietThem;
