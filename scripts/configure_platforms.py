@@ -2814,6 +2814,7 @@ class MainActivity : FlutterActivity() {{
                                         val headers = (sec["headers"] as? List<*>)?.map {{ (it ?: "").toString() }} ?: emptyList()
                                         val rawWeights = (sec["colWeights"] as? List<*>)?.mapNotNull {{ (it as? Number)?.toFloat() }} ?: emptyList()
                                         val centerCols = (sec["centerCols"] as? List<*>)?.mapNotNull {{ (it as? Number)?.toInt() }}?.toSet() ?: emptySet()
+                                        val mergeVerticalCols = (sec["mergeVerticalCols"] as? List<*>)?.mapNotNull {{ (it as? Number)?.toInt() }} ?: emptyList()
                                         val rows = (sec["rows"] as? List<*>)?.map {{ r ->
                                             (r as? List<*>)?.map {{ (it ?: "").toString() }} ?: emptyList()
                                         }} ?: emptyList()
@@ -2871,18 +2872,91 @@ class MainActivity : FlutterActivity() {{
                                             curY += headerH
                                         }}
 
+                                        val validMergeCols = mergeVerticalCols.filter {{ it in 0 until colCount }}
+                                        val mergeColSet = validMergeCols.toSet()
+                                        val mergedPrimaryBgPaint = android.graphics.Paint().apply {{
+                                            color = android.graphics.Color.parseColor("#EFF6FF")
+                                            style = android.graphics.Paint.Style.FILL
+                                        }}
+                                        val mergedSubBgPaint = android.graphics.Paint().apply {{
+                                            color = android.graphics.Color.parseColor("#F1F5F9")
+                                            style = android.graphics.Paint.Style.FILL
+                                        }}
+                                        val colLeftX = FloatArray(colCount)
+                                        run {{
+                                            var ax = marginX
+                                            for (c in 0 until colCount) {{
+                                                colLeftX[c] = ax
+                                                ax += colWidths[c]
+                                            }}
+                                        }}
+
+                                        fun cellAtPdf(r: Int, c: Int): String =
+                                            if (r in rows.indices && c < rows[r].size) rows[r][c].trim() else ""
+
+                                        fun samePdfHierarchy(r1: Int, r2: Int, uptoIdx: Int): Boolean {{
+                                            for (k in 0..uptoIdx) {{
+                                                val col = validMergeCols[k]
+                                                val v1 = cellAtPdf(r1, col)
+                                                val v2 = cellAtPdf(r2, col)
+                                                if (v1.isEmpty() || v1 != v2) return false
+                                            }}
+                                            return true
+                                        }}
+
+                                        fun flushMergedColsOnPage(canvas: android.graphics.Canvas, pStart: Int, pEnd: Int, tableTopY: Float) {{
+                                            if (validMergeCols.isEmpty() || pStart >= pEnd) return
+                                            for (k in validMergeCols.indices) {{
+                                                val col = validMergeCols[k]
+                                                val x = colLeftX[col]
+                                                val cw = colWidths[col]
+                                                val bgPaint = if (k == 0 && validMergeCols.size > 1) mergedPrimaryBgPaint else mergedSubBgPaint
+                                                var r = pStart
+                                                while (r < pEnd) {{
+                                                    val valStr = cellAtPdf(r, col)
+                                                    var end = r
+                                                    if (valStr.isNotEmpty()) {{
+                                                        while (end + 1 < pEnd && samePdfHierarchy(r, end + 1, k)) {{
+                                                            end++
+                                                        }}
+                                                    }}
+                                                    val topY = tableTopY + (r - pStart) * rowH
+                                                    val blockH = (end - r + 1) * rowH
+                                                    canvas.drawRect(x, topY, x + cw, topY + blockH, bgPaint)
+                                                    canvas.drawRect(x, topY, x + cw, topY + blockH, borderPaint)
+                                                    if (valStr.isNotEmpty()) {{
+                                                        val txt = fitText(valStr, thPaint, cw - 6f)
+                                                        val ty = topY + blockH / 2f + 3f
+                                                        if (centerCols.contains(col)) {{
+                                                            val tw = thPaint.measureText(txt)
+                                                            canvas.drawText(txt, x + (cw - tw) / 2f, ty, thPaint)
+                                                        }} else {{
+                                                            canvas.drawText(txt, x + 3.5f, ty, thPaint)
+                                                        }}
+                                                    }}
+                                                    r = end + 1
+                                                }}
+                                            }}
+                                        }}
+
                                         startNewPage(true)
+                                        var pageRowStart = 0
+                                        var pageTableTopY = curY
 
                                         for ((rIdx, row) in rows.withIndex()) {{
                                             if (curY + rowH > pageH - marginBottom - 16f) {{
+                                                curCanvas?.let {{ flushMergedColsOnPage(it, pageRowStart, rIdx, pageTableTopY) }}
                                                 startNewPage(false)
+                                                pageRowStart = rIdx
+                                                pageTableTopY = curY
                                             }}
                                             val canvas = curCanvas ?: break
                                             if (rIdx % 2 == 1) {{
                                                 canvas.drawRect(marginX, curY, marginX + usableW, curY + rowH, zebraBgPaint)
                                             }}
-                                            var x = marginX
                                             for (c in 0 until colCount) {{
+                                                if (mergeColSet.contains(c)) continue
+                                                val x = colLeftX[c]
                                                 val cw = colWidths[c]
                                                 canvas.drawRect(x, curY, x + cw, curY + rowH, borderPaint)
                                                 val cellVal = if (c < row.size) row[c] else ""
@@ -2894,10 +2968,10 @@ class MainActivity : FlutterActivity() {{
                                                 }} else {{
                                                     canvas.drawText(txt, x + 3.5f, ty, tdPaint)
                                                 }}
-                                                x += cw
                                             }}
                                             curY += rowH
                                         }}
+                                        curCanvas?.let {{ flushMergedColsOnPage(it, pageRowStart, rows.size, pageTableTopY) }}
 
                                         if (footer.isNotEmpty()) {{
                                             if (curY + 22f > pageH - marginBottom) {{

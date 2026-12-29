@@ -103,6 +103,7 @@ class TimetableExportService {
           numericCols: const {0, 1, 2},
           rows: rows,
           footer: 'Xuất tự động từ VnEdu Tools - DNT',
+          mergeVerticalCols: const [0, 1],
         ));
       }
     }
@@ -170,15 +171,26 @@ class TimetableExportService {
           numericCols: const {0, 1, 2},
           rows: rows,
           footer: 'Xuất tự động từ VnEdu Tools - DNT',
+          mergeVerticalCols: const [0, 1],
         ));
       }
     }
 
     // 3. Bảng Phân công chuyên môn (PCCM)
     if (includePccm && assignments.isNotEmpty) {
+      final sortedAssignments = List<TkbAssignment>.from(assignments)
+        ..sort((a, b) {
+          final cmpT = tkbCleanTeacherName(a.teacherName)
+              .toLowerCase()
+              .compareTo(tkbCleanTeacherName(b.teacherName).toLowerCase());
+          if (cmpT != 0) return cmpT;
+          return a.displaySubject
+              .toLowerCase()
+              .compareTo(b.displaySubject.toLowerCase());
+        });
       final rows = <List<String>>[];
       int stt = 1;
-      for (final a in assignments) {
+      for (final a in sortedAssignments) {
         final resolved = a.resolveClasses(classes);
         final classNames = resolved.isNotEmpty
             ? resolved.map((c) => c.name).join(', ')
@@ -218,6 +230,7 @@ class TimetableExportService {
         numericCols: const {0, 4, 5},
         rows: rows,
         footer: 'Xuất tự động từ VnEdu Tools - DNT',
+        mergeVerticalCols: const [1],
       ));
     }
 
@@ -333,13 +346,49 @@ class TimetableExportService {
         '</w:tblPr>',
       );
 
+      final colCount = sec.headers.length;
+      final weights = List<double>.generate(
+        colCount,
+        (i) => (i < sec.colWeights.length && sec.colWeights[i] > 0)
+            ? sec.colWeights[i]
+            : 1.0,
+      );
+      final sumW = weights.fold<double>(0.0, (a, b) => a + b);
+      final colTwips = weights
+          .map((w) => (15200.0 * w / (sumW > 0 ? sumW : 1.0)).round().clamp(520, 6000).toInt())
+          .toList();
+
+      final mergeCols = sec.mergeVerticalCols
+          .where((c) => c >= 0 && c < colCount)
+          .toList();
+      final mergeColOrder = <int, int>{
+        for (int k = 0; k < mergeCols.length; k++) mergeCols[k]: k,
+      };
+      String cellAt(int r, int c) =>
+          (r >= 0 && r < sec.rows.length && c < sec.rows[r].length)
+              ? sec.rows[r][c].trim()
+              : '';
+      bool sameHierarchy(int r1, int r2, int uptoIdx) {
+        for (int k = 0; k <= uptoIdx; k++) {
+          final col = mergeCols[k];
+          final v1 = cellAt(r1, col);
+          final v2 = cellAt(r2, col);
+          if (v1.isEmpty || v1 != v2) return false;
+        }
+        return true;
+      }
+
       // Header row
       body.write('<w:tr><w:trPr><w:tblHeader/></w:trPr>');
-      for (final h in sec.headers) {
+      for (int cIdx = 0; cIdx < colCount; cIdx++) {
+        final h = sec.headers[cIdx];
+        final cw = colTwips[cIdx];
         body.write(
-          '<w:tc><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="E0F2FE"/>'
+          '<w:tc><w:tcPr><w:tcW w:w="$cw" w:type="dxa"/>'
+          '<w:vAlign w:val="center"/>'
+          '<w:shd w:val="clear" w:color="auto" w:fill="E0F2FE"/>'
           '<w:tcMar><w:top w:w="60" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/>'
-          '<w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tcMar></w:tcPr>'
+          '<w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tcMar></w:tcPr>'
           '<w:p><w:pPr><w:jc w:val="center"/></w:pPr>'
           '<w:r><w:rPr><w:b/><w:sz w:val="18"/><w:color w:val="0F172A"/></w:rPr>'
           '<w:t>${_xmlEscape(h)}</w:t></w:r></w:p></w:tc>',
@@ -347,21 +396,45 @@ class TimetableExportService {
       }
       body.writeln('</w:tr>');
 
-      // Data rows
+      // Data rows (có hỗ trợ gộp ô theo chiều dọc <w:vMerge>)
       for (int rIdx = 0; rIdx < sec.rows.length; rIdx++) {
         final row = sec.rows[rIdx];
-        final fill = rIdx.isOdd ? 'F8FAFC' : 'FFFFFF';
+        final rowFill = rIdx.isOdd ? 'F8FAFC' : 'FFFFFF';
         body.write('<w:tr>');
-        for (int cIdx = 0; cIdx < sec.headers.length; cIdx++) {
-          final val = cIdx < row.length ? row[cIdx] : '';
+        for (int cIdx = 0; cIdx < colCount; cIdx++) {
+          final val = cIdx < row.length ? row[cIdx].trim() : '';
           final jc = sec.numericCols.contains(cIdx) ? 'center' : 'left';
+          final cw = colTwips[cIdx];
+          final mergeOrder = mergeColOrder[cIdx];
+          String vMergeXml = '';
+          bool isContinuation = false;
+          bool isMergedCol = mergeOrder != null;
+          if (isMergedCol && val.isNotEmpty) {
+            final continuesPrev = rIdx > 0 && sameHierarchy(rIdx - 1, rIdx, mergeOrder);
+            final continuesNext = rIdx + 1 < sec.rows.length && sameHierarchy(rIdx, rIdx + 1, mergeOrder);
+            if (continuesPrev) {
+              vMergeXml = '<w:vMerge/>';
+              isContinuation = true;
+            } else if (continuesNext) {
+              vMergeXml = '<w:vMerge w:val="restart"/>';
+            }
+          }
+          final fill = isMergedCol
+              ? (mergeOrder == 0 && mergeCols.length > 1 ? 'EFF6FF' : 'F1F5F9')
+              : rowFill;
+          final rPr = isMergedCol
+              ? '<w:rPr><w:b/><w:sz w:val="17"/><w:color w:val="0F172A"/></w:rPr>'
+              : '<w:rPr><w:sz w:val="17"/></w:rPr>';
+          final cellParagraph = isContinuation
+              ? '<w:p/>'
+              : '<w:p><w:pPr><w:jc w:val="$jc"/></w:pPr><w:r>$rPr<w:t>${_xmlEscape(val)}</w:t></w:r></w:p>';
           body.write(
-            '<w:tc><w:tcPr><w:shd w:val="clear" w:color="auto" w:fill="$fill"/>'
+            '<w:tc><w:tcPr><w:tcW w:w="$cw" w:type="dxa"/>'
+            '$vMergeXml<w:vAlign w:val="center"/>'
+            '<w:shd w:val="clear" w:color="auto" w:fill="$fill"/>'
             '<w:tcMar><w:top w:w="45" w:type="dxa"/><w:bottom w:w="45" w:type="dxa"/>'
             '<w:left w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tcMar></w:tcPr>'
-            '<w:p><w:pPr><w:jc w:val="$jc"/></w:pPr>'
-            '<w:r><w:rPr><w:sz w:val="17"/></w:rPr>'
-            '<w:t>${_xmlEscape(val)}</w:t></w:r></w:p></w:tc>',
+            '$cellParagraph</w:tc>',
           );
         }
         body.writeln('</w:tr>');

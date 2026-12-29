@@ -15,6 +15,9 @@ class GradeExportSection {
   final Set<int> numericCols;
   final List<List<String>> rows;
   final String footer;
+  /// Danh sách chỉ số cột (0-based, theo thứ tự cha -> con) cần gộp ô theo chiều dọc
+  /// khi các dòng liên tiếp có cùng giá trị (VD: [0, 1] cho Thứ -> Buổi, hoặc [1] cho Giáo viên).
+  final List<int> mergeVerticalCols;
 
   const GradeExportSection({
     required this.sheetTabName,
@@ -25,6 +28,7 @@ class GradeExportSection {
     required this.numericCols,
     required this.rows,
     required this.footer,
+    this.mergeVerticalCols = const [],
   });
 
   Map<String, dynamic> toPdfJson() => {
@@ -35,6 +39,7 @@ class GradeExportSection {
         'centerCols': numericCols.toList(),
         'rows': rows,
         'footer': footer,
+        if (mergeVerticalCols.isNotEmpty) 'mergeVerticalCols': mergeVerticalCols,
       };
 }
 
@@ -491,14 +496,16 @@ class GradebookExportService {
         '</border>'
         '</borders>'
         '<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>'
-        '<cellXfs count="7">'
+        '<cellXfs count="9">'
         '<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>'
         '<xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
         '<xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>'
         '<xf numFmtId="0" fontId="3" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
         '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
-        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>'
+        '<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
         '<xf numFmtId="0" fontId="4" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>'
+        '<xf numFmtId="0" fontId="3" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>'
         '</cellXfs>'
         '</styleSheet>';
 
@@ -523,12 +530,16 @@ class GradebookExportService {
     final lastColRef = _excelColName(colCount - 1);
 
     // Tính độ rộng cột tự động
+    final hasVerticalMerge = sec.mergeVerticalCols.isNotEmpty;
     final widths = List<double>.generate(colCount, (c) {
       int maxLen = sec.headers[c].length;
       for (final row in sec.rows) {
         if (c < row.length && row[c].length > maxLen) {
           maxLen = row[c].length;
         }
+      }
+      if (hasVerticalMerge) {
+        return (maxLen + 4).clamp(7.5, 30).toDouble();
       }
       if (c == 0) return 6.5;
       if (c == 1) return (maxLen + 5).clamp(22, 34).toDouble();
@@ -567,15 +578,73 @@ class GradebookExportService {
     }
     rowsBuf.write('</row>');
 
+    // Tiền xử lý gộp ô theo chiều dọc (phân cấp cha -> con, VD: Thứ -> Buổi)
+    final mergeCols = sec.mergeVerticalCols
+        .where((c) => c >= 0 && c < colCount)
+        .toList();
+    final mergeColSet = mergeCols.toSet();
+    final verticalMergeRefs = <String>[];
+    final continuationCells = <String>{}; // '$rIdx:$c'
+
+    if (mergeCols.isNotEmpty && sec.rows.isNotEmpty) {
+      String cellAt(int r, int c) =>
+          (r >= 0 && r < sec.rows.length && c < sec.rows[r].length)
+              ? sec.rows[r][c].trim()
+              : '';
+      bool sameHierarchy(int r1, int r2, int uptoIdx) {
+        for (int k = 0; k <= uptoIdx; k++) {
+          final col = mergeCols[k];
+          final v1 = cellAt(r1, col);
+          final v2 = cellAt(r2, col);
+          if (v1.isEmpty || v1 != v2) return false;
+        }
+        return true;
+      }
+
+      for (int k = 0; k < mergeCols.length; k++) {
+        final col = mergeCols[k];
+        final colName = _excelColName(col);
+        int r = 0;
+        while (r < sec.rows.length) {
+          final startVal = cellAt(r, col);
+          if (startVal.isEmpty) {
+            r++;
+            continue;
+          }
+          int end = r;
+          while (end + 1 < sec.rows.length && sameHierarchy(r, end + 1, k)) {
+            end++;
+          }
+          if (end > r) {
+            final startRowNum = 5 + r;
+            final endRowNum = 5 + end;
+            verticalMergeRefs.add('$colName$startRowNum:$colName$endRowNum');
+            for (int rr = r + 1; rr <= end; rr++) {
+              continuationCells.add('$rr:$col');
+            }
+          }
+          r = end + 1;
+        }
+      }
+    }
+
     // Data rows starting at Row 5
     int rowNum = 5;
-    for (final row in sec.rows) {
+    for (int rIdx = 0; rIdx < sec.rows.length; rIdx++) {
+      final row = sec.rows[rIdx];
       rowsBuf.write('<row r="$rowNum" ht="20" customHeight="1">');
       for (int c = 0; c < colCount; c++) {
         final val = c < row.length ? row[c].trim() : '';
         final ref = '${_excelColName(c)}$rowNum';
         final isCentered = sec.numericCols.contains(c);
-        final styleIdx = isCentered ? 5 : 4;
+        final isMergedCol = mergeColSet.contains(c);
+        final styleIdx = isMergedCol
+            ? (isCentered ? 7 : 8)
+            : (isCentered ? 5 : 4);
+        if (continuationCells.contains('$rIdx:$c')) {
+          rowsBuf.write('<c r="$ref" s="$styleIdx"/>');
+          continue;
+        }
         final normalizedNum = val.replaceAll(',', '.');
         final parsedNum =
             (isCentered && c > 0 && !val.contains('/'))
@@ -601,11 +670,15 @@ class GradebookExportService {
       '</row>',
     );
 
-    final merges = colCount > 1
-        ? '<mergeCells count="3">'
-            '<mergeCell ref="A1:${lastColRef}1"/>'
-            '<mergeCell ref="A2:${lastColRef}2"/>'
-            '<mergeCell ref="A$footerRow:$lastColRef$footerRow"/>'
+    final allMergeRefs = <String>[
+      if (colCount > 1) 'A1:${lastColRef}1',
+      if (colCount > 1) 'A2:${lastColRef}2',
+      if (colCount > 1) 'A$footerRow:$lastColRef$footerRow',
+      ...verticalMergeRefs,
+    ];
+    final merges = allMergeRefs.isNotEmpty
+        ? '<mergeCells count="${allMergeRefs.length}">'
+            '${allMergeRefs.map((m) => '<mergeCell ref="$m"/>').join()}'
             '</mergeCells>'
         : '';
 
