@@ -37,6 +37,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   List<String> _subjects = List<String>.from(kDefaultVnEduSubjects);
   List<TkbAssignment> _assignments = [];
   TkbSlotConfig _slotConfig = TkbSlotConfig.presetSchoolCustomSat();
+  bool _feasibilityExpanded = false;
   TkbConstraintConfig _constraints = const TkbConstraintConfig();
   List<TkbTeacherRule> _teacherRules = [];
   List<TkbSharedResourceRule> _resourceRules = [];
@@ -3201,11 +3202,368 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     );
   }
 
+  Widget _buildLiveFeasibilityBanner(ColorScheme cs, bool isDark) {
+    final report = TimetableSolverService.estimateSetupFeasibility(
+      classes: _classes,
+      teachers: _teachers,
+      assignments: _assignments,
+      slotConfig: _slotConfig,
+      constraints: _constraints,
+      teacherRules: _teacherRules,
+      resourceRules: _resourceRules,
+      activeTerm: _activeTerm,
+    );
+
+    if (report.status == 'empty') return const SizedBox.shrink();
+
+    final Color accent;
+    final IconData statusIcon;
+    final String statusBadge;
+    if (report.status == 'infeasible') {
+      accent = const Color(0xFFEF4444);
+      statusIcon = Icons.error_outline_rounded;
+      statusBadge = 'Không đạt 100%';
+    } else if (report.status == 'tight') {
+      accent = const Color(0xFFF59E0B);
+      statusIcon = Icons.warning_amber_rounded;
+      statusBadge = 'Khít ràng buộc';
+    } else {
+      accent = const Color(0xFF10B981);
+      statusIcon = Icons.verified_rounded;
+      statusBadge = 'Khả thi tốt';
+    }
+
+    final fillPct = report.totalFrameSlots > 0
+        ? ((report.totalRequiredPeriods * 100) / report.totalFrameSlots)
+            .clamp(0, 999)
+            .round()
+        : 0;
+    final String minImpactShort;
+    if (report.hardDeficitPeriods > 0) {
+      minImpactShort = 'Thiếu ≥ ${report.hardDeficitPeriods}t';
+    } else if (report.softRelaxPeriods > 0) {
+      minImpactShort = 'Nới ≥ ${report.softRelaxPeriods}t';
+    } else {
+      minImpactShort = '0 vi phạm';
+    }
+
+    final showDetails = _feasibilityExpanded || report.impacts.isNotEmpty;
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      decoration: BoxDecoration(
+        color: isDark
+            ? Color.alphaBlend(accent.withOpacity(0.11), const Color(0xFF0F172A))
+            : Color.alphaBlend(accent.withOpacity(0.06), Colors.white),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: accent.withOpacity(isDark ? 0.45 : 0.35)),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: () =>
+            setState(() => _feasibilityExpanded = !_feasibilityExpanded),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(statusIcon, size: 18, color: accent),
+                  const SizedBox(width: 6),
+                  const Expanded(
+                    child: Text(
+                      'Dự báo xếp TKB (tức thì)',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: accent.withOpacity(0.18),
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      statusBadge,
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w800,
+                        color: accent,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                  Icon(
+                    _feasibilityExpanded
+                        ? Icons.expand_less_rounded
+                        : Icons.expand_more_rounded,
+                    size: 18,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 5),
+              Text(
+                report.headline,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: cs.onSurface.withOpacity(0.86),
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  _feasibilityKpiTile(
+                    label: 'Ước lượng cách xếp',
+                    value: report.estimatedSolutionsLabel,
+                    accent: accent,
+                    isDark: isDark,
+                  ),
+                  const SizedBox(width: 6),
+                  _feasibilityKpiTile(
+                    label: 'Mật độ khung',
+                    value:
+                        '${report.totalRequiredPeriods}/${report.totalFrameSlots}t ($fillPct%)',
+                    accent: const Color(0xFF38BDF8),
+                    isDark: isDark,
+                  ),
+                  const SizedBox(width: 6),
+                  _feasibilityKpiTile(
+                    label: 'Ảnh hưởng tối thiểu',
+                    value: minImpactShort,
+                    accent: report.hardDeficitPeriods > 0
+                        ? const Color(0xFFEF4444)
+                        : (report.softRelaxPeriods > 0
+                            ? const Color(0xFFF59E0B)
+                            : const Color(0xFF10B981)),
+                    isDark: isDark,
+                  ),
+                ],
+              ),
+              if (showDetails && report.impacts.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(8),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? Colors.black.withOpacity(0.24)
+                        : Colors.white.withOpacity(0.75),
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: cs.outlineVariant.withOpacity(0.5)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Ảnh hưởng tối thiểu nếu giữ nguyên cấu hình:',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w800,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 5),
+                      for (final imp in (_feasibilityExpanded
+                          ? report.impacts
+                          : report.impacts.take(3)))
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Icon(
+                                  imp.severity == 'hard'
+                                      ? Icons.cancel_rounded
+                                      : Icons.info_outline_rounded,
+                                  size: 13,
+                                  color: imp.severity == 'hard'
+                                      ? const Color(0xFFEF4444)
+                                      : const Color(0xFFF59E0B),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text.rich(
+                                  TextSpan(
+                                    children: [
+                                      TextSpan(
+                                        text: '${imp.title}: ',
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      TextSpan(text: imp.detail),
+                                    ],
+                                  ),
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    height: 1.3,
+                                    color: cs.onSurface.withOpacity(0.88),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      if (!_feasibilityExpanded && report.impacts.length > 3)
+                        Text(
+                          '+ ${report.impacts.length - 3} mục khác (chạm để xem đầy đủ)',
+                          style: TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w700,
+                            color: accent,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _feasibilityKpiTile({
+    required String label,
+    required String value,
+    required Color accent,
+    required bool isDark,
+  }) {
+    return Expanded(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 6),
+        decoration: BoxDecoration(
+          color: isDark
+              ? Colors.white.withOpacity(0.05)
+              : Colors.white.withOpacity(0.85),
+          borderRadius: BorderRadius.circular(9),
+          border: Border.all(color: accent.withOpacity(0.28)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 9.5,
+                fontWeight: FontWeight.w600,
+                color: isDark ? Colors.white60 : Colors.black54,
+              ),
+            ),
+            const SizedBox(height: 2),
+            Text(
+              value,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 11.5,
+                fontWeight: FontWeight.w800,
+                color: accent,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildPresetSegmentCard({
+    required String title,
+    required String sub,
+    required bool selected,
+    required bool isDark,
+    required ColorScheme cs,
+    required VoidCallback onTap,
+  }) {
+    const sky = Color(0xFF0EA5E9);
+    return Expanded(
+      child: InkWell(
+        borderRadius: BorderRadius.circular(11),
+        onTap: onTap,
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 160),
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 8),
+          decoration: BoxDecoration(
+            color: selected
+                ? sky.withOpacity(isDark ? 0.22 : 0.14)
+                : (isDark
+                    ? Colors.white.withOpacity(0.04)
+                    : const Color(0xFFF8FAFC)),
+            borderRadius: BorderRadius.circular(11),
+            border: Border.all(
+              color: selected ? sky : cs.outlineVariant.withOpacity(0.65),
+              width: selected ? 1.4 : 1,
+            ),
+          ),
+          child: Column(
+            children: [
+              Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (selected) ...[
+                    const Icon(Icons.check_circle_rounded,
+                        size: 13, color: sky),
+                    const SizedBox(width: 3),
+                  ],
+                  Flexible(
+                    child: Text(
+                      title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w800,
+                        color: selected ? sky : cs.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text(
+                sub,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 9.8,
+                  color: cs.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildConstraintsTab(ColorScheme cs, bool isDark) {
+    final activeCnt = _slotConfig.activeSessionCount;
+    final lockedCnt = _slotConfig.lockedSessionCount;
+    final unlockedLabels = _slotConfig.unlockedActiveLabels;
+    final slotSubtitle = lockedCnt > 0
+        ? '$activeCnt buổi học • Khóa cứng $lockedCnt • Linh hoạt: ${unlockedLabels.join(", ")}'
+        : '$activeCnt buổi học • Chưa khóa cứng buổi nào';
+
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
       children: [
-        // 1. KHUNG NGÀY & TIẾT XẾP TKB
+        // 0. DỰ BÁO KHẢ NĂNG XẾP TKB TỨC THÌ
+        _buildLiveFeasibilityBanner(cs, isDark),
+
+        // 1. KHUNG NGÀY & TIẾT XẾP TKB (GIAO DIỆN MỚI GỌN ĐẸP + KHÓA CỨNG BUỔI HỌC)
         Card(
           margin: const EdgeInsets.only(bottom: 10),
           child: ExpansionTile(
@@ -3216,41 +3574,50 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
               '1. Khung Ngày & Tiết học',
               style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
             ),
-            subtitle: const Text(
-              'Số tiết Sáng/Chiều từng thứ, lệch T7 theo khối, Chào cờ & SHL',
-              style: TextStyle(fontSize: 11.5),
+            subtitle: Text(
+              slotSubtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 11.5),
             ),
             childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
             children: [
-              Wrap(
-                spacing: 6,
-                runSpacing: 6,
+              // Thanh chọn mẫu nhanh 3 cột đều đẹp
+              Row(
                 children: [
-                  ChoiceChip(
-                    label: const Text('Mẫu lệch T7 (C.T2-T3, S.T3-T7)',
-                        style: TextStyle(fontSize: 11.5)),
+                  _buildPresetSegmentCard(
+                    title: 'Lệch T7',
+                    sub: 'C.T2-3 • S.T3-7',
                     selected: _slotConfig.presetId == 'truong_lech_t7',
-                    onSelected: (_) async {
+                    isDark: isDark,
+                    cs: cs,
+                    onTap: () async {
                       setState(() =>
                           _slotConfig = TkbSlotConfig.presetSchoolCustomSat());
                       await _persistDraft();
                     },
                   ),
-                  ChoiceChip(
-                    label: const Text('Sáng T2–T7 (5 tiết)',
-                        style: TextStyle(fontSize: 11.5)),
+                  const SizedBox(width: 6),
+                  _buildPresetSegmentCard(
+                    title: 'Sáng T2–T7',
+                    sub: '1 buổi • 5 tiết',
                     selected: _slotConfig.presetId == 'sang_t2_t7',
-                    onSelected: (_) async {
+                    isDark: isDark,
+                    cs: cs,
+                    onTap: () async {
                       setState(() =>
                           _slotConfig = TkbSlotConfig.presetMorningMonSat());
                       await _persistDraft();
                     },
                   ),
-                  ChoiceChip(
-                    label: const Text('2 buổi T2–T6',
-                        style: TextStyle(fontSize: 11.5)),
+                  const SizedBox(width: 6),
+                  _buildPresetSegmentCard(
+                    title: '2 buổi T2–T6',
+                    sub: 'Nghỉ Thứ 7',
                     selected: _slotConfig.presetId == 'hai_buoi_t2_t6',
-                    onSelected: (_) async {
+                    isDark: isDark,
+                    cs: cs,
+                    onTap: () async {
                       setState(() => _slotConfig =
                           TkbSlotConfig.presetTwoSessionsMonFri());
                       await _persistDraft();
@@ -3259,66 +3626,275 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                 ],
               ),
               const SizedBox(height: 10),
-              for (int d = 2; d <= 7; d++) _buildDaySlotRow(d, cs),
-              const SizedBox(height: 8),
+
+              // Thanh hướng dẫn & nút Khóa nhanh buổi học
               Container(
                 width: double.infinity,
-                padding: const EdgeInsets.all(10),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
                 decoration: BoxDecoration(
                   color: isDark
-                      ? const Color(0xFF1E293B)
-                      : const Color(0xFFF8FAFC),
+                      ? const Color(0xFF0C4A6E).withOpacity(0.28)
+                      : const Color(0xFFF0F9FF),
                   borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: const Color(0xFF0EA5E9).withOpacity(0.32),
+                  ),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                child: Row(
                   children: [
-                    const Text(
-                      'Lệch tiết Sáng Thứ 7 theo từng Khối (0–5 tiết):',
-                      style:
-                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    const Icon(Icons.lock_clock_rounded,
+                        size: 16, color: Color(0xFF0EA5E9)),
+                    const SizedBox(width: 7),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'Khóa cứng buổi học (cả trường học/nghỉ cùng nhau)',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            'Tích 🔒 để học kín buổi. Bắt buộc mở ≥ 1 buổi có tiết (lệch tối đa buổi đó).',
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 6,
-                      children: [
-                        for (final g in _allGrades) _gradeSatStepper(g, cs),
-                      ],
+                    const SizedBox(width: 6),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(999),
+                      onTap: () async {
+                        setState(() {
+                          if (_slotConfig.unlockedActiveSessionCount <= 1 &&
+                              _slotConfig.lockedSessionCount > 0) {
+                            _slotConfig = _slotConfig.unlockAllSessions();
+                          } else {
+                            _slotConfig = _slotConfig.lockAllExceptShortest();
+                          }
+                        });
+                        await _persistDraft();
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF0EA5E9).withOpacity(0.16),
+                          borderRadius: BorderRadius.circular(999),
+                          border: Border.all(
+                              color: const Color(0xFF0EA5E9).withOpacity(0.45)),
+                        ),
+                        child: Text(
+                          (_slotConfig.unlockedActiveSessionCount <= 1 &&
+                                  _slotConfig.lockedSessionCount > 0)
+                              ? 'Mở hết'
+                              : 'Khóa nhanh',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w800,
+                            color: Color(0xFF0EA5E9),
+                          ),
+                        ),
+                      ),
                     ),
                   ],
                 ),
               ),
               const SizedBox(height: 8),
-              SwitchListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  'Cố định Chào cờ (${tkbDayShort(_slotConfig.chaoCoDay)} ${tkbSessionLabel(_slotConfig.chaoCoSession)} T${_slotConfig.chaoCoPeriod})',
-                  style: const TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w600),
+
+              // Bảng ma trận Sáng / Chiều gọn đẹp
+              Container(
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? const Color(0xFF0F172A).withOpacity(0.65)
+                      : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(color: cs.outlineVariant.withOpacity(0.6)),
                 ),
-                value: _slotConfig.enableChaoCo,
-                onChanged: (v) async {
-                  setState(() =>
-                      _slotConfig = _slotConfig.copyWith(enableChaoCo: v));
-                  await _persistDraft();
-                },
+                child: Column(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 7),
+                      decoration: BoxDecoration(
+                        color: isDark
+                            ? Colors.white.withOpacity(0.05)
+                            : Colors.black.withOpacity(0.03),
+                        borderRadius: const BorderRadius.vertical(
+                            top: Radius.circular(11)),
+                      ),
+                      child: Row(
+                        children: [
+                          SizedBox(
+                            width: 44,
+                            child: Text(
+                              'Thứ',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ),
+                          Expanded(
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.wb_sunny_rounded,
+                                    size: 13,
+                                    color: Colors.amber.shade600),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Buổi Sáng',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Row(
+                              mainAxisAlignment: MainAxisAlignment.center,
+                              children: [
+                                Icon(Icons.nights_stay_rounded,
+                                    size: 13,
+                                    color: Colors.indigo.shade300),
+                                const SizedBox(width: 4),
+                                Text(
+                                  'Buổi Chiều',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w800,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    for (int d = 2; d <= 7; d++) _buildDaySlotRow(d, cs),
+                  ],
+                ),
               ),
-              SwitchListTile(
-                dense: true,
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  'Cố định Sinh hoạt lớp (${tkbDayShort(_slotConfig.shlDay)} ${tkbSessionLabel(_slotConfig.shlSession)} T${_slotConfig.shlPeriod})',
-                  style: const TextStyle(
-                      fontSize: 13, fontWeight: FontWeight.w600),
+              const SizedBox(height: 10),
+
+              // Lệch tiết Sáng Thứ 7 theo Khối + Tổng tiết/tuần trực quan
+              if (_allGrades.isNotEmpty)
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: isDark
+                        ? const Color(0xFF1E293B).withOpacity(0.75)
+                        : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(11),
+                    border:
+                        Border.all(color: cs.outlineVariant.withOpacity(0.55)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          const Icon(Icons.tune_rounded,
+                              size: 14, color: Color(0xFF0EA5E9)),
+                          const SizedBox(width: 5),
+                          const Expanded(
+                            child: Text(
+                              'Sáng Thứ 7 theo Khối & Tổng khung/tuần',
+                              style: TextStyle(
+                                  fontSize: 11.5, fontWeight: FontWeight.w800),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 7),
+                      Row(
+                        children: [
+                          for (int i = 0; i < _allGrades.length; i++) ...[
+                            if (i > 0) const SizedBox(width: 6),
+                            Expanded(
+                                child: _gradeSatStepper(_allGrades[i], cs)),
+                          ],
+                        ],
+                      ),
+                    ],
+                  ),
                 ),
-                value: _slotConfig.enableShl,
-                onChanged: (v) async {
-                  setState(
-                      () => _slotConfig = _slotConfig.copyWith(enableShl: v));
-                  await _persistDraft();
-                },
+              const SizedBox(height: 10),
+
+              // Cụm tiết cố định toàn trường (Chào cờ & SHL)
+              Container(
+                decoration: BoxDecoration(
+                  color: isDark
+                      ? Colors.white.withOpacity(0.03)
+                      : const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(11),
+                  border:
+                      Border.all(color: cs.outlineVariant.withOpacity(0.55)),
+                ),
+                child: Column(
+                  children: [
+                    SwitchListTile(
+                      dense: true,
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 10),
+                      secondary: const Icon(Icons.flag_rounded,
+                          size: 18, color: Color(0xFFEF4444)),
+                      title: const Text(
+                        'Cố định Chào cờ',
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        '${tkbDayShort(_slotConfig.chaoCoDay)} • ${tkbSessionLabel(_slotConfig.chaoCoSession)} Tiết ${_slotConfig.chaoCoPeriod}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      value: _slotConfig.enableChaoCo,
+                      onChanged: (v) async {
+                        setState(() => _slotConfig =
+                            _slotConfig.copyWith(enableChaoCo: v));
+                        await _persistDraft();
+                      },
+                    ),
+                    Divider(
+                        height: 1, color: cs.outlineVariant.withOpacity(0.45)),
+                    SwitchListTile(
+                      dense: true,
+                      contentPadding:
+                          const EdgeInsets.symmetric(horizontal: 10),
+                      secondary: const Icon(Icons.groups_rounded,
+                          size: 18, color: Color(0xFF10B981)),
+                      title: const Text(
+                        'Cố định Sinh hoạt lớp',
+                        style: TextStyle(
+                            fontSize: 12.5, fontWeight: FontWeight.w700),
+                      ),
+                      subtitle: Text(
+                        '${tkbDayShort(_slotConfig.shlDay)} • ${tkbSessionLabel(_slotConfig.shlSession)} Tiết ${_slotConfig.shlPeriod}',
+                        style: const TextStyle(fontSize: 11),
+                      ),
+                      value: _slotConfig.enableShl,
+                      onChanged: (v) async {
+                        setState(() =>
+                            _slotConfig = _slotConfig.copyWith(enableShl: v));
+                        await _persistDraft();
+                      },
+                    ),
+                  ],
+                ),
               ),
             ],
           ),
@@ -4621,55 +5197,215 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     }
   }
 
+  Future<void> _updateSessionPeriods(int day, String session, int value) async {
+    final nextDays = _slotConfig.days.map((d) {
+      if (d.day != day) return d;
+      return session == 'morning'
+          ? d.copyWith(morningPeriods: value)
+          : d.copyWith(afternoonPeriods: value);
+    }).toList();
+    setState(() {
+      _slotConfig = _slotConfig
+          .copyWith(presetId: 'custom', days: nextDays)
+          .ensureValidLocks();
+    });
+    await _persistDraft();
+  }
+
+  Future<void> _toggleSessionLock(int day, String session) async {
+    if (!_slotConfig.isSessionActive(day, session)) return;
+    final currentlyLocked = _slotConfig.isSessionLocked(day, session);
+    if (!currentlyLocked && !_slotConfig.canLockSession(day, session)) {
+      _toast(
+        'Phải bỏ tích ít nhất 1 buổi có tiết để các lớp linh hoạt (chỉ lệch tối đa 1 buổi).',
+      );
+      return;
+    }
+    final nextDays = _slotConfig.days.map((d) {
+      if (d.day != day) return d;
+      return session == 'morning'
+          ? d.copyWith(lockMorning: !currentlyLocked)
+          : d.copyWith(lockAfternoon: !currentlyLocked);
+    }).toList();
+    setState(() {
+      _slotConfig = _slotConfig.copyWith(days: nextDays).ensureValidLocks();
+    });
+    await _persistDraft();
+  }
+
+  Widget _buildSessionCellPill({
+    required int day,
+    required String session,
+    required int periods,
+    required ColorScheme cs,
+    required bool isDark,
+  }) {
+    if (periods <= 0) {
+      return InkWell(
+        borderRadius: BorderRadius.circular(9),
+        onTap: () => _updateSessionPeriods(
+            day, session, session == 'morning' ? 5 : 2),
+        child: Container(
+          height: 34,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          decoration: BoxDecoration(
+            color: isDark
+                ? Colors.white.withOpacity(0.025)
+                : Colors.black.withOpacity(0.025),
+            borderRadius: BorderRadius.circular(9),
+            border: Border.all(color: cs.outlineVariant.withOpacity(0.35)),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Text(
+                'Nghỉ',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  color: cs.onSurfaceVariant.withOpacity(0.65),
+                ),
+              ),
+              const SizedBox(width: 4),
+              Icon(
+                Icons.add_circle_outline_rounded,
+                size: 14,
+                color: cs.onSurfaceVariant.withOpacity(0.65),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final locked = _slotConfig.isSessionLocked(day, session);
+    final mustStayUnlocked =
+        !locked && !_slotConfig.canLockSession(day, session);
+    final accent =
+        locked ? const Color(0xFF0EA5E9) : const Color(0xFF10B981);
+
+    return Container(
+      height: 34,
+      padding: const EdgeInsets.symmetric(horizontal: 4),
+      decoration: BoxDecoration(
+        color: accent.withOpacity(isDark ? 0.16 : 0.10),
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(
+          color: accent.withOpacity(locked ? 0.65 : 0.50),
+          width: locked ? 1.2 : 1,
+        ),
+      ),
+      child: Row(
+        children: [
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: () => _updateSessionPeriods(day, session, periods - 1),
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(Icons.remove_rounded, size: 15, color: cs.onSurface),
+            ),
+          ),
+          Expanded(
+            child: Center(
+              child: Text(
+                '${periods}t',
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w900,
+                  color: cs.onSurface,
+                ),
+              ),
+            ),
+          ),
+          InkWell(
+            borderRadius: BorderRadius.circular(6),
+            onTap: periods < 5
+                ? () => _updateSessionPeriods(day, session, periods + 1)
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.all(4),
+              child: Icon(
+                Icons.add_rounded,
+                size: 15,
+                color: periods < 5
+                    ? cs.onSurface
+                    : cs.onSurfaceVariant.withOpacity(0.3),
+              ),
+            ),
+          ),
+          const SizedBox(width: 2),
+          Tooltip(
+            message: locked
+                ? 'Đang khóa cứng (chạm để mở linh hoạt)'
+                : (mustStayUnlocked
+                    ? 'Buổi linh hoạt cuối cùng — không thể khóa thêm'
+                    : 'Đang mở linh hoạt (chạm để khóa cứng)'),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(7),
+              onTap: () => _toggleSessionLock(day, session),
+              child: Container(
+                padding: const EdgeInsets.all(4),
+                decoration: BoxDecoration(
+                  color: locked
+                      ? const Color(0xFF0EA5E9)
+                      : accent.withOpacity(isDark ? 0.22 : 0.16),
+                  borderRadius: BorderRadius.circular(7),
+                ),
+                child: Icon(
+                  locked
+                      ? Icons.lock_rounded
+                      : Icons.lock_open_rounded,
+                  size: 13,
+                  color: locked ? Colors.white : accent,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildDaySlotRow(int day, ColorScheme cs) {
     final spec = _slotConfig.daySpec(day);
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        border: Border(
+          top: BorderSide(color: cs.outlineVariant.withOpacity(0.35)),
+        ),
+      ),
       child: Row(
         children: [
           SizedBox(
-            width: 52,
+            width: 44,
             child: Text(
-              tkbDayLabel(day),
-              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+              'T$day',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w800,
+                color: cs.onSurface,
+              ),
             ),
           ),
           Expanded(
-            child: Row(
-              children: [
-                const Text('Sáng:', style: TextStyle(fontSize: 11.5)),
-                const SizedBox(width: 4),
-                _miniStepper(
-                  value: spec.morningPeriods,
-                  onChanged: (v) async {
-                    final nextDays = _slotConfig.days.map((d) {
-                      return d.day == day ? d.copyWith(morningPeriods: v) : d;
-                    }).toList();
-                    setState(() => _slotConfig =
-                        _slotConfig.copyWith(presetId: 'custom', days: nextDays));
-                    await _persistDraft();
-                  },
-                ),
-              ],
+            child: _buildSessionCellPill(
+              day: day,
+              session: 'morning',
+              periods: spec.morningPeriods,
+              cs: cs,
+              isDark: isDark,
             ),
           ),
+          const SizedBox(width: 6),
           Expanded(
-            child: Row(
-              children: [
-                const Text('Chiều:', style: TextStyle(fontSize: 11.5)),
-                const SizedBox(width: 4),
-                _miniStepper(
-                  value: spec.afternoonPeriods,
-                  onChanged: (v) async {
-                    final nextDays = _slotConfig.days.map((d) {
-                      return d.day == day ? d.copyWith(afternoonPeriods: v) : d;
-                    }).toList();
-                    setState(() => _slotConfig =
-                        _slotConfig.copyWith(presetId: 'custom', days: nextDays));
-                    await _persistDraft();
-                  },
-                ),
-              ],
+            child: _buildSessionCellPill(
+              day: day,
+              session: 'afternoon',
+              periods: spec.afternoonPeriods,
+              cs: cs,
+              isDark: isDark,
             ),
           ),
         ],
@@ -4680,32 +5416,97 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   Widget _gradeSatStepper(String grade, ColorScheme cs) {
     final sat = _slotConfig.daySpec(7);
     final cur = sat.morningForGrade(grade);
+    final totalWeek = _slotConfig.totalPeriodsForGrade(grade);
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
       decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: cs.outlineVariant),
+        color: isDark ? Colors.white.withOpacity(0.04) : Colors.white,
+        borderRadius: BorderRadius.circular(9),
+        border: Border.all(color: cs.outlineVariant.withOpacity(0.7)),
       ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
+      child: Column(
         children: [
-          Text('K$grade: ',
-              style:
-                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
-          _miniStepper(
-            value: cur,
-            onChanged: (v) async {
-              final nextOv = Map<String, int>.from(sat.gradeMorningOverrides);
-              nextOv[grade] = v;
-              final nextDays = _slotConfig.days.map((d) {
-                return d.day == 7
-                    ? d.copyWith(gradeMorningOverrides: nextOv)
-                    : d;
-              }).toList();
-              setState(() => _slotConfig =
-                  _slotConfig.copyWith(presetId: 'custom', days: nextDays));
-              await _persistDraft();
-            },
+          Text(
+            'Khối $grade',
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w800),
+          ),
+          const SizedBox(height: 3),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              InkWell(
+                borderRadius: BorderRadius.circular(5),
+                onTap: cur > 0
+                    ? () async {
+                        final nextOv =
+                            Map<String, int>.from(sat.gradeMorningOverrides);
+                        nextOv[grade] = cur - 1;
+                        final nextDays = _slotConfig.days.map((d) {
+                          return d.day == 7
+                              ? d.copyWith(gradeMorningOverrides: nextOv)
+                              : d;
+                        }).toList();
+                        setState(() => _slotConfig = _slotConfig
+                            .copyWith(presetId: 'custom', days: nextDays)
+                            .ensureValidLocks());
+                        await _persistDraft();
+                      }
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(Icons.remove_circle_outline_rounded,
+                      size: 16,
+                      color: cur > 0
+                          ? cs.onSurface
+                          : cs.onSurfaceVariant.withOpacity(0.3)),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4),
+                child: Text(
+                  '${cur}t',
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w900),
+                ),
+              ),
+              InkWell(
+                borderRadius: BorderRadius.circular(5),
+                onTap: cur < 5
+                    ? () async {
+                        final nextOv =
+                            Map<String, int>.from(sat.gradeMorningOverrides);
+                        nextOv[grade] = cur + 1;
+                        final nextDays = _slotConfig.days.map((d) {
+                          return d.day == 7
+                              ? d.copyWith(gradeMorningOverrides: nextOv)
+                              : d;
+                        }).toList();
+                        setState(() => _slotConfig = _slotConfig
+                            .copyWith(presetId: 'custom', days: nextDays)
+                            .ensureValidLocks());
+                        await _persistDraft();
+                      }
+                    : null,
+                child: Padding(
+                  padding: const EdgeInsets.all(2),
+                  child: Icon(Icons.add_circle_outline_rounded,
+                      size: 16,
+                      color: cur < 5
+                          ? cs.onSurface
+                          : cs.onSurfaceVariant.withOpacity(0.3)),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            'Tổng ${totalWeek}t',
+            style: TextStyle(
+              fontSize: 9.8,
+              fontWeight: FontWeight.w700,
+              color: const Color(0xFF0EA5E9).withOpacity(0.95),
+            ),
           ),
         ],
       ),

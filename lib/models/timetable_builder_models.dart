@@ -683,6 +683,8 @@ class TkbDaySessionSpec {
   final int afternoonPeriods; // 0..5
   final Map<String, int> gradeMorningOverrides; // e.g. {'6': 2, '7': 2, '8': 3, '9': 3}
   final Map<String, int> gradeAfternoonOverrides;
+  final bool lockMorning; // Khóa cứng buổi Sáng (toàn trường học kín cùng nhau)
+  final bool lockAfternoon; // Khóa cứng buổi Chiều (toàn trường học kín cùng nhau)
 
   const TkbDaySessionSpec({
     required this.day,
@@ -690,6 +692,8 @@ class TkbDaySessionSpec {
     this.afternoonPeriods = 0,
     this.gradeMorningOverrides = const {},
     this.gradeAfternoonOverrides = const {},
+    this.lockMorning = false,
+    this.lockAfternoon = false,
   });
 
   int morningForGrade(String grade) {
@@ -706,12 +710,23 @@ class TkbDaySessionSpec {
     return afternoonPeriods;
   }
 
+  bool get hasMorningActive =>
+      morningPeriods > 0 || gradeMorningOverrides.values.any((v) => v > 0);
+
+  bool get hasAfternoonActive =>
+      afternoonPeriods > 0 || gradeAfternoonOverrides.values.any((v) => v > 0);
+
+  bool isLocked(String session) =>
+      session == 'morning' ? lockMorning : lockAfternoon;
+
   TkbDaySessionSpec copyWith({
     int? day,
     int? morningPeriods,
     int? afternoonPeriods,
     Map<String, int>? gradeMorningOverrides,
     Map<String, int>? gradeAfternoonOverrides,
+    bool? lockMorning,
+    bool? lockAfternoon,
   }) {
     return TkbDaySessionSpec(
       day: day ?? this.day,
@@ -719,6 +734,8 @@ class TkbDaySessionSpec {
       afternoonPeriods: afternoonPeriods ?? this.afternoonPeriods,
       gradeMorningOverrides: gradeMorningOverrides ?? this.gradeMorningOverrides,
       gradeAfternoonOverrides: gradeAfternoonOverrides ?? this.gradeAfternoonOverrides,
+      lockMorning: lockMorning ?? this.lockMorning,
+      lockAfternoon: lockAfternoon ?? this.lockAfternoon,
     );
   }
 
@@ -728,6 +745,8 @@ class TkbDaySessionSpec {
         'afternoonPeriods': afternoonPeriods,
         'gradeMorningOverrides': gradeMorningOverrides,
         'gradeAfternoonOverrides': gradeAfternoonOverrides,
+        'lockMorning': lockMorning,
+        'lockAfternoon': lockAfternoon,
       };
 
   factory TkbDaySessionSpec.fromJson(Map<String, dynamic> j) => TkbDaySessionSpec(
@@ -744,6 +763,8 @@ class TkbDaySessionSpec {
                 (k, v) => MapEntry(k.toString(), (v as num?)?.toInt() ?? 0),
               )
             : const {},
+        lockMorning: j['lockMorning'] == true,
+        lockAfternoon: j['lockAfternoon'] == true,
       );
 }
 
@@ -772,20 +793,21 @@ class TkbSlotConfig {
     this.shlPeriod = 2,
   });
 
-  /// Preset 1: Mẫu trường lệch tiết T7 (Chiều T2: 5t, Chiều T3: 2t, Sáng T3–T6: 5t, Sáng T7: 2–3t)
+  /// Preset 1: Mẫu trường lệch tiết T7 (Chiều T2: 5t, Chiều T3: 2t [mở], Sáng T3–T6: 5t, Sáng T7: 2–3t)
   factory TkbSlotConfig.presetSchoolCustomSat() => const TkbSlotConfig(
         presetId: 'truong_lech_t7',
         days: [
-          TkbDaySessionSpec(day: 2, morningPeriods: 0, afternoonPeriods: 5),
-          TkbDaySessionSpec(day: 3, morningPeriods: 5, afternoonPeriods: 2),
-          TkbDaySessionSpec(day: 4, morningPeriods: 5, afternoonPeriods: 0),
-          TkbDaySessionSpec(day: 5, morningPeriods: 5, afternoonPeriods: 0),
-          TkbDaySessionSpec(day: 6, morningPeriods: 5, afternoonPeriods: 0),
+          TkbDaySessionSpec(day: 2, morningPeriods: 0, afternoonPeriods: 5, lockAfternoon: true),
+          TkbDaySessionSpec(day: 3, morningPeriods: 5, afternoonPeriods: 2, lockMorning: true, lockAfternoon: false),
+          TkbDaySessionSpec(day: 4, morningPeriods: 5, afternoonPeriods: 0, lockMorning: true),
+          TkbDaySessionSpec(day: 5, morningPeriods: 5, afternoonPeriods: 0, lockMorning: true),
+          TkbDaySessionSpec(day: 6, morningPeriods: 5, afternoonPeriods: 0, lockMorning: true),
           TkbDaySessionSpec(
             day: 7,
             morningPeriods: 3,
             afternoonPeriods: 0,
             gradeMorningOverrides: {'6': 2, '7': 2, '8': 3, '9': 3},
+            lockMorning: true,
           ),
         ],
         enableChaoCo: true,
@@ -798,16 +820,16 @@ class TkbSlotConfig {
         shlPeriod: 2,
       );
 
-  /// Preset 2: Chuẩn 1 buổi Sáng T2–T7 (mỗi buổi 5 tiết, T7 4 tiết)
+  /// Preset 2: Chuẩn 1 buổi Sáng T2–T7 (mỗi buổi 5 tiết, T7 4 tiết [mở])
   factory TkbSlotConfig.presetMorningMonSat() => const TkbSlotConfig(
         presetId: 'sang_t2_t7',
         days: [
-          TkbDaySessionSpec(day: 2, morningPeriods: 5, afternoonPeriods: 0),
-          TkbDaySessionSpec(day: 3, morningPeriods: 5, afternoonPeriods: 0),
-          TkbDaySessionSpec(day: 4, morningPeriods: 5, afternoonPeriods: 0),
-          TkbDaySessionSpec(day: 5, morningPeriods: 5, afternoonPeriods: 0),
-          TkbDaySessionSpec(day: 6, morningPeriods: 5, afternoonPeriods: 0),
-          TkbDaySessionSpec(day: 7, morningPeriods: 4, afternoonPeriods: 0),
+          TkbDaySessionSpec(day: 2, morningPeriods: 5, afternoonPeriods: 0, lockMorning: true),
+          TkbDaySessionSpec(day: 3, morningPeriods: 5, afternoonPeriods: 0, lockMorning: true),
+          TkbDaySessionSpec(day: 4, morningPeriods: 5, afternoonPeriods: 0, lockMorning: true),
+          TkbDaySessionSpec(day: 5, morningPeriods: 5, afternoonPeriods: 0, lockMorning: true),
+          TkbDaySessionSpec(day: 6, morningPeriods: 5, afternoonPeriods: 0, lockMorning: true),
+          TkbDaySessionSpec(day: 7, morningPeriods: 4, afternoonPeriods: 0, lockMorning: false),
         ],
         enableChaoCo: true,
         chaoCoDay: 2,
@@ -819,15 +841,15 @@ class TkbSlotConfig {
         shlPeriod: 4,
       );
 
-  /// Preset 3: 2 buổi T2–T6 (Sáng 4 tiết, Chiều 3 tiết, nghỉ Thứ 7)
+  /// Preset 3: 2 buổi T2–T6 (Sáng 4 tiết, Chiều 3 tiết, Chiều T6 2t [mở], nghỉ Thứ 7)
   factory TkbSlotConfig.presetTwoSessionsMonFri() => const TkbSlotConfig(
         presetId: 'hai_buoi_t2_t6',
         days: [
-          TkbDaySessionSpec(day: 2, morningPeriods: 4, afternoonPeriods: 3),
-          TkbDaySessionSpec(day: 3, morningPeriods: 4, afternoonPeriods: 3),
-          TkbDaySessionSpec(day: 4, morningPeriods: 4, afternoonPeriods: 3),
-          TkbDaySessionSpec(day: 5, morningPeriods: 4, afternoonPeriods: 3),
-          TkbDaySessionSpec(day: 6, morningPeriods: 4, afternoonPeriods: 2),
+          TkbDaySessionSpec(day: 2, morningPeriods: 4, afternoonPeriods: 3, lockMorning: true, lockAfternoon: true),
+          TkbDaySessionSpec(day: 3, morningPeriods: 4, afternoonPeriods: 3, lockMorning: true, lockAfternoon: true),
+          TkbDaySessionSpec(day: 4, morningPeriods: 4, afternoonPeriods: 3, lockMorning: true, lockAfternoon: true),
+          TkbDaySessionSpec(day: 5, morningPeriods: 4, afternoonPeriods: 3, lockMorning: true, lockAfternoon: true),
+          TkbDaySessionSpec(day: 6, morningPeriods: 4, afternoonPeriods: 2, lockMorning: true, lockAfternoon: false),
           TkbDaySessionSpec(day: 7, morningPeriods: 0, afternoonPeriods: 0),
         ],
         enableChaoCo: true,
@@ -845,6 +867,131 @@ class TkbSlotConfig {
       if (d.day == day) return d;
     }
     return TkbDaySessionSpec(day: day, morningPeriods: 0, afternoonPeriods: 0);
+  }
+
+  bool isSessionActive(int day, String session) {
+    final spec = daySpec(day);
+    return session == 'morning' ? spec.hasMorningActive : spec.hasAfternoonActive;
+  }
+
+  bool isSessionLocked(int day, String session) {
+    if (!isSessionActive(day, session)) return false;
+    return daySpec(day).isLocked(session);
+  }
+
+  int get activeSessionCount {
+    int c = 0;
+    for (int d = 2; d <= 7; d++) {
+      if (isSessionActive(d, 'morning')) c++;
+      if (isSessionActive(d, 'afternoon')) c++;
+    }
+    return c;
+  }
+
+  int get lockedSessionCount {
+    int c = 0;
+    for (int d = 2; d <= 7; d++) {
+      if (isSessionLocked(d, 'morning')) c++;
+      if (isSessionLocked(d, 'afternoon')) c++;
+    }
+    return c;
+  }
+
+  int get unlockedActiveSessionCount => activeSessionCount - lockedSessionCount;
+
+  /// Phải để mở ít nhất 1 buổi có tiết để các lớp linh hoạt (chỉ lệch tối đa 1 buổi).
+  bool canLockSession(int day, String session) {
+    if (!isSessionActive(day, session)) return false;
+    if (isSessionLocked(day, session)) return true;
+    return unlockedActiveSessionCount > 1;
+  }
+
+  List<String> get unlockedActiveLabels {
+    final out = <String>[];
+    for (int d = 2; d <= 7; d++) {
+      if (isSessionActive(d, 'morning') && !isSessionLocked(d, 'morning')) {
+        out.add('S.T$d');
+      }
+      if (isSessionActive(d, 'afternoon') && !isSessionLocked(d, 'afternoon')) {
+        out.add('C.T$d');
+      }
+    }
+    return out;
+  }
+
+  int totalPeriodsForGrade(String grade) {
+    int sum = 0;
+    for (int d = 2; d <= 7; d++) {
+      final spec = daySpec(d);
+      sum += spec.morningForGrade(grade) + spec.afternoonForGrade(grade);
+    }
+    return sum;
+  }
+
+  /// Tự động làm sạch khóa ở buổi 0 tiết & đảm bảo luôn còn ít nhất 1 buổi có tiết được mở.
+  TkbSlotConfig ensureValidLocks() {
+    var nextDays = days.map((d) {
+      return d.copyWith(
+        lockMorning: d.hasMorningActive ? d.lockMorning : false,
+        lockAfternoon: d.hasAfternoonActive ? d.lockAfternoon : false,
+      );
+    }).toList();
+
+    var candidate = copyWith(days: nextDays);
+    if (candidate.activeSessionCount > 0 &&
+        candidate.unlockedActiveSessionCount == 0) {
+      // Tự động mở 1 buổi có ít tiết nhất (ưu tiên buổi chiều hoặc cuối tuần)
+      int? pickDay;
+      String? pickSes;
+      int minP = 999;
+      for (int d = 2; d <= 7; d++) {
+        final spec = candidate.daySpec(d);
+        if (spec.hasMorningActive) {
+          final p = spec.morningPeriods > 0 ? spec.morningPeriods : 1;
+          if (p <= minP) {
+            minP = p;
+            pickDay = d;
+            pickSes = 'morning';
+          }
+        }
+        if (spec.hasAfternoonActive) {
+          final p = spec.afternoonPeriods > 0 ? spec.afternoonPeriods : 1;
+          if (p <= minP) {
+            minP = p;
+            pickDay = d;
+            pickSes = 'afternoon';
+          }
+        }
+      }
+      if (pickDay != null && pickSes != null) {
+        nextDays = nextDays.map((d) {
+          if (d.day != pickDay) return d;
+          return pickSes == 'morning'
+              ? d.copyWith(lockMorning: false)
+              : d.copyWith(lockAfternoon: false);
+        }).toList();
+        candidate = candidate.copyWith(days: nextDays);
+      }
+    }
+    return candidate;
+  }
+
+  /// Khóa cứng nhanh tất cả buổi có tiết trừ 1 buổi ngắn nhất (để cả trường lệch tối đa 1 buổi).
+  TkbSlotConfig lockAllExceptShortest() {
+    final lockedAll = days.map((d) {
+      return d.copyWith(
+        lockMorning: d.hasMorningActive,
+        lockAfternoon: d.hasAfternoonActive,
+      );
+    }).toList();
+    return copyWith(days: lockedAll).ensureValidLocks();
+  }
+
+  TkbSlotConfig unlockAllSessions() {
+    final unlockedAll = days.map((d) {
+      return d.copyWith(lockMorning: false, lockAfternoon: false);
+    }).toList();
+    return copyWith(days: unlockedAll);
   }
 
   TkbSlotConfig copyWith({

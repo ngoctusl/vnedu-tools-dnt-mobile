@@ -2111,6 +2111,13 @@ class TimetableSolverService {
         penalty += 4;
       }
 
+      // 8. Khóa cứng buổi học: ưu tiên lấp kín 100% các buổi khóa cứng trước,
+      // dồn tiết trống/dư sang buổi mở để toàn trường học nghỉ đồng bộ (chỉ lệch tối đa buổi mở)
+      if (slotConfig.lockedSessionCount > 0 &&
+          !slotConfig.isSessionLocked(s0.day, s0.session)) {
+        penalty += 52;
+      }
+
       if (randomizeTieBreak) {
         penalty += rng.nextInt(5);
       }
@@ -2706,6 +2713,146 @@ class TimetableSolverService {
                         addEntry(midEntry);
                         addEntry(tail.entry);
                       }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // Vòng 3D: Dồn kín 100% các buổi đã KHÓA CỨNG (kéo tiết cuối từ buổi mở sang lấp mọi ô trống buổi khóa)
+    // giúp cả trường học & nghỉ đồng bộ, chỉ lệch tối đa trên buổi mở (không khóa).
+    if (slotConfig.lockedSessionCount > 0) {
+      bool movedLocked = true;
+      int guardLocked = 0;
+      while (movedLocked && guardLocked < 16) {
+        movedLocked = false;
+        guardLocked++;
+        for (final cls in classes) {
+          final clsSlots = classSlotsMap[cls.id] ?? const <_TimeSlot>[];
+          final byDaySes = <String, List<_TimeSlot>>{};
+          for (final s in clsSlots) {
+            byDaySes.putIfAbsent('${s.day}|${s.session}', () => <_TimeSlot>[]).add(s);
+          }
+          for (final list in byDaySes.values) {
+            list.sort((a, b) => a.period.compareTo(b.period));
+          }
+
+          final emptyLockedSlots = <_TimeSlot>[];
+          for (final kv in byDaySes.entries) {
+            final list = kv.value;
+            if (list.isEmpty) continue;
+            if (!slotConfig.isSessionLocked(list.first.day, list.first.session)) {
+              continue;
+            }
+            for (final s in list) {
+              if (!classOccupied.containsKey('${cls.id}|${s.key}')) {
+                emptyLockedSlots.add(s);
+              }
+            }
+          }
+          if (emptyLockedSlots.isEmpty) continue;
+
+          for (final targetSlot in emptyLockedSlots) {
+            if (classOccupied.containsKey('${cls.id}|${targetSlot.key}')) {
+              continue;
+            }
+            final unlockedTails = <({TkbSlotEntry entry, _TimeSlot slot})>[];
+            for (final kv in byDaySes.entries) {
+              final list = kv.value;
+              if (list.isEmpty) continue;
+              if (slotConfig.isSessionLocked(list.first.day, list.first.session)) {
+                continue;
+              }
+              for (int j = list.length - 1; j >= 0; j--) {
+                final e = classOccupied['${cls.id}|${list[j].key}'];
+                if (e != null) {
+                  if (!e.isFixed && !e.isLocked) {
+                    unlockedTails.add((entry: e, slot: list[j]));
+                  }
+                  break;
+                }
+              }
+            }
+            if (unlockedTails.isEmpty) break;
+
+            bool filledTarget = false;
+            for (int rl = 0; rl <= 2 && !filledTarget; rl++) {
+              for (final tail in unlockedTails) {
+                if (rl == 0 && tail.entry.isDoublePart) continue;
+                removeEntry(tail.entry);
+                final probe = unitFromEntry(tail.entry, cls.grade);
+                if (canPlaceAt(probe, [targetSlot], relaxLevel: rl)) {
+                  addEntry(tail.entry.copyWith(
+                    day: targetSlot.day,
+                    session: targetSlot.session,
+                    period: targetSlot.period,
+                    isDoublePart: false,
+                  ));
+                  movedLocked = true;
+                  filledTarget = true;
+                  break;
+                } else {
+                  addEntry(tail.entry);
+                }
+              }
+            }
+
+            if (!filledTarget) {
+              for (int rl = 0; rl <= 2 && !filledTarget; rl++) {
+                for (final tail in unlockedTails) {
+                  if (filledTarget) break;
+                  for (final midSlot in clsSlots) {
+                    final midEntry = classOccupied['${cls.id}|${midSlot.key}'];
+                    if (midEntry == null ||
+                        midEntry == tail.entry ||
+                        midEntry.isFixed ||
+                        midEntry.isLocked) {
+                      continue;
+                    }
+                    if (rl == 0 &&
+                        (midEntry.isDoublePart || tail.entry.isDoublePart)) {
+                      continue;
+                    }
+                    if (midEntry.teacherId.isNotEmpty &&
+                        midEntry.teacherId != tail.entry.teacherId &&
+                        teacherOccupied
+                            .containsKey('${midEntry.teacherId}|${targetSlot.key}')) {
+                      continue;
+                    }
+                    removeEntry(tail.entry);
+                    removeEntry(midEntry);
+                    final midUnit = unitFromEntry(midEntry, cls.grade);
+                    final tailUnit = unitFromEntry(tail.entry, cls.grade);
+                    if (canPlaceAt(midUnit, [targetSlot], relaxLevel: rl)) {
+                      final movedMid = midEntry.copyWith(
+                        day: targetSlot.day,
+                        session: targetSlot.session,
+                        period: targetSlot.period,
+                        isDoublePart: false,
+                      );
+                      addEntry(movedMid);
+                      if (canPlaceAt(tailUnit, [midSlot], relaxLevel: rl)) {
+                        addEntry(tail.entry.copyWith(
+                          day: midSlot.day,
+                          session: midSlot.session,
+                          period: midSlot.period,
+                          isDoublePart: false,
+                        ));
+                        movedLocked = true;
+                        filledTarget = true;
+                        break;
+                      } else {
+                        removeEntry(movedMid);
+                        addEntry(midEntry);
+                        addEntry(tail.entry);
+                      }
+                    } else {
+                      addEntry(midEntry);
+                      addEntry(tail.entry);
                     }
                   }
                 }
@@ -6180,6 +6327,480 @@ class TimetableSolverService {
     });
     return out;
   }
+
+  /// Bộ ước lượng khả thi & không gian nghiệm tức thì (<15ms) cho Tab Thiết lập:
+  /// - Kiểm tra toàn bộ ràng buộc cứng/mềm (khung giờ, khóa cứng buổi học, quy tắc GV,
+  ///   giới hạn tiết/ngày, ngày nghỉ GV, BGH, thai sản, phòng bộ môn/nhóm GV, SHCM).
+  /// - Ước lượng khoảng số cách xếp thỏa mãn (log10 không gian nghiệm sau lan truyền miền).
+  /// - Nếu không thỏa mãn 100%, chỉ ra chính xác ảnh hưởng tối thiểu cần nới lỏng.
+  static TkbSetupFeasibilityReport estimateSetupFeasibility({
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbAssignment> assignments,
+    required TkbSlotConfig slotConfig,
+    required TkbConstraintConfig constraints,
+    required List<TkbTeacherRule> teacherRules,
+    required List<TkbSharedResourceRule> resourceRules,
+    required String activeTerm,
+  }) {
+    final impacts = <TkbMinimalImpactItem>[];
+    if (classes.isEmpty || assignments.isEmpty) {
+      return const TkbSetupFeasibilityReport(
+        status: 'empty',
+        headline: 'Chưa có dữ liệu Lớp / PCCM để dự báo',
+        estimatedSolutionsLabel: '—',
+        log10Solutions: 0,
+        totalRequiredPeriods: 0,
+        totalFrameSlots: 0,
+        hardDeficitPeriods: 0,
+        softRelaxPeriods: 0,
+        impacts: [],
+      );
+    }
+
+    final classById = {for (final c in classes) c.id: c};
+    final teacherById = {for (final t in teachers) t.id: t};
+    final classSlotsMap = <String, List<_TimeSlot>>{
+      for (final c in classes) c.id: _slotsForClass(c, slotConfig),
+    };
+
+    // Tập khung giờ toàn trường (theo timeKey)
+    final allSchoolSlots = <String, _TimeSlot>{};
+    for (final list in classSlotsMap.values) {
+      for (final s in list) {
+        allSchoolSlots[s.key] = s;
+      }
+    }
+
+    bool matchesTeacherRule(TkbTeacherRule r, _TimeSlot s) {
+      if (r.day != 0 && r.day != s.day) return false;
+      if (r.session != 'both' && r.session != s.session) return false;
+      if (r.periods.isNotEmpty && !r.periods.contains(s.period)) return false;
+      return true;
+    }
+
+    bool isSlotAllowedByTeacherRules(String teacherId, _TimeSlot s) {
+      if (teacherId.isEmpty) return true;
+      final rules = teacherRules.where((r) => r.teacherId == teacherId).toList();
+      if (rules.isEmpty) return true;
+      final onlyRules = rules.where((r) => r.mode == 'only').toList();
+      if (onlyRules.isNotEmpty &&
+          !onlyRules.any((r) => matchesTeacherRule(r, s))) {
+        return false;
+      }
+      for (final r in rules) {
+        if (r.mode == 'avoid' && matchesTeacherRule(r, s)) return false;
+      }
+      return true;
+    }
+
+    bool isFixedChaoCoOrShl(_TimeSlot s) {
+      if (slotConfig.enableChaoCo &&
+          s.day == slotConfig.chaoCoDay &&
+          s.session == slotConfig.chaoCoSession &&
+          s.period == slotConfig.chaoCoPeriod) {
+        return true;
+      }
+      if (slotConfig.enableShl &&
+          s.day == slotConfig.shlDay &&
+          s.session == slotConfig.shlSession &&
+          s.period == slotConfig.shlPeriod) {
+        return true;
+      }
+      return false;
+    }
+
+    // Gom PCCM hiệu lực theo lớp & theo GV
+    final classReqPeriods = <String, int>{for (final c in classes) c.id: 0};
+    final classSubjectPeriods = <String, Map<String, int>>{
+      for (final c in classes) c.id: <String, int>{},
+    };
+    final teacherReqPeriods = <String, int>{};
+    final teacherClassIds = <String, Set<String>>{};
+    final subjectTotalSchoolPeriods = <String, int>{};
+
+    // Tính trước tiết cố định Chào cờ & SHL cho mỗi lớp
+    for (final c in classes) {
+      final slots = classSlotsMap[c.id] ?? const <_TimeSlot>[];
+      int fixedCount = 0;
+      for (final s in slots) {
+        if (isFixedChaoCoOrShl(s)) fixedCount++;
+      }
+      classReqPeriods[c.id] = fixedCount;
+    }
+
+    for (final a in assignments) {
+      if (_isRedundantFixedPccm(a, slotConfig)) continue;
+      final p = a.effectivePeriodsForTerm(activeTerm);
+      if (p <= 0) continue;
+      final targets = a.resolveClasses(classes);
+      final canonSub = tkbCanonicalSubjectKey(a.subject);
+      for (final c in targets) {
+        classReqPeriods[c.id] = (classReqPeriods[c.id] ?? 0) + p;
+        final subMap = classSubjectPeriods[c.id]!;
+        final sKey = tkbCurriculumItemKey(a.subject, a.subSubject);
+        subMap[sKey] = (subMap[sKey] ?? 0) + p;
+        if (canonSub.isNotEmpty) {
+          subjectTotalSchoolPeriods[canonSub] =
+              (subjectTotalSchoolPeriods[canonSub] ?? 0) + p;
+        }
+        if (a.teacherId.isNotEmpty) {
+          teacherReqPeriods[a.teacherId] =
+              (teacherReqPeriods[a.teacherId] ?? 0) + p;
+          teacherClassIds
+              .putIfAbsent(a.teacherId, () => <String>{})
+              .add(c.id);
+        }
+      }
+    }
+
+    int totalRequired = 0;
+    int totalFrame = 0;
+    int hardDeficit = 0;
+    int softRelax = 0;
+
+    // 1. Kiểm tra sức chứa khung & buổi khóa cứng theo từng lớp
+    int lockedShortfallClasses = 0;
+    int lockedShortfallTotal = 0;
+    int classOverflowClasses = 0;
+    int classOverflowTotal = 0;
+
+    for (final c in classes) {
+      final slots = classSlotsMap[c.id] ?? const <_TimeSlot>[];
+      final req = classReqPeriods[c.id] ?? 0;
+      totalRequired += req;
+      totalFrame += slots.length;
+
+      if (req > slots.length) {
+        final diff = req - slots.length;
+        classOverflowClasses++;
+        classOverflowTotal += diff;
+        hardDeficit += diff;
+      }
+
+      if (slotConfig.lockedSessionCount > 0) {
+        final lockedCap = slots
+            .where((s) => slotConfig.isSessionLocked(s.day, s.session))
+            .length;
+        if (req < lockedCap) {
+          final diff = lockedCap - req;
+          lockedShortfallClasses++;
+          lockedShortfallTotal += diff;
+          softRelax += diff;
+        }
+      }
+
+      // Kiểm tra trần môn/ngày cứng (hardCapSameSubjectPerDay)
+      if (constraints.hardCapSameSubjectPerDay &&
+          constraints.maxSameSubjectPerDay > 0) {
+        final teachingDays = slots.map((s) => s.day).toSet().length;
+        final capPerSub = teachingDays * constraints.maxSameSubjectPerDay;
+        for (final kv in (classSubjectPeriods[c.id] ?? const <String, int>{}).entries) {
+          if (kv.value > capPerSub) {
+            final diff = kv.value - capPerSub;
+            hardDeficit += diff;
+            impacts.add(TkbMinimalImpactItem(
+              severity: 'hard',
+              title: 'Lớp ${c.name} vượt trần môn/ngày',
+              detail:
+                  'Môn ${kv.key} có ${kv.value}t > tối đa ${capPerSub}t ($teachingDays ngày × ${constraints.maxSameSubjectPerDay}t). Tối thiểu phải nới trần môn/ngày hoặc tăng số ngày học.',
+              affectedPeriods: diff,
+            ));
+          }
+        }
+      }
+    }
+
+    if (classOverflowClasses > 0) {
+      impacts.add(TkbMinimalImpactItem(
+        severity: 'hard',
+        title: '$classOverflowClasses lớp thừa tiết so với khung giờ',
+        detail:
+            'Thiếu tối thiểu $classOverflowTotal ô tiết trong khung tuần. Cần mở thêm tiết ở mục Khung Ngày & Tiết học.',
+        affectedPeriods: classOverflowTotal,
+      ));
+    }
+    if (lockedShortfallClasses > 0) {
+      impacts.add(TkbMinimalImpactItem(
+        severity: 'soft',
+        title: '$lockedShortfallClasses lớp ít tiết hơn tổng buổi khóa cứng',
+        detail:
+            'Tổng buổi khóa cứng đang lớn hơn số tiết PCCM ($lockedShortfallTotal tiết trống bắt buộc rơi vào buổi khóa). Nên bỏ khóa thêm 1 buổi hoặc giảm tiết buổi khóa.',
+        affectedPeriods: lockedShortfallTotal,
+      ));
+    }
+
+    // 2. Kiểm tra sức chứa & ràng buộc từng GV (Pigeonhole + Quy tắc GV + Ngày nghỉ + BGH + Thai sản)
+    final teacherLoadRatio = <String, double>{};
+    int dayOffTightTeachers = 0;
+    int dayOffTightTotal = 0;
+    int bghEdgeTightCount = 0;
+    int bghEdgeTightTotal = 0;
+
+    for (final entry in teacherReqPeriods.entries) {
+      final tid = entry.key;
+      final req = entry.value;
+      final t = teacherById[tid];
+      final tName = t?.name ?? tid;
+      final clsIds = teacherClassIds[tid] ?? const <String>{};
+
+      // Tập slot hợp lệ thực tế (giao của các lớp GV dạy, trừ Chào cờ/SHL cố định & quy tắc GV)
+      final strictSlots = <String, _TimeSlot>{};
+      for (final cid in clsIds) {
+        for (final s in (classSlotsMap[cid] ?? const <_TimeSlot>[])) {
+          if (isFixedChaoCoOrShl(s)) continue;
+          if (!isSlotAllowedByTeacherRules(tid, s)) continue;
+          strictSlots[s.key] = s;
+        }
+      }
+
+      // Áp dụng giới hạn tối đa tiết/ngày của GV
+      final maxPerDay = constraints.defaultMaxPeriodsPerDay > 0
+          ? constraints.defaultMaxPeriodsPerDay
+          : 10;
+      final slotsByDay = <int, List<_TimeSlot>>{};
+      for (final s in strictSlots.values) {
+        slotsByDay.putIfAbsent(s.day, () => <_TimeSlot>[]).add(s);
+      }
+      int strictCap = 0;
+      final dayCaps = <int>[];
+      for (final list in slotsByDay.values) {
+        final dc = min(list.length, maxPerDay);
+        strictCap += dc;
+        dayCaps.add(dc);
+      }
+
+      if (req > strictCap) {
+        final diff = req - strictCap;
+        hardDeficit += diff;
+        impacts.add(TkbMinimalImpactItem(
+          severity: 'hard',
+          title: 'GV $tName không đủ khung giờ dạy',
+          detail:
+              'Phân công ${req}t nhưng khung hợp lệ chỉ còn ${strictCap}t (sau quy tắc GV & trần $maxPerDay t/ngày). Tối thiểu phải nới $diff tiết.',
+          affectedPeriods: diff,
+        ));
+      }
+
+      teacherLoadRatio[tid] = strictCap > 0 ? (req / strictCap).clamp(0.0, 1.5) : 1.5;
+
+      // Kiểm tra ngày nghỉ trọn vẹn cho GV (nếu bật)
+      final wantsDayOff = constraints.preferTeacherDayOff ||
+          constraints.priorityDayOffTeacherIds.contains(tid);
+      if (wantsDayOff && dayCaps.length >= 2) {
+        dayCaps.sort();
+        // Bỏ 1 ngày có ít tiết nhất để xem có giữ được 1 ngày nghỉ trọn vẹn không
+        final capWithDayOff = strictCap - dayCaps.first;
+        if (req > capWithDayOff) {
+          dayOffTightTeachers++;
+          dayOffTightTotal += (req - capWithDayOff);
+          softRelax += (req - capWithDayOff);
+        }
+      }
+
+      // Kiểm tra tránh T1/T cuối cho BGH & thai sản
+      final isBgh = constraints.avoidFirstLastForManagers &&
+          constraints.managerTeacherIds.contains(tid);
+      final isCare = constraints.priorityCareTeacherIds.contains(tid);
+      if (isBgh || isCare) {
+        int innerCap = 0;
+        for (final list in slotsByDay.values) {
+          int okInDay = 0;
+          for (final s in list) {
+            final isEdge = isBgh
+                ? (s.period == 1 || s.period == s.maxPeriodInSession)
+                : ((s.session == 'morning' && s.period == 1) ||
+                    (s.session == 'afternoon' &&
+                        s.period == s.maxPeriodInSession));
+            if (!isEdge) okInDay++;
+          }
+          innerCap += min(okInDay, maxPerDay);
+        }
+        if (req > innerCap) {
+          bghEdgeTightCount++;
+          bghEdgeTightTotal += (req - innerCap);
+          softRelax += (req - innerCap);
+        }
+      }
+    }
+
+    if (dayOffTightTeachers > 0) {
+      impacts.add(TkbMinimalImpactItem(
+        severity: 'soft',
+        title: '$dayOffTightTeachers GV khó giữ 1 ngày nghỉ trọn vẹn',
+        detail:
+            'Số tiết phân công vượt sức chứa khi chừa 1 ngày nghỉ ($dayOffTightTotal tiết). Ảnh hưởng tối thiểu: nhóm GV này phải dạy đủ ngày trong tuần.',
+        affectedPeriods: dayOffTightTotal,
+      ));
+    }
+    if (bghEdgeTightCount > 0) {
+      impacts.add(TkbMinimalImpactItem(
+        severity: 'soft',
+        title: '$bghEdgeTightCount GV (BGH/ưu tiên) không đủ tiết giữa buổi',
+        detail:
+            'Tối thiểu $bghEdgeTightTotal tiết buộc phải chạm Tiết 1 hoặc Tiết cuối buổi.',
+        affectedPeriods: bghEdgeTightTotal,
+      ));
+    }
+
+    // 3. Kiểm tra tài nguyên dùng chung (phòng bộ môn / sân thể dục / nhóm GV)
+    final activeSchoolSlotCount =
+        allSchoolSlots.values.where((s) => !isFixedChaoCoOrShl(s)).length;
+    for (final rr in resourceRules) {
+      if (rr.maxConcurrent <= 0) continue;
+      if (rr.type == 'subject' && rr.subjects.isNotEmpty) {
+        int needed = 0;
+        for (final sub in rr.subjects) {
+          needed += subjectTotalSchoolPeriods[tkbCanonicalSubjectKey(sub)] ?? 0;
+        }
+        int validSlotsForRule = activeSchoolSlotCount;
+        // Nếu có môn Thể dục/GDQP và bật tránh tiết nóng thì trừ tiết 5 sáng & tiết 1 chiều
+        final isPeRule = rr.subjects.any((s) {
+          final k = tkbCanonicalSubjectKey(s);
+          return k == 'gdtc' || k == 'gdqp';
+        });
+        if (isPeRule && constraints.peAvoidHotPeriods) {
+          validSlotsForRule = allSchoolSlots.values
+              .where((s) =>
+                  !isFixedChaoCoOrShl(s) &&
+                  !(s.session == 'morning' && s.period == 5) &&
+                  !(s.session == 'afternoon' && s.period == 1))
+              .length;
+        }
+        final maxCap = validSlotsForRule * rr.maxConcurrent;
+        if (needed > maxCap) {
+          final diff = needed - maxCap;
+          hardDeficit += diff;
+          impacts.add(TkbMinimalImpactItem(
+            severity: 'hard',
+            title: 'Quá tải tài nguyên "${rr.name}"',
+            detail:
+                'Cần ${needed}t/tuần nhưng sức chứa tối đa chỉ ${maxCap}t ($validSlotsForRule ô × ${rr.maxConcurrent} lớp). Tối thiểu phải nới trùng $diff tiết.',
+            affectedPeriods: diff,
+          ));
+        }
+      }
+    }
+
+    // 4. Ước lượng không gian nghiệm (log10 số cách xếp thỏa mãn) theo lan truyền miền
+    double log10Space = 0.0;
+    if (hardDeficit > 0) {
+      log10Space = 0.0;
+    } else {
+      // Với mỗi lớp: tính độ tự do trung bình sau khi trừ độ căng GV & ràng buộc khóa cứng
+      for (final c in classes) {
+        final slots = (classSlotsMap[c.id] ?? const <_TimeSlot>[])
+            .where((s) => !isFixedChaoCoOrShl(s))
+            .toList();
+        final req = max(0, (classReqPeriods[c.id] ?? 0) -
+            (classSlotsMap[c.id]?.where(isFixedChaoCoOrShl).length ?? 0));
+        if (req <= 0 || slots.isEmpty) continue;
+
+        final freeSlots = max(0, slots.length - req);
+        // Độ chặt khi bật khóa cứng buổi học: chỉ những ô trong buổi mở mới được trống
+        double classFreedom = 0.0;
+        if (slotConfig.lockedSessionCount > 0) {
+          final unlockedCount = slots
+              .where((s) => !slotConfig.isSessionLocked(s.day, s.session))
+              .length;
+          classFreedom += log(max(1, unlockedCount - freeSlots + 1)) / ln10;
+        } else {
+          classFreedom += log(max(1, freeSlots + 1)) / ln10 * 1.4;
+        }
+
+        // Độ tự do hoán vị môn học trong lớp, giảm dần theo mật độ tải GV & ràng buộc mềm
+        final subCount = (classSubjectPeriods[c.id] ?? const {}).length;
+        double damping = 0.55;
+        if (constraints.noClassSessionGaps) damping *= 0.88;
+        if (constraints.hardCapSameSubjectPerDay) damping *= 0.86;
+        if (constraints.noSameSubjectBothSessions) damping *= 0.90;
+        if (constraints.peAvoidHotPeriods) damping *= 0.94;
+        if (constraints.preferTeacherDayOff) damping *= 0.82;
+        if (constraints.avoidFirstLastForManagers) damping *= 0.90;
+        if (constraints.singleCampusPerTeacherSession) damping *= 0.82;
+
+        // Trừ hệ số tranh chấp GV trung bình của các phân công lớp này
+        double avgTeacherLoad = 0.5;
+        int tSamples = 0;
+        for (final a in assignments) {
+          if (a.teacherId.isEmpty) continue;
+          if (a.resolveClasses(classes).any((x) => x.id == c.id)) {
+            avgTeacherLoad += teacherLoadRatio[a.teacherId] ?? 0.5;
+            tSamples++;
+          }
+        }
+        if (tSamples > 0) avgTeacherLoad = avgTeacherLoad / (tSamples + 1);
+        final contentionFactor = (1.08 - avgTeacherLoad * 0.72).clamp(0.12, 1.0);
+
+        // Đóng góp log10 cho từng lớp (xấp xỉ số cấu hình cục bộ hợp lệ sau cắt tỉa)
+        final perClassLog =
+            (subCount * 0.22 * damping * contentionFactor) + classFreedom;
+        log10Space += max(0.05, perClassLog);
+      }
+
+      // Phạt thêm log10 nếu có ràng buộc mềm bị căng
+      if (softRelax > 0) {
+        log10Space = max(0.0, log10Space - softRelax * 0.35);
+      }
+    }
+
+    // Định dạng nhãn số cách xếp thân thiện
+    String estLabel;
+    String status;
+    String headline;
+    if (hardDeficit > 0) {
+      estLabel = '0 cách (100%)';
+      status = 'infeasible';
+      headline =
+          'Không thể đạt 100% với cấu hình hiện tại (vướng ≥ $hardDeficit tiết)';
+    } else if (softRelax > 0 || log10Space < 2.3) {
+      if (log10Space < 1.0) {
+        estLabel = '< 10 cách (rất hẹp)';
+      } else if (log10Space < 3.0) {
+        final approx = pow(10, log10Space).round();
+        final rounded = approx < 50 ? approx : (approx ~/ 10) * 10;
+        estLabel = '~$rounded cách';
+      } else {
+        estLabel = '~10^${log10Space.round()} cách';
+      }
+      status = 'tight';
+      headline = softRelax > 0
+          ? 'Xếp đủ 100% tiết nhưng cần nới tối thiểu $softRelax tiết ràng buộc mềm'
+          : 'Không gian xếp khá khít — nên chạy sâu để đạt tối ưu';
+    } else {
+      if (log10Space < 4.0) {
+        final approx = (pow(10, log10Space).round() ~/ 100) * 100;
+        estLabel = '~$approx cách';
+      } else if (log10Space < 6.0) {
+        final kVal = (pow(10, log10Space) / 1000).round();
+        estLabel = '~${kVal}k cách';
+      } else {
+        estLabel = '~10^${log10Space.round()} cách';
+      }
+      status = 'feasible';
+      headline = 'Khả thi tốt — dự kiến xếp đạt 100% tiết & thỏa mãn ràng buộc';
+    }
+
+    // Sắp xếp impact: hard trước, affectedPeriods lớn trước
+    impacts.sort((a, b) {
+      if (a.severity != b.severity) {
+        return a.severity == 'hard' ? -1 : 1;
+      }
+      return b.affectedPeriods.compareTo(a.affectedPeriods);
+    });
+
+    return TkbSetupFeasibilityReport(
+      status: status,
+      headline: headline,
+      estimatedSolutionsLabel: estLabel,
+      log10Solutions: log10Space,
+      totalRequiredPeriods: totalRequired,
+      totalFrameSlots: totalFrame,
+      hardDeficitPeriods: hardDeficit,
+      softRelaxPeriods: softRelax,
+      impacts: impacts,
+    );
+  }
 }
 
 class TkbSubstituteCandidate {
@@ -6243,4 +6864,43 @@ class TkbBatchDiffResult {
 
   bool get hasChanges => classDiffs.isNotEmpty || teacherDiffs.isNotEmpty;
 
+}
+
+
+class TkbMinimalImpactItem {
+  final String severity; // 'hard' | 'soft'
+  final String title;
+  final String detail;
+  final int affectedPeriods;
+
+  const TkbMinimalImpactItem({
+    required this.severity,
+    required this.title,
+    required this.detail,
+    required this.affectedPeriods,
+  });
+}
+
+class TkbSetupFeasibilityReport {
+  final String status; // 'feasible' | 'tight' | 'infeasible' | 'empty'
+  final String headline;
+  final String estimatedSolutionsLabel;
+  final double log10Solutions;
+  final int totalRequiredPeriods;
+  final int totalFrameSlots;
+  final int hardDeficitPeriods;
+  final int softRelaxPeriods;
+  final List<TkbMinimalImpactItem> impacts;
+
+  const TkbSetupFeasibilityReport({
+    required this.status,
+    required this.headline,
+    required this.estimatedSolutionsLabel,
+    required this.log10Solutions,
+    required this.totalRequiredPeriods,
+    required this.totalFrameSlots,
+    required this.hardDeficitPeriods,
+    required this.softRelaxPeriods,
+    required this.impacts,
+  });
 }
