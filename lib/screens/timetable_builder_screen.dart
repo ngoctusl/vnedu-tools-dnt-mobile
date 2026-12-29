@@ -59,7 +59,12 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   String _pccmSearch = '';
   String _mainSubjectSearch = '';
   String _pccmGradeFilter = '';
-  int _resultViewMode = 0; // 0: Theo lớp, 1: Theo GV, 2: Bảng PCCM
+  int _resultViewMode = 3; // 3: Toàn trường (mặc định), 0: TKB Lớp, 1: TKB GV, 2: Bảng PCCM
+  bool _fitWholeWeek = true; // Tích zoom vừa 1 màn hình đủ cả tuần không cần vuốt ngang
+  bool _compactResultHeader = false; // Thu gọn thanh trên để tối đa tầm nhìn TKB
+  bool _wholeSchoolByTeacher = false; // Toàn trường theo Lớp (false) hoặc theo GV (true)
+  int _wholeSchoolDayFilter = 0; // 0 = Cả tuần, 2..7 = Thứ 2..7
+  String _wholeSchoolGradeFilter = '';
   String _selectedClassId = '';
   String _selectedTeacherId = '';
   TkbSlotEntry? _swapFirst;
@@ -5224,6 +5229,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           ),
           child: Column(
             children: [
+              if (!_compactResultHeader) ...[
               // Hàng 1: 1 thanh công cụ cuộn ngang tinh gọn
               SingleChildScrollView(
                 scrollDirection: Axis.horizontal,
@@ -5631,39 +5637,67 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                   );
                 }),
               ],
-              const SizedBox(height: 6),
-              // Hàng 2: Chuyển nhanh giữa TKB Lớp / TKB Giáo viên / Bảng PCCM
-              SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<int>(
-                  showSelectedIcon: false,
-                  style: ButtonStyle(
-                    visualDensity: VisualDensity.compact,
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    textStyle: WidgetStateProperty.all(
-                      const TextStyle(
-                          fontSize: 11.5, fontWeight: FontWeight.w700),
+              const SizedBox(height: 5),
+              ],
+              // Hàng 2: Chuyển nhanh Toàn trường / Lớp / GV / PCCM + nút thu gọn đầu trang
+              Row(
+                children: [
+                  Expanded(
+                    child: SegmentedButton<int>(
+                      showSelectedIcon: false,
+                      style: ButtonStyle(
+                        visualDensity: VisualDensity.compact,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        padding: WidgetStateProperty.all(
+                          const EdgeInsets.symmetric(horizontal: 4),
+                        ),
+                        textStyle: WidgetStateProperty.all(
+                          const TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      segments: const [
+                        ButtonSegment(value: 3, label: Text('Toàn trường')),
+                        ButtonSegment(value: 0, label: Text('Lớp')),
+                        ButtonSegment(value: 1, label: Text('GV')),
+                        ButtonSegment(value: 2, label: Text('PCCM')),
+                      ],
+                      selected: {_resultViewMode},
+                      onSelectionChanged: (s) => setState(() {
+                        _resultViewMode = s.first;
+                        _swapFirst = null;
+                      }),
                     ),
                   ),
-                  segments: const [
-                    ButtonSegment(value: 0, label: Text('TKB Lớp')),
-                    ButtonSegment(value: 1, label: Text('TKB Giáo viên')),
-                    ButtonSegment(value: 2, label: Text('Bảng PCCM')),
-                  ],
-                  selected: {_resultViewMode},
-                  onSelectionChanged: (s) => setState(() {
-                    _resultViewMode = s.first;
-                    _swapFirst = null;
-                  }),
-                ),
+                  const SizedBox(width: 4),
+                  IconButton.filledTonal(
+                    tooltip: _compactResultHeader
+                        ? 'Hiện thanh công cụ'
+                        : 'Mở rộng vùng nhìn TKB',
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints:
+                        const BoxConstraints(minWidth: 32, minHeight: 32),
+                    onPressed: () => setState(
+                        () => _compactResultHeader = !_compactResultHeader),
+                    icon: Icon(
+                      _compactResultHeader
+                          ? Icons.unfold_more_rounded
+                          : Icons.unfold_less_rounded,
+                      size: 18,
+                    ),
+                  ),
+                ],
               ),
             ],
           ),
         ),
         Expanded(
-          child: _resultViewMode == 2
-              ? _buildPccmSummaryTable()
-              : _buildTimetableGrid(cs, isDark),
+          child: _resultViewMode == 3
+              ? _buildWholeSchoolGrid(cs, isDark)
+              : (_resultViewMode == 2
+                  ? _buildPccmSummaryTable()
+                  : _buildTimetableGrid(cs, isDark)),
         ),
         Container(
           padding: const EdgeInsets.fromLTRB(10, 6, 10, 8),
@@ -5949,14 +5983,51 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                         ),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        'Chạm tiết để đổi màu • Giữ để ghim 🔒',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                            fontSize: 11, color: cs.onSurfaceVariant),
+                    const Spacer(),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: () =>
+                          setState(() => _fitWholeWeek = !_fitWholeWeek),
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: (_fitWholeWeek
+                                  ? const Color(0xFF059669)
+                                  : cs.surfaceContainerHighest)
+                              .withValues(alpha: _fitWholeWeek ? 0.18 : 0.7),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: _fitWholeWeek
+                                ? const Color(0xFF059669).withValues(alpha: 0.55)
+                                : cs.outlineVariant,
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _fitWholeWeek
+                                  ? Icons.check_box_rounded
+                                  : Icons.check_box_outline_blank_rounded,
+                              size: 14,
+                              color: _fitWholeWeek
+                                  ? const Color(0xFF10B981)
+                                  : cs.onSurfaceVariant,
+                            ),
+                            const SizedBox(width: 3),
+                            Text(
+                              'Zoom cả tuần',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: _fitWholeWeek
+                                    ? const Color(0xFF10B981)
+                                    : cs.onSurfaceVariant,
+                              ),
+                            ),
+                          ],
+                        ),
                       ),
                     ),
                   ],
@@ -5994,78 +6065,114 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                 ),
         ),
         Expanded(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.fromLTRB(10, 2, 10, 16),
-            child: SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                columnSpacing: 8,
-                horizontalMargin: 8,
-                dataRowMinHeight: 44,
-                dataRowMaxHeight: 60,
-                headingRowHeight: 36,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final activeRows = <(String, int)>[
+                for (final sess in ['morning', 'afternoon'])
+                  for (int p = 1; p <= 5; p++)
+                    if (_sessionPeriodActive(sess, p)) (sess, p),
+              ];
+              final fitMode = _fitWholeWeek;
+              final periodColW = fitMode ? 28.0 : 50.0;
+              final availW = (constraints.maxWidth - 12).clamp(260.0, 2000.0);
+              final dayColW = fitMode
+                  ? ((availW - periodColW) / 6).floorToDouble()
+                  : 106.0;
+
+              final tableWidget = Table(
+                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
                 border: TableBorder.all(
-                  color: cs.outlineVariant.withValues(alpha: 0.6),
+                  color: cs.outlineVariant.withValues(alpha: 0.5),
                   borderRadius: BorderRadius.circular(8),
                 ),
-                columns: const [
-                  DataColumn(
-                      label: Text('Buổi/Tiết',
-                          style: TextStyle(
-                              fontSize: 11.5, fontWeight: FontWeight.w800))),
-                  DataColumn(label: Text('T2', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
-                  DataColumn(label: Text('T3', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
-                  DataColumn(label: Text('T4', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
-                  DataColumn(label: Text('T5', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
-                  DataColumn(label: Text('T6', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
-                  DataColumn(label: Text('T7', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800))),
-                ],
-                rows: [
-                  for (final sess in ['morning', 'afternoon'])
-                    for (int p = 1; p <= 5; p++)
-                      if (_sessionPeriodActive(sess, p))
-                        DataRow(
-                          cells: [
-                            DataCell(
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 6, vertical: 3),
-                                decoration: BoxDecoration(
-                                  color: (sess == 'morning'
-                                          ? const Color(0xFF0284C7)
-                                          : const Color(0xFFD97706))
-                                      .withValues(alpha: isDark ? 0.20 : 0.11),
-                                  borderRadius: BorderRadius.circular(6),
-                                ),
-                                child: Text(
-                                  '${sess == 'morning' ? 'S' : 'C'}$p',
-                                  style: TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w800,
-                                    color: sess == 'morning'
-                                        ? const Color(0xFF0284C7)
-                                        : const Color(0xFFD97706),
-                                  ),
-                                ),
-                              ),
-                            ),
-                            for (int d = 2; d <= 7; d++)
-                              _buildSlotCell(
-                                byKey['$d|$sess|$p'],
-                                day: d,
-                                session: sess,
-                                period: p,
-                                isClassView: isClassView,
-                                inFrame: isSlotInCurrentClassFrame(d, sess, p),
-                                plan: planByKey['$d|$sess|$p'],
-                                cs: cs,
-                                isDark: isDark,
-                              ),
-                          ],
+                columnWidths: {
+                  0: FixedColumnWidth(periodColW),
+                  for (int c = 1; c <= 6; c++) c: FixedColumnWidth(dayColW),
+                },
+                children: [
+                  TableRow(
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest
+                          .withValues(alpha: isDark ? 0.55 : 0.7),
+                      borderRadius: const BorderRadius.vertical(
+                          top: Radius.circular(8)),
+                    ),
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          fitMode ? 'T' : 'Tiết',
+                          textAlign: TextAlign.center,
+                          style: const TextStyle(
+                              fontSize: 10.5, fontWeight: FontWeight.w800),
                         ),
+                      ),
+                      for (int d = 2; d <= 7; d++)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 6),
+                          child: Text(
+                            'T$d',
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                    ],
+                  ),
+                  for (final rowSpec in activeRows)
+                    TableRow(
+                      children: [
+                        Container(
+                          height: fitMode ? 44 : 52,
+                          alignment: Alignment.center,
+                          color: (rowSpec.$1 == 'morning'
+                                  ? const Color(0xFF0284C7)
+                                  : const Color(0xFFD97706))
+                              .withValues(alpha: isDark ? 0.16 : 0.09),
+                          child: Text(
+                            '${rowSpec.$1 == 'morning' ? 'S' : 'C'}${rowSpec.$2}',
+                            style: TextStyle(
+                              fontSize: fitMode ? 10 : 11.5,
+                              fontWeight: FontWeight.w900,
+                              color: rowSpec.$1 == 'morning'
+                                  ? const Color(0xFF38BDF8)
+                                  : const Color(0xFFF59E0B),
+                            ),
+                          ),
+                        ),
+                        for (int d = 2; d <= 7; d++)
+                          _buildSlotCellWidget(
+                            byKey['$d|${rowSpec.$1}|${rowSpec.$2}'],
+                            day: d,
+                            session: rowSpec.$1,
+                            period: rowSpec.$2,
+                            isClassView: isClassView,
+                            inFrame: isSlotInCurrentClassFrame(
+                                d, rowSpec.$1, rowSpec.$2),
+                            plan: planByKey['$d|${rowSpec.$1}|${rowSpec.$2}'],
+                            compact: fitMode,
+                            cs: cs,
+                            isDark: isDark,
+                          ),
+                      ],
+                    ),
                 ],
-              ),
-            ),
+              );
+
+              if (fitMode) {
+                return SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(6, 2, 6, 12),
+                  child: tableWidget,
+                );
+              }
+              return SingleChildScrollView(
+                padding: const EdgeInsets.fromLTRB(8, 2, 8, 12),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: tableWidget,
+                ),
+              );
+            },
           ),
         ),
       ],
@@ -6101,6 +6208,547 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       if (p <= maxP) return true;
     }
     return false;
+  }
+
+  String _shortSubjectForGrid(String raw) {
+    final s = raw.trim();
+    final low = s.toLowerCase();
+    if (low.contains('chào cờ')) return 'Chào cờ';
+    if (low.contains('sinh hoạt lớp') || low == 'shl') return 'SHL';
+    if (low.contains('ngữ văn') || low == 'văn') return 'Văn';
+    if (low.contains('tiếng anh') || low.contains('ngoại ngữ')) return 'Anh';
+    if (low.contains('giáo dục thể chất') || low == 'gdtc') return 'GDTC';
+    if (low.contains('giáo dục công dân') || low == 'gdcd') return 'GDCD';
+    if (low.contains('giáo dục địa phương') || low.contains('gd địa phương')) return 'GDĐP';
+    if (low.contains('hoạt động trải nghiệm') || low.contains('hđtn')) return 'HĐTN';
+    if (low.contains('khoa học tự nhiên') || low == 'khtn') return 'KHTN';
+    if (low.contains('lịch sử và địa') || low.contains('ls & đl')) return 'Sử-Địa';
+    if (low.contains('lịch sử')) return 'Sử';
+    if (low.contains('địa lí') || low.contains('địa lý')) return 'Địa';
+    if (low.contains('vật lí') || low.contains('vật lý')) return 'Lý';
+    if (low.contains('hóa học') || low.contains('hoá học')) return 'Hóa';
+    if (low.contains('sinh học')) return 'Sinh';
+    if (low.contains('công nghệ')) return 'CNghệ';
+    if (low.contains('tin học')) return 'Tin';
+    if (low.contains('âm nhạc')) return 'Nhạc';
+    if (low.contains('mĩ thuật') || low.contains('mỹ thuật')) return 'M.Thuật';
+    if (low.contains('tiếng việt')) return 'T.Việt';
+    if (low.contains('đạo đức')) return 'Đ.Đức';
+    return s;
+  }
+
+  Widget _buildSlotCellWidget(
+    TkbSlotEntry? entry, {
+    required int day,
+    required String session,
+    required int period,
+    required bool isClassView,
+    required bool inFrame,
+    required TkbMovePlan? plan,
+    required bool compact,
+    required ColorScheme cs,
+    required bool isDark,
+  }) {
+    final isSelected = _swapFirst != null &&
+        entry != null &&
+        identical(_swapFirst, entry);
+
+    Color? bgColor;
+    Border? border;
+    IconData? badgeIcon;
+    Color? badgeColor;
+
+    if (isSelected) {
+      bgColor = const Color(0xFF0284C7).withValues(alpha: isDark ? 0.34 : 0.22);
+      border = Border.all(color: const Color(0xFF0284C7), width: 1.5);
+    } else if (_swapFirst != null && plan != null) {
+      if (plan.outOfFrame) {
+        bgColor = Colors.grey.withValues(alpha: isDark ? 0.10 : 0.08);
+      } else if (plan.status == TkbMoveStatus.clean) {
+        bgColor = const Color(0xFF059669).withValues(alpha: isDark ? 0.24 : 0.16);
+        border = Border.all(
+            color: const Color(0xFF059669).withValues(alpha: 0.75), width: 1.1);
+        badgeIcon = Icons.check_circle_rounded;
+        badgeColor = const Color(0xFF059669);
+      } else if (plan.status == TkbMoveStatus.caution) {
+        bgColor = const Color(0xFFD97706).withValues(alpha: isDark ? 0.24 : 0.16);
+        border = Border.all(
+            color: const Color(0xFFD97706).withValues(alpha: 0.75), width: 1.1);
+        badgeIcon = plan.isChainSwap
+            ? Icons.swap_horiz_rounded
+            : Icons.warning_amber_rounded;
+        badgeColor = const Color(0xFFD97706);
+      } else {
+        bgColor = const Color(0xFFDC2626).withValues(alpha: isDark ? 0.18 : 0.11);
+        border = Border.all(
+            color: const Color(0xFFDC2626).withValues(alpha: 0.45), width: 0.9);
+        badgeIcon = Icons.block_rounded;
+        badgeColor = const Color(0xFFDC2626);
+      }
+    } else if (entry != null) {
+      if (entry.isFixed) {
+        bgColor = Colors.amber.withValues(alpha: isDark ? 0.18 : 0.15);
+      } else if (entry.isLocked) {
+        bgColor = const Color(0xFF7C3AED).withValues(alpha: isDark ? 0.22 : 0.12);
+        border = Border.all(
+            color: const Color(0xFF7C3AED).withValues(alpha: 0.55), width: 1);
+      } else {
+        final groups = tkbSubjectDeptGroups(entry.subject);
+        Color tint;
+        if (groups.contains('khtn')) {
+          tint = const Color(0xFF0284C7);
+        } else if (groups.contains('nn')) {
+          tint = const Color(0xFF7C3AED);
+        } else if (groups.contains('nttc')) {
+          tint = const Color(0xFFEA580C);
+        } else if (groups.contains('khxh')) {
+          tint = const Color(0xFF059669);
+        } else {
+          tint = cs.primary;
+        }
+        bgColor = tint.withValues(alpha: isDark ? 0.14 : 0.07);
+      }
+    } else if (!inFrame) {
+      bgColor = Colors.grey.withValues(alpha: isDark ? 0.08 : 0.06);
+    }
+
+    final double cellH = compact ? 44 : 52;
+
+    if (entry == null) {
+      final canTapEmpty = _swapFirst != null && plan != null && !plan.outOfFrame;
+      String emptyLbl = inFrame ? '—' : '';
+      Color emptyColor = Colors.grey;
+      if (_swapFirst != null && plan != null) {
+        if (plan.outOfFrame) {
+          emptyLbl = '×';
+        } else if (plan.status == TkbMoveStatus.clean) {
+          emptyLbl = compact ? '+' : '+ Chuyển vào';
+          emptyColor = const Color(0xFF059669);
+        } else if (plan.status == TkbMoveStatus.caution) {
+          emptyLbl = compact ? '⇄' : (plan.isChainSwap ? '⇄ Đổi kèm' : '⚠ Lưu ý');
+          emptyColor = const Color(0xFFD97706);
+        } else {
+          emptyLbl = compact ? '✕' : '✕ Trùng/Cấm';
+          emptyColor = const Color(0xFFDC2626);
+        }
+      }
+      return InkWell(
+        onTap: canTapEmpty
+            ? () => _onTapTargetSlot(
+                  targetDay: day,
+                  targetSession: session,
+                  targetPeriod: period,
+                  plan: plan,
+                )
+            : null,
+        child: Container(
+          height: cellH,
+          alignment: Alignment.center,
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          decoration: BoxDecoration(color: bgColor, border: border),
+          child: Text(
+            emptyLbl,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: compact ? 10 : 10.5,
+              fontWeight: canTapEmpty ? FontWeight.w800 : FontWeight.normal,
+              color: emptyColor,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final String line1 = isClassView
+        ? (compact
+            ? _shortSubjectForGrid(entry.gridSubjectLabel)
+            : entry.gridSubjectLabel)
+        : entry.className;
+    final String line2 = isClassView
+        ? (entry.teacherName.isNotEmpty
+            ? tkbTeacherDisplayName(entry.teacherId, entry.teacherName, _teachers)
+            : '')
+        : (compact
+            ? _shortSubjectForGrid(entry.gridSubjectLabel)
+            : entry.gridSubjectLabel);
+
+    return InkWell(
+      onTap: () {
+        if (_swapFirst == null) {
+          if (entry.isFixed) {
+            _toast('Tiết cố định (${entry.gridSubjectLabel}) không thể di chuyển.',
+                isError: true);
+            return;
+          }
+          if (entry.isLocked) {
+            _toast('Ô này đang được Ghim khóa (🔒). Nhấn giữ để mở khóa trước.',
+                isError: true);
+            return;
+          }
+          setState(() => _swapFirst = entry);
+        } else if (identical(_swapFirst, entry)) {
+          setState(() => _swapFirst = null);
+        } else if (plan != null) {
+          _onTapTargetSlot(
+            targetDay: day,
+            targetSession: session,
+            targetPeriod: period,
+            plan: plan,
+          );
+        }
+      },
+      onLongPress: !entry.isFixed ? () => _toggleLockEntry(entry) : null,
+      child: Container(
+        height: cellH,
+        padding: EdgeInsets.symmetric(horizontal: compact ? 2.5 : 5, vertical: 2),
+        decoration: BoxDecoration(color: bgColor, border: border),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          crossAxisAlignment:
+              compact ? CrossAxisAlignment.center : CrossAxisAlignment.start,
+          children: [
+            Row(
+              mainAxisAlignment: compact
+                  ? MainAxisAlignment.center
+                  : MainAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: Text(
+                    line1,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: compact ? TextAlign.center : TextAlign.start,
+                    style: TextStyle(
+                      fontSize: compact ? 10 : 11.5,
+                      fontWeight: FontWeight.w800,
+                      height: 1.15,
+                    ),
+                  ),
+                ),
+                if (badgeIcon != null) ...[
+                  const SizedBox(width: 1.5),
+                  Icon(badgeIcon, size: compact ? 9.5 : 12, color: badgeColor),
+                ] else if (entry.isLocked) ...[
+                  const SizedBox(width: 1.5),
+                  Icon(Icons.lock_rounded,
+                      size: compact ? 9 : 11, color: const Color(0xFF7C3AED)),
+                ],
+              ],
+            ),
+            if (line2.isNotEmpty)
+              Text(
+                line2,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: compact ? TextAlign.center : TextAlign.start,
+                style: TextStyle(
+                  fontSize: compact ? 8.8 : 10,
+                  color: cs.onSurfaceVariant,
+                  height: 1.15,
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// Chế độ xem cơ bản: Ma trận TKB Toàn trường (hỗ trợ lọc Thứ / Khối, chuyển Theo Lớp / Theo GV & chụm tay zoom)
+  Widget _buildWholeSchoolGrid(ColorScheme cs, bool isDark) {
+    final activeDays = _wholeSchoolDayFilter == 0
+        ? [2, 3, 4, 5, 6, 7]
+        : [_wholeSchoolDayFilter];
+
+    final cols = _wholeSchoolByTeacher
+        ? _teachers
+            .where((t) => !t.isPlaceholder)
+            .map((t) => MapEntry(t.id, tkbTeacherDisplayName(t.id, t.name, _teachers)))
+            .toList()
+        : _classes
+            .where((c) =>
+                _wholeSchoolGradeFilter.isEmpty ||
+                c.grade == _wholeSchoolGradeFilter)
+            .map((c) => MapEntry(c.id, c.name))
+            .toList();
+
+    if (cols.isEmpty) {
+      return Center(
+        child: Text(
+          'Chưa có dữ liệu TKB để hiển thị toàn trường.',
+          style: TextStyle(color: cs.onSurfaceVariant),
+        ),
+      );
+    }
+
+    // Lập chỉ mục nhanh: (colId|day|session|period) -> entry
+    final cellMap = <String, TkbSlotEntry>{};
+    for (final e in _entries) {
+      final k = _wholeSchoolByTeacher
+          ? '${e.teacherId}|${e.timeKey}'
+          : '${e.classId}|${e.timeKey}';
+      cellMap[k] = e;
+    }
+
+    final slotRows = <(int, String, int)>[];
+    for (final d in activeDays) {
+      for (final sess in ['morning', 'afternoon']) {
+        for (int p = 1; p <= 5; p++) {
+          if (_sessionPeriodActive(sess, p)) {
+            slotRows.add((d, sess, p));
+          }
+        }
+      }
+    }
+
+    final double colW = _wholeSchoolByTeacher ? 68.0 : 58.0;
+    const double leftW = 46.0;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(10, 4, 10, 4),
+          child: SizedBox(
+            height: 30,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              children: [
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  label: const Text('Theo Lớp',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  selected: !_wholeSchoolByTeacher,
+                  onSelected: (_) =>
+                      setState(() => _wholeSchoolByTeacher = false),
+                ),
+                const SizedBox(width: 4),
+                ChoiceChip(
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 6),
+                  label: const Text('Theo GV',
+                      style: TextStyle(fontSize: 11, fontWeight: FontWeight.w700)),
+                  selected: _wholeSchoolByTeacher,
+                  onSelected: (_) =>
+                      setState(() => _wholeSchoolByTeacher = true),
+                ),
+                const SizedBox(width: 8),
+                for (final d in [0, 2, 3, 4, 5, 6, 7]) ...[
+                  ChoiceChip(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 5),
+                    label: Text(
+                      d == 0 ? 'Cả tuần' : 'T$d',
+                      style: const TextStyle(
+                          fontSize: 11, fontWeight: FontWeight.w700),
+                    ),
+                    selected: _wholeSchoolDayFilter == d,
+                    onSelected: (_) =>
+                        setState(() => _wholeSchoolDayFilter = d),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                if (!_wholeSchoolByTeacher && _allGrades.length > 1) ...[
+                  const SizedBox(width: 4),
+                  for (final g in ['', ..._allGrades]) ...[
+                    ChoiceChip(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 5),
+                      label: Text(
+                        g.isEmpty ? 'Mọi khối' : 'K$g',
+                        style: const TextStyle(
+                            fontSize: 11, fontWeight: FontWeight.w700),
+                      ),
+                      selected: _wholeSchoolGradeFilter == g,
+                      onSelected: (_) =>
+                          setState(() => _wholeSchoolGradeFilter = g),
+                    ),
+                    const SizedBox(width: 4),
+                  ],
+                ],
+              ],
+            ),
+          ),
+        ),
+        Expanded(
+          child: InteractiveViewer(
+            constrained: false,
+            minScale: 0.42,
+            maxScale: 1.8,
+            boundaryMargin: const EdgeInsets.all(24),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(8, 2, 16, 20),
+              child: Table(
+                defaultVerticalAlignment: TableCellVerticalAlignment.middle,
+                border: TableBorder.all(
+                  color: cs.outlineVariant.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                columnWidths: {
+                  0: const FixedColumnWidth(leftW),
+                  for (int c = 1; c <= cols.length; c++)
+                    c: FixedColumnWidth(colW),
+                },
+                children: [
+                  TableRow(
+                    decoration: BoxDecoration(
+                      color: cs.surfaceContainerHighest
+                          .withValues(alpha: isDark ? 0.65 : 0.8),
+                    ),
+                    children: [
+                      const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 6),
+                        child: Text(
+                          'Thứ/T',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                              fontSize: 9.5, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      for (final col in cols)
+                        InkWell(
+                          onTap: () {
+                            setState(() {
+                              if (_wholeSchoolByTeacher) {
+                                _selectedTeacherId = col.key;
+                                _resultViewMode = 1;
+                              } else {
+                                _selectedClassId = col.key;
+                                _resultViewMode = 0;
+                              }
+                            });
+                          },
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 2, vertical: 6),
+                            child: Text(
+                              col.value,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w800,
+                                color: cs.primary,
+                              ),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                  for (final r in slotRows)
+                    TableRow(
+                      children: [
+                        Container(
+                          height: 34,
+                          alignment: Alignment.center,
+                          color: (r.$2 == 'morning'
+                                  ? const Color(0xFF0284C7)
+                                  : const Color(0xFFD97706))
+                              .withValues(alpha: isDark ? 0.16 : 0.09),
+                          child: Text(
+                            'T${r.$1} ${r.$2 == 'morning' ? 'S' : 'C'}${r.$3}',
+                            style: TextStyle(
+                              fontSize: 9.2,
+                              fontWeight: FontWeight.w800,
+                              color: r.$2 == 'morning'
+                                  ? const Color(0xFF38BDF8)
+                                  : const Color(0xFFF59E0B),
+                            ),
+                          ),
+                        ),
+                        for (final col in cols)
+                          Builder(builder: (_) {
+                            final e = cellMap['${col.key}|${r.$1}|${r.$2}|${r.$3}'];
+                            if (e == null) {
+                              return const SizedBox(
+                                height: 34,
+                                child: Center(
+                                  child: Text('·',
+                                      style: TextStyle(
+                                          fontSize: 10, color: Colors.grey)),
+                                ),
+                              );
+                            }
+                            final groups = tkbSubjectDeptGroups(e.subject);
+                            Color tint;
+                            if (e.isFixed) {
+                              tint = Colors.amber;
+                            } else if (groups.contains('khtn')) {
+                              tint = const Color(0xFF0284C7);
+                            } else if (groups.contains('nn')) {
+                              tint = const Color(0xFF7C3AED);
+                            } else if (groups.contains('nttc')) {
+                              tint = const Color(0xFFEA580C);
+                            } else if (groups.contains('khxh')) {
+                              tint = const Color(0xFF059669);
+                            } else {
+                              tint = cs.primary;
+                            }
+                            final topTxt = _wholeSchoolByTeacher
+                                ? e.className
+                                : _shortSubjectForGrid(e.gridSubjectLabel);
+                            final botTxt = _wholeSchoolByTeacher
+                                ? _shortSubjectForGrid(e.gridSubjectLabel)
+                                : (e.teacherName.isNotEmpty
+                                    ? tkbTeacherDisplayName(
+                                        e.teacherId, e.teacherName, _teachers)
+                                    : '');
+                            return InkWell(
+                              onTap: () {
+                                setState(() {
+                                  if (_wholeSchoolByTeacher) {
+                                    _selectedTeacherId = col.key;
+                                    _resultViewMode = 1;
+                                  } else {
+                                    _selectedClassId = col.key;
+                                    _resultViewMode = 0;
+                                  }
+                                });
+                              },
+                              child: Container(
+                                height: 34,
+                                padding:
+                                    const EdgeInsets.symmetric(horizontal: 2),
+                                color: tint.withValues(alpha: isDark ? 0.16 : 0.08),
+                                child: Column(
+                                  mainAxisAlignment: MainAxisAlignment.center,
+                                  children: [
+                                    Text(
+                                      topTxt,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                        height: 1.1,
+                                      ),
+                                    ),
+                                    if (botTxt.isNotEmpty)
+                                      Text(
+                                        botTxt,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 8.2,
+                                          color: cs.onSurfaceVariant,
+                                          height: 1.1,
+                                        ),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            );
+                          }),
+                      ],
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
   }
 
   DataCell _buildSlotCell(
