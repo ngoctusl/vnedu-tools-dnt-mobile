@@ -2049,6 +2049,19 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                           TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                   ),
+                  const SizedBox(width: 4),
+                  IconButton.filledTonal(
+                    tooltip: 'Thêm giáo viên mới',
+                    style: IconButton.styleFrom(
+                      padding: const EdgeInsets.all(8),
+                      minimumSize: const Size(36, 36),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: _showQuickAddTeacherDialog,
+                    icon: const Icon(Icons.person_add_alt_1_rounded, size: 18),
+                  ),
                 ],
               ),
             ],
@@ -2226,6 +2239,80 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         ),
       ],
     );
+  }
+
+  Future<void> _showQuickAddTeacherDialog() async {
+    final nameCtrl = TextEditingController();
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Thêm giáo viên',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        content: TextField(
+          controller: nameCtrl,
+          autofocus: true,
+          decoration: const InputDecoration(
+            labelText: 'Họ và tên giáo viên',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Hủy')),
+          FilledButton(
+              onPressed: () => Navigator.pop(dCtx, true),
+              child: const Text('Thêm')),
+        ],
+      ),
+    );
+    if (ok == true && nameCtrl.text.trim().isNotEmpty) {
+      setState(() => _teachers.add(TkbTeacherItem(
+            id: 'gv_${DateTime.now().millisecondsSinceEpoch}',
+            name: nameCtrl.text.trim(),
+          )));
+      await _persistDraft();
+      _toast('Đã thêm giáo viên ${nameCtrl.text.trim()}.');
+    }
+  }
+
+  Future<bool> _confirmDeleteTeacher(TkbTeacherItem t) async {
+    final cleanName = tkbCleanTeacherName(t.name);
+    final linkedPccm = _assignments.where((a) => a.teacherId == t.id).length;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: const Text('Xóa giáo viên?',
+            style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
+        content: Text(
+          'Xóa "$cleanName" khỏi đợt TKB này?${linkedPccm > 0 ? "\nSẽ đồng thời gỡ $linkedPccm mục PCCM đang gán cho GV này." : ""}',
+          style: const TextStyle(fontSize: 13),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(dCtx, false),
+              child: const Text('Hủy')),
+          FilledButton(
+            style: FilledButton.styleFrom(backgroundColor: const Color(0xFFDC2626)),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: const Text('Xóa'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return false;
+    setState(() {
+      _teachers.removeWhere((x) => x.id == t.id);
+      _assignments.removeWhere((a) => a.teacherId == t.id);
+      _classes = _classes
+          .map((c) => c.homeroomTeacherId == t.id
+              ? c.copyWith(homeroomTeacherId: '', homeroomTeacherName: '')
+              : c)
+          .toList();
+    });
+    await _persistDraft();
+    _toast('Đã xóa giáo viên $cleanName.');
+    return true;
   }
 
   Future<void> _showTeacherMainSubjectDialog(int teacherIndex) async {
@@ -2503,6 +2590,16 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
               ),
             ),
             actions: [
+              TextButton.icon(
+                style: TextButton.styleFrom(
+                    foregroundColor: const Color(0xFFEF4444)),
+                onPressed: () async {
+                  Navigator.pop(dCtx, false);
+                  await _confirmDeleteTeacher(t);
+                },
+                icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                label: const Text('Xóa GV'),
+              ),
               TextButton(
                   onPressed: () => Navigator.pop(dCtx, false),
                   child: const Text('Hủy')),
@@ -7299,26 +7396,284 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   }
 
   Widget _buildPccmSummaryTable() {
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 20),
-      itemCount: _assignments.length,
-      itemBuilder: (ctx, i) {
-        final a = _assignments[i];
+    final cs = Theme.of(context).colorScheme;
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+
+    // Gom theo từng Giáo viên từ _assignments
+    final grouped = <String, List<TkbAssignment>>{};
+    final nameByKey = <String, String>{};
+    final teacherByKey = <String, TkbTeacherItem?>{};
+
+    for (final a in _assignments) {
+      final clean = tkbCleanTeacherName(a.teacherName);
+      final key = a.teacherId.isNotEmpty
+          ? 'id:${a.teacherId}'
+          : 'name:${clean.toLowerCase()}';
+      grouped.putIfAbsent(key, () => []).add(a);
+      nameByKey.putIfAbsent(key, () => clean);
+      if (!teacherByKey.containsKey(key)) {
+        TkbTeacherItem? found;
+        for (final t in _teachers) {
+          if ((a.teacherId.isNotEmpty && t.id == a.teacherId) ||
+              tkbCleanTeacherName(t.name).toLowerCase() == clean.toLowerCase()) {
+            found = t;
+            break;
+          }
+        }
+        teacherByKey[key] = found;
+      }
+    }
+
+    final keys = grouped.keys.toList()
+      ..sort((a, b) => (nameByKey[a] ?? '').compareTo(nameByKey[b] ?? ''));
+
+    int grandTotalPeriods = 0;
+    int overTeacherCount = 0;
+    int underTeacherCount = 0;
+
+    final rows = <({
+      String name,
+      TkbTeacherItem? teacher,
+      int totalPeriods,
+      int stdPeriods,
+      int reductionPeriods,
+      List<String> subjectLines,
+    })>[];
+
+    for (final k in keys) {
+      final items = grouped[k]!;
+      final name = nameByKey[k] ?? '';
+      final tObj = teacherByKey[k];
+      int totalP = 0;
+      final bySub = <String, List<String>>{};
+      final subPeriodSum = <String, int>{};
+
+      for (final a in items) {
         final resolved = a.resolveClasses(_classes);
-        return Card(
-          margin: const EdgeInsets.only(bottom: 6),
-          child: ListTile(
-            dense: true,
-            title: Text('${i + 1}. ${tkbCleanTeacherName(a.teacherName)} — ${a.displaySubject}',
-                style:
-                    const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
-            subtitle: Text(
-              'Lớp: ${resolved.map((c) => c.name).join(', ')} • ${a.effectivePeriodsForTerm(_activeTerm)} tiết/lớp (${tkbTermShortLabel(_activeTerm)})',
-              style: const TextStyle(fontSize: 12),
+        final pTerm = a.effectivePeriodsForTerm(_activeTerm);
+        final cnt = resolved.isNotEmpty ? resolved.length : 1;
+        final subTotal = pTerm * cnt;
+        totalP += subTotal;
+        final subLabel = a.displaySubject;
+        subPeriodSum[subLabel] = (subPeriodSum[subLabel] ?? 0) + subTotal;
+        final bucket = bySub.putIfAbsent(subLabel, () => []);
+        if (resolved.isEmpty) {
+          final gl = a.grade.isNotEmpty ? 'K${a.grade}' : 'Toàn trường';
+          if (!bucket.contains(gl)) bucket.add(gl);
+        } else {
+          for (final c in resolved) {
+            if (!bucket.contains(c.name)) bucket.add(c.name);
+          }
+        }
+      }
+
+      final norm = tObj != null
+          ? tkbComputeTeacherNorm(
+              teacher: tObj,
+              classes: _classes,
+              assignments: _assignments,
+              activeTerm: _activeTerm,
+            )
+          : null;
+      final stdP = norm?.standardPeriods ?? 20;
+      final redP = norm?.totalReductionPeriods ?? 0;
+
+      grandTotalPeriods += totalP;
+      if (totalP > stdP) overTeacherCount++;
+      if (totalP < stdP) underTeacherCount++;
+
+      final lines = <String>[];
+      bySub.forEach((sub, clsNames) {
+        final sp = subPeriodSum[sub] ?? 0;
+        lines.add('$sub (${sp}t): ${clsNames.join(', ')}');
+      });
+
+      rows.add((
+        name: name,
+        teacher: tObj,
+        totalPeriods: totalP,
+        stdPeriods: stdP,
+        reductionPeriods: redP,
+        subjectLines: lines,
+      ));
+    }
+
+    if (rows.isEmpty) {
+      return Center(
+        child: Text(
+          'Chưa có dữ liệu PCCM cho ${tkbTermShortLabel(_activeTerm)}.',
+          style: TextStyle(color: cs.onSurfaceVariant),
+        ),
+      );
+    }
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+            decoration: BoxDecoration(
+              color: cs.surfaceContainerHighest.withValues(alpha: isDark ? 0.5 : 0.65),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: cs.outlineVariant.withValues(alpha: 0.5)),
+            ),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  '${rows.length} GV • Tổng $grandTotalPeriods tiết (${tkbTermShortLabel(_activeTerm)})',
+                  style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w800),
+                ),
+                if (overTeacherCount > 0)
+                  _tinyTag('Thừa giờ: $overTeacherCount GV', const Color(0xFFF59E0B)),
+                if (underTeacherCount > 0)
+                  _tinyTag('Thiếu ĐM: $underTeacherCount GV', const Color(0xFF0284C7)),
+              ],
             ),
           ),
-        );
-      },
+        ),
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.fromLTRB(12, 2, 12, 20),
+            itemCount: rows.length,
+            itemBuilder: (ctx, i) {
+              final r = rows[i];
+              final tObj = r.teacher;
+              final diff = r.totalPeriods - r.stdPeriods;
+              final badgeColor = diff > 0
+                  ? const Color(0xFFF59E0B)
+                  : (diff == 0
+                      ? const Color(0xFF059669)
+                      : const Color(0xFF0284C7));
+              final diffLabel = diff > 0
+                  ? '+${diff}t'
+                  : (diff == 0 ? 'Đủ' : '${diff}t');
+              final roleAccent =
+                  tObj != null ? _teacherRoleAccentColor(tObj) : null;
+              final roleLabel =
+                  tObj != null ? tkbSchoolRoleLabel(tObj.schoolRole) : '';
+              final hrName =
+                  tObj != null ? _homeroomClassNameFor(tObj) : '';
+
+              return Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                color: roleAccent != null
+                    ? Color.alphaBlend(
+                        roleAccent.withValues(alpha: isDark ? 0.10 : 0.05),
+                        isDark
+                            ? cs.surfaceContainerHigh
+                            : cs.surfaceContainerLowest,
+                      )
+                    : null,
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  side: BorderSide(
+                    color: roleAccent != null
+                        ? roleAccent.withValues(alpha: 0.5)
+                        : cs.outlineVariant.withValues(alpha: 0.45),
+                  ),
+                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          if (roleAccent != null)
+                            Container(
+                              width: 8,
+                              height: 8,
+                              margin: const EdgeInsets.only(right: 6),
+                              decoration: BoxDecoration(
+                                color: roleAccent,
+                                shape: BoxShape.circle,
+                              ),
+                            ),
+                          Expanded(
+                            child: Text(
+                              '${i + 1}. ${r.name}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: FontWeight.w800,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 8, vertical: 3),
+                            decoration: BoxDecoration(
+                              color: badgeColor.withValues(alpha: 0.16),
+                              borderRadius: BorderRadius.circular(10),
+                              border: Border.all(
+                                  color: badgeColor.withValues(alpha: 0.45)),
+                            ),
+                            child: Text(
+                              '${r.totalPeriods}/${r.stdPeriods}t ($diffLabel)',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w800,
+                                color: badgeColor,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (roleLabel.isNotEmpty ||
+                          hrName.isNotEmpty ||
+                          r.reductionPeriods > 0) ...[
+                        const SizedBox(height: 4),
+                        Wrap(
+                          spacing: 5,
+                          runSpacing: 4,
+                          children: [
+                            if (roleLabel.isNotEmpty)
+                              _roleTag(
+                                roleLabel,
+                                _schoolRoleColor(tObj!.schoolRole),
+                                icon: _schoolRoleIcon(tObj.schoolRole),
+                              ),
+                            if (hrName.isNotEmpty)
+                              _roleTag(
+                                'GVCN $hrName',
+                                const Color(0xFFF59E0B),
+                                icon: Icons.star_rounded,
+                              ),
+                            if (r.reductionPeriods > 0)
+                              _tinyTag(
+                                'Giảm ĐM -${r.reductionPeriods}t',
+                                const Color(0xFF64748B),
+                              ),
+                          ],
+                        ),
+                      ],
+                      const SizedBox(height: 5),
+                      for (final line in r.subjectLines)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Text(
+                            '• $line',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
     );
   }
 
