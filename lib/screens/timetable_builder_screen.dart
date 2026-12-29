@@ -238,7 +238,12 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         final name = (m['name'] ?? '').toString().trim();
         if (id.isEmpty || name.isEmpty) continue;
         final prev = existingTeacherMeta[id];
-        final hrClass = parsedClasses.where((c) => c.homeroomTeacherId == id);
+        final nameKey = tkbCleanTeacherName(name).toLowerCase();
+        final hrClass = parsedClasses.where((c) =>
+            (c.homeroomTeacherId.isNotEmpty && c.homeroomTeacherId == id) ||
+            (c.homeroomTeacherName.isNotEmpty &&
+                tkbCleanTeacherName(c.homeroomTeacherName).toLowerCase() ==
+                    nameKey));
         parsedTeachers.add(TkbTeacherItem(
           id: id,
           name: name,
@@ -335,11 +340,13 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         final phtCnt = _teachers.where((t) => t.schoolRole == 'vice_principal').length;
         final ttCnt = _teachers.where((t) => t.schoolRole == 'dept_head').length;
         final tpCnt = _teachers.where((t) => t.schoolRole == 'dept_deputy').length;
+        final gvcnCnt = _teachers.where((t) => t.homeroomClassId.isNotEmpty).length;
         final roleParts = <String>[
           if (htCnt > 0) '$htCnt HT',
           if (phtCnt > 0) '$phtCnt PHT',
           if (ttCnt > 0) '$ttCnt TT',
           if (tpCnt > 0) '$tpCnt TP',
+          if (gvcnCnt > 0) '$gvcnCnt GVCN',
         ];
         final roleSuffix = roleParts.isNotEmpty ? ' (${roleParts.join(', ')})' : '';
         _toast(

@@ -7593,7 +7593,15 @@
             } catch (_) {}
 
             const st = await new Promise(resolve =>
-                safeStorageGet(['loginInfo', 'schoolClassesInfo', 'lbgKhdhData', 'dayThayMeta'], resolve)
+                safeStorageGet([
+                    'loginInfo',
+                    'schoolClassesInfo',
+                    'lbgKhdhData',
+                    'dayThayMeta',
+                    'schoolLeadershipRoles',
+                    'schoolOvertimeConfig',
+                    'lbgConfig'
+                ], resolve)
             );
             const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
             const uid = String(info.myUserId || info.userId || info.id || '').trim();
@@ -7631,16 +7639,22 @@
             let rawClasses = (st.schoolClassesInfo && Array.isArray(st.schoolClassesInfo.classes))
                 ? st.schoolClassesInfo.classes
                 : [];
-            if (rawClasses.length === 0 && uid && token) {
+            // Nếu cache schoolClassesInfo trống HOẶC thiếu thông tin GVCN -> gọi trực tiếp edu.lop_hoc.getLop (chuẩn giống Lớp & Ảnh / Điểm danh)
+            const hasAnyGvcnInCache = rawClasses.some(c =>
+                String(c.gvcnId || c.chu_nhiem_id || c.gvcn_id || c.tenGvcn || c.hotengv || c.ten_gvcn || c.gvcn || '').trim() !== ''
+            );
+            if ((rawClasses.length === 0 || !hasAnyGvcnInCache) && uid && token) {
                 const lopArr = await safeFetchArr({ call: 'edu.lop_hoc.getLop', nam_hoc: year, page: '1', start: '0', limit: '300' });
-                rawClasses = lopArr.map(c => ({
-                    id: String(c.id || c.lop_id || ''),
-                    tenLop: String(c.ten || c.ten_lop || c.name || '').trim(),
-                    khoi: String(c.khoi || c.khoi_id || ''),
-                    gvcnId: String(c.gvcn_id || c.giao_vien_cn_id || ''),
-                    tenGvcn: String(c.ten_gvcn || c.gvcn || c.ho_ten_gvcn || '').trim(),
-                    diemTruong: String(c.ten_diem_truong || c.diem_truong || '').trim()
-                })).filter(c => c.id && c.tenLop);
+                if (lopArr.length > 0) {
+                    rawClasses = lopArr.map(c => ({
+                        id: String(c.id ?? c.lop_id ?? c.lop_hoc_id ?? '').trim(),
+                        tenLop: String(c.ten ?? c.ten_lop ?? c.name ?? '').trim(),
+                        khoi: String(c.khoi ?? c.khoi_id ?? '').trim(),
+                        gvcnId: String(c.chu_nhiem_id ?? c.gv_id ?? c.gvcn_id ?? c.giao_vien_cn_id ?? c.gv_chu_nhiem_id ?? c.giao_vien_id ?? '').trim(),
+                        tenGvcn: String(c.hotengv ?? c.full_name ?? c.ten_gvcn ?? c.ho_ten_gvcn ?? c.gvcn_ten ?? c.gvcn_name ?? c.ten_chu_nhiem ?? c.gvcn ?? '').replace(/\s*[-–]\s*[a-z0-9._%+-]{3,}$/i, '').trim(),
+                        diemTruong: String(c.ten_diem_truong ?? c.diem_truong ?? '').trim()
+                    })).filter(c => c.id && c.tenLop);
+                }
             }
 
             const classes = rawClasses.map(c => {
@@ -7651,8 +7665,8 @@
                     id: String(c.id || c.lop_id || name),
                     name,
                     grade,
-                    homeroomTeacherId: String(c.gvcnId || c.gvcn_id || c.homeroomTeacherId || '').trim(),
-                    homeroomTeacherName: String(c.tenGvcn || c.gvcnName || c.ten_gvcn || c.gvcn || c.homeroomTeacherName || '').trim(),
+                    homeroomTeacherId: String(c.gvcnId || c.chu_nhiem_id || c.gvcn_id || c.gv_id || c.homeroomTeacherId || '').trim(),
+                    homeroomTeacherName: String(c.tenGvcn || c.hotengv || c.full_name || c.gvcnName || c.ten_gvcn || c.gvcn || c.homeroomTeacherName || '').replace(/\s*[-–]\s*[a-z0-9._%+-]{3,}$/i, '').trim(),
                     campus: String(c.diemTruong || c.ten_diem_truong || c.campus || '').trim()
                 };
             }).filter(c => c.id && c.name);
@@ -7834,6 +7848,130 @@
                             if (extraRed > 0) {
                                 target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, Math.min(extraRed, 6));
                             }
+                        }
+                    }
+                }
+            } catch (_) {}
+
+            // 2C. Tổng hợp bổ sung từ TẤT CẢ các tiện ích cũ đã lưu (Thừa giờ toàn trường, Dạy thay, Xuất LBG) + Đồng bộ ID GVCN theo tên
+            try {
+                const roleCodeToApp2 = { HT: 'principal', PHT: 'vice_principal', TT: 'dept_head', TP: 'dept_deputy' };
+                const appRolePrio2 = { '': 0, dept_deputy: 1, dept_head: 2, vice_principal: 3, principal: 4 };
+                const teacherByNorm2 = new Map();
+                for (const t of teacherMap.values()) {
+                    const nk = normVnStr(t.name || '');
+                    if (nk && !teacherByNorm2.has(nk)) teacherByNorm2.set(nk, t);
+                }
+                const matchTeacherByName = (rawName, normName) => {
+                    const nk = normName || normVnStr(rawName || '');
+                    if (!nk || nk.length < 3) return null;
+                    if (teacherByNorm2.has(nk)) return teacherByNorm2.get(nk);
+                    for (const [k, t] of teacherByNorm2.entries()) {
+                        if (k.length >= 6 && (k.includes(nk) || nk.includes(k))) return t;
+                    }
+                    return null;
+                };
+                const applyRole = (target, mappedRole, deptName = '') => {
+                    if (!target) return;
+                    if (deptName && !target.department) target.department = String(deptName).trim();
+                    if (!mappedRole) return;
+                    const curP = appRolePrio2[target.schoolRole || ''] || 0;
+                    const newP = appRolePrio2[mappedRole] || 0;
+                    if (newP > curP) target.schoolRole = mappedRole;
+                };
+                const classifyRoleStr = (txt) => {
+                    const n = normVnStr(txt || '');
+                    if (!n) return '';
+                    if (/pho\s*hieu\s*truong|\bpht\b|pho\s*ht|hieu\s*pho/.test(n)) return 'vice_principal';
+                    if (/\bhieu\s*truong\b|\bht\b/.test(n) && !n.includes('pho')) return 'principal';
+                    if (/to\s*truong|truong\s*to|\bttcm\b/.test(n) && !n.includes('pho')) return 'dept_head';
+                    if (/to\s*pho|pho\s*to|\btpcm\b/.test(n)) return 'dept_deputy';
+                    return '';
+                };
+
+                // Nguồn A: Cache schoolLeadershipRoles (từ tab Thừa giờ toàn trường)
+                const cachedRoles = st.schoolLeadershipRoles && Array.isArray(st.schoolLeadershipRoles.roles)
+                    ? st.schoolLeadershipRoles.roles
+                    : [];
+                for (const r of cachedRoles) {
+                    if (!r || !r.role) continue;
+                    const target = matchTeacherByName(r.name, r.normName);
+                    if (!target) continue;
+                    const mapped = roleCodeToApp2[String(r.role).toUpperCase()] || '';
+                    if (mapped) applyRole(target, mapped, r.groupName || '');
+                    else if (String(r.role).toUpperCase() === 'TPT') {
+                        target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, 3);
+                    }
+                }
+
+                // Nguồn B: Cấu hình GV đã lưu trong tab Thừa giờ toàn trường (schoolOvertimeConfig.teachers)
+                const otTeachers = st.schoolOvertimeConfig && st.schoolOvertimeConfig.teachers && typeof st.schoolOvertimeConfig.teachers === 'object'
+                    ? st.schoolOvertimeConfig.teachers
+                    : {};
+                for (const [kNorm, cfg] of Object.entries(otTeachers)) {
+                    if (!cfg || typeof cfg !== 'object') continue;
+                    const target = matchTeacherByName(cfg.name || '', kNorm);
+                    if (!target) continue;
+                    const noteRole = classifyRoleStr(cfg.note || '');
+                    if (noteRole) {
+                        applyRole(target, noteRole);
+                    } else if (cfg.manualQuota) {
+                        const q = Number(cfg.quota);
+                        if (q === 2) applyRole(target, 'principal');
+                        else if (q === 4) applyRole(target, 'vice_principal');
+                    }
+                    // Nếu note có Tổng phụ trách Đội hoặc có khai báo tiết kiêm nhiệm (kn)
+                    const noteNorm = normVnStr(cfg.note || '');
+                    const knVal = Math.round(Number(cfg.kn) || 0);
+                    if (knVal > 0 && !target.schoolRole) {
+                        // Chỉ lấy làm extraReductionPeriods nếu chưa tính vào TT/TP
+                        target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, Math.min(knVal, 10));
+                    } else if (/tong\s*phu\s*trach|tpt\s*doi/.test(noteNorm)) {
+                        target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, 3);
+                    }
+                }
+
+                // Nguồn C: Cache Dạy thay (dayThayMeta.teachers -> isPrincipal & toNames tổ chuyên môn)
+                const dtTeachers = st.dayThayMeta && Array.isArray(st.dayThayMeta.teachers)
+                    ? st.dayThayMeta.teachers
+                    : [];
+                for (const dt of dtTeachers) {
+                    if (!dt) continue;
+                    const target = teacherMap.get(String(dt.id || '')) || matchTeacherByName(dt.name || '', '');
+                    if (!target) continue;
+                    const deptFromDt = (Array.isArray(dt.toNames) && dt.toNames.length > 0 ? dt.toNames[0] : (dt.toName || ''));
+                    if (deptFromDt && !target.department) target.department = String(deptFromDt).trim();
+                    if (dt.isPrincipal) applyRole(target, 'principal');
+                }
+
+                // Nguồn D: Cấu hình Xuất LBG (lbgConfig -> tenBGH, chucVuBGH, tenTCM, chucVuTCM)
+                const lbgCfg = st.lbgConfig && typeof st.lbgConfig === 'object' ? st.lbgConfig : null;
+                if (lbgCfg) {
+                    if (lbgCfg.tenBGH) {
+                        const tBgh = matchTeacherByName(lbgCfg.tenBGH, '');
+                        const rBgh = classifyRoleStr(lbgCfg.chucVuBGH || 'Phó Hiệu trưởng') || 'vice_principal';
+                        if (tBgh) applyRole(tBgh, rBgh);
+                    }
+                    if (lbgCfg.tenTCM) {
+                        const tTcm = matchTeacherByName(lbgCfg.tenTCM, '');
+                        const rTcm = classifyRoleStr(lbgCfg.chucVuTCM || 'Tổ trưởng') || 'dept_head';
+                        if (tTcm) applyRole(tTcm, rTcm);
+                    }
+                }
+
+                // Nguồn E: Đồng nhất ID GVCN trên danh sách lớp với ID giáo viên trong teacherMap (tránh lệch chu_nhiem_id vs user_id)
+                for (const c of classes) {
+                    if (c.homeroomTeacherId && teacherMap.has(c.homeroomTeacherId)) {
+                        if (!c.homeroomTeacherName) {
+                            c.homeroomTeacherName = teacherMap.get(c.homeroomTeacherId).name;
+                        }
+                        continue;
+                    }
+                    if (c.homeroomTeacherName) {
+                        const matched = matchTeacherByName(c.homeroomTeacherName, '');
+                        if (matched) {
+                            c.homeroomTeacherId = matched.id;
+                            c.homeroomTeacherName = matched.name;
                         }
                     }
                 }
