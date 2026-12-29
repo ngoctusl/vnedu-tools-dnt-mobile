@@ -2579,7 +2579,7 @@ class TimetableSolverService {
             if (!entries.contains(eA)) continue;
             final clsMap = slotLookupByClass[eA.classId];
             if (clsMap == null) continue;
-            final slotA = clsMap[eA.slotKey];
+            final slotA = clsMap[eA.timeKey];
             if (slotA == null) continue;
             final clsGrade = gradeByClass[eA.classId] ?? '';
 
@@ -2599,7 +2599,7 @@ class TimetableSolverService {
             int bestDelta = 0;
 
             for (final eB in peers) {
-              final slotB = clsMap[eB.slotKey];
+              final slotB = clsMap[eB.timeKey];
               if (slotB == null) continue;
               // Lọc nhanh xung đột GV trước khi thử tháo/lắp
               if (eA.teacherId.isNotEmpty &&
