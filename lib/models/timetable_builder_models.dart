@@ -131,6 +131,19 @@ const List<Map<String, dynamic>> kGdpt2018ThcsTermPresets = [
   {'subject': 'Hoạt động trải nghiệm', 'subSubject': 'Chủ đề', 'hk1': 1, 'hk2': 1},
 ];
 
+/// Loại bỏ đuôi tên tài khoản vnEdu (VD: " - muonghai8589_gmail.com") khỏi họ tên GV.
+String tkbCleanTeacherName(String raw) {
+  var s = raw.trim();
+  if (s.isEmpty) return '';
+  s = s.replaceAll(
+    RegExp(r'\s*[-–—]\s*[a-zA-Z0-9._%+-]+(?:@|_gmail\.com|_yahoo|_outlook|_vnedu)[a-zA-Z0-9._-]*\s*$',
+        caseSensitive: false),
+    '',
+  );
+  s = s.replaceAll(RegExp(r'\s*[-–—]\s*[a-z0-9_.-]{4,}\s*$'), '');
+  return s.replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
 /// Tên hiển thị ngắn của GV trên lưới TKB lớp (ưu tiên tên tùy chỉnh;
 /// nếu chưa đặt và có >= 2 GV trùng tên chính -> tự ghép thêm tên đệm để phân biệt).
 String tkbTeacherDisplayName(
@@ -147,7 +160,7 @@ String tkbTeacherDisplayName(
       }
     }
   }
-  final full = (found?.name ?? fallbackFullName).trim();
+  final full = tkbCleanTeacherName(found?.name ?? fallbackFullName);
   if (found != null && found.displayName.trim().isNotEmpty) {
     return found.displayName.trim();
   }
@@ -158,7 +171,7 @@ String tkbTeacherDisplayName(
   // Kiểm tra có GV khác trùng tên chính không
   int sameLastCount = 0;
   for (final t in teachers) {
-    final p = t.name.trim().split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+    final p = tkbCleanTeacherName(t.name).split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
     if (p.isNotEmpty && p.last.toLowerCase() == last.toLowerCase()) {
       sameLastCount++;
     }

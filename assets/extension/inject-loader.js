@@ -7679,7 +7679,7 @@
                     name = String(item.find((v, idx) => idx > 0 && typeof v === 'string' && v.trim().length >= 2) || '').trim();
                 } else if (typeof item === 'object') {
                     id = String(item.giao_vien_id ?? item.gv_id ?? item.id ?? item.can_bo_id ?? item.user_id ?? item.value ?? '').trim();
-                    name = String(item.ho_ten ?? item.hoten ?? item.full_name ?? item.ten_giao_vien ?? item.ten_gv ?? item.ten_can_bo ?? item.ten ?? item.name ?? item.text ?? '').replace(/\s+/g, ' ').trim();
+                    name = String(item.ho_ten ?? item.hoten ?? item.full_name ?? item.ten_giao_vien ?? item.ten_gv ?? item.ten_can_bo ?? item.ten ?? item.name ?? item.text ?? '').replace(/\s*[-–—]\s*[a-zA-Z0-9._%+-]+(?:@|_gmail\.com|_yahoo|_outlook|_vnedu)[a-zA-Z0-9._-]*\s*$/i, '').replace(/\s*[-–—]\s*[a-z0-9_.-]{4,}\s*$/i, '').replace(/\s+/g, ' ').trim();
                     dept = String(item.ten_to_chuyen_mon ?? item.ten_to_bo_mon ?? item.ten_to ?? item.to_bo_mon ?? item.to_chuyen_mon_ten ?? item.toName ?? '').trim();
                 }
                 if (!id || id === '0' || id === '-1' || !name || name.length < 2) return;

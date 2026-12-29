@@ -780,175 +780,169 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           ),
         ),
         Expanded(
-          child: filtered.isEmpty
-              ? Center(
-                  child: Padding(
-                    padding: const EdgeInsets.all(24),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
+          child: Builder(builder: (_) {
+            // Gom các mục PCCM theo từng Giáo viên để ngoài danh sách gọn gàng, dễ nhìn
+            final groups = <String, List<TkbAssignment>>{};
+            final groupName = <String, String>{};
+            final groupTeacherId = <String, String>{};
+            for (final a in filtered) {
+              final cleanName = tkbCleanTeacherName(a.teacherName);
+              final key = a.teacherId.isNotEmpty
+                  ? 'id:${a.teacherId}'
+                  : 'name:${cleanName.toLowerCase()}';
+              groups.putIfAbsent(key, () => []).add(a);
+              groupName.putIfAbsent(key, () => cleanName);
+              groupTeacherId.putIfAbsent(key, () => a.teacherId);
+            }
+            final keys = groups.keys.toList()
+              ..sort((k1, k2) {
+                final n1 = groupName[k1] ?? '';
+                final n2 = groupName[k2] ?? '';
+                return n1.compareTo(n2);
+              });
+
+            if (keys.isEmpty) {
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.assignment_ind_outlined,
+                          size: 46, color: cs.onSurfaceVariant),
+                      const SizedBox(height: 10),
+                      Text(
+                        _classes.isEmpty
+                            ? 'Bấm "Lấy từ vnEdu" ở góc trên để tải danh sách lớp, giáo viên & PCCM.'
+                            : 'Chưa có mục phân công nào. Bấm "Tự tạo PCCM từ LBG nhiều tuần" hoặc "+ Thêm".',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            return ListView.builder(
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 24),
+              itemCount: keys.length,
+              itemBuilder: (ctx, i) {
+                final key = keys[i];
+                final items = groups[key]!;
+                final tId = groupTeacherId[key] ?? '';
+                final tName = groupName[key] ?? '';
+                final tObjList = _teachers.where((t) =>
+                    (tId.isNotEmpty && t.id == tId) ||
+                    tkbCleanTeacherName(t.name).toLowerCase() ==
+                        tName.toLowerCase());
+                final tObj = tObjList.isNotEmpty ? tObjList.first : null;
+
+                // Tính tổng tiết kỳ hiện tại của GV này
+                int teacherTotal = 0;
+                // Gom gọn theo Môn/Phân môn -> danh sách Khối/Lớp
+                final subTargets = <String, List<String>>{};
+                for (final a in items) {
+                  final resolved = a.resolveClasses(_classes);
+                  final pTerm = a.effectivePeriodsForTerm(_activeTerm);
+                  teacherTotal +=
+                      pTerm * (resolved.isNotEmpty ? resolved.length : 1);
+                  final subLabel = a.gridSubjectLabel;
+                  final bucket = subTargets.putIfAbsent(subLabel, () => []);
+                  if (a.classIds.isEmpty) {
+                    final gl = a.grade.isNotEmpty
+                        ? 'Khối ${a.grade}'
+                        : 'Toàn trường';
+                    if (!bucket.contains(gl)) bucket.add(gl);
+                  } else {
+                    for (final c in resolved) {
+                      if (!bucket.contains(c.name)) bucket.add(c.name);
+                    }
+                  }
+                }
+
+                final summaryParts = <String>[];
+                subTargets.forEach((sub, locs) {
+                  summaryParts.add(
+                    locs.isNotEmpty ? '$sub: ${locs.join(', ')}' : sub,
+                  );
+                });
+
+                final maxW = tObj?.maxPeriodsPerWeek ?? 0;
+                final isOver = maxW > 0 && teacherTotal > maxW;
+
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 6),
+                  child: ListTile(
+                    dense: true,
+                    contentPadding:
+                        const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
+                    onTap: () => _showTeacherPccmDetailSheet(
+                      teacherId: tId,
+                      teacherName: tName,
+                    ),
+                    title: Row(
                       children: [
-                        Icon(Icons.assignment_ind_outlined,
-                            size: 46, color: cs.onSurfaceVariant),
-                        const SizedBox(height: 10),
-                        Text(
-                          _classes.isEmpty
-                              ? 'Bấm "Lấy từ vnEdu" ở góc trên để tải danh sách lớp, giáo viên & PCCM.'
-                              : 'Chưa có mục phân công nào. Bấm "+ Thêm" để chọn GV, môn, khối/lớp dạy.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: cs.onSurfaceVariant),
+                        Expanded(
+                          child: Text(
+                            tName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 7, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: (isOver ? Colors.orange : cs.primary)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: Text(
+                            maxW > 0
+                                ? '${teacherTotal}/${maxW}t'
+                                : '${teacherTotal}t',
+                            style: TextStyle(
+                              fontSize: 11,
+                              fontWeight: FontWeight.w800,
+                              color: isOver ? Colors.orange : cs.primary,
+                            ),
+                          ),
                         ),
                       ],
                     ),
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(12, 2, 12, 24),
-                  itemCount: filtered.length,
-                  itemBuilder: (ctx, i) {
-                    final a = filtered[i];
-                    final resolved = a.resolveClasses(_classes);
-                    final classLabel = a.classIds.isEmpty
-                        ? (a.grade.isNotEmpty
-                            ? 'Cả khối ${a.grade} (${resolved.length} lớp)'
-                            : 'Toàn trường (${resolved.length} lớp)')
-                        : resolved.map((c) => c.name).join(', ');
-                    final pTerm = a.effectivePeriodsForTerm(_activeTerm);
-                    final total = pTerm *
-                        (resolved.isNotEmpty ? resolved.length : 1);
-
-                    return Card(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      child: ListTile(
-                        dense: true,
-                        onTap: () => _showAssignmentEditorSheet(editing: a),
-                        title: Text(
-                          '${a.teacherName} • ${a.displaySubject}',
-                          style: TextStyle(
-                            fontSize: 13.5,
-                            fontWeight: FontWeight.w700,
-                            color: pTerm == 0 ? cs.onSurfaceVariant : null,
-                          ),
-                        ),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const SizedBox(height: 2),
-                            Text(
-                              pTerm == 0
-                                  ? '$classLabel • Nghỉ ${tkbTermShortLabel(_activeTerm)} (0 tiết)'
-                                  : '$classLabel • $pTerm tiết/lớp (${tkbTermShortLabel(_activeTerm)}, Tổng $total tiết)',
-                              style: const TextStyle(fontSize: 12),
-                            ),
-                            if (pTerm == 0 ||
-                                a.termSummaryLabel.isNotEmpty ||
-                                a.doublePeriodCount > 0 ||
-                                a.roomGroup.isNotEmpty ||
-                                a.campus.isNotEmpty ||
-                                a.preferredSession != 'any')
-                              Padding(
-                                padding: const EdgeInsets.only(top: 4),
-                                child: Wrap(
-                                  spacing: 6,
-                                  runSpacing: 4,
-                                  children: [
-                                    if (pTerm == 0)
-                                      _tinyTag('Nghỉ kì này', Colors.orange),
-                                    if (a.termSummaryLabel.isNotEmpty)
-                                      _tinyTag(a.termSummaryLabel, Colors.indigo),
-                                    if (a.doublePeriodCount > 0)
-                                      _tinyTag(
-                                          '${a.doublePeriodCount} cặp tiết đôi',
-                                          const Color(0xFF0284C7)),
-                                    if (a.roomGroup.isNotEmpty)
-                                      _tinyTag(a.roomGroup,
-                                          const Color(0xFF7C3AED)),
-                                    if (a.campus.isNotEmpty)
-                                      _tinyTag(
-                                          a.campus, const Color(0xFFD97706)),
-                                    if (a.preferredSession != 'any')
-                                      _tinyTag(
-                                          'Ưu tiên ${tkbSessionLabel(a.preferredSession)}',
-                                          const Color(0xFF059669)),
-                                  ],
-                                ),
-                              ),
-                          ],
-                        ),
-                        trailing: IconButton(
-                          icon: const Icon(Icons.delete_outline_rounded,
-                              size: 20, color: Colors.redAccent),
-                          onPressed: () async {
-                            setState(() => _assignments
-                                .removeWhere((x) => x.id == a.id));
-                            await _persistDraft();
-                          },
+                    subtitle: Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text(
+                        summaryParts.join(' • '),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurfaceVariant,
                         ),
                       ),
-                    );
-                  },
-                ),
+                    ),
+                    trailing: Icon(
+                      Icons.chevron_right_rounded,
+                      size: 20,
+                      color: cs.onSurfaceVariant,
+                    ),
+                  ),
+                );
+              },
+            );
+          }),
         ),
       ],
     );
   }
 
-  Widget _miniStatButton({
-    required IconData icon,
-    required String label,
-    required VoidCallback onTap,
-    required ColorScheme cs,
-    required bool isDark,
-  }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(10),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-        decoration: BoxDecoration(
-          color: isDark ? const Color(0xFF1E293B) : const Color(0xFFF1F5F9),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: isDark ? const Color(0xFF334155) : const Color(0xFFCBD5E1),
-          ),
-        ),
-        child: Row(
-          children: [
-            Icon(icon, size: 16, color: cs.primary),
-            const SizedBox(width: 6),
-            Expanded(
-              child: Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style:
-                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
-              ),
-            ),
-            Icon(Icons.tune_rounded, size: 14, color: cs.onSurfaceVariant),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _tinyTag(String text, Color color) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.14),
-        borderRadius: BorderRadius.circular(6),
-      ),
-      child: Text(
-        text,
-        style: TextStyle(
-            fontSize: 10.5, fontWeight: FontWeight.w700, color: color),
-      ),
-    );
-  }
-
-  // =========================================================================
-  // TAB 2: RÀNG BUỘC KHOA HỌC (4 NHÓM GẬP / MỞ)
-  // =========================================================================
   Widget _buildConstraintsTab(ColorScheme cs, bool isDark) {
     return ListView(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 28),
@@ -2081,7 +2075,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           margin: const EdgeInsets.only(bottom: 6),
           child: ListTile(
             dense: true,
-            title: Text('${i + 1}. ${a.teacherName} — ${a.displaySubject}',
+            title: Text('${i + 1}. ${tkbCleanTeacherName(a.teacherName)} — ${a.displaySubject}',
                 style:
                     const TextStyle(fontSize: 13, fontWeight: FontWeight.w700)),
             subtitle: Text(
@@ -2285,10 +2279,278 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   // =========================================================================
   // BOTTOM SHEETS: THÊM/SỬA PCCM, LỚP, GV, RÀNG BUỘC GV, PHÒNG BỘ MÔN
   // =========================================================================
-  Future<void> _showAssignmentEditorSheet({TkbAssignment? editing}) async {
+  Future<void> _showTeacherPccmDetailSheet({
+    required String teacherId,
+    required String teacherName,
+  }) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final cs = Theme.of(ctx).colorScheme;
+          final cleanName = tkbCleanTeacherName(teacherName);
+          final teacherItems = _assignments.where((a) {
+            if (teacherId.isNotEmpty && a.teacherId == teacherId) return true;
+            return tkbCleanTeacherName(a.teacherName).toLowerCase() ==
+                cleanName.toLowerCase();
+          }).toList();
+          final tRules = _teacherRules.where((r) {
+            if (teacherId.isNotEmpty && r.teacherId == teacherId) return true;
+            return tkbCleanTeacherName(r.teacherName).toLowerCase() ==
+                cleanName.toLowerCase();
+          }).toList();
+          final tIdx = _teachers.indexWhere((t) =>
+              (teacherId.isNotEmpty && t.id == teacherId) ||
+              tkbCleanTeacherName(t.name).toLowerCase() ==
+                  cleanName.toLowerCase());
+          final tObj = tIdx >= 0 ? _teachers[tIdx] : null;
+          final shownShort =
+              tkbTeacherDisplayName(teacherId, cleanName, _teachers);
+          int totalPeriods = 0;
+          for (final a in teacherItems) {
+            final cnt = a.resolveClasses(_classes).length;
+            totalPeriods +=
+                a.effectivePeriodsForTerm(_activeTerm) * (cnt > 0 ? cnt : 1);
+          }
+
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.84,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              cleanName,
+                              style: const TextStyle(
+                                  fontSize: 16, fontWeight: FontWeight.w800),
+                            ),
+                            Text(
+                              'Hiển thị TKB: $shownShort • Tổng $totalPeriods tiết (${tkbTermShortLabel(_activeTerm)})',
+                              style: TextStyle(
+                                  fontSize: 12, color: cs.onSurfaceVariant),
+                            ),
+                          ],
+                        ),
+                      ),
+                      FilledButton.icon(
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          visualDensity: VisualDensity.compact,
+                        ),
+                        onPressed: () async {
+                          await _showAssignmentEditorSheet(
+                            preselectedTeacherId: teacherId,
+                            preselectedTeacherName: cleanName,
+                          );
+                          setS(() {});
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('Thêm môn',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  if (tObj != null)
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: [
+                        ActionChip(
+                          avatar: const Icon(Icons.badge_rounded, size: 15),
+                          label: Text(
+                            'Tên TKB: $shownShort',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () async {
+                            final ctrl =
+                                TextEditingController(text: tObj.displayName);
+                            final ok = await showDialog<bool>(
+                              context: ctx,
+                              builder: (dCtx) => AlertDialog(
+                                title: const Text('Tên hiển thị trên TKB lớp'),
+                                content: TextField(
+                                  controller: ctrl,
+                                  decoration: InputDecoration(
+                                    labelText: 'Tên ngắn (tránh trùng tên)',
+                                    hintText: 'Mặc định: $shownShort',
+                                    border: const OutlineInputBorder(),
+                                    isDense: true,
+                                  ),
+                                ),
+                                actions: [
+                                  TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dCtx, false),
+                                      child: const Text('Hủy')),
+                                  FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dCtx, true),
+                                      child: const Text('Lưu')),
+                                ],
+                              ),
+                            );
+                            if (ok == true) {
+                              setState(() {
+                                _teachers[tIdx] = tObj.copyWith(
+                                    displayName: ctrl.text.trim());
+                              });
+                              setS(() {});
+                              await _persistDraft();
+                            }
+                          },
+                        ),
+                        ActionChip(
+                          avatar: const Icon(Icons.person_off_rounded, size: 15),
+                          label: Text(
+                            'Ràng buộc lịch cá nhân (${tRules.length})',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () async {
+                            await _showAddTeacherRuleSheet();
+                            setS(() {});
+                          },
+                        ),
+                      ],
+                    ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Các môn học, phân môn & lớp dạy (chạm để sửa chi tiết):',
+                    style:
+                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 6),
+                  Expanded(
+                    child: teacherItems.isEmpty
+                        ? Center(
+                            child: Text(
+                              'Giáo viên chưa có phân công nào.',
+                              style: TextStyle(color: cs.onSurfaceVariant),
+                            ),
+                          )
+                        : ListView.builder(
+                            itemCount: teacherItems.length,
+                            itemBuilder: (_, i) {
+                              final a = teacherItems[i];
+                              final resolved = a.resolveClasses(_classes);
+                              final classLabel = a.classIds.isEmpty
+                                  ? (a.grade.isNotEmpty
+                                      ? 'Cả khối ${a.grade} (${resolved.length} lớp)'
+                                      : 'Toàn trường (${resolved.length} lớp)')
+                                  : resolved.map((c) => c.name).join(', ');
+                              final pTerm =
+                                  a.effectivePeriodsForTerm(_activeTerm);
+                              final subTotal = pTerm *
+                                  (resolved.isNotEmpty ? resolved.length : 1);
+
+                              return Card(
+                                margin: const EdgeInsets.only(bottom: 8),
+                                child: ListTile(
+                                  dense: true,
+                                  onTap: () async {
+                                    await _showAssignmentEditorSheet(
+                                        editing: a);
+                                    setS(() {});
+                                  },
+                                  title: Text(
+                                    a.displaySubject,
+                                    style: const TextStyle(
+                                        fontSize: 13.5,
+                                        fontWeight: FontWeight.w800),
+                                  ),
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        pTerm == 0
+                                            ? '$classLabel • Nghỉ ${tkbTermShortLabel(_activeTerm)} (0t)'
+                                            : '$classLabel • $pTerm tiết/lớp (Tổng $subTotal tiết)',
+                                        style: const TextStyle(fontSize: 12),
+                                      ),
+                                      if (a.termSummaryLabel.isNotEmpty ||
+                                          a.doublePeriodCount > 0 ||
+                                          a.roomGroup.isNotEmpty ||
+                                          a.campus.isNotEmpty ||
+                                          a.preferredSession != 'any')
+                                        Padding(
+                                          padding:
+                                              const EdgeInsets.only(top: 4),
+                                          child: Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            children: [
+                                              if (a.termSummaryLabel.isNotEmpty)
+                                                _tinyTag(a.termSummaryLabel,
+                                                    Colors.indigo),
+                                              if (a.doublePeriodCount > 0)
+                                                _tinyTag(
+                                                    '${a.doublePeriodCount} cặp tiết đôi',
+                                                    const Color(0xFF0284C7)),
+                                              if (a.roomGroup.isNotEmpty)
+                                                _tinyTag(a.roomGroup,
+                                                    const Color(0xFF7C3AED)),
+                                              if (a.campus.isNotEmpty)
+                                                _tinyTag(a.campus,
+                                                    const Color(0xFFD97706)),
+                                              if (a.preferredSession != 'any')
+                                                _tinyTag(
+                                                    'Ưu tiên ${tkbSessionLabel(a.preferredSession)}',
+                                                    const Color(0xFF059669)),
+                                            ],
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                  trailing: IconButton(
+                                    icon: const Icon(
+                                        Icons.delete_outline_rounded,
+                                        size: 19,
+                                        color: Colors.redAccent),
+                                    onPressed: () async {
+                                      setState(() => _assignments
+                                          .removeWhere((x) => x.id == a.id));
+                                      setS(() {});
+                                      await _persistDraft();
+                                    },
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
+  Future<void> _showAssignmentEditorSheet({
+    TkbAssignment? editing,
+    String? preselectedTeacherId,
+    String? preselectedTeacherName,
+  }) async {
     String teacherId = editing?.teacherId ??
+        preselectedTeacherId ??
         (_teachers.isNotEmpty ? _teachers.first.id : '');
     String teacherName = editing?.teacherName ??
+        preselectedTeacherName ??
         (_teachers.isNotEmpty ? _teachers.first.name : '');
     final customTeacherCtrl = TextEditingController(
       text: _teachers.any((t) => t.id == teacherId) ? '' : teacherName,
@@ -2374,7 +2636,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                       ),
                       items: [
                         for (final t in _teachers)
-                          DropdownMenuItem(value: t.id, child: Text(t.name)),
+                          DropdownMenuItem(value: t.id, child: Text(tkbCleanTeacherName(t.name))),
                       ],
                       onChanged: (v) {
                         if (v == null) return;
@@ -3502,7 +3764,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                           await _persistDraft();
                         }
                       },
-                      title: Text(t.name,
+                      title: Text(tkbCleanTeacherName(t.name),
                           style: const TextStyle(fontWeight: FontWeight.w700)),
                       subtitle: Text(
                         'Hiển thị TKB: $shownName${t.displayName.isNotEmpty ? " (tùy chỉnh)" : ""} • Tối đa: ${t.maxPeriodsPerWeek == 0 ? "KGH" : "${t.maxPeriodsPerWeek}t"}',
@@ -3572,7 +3834,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     isDense: true),
                 items: [
                   for (final t in _teachers)
-                    DropdownMenuItem(value: t.id, child: Text(t.name)),
+                    DropdownMenuItem(value: t.id, child: Text(tkbCleanTeacherName(t.name))),
                 ],
                 onChanged: (v) {
                   if (v != null) setS(() => teacherId = v);
