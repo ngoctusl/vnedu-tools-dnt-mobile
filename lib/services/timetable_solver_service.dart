@@ -2303,11 +2303,27 @@ class TimetableSolverService {
     final int relaxedCount =
         relaxedPedagogicalCount + relaxedHealthLimitCount + relaxedScheduleRuleCount;
 
-    // Vòng 3: Dồn tiết trống giữa buổi của lớp học lên trên (tuyệt đối tránh học sinh trống tiết giữa buổi)
+    // Helper dựng _TeachUnit từ TkbSlotEntry để kiểm tra dồn tiết / hoán đổi
+    _TeachUnit unitFromEntry(TkbSlotEntry e, String grade) => _TeachUnit(
+          classId: e.classId,
+          className: e.className,
+          grade: grade,
+          teacherId: e.teacherId,
+          teacherName: e.teacherName,
+          subject: e.subject,
+          subSubject: e.subSubject,
+          length: 1,
+          roomGroup: e.roomGroup,
+          preferredSession: 'any',
+          campus: e.campus,
+          priority: 0,
+        );
+
+    // Vòng 3 (Nâng cấp 3 pha): Dồn khít TUYỆT ĐỐI tiết trống giữa buổi của lớp học (0 trống T1/T2 giữa buổi)
     if (constraints.noClassSessionGaps) {
       bool movedAny = true;
       int guard = 0;
-      while (movedAny && guard < 12) {
+      while (movedAny && guard < 18) {
         movedAny = false;
         guard++;
         for (final cls in classes) {
@@ -2318,60 +2334,345 @@ class TimetableSolverService {
           }
           for (final slotList in byDaySes.values) {
             slotList.sort((a, b) => a.period.compareTo(b.period));
+          }
+
+          for (final kv in byDaySes.entries) {
+            final slotList = kv.value;
             for (int i = 0; i < slotList.length; i++) {
               final gapSlot = slotList[i];
               if (classOccupied.containsKey('${cls.id}|${gapSlot.key}')) {
                 continue;
               }
-              // Tìm tiết xếp sau gần nhất (từ cuối lên) có thể kéo lên lấp gapSlot
-              for (int j = slotList.length - 1; j > i; j--) {
-                final srcSlot = slotList[j];
-                final srcEntry = classOccupied['${cls.id}|${srcSlot.key}'];
-                if (srcEntry == null ||
-                    srcEntry.isFixed ||
-                    srcEntry.isLocked ||
-                    srcEntry.isDoublePart) {
-                  continue;
-                }
-                // Thử tạm gỡ srcEntry khỏi cấu trúc kiểm tra
-                entries.remove(srcEntry);
-                classOccupied.remove('${cls.id}|${srcSlot.key}');
-                if (srcEntry.teacherId.isNotEmpty) {
-                  teacherOccupied.remove('${srcEntry.teacherId}|${srcSlot.key}');
-                }
-                slotEntries[srcSlot.key]?.remove(srcEntry);
-
-                final probeUnit = _TeachUnit(
-                  classId: srcEntry.classId,
-                  className: srcEntry.className,
-                  grade: cls.grade,
-                  teacherId: srcEntry.teacherId,
-                  teacherName: srcEntry.teacherName,
-                  subject: srcEntry.subject,
-                  subSubject: srcEntry.subSubject,
-                  length: 1,
-                  roomGroup: srcEntry.roomGroup,
-                  preferredSession: 'any',
-                  campus: srcEntry.campus,
-                  priority: 0,
-                );
-                if (canPlaceAt(probeUnit, [gapSlot], relaxLevel: 0)) {
-                  final moved = srcEntry.copyWith(
-                    day: gapSlot.day,
-                    session: gapSlot.session,
-                    period: gapSlot.period,
-                  );
-                  addEntry(moved);
-                  movedAny = true;
+              // Chỉ là lỗ trống GIỮA BUỔI nếu phía sau trong cùng buổi vẫn còn tiết học
+              bool hasLaterOccupied = false;
+              for (int k = i + 1; k < slotList.length; k++) {
+                if (classOccupied.containsKey('${cls.id}|${slotList[k].key}')) {
+                  hasLaterOccupied = true;
                   break;
-                } else {
-                  // Hoàn tác nếu không kéo được
-                  addEntry(srcEntry);
+                }
+              }
+              if (!hasLaterOccupied) break;
+
+              bool filledGap = false;
+
+              // PHA 3A: Kéo tiết từ phía sau trong CÙNG BUỔI lên lấp gapSlot (thử relaxLevel 0 -> 1 -> 2)
+              for (int rl = 0; rl <= 2 && !filledGap; rl++) {
+                for (int allowSplit = 0; allowSplit <= 1 && !filledGap; allowSplit++) {
+                  if (allowSplit == 1 && rl == 0) continue;
+                  for (int j = slotList.length - 1; j > i; j--) {
+                    final srcSlot = slotList[j];
+                    final srcEntry = classOccupied['${cls.id}|${srcSlot.key}'];
+                    if (srcEntry == null || srcEntry.isFixed || srcEntry.isLocked) {
+                      continue;
+                    }
+                    if (allowSplit == 0 && srcEntry.isDoublePart) continue;
+
+                    removeEntry(srcEntry);
+                    final probeUnit = unitFromEntry(srcEntry, cls.grade);
+                    if (canPlaceAt(probeUnit, [gapSlot], relaxLevel: rl)) {
+                      addEntry(srcEntry.copyWith(
+                        day: gapSlot.day,
+                        session: gapSlot.session,
+                        period: gapSlot.period,
+                        isDoublePart: false,
+                      ));
+                      movedAny = true;
+                      filledGap = true;
+                      break;
+                    } else {
+                      addEntry(srcEntry);
+                    }
+                  }
+                }
+              }
+
+              // PHA 3B: Kéo tiết CUỐI BUỔI của một ngày/buổi KHÁC sang lấp gapSlot (không tạo lỗ trống mới)
+              if (!filledGap) {
+                for (int rl = 0; rl <= 2 && !filledGap; rl++) {
+                  for (final otherKv in byDaySes.entries) {
+                    if (otherKv.key == kv.key) continue;
+                    final oList = otherKv.value;
+                    // Tìm tiết xếp sau cùng (lớn nhất) của buổi khác
+                    _TimeSlot? lastOccSlot;
+                    TkbSlotEntry? lastEntry;
+                    for (int j = oList.length - 1; j >= 0; j--) {
+                      final e = classOccupied['${cls.id}|${oList[j].key}'];
+                      if (e != null) {
+                        lastOccSlot = oList[j];
+                        lastEntry = e;
+                        break;
+                      }
+                    }
+                    if (lastOccSlot == null ||
+                        lastEntry == null ||
+                        lastEntry.isFixed ||
+                        lastEntry.isLocked) {
+                      continue;
+                    }
+                    if (rl == 0 && lastEntry.isDoublePart) continue;
+
+                    removeEntry(lastEntry);
+                    final probeUnit = unitFromEntry(lastEntry, cls.grade);
+                    if (canPlaceAt(probeUnit, [gapSlot], relaxLevel: rl)) {
+                      addEntry(lastEntry.copyWith(
+                        day: gapSlot.day,
+                        session: gapSlot.session,
+                        period: gapSlot.period,
+                        isDoublePart: false,
+                      ));
+                      movedAny = true;
+                      filledGap = true;
+                      break;
+                    } else {
+                      addEntry(lastEntry);
+                    }
+                  }
+                }
+              }
+
+              // PHA 3C: Đảo 1 bước (midEntry -> gapSlot, lastEntry -> midSlot) để lấp dứt điểm lỗ trống
+              if (!filledGap) {
+                // Thu thập danh sách tiết cuối buổi (có thể gỡ mà không tạo lỗ trống)
+                final tailEntries = <({TkbSlotEntry entry, _TimeSlot slot})>[];
+                for (final oList in byDaySes.values) {
+                  for (int j = oList.length - 1; j >= 0; j--) {
+                    final e = classOccupied['${cls.id}|${oList[j].key}'];
+                    if (e != null) {
+                      if (!e.isFixed && !e.isLocked) {
+                        tailEntries.add((entry: e, slot: oList[j]));
+                      }
+                      break;
+                    }
+                  }
+                }
+                for (int rl = 0; rl <= 2 && !filledGap; rl++) {
+                  for (final tail in tailEntries) {
+                    if (filledGap) break;
+                    for (final midSlot in clsSlots) {
+                      final midEntry = classOccupied['${cls.id}|${midSlot.key}'];
+                      if (midEntry == null ||
+                          midEntry == tail.entry ||
+                          midEntry.isFixed ||
+                          midEntry.isLocked) {
+                        continue;
+                      }
+                      if (rl == 0 && (midEntry.isDoublePart || tail.entry.isDoublePart)) {
+                        continue;
+                      }
+                      // Nhanh: GV của midEntry phải rảnh ở gapSlot
+                      if (midEntry.teacherId.isNotEmpty &&
+                          midEntry.teacherId != tail.entry.teacherId &&
+                          teacherOccupied.containsKey('${midEntry.teacherId}|${gapSlot.key}')) {
+                        continue;
+                      }
+                      removeEntry(tail.entry);
+                      removeEntry(midEntry);
+                      final midUnit = unitFromEntry(midEntry, cls.grade);
+                      final tailUnit = unitFromEntry(tail.entry, cls.grade);
+                      if (canPlaceAt(midUnit, [gapSlot], relaxLevel: rl)) {
+                        final movedMid = midEntry.copyWith(
+                          day: gapSlot.day,
+                          session: gapSlot.session,
+                          period: gapSlot.period,
+                          isDoublePart: false,
+                        );
+                        addEntry(movedMid);
+                        if (canPlaceAt(tailUnit, [midSlot], relaxLevel: rl)) {
+                          addEntry(tail.entry.copyWith(
+                            day: midSlot.day,
+                            session: midSlot.session,
+                            period: midSlot.period,
+                            isDoublePart: false,
+                          ));
+                          movedAny = true;
+                          filledGap = true;
+                          break;
+                        } else {
+                          removeEntry(movedMid);
+                          addEntry(midEntry);
+                          addEntry(tail.entry);
+                        }
+                      } else {
+                        addEntry(midEntry);
+                        addEntry(tail.entry);
+                      }
+                    }
+                  }
                 }
               }
             }
           }
         }
+      }
+    }
+
+    // Vòng 4: Local Search Hill-Climbing Swap — giảm mạnh tiết trống (lõng chõng) GV & tăng ngày nghỉ trọn vẹn
+    // Hoán đổi 2 tiết trong CÙNG 1 LỚP -> bảo toàn 100% đủ tiết & 0 lỗ trống lớp học!
+    if (constraints.minimizeTeacherGaps || constraints.preferTeacherDayOff) {
+      final optSw = Stopwatch()..start();
+
+      int evalTeacherCompactCost(String tid) {
+        if (tid.isEmpty) return 0;
+        final byDaySes = <String, List<int>>{};
+        final days = <int>{};
+        for (final e in entries) {
+          if (e.isFixed || e.teacherId != tid) continue;
+          days.add(e.day);
+          byDaySes.putIfAbsent('${e.day}|${e.session}', () => <int>[]).add(e.period);
+        }
+        int gaps = 0;
+        for (final pl in byDaySes.values) {
+          if (pl.length < 2) continue;
+          pl.sort();
+          for (int k = 1; k < pl.length; k++) {
+            final d = pl[k] - pl[k - 1] - 1;
+            if (d > 0) gaps += d;
+          }
+        }
+        int cost = 0;
+        if (constraints.minimizeTeacherGaps) cost += gaps * 28;
+        if (constraints.preferTeacherDayOff) {
+          final dayWeight =
+              constraints.priorityDayOffTeacherIds.contains(tid) ? 26 : 14;
+          cost += days.length * dayWeight;
+        }
+        return cost;
+      }
+
+      final slotLookupByClass = <String, Map<String, _TimeSlot>>{};
+      for (final cls in classes) {
+        slotLookupByClass[cls.id] = {
+          for (final s in (classSlotsMap[cls.id] ?? const <_TimeSlot>[])) s.key: s,
+        };
+      }
+      final gradeByClass = {for (final c in classes) c.id: c.grade};
+
+      for (int pass = 0; pass < 3; pass++) {
+        if (optSw.elapsedMilliseconds > 180) break;
+        bool improvedPass = false;
+
+        // Xếp thứ tự GV theo chi phí cao nhất (nhiều tiết trống nhất) để ưu tiên gỡ trước
+        final teacherIds = entries
+            .where((e) => !e.isFixed && !e.isLocked && e.teacherId.isNotEmpty)
+            .map((e) => e.teacherId)
+            .toSet()
+            .toList();
+        final costCache = <String, int>{
+          for (final tid in teacherIds) tid: evalTeacherCompactCost(tid),
+        };
+        teacherIds.sort((a, b) => (costCache[b] ?? 0).compareTo(costCache[a] ?? 0));
+
+        for (final tid in teacherIds) {
+          if (optSw.elapsedMilliseconds > 180) break;
+          if ((costCache[tid] ?? 0) <= 0) continue;
+
+          final tEntries = entries
+              .where((e) =>
+                  !e.isFixed &&
+                  !e.isLocked &&
+                  !e.isDoublePart &&
+                  e.teacherId == tid)
+              .toList();
+
+          for (final eA in tEntries) {
+            if (optSw.elapsedMilliseconds > 180) break;
+            if (!entries.contains(eA)) continue;
+            final clsMap = slotLookupByClass[eA.classId];
+            if (clsMap == null) continue;
+            final slotA = clsMap[eA.slotKey];
+            if (slotA == null) continue;
+            final clsGrade = gradeByClass[eA.classId] ?? '';
+
+            // Thử hoán đổi eA với 1 tiết eB khác trong CÙNG LỚP
+            final peers = entries
+                .where((e) =>
+                    e != eA &&
+                    e.classId == eA.classId &&
+                    !e.isFixed &&
+                    !e.isLocked &&
+                    !e.isDoublePart &&
+                    e.teacherId != eA.teacherId)
+                .toList();
+
+            TkbSlotEntry? bestB;
+            _TimeSlot? bestSlotB;
+            int bestDelta = 0;
+
+            for (final eB in peers) {
+              final slotB = clsMap[eB.slotKey];
+              if (slotB == null) continue;
+              // Lọc nhanh xung đột GV trước khi thử tháo/lắp
+              if (eA.teacherId.isNotEmpty &&
+                  teacherOccupied.containsKey('${eA.teacherId}|${slotB.key}')) {
+                continue;
+              }
+              if (eB.teacherId.isNotEmpty &&
+                  teacherOccupied.containsKey('${eB.teacherId}|${slotA.key}')) {
+                continue;
+              }
+
+              final beforeCost = (costCache[eA.teacherId] ?? evalTeacherCompactCost(eA.teacherId)) +
+                  (costCache[eB.teacherId] ?? evalTeacherCompactCost(eB.teacherId));
+
+              removeEntry(eA);
+              removeEntry(eB);
+              final uA = unitFromEntry(eA, clsGrade);
+              final uB = unitFromEntry(eB, clsGrade);
+              bool okSwap = false;
+              if (canPlaceAt(uA, [slotB], relaxLevel: 0)) {
+                final newA = eA.copyWith(
+                  day: slotB.day,
+                  session: slotB.session,
+                  period: slotB.period,
+                );
+                addEntry(newA);
+                if (canPlaceAt(uB, [slotA], relaxLevel: 0)) {
+                  final newB = eB.copyWith(
+                    day: slotA.day,
+                    session: slotA.session,
+                    period: slotA.period,
+                  );
+                  addEntry(newB);
+                  okSwap = true;
+                  final afterCost = evalTeacherCompactCost(eA.teacherId) +
+                      evalTeacherCompactCost(eB.teacherId);
+                  final delta = beforeCost - afterCost;
+                  if (delta > bestDelta) {
+                    bestDelta = delta;
+                    bestB = eB;
+                    bestSlotB = slotB;
+                  }
+                  removeEntry(newB);
+                }
+                removeEntry(newA);
+              }
+              addEntry(eA);
+              addEntry(eB);
+              if (okSwap && bestDelta >= 28) break;
+            }
+
+            if (bestB != null && bestSlotB != null && bestDelta > 0) {
+              removeEntry(eA);
+              removeEntry(bestB);
+              addEntry(eA.copyWith(
+                day: bestSlotB.day,
+                session: bestSlotB.session,
+                period: bestSlotB.period,
+              ));
+              addEntry(bestB.copyWith(
+                day: slotA.day,
+                session: slotA.session,
+                period: slotA.period,
+              ));
+              costCache[eA.teacherId] = evalTeacherCompactCost(eA.teacherId);
+              if (bestB.teacherId.isNotEmpty) {
+                costCache[bestB.teacherId] = evalTeacherCompactCost(bestB.teacherId);
+              }
+              improvedPass = true;
+            }
+          }
+        }
+        if (!improvedPass) break;
       }
     }
 
