@@ -351,8 +351,9 @@ class TkbTeacherItem {
   final String name;
   final String displayName; // Tên hiển thị ngắn trên TKB lớp (tránh trùng tên)
   final String department;
-  final int standardPeriodsPerWeek; // Định mức chuẩn THCS (mặc định 19t/tuần)
-  final int maxPeriodsPerWeek; // Trần tối đa (tăng giờ), 0 = tự tính (chuẩn + 4 = 23t)
+  final int standardPeriodsPerWeek; // 0 = tự động theo cấp học TT 05/2025 (TH:23, THCS:19, THPT:17); >0 = định mức riêng (GVCN/BGH/kiêm nhiệm)
+  final int maxPeriodsPerWeek; // Trần tối đa (tăng giờ), 0 = tự tính (chuẩn + 4, không quá +50% TT 05/2025)
+  final String appointedLevel; // '' (Tự động) | 'th' (Tiểu học 23t) | 'thcs' (THCS 19t) | 'thpt' (THPT 17t)
   final int maxPeriodsPerDay; // 0 = theo mặc định chung
   final int maxConsecutivePeriods; // 0 = theo mặc định chung
   final String homeroomClassId;
@@ -367,8 +368,9 @@ class TkbTeacherItem {
     required this.name,
     this.displayName = '',
     this.department = '',
-    this.standardPeriodsPerWeek = 19,
+    this.standardPeriodsPerWeek = 0,
     this.maxPeriodsPerWeek = 0,
+    this.appointedLevel = '',
     this.maxPeriodsPerDay = 0,
     this.maxConsecutivePeriods = 0,
     this.homeroomClassId = '',
@@ -385,12 +387,26 @@ class TkbTeacherItem {
           ? '${tkbGridSubjectLabel(mainSubject)} - ${mainSubSubject.trim()}'
           : mainSubject.trim());
 
-  int get effectiveStandardPeriods =>
-      standardPeriodsPerWeek > 0 ? standardPeriodsPerWeek : 19;
+  int get effectiveStandardPeriods {
+    if (standardPeriodsPerWeek > 0) return standardPeriodsPerWeek;
+    if (appointedLevel.isNotEmpty) {
+      return tkbStandardPeriodsForLevel(appointedLevel);
+    }
+    if (preferredGrades.isNotEmpty) {
+      return tkbStandardPeriodsForLevel(
+          tkbSchoolLevelFromGrade(preferredGrades.first));
+    }
+    return 19;
+  }
+
+  /// Trần tăng giờ tối đa theo Khoản 2 Điều 3 TT 05/2025/TT-BGDĐT (không quá +50%/tuần).
+  int get legalMaxPeriodsPerWeek => (effectiveStandardPeriods * 1.5).floor();
 
   int get effectiveOvertimeCap => maxPeriodsPerWeek > 0
       ? maxPeriodsPerWeek
-      : (effectiveStandardPeriods + 4).clamp(19, 30).toInt();
+      : (effectiveStandardPeriods + 4)
+          .clamp(effectiveStandardPeriods, legalMaxPeriodsPerWeek)
+          .toInt();
 
   TkbTeacherItem copyWith({
     String? id,
@@ -399,6 +415,7 @@ class TkbTeacherItem {
     String? department,
     int? standardPeriodsPerWeek,
     int? maxPeriodsPerWeek,
+    String? appointedLevel,
     int? maxPeriodsPerDay,
     int? maxConsecutivePeriods,
     String? homeroomClassId,
@@ -416,6 +433,7 @@ class TkbTeacherItem {
       standardPeriodsPerWeek:
           standardPeriodsPerWeek ?? this.standardPeriodsPerWeek,
       maxPeriodsPerWeek: maxPeriodsPerWeek ?? this.maxPeriodsPerWeek,
+      appointedLevel: appointedLevel ?? this.appointedLevel,
       maxPeriodsPerDay: maxPeriodsPerDay ?? this.maxPeriodsPerDay,
       maxConsecutivePeriods: maxConsecutivePeriods ?? this.maxConsecutivePeriods,
       homeroomClassId: homeroomClassId ?? this.homeroomClassId,
@@ -434,6 +452,7 @@ class TkbTeacherItem {
         'department': department,
         'standardPeriodsPerWeek': standardPeriodsPerWeek,
         'maxPeriodsPerWeek': maxPeriodsPerWeek,
+        'appointedLevel': appointedLevel,
         'maxPeriodsPerDay': maxPeriodsPerDay,
         'maxConsecutivePeriods': maxConsecutivePeriods,
         'homeroomClassId': homeroomClassId,
@@ -450,8 +469,9 @@ class TkbTeacherItem {
         displayName: (j['displayName'] ?? '').toString(),
         department: (j['department'] ?? '').toString(),
         standardPeriodsPerWeek:
-            (j['standardPeriodsPerWeek'] as num?)?.toInt() ?? 19,
+            (j['standardPeriodsPerWeek'] as num?)?.toInt() ?? 0,
         maxPeriodsPerWeek: (j['maxPeriodsPerWeek'] as num?)?.toInt() ?? 0,
+        appointedLevel: (j['appointedLevel'] ?? '').toString(),
         maxPeriodsPerDay: (j['maxPeriodsPerDay'] as num?)?.toInt() ?? 0,
         maxConsecutivePeriods: (j['maxConsecutivePeriods'] as num?)?.toInt() ?? 0,
         homeroomClassId: (j['homeroomClassId'] ?? '').toString(),
@@ -2151,4 +2171,207 @@ class SavedTimetableBatch {
         .map((e) => SavedTimetableBatch.fromJson(Map<String, dynamic>.from(e)))
         .toList();
   }
+}
+
+// =========================================================================
+// ĐỊNH MỨC TIẾT DẠY THEO THÔNG TƯ 05/2025/TT-BGDĐT (ĐƠN CẤP & LIÊN CẤP)
+// =========================================================================
+
+/// Xác định cấp học từ tên khối ('1'..'5' -> 'th', '6'..'9' -> 'thcs', '10'..'12' -> 'thpt').
+String tkbSchoolLevelFromGrade(String grade) {
+  final g = int.tryParse(grade.replaceAll(RegExp(r'[^0-9]'), '')) ?? 0;
+  if (g >= 1 && g <= 5) return 'th';
+  if (g >= 6 && g <= 9) return 'thcs';
+  if (g >= 10 && g <= 12) return 'thpt';
+  return 'thcs';
+}
+
+String tkbSchoolLevelLabel(String level) {
+  switch (level) {
+    case 'th':
+      return 'Tiểu học';
+    case 'thcs':
+      return 'THCS';
+    case 'thpt':
+      return 'THPT';
+    default:
+      return 'Tự động';
+  }
+}
+
+String tkbSchoolLevelShort(String level) {
+  switch (level) {
+    case 'th':
+      return 'TH';
+    case 'thcs':
+      return 'THCS';
+    case 'thpt':
+      return 'THPT';
+    default:
+      return 'Tự động';
+  }
+}
+
+/// Định mức tiết dạy chuẩn / tuần theo Khoản 3 Điều 7 Thông tư 05/2025/TT-BGDĐT.
+int tkbStandardPeriodsForLevel(String level) {
+  switch (level) {
+    case 'th':
+      return 23;
+    case 'thcs':
+      return 19;
+    case 'thpt':
+      return 17;
+    default:
+      return 19;
+  }
+}
+
+class TkbTeacherNormInfo {
+  final String effectiveLevel; // 'th' | 'thcs' | 'thpt'
+  final bool isExplicitLevel;
+  final bool isCustomStandard;
+  final bool isMultiLevel;
+  final int standardPeriods; // Định mức chuẩn/tuần áp dụng
+  final int softOvertimeCap; // Mục tiêu phân công tối đa thông thường
+  final int legalMaxPeriods; // Trần tối đa +50% theo Khoản 2 Điều 3 TT 05/2025
+  final Map<String, int> periodsByLevel; // {'th': 6, 'thcs': 12}
+
+  const TkbTeacherNormInfo({
+    required this.effectiveLevel,
+    required this.isExplicitLevel,
+    required this.isCustomStandard,
+    required this.isMultiLevel,
+    required this.standardPeriods,
+    required this.softOvertimeCap,
+    required this.legalMaxPeriods,
+    required this.periodsByLevel,
+  });
+
+  int get totalAssignedPeriods =>
+      periodsByLevel.values.fold(0, (a, b) => a + b);
+
+  String get multiLevelDetail {
+    if (!isMultiLevel) return '';
+    final order = ['th', 'thcs', 'thpt'];
+    final parts = <String>[];
+    for (final lv in order) {
+      final p = periodsByLevel[lv] ?? 0;
+      if (p > 0) parts.add('${tkbSchoolLevelShort(lv)}: ${p}t');
+    }
+    return parts.join(' + ');
+  }
+
+  String get shortTag {
+    final lv = tkbSchoolLevelShort(effectiveLevel);
+    if (isMultiLevel) {
+      return 'Liên cấp ($multiLevelDetail) • Chuẩn ${standardPeriods}t ($lv)';
+    }
+    return '$lv • Chuẩn ${standardPeriods}t';
+  }
+}
+
+/// Tính định mức tiết chuẩn hợp lý cho 1 GV theo Thông tư 05/2025/TT-BGDĐT:
+/// - Khoản 3 Điều 7: Tiểu học 23t, THCS 19t, THPT 17t.
+/// - Khoản 4 Điều 3 (Trường nhiều cấp học): GV bổ nhiệm ở cấp nào áp dụng định mức cấp đó;
+///   mỗi tiết dạy ở cấp học khác được tính bằng 01 tiết định mức (quy đổi 1:1).
+/// - Khoản 2 Điều 3: Tổng số tiết dạy vượt trong 1 tuần không quá 50% định mức.
+TkbTeacherNormInfo tkbComputeTeacherNorm({
+  required TkbTeacherItem teacher,
+  required List<TkbClassItem> classes,
+  required List<TkbAssignment> assignments,
+  String activeTerm = 'hk1',
+  Map<String, int>? overridePeriodsByLevel,
+}) {
+  final periodsByLevel = <String, int>{};
+  if (overridePeriodsByLevel != null) {
+    periodsByLevel.addAll(overridePeriodsByLevel);
+  } else {
+    for (final a in assignments) {
+      if (a.teacherId != teacher.id) continue;
+      final p = a.effectivePeriodsForTerm(activeTerm);
+      if (p <= 0) continue;
+      final resolved = a.resolveClasses(classes);
+      for (final c in resolved) {
+        final lv = tkbSchoolLevelFromGrade(c.grade);
+        periodsByLevel[lv] = (periodsByLevel[lv] ?? 0) + p;
+      }
+    }
+  }
+
+  final activeLevels = periodsByLevel.entries
+      .where((e) => e.value > 0)
+      .map((e) => e.key)
+      .toList();
+  final isMultiLevel = activeLevels.length >= 2;
+
+  String effectiveLevel = teacher.appointedLevel;
+  final isExplicitLevel =
+      effectiveLevel == 'th' || effectiveLevel == 'thcs' || effectiveLevel == 'thpt';
+
+  if (!isExplicitLevel) {
+    // 1. Ưu tiên cấp của lớp chủ nhiệm
+    if (teacher.homeroomClassId.isNotEmpty) {
+      final hr = classes.where((c) => c.id == teacher.homeroomClassId).toList();
+      if (hr.isNotEmpty) {
+        effectiveLevel = tkbSchoolLevelFromGrade(hr.first.grade);
+      }
+    }
+    // 2. Nếu chưa xác định, chọn cấp có số tiết giảng dạy nhiều nhất
+    if (effectiveLevel.isEmpty && activeLevels.isNotEmpty) {
+      activeLevels.sort((a, b) {
+        final cmp = (periodsByLevel[b] ?? 0).compareTo(periodsByLevel[a] ?? 0);
+        if (cmp != 0) return cmp;
+        // Hòa tiết: ưu tiên cấp chức danh cao hơn (THPT > THCS > TH)
+        const rank = {'thpt': 3, 'thcs': 2, 'th': 1};
+        return (rank[b] ?? 0).compareTo(rank[a] ?? 0);
+      });
+      effectiveLevel = activeLevels.first;
+    }
+    // 3. Nếu chưa có phân công, lấy theo preferredGrades
+    if (effectiveLevel.isEmpty && teacher.preferredGrades.isNotEmpty) {
+      effectiveLevel = tkbSchoolLevelFromGrade(teacher.preferredGrades.first);
+    }
+    // 4. Cuối cùng lấy cấp phổ biến nhất của trường
+    if (effectiveLevel.isEmpty && classes.isNotEmpty) {
+      final cnt = <String, int>{};
+      for (final c in classes) {
+        final lv = tkbSchoolLevelFromGrade(c.grade);
+        cnt[lv] = (cnt[lv] ?? 0) + 1;
+      }
+      final sorted = cnt.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      effectiveLevel = sorted.first.key;
+    }
+    if (effectiveLevel.isEmpty) effectiveLevel = 'thcs';
+  }
+
+  final levelStd = tkbStandardPeriodsForLevel(effectiveLevel);
+  // Tôn trọng định mức tùy chỉnh của GV (VD: Hiệu trưởng 2t, Phó HT 4t, GVCN giảm 4t, Tổ trưởng giảm 3t)
+  // Lưu ý: nếu GV cũ từng lưu mặc định cứng 19t nhưng hiện đang dạy 100% Tiểu học (23t) hoặc THPT (17t)
+  // và chưa chọn cấp chức danh riêng, vẫn tự động nâng/hạ theo cấp học để không bị tính sai định mức!
+  final bool legacyHardcoded19 = teacher.standardPeriodsPerWeek == 19 &&
+      !isExplicitLevel &&
+      !isMultiLevel &&
+      (effectiveLevel == 'th' || effectiveLevel == 'thpt');
+  final bool isCustomStandard =
+      teacher.standardPeriodsPerWeek > 0 && !legacyHardcoded19;
+  final int standardPeriods =
+      isCustomStandard ? teacher.standardPeriodsPerWeek : levelStd;
+  final int legalMaxPeriods = (standardPeriods * 1.5).floor();
+  final int softOvertimeCap = teacher.maxPeriodsPerWeek > 0
+      ? teacher.maxPeriodsPerWeek
+      : (standardPeriods + 4)
+          .clamp(standardPeriods, legalMaxPeriods)
+          .toInt();
+
+  return TkbTeacherNormInfo(
+    effectiveLevel: effectiveLevel,
+    isExplicitLevel: isExplicitLevel,
+    isCustomStandard: isCustomStandard,
+    isMultiLevel: isMultiLevel,
+    standardPeriods: standardPeriods,
+    softOvertimeCap: softOvertimeCap,
+    legalMaxPeriods: legalMaxPeriods,
+    periodsByLevel: periodsByLevel,
+  );
 }

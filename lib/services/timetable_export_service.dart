@@ -22,6 +22,7 @@ class TimetableExportService {
     bool includeByClass = true,
     bool includeByTeacher = true,
     bool includePccm = true,
+    bool singleSheetFullMatrix = false,
   }) {
     final sections = <GradeExportSection>[];
     final termText = tkbTermLabel(activeTerm);
@@ -51,7 +52,7 @@ class TimetableExportService {
       final byClassSlot = <String, TkbSlotEntry>{
         for (final e in entries) '${e.classId}|${e.timeKey}': e,
       };
-      const chunkSize = 8;
+      final chunkSize = singleSheetFullMatrix ? classes.length : 8;
       for (int start = 0; start < classes.length; start += chunkSize) {
         final chunk = classes.sublist(
           start,
@@ -95,8 +96,12 @@ class TimetableExportService {
         final partIdx = (start ~/ chunkSize) + 1;
         final suffix = classes.length > chunkSize ? ' (P$partIdx)' : '';
         sections.add(GradeExportSection(
-          sheetTabName: 'TKB_Lop$partIdx',
-          title: 'THỜI KHÓA BIỂU THEO LỚP$suffix',
+          sheetTabName: singleSheetFullMatrix
+              ? 'TKB_Lop_ToanTruong'
+              : 'TKB_Lop$partIdx',
+          title: singleSheetFullMatrix
+              ? 'THỜI KHÓA BIỂU LỚP TOÀN TRƯỜNG'
+              : 'THỜI KHÓA BIỂU THEO LỚP$suffix',
           subtitle: '$batchName • $termText • Tổng ${chunk.length} lớp',
           headers: headers,
           colWeights: colWeights,
@@ -122,7 +127,7 @@ class TimetableExportService {
         for (final e in entries)
           if (e.teacherId.isNotEmpty) '${e.teacherId}|${e.timeKey}': e,
       };
-      const chunkSize = 8;
+      final chunkSize = singleSheetFullMatrix ? listT.length : 8;
       for (int start = 0; start < listT.length; start += chunkSize) {
         final chunk = listT.sublist(
           start,
@@ -163,8 +168,12 @@ class TimetableExportService {
         final partIdx = (start ~/ chunkSize) + 1;
         final suffix = listT.length > chunkSize ? ' (P$partIdx)' : '';
         sections.add(GradeExportSection(
-          sheetTabName: 'TKB_GV$partIdx',
-          title: 'THỜI KHÓA BIỂU THEO GIÁO VIÊN$suffix',
+          sheetTabName: singleSheetFullMatrix
+              ? 'TKB_GV_ToanTruong'
+              : 'TKB_GV$partIdx',
+          title: singleSheetFullMatrix
+              ? 'THỜI KHÓA BIỂU GIÁO VIÊN TOÀN TRƯỜNG'
+              : 'THỜI KHÓA BIỂU THEO GIÁO VIÊN$suffix',
           subtitle: '$batchName • $termText • Tổng ${chunk.length} giáo viên',
           headers: headers,
           colWeights: colWeights,
@@ -215,9 +224,20 @@ class TimetableExportService {
             extra.add('Chờ GV / Thỉnh giảng');
           } else {
             final tSum = teacherTotals[a.teacherId] ?? 0;
-            final std = tObj.effectiveStandardPeriods;
-            if (tSum > std) {
-              extra.add('Tăng giờ +${tSum - std}t ($tSum/${std}t)');
+            final norm = tkbComputeTeacherNorm(
+              teacher: tObj,
+              classes: classes,
+              assignments: sortedAssignments,
+              activeTerm: activeTerm,
+            );
+            final std = norm.standardPeriods;
+            if (norm.isMultiLevel) {
+              extra.add('Liên cấp (${norm.multiLevelDetail})');
+            }
+            if (tSum > norm.legalMaxPeriods) {
+              extra.add('Vượt trần +50% TT05 ($tSum/${std}t)');
+            } else if (tSum > std) {
+              extra.add('Tăng giờ +${tSum - std}t ($tSum/${std}t ${tkbSchoolLevelShort(norm.effectiveLevel)})');
             }
           }
         }
@@ -581,5 +601,93 @@ class TimetableExportService {
       }
     }
     return (crc ^ 0xFFFFFFFF) & 0xFFFFFFFF;
+  }
+
+  /// Tạo văn bản TKB theo Lớp gọn đẹp để dán gửi nhóm Zalo lớp / phụ huynh.
+  static String formatZaloScheduleForClass({
+    required String batchName,
+    required TkbClassItem cls,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbSlotEntry> entries,
+    String activeTerm = 'hk1',
+  }) {
+    final classEntries = entries.where((e) => e.classId == cls.id).toList();
+    final sb = StringBuffer();
+    sb.writeln('📅 THỜI KHÓA BIỂU LỚP ${cls.name.toUpperCase()}');
+    sb.writeln('📌 $batchName • ${tkbTermLabel(activeTerm)}');
+    if (cls.homeroomTeacherName.isNotEmpty) {
+      sb.writeln('👩‍🏫 GVCN: ${tkbCleanTeacherName(cls.homeroomTeacherName)}');
+    }
+    sb.writeln('');
+    for (int d = 2; d <= 7; d++) {
+      final morning = classEntries
+          .where((e) => e.day == d && e.session == 'morning')
+          .toList()
+        ..sort((a, b) => a.period.compareTo(b.period));
+      final afternoon = classEntries
+          .where((e) => e.day == d && e.session == 'afternoon')
+          .toList()
+        ..sort((a, b) => a.period.compareTo(b.period));
+      if (morning.isEmpty && afternoon.isEmpty) continue;
+      sb.writeln('▸ ${tkbDayLabel(d)}:');
+      if (morning.isNotEmpty) {
+        final items = morning.map((e) {
+          final gv = tkbTeacherDisplayName(e.teacherId, e.teacherName, teachers);
+          return gv.isNotEmpty
+              ? 'T${e.period}: ${e.gridSubjectLabel} ($gv)'
+              : 'T${e.period}: ${e.gridSubjectLabel}';
+        }).join(' | ');
+        sb.writeln('  ☀️ Sáng: $items');
+      }
+      if (afternoon.isNotEmpty) {
+        final items = afternoon.map((e) {
+          final gv = tkbTeacherDisplayName(e.teacherId, e.teacherName, teachers);
+          return gv.isNotEmpty
+              ? 'T${e.period}: ${e.gridSubjectLabel} ($gv)'
+              : 'T${e.period}: ${e.gridSubjectLabel}';
+        }).join(' | ');
+        sb.writeln('  🌤️ Chiều: $items');
+      }
+    }
+    return sb.toString().trim();
+  }
+
+  /// Tạo văn bản TKB theo Giáo viên gọn đẹp để gửi Zalo cá nhân.
+  static String formatZaloScheduleForTeacher({
+    required String batchName,
+    required TkbTeacherItem teacher,
+    required List<TkbSlotEntry> entries,
+    String activeTerm = 'hk1',
+  }) {
+    final tEntries = entries.where((e) => e.teacherId == teacher.id).toList();
+    final sb = StringBuffer();
+    sb.writeln('📅 THỜI KHÓA BIỂU GV: ${tkbCleanTeacherName(teacher.name).toUpperCase()}');
+    sb.writeln('📌 $batchName • ${tkbTermLabel(activeTerm)} • Tổng ${tEntries.length} tiết/tuần');
+    sb.writeln('');
+    for (int d = 2; d <= 7; d++) {
+      final morning = tEntries
+          .where((e) => e.day == d && e.session == 'morning')
+          .toList()
+        ..sort((a, b) => a.period.compareTo(b.period));
+      final afternoon = tEntries
+          .where((e) => e.day == d && e.session == 'afternoon')
+          .toList()
+        ..sort((a, b) => a.period.compareTo(b.period));
+      if (morning.isEmpty && afternoon.isEmpty) continue;
+      sb.writeln('▸ ${tkbDayLabel(d)}:');
+      if (morning.isNotEmpty) {
+        final items = morning
+            .map((e) => 'T${e.period}: ${e.className} (${e.gridSubjectLabel})')
+            .join(' | ');
+        sb.writeln('  ☀️ Sáng: $items');
+      }
+      if (afternoon.isNotEmpty) {
+        final items = afternoon
+            .map((e) => 'T${e.period}: ${e.className} (${e.gridSubjectLabel})')
+            .join(' | ');
+        sb.writeln('  🌤️ Chiều: $items');
+      }
+    }
+    return sb.toString().trim();
   }
 }

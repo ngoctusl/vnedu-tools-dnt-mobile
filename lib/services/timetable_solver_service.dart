@@ -2469,19 +2469,41 @@ class TimetableSolverService {
       }
     }
 
-    // 4. Định mức tiết GV theo TT 05/2025
+    // 4. Định mức tiết GV theo cấp học & liên cấp (Thông tư 05/2025/TT-BGDĐT)
+    final classByIdAudit = {for (final c in classes) c.id: c};
+    final teacherLevelLoads = <String, Map<String, int>>{};
+    for (final e in entries) {
+      if (e.isFixed || e.teacherId.isEmpty) continue;
+      final cObj = classByIdAudit[e.classId];
+      final lv = tkbSchoolLevelFromGrade(cObj?.grade ?? '');
+      final lm = teacherLevelLoads.putIfAbsent(e.teacherId, () => <String, int>{});
+      lm[lv] = (lm[lv] ?? 0) + 1;
+    }
     final teacherOverloadWarnings = <String>[];
     for (final kv in teacherWeeklyCount.entries) {
       final t = teacherById[kv.key];
       if (t == null || t.isPlaceholder) continue;
-      final cap = t.effectiveOvertimeCap;
-      final std = t.effectiveStandardPeriods;
-      if (kv.value > cap) {
+      final norm = tkbComputeTeacherNorm(
+        teacher: t,
+        classes: classes,
+        assignments: const [],
+        overridePeriodsByLevel: teacherLevelLoads[t.id] ?? const {},
+      );
+      final std = norm.standardPeriods;
+      final cap = norm.softOvertimeCap;
+      final legalMax = norm.legalMaxPeriods;
+      final lvNote = norm.isMultiLevel
+          ? ' • Liên cấp (${norm.multiLevelDetail}), chuẩn ${tkbSchoolLevelShort(norm.effectiveLevel)} ${std}t'
+          : ' • ${tkbSchoolLevelShort(norm.effectiveLevel)} chuẩn ${std}t';
+      if (kv.value > legalMax) {
         teacherOverloadWarnings.add(
-            '${tkbCleanTeacherName(t.name)}: ${kv.value}t (vượt trần $cap tiết)');
+            '⛔ ${tkbCleanTeacherName(t.name)}: ${kv.value}t — VƯỢT TRẦN +50% TT 05/2025 (tối đa ${legalMax}t)$lvNote');
+      } else if (kv.value > cap) {
+        teacherOverloadWarnings.add(
+            '${tkbCleanTeacherName(t.name)}: ${kv.value}t (vượt trần ${cap}t$lvNote)');
       } else if (kv.value > std) {
         teacherOverloadWarnings.add(
-            '${tkbCleanTeacherName(t.name)}: ${kv.value}t (tăng giờ +${kv.value - std}t so chuẩn ${std}t)');
+            '${tkbCleanTeacherName(t.name)}: ${kv.value}t (tăng giờ +${kv.value - std}t$lvNote)');
       }
     }
 
@@ -3293,8 +3315,13 @@ class TimetableSolverService {
     }) {
       final eligible = pool.where((t) {
         final cur = teacherLoads[t.id] ?? 0;
-        final cap =
-            overtimeMode ? t.effectiveOvertimeCap : t.effectiveStandardPeriods;
+        final tNorm = tkbComputeTeacherNorm(
+          teacher: t,
+          classes: classes,
+          assignments: existingAssignments,
+          activeTerm: activeTerm,
+        );
+        final cap = overtimeMode ? tNorm.softOvertimeCap : tNorm.standardPeriods;
         return cur + need <= cap;
       }).toList();
       if (eligible.isEmpty) return null;
@@ -3533,15 +3560,25 @@ class TimetableSolverService {
     for (final t in workingTeachers) {
       final load = teacherLoads[t.id] ?? 0;
       if (load == 0 && t.isPlaceholder) continue;
+      final norm = tkbComputeTeacherNorm(
+        teacher: t,
+        classes: classes,
+        assignments: mergedAssignments,
+        activeTerm: activeTerm,
+      );
+      final baseSub = (subsByTeacher[t.id]?.toList() ?? const []).join(', ');
+      final subWithLevel = norm.isMultiLevel
+          ? '$baseSub • Liên cấp (${norm.multiLevelDetail})'
+          : '$baseSub • ${tkbSchoolLevelShort(norm.effectiveLevel)}';
       summaries.add(TkbTeacherLoadSummary(
         teacherId: t.id,
         teacherName: tkbCleanTeacherName(t.name),
         periods: load,
-        standardPeriods: t.effectiveStandardPeriods,
-        overtimeCap: t.effectiveOvertimeCap,
+        standardPeriods: norm.standardPeriods,
+        overtimeCap: norm.softOvertimeCap,
         distinctGrades: teacherGrades[t.id]?.length ?? 0,
         classCount: classesByTeacher[t.id]?.length ?? 0,
-        subjectsSummary: (subsByTeacher[t.id]?.toList() ?? const []).join(', '),
+        subjectsSummary: subWithLevel,
         isPlaceholder: t.isPlaceholder,
       ));
     }
@@ -3564,4 +3601,546 @@ class TimetableSolverService {
       beforeRowCount: existingAssignments.length,
     );
   }
+
+  // =========================================================================
+  // PRE-FLIGHT CHECK TRƯỚC KHI XẾP TKB
+  // =========================================================================
+
+  /// Quét nhanh các điểm nghẽn toán học bất khả thi trước khi chạy bộ giải.
+  static List<String> runPreFlightCheck({
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbAssignment> assignments,
+    required TkbSlotConfig slotConfig,
+    required TkbConstraintConfig constraints,
+    required List<TkbTeacherRule> teacherRules,
+    required List<TkbSharedResourceRule> resourceRules,
+    String activeTerm = 'hk1',
+  }) {
+    final issues = <String>[];
+    if (classes.isEmpty || assignments.isEmpty) return issues;
+
+    // Tổng hợp tất cả timeKey hoạt động trên toàn trường
+    final allSchoolSlots = <({int day, String session, int period})>[];
+    final seenSlotKey = <String>{};
+    final classFrameCount = <String, int>{};
+    for (final c in classes) {
+      final slots = _slotsForClass(c, slotConfig);
+      int usable = slots.length;
+      if (constraints.fixFlagSalute &&
+          slots.any((s) =>
+              s.day == constraints.flagSaluteDay &&
+              s.session == constraints.flagSaluteSession &&
+              s.period == constraints.flagSalutePeriod)) {
+        usable--;
+      }
+      if (constraints.fixClassMeeting &&
+          slots.any((s) =>
+              s.day == constraints.classMeetingDay &&
+              s.session == constraints.classMeetingSession &&
+              s.period == constraints.classMeetingPeriod)) {
+        usable--;
+      }
+      classFrameCount[c.id] = usable < 0 ? 0 : usable;
+      for (final s in slots) {
+        final k = '${s.day}|${s.session}|${s.period}';
+        if (seenSlotKey.add(k)) {
+          allSchoolSlots.add((day: s.day, session: s.session, period: s.period));
+        }
+      }
+    }
+
+    // 1. Kiểm tra lớp: tổng tiết PCCM > số tiết trống trong khung lớp
+    final classPeriods = <String, int>{};
+    final teacherPeriods = <String, int>{};
+    final subjectPeriods = <String, int>{};
+    for (final a in assignments) {
+      final p = a.effectivePeriodsForTerm(activeTerm);
+      if (p <= 0) continue;
+      if (_isRedundantFixedPccm(a, constraints)) continue;
+      final resolved = a.resolveClasses(classes);
+      final count = resolved.length;
+      if (count == 0) continue;
+      for (final c in resolved) {
+        classPeriods[c.id] = (classPeriods[c.id] ?? 0) + p;
+      }
+      if (a.teacherId.isNotEmpty) {
+        teacherPeriods[a.teacherId] = (teacherPeriods[a.teacherId] ?? 0) + p * count;
+      }
+      final subjNorm = tkbNormalizeSubject(a.subject);
+      subjectPeriods[subjNorm] = (subjectPeriods[subjNorm] ?? 0) + p * count;
+    }
+
+    for (final c in classes) {
+      final need = classPeriods[c.id] ?? 0;
+      final cap = classFrameCount[c.id] ?? 0;
+      if (need > cap) {
+        issues.add(
+          'Lớp ${c.name}: PCCM có $need tiết nhưng khung giờ trống chỉ có $cap tiết (dư ${need - cap} tiết).',
+        );
+      }
+    }
+
+    // 2. Kiểm tra GV: tổng tiết phân công > số tiết khả dụng sau khi trừ lịch bận / SHCM
+    final teacherById = {for (final t in teachers) t.id: t};
+    for (final entry in teacherPeriods.entries) {
+      final tid = entry.key;
+      final need = entry.value;
+      final tObj = teacherById[tid];
+      if (tObj == null || tObj.isPlaceholder) continue;
+      final rulesForT = teacherRules.where((r) => r.teacherId == tid).toList();
+      final onlyRules = rulesForT.where((r) => r.mode == 'only').toList();
+      final avoidRules = rulesForT.where((r) => r.mode == 'avoid').toList();
+      final deptRules = constraints.deptMeetingRules
+          .where((m) => m.teacherIds.contains(tid))
+          .toList();
+
+      int avail = 0;
+      for (final s in allSchoolSlots) {
+        if (onlyRules.isNotEmpty) {
+          final okOnly = onlyRules.any((r) =>
+              (r.day == 0 || r.day == s.day) &&
+              (r.session == 'both' || r.session == s.session) &&
+              (r.periods.isEmpty || r.periods.contains(s.period)));
+          if (!okOnly) continue;
+        }
+        final blockedAvoid = avoidRules.any((r) =>
+            (r.day == 0 || r.day == s.day) &&
+            (r.session == 'both' || r.session == s.session) &&
+            (r.periods.isEmpty || r.periods.contains(s.period)));
+        if (blockedAvoid) continue;
+        final blockedDept = deptRules.any((m) =>
+            m.day == s.day &&
+            m.session == s.session &&
+            (m.periods.isEmpty || m.periods.contains(s.period)));
+        if (blockedDept) continue;
+        avail++;
+      }
+
+      if (need > avail) {
+        issues.add(
+          'GV ${tkbCleanTeacherName(tObj.name)}: được phân $need tiết nhưng chỉ còn $avail tiết rảnh sau khi trừ lịch bận/SHCM.',
+        );
+      }
+    }
+
+    // 3. Kiểm tra Phòng bộ môn / Tài nguyên dùng chung
+    final totalFrameSlots = allSchoolSlots.length;
+    for (final r in resourceRules) {
+      if (r.maxConcurrent <= 0) continue;
+      int demanded = 0;
+      if (r.type == 'subject') {
+        final normSet = r.subjects.map(tkbNormalizeSubject).toSet();
+        for (final kv in subjectPeriods.entries) {
+          if (normSet.contains(kv.key)) demanded += kv.value;
+        }
+      } else if (r.type == 'teacher_group') {
+        for (final tid in r.teacherIds) {
+          demanded += teacherPeriods[tid] ?? 0;
+        }
+      }
+      final maxCap = r.maxConcurrent * totalFrameSlots;
+      if (demanded > maxCap) {
+        issues.add(
+          'Tài nguyên "${r.name}": tổng cầu $demanded tiết > sức chứa tối đa $maxCap tiết (${r.maxConcurrent} lớp/tiết × $totalFrameSlots tiết khung).',
+        );
+      }
+    }
+
+    return issues;
+  }
+
+  // =========================================================================
+  // TRỢ LÝ TÌM GIÁO VIÊN DẠY THAY
+  // =========================================================================
+
+  static List<TkbSubstituteSlotPlan> findSubstituteTeachers({
+    required String absentTeacherId,
+    required int day,
+    required String session, // 'all' | 'morning' | 'afternoon'
+    required List<TkbSlotEntry> entries,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbClassItem> classes,
+    required TkbConstraintConfig constraints,
+    required List<TkbTeacherRule> teacherRules,
+  }) {
+    final affected = entries.where((e) {
+      if (e.isFixed) return false;
+      if (e.teacherId != absentTeacherId) return false;
+      if (e.day != day) return false;
+      if (session != 'all' && e.session != session) return false;
+      return true;
+    }).toList()
+      ..sort((a, b) {
+        if (a.session != b.session) {
+          return a.session == 'morning' ? -1 : 1;
+        }
+        return a.period.compareTo(b.period);
+      });
+
+    if (affected.isEmpty) return const [];
+
+    final classById = {for (final c in classes) c.id: c};
+    final busyByTime = <String, Set<String>>{};
+    final dayLoadByTeacher = <String, int>{};
+    final sessionCampusByTeacher = <String, Set<String>>{};
+    for (final e in entries) {
+      if (e.teacherId.isEmpty) continue;
+      busyByTime.putIfAbsent(e.timeKey, () => <String>{}).add(e.teacherId);
+      if (e.day == day) {
+        dayLoadByTeacher[e.teacherId] = (dayLoadByTeacher[e.teacherId] ?? 0) + 1;
+        final cCampus = e.campus.isNotEmpty
+            ? e.campus
+            : (classById[e.classId]?.campus ?? '');
+        if (cCampus.isNotEmpty) {
+          sessionCampusByTeacher
+              .putIfAbsent('${e.teacherId}|${e.session}', () => <String>{})
+              .add(cCampus);
+        }
+      }
+    }
+
+    final plans = <TkbSubstituteSlotPlan>[];
+    for (final slot in affected) {
+      final subjNorm = tkbNormalizeSubject(slot.subject);
+      final targetCampus = slot.campus.isNotEmpty
+          ? slot.campus
+          : (classById[slot.classId]?.campus ?? '');
+      final busyNow = busyByTime[slot.timeKey] ?? const <String>{};
+
+      final scored = <({int score, TkbSubstituteCandidate cand})>[];
+      for (final t in teachers) {
+        if (t.id == absentTeacherId || t.isPlaceholder) continue;
+        if (busyNow.contains(t.id)) continue;
+
+        // Kiểm tra quy tắc bận / chỉ dạy / SHCM của GV
+        final rulesForT = teacherRules.where((r) => r.teacherId == t.id).toList();
+        final onlyRules = rulesForT.where((r) => r.mode == 'only').toList();
+        if (onlyRules.isNotEmpty) {
+          final okOnly = onlyRules.any((r) =>
+              (r.day == 0 || r.day == slot.day) &&
+              (r.session == 'both' || r.session == slot.session) &&
+              (r.periods.isEmpty || r.periods.contains(slot.period)));
+          if (!okOnly) continue;
+        }
+        final blockedAvoid = rulesForT.any((r) =>
+            r.mode == 'avoid' &&
+            (r.day == 0 || r.day == slot.day) &&
+            (r.session == 'both' || r.session == slot.session) &&
+            (r.periods.isEmpty || r.periods.contains(slot.period)));
+        if (blockedAvoid) continue;
+        final blockedDept = constraints.deptMeetingRules.any((m) =>
+            m.teacherIds.contains(t.id) &&
+            m.day == slot.day &&
+            m.session == slot.session &&
+            (m.periods.isEmpty || m.periods.contains(slot.period)));
+        if (blockedDept) continue;
+
+        final sameMain = t.mainSubject.isNotEmpty &&
+            tkbNormalizeSubject(t.mainSubject) == subjNorm;
+        final crossMatch = !sameMain &&
+            t.crossSubjects.any((cs) => tkbNormalizeSubject(cs) == subjNorm);
+        final tCampuses =
+            sessionCampusByTeacher['${t.id}|${slot.session}'] ?? const <String>{};
+        final sameCampus = targetCampus.isNotEmpty && tCampuses.contains(targetCampus);
+        final diffCampus = targetCampus.isNotEmpty &&
+            tCampuses.isNotEmpty &&
+            !tCampuses.contains(targetCampus);
+        final dayLoad = dayLoadByTeacher[t.id] ?? 0;
+
+        int score = 0;
+        if (sameMain) {
+          score += 100;
+        } else if (crossMatch) {
+          score += 60;
+        }
+        if (sameCampus) score += 20;
+        if (diffCampus) score -= 35;
+        score -= dayLoad * 3;
+
+        final tags = <String>[];
+        if (sameMain) {
+          tags.add('Đúng chuyên môn');
+        } else if (crossMatch) {
+          tags.add('Kiêm nhiệm');
+        } else if (t.mainSubject.isNotEmpty) {
+          tags.add('Môn ${t.mainSubject}');
+        }
+        if (sameCampus) tags.add('Cùng điểm trường');
+        if (diffCampus) tags.add('Khác điểm trường');
+        tags.add('Đang dạy ${dayLoad}t ngày này');
+
+        scored.add((
+          score: score,
+          cand: TkbSubstituteCandidate(
+            teacherId: t.id,
+            teacherName: tkbCleanTeacherName(t.name),
+            mainSubject: t.mainSubject,
+            isSameSubject: sameMain,
+            isCrossSubject: crossMatch,
+            isSameCampus: sameCampus,
+            dayPeriods: dayLoad,
+            reasonLabel: tags.join(' • '),
+          ),
+        ));
+      }
+
+      scored.sort((a, b) => b.score.compareTo(a.score));
+      plans.add(TkbSubstituteSlotPlan(
+        entry: slot,
+        candidates: scored.take(6).map((e) => e.cand).toList(),
+      ));
+    }
+    return plans;
+  }
+
+  static String formatSubstituteZaloText({
+    required String absentTeacherName,
+    required int day,
+    required List<TkbSubstituteSlotPlan> plans,
+  }) {
+    final sb = StringBuffer();
+    sb.writeln('📋 PHƯƠNG ÁN DẠY THAY — ${tkbDayLabel(day).toUpperCase()}');
+    sb.writeln('👤 GV báo nghỉ: ${tkbCleanTeacherName(absentTeacherName)}');
+    sb.writeln('');
+    for (final p in plans) {
+      final sess = p.entry.session == 'morning' ? 'Sáng' : 'Chiều';
+      final top = p.candidates.isNotEmpty ? p.candidates.first : null;
+      final suggest = top != null
+          ? '→ Đề xuất: ${top.teacherName} (${top.reasonLabel})'
+          : '→ Chưa có GV rảnh phù hợp';
+      sb.writeln(
+        '• $sess T${p.entry.period} • Lớp ${p.entry.className} (${p.entry.gridSubjectLabel}) $suggest',
+      );
+    }
+    return sb.toString().trim();
+  }
+
+  // =========================================================================
+  // SO SÁNH 2 ĐỢT TKB (DIFF)
+  // =========================================================================
+
+  static TkbBatchDiffResult compareBatches({
+    required SavedTimetableBatch oldBatch,
+    required List<TkbSlotEntry> newEntries,
+    required String newBatchName,
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+  }) {
+    final classMap = <String, String>{
+      for (final c in oldBatch.classes) c.id: c.name,
+      for (final c in classes) c.id: c.name,
+    };
+    final teacherMap = <String, String>{
+      for (final t in oldBatch.teachers) t.id: tkbCleanTeacherName(t.name),
+      for (final t in teachers) t.id: tkbCleanTeacherName(t.name),
+    };
+
+    String slotOrderKey(String timeKey) {
+      final parts = timeKey.split('|');
+      if (parts.length != 3) return timeKey;
+      final d = parts[0].padLeft(2, '0');
+      final s = parts[1] == 'morning' ? '0' : '1';
+      final p = parts[2].padLeft(2, '0');
+      return '$d|$s|$p';
+    }
+
+    String prettySlot(String timeKey) {
+      final parts = timeKey.split('|');
+      if (parts.length != 3) return timeKey;
+      final d = int.tryParse(parts[0]) ?? 2;
+      final s = parts[1] == 'morning' ? 'Sáng' : 'Chiều';
+      return '${tkbDayShort(d)} $s T${parts[2]}';
+    }
+
+    // 1. Diff theo Lớp
+    final oldByClass = <String, Map<String, TkbSlotEntry>>{};
+    for (final e in oldBatch.entries) {
+      oldByClass.putIfAbsent(e.classId, () => {})[e.timeKey] = e;
+      classMap.putIfAbsent(e.classId, () => e.className);
+    }
+    final newByClass = <String, Map<String, TkbSlotEntry>>{};
+    for (final e in newEntries) {
+      newByClass.putIfAbsent(e.classId, () => {})[e.timeKey] = e;
+      classMap.putIfAbsent(e.classId, () => e.className);
+    }
+
+    final allClassIds = {...oldByClass.keys, ...newByClass.keys}.toList()
+      ..sort((a, b) => (classMap[a] ?? a).compareTo(classMap[b] ?? b));
+    final classDiffs = <TkbBatchDiffItem>[];
+    for (final cid in allClassIds) {
+      final mOld = oldByClass[cid] ?? const {};
+      final mNew = newByClass[cid] ?? const {};
+      final keys = {...mOld.keys, ...mNew.keys}.toList()
+        ..sort((a, b) => slotOrderKey(a).compareTo(slotOrderKey(b)));
+      final changes = <String>[];
+      for (final tk in keys) {
+        final eo = mOld[tk];
+        final en = mNew[tk];
+        final oTxt = eo == null
+            ? 'Trống'
+            : (eo.teacherName.isNotEmpty
+                ? '${eo.gridSubjectLabel} (${tkbTeacherDisplayName(eo.teacherId, eo.teacherName, teachers)})'
+                : eo.gridSubjectLabel);
+        final nTxt = en == null
+            ? 'Trống'
+            : (en.teacherName.isNotEmpty
+                ? '${en.gridSubjectLabel} (${tkbTeacherDisplayName(en.teacherId, en.teacherName, teachers)})'
+                : en.gridSubjectLabel);
+        if (oTxt != nTxt) {
+          changes.add('${prettySlot(tk)}: $oTxt → $nTxt');
+        }
+      }
+      if (changes.isNotEmpty) {
+        classDiffs.add(TkbBatchDiffItem(
+          id: cid,
+          name: classMap[cid] ?? cid,
+          changes: changes,
+        ));
+      }
+    }
+
+    // 2. Diff theo Giáo viên
+    final oldByTeacher = <String, Map<String, TkbSlotEntry>>{};
+    for (final e in oldBatch.entries) {
+      if (e.teacherId.isEmpty) continue;
+      oldByTeacher.putIfAbsent(e.teacherId, () => {})[e.timeKey] = e;
+      teacherMap.putIfAbsent(e.teacherId, () => tkbCleanTeacherName(e.teacherName));
+    }
+    final newByTeacher = <String, Map<String, TkbSlotEntry>>{};
+    for (final e in newEntries) {
+      if (e.teacherId.isEmpty) continue;
+      newByTeacher.putIfAbsent(e.teacherId, () => {})[e.timeKey] = e;
+      teacherMap.putIfAbsent(e.teacherId, () => tkbCleanTeacherName(e.teacherName));
+    }
+
+    final allTeacherIds = {...oldByTeacher.keys, ...newByTeacher.keys}.toList()
+      ..sort((a, b) => (teacherMap[a] ?? a).compareTo(teacherMap[b] ?? b));
+    final teacherDiffs = <TkbBatchDiffItem>[];
+    for (final tid in allTeacherIds) {
+      final mOld = oldByTeacher[tid] ?? const {};
+      final mNew = newByTeacher[tid] ?? const {};
+      final keys = {...mOld.keys, ...mNew.keys}.toList()
+        ..sort((a, b) => slotOrderKey(a).compareTo(slotOrderKey(b)));
+      final changes = <String>[];
+      for (final tk in keys) {
+        final eo = mOld[tk];
+        final en = mNew[tk];
+        final oTxt = eo == null ? 'Trống' : '${eo.className} (${eo.gridSubjectLabel})';
+        final nTxt = en == null ? 'Trống' : '${en.className} (${en.gridSubjectLabel})';
+        if (oTxt != nTxt) {
+          changes.add('${prettySlot(tk)}: $oTxt → $nTxt');
+        }
+      }
+      if (changes.isNotEmpty) {
+        teacherDiffs.add(TkbBatchDiffItem(
+          id: tid,
+          name: teacherMap[tid] ?? tid,
+          changes: changes,
+        ));
+      }
+    }
+
+    // 3. Tạo thông báo Zalo tổng hợp ngắn gọn
+    final sb = StringBuffer();
+    sb.writeln('📢 THÔNG BÁO ĐIỀU CHỈNH THỜI KHÓA BIỂU');
+    sb.writeln('🔄 So sánh: "${oldBatch.name}" → "$newBatchName"');
+    if (classDiffs.isEmpty && teacherDiffs.isEmpty) {
+      sb.writeln('✅ Không có thay đổi nào giữa 2 đợt TKB.');
+    } else {
+      sb.writeln(
+        '📌 Có ${classDiffs.length} lớp và ${teacherDiffs.length} giáo viên có thay đổi tiết:',
+      );
+      if (classDiffs.isNotEmpty) {
+        sb.writeln('');
+        sb.writeln('🏫 CÁC LỚP THAY ĐỔI:');
+        for (final cd in classDiffs) {
+          sb.writeln('▸ Lớp ${cd.name} (${cd.changes.length} tiết):');
+          for (final ch in cd.changes) {
+            sb.writeln('  • $ch');
+          }
+        }
+      }
+      if (teacherDiffs.isNotEmpty) {
+        sb.writeln('');
+        sb.writeln('👩‍🏫 GIÁO VIÊN THAY ĐỔI:');
+        for (final td in teacherDiffs) {
+          sb.writeln('▸ ${td.name} (${td.changes.length} tiết):');
+          for (final ch in td.changes) {
+            sb.writeln('  • $ch');
+          }
+        }
+      }
+    }
+
+    return TkbBatchDiffResult(
+      oldBatchName: oldBatch.name,
+      newBatchName: newBatchName,
+      classDiffs: classDiffs,
+      teacherDiffs: teacherDiffs,
+      zaloSummaryText: sb.toString().trim(),
+    );
+  }
+}
+
+class TkbSubstituteCandidate {
+  final String teacherId;
+  final String teacherName;
+  final String mainSubject;
+  final bool isSameSubject;
+  final bool isCrossSubject;
+  final bool isSameCampus;
+  final int dayPeriods;
+  final String reasonLabel;
+
+  const TkbSubstituteCandidate({
+    required this.teacherId,
+    required this.teacherName,
+    required this.mainSubject,
+    required this.isSameSubject,
+    required this.isCrossSubject,
+    required this.isSameCampus,
+    required this.dayPeriods,
+    required this.reasonLabel,
+  });
+}
+
+class TkbSubstituteSlotPlan {
+  final TkbSlotEntry entry;
+  final List<TkbSubstituteCandidate> candidates;
+
+  const TkbSubstituteSlotPlan({
+    required this.entry,
+    required this.candidates,
+  });
+}
+
+class TkbBatchDiffItem {
+  final String id;
+  final String name;
+  final List<String> changes;
+
+  const TkbBatchDiffItem({
+    required this.id,
+    required this.name,
+    required this.changes,
+  });
+}
+
+class TkbBatchDiffResult {
+  final String oldBatchName;
+  final String newBatchName;
+  final List<TkbBatchDiffItem> classDiffs;
+  final List<TkbBatchDiffItem> teacherDiffs;
+  final String zaloSummaryText;
+
+  const TkbBatchDiffResult({
+    required this.oldBatchName,
+    required this.newBatchName,
+    required this.classDiffs,
+    required this.teacherDiffs,
+    required this.zaloSummaryText,
+  });
+
+  bool get hasChanges => classDiffs.isNotEmpty || teacherDiffs.isNotEmpty;
 }
