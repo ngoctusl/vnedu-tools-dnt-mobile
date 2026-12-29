@@ -1528,8 +1528,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                           borderRadius: BorderRadius.circular(10),
                         ),
                         child: Text(
-                          '• Môn chính đã tự chia: ${res.generatedAssignments.length} dòng PCCM (${res.totalGeneratedPeriods} tiết).
-'
+                          '• Môn chính đã tự chia: ${res.generatedAssignments.length} dòng PCCM (${res.totalGeneratedPeriods} tiết).\n'
                           '• Chỗ còn thiếu cần chọn GV / môn phụ: ${res.remainingGaps.length} mục (${res.remainingGaps.fold<int>(0, (s, g) => s + g.missingPeriods)} tiết).',
                           style: const TextStyle(
                               fontSize: 12, fontWeight: FontWeight.w600),
