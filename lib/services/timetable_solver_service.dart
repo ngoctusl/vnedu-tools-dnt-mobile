@@ -129,6 +129,52 @@ class TkbBghAuditReport {
       placeholderPeriods == 0;
 }
 
+enum TkbMoveStatus {
+  clean, // Xanh lá: Đổi/chuyển sạch 100%, không vi phạm cứng/mềm
+  caution, // Vàng/Cam: Đổi được (kèm đổi dây chuyền hoặc có ảnh hưởng ràng buộc mềm)
+  blocked, // Đỏ: Xung đột cứng không thể gỡ
+}
+
+class TkbMoveStep {
+  final TkbSlotEntry original;
+  final int toDay;
+  final String toSession;
+  final int toPeriod;
+
+  const TkbMoveStep({
+    required this.original,
+    required this.toDay,
+    required this.toSession,
+    required this.toPeriod,
+  });
+
+  String describe() {
+    final tName = tkbCleanTeacherName(original.teacherName);
+    final tPart = tName.isNotEmpty ? ' ($tName)' : '';
+    return '${original.className} • ${original.gridSubjectLabel}$tPart: '
+        '${tkbDayShort(original.day)} ${tkbSessionLabel(original.session)} T${original.period} → '
+        '${tkbDayShort(toDay)} ${tkbSessionLabel(toSession)} T$toPeriod';
+  }
+}
+
+class TkbMovePlan {
+  final TkbMoveStatus status;
+  final List<TkbMoveStep> steps;
+  final List<String> hardIssues;
+  final List<String> softImpacts;
+  final bool isChainSwap;
+  final bool outOfFrame;
+
+  const TkbMovePlan({
+    required this.status,
+    required this.steps,
+    required this.hardIssues,
+    required this.softImpacts,
+    this.isChainSwap = false,
+    this.outOfFrame = false,
+  });
+}
+
 class _TimeSlot {
   final int day;
   final String session;
@@ -2405,5 +2451,629 @@ class TimetableSolverService {
       teacherOverloadWarnings: teacherOverloadWarnings,
       placeholderPeriods: placeholderPeriods,
     );
+  }
+
+  /// Đánh giá toàn diện kế hoạch chuyển / hoán đổi / đổi dây chuyền (cho cả TKB Lớp và TKB Giáo viên),
+  /// trả về màu trạng thái (clean / caution / blocked), danh sách các bước dịch chuyển và ảnh hưởng ràng buộc.
+  static TkbMovePlan evaluateMoveOrSwapPlan({
+    required List<TkbSlotEntry> entries,
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+    required TkbSlotConfig slotConfig,
+    required TkbConstraintConfig constraints,
+    required List<TkbTeacherRule> teacherRules,
+    required List<TkbSharedResourceRule> resourceRules,
+    required TkbSlotEntry source,
+    required int targetDay,
+    required String targetSession,
+    required int targetPeriod,
+    required bool isClassView,
+  }) {
+    if (source.isFixed) {
+      return const TkbMovePlan(
+        status: TkbMoveStatus.blocked,
+        steps: [],
+        hardIssues: ['Tiết cố định (Chào cờ / Sinh hoạt lớp) không thể di chuyển.'],
+        softImpacts: [],
+      );
+    }
+    if (source.isLocked) {
+      return const TkbMovePlan(
+        status: TkbMoveStatus.blocked,
+        steps: [],
+        hardIssues: ['Ô đang được Ghim khóa (🔒). Hãy nhấn giữ để mở khóa trước.'],
+        softImpacts: [],
+      );
+    }
+
+    final classById = {for (final c in classes) c.id: c};
+    final teacherById = {for (final t in teachers) t.id: t};
+    final targetKey = '$targetDay|$targetSession|$targetPeriod';
+    if (source.timeKey == targetKey) {
+      return const TkbMovePlan(
+        status: TkbMoveStatus.clean,
+        steps: [],
+        hardIssues: [],
+        softImpacts: [],
+      );
+    }
+
+    bool slotValidForClass(String classId, int d, String ses, int p) {
+      final cls = classById[classId];
+      if (cls == null) return true;
+      final spec = slotConfig.daySpec(d);
+      final maxP = ses == 'morning'
+          ? spec.morningForGrade(cls.grade)
+          : spec.afternoonForGrade(cls.grade);
+      return p >= 1 && p <= maxP;
+    }
+
+    if (!slotValidForClass(source.classId, targetDay, targetSession, targetPeriod)) {
+      return TkbMovePlan(
+        status: TkbMoveStatus.blocked,
+        steps: const [],
+        hardIssues: [
+          'Ô ${tkbDayShort(targetDay)} ${tkbSessionLabel(targetSession)} T$targetPeriod nằm ngoài khung tiết học của lớp ${source.className}.'
+        ],
+        softImpacts: const [],
+        outOfFrame: true,
+      );
+    }
+
+    TkbSlotEntry? findClassEntry(String classId, String tKey) {
+      for (final e in entries) {
+        if (e.classId == classId && e.timeKey == tKey) return e;
+      }
+      return null;
+    }
+
+    TkbSlotEntry? findTeacherEntry(String teacherId, String tKey) {
+      if (teacherId.isEmpty) return null;
+      for (final e in entries) {
+        if (e.teacherId == teacherId && e.timeKey == tKey) return e;
+      }
+      return null;
+    }
+
+    // Hàm kiểm tra tập các bước di chuyển đồng thời
+    TkbMovePlan evaluateSteps(List<TkbMoveStep> steps, {required bool isChain}) {
+      final hardIssues = <String>[];
+      final softImpacts = <String>[];
+
+      // 1. Tạo bảng TKB giả lập sau khi áp dụng tất cả các bước
+      final movedSet = <TkbSlotEntry>{for (final st in steps) st.original};
+      final nextEntries = <TkbSlotEntry>[
+        for (final e in entries)
+          if (!movedSet.contains(e)) e,
+      ];
+      final movedNewEntries = <TkbSlotEntry>[];
+      for (final st in steps) {
+        if (!slotValidForClass(
+            st.original.classId, st.toDay, st.toSession, st.toPeriod)) {
+          hardIssues.add(
+              'Lớp ${st.original.className} không có tiết học ở ${tkbDayShort(st.toDay)} ${tkbSessionLabel(st.toSession)} T${st.toPeriod}.');
+        }
+        final ne = st.original.copyWith(
+          day: st.toDay,
+          session: st.toSession,
+          period: st.toPeriod,
+        );
+        movedNewEntries.add(ne);
+        nextEntries.add(ne);
+      }
+
+      // 2. Kiểm tra tất cả ràng buộc CỨNG trên các tiết vừa dịch chuyển
+      for (final ne in movedNewEntries) {
+        final tName = tkbCleanTeacherName(ne.teacherName);
+        final slotLbl =
+            '${tkbDayShort(ne.day)} ${tkbSessionLabel(ne.session)} T${ne.period}';
+
+        // 2a. Trùng lớp
+        final dupClass = nextEntries
+            .where((e) =>
+                !identical(e, ne) &&
+                e.classId == ne.classId &&
+                e.timeKey == ne.timeKey)
+            .toList();
+        if (dupClass.isNotEmpty) {
+          hardIssues.add(
+              'Trùng lịch lớp ${ne.className} ở $slotLbl (đang có ${dupClass.first.gridSubjectLabel}).');
+        }
+
+        // 2b. Trùng GV
+        if (ne.teacherId.isNotEmpty) {
+          final dupTeacher = nextEntries
+              .where((e) =>
+                  !identical(e, ne) &&
+                  e.teacherId == ne.teacherId &&
+                  e.timeKey == ne.timeKey)
+              .toList();
+          if (dupTeacher.isNotEmpty) {
+            hardIssues.add(
+                'Trùng lịch GV $tName ở $slotLbl (đang dạy ${dupTeacher.first.className}).');
+          }
+
+          // 2c. Ràng buộc cá nhân GV (avoid / only)
+          final tRules =
+              teacherRules.where((r) => r.teacherId == ne.teacherId).toList();
+          for (final r in tRules) {
+            if (r.mode == 'avoid' && r.matchesSlot(ne.day, ne.session, ne.period)) {
+              hardIssues.add('Vi phạm lịch tránh của GV $tName: ${r.describe()}.');
+            }
+          }
+          final onlyRules = tRules.where((r) => r.mode == 'only').toList();
+          if (onlyRules.isNotEmpty &&
+              !onlyRules
+                  .any((r) => r.matchesSlot(ne.day, ne.session, ne.period))) {
+            hardIssues.add('GV $tName có ràng buộc "Chỉ dạy" không khớp $slotLbl.');
+          }
+
+          // 2d. SHCM theo Tổ chuyên môn
+          for (final dm in constraints.deptMeetingRules) {
+            if (dm.teacherIds.contains(ne.teacherId) &&
+                dm.matchesSlot(ne.day, ne.session, ne.period)) {
+              hardIssues.add('Trùng lịch SHCM ${dm.name} của GV $tName ($slotLbl).');
+            }
+          }
+
+          // 2e. 2 điểm trường (cách tiết & 1 buổi 1 điểm trường)
+          if (ne.campus.isNotEmpty) {
+            if (constraints.singleCampusPerTeacherSession) {
+              final otherCampus = nextEntries.where((e) =>
+                  !identical(e, ne) &&
+                  e.teacherId == ne.teacherId &&
+                  e.day == ne.day &&
+                  e.session == ne.session &&
+                  e.campus.isNotEmpty &&
+                  e.campus != ne.campus);
+              if (otherCampus.isNotEmpty) {
+                hardIssues.add(
+                    'Vi phạm 1 buổi 1 điểm trường: GV $tName có tiết ở ${otherCampus.first.campus} cùng buổi.');
+              }
+            } else if (constraints.twoCampusTravelGap) {
+              final adjOther = nextEntries.where((e) =>
+                  !identical(e, ne) &&
+                  e.teacherId == ne.teacherId &&
+                  e.day == ne.day &&
+                  e.session == ne.session &&
+                  (e.period - ne.period).abs() == 1 &&
+                  e.campus.isNotEmpty &&
+                  e.campus != ne.campus);
+              if (adjOther.isNotEmpty) {
+                hardIssues.add(
+                    'GV $tName phải chuyển điểm trường liền tiết (${ne.campus} ↔ ${adjOther.first.campus}) ở $slotLbl.');
+              }
+            }
+          }
+
+          // 2f. Số tiết/ngày & liên tiếp của GV
+          final tMeta = teacherById[ne.teacherId];
+          final maxPerDay = (tMeta != null && tMeta.maxPeriodsPerDay > 0)
+              ? tMeta.maxPeriodsPerDay
+              : constraints.defaultMaxPeriodsPerDay;
+          final maxConsec = (tMeta != null && tMeta.maxConsecutivePeriods > 0)
+              ? tMeta.maxConsecutivePeriods
+              : constraints.defaultMaxConsecutive;
+          final dayEntries = nextEntries
+              .where((e) => e.teacherId == ne.teacherId && e.day == ne.day)
+              .toList();
+          if (maxPerDay > 0 && dayEntries.length > maxPerDay) {
+            hardIssues.add(
+                'GV $tName dạy ${dayEntries.length} tiết vào ${tkbDayShort(ne.day)} (vượt tối đa $maxPerDay tiết/ngày).');
+          }
+          if (maxConsec > 0) {
+            final sesP = dayEntries
+                .where((e) => e.session == ne.session)
+                .map((e) => e.period)
+                .toSet()
+                .toList()
+              ..sort();
+            int run = 1;
+            int maxRun = sesP.isEmpty ? 0 : 1;
+            for (int i = 1; i < sesP.length; i++) {
+              if (sesP[i] == sesP[i - 1] + 1) {
+                run++;
+                if (run > maxRun) maxRun = run;
+              } else {
+                run = 1;
+              }
+            }
+            if (maxRun > maxConsec) {
+              hardIssues.add(
+                  'GV $tName dạy $maxRun tiết liên tiếp ở ${tkbDayShort(ne.day)} ${tkbSessionLabel(ne.session)} (vượt tối đa $maxConsec).');
+            }
+          }
+        }
+
+        // 2g. Phòng bộ môn / sân tập / nhóm GV
+        final atSlot = nextEntries
+            .where((e) => !identical(e, ne) && e.timeKey == ne.timeKey)
+            .toList();
+        for (final rr in resourceRules) {
+          if (rr.type == 'subject' &&
+              rr.subjects.any((sub) =>
+                  tkbCanonicalSubjectKey(sub) ==
+                  tkbCanonicalSubjectKey(ne.subject))) {
+            final used = atSlot
+                .where((e) => rr.subjects.any((sub) =>
+                    tkbCanonicalSubjectKey(sub) ==
+                    tkbCanonicalSubjectKey(e.subject)))
+                .length;
+            if (used >= rr.maxConcurrent) {
+              hardIssues.add(
+                  'Vượt giới hạn ${rr.name} (${used + 1}/${rr.maxConcurrent}) tại $slotLbl.');
+            }
+          } else if (rr.type == 'teacher_group' &&
+              ne.teacherId.isNotEmpty &&
+              rr.teacherIds.contains(ne.teacherId)) {
+            final used =
+                atSlot.where((e) => rr.teacherIds.contains(e.teacherId)).length;
+            if (used >= rr.maxConcurrent) {
+              hardIssues.add('Vượt giới hạn nhóm GV ${rr.name} tại $slotLbl.');
+            }
+          }
+        }
+
+        // 2h. Y tế học đường GDTC / GDQP&AN
+        if (tkbIsPhysicalSubject(ne.subject)) {
+          if (constraints.peAvoidHotPeriods) {
+            if (ne.session == 'morning' && ne.period >= 5) {
+              hardIssues.add(
+                  'Vi phạm y tế học đường: ${ne.gridSubjectLabel} không xếp Tiết 5 Sáng ($slotLbl).');
+            }
+            if (ne.session == 'afternoon' && ne.period == 1) {
+              hardIssues.add(
+                  'Vi phạm y tế học đường: ${ne.gridSubjectLabel} không xếp Tiết 1 Chiều ($slotLbl).');
+            }
+          }
+          if (constraints.peNoSameDay) {
+            final otherPe = nextEntries.where((e) =>
+                !identical(e, ne) &&
+                e.classId == ne.classId &&
+                e.day == ne.day &&
+                tkbIsPhysicalSubject(e.subject));
+            if (otherPe.isNotEmpty) {
+              hardIssues.add(
+                  'Lớp ${ne.className} có >= 2 tiết GDTC/GDQP&AN vào ${tkbDayShort(ne.day)}.');
+            }
+          }
+        }
+
+        // 3. Kiểm tra ảnh hưởng RÀNG BUỘC ƯU TIÊN (MỀM) & Sư phạm
+        final curKey = tkbCurriculumItemKey(ne.subject, ne.subSubject);
+        final sameDaySameSub = nextEntries
+            .where((e) =>
+                e.classId == ne.classId &&
+                e.day == ne.day &&
+                tkbCurriculumItemKey(e.subject, e.subSubject) == curKey)
+            .toList();
+        if (sameDaySameSub.length > constraints.maxSameSubjectPerDay) {
+          softImpacts.add(
+              'Lớp ${ne.className} có ${sameDaySameSub.length} tiết ${ne.gridSubjectLabel} trong ${tkbDayShort(ne.day)} (vượt mức ${constraints.maxSameSubjectPerDay}t/ngày).');
+        }
+        if (constraints.noSplitSameSubjectInSession) {
+          final sesSame = sameDaySameSub
+              .where((e) => e.session == ne.session)
+              .map((e) => e.period)
+              .toSet()
+              .toList()
+            ..sort();
+          if (sesSame.length >= 2) {
+            for (int i = 1; i < sesSame.length; i++) {
+              if (sesSame[i] != sesSame[i - 1] + 1) {
+                softImpacts.add(
+                    'Lớp ${ne.className} bị tách rời 2 tiết ${ne.gridSubjectLabel} ở ${tkbDayShort(ne.day)} ${tkbSessionLabel(ne.session)} (T${sesSame.join(', T')}).');
+                break;
+              }
+            }
+          }
+        }
+        if (constraints.noSameSubjectBothSessions) {
+          final hasM = sameDaySameSub.any((e) => e.session == 'morning');
+          final hasA = sameDaySameSub.any((e) => e.session == 'afternoon');
+          if (hasM && hasA) {
+            softImpacts.add(
+                'Lớp ${ne.className} học lặp ${ne.gridSubjectLabel} cả Sáng & Chiều ${tkbDayShort(ne.day)}.');
+          }
+        }
+        if (constraints.preferMorningForHeavySubjects &&
+            tkbIsHeavySubject(ne.subject, ne.subSubject) &&
+            ne.session == 'morning' &&
+            ne.period >= 5) {
+          softImpacts.add(
+              'Môn tư duy nặng ${ne.gridSubjectLabel} (${ne.className}) rơi vào Tiết 5 Sáng ${tkbDayShort(ne.day)}.');
+        }
+        if (ne.isDoublePart) {
+          final hasAdjSame = sameDaySameSub.any((e) =>
+              !identical(e, ne) &&
+              e.session == ne.session &&
+              (e.period - ne.period).abs() == 1);
+          if (!hasAdjSame) {
+            softImpacts.add(
+                'Tách rời cặp tiết đôi ${ne.gridSubjectLabel} của lớp ${ne.className}.');
+          }
+        }
+        if (ne.teacherId.isNotEmpty) {
+          if (constraints.avoidFirstLastForManagers &&
+              constraints.managerTeacherIds.contains(ne.teacherId) &&
+              (ne.period == 1 || ne.period >= 5)) {
+            softImpacts.add(
+                'BGH $tName rơi vào Tiết ${ne.period} (${tkbDayShort(ne.day)}).');
+          }
+          if (constraints.priorityCareTeacherIds.contains(ne.teacherId) &&
+              ((ne.session == 'morning' && ne.period == 1) ||
+                  (ne.session == 'afternoon' && ne.period >= 3))) {
+            softImpacts.add(
+                'GV ưu tiên (con nhỏ/thai sản) $tName rơi vào $slotLbl.');
+          }
+        }
+      }
+
+      // 3b. Kiểm tra lớp có bị phát sinh trống tiết giữa buổi mới không
+      if (constraints.noClassSessionGaps) {
+        final affectedClassDaySes = <String>{};
+        for (final st in steps) {
+          affectedClassDaySes.add(
+              '${st.original.classId}|${st.original.day}|${st.original.session}');
+          affectedClassDaySes
+              .add('${st.original.classId}|${st.toDay}|${st.toSession}');
+        }
+        for (final key in affectedClassDaySes) {
+          final parts = key.split('|');
+          final cid = parts[0];
+          final d = int.tryParse(parts[1]) ?? 2;
+          final ses = parts[2];
+          final ps = nextEntries
+              .where((e) => e.classId == cid && e.day == d && e.session == ses)
+              .map((e) => e.period)
+              .toSet();
+          if (ps.isNotEmpty) {
+            final maxP = ps.reduce(max);
+            final missing = [
+              for (int p = 1; p < maxP; p++)
+                if (!ps.contains(p)) p
+            ];
+            if (missing.isNotEmpty) {
+              final cName = classById[cid]?.name ?? cid;
+              softImpacts.add(
+                  'Lớp $cName sẽ bị trống tiết ${missing.join(', ')} giữa buổi ${tkbDayShort(d)} ${tkbSessionLabel(ses)}.');
+            }
+          }
+        }
+      }
+
+      final uniqHard = hardIssues.toSet().toList();
+      final uniqSoft = softImpacts.toSet().toList();
+      final status = uniqHard.isNotEmpty
+          ? TkbMoveStatus.blocked
+          : ((isChain || uniqSoft.isNotEmpty)
+              ? TkbMoveStatus.caution
+              : TkbMoveStatus.clean);
+      return TkbMovePlan(
+        status: status,
+        steps: steps,
+        hardIssues: uniqHard,
+        softImpacts: uniqSoft,
+        isChainSwap: isChain,
+      );
+    }
+
+    // --- XÂY DỰNG KẾ HOẠCH DỊCH CHUYỂN ---
+    if (isClassView) {
+      final targetEntry = findClassEntry(source.classId, targetKey);
+      if (targetEntry != null && (targetEntry.isFixed || targetEntry.isLocked)) {
+        return TkbMovePlan(
+          status: TkbMoveStatus.blocked,
+          steps: const [],
+          hardIssues: [
+            targetEntry.isFixed
+                ? 'Ô đích là tiết cố định (${targetEntry.gridSubjectLabel}).'
+                : 'Ô đích đang bị Ghim khóa (🔒).'
+          ],
+          softImpacts: const [],
+        );
+      }
+
+      final baseSteps = <TkbMoveStep>[
+        TkbMoveStep(
+          original: source,
+          toDay: targetDay,
+          toSession: targetSession,
+          toPeriod: targetPeriod,
+        ),
+        if (targetEntry != null)
+          TkbMoveStep(
+            original: targetEntry,
+            toDay: source.day,
+            toSession: source.session,
+            toPeriod: source.period,
+          ),
+      ];
+      final directPlan = evaluateSteps(baseSteps, isChain: false);
+      if (directPlan.status != TkbMoveStatus.blocked) {
+        return directPlan;
+      }
+
+      // Thử tìm phương án Đổi Dây Chuyền (Chain Swap) nếu vướng duy nhất 1 tiết trùng GV ở lớp khác!
+      final clashSourceTeacher = findTeacherEntry(source.teacherId, targetKey);
+      if (clashSourceTeacher != null &&
+          clashSourceTeacher.classId != source.classId &&
+          !clashSourceTeacher.isFixed &&
+          !clashSourceTeacher.isLocked) {
+        final c2 = classById[clashSourceTeacher.classId];
+        if (c2 != null) {
+          final c2Slots = _slotsForClass(c2, slotConfig);
+          for (final alt in c2Slots) {
+            if (alt.key == targetKey || alt.key == source.timeKey) continue;
+            // GV của source phải rảnh tại alt
+            if (findTeacherEntry(source.teacherId, alt.key) != null) continue;
+            final c2Partner = findClassEntry(c2.id, alt.key);
+            if (c2Partner != null && (c2Partner.isFixed || c2Partner.isLocked)) {
+              continue;
+            }
+            if (c2Partner != null &&
+                findTeacherEntry(c2Partner.teacherId, targetKey) != null) {
+              continue;
+            }
+            final chainSteps = <TkbMoveStep>[
+              ...baseSteps,
+              TkbMoveStep(
+                original: clashSourceTeacher,
+                toDay: alt.day,
+                toSession: alt.session,
+                toPeriod: alt.period,
+              ),
+              if (c2Partner != null)
+                TkbMoveStep(
+                  original: c2Partner,
+                  toDay: targetDay,
+                  toSession: targetSession,
+                  toPeriod: targetPeriod,
+                ),
+            ];
+            final chainPlan = evaluateSteps(chainSteps, isChain: true);
+            if (chainPlan.hardIssues.isEmpty) {
+              return chainPlan;
+            }
+          }
+        }
+      }
+      return directPlan;
+    } else {
+      // --- CHẾ ĐỘ XEM TKB THEO GIÁO VIÊN ---
+      final targetTeacherEntry = findTeacherEntry(source.teacherId, targetKey);
+      if (targetTeacherEntry != null &&
+          (targetTeacherEntry.isFixed || targetTeacherEntry.isLocked)) {
+        return TkbMovePlan(
+          status: TkbMoveStatus.blocked,
+          steps: const [],
+          hardIssues: [
+            targetTeacherEntry.isFixed
+                ? 'Ô đích là tiết cố định (${targetTeacherEntry.gridSubjectLabel}).'
+                : 'Ô đích đang bị Ghim khóa (🔒).'
+          ],
+          softImpacts: const [],
+        );
+      }
+
+      if (targetTeacherEntry == null) {
+        // GV đang rảnh ở ô đích -> kiểm tra lớp source.classId có đang học môn khác ở ô đích không
+        final partnerInClass = findClassEntry(source.classId, targetKey);
+        if (partnerInClass == null) {
+          return evaluateSteps(
+            [
+              TkbMoveStep(
+                original: source,
+                toDay: targetDay,
+                toSession: targetSession,
+                toPeriod: targetPeriod,
+              ),
+            ],
+            isChain: false,
+          );
+        }
+        if (partnerInClass.isFixed || partnerInClass.isLocked) {
+          return TkbMovePlan(
+            status: TkbMoveStatus.blocked,
+            steps: const [],
+            hardIssues: [
+              'Lớp ${source.className} đang có tiết ${partnerInClass.isFixed ? "cố định" : "ghim khóa"} (${partnerInClass.gridSubjectLabel}) ở ô đích.'
+            ],
+            softImpacts: const [],
+          );
+        }
+        // Đổi dây chuyền 2 tiết trong cùng lớp source.classId (GV hiện tại đổi với GV của partnerInClass)
+        return evaluateSteps(
+          [
+            TkbMoveStep(
+              original: source,
+              toDay: targetDay,
+              toSession: targetSession,
+              toPeriod: targetPeriod,
+            ),
+            TkbMoveStep(
+              original: partnerInClass,
+              toDay: source.day,
+              toSession: source.session,
+              toPeriod: source.period,
+            ),
+          ],
+          isChain: true,
+        );
+      } else {
+        // GV đang có tiết khác ở ô đích
+        if (targetTeacherEntry.classId == source.classId) {
+          return evaluateSteps(
+            [
+              TkbMoveStep(
+                original: source,
+                toDay: targetDay,
+                toSession: targetSession,
+                toPeriod: targetPeriod,
+              ),
+              TkbMoveStep(
+                original: targetTeacherEntry,
+                toDay: source.day,
+                toSession: source.session,
+                toPeriod: source.period,
+              ),
+            ],
+            isChain: false,
+          );
+        }
+        // 2 lớp khác nhau của cùng 1 GV -> hoán đổi dây chuyền trên cả 2 lớp
+        final clashC1 = findClassEntry(source.classId, targetKey);
+        final clashC2 = findClassEntry(targetTeacherEntry.classId, source.timeKey);
+        if (clashC1 != null && (clashC1.isFixed || clashC1.isLocked)) {
+          return TkbMovePlan(
+            status: TkbMoveStatus.blocked,
+            steps: const [],
+            hardIssues: [
+              'Lớp ${source.className} đang có tiết ${clashC1.isFixed ? "cố định" : "ghim khóa"} ở ô đích.'
+            ],
+            softImpacts: const [],
+          );
+        }
+        if (clashC2 != null && (clashC2.isFixed || clashC2.isLocked)) {
+          return TkbMovePlan(
+            status: TkbMoveStatus.blocked,
+            steps: const [],
+            hardIssues: [
+              'Lớp ${targetTeacherEntry.className} đang có tiết ${clashC2.isFixed ? "cố định" : "ghim khóa"} ở ô nguồn.'
+            ],
+            softImpacts: const [],
+          );
+        }
+        final steps = <TkbMoveStep>[
+          TkbMoveStep(
+            original: source,
+            toDay: targetDay,
+            toSession: targetSession,
+            toPeriod: targetPeriod,
+          ),
+          TkbMoveStep(
+            original: targetTeacherEntry,
+            toDay: source.day,
+            toSession: source.session,
+            toPeriod: source.period,
+          ),
+          if (clashC1 != null && !identical(clashC1, targetTeacherEntry))
+            TkbMoveStep(
+              original: clashC1,
+              toDay: source.day,
+              toSession: source.session,
+              toPeriod: source.period,
+            ),
+          if (clashC2 != null && !identical(clashC2, source))
+            TkbMoveStep(
+              original: clashC2,
+              toDay: targetDay,
+              toSession: targetSession,
+              toPeriod: targetPeriod,
+            ),
+        ];
+        return evaluateSteps(steps, isChain: steps.length > 2 || clashC1 != null || clashC2 != null);
+      }
+    }
   }
 }
