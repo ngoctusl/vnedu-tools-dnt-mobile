@@ -3,6 +3,59 @@ import 'dart:math';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/timetable_builder_models.dart';
 
+class TkbCurriculumGap {
+  final TkbClassItem cls;
+  final String subject;
+  final int expectedPeriods;
+  final int assignedPeriods;
+
+  const TkbCurriculumGap({
+    required this.cls,
+    required this.subject,
+    required this.expectedPeriods,
+    required this.assignedPeriods,
+  });
+
+  int get missingPeriods =>
+      (expectedPeriods - assignedPeriods).clamp(0, expectedPeriods).toInt();
+}
+
+class TkbGapProposal {
+  final TkbClassItem cls;
+  final String subject;
+  final int periods;
+  final String teacherId;
+  final String teacherName;
+  final int tier; // 1 = Cùng môn (chuẩn/tăng giờ), 2 = Kiêm nhiệm, 3 = Giữ chỗ [Chờ GV]
+  final String reason;
+  final bool isPlaceholder;
+
+  const TkbGapProposal({
+    required this.cls,
+    required this.subject,
+    required this.periods,
+    required this.teacherId,
+    required this.teacherName,
+    required this.tier,
+    required this.reason,
+    this.isPlaceholder = false,
+  });
+}
+
+class TkbGapPlanResult {
+  final List<TkbCurriculumGap> gaps;
+  final List<TkbGapProposal> proposals;
+  final List<String> duplicateOverages;
+  final List<TkbTeacherItem> createdPlaceholders;
+
+  const TkbGapPlanResult({
+    required this.gaps,
+    required this.proposals,
+    required this.duplicateOverages,
+    required this.createdPlaceholders,
+  });
+}
+
 class TimetableSolveResult {
   final List<TkbSlotEntry> entries;
   final int placedPeriods;
@@ -130,6 +183,282 @@ class TimetableSolverService {
       }
     }
     return out;
+  }
+
+  /// Đối soát khung chương trình theo khối và đề xuất lấp trống 3 tầng:
+  /// - Tầng 1: GV cùng chuyên môn (ưu tiên trong định mức chuẩn -> rồi chia đều tăng giờ)
+  /// - Tầng 2: GV có môn kiêm nhiệm (còn dư quỹ tiết)
+  /// - Tầng 3: Tự tạo GV giữ chỗ [Chờ GV - Tên môn] để vẫn xếp đủ 100% khung lớp
+  static TkbGapPlanResult analyzeAndProposeCurriculumGaps({
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbAssignment> assignments,
+    required List<TkbGradeCurriculumRule> gradeCurricula,
+    required String activeTerm,
+    bool allowOvertime = true,
+    bool allowCrossSubject = true,
+    bool allowPlaceholder = true,
+  }) {
+    if (classes.isEmpty) {
+      return const TkbGapPlanResult(
+        gaps: [],
+        proposals: [],
+        duplicateOverages: [],
+        createdPlaceholders: [],
+      );
+    }
+
+    // Tự động dùng chuẩn GDPT 2018 cho các khối chưa khai báo riêng
+    final ruleByGrade = <String, TkbGradeCurriculumRule>{
+      for (final r in gradeCurricula) r.grade.trim(): r,
+    };
+    for (final c in classes) {
+      final g = c.grade.trim();
+      if (g.isNotEmpty && !ruleByGrade.containsKey(g)) {
+        ruleByGrade[g] = TkbGradeCurriculumRule.presetGdpt2018(g);
+      }
+    }
+
+    // Tính quỹ tiết hiện có & môn chính của từng GV từ PCCM hiện tại
+    final teacherLoad = <String, int>{};
+    final teacherMainCanonSubs = <String, Set<String>>{};
+    final teacherCampuses = <String, Set<String>>{};
+    for (final a in assignments) {
+      final eff = a.effectivePeriodsForTerm(activeTerm);
+      if (eff <= 0) continue;
+      final targets = a.resolveClasses(classes);
+      final addTotal = eff * (targets.isNotEmpty ? targets.length : 1);
+      if (a.teacherId.isNotEmpty) {
+        teacherLoad[a.teacherId] = (teacherLoad[a.teacherId] ?? 0) + addTotal;
+        final cKey = tkbCanonicalSubjectKey(a.subject);
+        if (cKey.isNotEmpty) {
+          teacherMainCanonSubs
+              .putIfAbsent(a.teacherId, () => <String>{})
+              .add(cKey);
+        }
+        for (final cls in targets) {
+          teacherCampuses
+              .putIfAbsent(a.teacherId, () => <String>{})
+              .add(cls.campus);
+        }
+      }
+    }
+
+    final gaps = <TkbCurriculumGap>[];
+    final duplicateOverages = <String>[];
+
+    for (final cls in classes) {
+      final rule = ruleByGrade[cls.grade.trim()];
+      if (rule == null) continue;
+      final assignedByCanon = <String, int>{};
+      for (final a in assignments) {
+        final eff = a.effectivePeriodsForTerm(activeTerm);
+        if (eff <= 0) continue;
+        final targets = a.resolveClasses(classes);
+        if (!targets.any((c) => c.id == cls.id)) continue;
+        final k = tkbCanonicalSubjectKey(a.subject);
+        assignedByCanon[k] = (assignedByCanon[k] ?? 0) + eff;
+      }
+
+      final checked = <String>{};
+      final allSubs = <String>{
+        ...rule.subjectPeriods.keys,
+        ...(rule.subjectPeriodsByTerm[activeTerm]?.keys ?? const []),
+      };
+      for (final sub in allSubs) {
+        final exp = rule.expectedPeriodsForSubject(sub, activeTerm);
+        if (exp == null || exp <= 0) continue;
+        final canon = tkbCanonicalSubjectKey(sub);
+        if (!checked.add(canon)) continue;
+        final actual = assignedByCanon[canon] ?? 0;
+        if (actual < exp) {
+          gaps.add(TkbCurriculumGap(
+            cls: cls,
+            subject: sub,
+            expectedPeriods: exp,
+            assignedPeriods: actual,
+          ));
+        } else if (actual > exp) {
+          duplicateOverages.add(
+            'Lớp ${cls.name}: môn $sub đang gán $actual/$exp tiết (dư ${actual - exp}t).',
+          );
+        }
+      }
+    }
+
+    final realTeachers = teachers.where((t) => !t.isPlaceholder).toList();
+    final existingPlaceholders = <String, TkbTeacherItem>{
+      for (final t in teachers.where((t) => t.isPlaceholder)) t.id: t,
+    };
+    final createdPlaceholders = <String, TkbTeacherItem>{};
+    final proposals = <TkbGapProposal>[];
+
+    // Sắp xếp gap theo số tiết thiếu giảm dần để ưu tiên môn lớn trước
+    gaps.sort((a, b) {
+      final cmpP = b.missingPeriods.compareTo(a.missingPeriods);
+      if (cmpP != 0) return cmpP;
+      return a.cls.name.compareTo(b.cls.name);
+    });
+
+    TkbTeacherItem? pickBest(
+      List<TkbTeacherItem> pool,
+      int need,
+      String campus,
+      int Function(TkbTeacherItem) capFn,
+    ) {
+      final eligible = pool.where((t) {
+        final cur = teacherLoad[t.id] ?? 0;
+        return cur + need <= capFn(t);
+      }).toList();
+      if (eligible.isEmpty) return null;
+      eligible.sort((a, b) {
+        final aSameCampus =
+            (teacherCampuses[a.id]?.contains(campus) ?? false) ? 0 : 1;
+        final bSameCampus =
+            (teacherCampuses[b.id]?.contains(campus) ?? false) ? 0 : 1;
+        if (aSameCampus != bSameCampus) return aSameCampus.compareTo(bSameCampus);
+        final aLoad = teacherLoad[a.id] ?? 0;
+        final bLoad = teacherLoad[b.id] ?? 0;
+        return aLoad.compareTo(bLoad);
+      });
+      return eligible.first;
+    }
+
+    for (final gap in gaps) {
+      final need = gap.missingPeriods;
+      if (need <= 0) continue;
+      final canon = tkbCanonicalSubjectKey(gap.subject);
+
+      final sameSubPool = realTeachers
+          .where((t) => teacherMainCanonSubs[t.id]?.contains(canon) ?? false)
+          .toList();
+
+      // Tầng 1a: Cùng môn, trong định mức chuẩn
+      TkbTeacherItem? chosen = pickBest(
+        sameSubPool,
+        need,
+        gap.cls.campus,
+        (t) => t.effectiveStandardPeriods,
+      );
+      if (chosen != null) {
+        final before = teacherLoad[chosen.id] ?? 0;
+        final after = before + need;
+        teacherLoad[chosen.id] = after;
+        proposals.add(TkbGapProposal(
+          cls: gap.cls,
+          subject: gap.subject,
+          periods: need,
+          teacherId: chosen.id,
+          teacherName: tkbCleanTeacherName(chosen.name),
+          tier: 1,
+          reason:
+              'Cùng môn • Trong định mức ($after/${chosen.effectiveStandardPeriods}t)',
+        ));
+        continue;
+      }
+
+      // Tầng 1b: Cùng môn, chia tăng giờ tới trần tối đa
+      if (allowOvertime) {
+        chosen = pickBest(
+          sameSubPool,
+          need,
+          gap.cls.campus,
+          (t) => t.effectiveOvertimeCap,
+        );
+        if (chosen != null) {
+          final before = teacherLoad[chosen.id] ?? 0;
+          final after = before + need;
+          teacherLoad[chosen.id] = after;
+          final extra =
+              (after - chosen.effectiveStandardPeriods).clamp(0, 99).toInt();
+          proposals.add(TkbGapProposal(
+            cls: gap.cls,
+            subject: gap.subject,
+            periods: need,
+            teacherId: chosen.id,
+            teacherName: tkbCleanTeacherName(chosen.name),
+            tier: 1,
+            reason:
+                'Cùng môn • Tăng giờ +${extra}t ($after/${chosen.effectiveOvertimeCap}t)',
+          ));
+          continue;
+        }
+      }
+
+      // Tầng 2: GV có môn kiêm nhiệm
+      if (allowCrossSubject) {
+        final crossPool = realTeachers
+            .where((t) => t.crossSubjects
+                .any((cs) => tkbCanonicalSubjectKey(cs) == canon))
+            .toList();
+        chosen = pickBest(
+              crossPool,
+              need,
+              gap.cls.campus,
+              (t) => t.effectiveStandardPeriods,
+            ) ??
+            (allowOvertime
+                ? pickBest(
+                    crossPool,
+                    need,
+                    gap.cls.campus,
+                    (t) => t.effectiveOvertimeCap,
+                  )
+                : null);
+        if (chosen != null) {
+          final before = teacherLoad[chosen.id] ?? 0;
+          final after = before + need;
+          teacherLoad[chosen.id] = after;
+          proposals.add(TkbGapProposal(
+            cls: gap.cls,
+            subject: gap.subject,
+            periods: need,
+            teacherId: chosen.id,
+            teacherName: tkbCleanTeacherName(chosen.name),
+            tier: 2,
+            reason:
+                'Kiêm nhiệm • $after/${chosen.effectiveStandardPeriods}t chuẩn',
+          ));
+          continue;
+        }
+      }
+
+      // Tầng 3: Giữ chỗ [Chờ GV - Tên môn] để vẫn xếp đủ khung lớp
+      if (allowPlaceholder) {
+        final phId = 'placeholder_$canon';
+        final phName = '[Chờ GV - ${gap.subject}]';
+        final ph = existingPlaceholders[phId] ??
+            createdPlaceholders.putIfAbsent(
+              phId,
+              () => TkbTeacherItem(
+                id: phId,
+                name: phName,
+                displayName: 'Chờ GV',
+                standardPeriodsPerWeek: 30,
+                maxPeriodsPerWeek: 35,
+                isPlaceholder: true,
+              ),
+            );
+        teacherLoad[ph.id] = (teacherLoad[ph.id] ?? 0) + need;
+        proposals.add(TkbGapProposal(
+          cls: gap.cls,
+          subject: gap.subject,
+          periods: need,
+          teacherId: ph.id,
+          teacherName: ph.name,
+          tier: 3,
+          reason: 'Giữ chỗ chờ GV hợp đồng / thỉnh giảng (đủ khung lớp)',
+          isPlaceholder: true,
+        ));
+      }
+    }
+
+    return TkbGapPlanResult(
+      gaps: gaps,
+      proposals: proposals,
+      duplicateOverages: duplicateOverages,
+      createdPlaceholders: createdPlaceholders.values.toList(),
+    );
   }
 
   /// Thuật toán xếp TKB đa khởi tạo (Multi-start MCV + Soft-Penalty Optimization).

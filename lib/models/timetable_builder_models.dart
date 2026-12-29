@@ -180,6 +180,9 @@ String tkbTeacherDisplayName(
   if (found != null && found.displayName.trim().isNotEmpty) {
     return found.displayName.trim();
   }
+  if (found != null && found.isPlaceholder) {
+    return found.name.trim();
+  }
   if (full.isEmpty) return '';
   final parts = full.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
   if (parts.length <= 1) return full;
@@ -305,46 +308,78 @@ class TkbClassItem {
   }
 }
 
+const List<String> kCommonCrossSubjects = [
+  'Nội dung GD địa phương',
+  'Hoạt động trải nghiệm',
+  'GDCD',
+  'Tin học',
+  'Công nghệ',
+  'Nghệ thuật',
+  'Lịch sử và Địa lí',
+  'Khoa học tự nhiên',
+  'Giáo dục thể chất',
+];
+
 class TkbTeacherItem {
   final String id;
   final String name;
   final String displayName; // Tên hiển thị ngắn trên TKB lớp (tránh trùng tên)
   final String department;
-  final int maxPeriodsPerWeek; // 0 = không giới hạn
+  final int standardPeriodsPerWeek; // Định mức chuẩn THCS (mặc định 19t/tuần)
+  final int maxPeriodsPerWeek; // Trần tối đa (tăng giờ), 0 = tự tính (chuẩn + 4 = 23t)
   final int maxPeriodsPerDay; // 0 = theo mặc định chung
   final int maxConsecutivePeriods; // 0 = theo mặc định chung
   final String homeroomClassId;
+  final List<String> crossSubjects; // Các môn có thể dạy kiêm nhiệm / dạy chéo
+  final bool isPlaceholder; // true = GV giữ chỗ [Chờ GV - Tên môn]
 
   const TkbTeacherItem({
     required this.id,
     required this.name,
     this.displayName = '',
     this.department = '',
+    this.standardPeriodsPerWeek = 19,
     this.maxPeriodsPerWeek = 0,
     this.maxPeriodsPerDay = 0,
     this.maxConsecutivePeriods = 0,
     this.homeroomClassId = '',
+    this.crossSubjects = const [],
+    this.isPlaceholder = false,
   });
+
+  int get effectiveStandardPeriods =>
+      standardPeriodsPerWeek > 0 ? standardPeriodsPerWeek : 19;
+
+  int get effectiveOvertimeCap => maxPeriodsPerWeek > 0
+      ? maxPeriodsPerWeek
+      : (effectiveStandardPeriods + 4).clamp(19, 30).toInt();
 
   TkbTeacherItem copyWith({
     String? id,
     String? name,
     String? displayName,
     String? department,
+    int? standardPeriodsPerWeek,
     int? maxPeriodsPerWeek,
     int? maxPeriodsPerDay,
     int? maxConsecutivePeriods,
     String? homeroomClassId,
+    List<String>? crossSubjects,
+    bool? isPlaceholder,
   }) {
     return TkbTeacherItem(
       id: id ?? this.id,
       name: name ?? this.name,
       displayName: displayName ?? this.displayName,
       department: department ?? this.department,
+      standardPeriodsPerWeek:
+          standardPeriodsPerWeek ?? this.standardPeriodsPerWeek,
       maxPeriodsPerWeek: maxPeriodsPerWeek ?? this.maxPeriodsPerWeek,
       maxPeriodsPerDay: maxPeriodsPerDay ?? this.maxPeriodsPerDay,
       maxConsecutivePeriods: maxConsecutivePeriods ?? this.maxConsecutivePeriods,
       homeroomClassId: homeroomClassId ?? this.homeroomClassId,
+      crossSubjects: crossSubjects ?? this.crossSubjects,
+      isPlaceholder: isPlaceholder ?? this.isPlaceholder,
     );
   }
 
@@ -353,10 +388,13 @@ class TkbTeacherItem {
         'name': name,
         'displayName': displayName,
         'department': department,
+        'standardPeriodsPerWeek': standardPeriodsPerWeek,
         'maxPeriodsPerWeek': maxPeriodsPerWeek,
         'maxPeriodsPerDay': maxPeriodsPerDay,
         'maxConsecutivePeriods': maxConsecutivePeriods,
         'homeroomClassId': homeroomClassId,
+        'crossSubjects': crossSubjects,
+        'isPlaceholder': isPlaceholder,
       };
 
   factory TkbTeacherItem.fromJson(Map<String, dynamic> j) => TkbTeacherItem(
@@ -364,10 +402,18 @@ class TkbTeacherItem {
         name: (j['name'] ?? '').toString(),
         displayName: (j['displayName'] ?? '').toString(),
         department: (j['department'] ?? '').toString(),
+        standardPeriodsPerWeek:
+            (j['standardPeriodsPerWeek'] as num?)?.toInt() ?? 19,
         maxPeriodsPerWeek: (j['maxPeriodsPerWeek'] as num?)?.toInt() ?? 0,
         maxPeriodsPerDay: (j['maxPeriodsPerDay'] as num?)?.toInt() ?? 0,
         maxConsecutivePeriods: (j['maxConsecutivePeriods'] as num?)?.toInt() ?? 0,
         homeroomClassId: (j['homeroomClassId'] ?? '').toString(),
+        crossSubjects: (j['crossSubjects'] as List?)
+                ?.map((e) => e.toString())
+                .where((e) => e.trim().isNotEmpty)
+                .toList() ??
+            const [],
+        isPlaceholder: j['isPlaceholder'] == true,
       );
 }
 
@@ -775,6 +821,28 @@ class TkbTeacherRule {
     this.periods = const [],
     this.reason = '',
   });
+
+  TkbTeacherRule copyWith({
+    String? id,
+    String? teacherId,
+    String? teacherName,
+    String? mode,
+    int? day,
+    String? session,
+    List<int>? periods,
+    String? reason,
+  }) {
+    return TkbTeacherRule(
+      id: id ?? this.id,
+      teacherId: teacherId ?? this.teacherId,
+      teacherName: teacherName ?? this.teacherName,
+      mode: mode ?? this.mode,
+      day: day ?? this.day,
+      session: session ?? this.session,
+      periods: periods ?? this.periods,
+      reason: reason ?? this.reason,
+    );
+  }
 
   bool matchesSlot(int slotDay, String slotSession, int slotPeriod) {
     if (day != 0 && day != slotDay) return false;

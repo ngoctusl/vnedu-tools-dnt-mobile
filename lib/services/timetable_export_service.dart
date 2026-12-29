@@ -188,6 +188,16 @@ class TimetableExportService {
               .toLowerCase()
               .compareTo(b.displaySubject.toLowerCase());
         });
+      final teacherById = <String, TkbTeacherItem>{
+        for (final t in teachers) t.id: t,
+      };
+      final teacherTotals = <String, int>{};
+      for (final a in sortedAssignments) {
+        final resolved = a.resolveClasses(classes);
+        final pTerm = a.effectivePeriodsForTerm(activeTerm);
+        final add = pTerm * (resolved.isNotEmpty ? resolved.length : 1);
+        teacherTotals[a.teacherId] = (teacherTotals[a.teacherId] ?? 0) + add;
+      }
       final rows = <List<String>>[];
       int stt = 1;
       for (final a in sortedAssignments) {
@@ -199,6 +209,18 @@ class TimetableExportService {
         final totalPeriods = pTerm *
             (resolved.isNotEmpty ? resolved.length : 1);
         final extra = <String>[];
+        final tObj = teacherById[a.teacherId];
+        if (tObj != null) {
+          if (tObj.isPlaceholder) {
+            extra.add('Chờ GV / Thỉnh giảng');
+          } else {
+            final tSum = teacherTotals[a.teacherId] ?? 0;
+            final std = tObj.effectiveStandardPeriods;
+            if (tSum > std) {
+              extra.add('Tăng giờ +${tSum - std}t ($tSum/${std}t)');
+            }
+          }
+        }
         if (a.termSummaryLabel.isNotEmpty) extra.add(a.termSummaryLabel);
         if (a.doublePeriodCount > 0) extra.add('${a.doublePeriodCount} cặp tiết đôi');
         if (a.roomGroup.isNotEmpty) extra.add(a.roomGroup);
