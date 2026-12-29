@@ -1718,6 +1718,105 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                   ),
                 ],
               ),
+              const SizedBox(height: 6),
+              Row(
+                children: [
+                  if (_gradeCurricula.isEmpty)
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        style: OutlinedButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                        ),
+                        onPressed: () async {
+                          final targetGrades = _allGrades.isNotEmpty
+                              ? _allGrades
+                              : ['6', '7', '8', '9'];
+                          setState(() {
+                            for (final g in targetGrades) {
+                              if (!_gradeCurricula.any((r) => r.grade == g)) {
+                                _gradeCurricula.add(
+                                    TkbGradeCurriculumRule.presetGdpt2018(g));
+                              }
+                            }
+                            _gradeCurricula.sort((a, b) => a.grade.compareTo(b.grade));
+                            _constraints = _constraints.copyWith(
+                              enforceGradeCurriculumCap: true,
+                            );
+                          });
+                          await _persistDraft();
+                          _toast(
+                              'Đã nạp định mức GDPT 2018 & bật chặn vượt tiết cho ${targetGrades.length} khối.');
+                        },
+                        icon: const Icon(Icons.shield_outlined, size: 15),
+                        label: const Text(
+                          'Nạp định mức khối & Chặn vượt tiết',
+                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                          overflow: TextOverflow.ellipsis,
+                        ),
+                      ),
+                    )
+                  else
+                    Expanded(
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(10),
+                        onTap: () async {
+                          final nextVal = !_constraints.enforceGradeCurriculumCap;
+                          setState(() => _constraints = _constraints.copyWith(
+                                enforceGradeCurriculumCap: nextVal,
+                              ));
+                          await _persistDraft();
+                          _toast(nextVal
+                              ? 'Đã BẬT chặn xếp vượt định mức môn & tổng tiết của khối.'
+                              : 'Đã TẮT chặn vượt định mức khối (chỉ cảnh báo).');
+                        },
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: (_constraints.enforceGradeCurriculumCap
+                                    ? const Color(0xFF059669)
+                                    : Colors.amber)
+                                .withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: (_constraints.enforceGradeCurriculumCap
+                                      ? const Color(0xFF059669)
+                                      : Colors.amber)
+                                  .withValues(alpha: 0.45),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Icon(
+                                _constraints.enforceGradeCurriculumCap
+                                    ? Icons.verified_user_rounded
+                                    : Icons.warning_amber_rounded,
+                                size: 15,
+                                color: _constraints.enforceGradeCurriculumCap
+                                    ? const Color(0xFF059669)
+                                    : const Color(0xFFD97706),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  _constraints.enforceGradeCurriculumCap
+                                      ? 'Chặn vượt định mức khối (${_gradeCurricula.length} khối): Đang BẬT'
+                                      : 'Chặn vượt định mức khối (${_gradeCurricula.length} khối): Đang TẮT',
+                                  style: const TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              const Text('Đổi', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
               if (_entries.isNotEmpty) ...[
                 const SizedBox(height: 8),
                 Row(

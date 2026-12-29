@@ -163,7 +163,7 @@ class TimetableSolverService {
         if (eff <= 0) continue;
         final targets = a.resolveClasses(classes);
         if (!targets.any((c) => c.id == cls.id)) continue;
-        final subKey = a.subject.trim().toLowerCase();
+        final subKey = tkbCanonicalSubjectKey(a.subject);
         assignedByParentSub[subKey] = (assignedByParentSub[subKey] ?? 0) + eff;
         originalSubName.putIfAbsent(subKey, () => a.subject.trim());
         totalAssigned += eff;
@@ -178,7 +178,7 @@ class TimetableSolverService {
       for (final sub in allConfiguredSubs) {
         final exp = rule.expectedPeriodsForSubject(sub, activeTerm);
         if (exp == null) continue;
-        final k = sub.trim().toLowerCase();
+        final k = tkbCanonicalSubjectKey(sub);
         if (!checkedKeys.add(k)) continue;
         final actual = assignedByParentSub[k] ?? 0;
         if (actual > exp) {
@@ -318,6 +318,11 @@ class TimetableSolverService {
     final teacherWeeklyAssigned = <String, int>{};
     final classWeeklyAssigned = <String, int>{};
     final classSubScheduled = <String, int>{};
+    final fixedCountByClass = <String, int>{};
+    for (final fe in fixedEntries) {
+      fixedCountByClass[fe.classId] = (fixedCountByClass[fe.classId] ?? 0) + 1;
+    }
+    final cappedTrimByClass = <String, int>{};
 
     for (final a in assignments) {
       final baseEffective = a.effectivePeriodsForTerm(activeTerm);
@@ -327,13 +332,32 @@ class TimetableSolverService {
         int effectivePeriods = baseEffective;
         if (constraints.enforceGradeCurriculumCap) {
           final gRule = gradeRuleByGrade[cls.grade.trim()];
-          final exp = gRule?.expectedPeriodsForSubject(a.subject, activeTerm);
-          if (exp != null) {
-            final csKey = '${cls.id}|${a.subject.trim().toLowerCase()}';
-            final already = classSubScheduled[csKey] ?? 0;
-            final remain = (exp - already).clamp(0, baseEffective).toInt();
-            effectivePeriods = remain;
-            classSubScheduled[csKey] = already + effectivePeriods;
+          if (gRule != null) {
+            // 2a. Chặn vượt định mức từng môn của khối (khớp theo khóa môn mẹ chuẩn hóa)
+            final exp = gRule.expectedPeriodsForSubject(a.subject, activeTerm);
+            if (exp != null) {
+              final csKey = '${cls.id}|${tkbCanonicalSubjectKey(a.subject)}';
+              final already = classSubScheduled[csKey] ?? 0;
+              final remain = (exp - already).clamp(0, effectivePeriods).toInt();
+              effectivePeriods = remain;
+            }
+            // 2b. Chặn vượt tổng số tiết tối đa/tuần của khối (đã tính Chào cờ/SHL)
+            if (gRule.maxTotalPeriodsPerWeek > 0 && effectivePeriods > 0) {
+              final fixedCnt = fixedCountByClass[cls.id] ?? 0;
+              final usedTotal = fixedCnt + (classWeeklyAssigned[cls.id] ?? 0);
+              final remainTotal = (gRule.maxTotalPeriodsPerWeek - usedTotal)
+                  .clamp(0, effectivePeriods)
+                  .toInt();
+              effectivePeriods = remainTotal;
+            }
+            if (effectivePeriods < baseEffective) {
+              cappedTrimByClass[cls.name] =
+                  (cappedTrimByClass[cls.name] ?? 0) + (baseEffective - effectivePeriods);
+            }
+            if (exp != null && effectivePeriods > 0) {
+              final csKey = '${cls.id}|${tkbCanonicalSubjectKey(a.subject)}';
+              classSubScheduled[csKey] = (classSubScheduled[csKey] ?? 0) + effectivePeriods;
+            }
             if (effectivePeriods <= 0) continue;
           }
         }
@@ -401,6 +425,18 @@ class TimetableSolverService {
         classWeeklyAssigned[cls.id] =
             (classWeeklyAssigned[cls.id] ?? 0) + effectivePeriods;
       }
+    }
+
+    if (cappedTrimByClass.isNotEmpty) {
+      final totalTrimmed = cappedTrimByClass.values.fold<int>(0, (a, b) => a + b);
+      final sampleClasses = cappedTrimByClass.entries
+          .take(5)
+          .map((e) => '${e.key} (-${e.value}t)')
+          .join(', ');
+      preWarnings.insert(
+        0,
+        'Đã chặn cắt bớt $totalTrimmed tiết vượt định mức khối: $sampleClasses${cappedTrimByClass.length > 5 ? '...' : ''}.',
+      );
     }
 
     // Cảnh báo vượt định mức tiết GV hoặc vượt khung tiết lớp

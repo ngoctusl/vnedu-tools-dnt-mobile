@@ -857,6 +857,74 @@ class TkbSharedResourceRule {
 }
 
 
+/// Chuẩn hóa tên môn học về khóa chuẩn (môn mẹ) để khớp chính xác định mức khối
+/// bất kể tên viết tắt, khác biệt i/y hay phân môn con từ vnEdu (VD: KHTN/Lí-Hóa-Sinh,
+/// LS&ĐL/Lịch sử-Địa lí, Nghệ thuật/Âm nhạc-Mĩ thuật, GDĐP, HĐTN...).
+String tkbCanonicalSubjectKey(String raw) {
+  var s = raw
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll('ý', 'í')
+      .replaceAll('ỳ', 'ì')
+      .replaceAll('ỷ', 'ỉ')
+      .replaceAll('ỹ', 'ĩ')
+      .replaceAll('ỵ', 'ị');
+  if (s.isEmpty) return '';
+  if (s == 'toán' || s == 'toán học') return 'toan';
+  if (s == 'ngữ văn' || s == 'văn' || s == 'văn học') return 'nguvan';
+  if (s == 'tiếng anh' ||
+      s == 'anh văn' ||
+      s == 'anh' ||
+      s == 'ngoại ngữ' ||
+      s == 'ngoại ngữ 1') {
+    return 'tienganh';
+  }
+  if (s == 'khtn' ||
+      s.contains('khoa học tự nhiên') ||
+      s == 'vật lí' ||
+      s == 'hóa học' ||
+      s == 'hoá học' ||
+      s == 'sinh học') {
+    return 'khtn';
+  }
+  if (s == 'ls&đl' ||
+      s == 'ls-đl' ||
+      s == 'lsdl' ||
+      (s.contains('lịch sử') && s.contains('địa lí')) ||
+      s == 'lịch sử' ||
+      s == 'địa lí') {
+    return 'lsdl';
+  }
+  if (s == 'gdcd' || s.contains('giáo dục công dân')) return 'gdcd';
+  if (s == 'tin học' || s == 'tin') return 'tinhoc';
+  if (s == 'công nghệ') return 'congnghe';
+  if (s == 'gdtc' ||
+      s.contains('giáo dục thể chất') ||
+      s == 'thể dục') {
+    return 'gdtc';
+  }
+  if (s == 'nghệ thuật' ||
+      s == 'âm nhạc' ||
+      s == 'mĩ thuật' ||
+      s == 'mỹ thuật') {
+    return 'nghethuat';
+  }
+  if (s == 'gdđp' ||
+      s == 'gddp' ||
+      s.contains('địa phương')) {
+    return 'gddp';
+  }
+  if (s == 'hđtn' ||
+      s == 'hdtn' ||
+      s.startsWith('hđtn') ||
+      s.startsWith('hdtn') ||
+      s.contains('trải nghiệm')) {
+    return 'hdtn';
+  }
+  return s;
+}
+
 /// Định mức số tiết môn học & tổng số tiết/tuần theo từng Khối học (VD: Khối 6, 7, 8, 9).
 class TkbGradeCurriculumRule {
   final String grade; // VD: '6', '7', '8', '9'
@@ -874,12 +942,16 @@ class TkbGradeCurriculumRule {
   /// Trả về số tiết quy định của môn (môn mẹ) theo kì đang chọn, hoặc null nếu không ràng buộc.
   int? expectedPeriodsForSubject(String subject, String termKey) {
     final target = subject.trim().toLowerCase();
+    final canonical = tkbCanonicalSubjectKey(subject);
     if (target.isEmpty) return null;
 
     int? findInMap(Map<String, int>? mp) {
       if (mp == null || mp.isEmpty) return null;
       for (final e in mp.entries) {
         if (e.key.trim().toLowerCase() == target) return e.value;
+      }
+      for (final e in mp.entries) {
+        if (tkbCanonicalSubjectKey(e.key) == canonical) return e.value;
       }
       return null;
     }
@@ -1022,7 +1094,7 @@ class TkbConstraintConfig {
     this.homeroomTeachesShl = true,
     this.defaultMaxPeriodsPerDay = 5,
     this.defaultMaxConsecutive = 4,
-    this.enforceGradeCurriculumCap = false,
+    this.enforceGradeCurriculumCap = true,
   });
 
   TkbConstraintConfig copyWith({
@@ -1091,7 +1163,7 @@ class TkbConstraintConfig {
             (j['defaultMaxPeriodsPerDay'] as num?)?.toInt() ?? 5,
         defaultMaxConsecutive:
             (j['defaultMaxConsecutive'] as num?)?.toInt() ?? 4,
-        enforceGradeCurriculumCap: j['enforceGradeCurriculumCap'] == true,
+        enforceGradeCurriculumCap: j['enforceGradeCurriculumCap'] != false,
       );
 }
 
