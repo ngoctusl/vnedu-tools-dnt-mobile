@@ -53,6 +53,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   bool _exporting = false;
 
   // Bộ lọc UI
+  int _pccmSubTab = 0; // 0 = Danh sách PCCM, 1 = Môn chính GV
   String _pccmSearch = '';
   String _pccmGradeFilter = '';
   int _resultViewMode = 0; // 0: Theo lớp, 1: Theo GV, 2: Bảng PCCM
@@ -234,6 +235,9 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           homeroomClassId: hrClass.isNotEmpty
               ? hrClass.first.id
               : (prev?.homeroomClassId ?? ''),
+          mainSubject: prev?.mainSubject ?? '',
+          mainSubSubject: prev?.mainSubSubject ?? '',
+          preferredGrades: prev?.preferredGrades ?? const [],
           crossSubjects: prev?.crossSubjects ?? const [],
           isPlaceholder: prev?.isPlaceholder ?? false,
         ));
@@ -613,10 +617,48 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       return sum + a.effectivePeriodsForTerm(_activeTerm) * (cnt > 0 ? cnt : 1);
     });
 
+    final mainConfiguredCount = _teachers
+        .where((t) => !t.isPlaceholder && t.mainSubject.trim().isNotEmpty)
+        .length;
+    final realTeacherCount = _teachers.where((t) => !t.isPlaceholder).length;
+
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+          child: SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<int>(
+              showSelectedIcon: false,
+              style: ButtonStyle(
+                visualDensity: VisualDensity.compact,
+                textStyle: WidgetStateProperty.all(
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                ),
+              ),
+              segments: [
+                ButtonSegment(
+                  value: 0,
+                  icon: const Icon(Icons.assignment_ind_rounded, size: 15),
+                  label: Text('Danh sách PCCM (${_assignments.length})'),
+                ),
+                ButtonSegment(
+                  value: 1,
+                  icon: const Icon(Icons.school_rounded, size: 15),
+                  label: Text(
+                      'Môn chính GV ($mainConfiguredCount/$realTeacherCount)'),
+                ),
+              ],
+              selected: {_pccmSubTab},
+              onSelectionChanged: (s) => setState(() => _pccmSubTab = s.first),
+            ),
+          ),
+        ),
+        if (_pccmSubTab == 1)
+          Expanded(child: _buildMainSubjectSubTab(cs, isDark))
+        else ...[
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
           child: Column(
             children: [
               Row(
@@ -965,7 +1007,819 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
             );
           }),
         ),
+        ],
       ],
+    );
+  }
+
+  Widget _buildMainSubjectSubTab(ColorScheme cs, bool isDark) {
+    final realIndices = <int>[];
+    for (int i = 0; i < _teachers.length; i++) {
+      if (!_teachers[i].isPlaceholder) realIndices.add(i);
+    }
+    final configuredCount = realIndices
+        .where((i) => _teachers[i].mainSubject.trim().isNotEmpty)
+        .length;
+
+    return Column(
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          child: Column(
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 9),
+                      ),
+                      onPressed: _assignments.isEmpty
+                          ? null
+                          : () async {
+                              final updated = TimetableSolverService
+                                  .inferMainSubjectsFromAssignments(
+                                teachers: _teachers,
+                                assignments: _assignments,
+                                classes: _classes,
+                                activeTerm: _activeTerm,
+                              );
+                              final added = updated
+                                      .where((t) =>
+                                          !t.isPlaceholder &&
+                                          t.mainSubject.isNotEmpty)
+                                      .length -
+                                  configuredCount;
+                              setState(() => _teachers = updated);
+                              await _persistDraft();
+                              _toast(added > 0
+                                  ? 'Đã tự điền môn chính cho thêm $added giáo viên từ PCCM hiện có.'
+                                  : 'Các giáo viên có trong PCCM đều đã có môn chính.');
+                            },
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
+                      label: const Text(
+                        'Tự điền từ PCCM',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 9),
+                      ),
+                      onPressed: configuredCount == 0
+                          ? () => _toast(
+                                'Hãy chọn môn dạy chính cho ít nhất 1 GV (hoặc bấm "Tự điền từ PCCM").',
+                                isError: true,
+                              )
+                          : _showMainDistributeReviewSheet,
+                      icon: const Icon(Icons.auto_awesome_rounded, size: 16),
+                      label: const Text(
+                        'Tự chia lớp → Lấp thiếu',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer.withValues(alpha: 0.3),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  'Chạm vào từng GV để chọn Môn dạy chính (kèm phân môn, khối ưu tiên, môn phụ). Xong bấm "Tự chia lớp → Lấp thiếu".',
+                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                ),
+              ),
+            ],
+          ),
+        ),
+        Expanded(
+          child: realIndices.isEmpty
+              ? Center(
+                  child: Text(
+                    'Chưa có danh sách giáo viên. Bấm "Lấy từ vnEdu" ở trên.',
+                    style:
+                        TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                  ),
+                )
+              : ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+                  itemCount: realIndices.length,
+                  separatorBuilder: (_, __) => const SizedBox(height: 6),
+                  itemBuilder: (_, pos) {
+                    final idx = realIndices[pos];
+                    final t = _teachers[idx];
+                    final cleanName = tkbCleanTeacherName(t.name);
+                    final hasMain = t.mainSubject.trim().isNotEmpty;
+                    return Material(
+                      color: isDark
+                          ? cs.surfaceContainerHigh
+                          : cs.surfaceContainerLowest,
+                      borderRadius: BorderRadius.circular(12),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => _showTeacherMainSubjectDialog(idx),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 12, vertical: 10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(
+                              color: hasMain
+                                  ? cs.outlineVariant
+                                  : Colors.amber.withValues(alpha: 0.55),
+                            ),
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Expanded(
+                                          child: Text(
+                                            cleanName,
+                                            style: const TextStyle(
+                                              fontSize: 13.5,
+                                              fontWeight: FontWeight.w800,
+                                            ),
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                        Text(
+                                          'Chuẩn ${t.effectiveStandardPeriods}t',
+                                          style: TextStyle(
+                                            fontSize: 11,
+                                            color: cs.onSurfaceVariant,
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 5),
+                                    Wrap(
+                                      spacing: 6,
+                                      runSpacing: 4,
+                                      children: [
+                                        _tinyTag(
+                                          hasMain
+                                              ? t.mainSubjectDisplay
+                                              : 'Chưa chọn môn chính',
+                                          hasMain
+                                              ? const Color(0xFF0284C7)
+                                              : const Color(0xFFD97706),
+                                        ),
+                                        if (t.preferredGrades.isNotEmpty)
+                                          _tinyTag(
+                                            'Ưu tiên K${t.preferredGrades.join(",")}',
+                                            const Color(0xFF059669),
+                                          ),
+                                        if (t.crossSubjects.isNotEmpty)
+                                          _tinyTag(
+                                            'Phụ: ${t.crossSubjects.map((s) => tkbGridSubjectLabel(s)).join(", ")}',
+                                            const Color(0xFF7C3AED),
+                                          ),
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Icon(Icons.edit_rounded,
+                                  size: 18, color: cs.onSurfaceVariant),
+                            ],
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> _showTeacherMainSubjectDialog(int teacherIndex) async {
+    final t = _teachers[teacherIndex];
+    String mainSub = t.mainSubject.trim();
+    String mainSubPart = t.mainSubSubject.trim();
+    final prefGrades = Set<String>.from(t.preferredGrades);
+    final crossSubs = Set<String>.from(t.crossSubjects);
+    final stdCtrl =
+        TextEditingController(text: '${t.effectiveStandardPeriods}');
+    final maxCtrl = TextEditingController(
+        text: t.maxPeriodsPerWeek > 0 ? '${t.maxPeriodsPerWeek}' : '');
+    final subjectOptions = <String>{
+      ...kDefaultVnEduSubjects,
+      if (mainSub.isNotEmpty) mainSub,
+    }.toList();
+    final allGradeOpts =
+        _allGrades.isNotEmpty ? _allGrades : ['6', '7', '8', '9'];
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => StatefulBuilder(
+        builder: (dCtx, setD) {
+          final subParts = tkbSubSubjectsFor(mainSub);
+          if (mainSubPart.isNotEmpty && !subParts.contains(mainSubPart)) {
+            mainSubPart = '';
+          }
+          return AlertDialog(
+            title: Text(tkbCleanTeacherName(t.name),
+                style: const TextStyle(fontSize: 15.5)),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DropdownButtonFormField<String>(
+                    value: mainSub.isEmpty ? '' : mainSub,
+                    isExpanded: true,
+                    decoration: const InputDecoration(
+                      labelText: 'Môn dạy chính',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      const DropdownMenuItem(
+                        value: '',
+                        child: Text('— Chưa chọn —'),
+                      ),
+                      ...subjectOptions.map((s) => DropdownMenuItem(
+                            value: s,
+                            child: Text(s, overflow: TextOverflow.ellipsis),
+                          )),
+                    ],
+                    onChanged: (v) {
+                      setD(() {
+                        mainSub = v ?? '';
+                        mainSubPart = '';
+                      });
+                    },
+                  ),
+                  if (subParts.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    DropdownButtonFormField<String>(
+                      value: mainSubPart,
+                      isExpanded: true,
+                      decoration: const InputDecoration(
+                        labelText: 'Phân môn chính (môn tích hợp)',
+                        border: OutlineInputBorder(),
+                        isDense: true,
+                      ),
+                      items: [
+                        const DropdownMenuItem(
+                          value: '',
+                          child: Text('Dạy cả môn (không tách phân môn)'),
+                        ),
+                        ...subParts.map((sp) => DropdownMenuItem(
+                              value: sp,
+                              child: Text(sp),
+                            )),
+                      ],
+                      onChanged: (v) => setD(() => mainSubPart = v ?? ''),
+                    ),
+                  ],
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Khối ưu tiên (bỏ trống = mọi khối):',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final g in allGradeOpts)
+                        FilterChip(
+                          label: Text('Khối $g',
+                              style: const TextStyle(fontSize: 11.5)),
+                          visualDensity: VisualDensity.compact,
+                          selected: prefGrades.contains(g),
+                          onSelected: (v) => setD(() {
+                            if (v) {
+                              prefGrades.add(g);
+                            } else {
+                              prefGrades.remove(g);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: stdCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: const InputDecoration(
+                            labelText: 'Định mức chuẩn',
+                            hintText: '19',
+                            border: OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: TextField(
+                          controller: maxCtrl,
+                          keyboardType: TextInputType.number,
+                          decoration: InputDecoration(
+                            labelText: 'Trần tăng giờ',
+                            hintText: 'Tự (${t.effectiveStandardPeriods + 4}t)',
+                            border: const OutlineInputBorder(),
+                            isDense: true,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  const Text(
+                    'Môn phụ / Kiêm nhiệm (nếu cần gánh thêm):',
+                    style:
+                        TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 4),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: [
+                      for (final sub in kCommonCrossSubjects)
+                        FilterChip(
+                          label: Text(tkbGridSubjectLabel(sub),
+                              style: const TextStyle(fontSize: 11.5)),
+                          visualDensity: VisualDensity.compact,
+                          selected: crossSubs.contains(sub),
+                          onSelected: (v) => setD(() {
+                            if (v) {
+                              crossSubs.add(sub);
+                            } else {
+                              crossSubs.remove(sub);
+                            }
+                          }),
+                        ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                  onPressed: () => Navigator.pop(dCtx, false),
+                  child: const Text('Hủy')),
+              FilledButton(
+                  onPressed: () => Navigator.pop(dCtx, true),
+                  child: const Text('Lưu')),
+            ],
+          );
+        },
+      ),
+    );
+    if (ok == true) {
+      final stdVal =
+          (int.tryParse(stdCtrl.text.trim()) ?? 19).clamp(1, 35).toInt();
+      final maxVal =
+          (int.tryParse(maxCtrl.text.trim()) ?? 0).clamp(0, 35).toInt();
+      final sortedGrades = prefGrades.toList()..sort();
+      setState(() {
+        _teachers[teacherIndex] = t.copyWith(
+          mainSubject: mainSub,
+          mainSubSubject: mainSubPart,
+          preferredGrades: sortedGrades,
+          standardPeriodsPerWeek: stdVal,
+          maxPeriodsPerWeek: maxVal,
+          crossSubjects: crossSubs.toList(),
+        );
+      });
+      await _persistDraft();
+    }
+  }
+
+  Future<void> _showMainDistributeReviewSheet() async {
+    if (_classes.isEmpty) {
+      _toast('Chưa có danh sách lớp học. Hãy lấy từ vnEdu trước.',
+          isError: true);
+      return;
+    }
+
+    bool allowOvertimeInMainPass = true;
+    bool replaceExistingPccm = true;
+
+    TkbMainDistributeResult runDistribute() {
+      return TimetableSolverService.distributeFromMainSubjects(
+        classes: _classes,
+        teachers: _teachers,
+        gradeCurricula: _gradeCurricula,
+        activeTerm: _activeTerm,
+        allowOvertimeInMainPass: allowOvertimeInMainPass,
+      );
+    }
+
+    var res = runDistribute();
+    final pickedForGap = <int, String>{};
+    final realTeachers = _teachers.where((t) => !t.isPlaceholder).toList();
+
+    void autoPickDefaults() {
+      pickedForGap.clear();
+      final simLoads = Map<String, int>.from(res.teacherLoads);
+      for (int i = 0; i < res.remainingGaps.length; i++) {
+        final g = res.remainingGaps[i];
+        final canon = tkbCanonicalSubjectKey(g.subject);
+        final need = g.missingPeriods;
+        final cross = realTeachers
+            .where((t) =>
+                t.crossSubjects
+                    .any((cs) => tkbCanonicalSubjectKey(cs) == canon) &&
+                (simLoads[t.id] ?? 0) + need <= t.effectiveOvertimeCap)
+            .toList()
+          ..sort((a, b) => (simLoads[a.id] ?? 0).compareTo(simLoads[b.id] ?? 0));
+        if (cross.isNotEmpty) {
+          pickedForGap[i] = cross.first.id;
+          simLoads[cross.first.id] = (simLoads[cross.first.id] ?? 0) + need;
+          continue;
+        }
+        final underStd = realTeachers
+            .where((t) =>
+                (simLoads[t.id] ?? 0) + need <= t.effectiveStandardPeriods)
+            .toList()
+          ..sort((a, b) => (simLoads[a.id] ?? 0).compareTo(simLoads[b.id] ?? 0));
+        if (underStd.isNotEmpty) {
+          pickedForGap[i] = underStd.first.id;
+          simLoads[underStd.first.id] =
+              (simLoads[underStd.first.id] ?? 0) + need;
+          continue;
+        }
+        pickedForGap[i] = 'placeholder_$canon';
+      }
+    }
+
+    autoPickDefaults();
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final cs = Theme.of(ctx).colorScheme;
+          final liveLoads = Map<String, int>.from(res.teacherLoads);
+          for (int i = 0; i < res.remainingGaps.length; i++) {
+            final tid = pickedForGap[i];
+            if (tid != null && !tid.startsWith('placeholder_')) {
+              liveLoads[tid] =
+                  (liveLoads[tid] ?? 0) + res.remainingGaps[i].missingPeriods;
+            }
+          }
+
+          return SizedBox(
+            height: MediaQuery.of(ctx).size.height * 0.88,
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 14, 10, 4),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.auto_awesome_rounded,
+                          color: Color(0xFF0284C7)),
+                      const SizedBox(width: 8),
+                      const Expanded(
+                        child: Text(
+                          'Kết quả chia lớp & Chọn GV cho chỗ thiếu',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 14),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: cs.primaryContainer.withValues(alpha: 0.35),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          '• Môn chính đã tự chia: ${res.generatedAssignments.length} dòng PCCM (${res.totalGeneratedPeriods} tiết).
+'
+                          '• Chỗ còn thiếu cần chọn GV / môn phụ: ${res.remainingGaps.length} mục (${res.remainingGaps.fold<int>(0, (s, g) => s + g.missingPeriods)} tiết).',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w600),
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        children: [
+                          FilterChip(
+                            label: const Text('Tăng giờ ở bước môn chính',
+                                style: TextStyle(fontSize: 11.5)),
+                            visualDensity: VisualDensity.compact,
+                            selected: allowOvertimeInMainPass,
+                            onSelected: (v) {
+                              allowOvertimeInMainPass = v;
+                              res = runDistribute();
+                              autoPickDefaults();
+                              setS(() {});
+                            },
+                          ),
+                          FilterChip(
+                            label: Text(
+                              replaceExistingPccm
+                                  ? 'Thay PCCM cũ'
+                                  : 'Gộp thêm vào PCCM',
+                              style: const TextStyle(fontSize: 11.5),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            selected: replaceExistingPccm,
+                            onSelected: (v) =>
+                                setS(() => replaceExistingPccm = v),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 12),
+                Expanded(
+                  child: res.remainingGaps.isEmpty
+                      ? Center(
+                          child: Padding(
+                            padding: const EdgeInsets.all(24),
+                            child: Text(
+                              'Tuyệt vời! Các GV môn chính đã phủ kín 100% lớp theo khung định mức khối. Bấm "Áp dụng vào PCCM" để hoàn tất.',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                  fontSize: 13, color: cs.onSurfaceVariant),
+                            ),
+                          ),
+                        )
+                      : ListView.separated(
+                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                          itemCount: res.remainingGaps.length,
+                          separatorBuilder: (_, __) =>
+                              const Divider(height: 10),
+                          itemBuilder: (_, idx) {
+                            final g = res.remainingGaps[idx];
+                            final canon = tkbCanonicalSubjectKey(g.subject);
+                            final phId = 'placeholder_$canon';
+                            final currentPick = pickedForGap[idx] ?? phId;
+
+                            final sortedReal = List<TkbTeacherItem>.from(
+                                realTeachers)
+                              ..sort((a, b) {
+                                final aCross = a.crossSubjects.any((cs) =>
+                                        tkbCanonicalSubjectKey(cs) == canon)
+                                    ? 0
+                                    : 1;
+                                final bCross = b.crossSubjects.any((cs) =>
+                                        tkbCanonicalSubjectKey(cs) == canon)
+                                    ? 0
+                                    : 1;
+                                if (aCross != bCross) {
+                                  return aCross.compareTo(bCross);
+                                }
+                                final aLoad = liveLoads[a.id] ?? 0;
+                                final bLoad = liveLoads[b.id] ?? 0;
+                                final aUnder =
+                                    aLoad < a.effectiveStandardPeriods ? 0 : 1;
+                                final bUnder =
+                                    bLoad < b.effectiveStandardPeriods ? 0 : 1;
+                                if (aUnder != bUnder) {
+                                  return aUnder.compareTo(bUnder);
+                                }
+                                return aLoad.compareTo(bLoad);
+                              });
+
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    _tinyTag(
+                                        g.cls.name, const Color(0xFF0284C7)),
+                                    const SizedBox(width: 6),
+                                    Expanded(
+                                      child: Text(
+                                        '${g.subject} • thiếu ${g.missingPeriods} tiết',
+                                        style: const TextStyle(
+                                          fontSize: 12.5,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 6),
+                                DropdownButtonFormField<String>(
+                                  value: currentPick,
+                                  isExpanded: true,
+                                  decoration: const InputDecoration(
+                                    labelText:
+                                        'Chọn GV dạy môn phụ hoặc giữ chỗ',
+                                    border: OutlineInputBorder(),
+                                    isDense: true,
+                                    contentPadding: EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 8),
+                                  ),
+                                  items: [
+                                    DropdownMenuItem(
+                                      value: phId,
+                                      child: Text(
+                                        '[Chờ GV - ${g.subject}] (Giữ chỗ đủ khung lớp)',
+                                        style: const TextStyle(
+                                          fontSize: 12,
+                                          color: Color(0xFFD97706),
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                    ...sortedReal.map((rt) {
+                                      final load = liveLoads[rt.id] ?? 0;
+                                      final isCross = rt.crossSubjects.any(
+                                          (cs) =>
+                                              tkbCanonicalSubjectKey(cs) ==
+                                              canon);
+                                      final tag = isCross
+                                          ? 'KN'
+                                          : (load < rt.effectiveStandardPeriods
+                                              ? 'Còn dư ${rt.effectiveStandardPeriods - load}t'
+                                              : 'Tăng giờ');
+                                      return DropdownMenuItem(
+                                        value: rt.id,
+                                        child: Text(
+                                          '${tkbCleanTeacherName(rt.name)} ($load/${rt.effectiveStandardPeriods}t • $tag)',
+                                          style: const TextStyle(fontSize: 12),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      );
+                                    }),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v != null) {
+                                      setS(() => pickedForGap[idx] = v);
+                                    }
+                                  },
+                                ),
+                              ],
+                            );
+                          },
+                        ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(14, 8, 14, 14),
+                  child: Row(
+                    children: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(ctx),
+                        child: const Text('Hủy'),
+                      ),
+                      const Spacer(),
+                      FilledButton.icon(
+                        icon: const Icon(Icons.check_rounded, size: 17),
+                        label: const Text('Áp dụng vào PCCM'),
+                        onPressed: () async {
+                          final newPlaceholders = <String, TkbTeacherItem>{};
+                          final teacherById = <String, TkbTeacherItem>{
+                            for (final t in _teachers) t.id: t,
+                          };
+                          final gapGrouped = <String, List<TkbCurriculumGap>>{};
+                          final gapMeta = <String,
+                              ({
+                                String tid,
+                                String tName,
+                                String subject,
+                                String grade,
+                                int periods,
+                              })>{};
+
+                          for (int i = 0; i < res.remainingGaps.length; i++) {
+                            final g = res.remainingGaps[i];
+                            final canon = tkbCanonicalSubjectKey(g.subject);
+                            final tid = pickedForGap[i] ?? 'placeholder_$canon';
+                            String tName;
+                            if (tid.startsWith('placeholder_')) {
+                              tName = '[Chờ GV - ${g.subject}]';
+                              if (!teacherById.containsKey(tid)) {
+                                newPlaceholders[tid] = TkbTeacherItem(
+                                  id: tid,
+                                  name: tName,
+                                  displayName: 'Chờ GV',
+                                  standardPeriodsPerWeek: 30,
+                                  maxPeriodsPerWeek: 35,
+                                  isPlaceholder: true,
+                                );
+                              }
+                            } else {
+                              tName = tkbCleanTeacherName(
+                                  teacherById[tid]?.name ?? '');
+                            }
+                            final k =
+                                '$tid|${g.subject}|${g.cls.grade}|${g.missingPeriods}';
+                            gapGrouped.putIfAbsent(k, () => []).add(g);
+                            gapMeta[k] = (
+                              tid: tid,
+                              tName: tName,
+                              subject: g.subject,
+                              grade: g.cls.grade,
+                              periods: g.missingPeriods,
+                            );
+                          }
+
+                          final gapAssignments = <TkbAssignment>[];
+                          int seq = 0;
+                          for (final entry in gapGrouped.entries) {
+                            final meta = gapMeta[entry.key]!;
+                            final cIds = entry.value
+                                .map((e) => e.cls.id)
+                                .toSet()
+                                .toList();
+                            final gradeAllIds = _classes
+                                .where((c) => c.grade == meta.grade)
+                                .map((c) => c.id)
+                                .toSet();
+                            final isFullGrade = gradeAllIds.isNotEmpty &&
+                                cIds.length == gradeAllIds.length &&
+                                cIds.every(gradeAllIds.contains);
+                            gapAssignments.add(TkbAssignment(
+                              id: 'gapm_${DateTime.now().millisecondsSinceEpoch}_${seq++}',
+                              teacherId: meta.tid,
+                              teacherName: meta.tName,
+                              subject: meta.subject,
+                              grade: meta.grade,
+                              classIds: isFullGrade ? const [] : cIds,
+                              periodsPerWeek: meta.periods,
+                            ));
+                          }
+
+                          setState(() {
+                            if (_gradeCurricula.isEmpty) {
+                              for (final g in _allGrades) {
+                                _gradeCurricula.add(
+                                    TkbGradeCurriculumRule.presetGdpt2018(g));
+                              }
+                              _gradeCurricula
+                                  .sort((a, b) => a.grade.compareTo(b.grade));
+                            }
+                            for (final ph in newPlaceholders.values) {
+                              if (!_teachers.any((t) => t.id == ph.id)) {
+                                _teachers.add(ph);
+                              }
+                            }
+                            final combined = [
+                              ...res.generatedAssignments,
+                              ...gapAssignments,
+                            ];
+                            if (replaceExistingPccm) {
+                              _assignments = combined;
+                            } else {
+                              _assignments.addAll(combined);
+                            }
+                            _pccmSubTab = 0;
+                          });
+                          await _persistDraft();
+                          if (ctx.mounted) Navigator.pop(ctx);
+                          _toast(
+                              'Đã tạo ${res.generatedAssignments.length + gapAssignments.length} dòng PCCM từ Môn chính & chỗ thiếu!');
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
     );
   }
 
@@ -4054,7 +4908,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                             color: t.isPlaceholder ? const Color(0xFFD97706) : null,
                           )),
                       subtitle: Text(
-                        'TKB: $shownName • Chuẩn ${t.effectiveStandardPeriods}t / Trần ${t.effectiveOvertimeCap}t${t.crossSubjects.isNotEmpty ? " • KN: ${t.crossSubjects.map(tkbGridSubjectLabel).join(", ")}" : ""}',
+                        'TKB: $shownName • Chuẩn ${t.effectiveStandardPeriods}t / Trần ${t.effectiveOvertimeCap}t${t.crossSubjects.isNotEmpty ? " • KN: ${t.crossSubjects.map((s) => tkbGridSubjectLabel(s)).join(", ")}" : ""}',
                         style: const TextStyle(fontSize: 11.5),
                       ),
                       trailing: _miniStepper(

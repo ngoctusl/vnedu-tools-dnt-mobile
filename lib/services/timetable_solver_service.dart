@@ -42,6 +42,23 @@ class TkbGapProposal {
   });
 }
 
+class TkbMainDistributeResult {
+  final List<TkbAssignment> generatedAssignments;
+  final List<TkbCurriculumGap> remainingGaps;
+  final Map<String, int> teacherLoads;
+
+  const TkbMainDistributeResult({
+    required this.generatedAssignments,
+    required this.remainingGaps,
+    required this.teacherLoads,
+  });
+
+  int get totalGeneratedPeriods => generatedAssignments.fold<int>(
+        0,
+        (s, a) => s + a.periodsPerWeek * (a.classIds.isEmpty ? 1 : a.classIds.length),
+      );
+}
+
 class TkbGapPlanResult {
   final List<TkbCurriculumGap> gaps;
   final List<TkbGapProposal> proposals;
@@ -183,6 +200,366 @@ class TimetableSolverService {
       }
     }
     return out;
+  }
+
+  /// Tự suy luận môn dạy chính + phân môn + khối ưu tiên từ PCCM hiện có
+  /// cho những GV chưa thiết lập mainSubject (giúp đỡ phải chọn tay lại từ đầu).
+  static List<TkbTeacherItem> inferMainSubjectsFromAssignments({
+    required List<TkbTeacherItem> teachers,
+    required List<TkbAssignment> assignments,
+    required List<TkbClassItem> classes,
+    required String activeTerm,
+  }) {
+    if (teachers.isEmpty || assignments.isEmpty) return teachers;
+    final byTeacherSub = <String, Map<String, int>>{};
+    final subMeta = <String, ({String subject, String subSubject})>{};
+    final byTeacherGrades = <String, Set<String>>{};
+
+    for (final a in assignments) {
+      if (a.teacherId.isEmpty) continue;
+      final eff = a.effectivePeriodsForTerm(activeTerm);
+      if (eff <= 0) continue;
+      final targets = a.resolveClasses(classes);
+      final total = eff * (targets.isNotEmpty ? targets.length : 1);
+      final key = '${a.subject.trim()}|${a.subSubject.trim()}';
+      byTeacherSub.putIfAbsent(a.teacherId, () => <String, int>{});
+      byTeacherSub[a.teacherId]![key] =
+          (byTeacherSub[a.teacherId]![key] ?? 0) + total;
+      subMeta[key] = (
+        subject: a.subject.trim(),
+        subSubject: a.subSubject.trim(),
+      );
+      for (final c in targets) {
+        if (c.grade.trim().isNotEmpty) {
+          byTeacherGrades
+              .putIfAbsent(a.teacherId, () => <String>{})
+              .add(c.grade.trim());
+        }
+      }
+    }
+
+    return teachers.map((t) {
+      if (t.isPlaceholder || t.mainSubject.trim().isNotEmpty) return t;
+      final subMap = byTeacherSub[t.id];
+      if (subMap == null || subMap.isEmpty) return t;
+      final sorted = subMap.entries.toList()
+        ..sort((a, b) => b.value.compareTo(a.value));
+      final top = subMeta[sorted.first.key]!;
+      final grades = (byTeacherGrades[t.id]?.toList() ?? <String>[])..sort();
+      return t.copyWith(
+        mainSubject: top.subject,
+        mainSubSubject: top.subSubject,
+        preferredGrades: t.preferredGrades.isNotEmpty ? t.preferredGrades : grades,
+      );
+    }).toList();
+  }
+
+  /// Bước 2: Tự động chia lớp theo Môn dạy chính của GV (gom theo Khối & Điểm trường,
+  /// cân bằng quanh định mức chuẩn). Phần lớp/môn còn thiếu sẽ trả về [remainingGaps]
+  /// kèm tải hiện tại của từng GV để người dùng tùy chọn GV / môn phụ.
+  static TkbMainDistributeResult distributeFromMainSubjects({
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbGradeCurriculumRule> gradeCurricula,
+    required String activeTerm,
+    bool allowOvertimeInMainPass = true,
+  }) {
+    if (classes.isEmpty) {
+      return const TkbMainDistributeResult(
+        generatedAssignments: [],
+        remainingGaps: [],
+        teacherLoads: {},
+      );
+    }
+
+    final ruleByGrade = <String, TkbGradeCurriculumRule>{
+      for (final r in gradeCurricula) r.grade.trim(): r,
+    };
+    for (final c in classes) {
+      final g = c.grade.trim();
+      if (g.isNotEmpty && !ruleByGrade.containsKey(g)) {
+        ruleByGrade[g] = TkbGradeCurriculumRule.presetGdpt2018(g);
+      }
+    }
+
+    final realTeachers = teachers
+        .where((t) => !t.isPlaceholder && t.mainSubject.trim().isNotEmpty)
+        .toList();
+    final teacherLoads = <String, int>{
+      for (final t in teachers) t.id: 0,
+    };
+    final teacherGradesUsed = <String, Set<String>>{};
+    final teacherCampusesUsed = <String, Set<String>>{};
+
+    // Sắp xếp lớp theo Khối -> Điểm trường -> Tên lớp để gom trọn khối cho 1 GV
+    final sortedClasses = List<TkbClassItem>.from(classes)
+      ..sort((a, b) {
+        final cg = a.grade.compareTo(b.grade);
+        if (cg != 0) return cg;
+        final cc = a.campus.compareTo(b.campus);
+        if (cc != 0) return cc;
+        return a.name.compareTo(b.name);
+      });
+
+    // Tập hợp toàn bộ cặp (cls, subject, subSubject, periods) đã phân công
+    final rawAllocated = <({
+      TkbClassItem cls,
+      TkbTeacherItem teacher,
+      String subject,
+      String subSubject,
+      int periods,
+    })>[];
+    final remainingGaps = <TkbCurriculumGap>[];
+
+    TkbTeacherItem? pickTeacherFor({
+      required List<TkbTeacherItem> pool,
+      required TkbClassItem cls,
+      required int need,
+      required bool overtimePass,
+    }) {
+      final eligible = pool.where((t) {
+        final cur = teacherLoads[t.id] ?? 0;
+        final cap =
+            overtimePass ? t.effectiveOvertimeCap : t.effectiveStandardPeriods;
+        return cur + need <= cap;
+      }).toList();
+      if (eligible.isEmpty) return null;
+      eligible.sort((a, b) {
+        // 1. Ưu tiên GV có chọn Khối ưu tiên khớp với lớp
+        final aPref = a.preferredGrades.isEmpty
+            ? 1
+            : (a.preferredGrades.contains(cls.grade) ? 0 : 2);
+        final bPref = b.preferredGrades.isEmpty
+            ? 1
+            : (b.preferredGrades.contains(cls.grade) ? 0 : 2);
+        if (aPref != bPref) return aPref.compareTo(bPref);
+        // 2. Ưu tiên GV đã đang dạy cùng Khối (gom trọn khối cho dễ soạn bài)
+        final aSameGrade =
+            (teacherGradesUsed[a.id]?.contains(cls.grade) ?? false) ? 0 : 1;
+        final bSameGrade =
+            (teacherGradesUsed[b.id]?.contains(cls.grade) ?? false) ? 0 : 1;
+        if (aSameGrade != bSameGrade) return aSameGrade.compareTo(bSameGrade);
+        // 3. Ưu tiên cùng điểm trường
+        final aSameCamp =
+            (teacherCampusesUsed[a.id]?.contains(cls.campus) ?? false) ? 0 : 1;
+        final bSameCamp =
+            (teacherCampusesUsed[b.id]?.contains(cls.campus) ?? false) ? 0 : 1;
+        if (aSameCamp != bSameCamp) return aSameCamp.compareTo(bSameCamp);
+        // 4. Cân bằng tải (ưu tiên người đang ít tiết nhất)
+        return (teacherLoads[a.id] ?? 0).compareTo(teacherLoads[b.id] ?? 0);
+      });
+      return eligible.first;
+    }
+
+    // Định nghĩa cách tách phân môn chuẩn nếu GV khai báo phân môn chính
+    List<({String sub, int periods})> splitSubPeriods(
+      String subject,
+      int total,
+      List<TkbTeacherItem> pool,
+    ) {
+      final subSet = pool
+          .map((t) => t.mainSubSubject.trim())
+          .where((s) => s.isNotEmpty)
+          .toSet();
+      if (subSet.isEmpty) return const [];
+      final canon = tkbCanonicalSubjectKey(subject);
+      if (canon == 'nghethuat' && total == 2) {
+        return const [
+          (sub: 'Âm nhạc', periods: 1),
+          (sub: 'Mĩ thuật', periods: 1),
+        ];
+      }
+      if (canon == 'lsdl' && total >= 2) {
+        final his = (total / 2).ceil();
+        final geo = total - his;
+        return [
+          (sub: 'Lịch sử', periods: his),
+          if (geo > 0) (sub: 'Địa lí', periods: geo),
+        ];
+      }
+      if (canon == 'khtn' && total >= 3) {
+        if (total == 4) {
+          return const [
+            (sub: 'Vật lí', periods: 2),
+            (sub: 'Hóa học', periods: 1),
+            (sub: 'Sinh học', periods: 1),
+          ];
+        }
+        return const [
+          (sub: 'Vật lí', periods: 1),
+          (sub: 'Hóa học', periods: 1),
+          (sub: 'Sinh học', periods: 1),
+        ];
+      }
+      return const [];
+    }
+
+    // Duyệt từng Khối -> từng môn (sắp môn nhiều tiết trước để gom khối đẹp)
+    final grades = sortedClasses.map((c) => c.grade).toSet().toList()..sort();
+    for (final g in grades) {
+      final gradeClasses = sortedClasses.where((c) => c.grade == g).toList();
+      final rule = ruleByGrade[g];
+      if (rule == null) continue;
+
+      final subEntries = <({String sub, int periods})>[];
+      final seenCanon = <String>{};
+      for (final sub in <String>{
+        ...rule.subjectPeriods.keys,
+        ...(rule.subjectPeriodsByTerm[activeTerm]?.keys ?? const []),
+      }) {
+        final exp = rule.expectedPeriodsForSubject(sub, activeTerm);
+        if (exp == null || exp <= 0) continue;
+        final ck = tkbCanonicalSubjectKey(sub);
+        if (seenCanon.add(ck)) {
+          subEntries.add((sub: sub, periods: exp));
+        }
+      }
+      subEntries.sort((a, b) => b.periods.compareTo(a.periods));
+
+      for (final se in subEntries) {
+        final canon = tkbCanonicalSubjectKey(se.sub);
+        final pool = realTeachers
+            .where((t) => tkbCanonicalSubjectKey(t.mainSubject) == canon)
+            .toList();
+
+        final subSplits = splitSubPeriods(se.sub, se.periods, pool);
+
+        for (final cls in gradeClasses) {
+          if (subSplits.isNotEmpty) {
+            int assignedForClass = 0;
+            for (final sp in subSplits) {
+              final spPool = pool.where((t) {
+                final ms = t.mainSubSubject.trim().toLowerCase();
+                return ms.isEmpty || ms == sp.sub.toLowerCase();
+              }).toList();
+              final picked = pickTeacherFor(
+                    pool: spPool,
+                    cls: cls,
+                    need: sp.periods,
+                    overtimePass: false,
+                  ) ??
+                  (allowOvertimeInMainPass
+                      ? pickTeacherFor(
+                          pool: spPool,
+                          cls: cls,
+                          need: sp.periods,
+                          overtimePass: true,
+                        )
+                      : null);
+              if (picked != null) {
+                teacherLoads[picked.id] =
+                    (teacherLoads[picked.id] ?? 0) + sp.periods;
+                teacherGradesUsed
+                    .putIfAbsent(picked.id, () => <String>{})
+                    .add(cls.grade);
+                teacherCampusesUsed
+                    .putIfAbsent(picked.id, () => <String>{})
+                    .add(cls.campus);
+                rawAllocated.add((
+                  cls: cls,
+                  teacher: picked,
+                  subject: se.sub,
+                  subSubject: sp.sub,
+                  periods: sp.periods,
+                ));
+                assignedForClass += sp.periods;
+              }
+            }
+            if (assignedForClass < se.periods) {
+              remainingGaps.add(TkbCurriculumGap(
+                cls: cls,
+                subject: se.sub,
+                expectedPeriods: se.periods,
+                assignedPeriods: assignedForClass,
+              ));
+            }
+          } else {
+            final picked = pickTeacherFor(
+                  pool: pool,
+                  cls: cls,
+                  need: se.periods,
+                  overtimePass: false,
+                ) ??
+                (allowOvertimeInMainPass
+                    ? pickTeacherFor(
+                        pool: pool,
+                        cls: cls,
+                        need: se.periods,
+                        overtimePass: true,
+                      )
+                    : null);
+            if (picked != null) {
+              teacherLoads[picked.id] =
+                  (teacherLoads[picked.id] ?? 0) + se.periods;
+              teacherGradesUsed
+                  .putIfAbsent(picked.id, () => <String>{})
+                  .add(cls.grade);
+              teacherCampusesUsed
+                  .putIfAbsent(picked.id, () => <String>{})
+                  .add(cls.campus);
+              rawAllocated.add((
+                cls: cls,
+                teacher: picked,
+                subject: se.sub,
+                subSubject: picked.mainSubSubject.trim(),
+                periods: se.periods,
+              ));
+            } else {
+              remainingGaps.add(TkbCurriculumGap(
+                cls: cls,
+                subject: se.sub,
+                expectedPeriods: se.periods,
+                assignedPeriods: 0,
+              ));
+            }
+          }
+        }
+      }
+    }
+
+    // Gom nhóm rawAllocated thành TkbAssignment gọn theo (teacherId, subject, subSubject, grade, periods)
+    final grouped = <String, List<({
+      TkbClassItem cls,
+      TkbTeacherItem teacher,
+      String subject,
+      String subSubject,
+      int periods,
+    })>>{};
+    for (final item in rawAllocated) {
+      final k =
+          '${item.teacher.id}|${item.subject}|${item.subSubject}|${item.cls.grade}|${item.periods}';
+      grouped.putIfAbsent(k, () => []).add(item);
+    }
+
+    final generated = <TkbAssignment>[];
+    int seq = 0;
+    for (final list in grouped.values) {
+      final first = list.first;
+      final cIds = list.map((e) => e.cls.id).toSet().toList();
+      final gradeAllIds = classes
+          .where((c) => c.grade == first.cls.grade)
+          .map((c) => c.id)
+          .toSet();
+      final isFullGrade = gradeAllIds.isNotEmpty &&
+          cIds.length == gradeAllIds.length &&
+          cIds.every(gradeAllIds.contains);
+      generated.add(TkbAssignment(
+        id: 'main_${DateTime.now().millisecondsSinceEpoch}_${seq++}',
+        teacherId: first.teacher.id,
+        teacherName: tkbCleanTeacherName(first.teacher.name),
+        subject: first.subject,
+        subSubject: first.subSubject,
+        grade: first.cls.grade,
+        classIds: isFullGrade ? const [] : cIds,
+        periodsPerWeek: first.periods,
+      ));
+    }
+
+    return TkbMainDistributeResult(
+      generatedAssignments: generated,
+      remainingGaps: remainingGaps,
+      teacherLoads: teacherLoads,
+    );
   }
 
   /// Đối soát khung chương trình theo khối và đề xuất lấp trống 3 tầng:

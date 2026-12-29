@@ -88,7 +88,7 @@ List<String> tkbSubSubjectsFor(String subject) {
 /// Nhãn môn học gọn trên ô lưới TKB:
 /// - Nếu có phân môn -> chỉ hiện tên phân môn (VD: Vật lí, Âm nhạc, Chủ đề).
 /// - Nếu không có phân môn -> rút gọn tên môn quá dài (LS&ĐL, KHTN, GDĐP, GDTC, HĐTN).
-String tkbGridSubjectLabel(String subject, String subSubject) {
+String tkbGridSubjectLabel(String subject, [String subSubject = '']) {
   final sub = subSubject.trim();
   if (sub.isNotEmpty) return sub;
   final s = subject.trim();
@@ -330,6 +330,9 @@ class TkbTeacherItem {
   final int maxPeriodsPerDay; // 0 = theo mặc định chung
   final int maxConsecutivePeriods; // 0 = theo mặc định chung
   final String homeroomClassId;
+  final String mainSubject; // Môn dạy chính (VD: Toán, Khoa học tự nhiên...)
+  final String mainSubSubject; // Phân môn chính nếu dạy môn tích hợp (VD: Vật lí, Lịch sử...)
+  final List<String> preferredGrades; // Khối ưu tiên (VD: ['6', '7']), rỗng = mọi khối
   final List<String> crossSubjects; // Các môn có thể dạy kiêm nhiệm / dạy chéo
   final bool isPlaceholder; // true = GV giữ chỗ [Chờ GV - Tên môn]
 
@@ -343,9 +346,18 @@ class TkbTeacherItem {
     this.maxPeriodsPerDay = 0,
     this.maxConsecutivePeriods = 0,
     this.homeroomClassId = '',
+    this.mainSubject = '',
+    this.mainSubSubject = '',
+    this.preferredGrades = const [],
     this.crossSubjects = const [],
     this.isPlaceholder = false,
   });
+
+  String get mainSubjectDisplay => mainSubject.trim().isEmpty
+      ? ''
+      : (mainSubSubject.trim().isNotEmpty
+          ? '${tkbGridSubjectLabel(mainSubject)} - ${mainSubSubject.trim()}'
+          : mainSubject.trim());
 
   int get effectiveStandardPeriods =>
       standardPeriodsPerWeek > 0 ? standardPeriodsPerWeek : 19;
@@ -364,6 +376,9 @@ class TkbTeacherItem {
     int? maxPeriodsPerDay,
     int? maxConsecutivePeriods,
     String? homeroomClassId,
+    String? mainSubject,
+    String? mainSubSubject,
+    List<String>? preferredGrades,
     List<String>? crossSubjects,
     bool? isPlaceholder,
   }) {
@@ -378,6 +393,9 @@ class TkbTeacherItem {
       maxPeriodsPerDay: maxPeriodsPerDay ?? this.maxPeriodsPerDay,
       maxConsecutivePeriods: maxConsecutivePeriods ?? this.maxConsecutivePeriods,
       homeroomClassId: homeroomClassId ?? this.homeroomClassId,
+      mainSubject: mainSubject ?? this.mainSubject,
+      mainSubSubject: mainSubSubject ?? this.mainSubSubject,
+      preferredGrades: preferredGrades ?? this.preferredGrades,
       crossSubjects: crossSubjects ?? this.crossSubjects,
       isPlaceholder: isPlaceholder ?? this.isPlaceholder,
     );
@@ -393,6 +411,9 @@ class TkbTeacherItem {
         'maxPeriodsPerDay': maxPeriodsPerDay,
         'maxConsecutivePeriods': maxConsecutivePeriods,
         'homeroomClassId': homeroomClassId,
+        'mainSubject': mainSubject,
+        'mainSubSubject': mainSubSubject,
+        'preferredGrades': preferredGrades,
         'crossSubjects': crossSubjects,
         'isPlaceholder': isPlaceholder,
       };
@@ -408,6 +429,13 @@ class TkbTeacherItem {
         maxPeriodsPerDay: (j['maxPeriodsPerDay'] as num?)?.toInt() ?? 0,
         maxConsecutivePeriods: (j['maxConsecutivePeriods'] as num?)?.toInt() ?? 0,
         homeroomClassId: (j['homeroomClassId'] ?? '').toString(),
+        mainSubject: (j['mainSubject'] ?? '').toString(),
+        mainSubSubject: (j['mainSubSubject'] ?? '').toString(),
+        preferredGrades: (j['preferredGrades'] as List?)
+                ?.map((e) => e.toString())
+                .where((e) => e.trim().isNotEmpty)
+                .toList() ??
+            const [],
         crossSubjects: (j['crossSubjects'] as List?)
                 ?.map((e) => e.toString())
                 .where((e) => e.trim().isNotEmpty)
