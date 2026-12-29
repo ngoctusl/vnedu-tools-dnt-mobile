@@ -85,6 +85,22 @@ List<String> tkbSubSubjectsFor(String subject) {
   return const [];
 }
 
+/// Nhãn môn học gọn trên ô lưới TKB:
+/// - Nếu có phân môn -> chỉ hiện tên phân môn (VD: Vật lí, Âm nhạc, Chủ đề).
+/// - Nếu không có phân môn -> rút gọn tên môn quá dài (LS&ĐL, KHTN, GDĐP, GDTC, HĐTN).
+String tkbGridSubjectLabel(String subject, String subSubject) {
+  final sub = subSubject.trim();
+  if (sub.isNotEmpty) return sub;
+  final s = subject.trim();
+  final low = s.toLowerCase();
+  if (low.contains('lịch sử') && low.contains('địa')) return 'LS&ĐL';
+  if (low.contains('khoa học tự nhiên')) return 'KHTN';
+  if (low.contains('giáo dục địa phương') || low.contains('gd địa phương')) return 'GDĐP';
+  if (low.contains('giáo dục thể chất')) return 'GDTC';
+  if (low.contains('hoạt động trải nghiệm')) return 'HĐTN';
+  return s;
+}
+
 String tkbFormatSubjectDisplay(String subject, String subSubject) {
   final s = subject.trim();
   final sub = subSubject.trim();
@@ -388,7 +404,7 @@ class TkbAssignment {
 
   String get displaySubject => tkbFormatSubjectDisplay(subject, subSubject);
   /// Trên ô TKB chỉ hiển thị tên phân môn nếu có.
-  String get gridSubjectLabel => subSubject.trim().isNotEmpty ? subSubject.trim() : subject.trim();
+  String get gridSubjectLabel => tkbGridSubjectLabel(subject, subSubject);
 
   /// Số tiết/tuần/lớp áp dụng cho kì/đợt đang chọn (hỗ trợ 0 = nghỉ kì/đợt đó).
   int effectivePeriodsForTerm(String termKey) {
@@ -1113,7 +1129,7 @@ class TkbSlotEntry {
   String get timeKey => '$day|$session|$period';
   String get displaySubject => tkbFormatSubjectDisplay(subject, subSubject);
   /// Trên ô TKB chỉ hiển thị tên phân môn nếu có.
-  String get gridSubjectLabel => subSubject.trim().isNotEmpty ? subSubject.trim() : subject.trim();
+  String get gridSubjectLabel => tkbGridSubjectLabel(subject, subSubject);
 
   TkbSlotEntry copyWith({
     int? day,

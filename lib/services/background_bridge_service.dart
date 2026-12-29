@@ -436,7 +436,8 @@ class BackgroundBridgeService {
 
       final reqTimeout = (action == 'MOBILE_SDTH_SIGN_HASH' ||
               action == 'MOBILE_GADT_SIGN_SMARTCA' ||
-              action == 'MOBILE_FREE_PERIODS_SCAN')
+              action == 'MOBILE_FREE_PERIODS_SCAN' ||
+              action == 'MOBILE_TKB_AUTO_PCCM_FROM_LBG')
           ? const Duration(seconds: 360)
           : const Duration(seconds: 90);
 
