@@ -2474,6 +2474,48 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                 },
               ),
               Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Môn kiểm tra > 45 phút (tự động xếp ít nhất 1 cặp 2 tiết liền/tuần):',
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      'Theo TT 22/2021 (KT 60–90 phút): tự áp cho mọi lớp có môn >= 2 tiết/tuần mà không cần sửa tay từng dòng PCCM.',
+                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final sub in kCandidateAutoDoubleSubjects)
+                          FilterChip(
+                            label: Text(sub, style: const TextStyle(fontSize: 11.5)),
+                            selected: _constraints.autoDoubleSubjects.contains(sub),
+                            onSelected: (sel) async {
+                              final next =
+                                  List<String>.from(_constraints.autoDoubleSubjects);
+                              if (sel) {
+                                if (!next.contains(sub)) next.add(sub);
+                              } else {
+                                next.remove(sub);
+                              }
+                              setState(() => _constraints =
+                                  _constraints.copyWith(autoDoubleSubjects: next));
+                              await _persistDraft();
+                            },
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              Padding(
                 padding: const EdgeInsets.symmetric(vertical: 4),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,

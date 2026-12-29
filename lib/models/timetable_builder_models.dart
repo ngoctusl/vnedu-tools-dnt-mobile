@@ -1103,6 +1103,55 @@ bool tkbIsLightSubject(String subject, [String subSubject = '']) {
       k == 'tnxh';
 }
 
+/// Môn mặc định cần ít nhất 1 cặp 2 tiết liên tục/tuần để tổ chức kiểm tra > 45 phút (60–90p theo TT 22/2021).
+const List<String> kDefaultAutoDoubleSubjects = [
+  'Toán',
+  'Ngữ văn',
+];
+
+/// Danh sách môn gợi ý chọn nhanh cho quy tắc tự động ghép 1 cặp tiết đôi (KT > 45 phút / Thực hành).
+const List<String> kCandidateAutoDoubleSubjects = [
+  'Toán',
+  'Ngữ văn',
+  'Tiếng Việt',
+  'Tiếng Anh',
+  'Khoa học tự nhiên',
+  'Vật lí',
+  'Hóa học',
+  'Sinh học',
+  'Lịch sử và Địa lí',
+  'Lịch sử',
+  'Địa lí',
+  'Tin học',
+  'Công nghệ',
+];
+
+/// Kiểm tra một môn / phân môn có thuộc danh sách tự động cần cặp 2 tiết liền (KT > 45 phút) không.
+bool tkbMatchesDoubleExamSubject(
+  String subject,
+  String subSubject,
+  List<String> configured,
+) {
+  if (configured.isEmpty) return false;
+  final itemKey = tkbCurriculumItemKey(subject, subSubject);
+  final parentKey = tkbCanonicalSubjectKey(subject);
+  final subLow = subSubject.trim().toLowerCase();
+  for (final raw in configured) {
+    final c = raw.trim();
+    if (c.isEmpty) continue;
+    final cSubKey = tkbCanonicalSubSubjectKey(c);
+    if (cSubKey.isNotEmpty) {
+      if (itemKey == cSubKey) return true;
+      final cLow = c.toLowerCase();
+      if (subLow.isNotEmpty && subLow == cLow) return true;
+      continue;
+    }
+    final cParent = tkbCanonicalSubjectKey(c);
+    if (cParent == parentKey) return true;
+  }
+  return false;
+}
+
 /// Danh sách phân môn chuẩn để chọn riêng trong Định mức Khối.
 const List<String> kGradeCurriculumSubSubjects = [
   'KHTN - Vật lí',
@@ -1543,6 +1592,7 @@ class TkbConstraintConfig {
   final bool noSplitSameSubjectInSession; // Cấm tách rời 2 tiết cùng môn/phân môn trong cùng 1 buổi
   final bool hardCapSameSubjectPerDay; // Chặn cứng vượt tối đa tiết cùng môn/ngày/lớp
   final bool noSameSubjectBothSessions; // Cấm lặp cùng 1 môn/phân môn cả Sáng & Chiều cùng ngày (học 2 buổi)
+  final List<String> autoDoubleSubjects; // Môn kiểm tra > 45 phút tự động cần >= 1 cặp 2 tiết liên tục/tuần
 
   // --- NHÓM 6B: RÀNG BUỘC ƯU TIÊN (MỀM — TỐI ƯU CHẤT LƯỢNG TKB) ---
   final bool preferMorningForHeavySubjects; // Ưu tiên tiết 1–3 & buổi Sáng cho môn tư duy nặng
@@ -1569,6 +1619,7 @@ class TkbConstraintConfig {
     this.noSplitSameSubjectInSession = true,
     this.hardCapSameSubjectPerDay = true,
     this.noSameSubjectBothSessions = true,
+    this.autoDoubleSubjects = kDefaultAutoDoubleSubjects,
     this.preferMorningForHeavySubjects = true,
     this.avoidHeavyConsecutiveForClass = true,
     this.balanceClassDailyLoad = true,
@@ -1594,6 +1645,7 @@ class TkbConstraintConfig {
     bool? noSplitSameSubjectInSession,
     bool? hardCapSameSubjectPerDay,
     bool? noSameSubjectBothSessions,
+    List<String>? autoDoubleSubjects,
     bool? preferMorningForHeavySubjects,
     bool? avoidHeavyConsecutiveForClass,
     bool? balanceClassDailyLoad,
@@ -1627,6 +1679,7 @@ class TkbConstraintConfig {
           hardCapSameSubjectPerDay ?? this.hardCapSameSubjectPerDay,
       noSameSubjectBothSessions:
           noSameSubjectBothSessions ?? this.noSameSubjectBothSessions,
+      autoDoubleSubjects: autoDoubleSubjects ?? this.autoDoubleSubjects,
       preferMorningForHeavySubjects:
           preferMorningForHeavySubjects ?? this.preferMorningForHeavySubjects,
       avoidHeavyConsecutiveForClass:
@@ -1657,6 +1710,7 @@ class TkbConstraintConfig {
         'noSplitSameSubjectInSession': noSplitSameSubjectInSession,
         'hardCapSameSubjectPerDay': hardCapSameSubjectPerDay,
         'noSameSubjectBothSessions': noSameSubjectBothSessions,
+        'autoDoubleSubjects': autoDoubleSubjects,
         'preferMorningForHeavySubjects': preferMorningForHeavySubjects,
         'avoidHeavyConsecutiveForClass': avoidHeavyConsecutiveForClass,
         'balanceClassDailyLoad': balanceClassDailyLoad,
@@ -1689,6 +1743,13 @@ class TkbConstraintConfig {
         noSplitSameSubjectInSession: j['noSplitSameSubjectInSession'] != false,
         hardCapSameSubjectPerDay: j['hardCapSameSubjectPerDay'] != false,
         noSameSubjectBothSessions: j['noSameSubjectBothSessions'] != false,
+        autoDoubleSubjects: j.containsKey('autoDoubleSubjects')
+            ? (j['autoDoubleSubjects'] is List
+                ? (j['autoDoubleSubjects'] as List)
+                    .map((e) => e.toString())
+                    .toList()
+                : const <String>[])
+            : kDefaultAutoDoubleSubjects,
         preferMorningForHeavySubjects:
             j['preferMorningForHeavySubjects'] != false,
         avoidHeavyConsecutiveForClass:

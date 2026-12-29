@@ -1111,9 +1111,15 @@ class TimetableSolverService {
         final effectiveCampus =
             a.campus.trim().isNotEmpty ? a.campus.trim() : cls.campus;
         final isPhysical = tkbIsPhysicalSubject(a.subject);
+        final autoMinDouble = (effectivePeriods >= 2 &&
+                tkbMatchesDoubleExamSubject(
+                    a.subject, a.subSubject, constraints.autoDoubleSubjects))
+            ? 1
+            : 0;
+        final requestedDouble = max(a.doublePeriodCount, autoMinDouble);
         final doubles = (constraints.preferDoublePeriods &&
                 !(constraints.peNoSameDay && isPhysical))
-            ? a.doublePeriodCount.clamp(0, effectivePeriods ~/ 2).toInt()
+            ? requestedDouble.clamp(0, effectivePeriods ~/ 2).toInt()
             : 0;
         final singles = effectivePeriods - doubles * 2;
 
@@ -1676,6 +1682,7 @@ class TimetableSolverService {
     }
 
     int totalPenalty = 0;
+    int splitDoubleCount = 0;
     final unplacedStrict = <_TeachUnit>[];
 
     bool tryPlaceUnit(
@@ -1745,6 +1752,7 @@ class TimetableSolverService {
       }
       if (u.length == 2) {
         // Nếu không tìm được 2 tiết liền kề hợp lệ, thử tách thành 2 tiết đơn (vẫn giữ ràng buộc cứng)
+        splitDoubleCount++;
         for (int k = 0; k < 2; k++) {
           final splitUnit = _TeachUnit(
             classId: u.classId,
@@ -1783,6 +1791,11 @@ class TimetableSolverService {
     }
 
     final warnings = List<String>.from(preWarnings);
+    if (splitDoubleCount > 0) {
+      warnings.add(
+        'Có $splitDoubleCount cặp tiết đôi (KT >45p / thực hành) chưa ghép liền được do kẹt khung giờ, đã tách thành tiết đơn.',
+      );
+    }
     if (relaxedCount > 0) {
       warnings.add(
         'Đã tự động nới lỏng ràng buộc sư phạm phụ cho $relaxedCount tiết bị kẹt khung giờ (vẫn đảm bảo không trùng GV/lớp, lịch GV & y tế GDTC).',
@@ -1824,7 +1837,7 @@ class TimetableSolverService {
       totalRequestedPeriods: totalRequested,
       score: score,
       totalPenalty: totalPenalty,
-      relaxedCount: relaxedCount,
+      relaxedCount: relaxedCount + splitDoubleCount,
       warnings: warnings,
     );
   }
