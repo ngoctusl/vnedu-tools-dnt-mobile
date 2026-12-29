@@ -3335,8 +3335,20 @@ class TimetableSolverService {
         }
         // 2. Trong chế độ tăng giờ cân bằng -> ưu tiên người tăng giờ ít nhất
         if (overtimeMode && balanceOvertimeEvenly) {
-          final aOt = (teacherLoads[a.id] ?? 0) - a.effectiveStandardPeriods;
-          final bOt = (teacherLoads[b.id] ?? 0) - b.effectiveStandardPeriods;
+          final aStd = tkbComputeTeacherNorm(
+            teacher: a,
+            classes: classes,
+            assignments: existingAssignments,
+            activeTerm: activeTerm,
+          ).standardPeriods;
+          final bStd = tkbComputeTeacherNorm(
+            teacher: b,
+            classes: classes,
+            assignments: existingAssignments,
+            activeTerm: activeTerm,
+          ).standardPeriods;
+          final aOt = (teacherLoads[a.id] ?? 0) - aStd;
+          final bOt = (teacherLoads[b.id] ?? 0) - bStd;
           if (aOt != bOt) return aOt.compareTo(bOt);
         }
         // 3. Khối ưu tiên khớp lớp
@@ -3356,8 +3368,20 @@ class TimetableSolverService {
         final bSameC = (teacherCampuses[b.id]?.contains(cls.campus) ?? false) ? 0 : 1;
         if (aSameC != bSameC) return aSameC.compareTo(bSameC);
         // 6. Cân bằng tỷ lệ tải so với định mức chuẩn
-        final aRatio = (teacherLoads[a.id] ?? 0) / max(1, a.effectiveStandardPeriods);
-        final bRatio = (teacherLoads[b.id] ?? 0) / max(1, b.effectiveStandardPeriods);
+        final aStd = tkbComputeTeacherNorm(
+          teacher: a,
+          classes: classes,
+          assignments: existingAssignments,
+          activeTerm: activeTerm,
+        ).standardPeriods;
+        final bStd = tkbComputeTeacherNorm(
+          teacher: b,
+          classes: classes,
+          assignments: existingAssignments,
+          activeTerm: activeTerm,
+        ).standardPeriods;
+        final aRatio = (teacherLoads[a.id] ?? 0) / max(1, aStd);
+        final bRatio = (teacherLoads[b.id] ?? 0) / max(1, bStd);
         return aRatio.compareTo(bRatio);
       });
       return eligible.first;
@@ -3627,18 +3651,18 @@ class TimetableSolverService {
     for (final c in classes) {
       final slots = _slotsForClass(c, slotConfig);
       int usable = slots.length;
-      if (constraints.fixFlagSalute &&
+      if (slotConfig.enableChaoCo &&
           slots.any((s) =>
-              s.day == constraints.flagSaluteDay &&
-              s.session == constraints.flagSaluteSession &&
-              s.period == constraints.flagSalutePeriod)) {
+              s.day == slotConfig.chaoCoDay &&
+              s.session == slotConfig.chaoCoSession &&
+              s.period == slotConfig.chaoCoPeriod)) {
         usable--;
       }
-      if (constraints.fixClassMeeting &&
+      if (slotConfig.enableShl &&
           slots.any((s) =>
-              s.day == constraints.classMeetingDay &&
-              s.session == constraints.classMeetingSession &&
-              s.period == constraints.classMeetingPeriod)) {
+              s.day == slotConfig.shlDay &&
+              s.session == slotConfig.shlSession &&
+              s.period == slotConfig.shlPeriod)) {
         usable--;
       }
       classFrameCount[c.id] = usable < 0 ? 0 : usable;
@@ -3657,7 +3681,7 @@ class TimetableSolverService {
     for (final a in assignments) {
       final p = a.effectivePeriodsForTerm(activeTerm);
       if (p <= 0) continue;
-      if (_isRedundantFixedPccm(a, constraints)) continue;
+      if (_isRedundantFixedPccm(a, slotConfig)) continue;
       final resolved = a.resolveClasses(classes);
       final count = resolved.length;
       if (count == 0) continue;
@@ -3667,7 +3691,7 @@ class TimetableSolverService {
       if (a.teacherId.isNotEmpty) {
         teacherPeriods[a.teacherId] = (teacherPeriods[a.teacherId] ?? 0) + p * count;
       }
-      final subjNorm = tkbNormalizeSubject(a.subject);
+      final subjNorm = tkbCanonicalSubjectKey(a.subject);
       subjectPeriods[subjNorm] = (subjectPeriods[subjNorm] ?? 0) + p * count;
     }
 
@@ -3730,7 +3754,7 @@ class TimetableSolverService {
       if (r.maxConcurrent <= 0) continue;
       int demanded = 0;
       if (r.type == 'subject') {
-        final normSet = r.subjects.map(tkbNormalizeSubject).toSet();
+        final normSet = r.subjects.map(tkbCanonicalSubjectKey).toSet();
         for (final kv in subjectPeriods.entries) {
           if (normSet.contains(kv.key)) demanded += kv.value;
         }
@@ -3802,7 +3826,7 @@ class TimetableSolverService {
 
     final plans = <TkbSubstituteSlotPlan>[];
     for (final slot in affected) {
-      final subjNorm = tkbNormalizeSubject(slot.subject);
+      final subjNorm = tkbCanonicalSubjectKey(slot.subject);
       final targetCampus = slot.campus.isNotEmpty
           ? slot.campus
           : (classById[slot.classId]?.campus ?? '');
@@ -3837,9 +3861,9 @@ class TimetableSolverService {
         if (blockedDept) continue;
 
         final sameMain = t.mainSubject.isNotEmpty &&
-            tkbNormalizeSubject(t.mainSubject) == subjNorm;
+            tkbCanonicalSubjectKey(t.mainSubject) == subjNorm;
         final crossMatch = !sameMain &&
-            t.crossSubjects.any((cs) => tkbNormalizeSubject(cs) == subjNorm);
+            t.crossSubjects.any((cs) => tkbCanonicalSubjectKey(cs) == subjNorm);
         final tCampuses =
             sessionCampusByTeacher['${t.id}|${slot.session}'] ?? const <String>{};
         final sameCampus = targetCampus.isNotEmpty && tCampuses.contains(targetCampus);
@@ -4079,6 +4103,87 @@ class TimetableSolverService {
       classDiffs: classDiffs,
       teacherDiffs: teacherDiffs,
       zaloSummaryText: sb.toString().trim(),
+    );
+  }
+
+  // =========================================================================
+  // TỰ NHẶT BGH, TỔ TRƯỞNG, TỔ PHÓ TỪ DỮ LIỆU VNEDU & PCCM
+  // =========================================================================
+
+  static ({
+    List<TkbTeacherItem> updatedTeachers,
+    List<String> managerIds,
+    int bghCount,
+    int headCount,
+    int deputyCount,
+  }) autoDetectSchoolRoles({
+    required List<TkbTeacherItem> teachers,
+    required List<TkbClassItem> classes,
+    required List<TkbAssignment> assignments,
+    required List<String> existingManagerIds,
+    String activeTerm = 'hk1',
+  }) {
+    final loadByTeacher = <String, int>{};
+    for (final a in assignments) {
+      if (a.teacherId.isEmpty) continue;
+      final p = a.effectivePeriodsForTerm(activeTerm);
+      if (p <= 0) continue;
+      final cnt = a.resolveClasses(classes).length;
+      loadByTeacher[a.teacherId] = (loadByTeacher[a.teacherId] ?? 0) + p * cnt;
+    }
+
+    final managerSet = Set<String>.from(existingManagerIds);
+    int bghCnt = 0;
+    int headCnt = 0;
+    int depCnt = 0;
+
+    final updated = teachers.map((t) {
+      if (t.isPlaceholder) return t;
+      String role = t.schoolRole;
+
+      // 1. Nếu đã có chức vụ từ vnEdu hoặc đã chọn tay -> giữ nguyên
+      if (role.isEmpty) {
+        final raw = '${t.name} ${t.department}'.toLowerCase();
+        if (raw.contains('phó hiệu trưởng') || raw.contains(' pht')) {
+          role = 'vice_principal';
+        } else if (raw.contains('hiệu trưởng') || raw.contains(' ht ')) {
+          role = 'principal';
+        } else if (raw.contains('tổ trưởng')) {
+          role = 'dept_head';
+        } else if (raw.contains('tổ phó')) {
+          role = 'dept_deputy';
+        }
+      }
+
+      // 2. Suy luận dự phòng từ số tiết PCCM & định mức (nếu vnEdu không trả chức vụ):
+      // Hiệu trưởng dạy 2t/tuần, Phó HT dạy 4t/tuần (Điều 8 TT 05/2025)
+      if (role.isEmpty) {
+        final load = loadByTeacher[t.id] ?? 0;
+        if (t.standardPeriodsPerWeek == 2 || (load > 0 && load <= 2)) {
+          role = 'principal';
+        } else if (t.standardPeriodsPerWeek == 4 || (load >= 3 && load <= 4)) {
+          role = 'vice_principal';
+        }
+      }
+
+      if (role == 'principal' || role == 'vice_principal') {
+        managerSet.add(t.id);
+        bghCnt++;
+      } else if (role == 'dept_head') {
+        headCnt++;
+      } else if (role == 'dept_deputy') {
+        depCnt++;
+      }
+
+      return role != t.schoolRole ? t.copyWith(schoolRole: role) : t;
+    }).toList();
+
+    return (
+      updatedTeachers: updated,
+      managerIds: managerSet.toList(),
+      bghCount: bghCnt,
+      headCount: headCnt,
+      deputyCount: depCnt,
     );
   }
 }

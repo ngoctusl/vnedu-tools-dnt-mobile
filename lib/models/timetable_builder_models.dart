@@ -14,7 +14,7 @@ const List<String> kDefaultVnEduSubjects = [
   'Nghệ thuật (Âm nhạc)',
   'Nghệ thuật (Mĩ thuật)',
   'Hoạt động trải nghiệm',
-  'Nội dung GD địa phương',
+  'GDĐP',
   'Vật lí',
   'Hóa học',
   'Sinh học',
@@ -83,9 +83,8 @@ const Map<String, List<String>> kIntegratedSubSubjects = {
   'Khoa học tự nhiên': ['Vật lí', 'Hóa học', 'Sinh học'],
   'Lịch sử và Địa lí': ['Lịch sử', 'Địa lí'],
   'Nghệ thuật': ['Âm nhạc', 'Mĩ thuật'],
-  'Hoạt động trải nghiệm': ['Chủ đề', 'Sinh hoạt dưới cờ', 'Sinh hoạt lớp'],
+  'Hoạt động trải nghiệm': ['Sinh hoạt dưới cờ', 'Sinh hoạt lớp'],
   'Hoạt động trải nghiệm, hướng nghiệp': [
-    'Chủ đề',
     'Sinh hoạt dưới cờ',
     'Sinh hoạt lớp',
   ],
@@ -116,29 +115,38 @@ List<String> tkbSubSubjectsFor(String subject) {
 /// - Nếu không có phân môn -> rút gọn tên môn quá dài (LS&ĐL, KHTN, GDĐP, GDTC, HĐTN).
 String tkbGridSubjectLabel(String subject, [String subSubject = '']) {
   final sub = subSubject.trim();
-  if (sub.isNotEmpty) return sub;
+  final subLow = sub.toLowerCase();
+  if (sub.isNotEmpty && subLow != 'chủ đề') return sub;
   final s = subject.trim();
   final low = s.toLowerCase();
   if (low.contains('lịch sử') && low.contains('địa')) return 'LS&ĐL';
   if (low.contains('khoa học tự nhiên')) return 'KHTN';
-  if (low.contains('giáo dục địa phương') || low.contains('gd địa phương')) return 'GDĐP';
+  if (low.contains('địa phương') || low == 'gdđp' || low == 'gddp') return 'GDĐP';
   if (low.contains('giáo dục thể chất')) return 'GDTC';
-  if (low.contains('hoạt động trải nghiệm')) return 'HĐTN';
+  if (low.contains('hoạt động trải nghiệm') || low.startsWith('hđtn')) {
+    return 'HĐTN, HN';
+  }
   return s;
 }
 
 String tkbFormatSubjectDisplay(String subject, String subSubject) {
   final s = subject.trim();
   final sub = subSubject.trim();
-  if (sub.isEmpty) return s;
   final lower = s.toLowerCase();
+  if (lower.contains('hoạt động trải nghiệm') || lower.startsWith('hđtn')) {
+    if (sub.isEmpty || sub.toLowerCase() == 'chủ đề') return 'HĐTN, HN';
+  }
+  if (lower.contains('địa phương') || lower == 'gdđp' || lower == 'gddp') {
+    return sub.isEmpty ? 'GDĐP' : 'GDĐP ($sub)';
+  }
+  if (sub.isEmpty) return s;
   String shortParent = s;
   if (lower.contains('khoa học tự nhiên') || lower == 'khtn') {
     shortParent = 'KHTN';
   } else if (lower.contains('lịch sử') && lower.contains('địa')) {
     shortParent = 'LS&ĐL';
   } else if (lower.contains('hoạt động trải nghiệm') || lower.startsWith('hđtn')) {
-    shortParent = 'HĐTN';
+    shortParent = 'HĐTN, HN';
   } else if (lower == 'nghệ thuật') {
     shortParent = 'NT';
   }
@@ -169,8 +177,8 @@ const List<Map<String, dynamic>> kGdpt2018ThcsTermPresets = [
   {'subject': 'Giáo dục thể chất', 'subSubject': '', 'hk1': 2, 'hk2': 2},
   {'subject': 'Nghệ thuật', 'subSubject': 'Âm nhạc', 'hk1': 1, 'hk2': 1},
   {'subject': 'Nghệ thuật', 'subSubject': 'Mĩ thuật', 'hk1': 1, 'hk2': 1},
-  {'subject': 'Nội dung GD địa phương', 'subSubject': '', 'hk1': 1, 'hk2': 1},
-  {'subject': 'Hoạt động trải nghiệm', 'subSubject': 'Chủ đề', 'hk1': 1, 'hk2': 1},
+  {'subject': 'GDĐP', 'subSubject': '', 'hk1': 1, 'hk2': 1},
+  {'subject': 'Hoạt động trải nghiệm', 'subSubject': '', 'hk1': 1, 'hk2': 1},
 ];
 
 /// Loại bỏ đuôi tên tài khoản vnEdu (VD: " - muonghai8589_gmail.com") khỏi họ tên GV.
@@ -335,7 +343,7 @@ class TkbClassItem {
 }
 
 const List<String> kCommonCrossSubjects = [
-  'Nội dung GD địa phương',
+  'GDĐP',
   'Hoạt động trải nghiệm',
   'GDCD',
   'Tin học',
@@ -354,6 +362,7 @@ class TkbTeacherItem {
   final int standardPeriodsPerWeek; // 0 = tự động theo cấp học TT 05/2025 (TH:23, THCS:19, THPT:17); >0 = định mức riêng (GVCN/BGH/kiêm nhiệm)
   final int maxPeriodsPerWeek; // Trần tối đa (tăng giờ), 0 = tự tính (chuẩn + 4, không quá +50% TT 05/2025)
   final String appointedLevel; // '' (Tự động) | 'th' (Tiểu học 23t) | 'thcs' (THCS 19t) | 'thpt' (THPT 17t)
+  final String schoolRole; // '' (GV) | 'principal' (Hiệu trưởng 2t) | 'vice_principal' (Phó HT 4t) | 'dept_head' (Tổ trưởng -3t) | 'dept_deputy' (Tổ phó -1t)
   final int maxPeriodsPerDay; // 0 = theo mặc định chung
   final int maxConsecutivePeriods; // 0 = theo mặc định chung
   final String homeroomClassId;
@@ -371,6 +380,7 @@ class TkbTeacherItem {
     this.standardPeriodsPerWeek = 0,
     this.maxPeriodsPerWeek = 0,
     this.appointedLevel = '',
+    this.schoolRole = '',
     this.maxPeriodsPerDay = 0,
     this.maxConsecutivePeriods = 0,
     this.homeroomClassId = '',
@@ -387,16 +397,24 @@ class TkbTeacherItem {
           ? '${tkbGridSubjectLabel(mainSubject)} - ${mainSubSubject.trim()}'
           : mainSubject.trim());
 
+  bool get isBghRole =>
+      schoolRole == 'principal' || schoolRole == 'vice_principal';
+
   int get effectiveStandardPeriods {
     if (standardPeriodsPerWeek > 0) return standardPeriodsPerWeek;
+    if (schoolRole == 'principal') return 2;
+    if (schoolRole == 'vice_principal') return 4;
+    int base = 19;
     if (appointedLevel.isNotEmpty) {
-      return tkbStandardPeriodsForLevel(appointedLevel);
-    }
-    if (preferredGrades.isNotEmpty) {
-      return tkbStandardPeriodsForLevel(
+      base = tkbStandardPeriodsForLevel(appointedLevel);
+    } else if (preferredGrades.isNotEmpty) {
+      base = tkbStandardPeriodsForLevel(
           tkbSchoolLevelFromGrade(preferredGrades.first));
     }
-    return 19;
+    if (schoolRole == 'dept_head') base -= 3;
+    if (schoolRole == 'dept_deputy') base -= 1;
+    if (homeroomClassId.isNotEmpty) base -= 4;
+    return base.clamp(2, 30).toInt();
   }
 
   /// Trần tăng giờ tối đa theo Khoản 2 Điều 3 TT 05/2025/TT-BGDĐT (không quá +50%/tuần).
@@ -416,6 +434,7 @@ class TkbTeacherItem {
     int? standardPeriodsPerWeek,
     int? maxPeriodsPerWeek,
     String? appointedLevel,
+    String? schoolRole,
     int? maxPeriodsPerDay,
     int? maxConsecutivePeriods,
     String? homeroomClassId,
@@ -434,6 +453,7 @@ class TkbTeacherItem {
           standardPeriodsPerWeek ?? this.standardPeriodsPerWeek,
       maxPeriodsPerWeek: maxPeriodsPerWeek ?? this.maxPeriodsPerWeek,
       appointedLevel: appointedLevel ?? this.appointedLevel,
+      schoolRole: schoolRole ?? this.schoolRole,
       maxPeriodsPerDay: maxPeriodsPerDay ?? this.maxPeriodsPerDay,
       maxConsecutivePeriods: maxConsecutivePeriods ?? this.maxConsecutivePeriods,
       homeroomClassId: homeroomClassId ?? this.homeroomClassId,
@@ -453,6 +473,7 @@ class TkbTeacherItem {
         'standardPeriodsPerWeek': standardPeriodsPerWeek,
         'maxPeriodsPerWeek': maxPeriodsPerWeek,
         'appointedLevel': appointedLevel,
+        'schoolRole': schoolRole,
         'maxPeriodsPerDay': maxPeriodsPerDay,
         'maxConsecutivePeriods': maxConsecutivePeriods,
         'homeroomClassId': homeroomClassId,
@@ -472,6 +493,7 @@ class TkbTeacherItem {
             (j['standardPeriodsPerWeek'] as num?)?.toInt() ?? 0,
         maxPeriodsPerWeek: (j['maxPeriodsPerWeek'] as num?)?.toInt() ?? 0,
         appointedLevel: (j['appointedLevel'] ?? '').toString(),
+        schoolRole: (j['schoolRole'] ?? '').toString(),
         maxPeriodsPerDay: (j['maxPeriodsPerDay'] as num?)?.toInt() ?? 0,
         maxConsecutivePeriods: (j['maxConsecutivePeriods'] as num?)?.toInt() ?? 0,
         homeroomClassId: (j['homeroomClassId'] ?? '').toString(),
@@ -1183,7 +1205,7 @@ const List<String> kGradeCurriculumSubSubjects = [
   'Nghệ thuật - Mĩ thuật',
   'Tin học và Công nghệ - Tin học',
   'Tin học và Công nghệ - Công nghệ',
-  'HĐTN - Chủ đề',
+  'HĐTN, HN',
 ];
 
 /// Chuẩn hóa tên phân môn (nếu là phân môn cụ thể) về khóa dạng 'parent::sub', ngược lại rỗng.
@@ -1281,7 +1303,7 @@ String tkbCurriculumItemKey(String subject, [String subSubject = '']) {
     case 'nghethuat::mithuat':
       return (subject: 'Nghệ thuật', subSubject: 'Mĩ thuật');
     case 'hdtn::chude':
-      return (subject: 'Hoạt động trải nghiệm', subSubject: 'Chủ đề');
+      return (subject: 'Hoạt động trải nghiệm', subSubject: '');
     case 'hdtn::chaoco':
       return (subject: 'Hoạt động trải nghiệm', subSubject: 'Chào cờ');
     case 'hdtn::shl':
@@ -1447,7 +1469,7 @@ class TkbGradeCurriculumRule {
           'Giáo dục thể chất': 2,
           'Nghệ thuật - Âm nhạc': 1,
           'Nghệ thuật - Mĩ thuật': 1,
-          'HĐTN - Chủ đề': 1,
+          'HĐTN, HN': 1,
         },
       );
     }
@@ -1466,7 +1488,7 @@ class TkbGradeCurriculumRule {
           'Giáo dục thể chất': 2,
           'Nghệ thuật - Âm nhạc': 1,
           'Nghệ thuật - Mĩ thuật': 1,
-          'HĐTN - Chủ đề': 1,
+          'HĐTN, HN': 1,
         },
       );
     }
@@ -1487,7 +1509,7 @@ class TkbGradeCurriculumRule {
           'Giáo dục thể chất': 2,
           'Nghệ thuật - Âm nhạc': 1,
           'Nghệ thuật - Mĩ thuật': 1,
-          'HĐTN - Chủ đề': 1,
+          'HĐTN, HN': 1,
         },
       );
     }
@@ -1501,8 +1523,8 @@ class TkbGradeCurriculumRule {
         'Lịch sử': 2, // 52 tiết/năm: HK1 2t, HK2 1t
         'Giáo dục thể chất': 2,
         'Giáo dục quốc phòng và an ninh': 1,
-        'Nội dung GD địa phương': 1,
-        'HĐTN - Chủ đề': 1,
+        'GDĐP': 1,
+        'HĐTN, HN': 1,
         // 4 môn lựa chọn mặc định (2t/môn - tùy chỉnh theo tổ hợp lớp)
         'Vật lí': 2,
         'Hóa học': 2,
@@ -1537,8 +1559,8 @@ class TkbGradeCurriculumRule {
       'Giáo dục thể chất': 2,
       'Nghệ thuật - Âm nhạc': 1,
       'Nghệ thuật - Mĩ thuật': 1,
-      'Nội dung GD địa phương': 1,
-      'HĐTN - Chủ đề': 1,
+      'GDĐP': 1,
+      'HĐTN, HN': 1,
     };
     final hk2 = Map<String, int>.from(base)
       ..['KHTN - Vật lí'] = 1
@@ -2345,24 +2367,35 @@ TkbTeacherNormInfo tkbComputeTeacherNorm({
     if (effectiveLevel.isEmpty) effectiveLevel = 'thcs';
   }
 
-  final levelStd = tkbStandardPeriodsForLevel(effectiveLevel);
-  // Tôn trọng định mức tùy chỉnh của GV (VD: Hiệu trưởng 2t, Phó HT 4t, GVCN giảm 4t, Tổ trưởng giảm 3t)
-  // Lưu ý: nếu GV cũ từng lưu mặc định cứng 19t nhưng hiện đang dạy 100% Tiểu học (23t) hoặc THPT (17t)
-  // và chưa chọn cấp chức danh riêng, vẫn tự động nâng/hạ theo cấp học để không bị tính sai định mức!
+  int levelStd = tkbStandardPeriodsForLevel(effectiveLevel);
+  if (teacher.schoolRole == 'principal') {
+    levelStd = 2; // Điều 8 TT 05/2025: Hiệu trưởng 2 tiết/tuần
+  } else if (teacher.schoolRole == 'vice_principal') {
+    levelStd = 4; // Điều 8 TT 05/2025: Phó Hiệu trưởng 4 tiết/tuần
+  } else {
+    if (teacher.schoolRole == 'dept_head') levelStd -= 3; // Khoản 3 Điều 9: Tổ trưởng -3t
+    if (teacher.schoolRole == 'dept_deputy') levelStd -= 1; // Khoản 3 Điều 9: Tổ phó -1t
+    if (teacher.homeroomClassId.isNotEmpty) levelStd -= 4; // Khoản 1 Điều 9: GVCN -4t
+    if (levelStd < 2) levelStd = 2;
+  }
   final bool legacyHardcoded19 = teacher.standardPeriodsPerWeek == 19 &&
       !isExplicitLevel &&
       !isMultiLevel &&
-      (effectiveLevel == 'th' || effectiveLevel == 'thpt');
+      (effectiveLevel == 'th' || effectiveLevel == 'thpt' || teacher.schoolRole.isNotEmpty);
   final bool isCustomStandard =
       teacher.standardPeriodsPerWeek > 0 && !legacyHardcoded19;
   final int standardPeriods =
       isCustomStandard ? teacher.standardPeriodsPerWeek : levelStd;
-  final int legalMaxPeriods = (standardPeriods * 1.5).floor();
+  final int legalMaxPeriods = teacher.isBghRole
+      ? (standardPeriods + 4)
+      : (standardPeriods * 1.5).floor();
   final int softOvertimeCap = teacher.maxPeriodsPerWeek > 0
       ? teacher.maxPeriodsPerWeek
-      : (standardPeriods + 4)
-          .clamp(standardPeriods, legalMaxPeriods)
-          .toInt();
+      : (teacher.isBghRole
+          ? standardPeriods
+          : (standardPeriods + 4)
+              .clamp(standardPeriods, legalMaxPeriods)
+              .toInt());
 
   return TkbTeacherNormInfo(
     effectiveLevel: effectiveLevel,
@@ -2374,4 +2407,19 @@ TkbTeacherNormInfo tkbComputeTeacherNorm({
     legalMaxPeriods: legalMaxPeriods,
     periodsByLevel: periodsByLevel,
   );
+}
+
+String tkbSchoolRoleLabel(String role) {
+  switch (role) {
+    case 'principal':
+      return 'Hiệu trưởng';
+    case 'vice_principal':
+      return 'Phó HT';
+    case 'dept_head':
+      return 'Tổ trưởng';
+    case 'dept_deputy':
+      return 'Tổ phó';
+    default:
+      return '';
+  }
 }

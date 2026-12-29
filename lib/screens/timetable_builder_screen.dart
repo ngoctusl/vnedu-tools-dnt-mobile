@@ -235,6 +235,9 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           department: (m['department'] ?? prev?.department ?? '').toString(),
           standardPeriodsPerWeek: prev?.standardPeriodsPerWeek ?? 0,
           appointedLevel: prev?.appointedLevel ?? '',
+          schoolRole: (m['schoolRole'] ?? '').toString().trim().isNotEmpty
+              ? (m['schoolRole'] ?? '').toString().trim()
+              : (prev?.schoolRole ?? ''),
           maxPeriodsPerWeek: prev?.maxPeriodsPerWeek ?? 0,
           maxPeriodsPerDay: prev?.maxPeriodsPerDay ?? 0,
           maxConsecutivePeriods: prev?.maxConsecutivePeriods ?? 0,
@@ -278,7 +281,19 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
 
       setState(() {
         if (parsedClasses.isNotEmpty) _classes = parsedClasses;
-        if (parsedTeachers.isNotEmpty) _teachers = parsedTeachers;
+        if (parsedTeachers.isNotEmpty) {
+          _teachers = parsedTeachers;
+          final autoBgh = parsedTeachers
+              .where((t) => t.isBghRole)
+              .map((t) => t.id)
+              .toSet();
+          if (autoBgh.isNotEmpty) {
+            final mergedMgr = {..._constraints.managerTeacherIds, ...autoBgh};
+            _constraints = _constraints.copyWith(
+              managerTeacherIds: mergedMgr.toList(),
+            );
+          }
+        }
         _subjects = subjectSet.toList();
         if (_assignments.isEmpty && parsedPccm.isNotEmpty) {
           _assignments = parsedPccm;
@@ -539,10 +554,12 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
         : (format == 'pdf' ? 'PDF (.pdf)' : 'Word (.docx)');
     final scope = await showModalBottomSheet<String>(
       context: context,
+      isScrollControlled: true,
       useSafeArea: true,
-      builder: (ctx) => Padding(
-        padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-        child: Column(
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -596,6 +613,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           ],
         ),
       ),
+    ),
     );
     if (scope == null) return;
 
@@ -668,15 +686,20 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     void addSub(String raw) {
       final t = raw.trim();
       if (t.isEmpty) return;
-      final norm = tkbNormalizeSubject(t);
+      final norm = tkbCanonicalSubjectKey(t);
       if (seen.add(norm)) out.add(t);
     }
     for (final a in _assignments) {
       addSub(a.subject);
     }
     for (final gc in _gradeCurricula) {
-      for (final item in gc.items) {
-        addSub(item.subject);
+      for (final k in gc.subjectPeriods.keys) {
+        addSub(tkbSplitCurriculumLabel(k).subject);
+      }
+      for (final tm in gc.subjectPeriodsByTerm.values) {
+        for (final k in tm.keys) {
+          addSub(tkbSplitCurriculumLabel(k).subject);
+        }
       }
     }
     for (final s in _subjects) {
@@ -1602,28 +1625,33 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                         TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 4),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      for (final sub in <String>{
-                        ...kCommonCrossSubjects,
-                        ..._allSelectableSubjects,
-                      })
-                        FilterChip(
-                          label: Text(tkbGridSubjectLabel(sub),
-                              style: const TextStyle(fontSize: 11.5)),
-                          visualDensity: VisualDensity.compact,
-                          selected: crossSubs.contains(sub),
-                          onSelected: (v) => setD(() {
-                            if (v) {
-                              crossSubs.add(sub);
-                            } else {
-                              crossSubs.remove(sub);
-                            }
-                          }),
-                        ),
-                    ],
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 150),
+                    child: SingleChildScrollView(
+                      child: Wrap(
+                        spacing: 6,
+                        runSpacing: 4,
+                        children: [
+                          for (final sub in <String>{
+                            ...kCommonCrossSubjects,
+                            ..._allSelectableSubjects,
+                          })
+                            FilterChip(
+                              label: Text(tkbGridSubjectLabel(sub),
+                                  style: const TextStyle(fontSize: 11.5)),
+                              visualDensity: VisualDensity.compact,
+                              selected: crossSubs.contains(sub),
+                              onSelected: (v) => setD(() {
+                                if (v) {
+                                  crossSubs.add(sub);
+                                } else {
+                                  crossSubs.remove(sub);
+                                }
+                              }),
+                            ),
+                        ],
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -2770,31 +2798,50 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                       style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
                     ),
                     const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 6,
-                      runSpacing: 6,
+                    Row(
                       children: [
-                        for (final sub in <String>{
-                          ...kCandidateAutoDoubleSubjects,
-                          ..._allSelectableSubjects,
-                          ..._constraints.autoDoubleSubjects,
-                        })
-                          FilterChip(
-                            label: Text(sub, style: const TextStyle(fontSize: 11.5)),
-                            selected: _constraints.autoDoubleSubjects.contains(sub),
-                            onSelected: (sel) async {
-                              final next =
-                                  List<String>.from(_constraints.autoDoubleSubjects);
-                              if (sel) {
-                                if (!next.contains(sub)) next.add(sub);
-                              } else {
-                                next.remove(sub);
-                              }
-                              setState(() => _constraints =
-                                  _constraints.copyWith(autoDoubleSubjects: next));
-                              await _persistDraft();
-                            },
+                        Expanded(
+                          child: _constraints.autoDoubleSubjects.isEmpty
+                              ? Text(
+                                  'Chưa chọn môn nào',
+                                  style: TextStyle(
+                                      fontSize: 11.5, color: cs.onSurfaceVariant),
+                                )
+                              : Wrap(
+                                  spacing: 5,
+                                  runSpacing: 4,
+                                  children: [
+                                    for (final sub in _constraints.autoDoubleSubjects)
+                                      InputChip(
+                                        label: Text(sub,
+                                            style: const TextStyle(fontSize: 11)),
+                                        visualDensity: VisualDensity.compact,
+                                        onDeleted: () async {
+                                          final next = List<String>.from(
+                                              _constraints.autoDoubleSubjects)
+                                            ..remove(sub);
+                                          setState(() => _constraints =
+                                              _constraints.copyWith(
+                                                  autoDoubleSubjects: next));
+                                          await _persistDraft();
+                                        },
+                                      ),
+                                  ],
+                                ),
+                        ),
+                        const SizedBox(width: 8),
+                        FilledButton.tonalIcon(
+                          style: FilledButton.styleFrom(
+                            visualDensity: VisualDensity.compact,
+                            padding: const EdgeInsets.symmetric(horizontal: 10),
                           ),
+                          onPressed: _showAutoDoubleSubjectsPickerSheet,
+                          icon: const Icon(Icons.checklist_rounded, size: 16),
+                          label: Text(
+                            'Chọn môn (${_constraints.autoDoubleSubjects.length})',
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                        ),
                       ],
                     ),
                   ],
@@ -3062,18 +3109,56 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                   await _persistDraft();
                 },
               ),
-              if (_constraints.avoidFirstLastForManagers)
-                Align(
-                  alignment: Alignment.centerRight,
-                  child: FilledButton.tonalIcon(
-                    onPressed: _showSelectManagersDialog,
-                    icon: const Icon(Icons.manage_accounts_rounded, size: 17),
-                    label: Text(
-                      'Chọn BGH (${_constraints.managerTeacherIds.length} GV)',
-                      style: const TextStyle(fontSize: 12),
+              Align(
+                alignment: Alignment.centerRight,
+                child: Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  alignment: WrapAlignment.end,
+                  children: [
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(horizontal: 10),
+                      ),
+                      onPressed: () async {
+                        final detected =
+                            TimetableSolverService.autoDetectSchoolRoles(
+                          teachers: _teachers,
+                          classes: _classes,
+                          assignments: _assignments,
+                          existingManagerIds: _constraints.managerTeacherIds,
+                          activeTerm: _activeTerm,
+                        );
+                        setState(() {
+                          _teachers = detected.updatedTeachers;
+                          _constraints = _constraints.copyWith(
+                            managerTeacherIds: detected.managerIds,
+                          );
+                        });
+                        await _persistDraft();
+                        _toast(
+                          'Đã tự nhặt: ${detected.bghCount} BGH, ${detected.headCount} Tổ trưởng, ${detected.deputyCount} Tổ phó.',
+                        );
+                      },
+                      icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                      label: const Text(
+                        'Tự nhặt BGH / TT / TP',
+                        style: TextStyle(fontSize: 11.5),
+                      ),
                     ),
-                  ),
+                    if (_constraints.avoidFirstLastForManagers)
+                      FilledButton.tonalIcon(
+                        onPressed: _showSelectManagersDialog,
+                        icon: const Icon(Icons.manage_accounts_rounded, size: 17),
+                        label: Text(
+                          'Chọn BGH (${_constraints.managerTeacherIds.length} GV)',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                  ],
                 ),
+              ),
               SwitchListTile(
                 dense: true,
                 contentPadding: EdgeInsets.zero,
@@ -3143,6 +3228,143 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     );
   }
 
+  Future<void> _showAutoDoubleSubjectsPickerSheet() async {
+    final allSubs = <String>{
+      ...kCandidateAutoDoubleSubjects,
+      ..._allSelectableSubjects,
+      ..._constraints.autoDoubleSubjects,
+    }.toList();
+    final selected = Set<String>.from(_constraints.autoDoubleSubjects);
+    String query = '';
+
+    final saved = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) {
+          final filtered = query.trim().isEmpty
+              ? allSubs
+              : allSubs
+                  .where((s) =>
+                      s.toLowerCase().contains(query.trim().toLowerCase()))
+                  .toList();
+          final allChecked =
+              allSubs.isNotEmpty && allSubs.every((s) => selected.contains(s));
+          return Padding(
+            padding: EdgeInsets.fromLTRB(
+              16,
+              14,
+              16,
+              MediaQuery.of(ctx).viewInsets.bottom + 16,
+            ),
+            child: SizedBox(
+              height: MediaQuery.of(ctx).size.height * 0.72,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      const Expanded(
+                        child: Text(
+                          'Chọn môn cần 2 tiết liên tục (KT > 45p)',
+                          style: TextStyle(
+                              fontSize: 15, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(ctx, false),
+                      ),
+                    ],
+                  ),
+                  TextField(
+                    decoration: const InputDecoration(
+                      hintText: 'Tìm nhanh môn học...',
+                      prefixIcon: Icon(Icons.search_rounded, size: 18),
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    onChanged: (v) => setS(() => query = v),
+                  ),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Text(
+                        'Đã chọn ${selected.length}/${allSubs.length} môn',
+                        style: const TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      const Spacer(),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(
+                          visualDensity: VisualDensity.compact,
+                          padding: const EdgeInsets.symmetric(horizontal: 8),
+                        ),
+                        onPressed: () => setS(() {
+                          if (allChecked) {
+                            selected.clear();
+                          } else {
+                            selected.addAll(allSubs);
+                          }
+                        }),
+                        icon: Icon(
+                          allChecked
+                              ? Icons.deselect_rounded
+                              : Icons.select_all_rounded,
+                          size: 16,
+                        ),
+                        label: Text(
+                          allChecked ? 'Bỏ chọn tất cả' : 'Chọn tất cả',
+                          style: const TextStyle(
+                              fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const Divider(height: 6),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: filtered.length,
+                      itemBuilder: (_, i) {
+                        final sub = filtered[i];
+                        return CheckboxListTile(
+                          dense: true,
+                          value: selected.contains(sub),
+                          title: Text(sub, style: const TextStyle(fontSize: 13)),
+                          onChanged: (v) => setS(() {
+                            if (v == true) {
+                              selected.add(sub);
+                            } else {
+                              selected.remove(sub);
+                            }
+                          }),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton(
+                      onPressed: () => Navigator.pop(ctx, true),
+                      child: const Text('Lưu danh sách môn'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+    if (saved == true) {
+      setState(() => _constraints =
+          _constraints.copyWith(autoDoubleSubjects: selected.toList()));
+      await _persistDraft();
+    }
+  }
+
   Future<void> _showSelectManagersDialog() async {
     final selected = Set<String>.from(_constraints.managerTeacherIds);
     final realTeachers =
@@ -3159,7 +3381,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           ),
           content: SizedBox(
             width: double.maxFinite,
-            height: 360,
+            height: (MediaQuery.of(ctx).size.height * 0.52).clamp(220.0, 380.0).toDouble(),
             child: realTeachers.isEmpty
                 ? const Center(child: Text('Chưa có danh sách giáo viên.'))
                 : ListView.builder(
@@ -3222,7 +3444,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
               style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
           content: SizedBox(
             width: double.maxFinite,
-            height: 390,
+            height: (MediaQuery.of(ctx).size.height * 0.56).clamp(240.0, 420.0).toDouble(),
             child: realTeachers.isEmpty
                 ? const Center(child: Text('Chưa có danh sách giáo viên.'))
                 : Column(
@@ -3643,50 +3865,179 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+          padding: const EdgeInsets.fromLTRB(10, 6, 10, 4),
           child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.icon(
+              // Hàng 1 gọn gàng: Cuộn ngang mọi nút thao tác nhanh -> không bao giờ chiếm hết màn hình!
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    FilledButton.icon(
                       style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(vertical: 11),
+                        visualDensity: VisualDensity.compact,
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 12, vertical: 8),
                         shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                          borderRadius: BorderRadius.circular(10),
                         ),
                       ),
                       onPressed: _solving ? null : _runAutoSolve,
                       icon: _solving
                           ? const SizedBox(
-                              width: 16,
-                              height: 16,
+                              width: 14,
+                              height: 14,
                               child: CircularProgressIndicator(
                                 strokeWidth: 2,
                                 color: Colors.white,
                               ),
                             )
-                          : const Icon(Icons.auto_awesome_rounded, size: 18),
+                          : const Icon(Icons.auto_awesome_rounded, size: 16),
                       label: Text(
                         _solving
-                            ? 'Đang tối ưu TKB...'
-                            : 'Xếp TKB tự động (${_assignments.length} PCCM)',
+                            ? 'Đang xếp...'
+                            : (_entries.isEmpty
+                                ? 'Xếp TKB tự động (${_assignments.length} PCCM)'
+                                : 'Xếp lại'),
                         style: const TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w800),
+                            fontSize: 12, fontWeight: FontWeight.w800),
                       ),
                     ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              Row(
-                children: [
-                  if (_gradeCurricula.isEmpty)
-                    Expanded(
-                      child: OutlinedButton.icon(
+                    const SizedBox(width: 6),
+                    if (_entries.isNotEmpty) ...[
+                      _tinyTag(
+                        '$_lastScore% ($_lastPlaced/$_lastRequested)',
+                        _lastScore >= 95
+                            ? const Color(0xFF059669)
+                            : const Color(0xFFD97706),
+                      ),
+                      const SizedBox(width: 6),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: _showBghAuditSheet,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF0284C7).withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                                color: const Color(0xFF0284C7)
+                                    .withValues(alpha: 0.4)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.fact_check_rounded,
+                                  size: 13.5, color: Color(0xFF0284C7)),
+                              SizedBox(width: 4),
+                              Text(
+                                'Thẩm định',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0284C7),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: _showSubstituteFinderSheet,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF7C3AED).withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                                color: const Color(0xFF7C3AED)
+                                    .withValues(alpha: 0.4)),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.person_add_alt_1_rounded,
+                                  size: 13.5, color: Color(0xFF7C3AED)),
+                              SizedBox(width: 4),
+                              Text(
+                                'Dạy thay',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF7C3AED),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (_warnings.isNotEmpty) ...[
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => showDialog<void>(
+                          context: context,
+                          builder: (dCtx) => AlertDialog(
+                            title: Text('Cảnh báo xếp TKB (${_warnings.length})',
+                                style: const TextStyle(
+                                    fontSize: 15, fontWeight: FontWeight.w800)),
+                            content: SizedBox(
+                              width: double.maxFinite,
+                              child: SingleChildScrollView(
+                                child: Column(
+                                  mainAxisSize: MainAxisSize.min,
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    for (final w in _warnings)
+                                      Padding(
+                                        padding:
+                                            const EdgeInsets.only(bottom: 6),
+                                        child: Text('⚠️ $w',
+                                            style:
+                                                const TextStyle(fontSize: 12)),
+                                      ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            actions: [
+                              TextButton(
+                                onPressed: () => Navigator.pop(dCtx),
+                                child: const Text('Đóng'),
+                              ),
+                            ],
+                          ),
+                        ),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: Colors.amber.withValues(alpha: 0.18),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                                color: Colors.amber.withValues(alpha: 0.55)),
+                          ),
+                          child: Text(
+                            '⚠️ ${_warnings.length} lưu ý',
+                            style: const TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.w800),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 6),
+                    ],
+                    if (_gradeCurricula.isEmpty)
+                      OutlinedButton.icon(
                         style: OutlinedButton.styleFrom(
                           visualDensity: VisualDensity.compact,
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 6),
                         ),
                         onPressed: () async {
                           final targetGrades = _allGrades.isNotEmpty
@@ -3699,7 +4050,8 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                     TkbGradeCurriculumRule.presetGdpt2018(g));
                               }
                             }
-                            _gradeCurricula.sort((a, b) => a.grade.compareTo(b.grade));
+                            _gradeCurricula
+                                .sort((a, b) => a.grade.compareTo(b.grade));
                             _constraints = _constraints.copyWith(
                               enforceGradeCurriculumCap: true,
                             );
@@ -3708,18 +4060,13 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                           _toast(
                               'Đã nạp định mức GDPT 2018 & bật chặn vượt tiết cho ${targetGrades.length} khối.');
                         },
-                        icon: const Icon(Icons.shield_outlined, size: 15),
-                        label: const Text(
-                          'Nạp định mức khối & Chặn vượt tiết',
-                          style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                          overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                    )
-                  else
-                    Expanded(
-                      child: InkWell(
-                        borderRadius: BorderRadius.circular(10),
+                        icon: const Icon(Icons.shield_outlined, size: 14),
+                        label: const Text('Nạp định mức',
+                            style: TextStyle(fontSize: 11.5)),
+                      )
+                    else
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
                         onTap: () async {
                           final nextVal = !_constraints.enforceGradeCurriculumCap;
                           setState(() => _constraints = _constraints.copyWith(
@@ -3727,17 +4074,18 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                               ));
                           await _persistDraft();
                           _toast(nextVal
-                              ? 'Đã BẬT chặn xếp vượt định mức môn & tổng tiết của khối.'
-                              : 'Đã TẮT chặn vượt định mức khối (chỉ cảnh báo).');
+                              ? 'Đã BẬT chặn xếp vượt định mức khối.'
+                              : 'Đã TẮT chặn vượt định mức khối.');
                         },
                         child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 8, vertical: 5),
                           decoration: BoxDecoration(
                             color: (_constraints.enforceGradeCurriculumCap
                                     ? const Color(0xFF059669)
                                     : Colors.amber)
                                 .withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(10),
+                            borderRadius: BorderRadius.circular(8),
                             border: Border.all(
                               color: (_constraints.enforceGradeCurriculumCap
                                       ? const Color(0xFF059669)
@@ -3746,122 +4094,65 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                             ),
                           ),
                           child: Row(
+                            mainAxisSize: MainAxisSize.min,
                             children: [
                               Icon(
                                 _constraints.enforceGradeCurriculumCap
                                     ? Icons.verified_user_rounded
                                     : Icons.warning_amber_rounded,
-                                size: 15,
+                                size: 13.5,
                                 color: _constraints.enforceGradeCurriculumCap
                                     ? const Color(0xFF059669)
                                     : const Color(0xFFD97706),
                               ),
-                              const SizedBox(width: 6),
-                              Expanded(
-                                child: Text(
-                                  _constraints.enforceGradeCurriculumCap
-                                      ? 'Chặn vượt định mức khối (${_gradeCurricula.length} khối): Đang BẬT'
-                                      : 'Chặn vượt định mức khối (${_gradeCurricula.length} khối): Đang TẮT',
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                  overflow: TextOverflow.ellipsis,
-                                ),
+                              const SizedBox(width: 4),
+                              Text(
+                                _constraints.enforceGradeCurriculumCap
+                                    ? 'Chặn vượt tiết: BẬT'
+                                    : 'Chặn vượt tiết: TẮT',
+                                style: const TextStyle(
+                                    fontSize: 11, fontWeight: FontWeight.w700),
                               ),
-                              const Text('Đổi', style: TextStyle(fontSize: 11, fontWeight: FontWeight.w800)),
                             ],
                           ),
                         ),
                       ),
-                    ),
-                ],
-              ),
-              if (_entries.isNotEmpty) ...[
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 6,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    _tinyTag('Đạt $_lastScore% ($_lastPlaced/$_lastRequested tiết)',
-                        _lastScore >= 95
-                            ? const Color(0xFF059669)
-                            : const Color(0xFFD97706)),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: _showBghAuditSheet,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 9, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF0284C7).withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                              color: const Color(0xFF0284C7)
-                                  .withValues(alpha: 0.4)),
+                    if (_entries.any((e) => e.isLocked && !e.isFixed)) ...[
+                      const SizedBox(width: 6),
+                      ActionChip(
+                        visualDensity: VisualDensity.compact,
+                        avatar: const Icon(Icons.lock_open_rounded, size: 14),
+                        label: Text(
+                          'Bỏ ghim (${_entries.where((e) => e.isLocked && !e.isFixed).length})',
+                          style: const TextStyle(fontSize: 11),
                         ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.fact_check_rounded,
-                                size: 14, color: Color(0xFF0284C7)),
-                            SizedBox(width: 4),
-                            Text(
-                              'Thẩm định BGH',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF0284C7),
-                              ),
-                            ),
-                          ],
-                        ),
+                        onPressed: () async {
+                          setState(() {
+                            _entries = _entries
+                                .map((e) =>
+                                    e.isLocked ? e.copyWith(isLocked: false) : e)
+                                .toList();
+                          });
+                          await _persistDraft();
+                          _toast('Đã bỏ ghim tất cả các ô.');
+                        },
                       ),
-                    ),
-                    InkWell(
-                      borderRadius: BorderRadius.circular(8),
-                      onTap: _showSubstituteFinderSheet,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 9, vertical: 5),
-                        decoration: BoxDecoration(
-                          color: const Color(0xFF7C3AED).withValues(alpha: 0.14),
-                          borderRadius: BorderRadius.circular(8),
-                          border: Border.all(
-                              color: const Color(0xFF7C3AED)
-                                  .withValues(alpha: 0.4)),
-                        ),
-                        child: const Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(Icons.person_add_alt_1_rounded,
-                                size: 14, color: Color(0xFF7C3AED)),
-                            SizedBox(width: 4),
-                            Text(
-                              'Tìm GV dạy thay',
-                              style: TextStyle(
-                                fontSize: 11.5,
-                                fontWeight: FontWeight.w800,
-                                color: Color(0xFF7C3AED),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
+                    ],
                   ],
                 ),
-                const SizedBox(height: 6),
+              ),
+              if (_entries.isNotEmpty) ...[
+                const SizedBox(height: 5),
                 SizedBox(
                   width: double.infinity,
                   child: SegmentedButton<int>(
                     showSelectedIcon: false,
                     style: ButtonStyle(
                       visualDensity: VisualDensity.compact,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       textStyle: WidgetStateProperty.all(
                         const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
+                            fontSize: 11.5, fontWeight: FontWeight.w700),
                       ),
                     ),
                     segments: const [
@@ -3874,84 +4165,6 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                       _resultViewMode = s.first;
                       _swapFirst = null;
                     }),
-                  ),
-                ),
-                Builder(builder: (_) {
-                  final lockedCnt =
-                      _entries.where((e) => e.isLocked && !e.isFixed).length;
-                  return Padding(
-                    padding: const EdgeInsets.only(top: 6),
-                    child: Row(
-                      children: [
-                        Icon(
-                          lockedCnt > 0
-                              ? Icons.lock_rounded
-                              : Icons.lock_open_rounded,
-                          size: 13.5,
-                          color: lockedCnt > 0
-                              ? const Color(0xFF7C3AED)
-                              : cs.onSurfaceVariant,
-                        ),
-                        const SizedBox(width: 5),
-                        Expanded(
-                          child: Text(
-                            lockedCnt > 0
-                                ? 'Đang ghim $lockedCnt tiết (giữ nguyên khi xếp lại) • Nhấn giữ ô để ghim/bỏ ghim'
-                                : 'Mẹo: Nhấn giữ bất kỳ ô TKB nào để Ghim khóa (🔒) trước khi xếp lại',
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: lockedCnt > 0
-                                  ? const Color(0xFF7C3AED)
-                                  : cs.onSurfaceVariant,
-                              fontWeight: lockedCnt > 0
-                                  ? FontWeight.w700
-                                  : FontWeight.w500,
-                            ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        if (lockedCnt > 0)
-                          TextButton(
-                            style: TextButton.styleFrom(
-                              padding: const EdgeInsets.symmetric(horizontal: 6),
-                              minimumSize: const Size(0, 26),
-                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                            ),
-                            onPressed: () async {
-                              setState(() {
-                                _entries = _entries
-                                    .map((e) =>
-                                        e.isLocked ? e.copyWith(isLocked: false) : e)
-                                    .toList();
-                              });
-                              await _persistDraft();
-                              _toast('Đã bỏ ghim tất cả các ô.');
-                            },
-                            child: const Text('Bỏ ghim hết',
-                                style: TextStyle(fontSize: 11)),
-                          ),
-                      ],
-                    ),
-                  );
-                }),
-              ],
-              if (_warnings.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: Colors.amber.withValues(alpha: 0.14),
-                    borderRadius: BorderRadius.circular(10),
-                    border:
-                        Border.all(color: Colors.amber.withValues(alpha: 0.45)),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final w in _warnings.take(4))
-                        Text('⚠️ $w', style: const TextStyle(fontSize: 11.5)),
-                    ],
                   ),
                 ),
               ],
@@ -7027,6 +7240,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                         final dispCtrl =
                             TextEditingController(text: t.displayName);
                         String appointedLv = t.appointedLevel;
+                        String roleVal = t.schoolRole;
                         final stdCtrl = TextEditingController(
                             text: t.standardPeriodsPerWeek > 0
                                 ? '${t.standardPeriodsPerWeek}'
@@ -7062,6 +7276,37 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                       ),
                                     ),
                                     const SizedBox(height: 10),
+                                    const Text(
+                                      'Chức vụ (Điều 8 & 9 TT 05/2025):',
+                                      style: TextStyle(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w700),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Wrap(
+                                      spacing: 5,
+                                      runSpacing: 4,
+                                      children: [
+                                        for (final opt in const [
+                                          ('', 'GV'),
+                                          ('principal', 'Hiệu trưởng (2t)'),
+                                          ('vice_principal', 'Phó HT (4t)'),
+                                          ('dept_head', 'Tổ trưởng (-3t)'),
+                                          ('dept_deputy', 'Tổ phó (-1t)'),
+                                        ])
+                                          ChoiceChip(
+                                            label: Text(opt.$2,
+                                                style: const TextStyle(
+                                                    fontSize: 11)),
+                                            visualDensity:
+                                                VisualDensity.compact,
+                                            selected: roleVal == opt.$1,
+                                            onSelected: (_) =>
+                                                setD(() => roleVal = opt.$1),
+                                          ),
+                                      ],
+                                    ),
+                                    const SizedBox(height: 8),
                                     const Text(
                                       'Cấp chức danh (TT 05/2025/TT-BGDĐT):',
                                       style: TextStyle(
@@ -7140,32 +7385,37 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                             fontWeight: FontWeight.w700),
                                       ),
                                       const SizedBox(height: 6),
-                                      Wrap(
-                                        spacing: 6,
-                                        runSpacing: 4,
-                                        children: [
-                                          for (final sub in <String>{
-                                            ...kCommonCrossSubjects,
-                                            ..._allSelectableSubjects,
-                                          })
-                                            FilterChip(
-                                              label: Text(
-                                                tkbGridSubjectLabel(sub),
-                                                style: const TextStyle(fontSize: 11.5),
-                                              ),
-                                              visualDensity: VisualDensity.compact,
-                                              selected: selectedCross.contains(sub),
-                                              onSelected: (v) {
-                                                setD(() {
-                                                  if (v) {
-                                                    selectedCross.add(sub);
-                                                  } else {
-                                                    selectedCross.remove(sub);
-                                                  }
-                                                });
-                                              },
-                                            ),
-                                        ],
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(maxHeight: 150),
+                                        child: SingleChildScrollView(
+                                          child: Wrap(
+                                            spacing: 6,
+                                            runSpacing: 4,
+                                            children: [
+                                              for (final sub in <String>{
+                                                ...kCommonCrossSubjects,
+                                                ..._allSelectableSubjects,
+                                              })
+                                                FilterChip(
+                                                  label: Text(
+                                                    tkbGridSubjectLabel(sub),
+                                                    style: const TextStyle(fontSize: 11.5),
+                                                  ),
+                                                  visualDensity: VisualDensity.compact,
+                                                  selected: selectedCross.contains(sub),
+                                                  onSelected: (v) {
+                                                    setD(() {
+                                                      if (v) {
+                                                        selectedCross.add(sub);
+                                                      } else {
+                                                        selectedCross.remove(sub);
+                                                      }
+                                                    });
+                                                  },
+                                                ),
+                                            ],
+                                          ),
+                                        ),
                                       ),
                                     ] else ...[
                                       const SizedBox(height: 10),
@@ -7207,6 +7457,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                             _teachers[i] = t.copyWith(
                               displayName: dispCtrl.text.trim(),
                               appointedLevel: appointedLv,
+                              schoolRole: roleVal,
                               standardPeriodsPerWeek: stdVal,
                               maxPeriodsPerWeek: maxVal,
                               crossSubjects: selectedCross.toList(),
@@ -7222,7 +7473,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                             color: t.isPlaceholder ? const Color(0xFFD97706) : null,
                           )),
                       subtitle: Text(
-                        'TKB: $shownName • ${normInfo.shortTag} / Trần ${normInfo.softOvertimeCap}t${t.crossSubjects.isNotEmpty ? " • KN: ${t.crossSubjects.map((s) => tkbGridSubjectLabel(s)).join(", ")}" : ""}',
+                        '${t.schoolRole.isNotEmpty ? "[${tkbSchoolRoleLabel(t.schoolRole)}] " : ""}TKB: $shownName • ${normInfo.shortTag} / Trần ${normInfo.softOvertimeCap}t${t.crossSubjects.isNotEmpty ? " • KN: ${t.crossSubjects.map((s) => tkbGridSubjectLabel(s)).join(", ")}" : ""}',
                         style: const TextStyle(fontSize: 11.5),
                       ),
                       trailing: _miniStepper(
@@ -8289,7 +8540,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                 activeMap['Nghệ thuật - Mĩ thuật'] = 1;
                               } else if (c == 'hdtn') {
                                 final total = activeMap.remove(k) ?? 1;
-                                activeMap['HĐTN - Chủ đề'] = total;
+                                activeMap['HĐTN, HN'] = total;
                               }
                             }
                           });
@@ -8341,14 +8592,30 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
             16,
             MediaQuery.of(ctx).viewInsets.bottom + 16,
           ),
-          child: SingleChildScrollView(
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.80,
+            ),
             child: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Hạn chế trùng tiết (Phòng / Sân tập / Nhóm GV)',
-                    style: TextStyle(fontSize: 15, fontWeight: FontWeight.w800)),
-                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    const Expanded(
+                      child: Text(
+                        'Hạn chế trùng tiết (Phòng / Sân tập / Nhóm GV)',
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w800),
+                      ),
+                    ),
+                    IconButton(
+                      icon: const Icon(Icons.close_rounded),
+                      onPressed: () => Navigator.pop(ctx, false),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
                 TextField(
                   controller: nameCtrl,
                   decoration: const InputDecoration(
@@ -8357,17 +8624,21 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     isDense: true,
                   ),
                 ),
-                const SizedBox(height: 10),
-                SegmentedButton<String>(
-                  segments: const [
-                    ButtonSegment(value: 'subject', label: Text('Theo Môn học')),
-                    ButtonSegment(
-                        value: 'teacher_group', label: Text('Theo Nhóm GV')),
-                  ],
-                  selected: {type},
-                  onSelectionChanged: (s) => setS(() => type = s.first),
+                const SizedBox(height: 8),
+                SizedBox(
+                  width: double.infinity,
+                  child: SegmentedButton<String>(
+                    segments: const [
+                      ButtonSegment(
+                          value: 'subject', label: Text('Theo Môn học')),
+                      ButtonSegment(
+                          value: 'teacher_group', label: Text('Theo Nhóm GV')),
+                    ],
+                    selected: {type},
+                    onSelectionChanged: (s) => setS(() => type = s.first),
+                  ),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 6),
                 _intSettingRow(
                   label: 'Tối đa số lớp / GV dạy cùng 1 tiết',
                   value: maxConcurrent,
@@ -8376,46 +8647,53 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                   onChanged: (v) => setS(() => maxConcurrent = v),
                 ),
                 const SizedBox(height: 6),
-                if (type == 'subject')
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      for (final s in _allSelectableSubjects)
-                        FilterChip(
-                          label: Text(s, style: const TextStyle(fontSize: 11.5)),
-                          selected: pickedSubjects.contains(s),
-                          onSelected: (sel) => setS(() {
-                            if (sel) {
-                              pickedSubjects.add(s);
-                            } else {
-                              pickedSubjects.remove(s);
-                            }
-                          }),
-                        ),
-                    ],
-                  )
-                else
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    children: [
-                      for (final t in _teachers.where((x) => !x.isPlaceholder))
-                        FilterChip(
-                          label: Text(tkbCleanTeacherName(t.name),
-                              style: const TextStyle(fontSize: 11.5)),
-                          selected: pickedTeachers.contains(t.id),
-                          onSelected: (sel) => setS(() {
-                            if (sel) {
-                              pickedTeachers.add(t.id);
-                            } else {
-                              pickedTeachers.remove(t.id);
-                            }
-                          }),
-                        ),
-                    ],
+                Flexible(
+                  child: SingleChildScrollView(
+                    child: type == 'subject'
+                        ? Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              for (final s in _allSelectableSubjects)
+                                FilterChip(
+                                  label: Text(s,
+                                      style: const TextStyle(fontSize: 11.5)),
+                                  visualDensity: VisualDensity.compact,
+                                  selected: pickedSubjects.contains(s),
+                                  onSelected: (sel) => setS(() {
+                                    if (sel) {
+                                      pickedSubjects.add(s);
+                                    } else {
+                                      pickedSubjects.remove(s);
+                                    }
+                                  }),
+                                ),
+                            ],
+                          )
+                        : Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              for (final t
+                                  in _teachers.where((x) => !x.isPlaceholder))
+                                FilterChip(
+                                  label: Text(tkbCleanTeacherName(t.name),
+                                      style: const TextStyle(fontSize: 11.5)),
+                                  visualDensity: VisualDensity.compact,
+                                  selected: pickedTeachers.contains(t.id),
+                                  onSelected: (sel) => setS(() {
+                                    if (sel) {
+                                      pickedTeachers.add(t.id);
+                                    } else {
+                                      pickedTeachers.remove(t.id);
+                                    }
+                                  }),
+                                ),
+                            ],
+                          ),
                   ),
-                const SizedBox(height: 12),
+                ),
+                const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   child: FilledButton(

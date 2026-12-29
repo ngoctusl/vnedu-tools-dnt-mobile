@@ -7669,11 +7669,34 @@
 
             // 2. Danh sách giáo viên (dùng đầy đủ 6 endpoint chuẩn giống Dạy thay + parse cả dạng array & object)
             const teacherMap = new Map();
+            const detectRoleFromObj = (item) => {
+                if (!item || typeof item !== 'object') return '';
+                if (item.is_hieu_truong === 1 || item.is_hieu_truong === true) return 'principal';
+                if (item.is_pho_hieu_truong === 1 || item.is_pho_hieu_truong === true) return 'vice_principal';
+                if (item.is_to_truong === 1 || item.is_to_truong === true) return 'dept_head';
+                if (item.is_to_pho === 1 || item.is_to_pho === true) return 'dept_deputy';
+                const rawRole = [
+                    item.ten_chuc_vu, item.chuc_vu, item.chuc_vu_chinh, item.chuc_danh,
+                    item.chuc_vu_to, item.nhiem_vu, item.vai_tro, item.ten_nhom_quyen,
+                    item.ten_vai_tro, item.position, item.role
+                ].filter(Boolean).join(' ').toLowerCase();
+                if (!rawRole) {
+                    if (item.is_bgh === 1 || item.is_bgh === true) return 'vice_principal';
+                    return '';
+                }
+                if (/phó\s*hiệu\s*trưởng|\bpht\b|p\.\s*hiệu\s*trưởng/.test(rawRole)) return 'vice_principal';
+                if (/hiệu\s*trưởng|\bht\b/.test(rawRole)) return 'principal';
+                if (/tổ\s*trưởng|\bttcm\b/.test(rawRole)) return 'dept_head';
+                if (/tổ\s*phó|\btpcm\b/.test(rawRole)) return 'dept_deputy';
+                if (/ban\s*giám\s*hiệu|\bbgh\b/.test(rawRole)) return 'vice_principal';
+                return '';
+            };
             const addTeacherItem = (item) => {
                 if (!item) return;
                 let id = '';
                 let name = '';
                 let dept = '';
+                let role = '';
                 if (Array.isArray(item)) {
                     id = String(item[0] ?? '').trim();
                     name = String(item.find((v, idx) => idx > 0 && typeof v === 'string' && v.trim().length >= 2) || '').trim();
@@ -7681,22 +7704,25 @@
                     id = String(item.giao_vien_id ?? item.gv_id ?? item.id ?? item.can_bo_id ?? item.user_id ?? item.value ?? '').trim();
                     name = String(item.ho_ten ?? item.hoten ?? item.full_name ?? item.ten_giao_vien ?? item.ten_gv ?? item.ten_can_bo ?? item.ten ?? item.name ?? item.text ?? '').replace(/\s*[-–—]\s*[a-zA-Z0-9._%+-]+(?:@|_gmail\.com|_yahoo|_outlook|_vnedu)[a-zA-Z0-9._-]*\s*$/i, '').replace(/\s*[-–—]\s*[a-z0-9_.-]{4,}\s*$/i, '').replace(/\s+/g, ' ').trim();
                     dept = String(item.ten_to_chuyen_mon ?? item.ten_to_bo_mon ?? item.ten_to ?? item.to_bo_mon ?? item.to_chuyen_mon_ten ?? item.toName ?? '').trim();
+                    role = detectRoleFromObj(item);
                 }
                 if (!id || id === '0' || id === '-1' || !name || name.length < 2) return;
                 const lower = name.toLowerCase();
                 if (lower.includes('tất cả') || lower.includes('chọn giáo viên') || lower.includes('admin') || lower.includes('nhà trường') || lower.startsWith('trường th')) return;
                 if (!teacherMap.has(id)) {
-                    teacherMap.set(id, { id, name, department: dept });
-                } else if (dept && !teacherMap.get(id).department) {
-                    teacherMap.get(id).department = dept;
+                    teacherMap.set(id, { id, name, department: dept, schoolRole: role });
+                } else {
+                    const cur = teacherMap.get(id);
+                    if (dept && !cur.department) cur.department = dept;
+                    if (role && !cur.schoolRole) cur.schoolRole = role;
                 }
             };
 
             const teacherEndpoints = [
-                { call: 'edu.lich_bao_giang.getGiaoVien', namHoc: year, capHoc, toChuyenMon: '0', diemTruongKHDH: '0', page: '1', start: '0', limit: '1000' },
-                { call: 'edu.lich_bao_giang.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
                 { call: 'edu.giao_vien.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' },
                 { call: 'edu.giao_vien.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
+                { call: 'edu.lich_bao_giang.getGiaoVien', namHoc: year, capHoc, toChuyenMon: '0', diemTruongKHDH: '0', page: '1', start: '0', limit: '1000' },
+                { call: 'edu.lich_bao_giang.getGiaoVien', nam_hoc: year, cap_hoc: capHoc, page: '1', start: '0', limit: '1000' },
                 { call: 'edu.gadt.listGiaoVien', nam_hoc: year, to_chuyen_mon_id: '0', page: '1', start: '0', limit: '1000' },
                 { call: 'app.sodaubai.serv.so_dau_bai.getGiaoVien', cap_hoc: capHoc, page: '1', start: '0', limit: '1000' }
             ];
@@ -7704,7 +7730,8 @@
                 const arr = await safeFetchArr(ep);
                 if (arr.length > 0) {
                     for (const item of arr) addTeacherItem(item);
-                    if (teacherMap.size > 0) break;
+                    const hasRoleOrDept = Array.from(teacherMap.values()).some(t => t.schoolRole || t.department);
+                    if (teacherMap.size > 0 && hasRoleOrDept) break;
                 }
             }
 
