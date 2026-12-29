@@ -2400,8 +2400,372 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
             ],
           ),
         ),
+        const SizedBox(height: 10),
+
+        // NHÓM 6: NGUYÊN TẮC SƯ PHẠM & Y TẾ HỌC ĐƯỜNG (BẮT BUỘC & ƯU TIÊN)
+        Card(
+          margin: EdgeInsets.zero,
+          child: ExpansionTile(
+            initiallyExpanded: true,
+            leading: const Icon(Icons.health_and_safety_rounded,
+                color: Color(0xFFDC2626)),
+            title: const Text(
+              '6. Nguyên tắc Sư phạm & Y tế học đường',
+              style: TextStyle(fontSize: 14, fontWeight: FontWeight.w800),
+            ),
+            subtitle: const Text(
+              'Ràng buộc bắt buộc (GDTC, ra chơi, tách tiết) & ưu tiên (môn nặng, BGH)',
+              style: TextStyle(fontSize: 11.5),
+            ),
+            childrenPadding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+            children: [
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFDC2626)
+                      .withValues(alpha: isDark ? 0.16 : 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'RÀNG BUỘC BẮT BUỘC (CỨNG)',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFFDC2626),
+                  ),
+                ),
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'GDTC / GDQP&AN không xếp Tiết 5 Sáng & Tiết 1 Chiều',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Tránh giờ nắng nóng cuối buổi sáng & ngay sau bữa trưa theo y tế học đường',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.peAvoidHotPeriods,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(peAvoidHotPeriods: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'GDTC / GDQP&AN tối đa 1 tiết / ngày / lớp',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Không xếp 2 tiết vận động thể chất trong cùng 1 ngày cho 1 lớp',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.peNoSameDay,
+                onChanged: (v) async {
+                  setState(() =>
+                      _constraints = _constraints.copyWith(peNoSameDay: v));
+                  await _persistDraft();
+                },
+              ),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      'Tiết đôi không vắt ngang giờ ra chơi lớn:',
+                      style: TextStyle(
+                          fontSize: 12.5, fontWeight: FontWeight.w700),
+                    ),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        ChoiceChip(
+                          label: const Text('Tắt', style: TextStyle(fontSize: 11.5)),
+                          selected: _constraints.longBreakAfterPeriod == 0,
+                          onSelected: (_) async {
+                            setState(() => _constraints = _constraints.copyWith(
+                                longBreakAfterPeriod: 0));
+                            await _persistDraft();
+                          },
+                        ),
+                        ChoiceChip(
+                          label: const Text('Sau Tiết 2 (cấm T2–T3)',
+                              style: TextStyle(fontSize: 11.5)),
+                          selected: _constraints.longBreakAfterPeriod == 2,
+                          onSelected: (_) async {
+                            setState(() => _constraints = _constraints.copyWith(
+                                longBreakAfterPeriod: 2));
+                            await _persistDraft();
+                          },
+                        ),
+                        ChoiceChip(
+                          label: const Text('Sau Tiết 3 (cấm T3–T4)',
+                              style: TextStyle(fontSize: 11.5)),
+                          selected: _constraints.longBreakAfterPeriod == 3,
+                          onSelected: (_) async {
+                            setState(() => _constraints = _constraints.copyWith(
+                                longBreakAfterPeriod: 3));
+                            await _persistDraft();
+                          },
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Không tách rời 2 tiết cùng môn/phân môn trong 1 buổi',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Nếu cùng 1 buổi có 2 tiết cùng môn thì phải liền nhau, không kẹp môn khác ở giữa',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.noSplitSameSubjectInSession,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(noSplitSameSubjectInSession: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Chặn cứng vượt tối đa tiết cùng môn / ngày / lớp',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Tự động nới trần với môn > số ngày học/tuần (như Tiếng Việt Tiểu học)',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.hardCapSameSubjectPerDay,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(hardCapSameSubjectPerDay: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Không lặp cùng môn/phân môn cả Sáng & Chiều cùng ngày',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Áp dụng cho lớp học 2 buổi/ngày (miễn môn có số tiết > số ngày học)',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.noSameSubjectBothSessions,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(noSameSubjectBothSessions: v));
+                  await _persistDraft();
+                },
+              ),
+              const SizedBox(height: 8),
+              Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                margin: const EdgeInsets.only(bottom: 6),
+                decoration: BoxDecoration(
+                  color: const Color(0xFF0284C7)
+                      .withValues(alpha: isDark ? 0.18 : 0.10),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: const Text(
+                  'RÀNG BUỘC ƯU TIÊN (MỀM — TỐI ƯU CHẤT LƯỢNG)',
+                  style: TextStyle(
+                    fontSize: 11.5,
+                    fontWeight: FontWeight.w800,
+                    color: Color(0xFF0284C7),
+                  ),
+                ),
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Ưu tiên Tiết 1–3 & buổi Sáng cho môn tư duy nặng',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Toán, Văn, Tiếng Việt, Anh, KHTN/Lí/Hóa/Sinh, Tin học vào giờ vàng; môn nhẹ về cuối buổi/Chiều',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.preferMorningForHeavySubjects,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(preferMorningForHeavySubjects: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Hạn chế quá 3 tiết môn nặng liên tiếp trong 1 buổi',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Giảm quá tải cho học sinh, xen kẽ môn nhẹ/năng khiếu hợp lý',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.avoidHeavyConsecutiveForClass,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(avoidHeavyConsecutiveForClass: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Cân bằng độ nặng giữa các ngày của lớp',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Tránh dồn từ 4 tiết môn tư duy nặng trở lên vào cùng 1 ngày',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.balanceClassDailyLoad,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(balanceClassDailyLoad: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Ưu tiên gom buổi dạy cho GV (giảm số buổi lên trường)',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: const Text(
+                  'Giúp GV dạy ít tiết đỡ bị rải rác mỗi ngày 1–2 tiết cả tuần',
+                  style: TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.compactTeacherSessions,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(compactTeacherSessions: v));
+                  await _persistDraft();
+                },
+              ),
+              SwitchListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                title: const Text(
+                  'Hạn chế Tiết 1 & Tiết cuối cho Ban Giám hiệu (BGH)',
+                  style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                subtitle: Text(
+                  _constraints.managerTeacherIds.isEmpty
+                      ? 'Chưa chọn danh sách GV thuộc BGH'
+                      : 'Đang áp dụng cho ${_constraints.managerTeacherIds.length} thành viên BGH',
+                  style: const TextStyle(fontSize: 11.5),
+                ),
+                value: _constraints.avoidFirstLastForManagers,
+                onChanged: (v) async {
+                  setState(() => _constraints =
+                      _constraints.copyWith(avoidFirstLastForManagers: v));
+                  await _persistDraft();
+                },
+              ),
+              if (_constraints.avoidFirstLastForManagers)
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: FilledButton.tonalIcon(
+                    onPressed: _showSelectManagersDialog,
+                    icon: const Icon(Icons.manage_accounts_rounded, size: 17),
+                    label: Text(
+                      'Chọn BGH (${_constraints.managerTeacherIds.length} GV)',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ],
     );
+  }
+
+  Future<void> _showSelectManagersDialog() async {
+    final selected = Set<String>.from(_constraints.managerTeacherIds);
+    final realTeachers =
+        _teachers.where((t) => !t.isPlaceholder).toList()
+          ..sort((a, b) =>
+              tkbCleanTeacherName(a.name).compareTo(tkbCleanTeacherName(b.name)));
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDlg) => AlertDialog(
+          title: const Text(
+            'Chọn Ban Giám hiệu (BGH)',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+          ),
+          content: SizedBox(
+            width: double.maxFinite,
+            height: 360,
+            child: realTeachers.isEmpty
+                ? const Center(child: Text('Chưa có danh sách giáo viên.'))
+                : ListView.builder(
+                    itemCount: realTeachers.length,
+                    itemBuilder: (_, i) {
+                      final t = realTeachers[i];
+                      final checked = selected.contains(t.id);
+                      return CheckboxListTile(
+                        dense: true,
+                        value: checked,
+                        title: Text(
+                          tkbCleanTeacherName(t.name),
+                          style: const TextStyle(fontSize: 13),
+                        ),
+                        onChanged: (v) => setDlg(() {
+                          if (v == true) {
+                            selected.add(t.id);
+                          } else {
+                            selected.remove(t.id);
+                          }
+                        }),
+                      );
+                    },
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Lưu'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (saved == true) {
+      setState(() => _constraints =
+          _constraints.copyWith(managerTeacherIds: selected.toList()));
+      await _persistDraft();
+    }
   }
 
   Widget _buildDaySlotRow(int day, ColorScheme cs) {

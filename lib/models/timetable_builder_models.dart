@@ -1061,6 +1061,48 @@ String tkbCanonicalSubjectKey(String raw) {
   return s;
 }
 
+/// Môn vận động thể chất / quốc phòng (áp dụng quy tắc y tế học đường: tránh tiết 5 sáng, tiết 1 chiều, tối đa 1t/ngày).
+bool tkbIsPhysicalSubject(String subject) {
+  final k = tkbCanonicalSubjectKey(subject);
+  return k == 'gdtc' || k == 'gdqpan';
+}
+
+/// Môn tư duy nặng (ưu tiên xếp tiết 1–3 buổi sáng, hạn chế xếp quá 3 tiết nặng liên tiếp).
+bool tkbIsHeavySubject(String subject, [String subSubject = '']) {
+  final k = tkbCanonicalSubjectKey(subject);
+  if (k == 'toan' ||
+      k == 'nguvan' ||
+      k == 'tiengviet' ||
+      k == 'tienganh' ||
+      k == 'khtn' ||
+      k == 'tinhoc' ||
+      k == 'chuyende') {
+    return true;
+  }
+  final sub = subSubject.trim().toLowerCase();
+  if (sub.contains('vật lí') ||
+      sub.contains('hóa học') ||
+      sub.contains('hoá học') ||
+      sub.contains('sinh học') ||
+      sub.contains('tin học')) {
+    return true;
+  }
+  return false;
+}
+
+/// Môn nhẹ / năng khiếu / giáo dục phẩm chất (phù hợp cuối buổi sáng hoặc buổi chiều).
+bool tkbIsLightSubject(String subject, [String subSubject = '']) {
+  final k = tkbCanonicalSubjectKey(subject);
+  return k == 'nghethuat' ||
+      k == 'daoduc' ||
+      k == 'gdcd' ||
+      k == 'gdktpl' ||
+      k == 'gddp' ||
+      k == 'hdtn' ||
+      k == 'congnghe' ||
+      k == 'tnxh';
+}
+
 /// Danh sách phân môn chuẩn để chọn riêng trong Định mức Khối.
 const List<String> kGradeCurriculumSubSubjects = [
   'KHTN - Vật lí',
@@ -1491,8 +1533,22 @@ class TkbConstraintConfig {
   final bool putExtraGradePeriodsOnSaturday; // Dồn tiết lệch khối vào sáng T7
   final bool homeroomTeachesShl; // Tự gán GVCN dạy tiết Sinh hoạt lớp
   final int defaultMaxPeriodsPerDay; // 0 = không giới hạn, mặc định 5
-  final int defaultMaxConsecutive;
-  final bool enforceGradeCurriculumCap; // 0 = không giới hạn, mặc định 4
+  final int defaultMaxConsecutive; // 0 = không giới hạn, mặc định 4
+  final bool enforceGradeCurriculumCap; // Chặn vượt định mức môn & tổng tiết khối
+
+  // --- NHÓM 6A: RÀNG BUỘC BẮT BUỘC (CỨNG — SƯ PHẠM & Y TẾ HỌC ĐƯỜNG) ---
+  final bool peAvoidHotPeriods; // Cấm GDTC / GDQP&AN ở tiết 5 Sáng & tiết 1 Chiều
+  final bool peNoSameDay; // Cấm xếp 2 tiết GDTC / GDQP&AN trong cùng 1 ngày cho 1 lớp
+  final int longBreakAfterPeriod; // Giờ ra chơi lớn sau tiết mấy (0 = tắt, 2 = sau T2, 3 = sau T3) -> cấm tiết đôi vắt ngang
+  final bool noSplitSameSubjectInSession; // Cấm tách rời 2 tiết cùng môn/phân môn trong cùng 1 buổi
+  final bool hardCapSameSubjectPerDay; // Chặn cứng vượt tối đa tiết cùng môn/ngày/lớp
+  final bool noSameSubjectBothSessions; // Cấm lặp cùng 1 môn/phân môn cả Sáng & Chiều cùng ngày (học 2 buổi)
+
+  // --- NHÓM 6B: RÀNG BUỘC ƯU TIÊN (MỀM — TỐI ƯU CHẤT LƯỢNG TKB) ---
+  final bool preferMorningForHeavySubjects; // Ưu tiên tiết 1–3 & buổi Sáng cho môn tư duy nặng
+  final bool avoidHeavyConsecutiveForClass; // Hạn chế xếp quá 3 tiết môn nặng liên tiếp trong 1 buổi
+  final bool balanceClassDailyLoad; // Cân bằng độ nặng giữa các ngày trong tuần của lớp
+  final bool compactTeacherSessions; // Ưu tiên gom buổi dạy cho GV (giảm số buổi lên trường)
 
   const TkbConstraintConfig({
     this.twoCampusTravelGap = true,
@@ -1507,6 +1563,16 @@ class TkbConstraintConfig {
     this.defaultMaxPeriodsPerDay = 5,
     this.defaultMaxConsecutive = 4,
     this.enforceGradeCurriculumCap = true,
+    this.peAvoidHotPeriods = true,
+    this.peNoSameDay = true,
+    this.longBreakAfterPeriod = 2,
+    this.noSplitSameSubjectInSession = true,
+    this.hardCapSameSubjectPerDay = true,
+    this.noSameSubjectBothSessions = true,
+    this.preferMorningForHeavySubjects = true,
+    this.avoidHeavyConsecutiveForClass = true,
+    this.balanceClassDailyLoad = true,
+    this.compactTeacherSessions = true,
   });
 
   TkbConstraintConfig copyWith({
@@ -1522,6 +1588,16 @@ class TkbConstraintConfig {
     int? defaultMaxPeriodsPerDay,
     int? defaultMaxConsecutive,
     bool? enforceGradeCurriculumCap,
+    bool? peAvoidHotPeriods,
+    bool? peNoSameDay,
+    int? longBreakAfterPeriod,
+    bool? noSplitSameSubjectInSession,
+    bool? hardCapSameSubjectPerDay,
+    bool? noSameSubjectBothSessions,
+    bool? preferMorningForHeavySubjects,
+    bool? avoidHeavyConsecutiveForClass,
+    bool? balanceClassDailyLoad,
+    bool? compactTeacherSessions,
   }) {
     return TkbConstraintConfig(
       twoCampusTravelGap: twoCampusTravelGap ?? this.twoCampusTravelGap,
@@ -1538,7 +1614,27 @@ class TkbConstraintConfig {
       homeroomTeachesShl: homeroomTeachesShl ?? this.homeroomTeachesShl,
       defaultMaxPeriodsPerDay:
           defaultMaxPeriodsPerDay ?? this.defaultMaxPeriodsPerDay,
-      defaultMaxConsecutive: defaultMaxConsecutive ?? this.defaultMaxConsecutive,
+      defaultMaxConsecutive:
+          defaultMaxConsecutive ?? this.defaultMaxConsecutive,
+      enforceGradeCurriculumCap:
+          enforceGradeCurriculumCap ?? this.enforceGradeCurriculumCap,
+      peAvoidHotPeriods: peAvoidHotPeriods ?? this.peAvoidHotPeriods,
+      peNoSameDay: peNoSameDay ?? this.peNoSameDay,
+      longBreakAfterPeriod: longBreakAfterPeriod ?? this.longBreakAfterPeriod,
+      noSplitSameSubjectInSession:
+          noSplitSameSubjectInSession ?? this.noSplitSameSubjectInSession,
+      hardCapSameSubjectPerDay:
+          hardCapSameSubjectPerDay ?? this.hardCapSameSubjectPerDay,
+      noSameSubjectBothSessions:
+          noSameSubjectBothSessions ?? this.noSameSubjectBothSessions,
+      preferMorningForHeavySubjects:
+          preferMorningForHeavySubjects ?? this.preferMorningForHeavySubjects,
+      avoidHeavyConsecutiveForClass:
+          avoidHeavyConsecutiveForClass ?? this.avoidHeavyConsecutiveForClass,
+      balanceClassDailyLoad:
+          balanceClassDailyLoad ?? this.balanceClassDailyLoad,
+      compactTeacherSessions:
+          compactTeacherSessions ?? this.compactTeacherSessions,
     );
   }
 
@@ -1555,6 +1651,16 @@ class TkbConstraintConfig {
         'defaultMaxPeriodsPerDay': defaultMaxPeriodsPerDay,
         'defaultMaxConsecutive': defaultMaxConsecutive,
         'enforceGradeCurriculumCap': enforceGradeCurriculumCap,
+        'peAvoidHotPeriods': peAvoidHotPeriods,
+        'peNoSameDay': peNoSameDay,
+        'longBreakAfterPeriod': longBreakAfterPeriod,
+        'noSplitSameSubjectInSession': noSplitSameSubjectInSession,
+        'hardCapSameSubjectPerDay': hardCapSameSubjectPerDay,
+        'noSameSubjectBothSessions': noSameSubjectBothSessions,
+        'preferMorningForHeavySubjects': preferMorningForHeavySubjects,
+        'avoidHeavyConsecutiveForClass': avoidHeavyConsecutiveForClass,
+        'balanceClassDailyLoad': balanceClassDailyLoad,
+        'compactTeacherSessions': compactTeacherSessions,
       };
 
   factory TkbConstraintConfig.fromJson(Map<String, dynamic> j) =>
@@ -1576,6 +1682,19 @@ class TkbConstraintConfig {
         defaultMaxConsecutive:
             (j['defaultMaxConsecutive'] as num?)?.toInt() ?? 4,
         enforceGradeCurriculumCap: j['enforceGradeCurriculumCap'] != false,
+        peAvoidHotPeriods: j['peAvoidHotPeriods'] != false,
+        peNoSameDay: j['peNoSameDay'] != false,
+        longBreakAfterPeriod:
+            (j['longBreakAfterPeriod'] as num?)?.toInt() ?? 2,
+        noSplitSameSubjectInSession: j['noSplitSameSubjectInSession'] != false,
+        hardCapSameSubjectPerDay: j['hardCapSameSubjectPerDay'] != false,
+        noSameSubjectBothSessions: j['noSameSubjectBothSessions'] != false,
+        preferMorningForHeavySubjects:
+            j['preferMorningForHeavySubjects'] != false,
+        avoidHeavyConsecutiveForClass:
+            j['avoidHeavyConsecutiveForClass'] != false,
+        balanceClassDailyLoad: j['balanceClassDailyLoad'] != false,
+        compactTeacherSessions: j['compactTeacherSessions'] != false,
       );
 }
 
