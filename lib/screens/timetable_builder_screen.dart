@@ -1770,11 +1770,13 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                             final isFullGrade = gradeAllIds.isNotEmpty &&
                                 cIds.length == gradeAllIds.length &&
                                 cIds.every(gradeAllIds.contains);
+                            final spLbl = tkbSplitCurriculumLabel(meta.subject);
                             gapAssignments.add(TkbAssignment(
                               id: 'gapm_${DateTime.now().millisecondsSinceEpoch}_${seq++}',
                               teacherId: meta.tid,
                               teacherName: meta.tName,
-                              subject: meta.subject,
+                              subject: spLbl.subject,
+                              subSubject: spLbl.subSubject,
                               grade: meta.grade,
                               classIds: isFullGrade ? const [] : cIds,
                               periodsPerWeek: meta.periods,
@@ -5289,11 +5291,13 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                     final isFullGrade = gradeClasses.isNotEmpty &&
                                         cIds.length == gradeClasses.length &&
                                         cIds.every(gradeClasses.contains);
+                                    final spLbl = tkbSplitCurriculumLabel(first.subject);
                                     _assignments.add(TkbAssignment(
                                       id: 'gap_${DateTime.now().millisecondsSinceEpoch}_${seq++}',
                                       teacherId: first.teacherId,
                                       teacherName: first.teacherName,
-                                      subject: first.subject,
+                                      subject: spLbl.subject,
+                                      subSubject: spLbl.subSubject,
                                       grade: first.cls.grade,
                                       classIds: isFullGrade ? const [] : cIds,
                                       periodsPerWeek: first.periods,
@@ -5649,52 +5653,100 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     ),
                   ),
                   const SizedBox(height: 6),
-                  Align(
-                    alignment: Alignment.centerLeft,
-                    child: OutlinedButton.icon(
-                      onPressed: () async {
-                        final available = _subjects
-                            .where((s) => !activeMap.containsKey(s))
-                            .toList();
-                        if (available.isEmpty) return;
-                        String picked = available.first;
-                        final ok = await showDialog<bool>(
-                          context: ctx,
-                          builder: (dCtx) => StatefulBuilder(
-                            builder: (dCtx, setD) => AlertDialog(
-                              title: const Text('Thêm môn vào định mức khối'),
-                              content: DropdownButtonFormField<String>(
-                                value: picked,
-                                isExpanded: true,
-                                items: [
-                                  for (final s in available)
-                                    DropdownMenuItem(value: s, child: Text(s)),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 6,
+                    children: [
+                      OutlinedButton.icon(
+                        onPressed: () async {
+                          final allChoices = <String>[
+                            ...kGradeCurriculumSubSubjects,
+                            ..._subjects,
+                          ].toSet().toList();
+                          final available = allChoices
+                              .where((s) => !activeMap.containsKey(s))
+                              .toList();
+                          if (available.isEmpty) return;
+                          String picked = available.first;
+                          final ok = await showDialog<bool>(
+                            context: ctx,
+                            builder: (dCtx) => StatefulBuilder(
+                              builder: (dCtx, setD) => AlertDialog(
+                                title:
+                                    const Text('Thêm môn / phân môn vào khối'),
+                                content: DropdownButtonFormField<String>(
+                                  value: picked,
+                                  isExpanded: true,
+                                  items: [
+                                    for (final s in available)
+                                      DropdownMenuItem(
+                                          value: s,
+                                          child: Text(s,
+                                              overflow: TextOverflow.ellipsis)),
+                                  ],
+                                  onChanged: (v) {
+                                    if (v != null) setD(() => picked = v);
+                                  },
+                                ),
+                                actions: [
+                                  TextButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dCtx, false),
+                                      child: const Text('Hủy')),
+                                  FilledButton(
+                                      onPressed: () =>
+                                          Navigator.pop(dCtx, true),
+                                      child: const Text('Thêm')),
                                 ],
-                                onChanged: (v) {
-                                  if (v != null) setD(() => picked = v);
-                                },
                               ),
-                              actions: [
-                                TextButton(
-                                    onPressed: () =>
-                                        Navigator.pop(dCtx, false),
-                                    child: const Text('Hủy')),
-                                FilledButton(
-                                    onPressed: () =>
-                                        Navigator.pop(dCtx, true),
-                                    child: const Text('Thêm')),
-                              ],
                             ),
-                          ),
-                        );
-                        if (ok == true) {
-                          setS(() => activeMap[picked] = 1);
-                        }
-                      },
-                      icon: const Icon(Icons.add_rounded, size: 16),
-                      label: const Text('Thêm môn học',
-                          style: TextStyle(fontSize: 12)),
-                    ),
+                          );
+                          if (ok == true) {
+                            setS(() => activeMap[picked] = 1);
+                          }
+                        },
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('Thêm môn / phân môn',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                      FilledButton.tonalIcon(
+                        onPressed: () {
+                          setS(() {
+                            final keys = activeMap.keys.toList();
+                            for (final k in keys) {
+                              final c = tkbCanonicalSubjectKey(k);
+                              final isSub =
+                                  tkbCanonicalSubSubjectKey(k).isNotEmpty;
+                              if (isSub) continue;
+                              if (c == 'khtn') {
+                                final total = activeMap.remove(k) ?? 4;
+                                activeMap['KHTN - Vật lí'] =
+                                    total >= 4 ? (editTerm == 'hk2' ? 1 : 2) : 1;
+                                activeMap['KHTN - Hóa học'] = 1;
+                                activeMap['KHTN - Sinh học'] =
+                                    total >= 4 ? (editTerm == 'hk2' ? 2 : 1) : 1;
+                              } else if (c == 'lsdl') {
+                                final total = activeMap.remove(k) ?? 3;
+                                activeMap['LS&ĐL - Lịch sử'] =
+                                    total >= 3 ? (editTerm == 'hk2' ? 1 : 2) : 1;
+                                activeMap['LS&ĐL - Địa lí'] =
+                                    total >= 3 ? (editTerm == 'hk2' ? 2 : 1) : 1;
+                              } else if (c == 'nghethuat') {
+                                activeMap.remove(k);
+                                activeMap['Nghệ thuật - Âm nhạc'] = 1;
+                                activeMap['Nghệ thuật - Mĩ thuật'] = 1;
+                              } else if (c == 'hdtn') {
+                                final total = activeMap.remove(k) ?? 1;
+                                activeMap['HĐTN - Chủ đề'] = total;
+                              }
+                            }
+                          });
+                        },
+                        icon: const Icon(Icons.call_split_rounded, size: 16),
+                        label: const Text('Tách phân môn',
+                            style: TextStyle(fontSize: 12)),
+                      ),
+                    ],
                   ),
                 ],
               ),

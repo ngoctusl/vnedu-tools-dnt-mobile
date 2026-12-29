@@ -172,6 +172,15 @@ class TimetableSolverService {
     await prefs.setString(_kDraftKey, jsonEncode(draft.toJson()));
   }
 
+  /// Trả về true nếu mục PCCM là Chào cờ / SHL nhưng khung giờ đã bật tiết cố định tương ứng
+  /// (tránh tính trùng thành 31/29 tiết/tuần).
+  static bool _isRedundantFixedPccm(TkbAssignment a, TkbSlotConfig slotConfig) {
+    final k = tkbCurriculumItemKey(a.subject, a.subSubject);
+    if (slotConfig.enableChaoCo && k == 'hdtn::chaoco') return true;
+    if (slotConfig.enableShl && k == 'hdtn::shl') return true;
+    return false;
+  }
+
   /// Danh sách tất cả khung giờ hoạt động của 1 lớp (có tính lệch tiết theo khối).
   static List<_TimeSlot> _slotsForClass(
     TkbClassItem cls,
@@ -409,7 +418,7 @@ class TimetableSolverService {
       }) {
         final exp = rule.expectedPeriodsForSubject(sub, activeTerm);
         if (exp == null || exp <= 0) continue;
-        final ck = tkbCanonicalSubjectKey(sub);
+        final ck = tkbCurriculumItemKey(sub);
         if (seenCanon.add(ck)) {
           subEntries.add((sub: sub, periods: exp));
         }
@@ -417,12 +426,23 @@ class TimetableSolverService {
       subEntries.sort((a, b) => b.periods.compareTo(a.periods));
 
       for (final se in subEntries) {
-        final canon = tkbCanonicalSubjectKey(se.sub);
-        final pool = realTeachers
-            .where((t) => tkbCanonicalSubjectKey(t.mainSubject) == canon)
-            .toList();
+        final splitLbl = tkbSplitCurriculumLabel(se.sub);
+        final canonParent = tkbCanonicalSubjectKey(splitLbl.subject);
+        final wantSub = splitLbl.subSubject.trim().toLowerCase();
+        final pool = realTeachers.where((t) {
+          if (tkbCanonicalSubjectKey(t.mainSubject) != canonParent) {
+            return false;
+          }
+          if (wantSub.isNotEmpty) {
+            final tSub = t.mainSubSubject.trim().toLowerCase();
+            return tSub.isEmpty || tSub == wantSub;
+          }
+          return true;
+        }).toList();
 
-        final subSplits = splitSubPeriods(se.sub, se.periods, pool);
+        final subSplits = wantSub.isNotEmpty
+            ? const <({String sub, int periods})>[]
+            : splitSubPeriods(splitLbl.subject, se.periods, pool);
 
         for (final cls in gradeClasses) {
           if (subSplits.isNotEmpty) {
@@ -500,8 +520,10 @@ class TimetableSolverService {
               rawAllocated.add((
                 cls: cls,
                 teacher: picked,
-                subject: se.sub,
-                subSubject: picked.mainSubSubject.trim(),
+                subject: splitLbl.subject,
+                subSubject: splitLbl.subSubject.isNotEmpty
+                    ? splitLbl.subSubject
+                    : picked.mainSubSubject.trim(),
                 periods: se.periods,
               ));
             } else {
@@ -627,14 +649,18 @@ class TimetableSolverService {
     for (final cls in classes) {
       final rule = ruleByGrade[cls.grade.trim()];
       if (rule == null) continue;
-      final assignedByCanon = <String, int>{};
+      final assignedByKey = <String, int>{};
       for (final a in assignments) {
         final eff = a.effectivePeriodsForTerm(activeTerm);
         if (eff <= 0) continue;
         final targets = a.resolveClasses(classes);
         if (!targets.any((c) => c.id == cls.id)) continue;
-        final k = tkbCanonicalSubjectKey(a.subject);
-        assignedByCanon[k] = (assignedByCanon[k] ?? 0) + eff;
+        final itemK = tkbCurriculumItemKey(a.subject, a.subSubject);
+        final parentK = tkbCanonicalSubjectKey(a.subject);
+        assignedByKey[itemK] = (assignedByKey[itemK] ?? 0) + eff;
+        if (parentK != itemK) {
+          assignedByKey[parentK] = (assignedByKey[parentK] ?? 0) + eff;
+        }
       }
 
       final checked = <String>{};
@@ -645,9 +671,9 @@ class TimetableSolverService {
       for (final sub in allSubs) {
         final exp = rule.expectedPeriodsForSubject(sub, activeTerm);
         if (exp == null || exp <= 0) continue;
-        final canon = tkbCanonicalSubjectKey(sub);
-        if (!checked.add(canon)) continue;
-        final actual = assignedByCanon[canon] ?? 0;
+        final itemK = tkbCurriculumItemKey(sub);
+        if (!checked.add(itemK)) continue;
+        final actual = assignedByKey[itemK] ?? 0;
         if (actual < exp) {
           gaps.add(TkbCurriculumGap(
             cls: cls,
@@ -859,23 +885,26 @@ class TimetableSolverService {
       final rule = ruleByGrade[cls.grade.trim()];
       if (rule == null) continue;
 
-      // Gom tổng số tiết theo môn mẹ (tự cộng gộp các phân môn con như Lí + Hóa + Sinh vào KHTN)
-      final assignedByParentSub = <String, int>{};
-      final originalSubName = <String, String>{};
+      // Gom tổng số tiết theo cả phân môn cụ thể ('khtn::vatli') lẫn môn mẹ ('khtn')
+      final assignedByKey = <String, int>{};
       int totalAssigned = fixedPerClass;
 
       for (final a in assignments) {
+        if (_isRedundantFixedPccm(a, slotConfig)) continue;
         final eff = a.effectivePeriodsForTerm(activeTerm);
         if (eff <= 0) continue;
         final targets = a.resolveClasses(classes);
         if (!targets.any((c) => c.id == cls.id)) continue;
-        final subKey = tkbCanonicalSubjectKey(a.subject);
-        assignedByParentSub[subKey] = (assignedByParentSub[subKey] ?? 0) + eff;
-        originalSubName.putIfAbsent(subKey, () => a.subject.trim());
+        final itemK = tkbCurriculumItemKey(a.subject, a.subSubject);
+        final parentK = tkbCanonicalSubjectKey(a.subject);
+        assignedByKey[itemK] = (assignedByKey[itemK] ?? 0) + eff;
+        if (parentK != itemK) {
+          assignedByKey[parentK] = (assignedByKey[parentK] ?? 0) + eff;
+        }
         totalAssigned += eff;
       }
 
-      // Kiểm tra từng môn quy định trong khối
+      // Kiểm tra từng môn / phân môn quy định trong khối
       final checkedKeys = <String>{};
       final allConfiguredSubs = <String>{
         ...rule.subjectPeriods.keys,
@@ -884,9 +913,9 @@ class TimetableSolverService {
       for (final sub in allConfiguredSubs) {
         final exp = rule.expectedPeriodsForSubject(sub, activeTerm);
         if (exp == null) continue;
-        final k = tkbCanonicalSubjectKey(sub);
+        final k = tkbCurriculumItemKey(sub);
         if (!checkedKeys.add(k)) continue;
-        final actual = assignedByParentSub[k] ?? 0;
+        final actual = assignedByKey[k] ?? 0;
         if (actual > exp) {
           issues.add(
             'Lớp ${cls.name} (Khối ${cls.grade}): môn $sub đang phân công $actual/$exp tiết (dư ${actual - exp} tiết).',
@@ -1031,6 +1060,7 @@ class TimetableSolverService {
     final cappedTrimByClass = <String, int>{};
 
     for (final a in assignments) {
+      if (_isRedundantFixedPccm(a, slotConfig)) continue;
       final baseEffective = a.effectivePeriodsForTerm(activeTerm);
       if (baseEffective <= 0) continue;
       final targetClasses = a.resolveClasses(classes);
@@ -1039,12 +1069,17 @@ class TimetableSolverService {
         if (constraints.enforceGradeCurriculumCap) {
           final gRule = gradeRuleByGrade[cls.grade.trim()];
           if (gRule != null) {
-            // 2a. Chặn vượt định mức từng môn của khối (khớp theo khóa môn mẹ chuẩn hóa)
-            final exp = gRule.expectedPeriodsForSubject(a.subject, activeTerm);
-            if (exp != null) {
-              final csKey = '${cls.id}|${tkbCanonicalSubjectKey(a.subject)}';
+            // 2a. Chặn vượt định mức từng phân môn / môn của khối
+            final matched = gRule.matchRuleEntry(
+              a.subject,
+              activeTerm,
+              subSubject: a.subSubject,
+            );
+            if (matched != null) {
+              final csKey = '${cls.id}|${matched.matchedKey}';
               final already = classSubScheduled[csKey] ?? 0;
-              final remain = (exp - already).clamp(0, effectivePeriods).toInt();
+              final remain =
+                  (matched.periods - already).clamp(0, effectivePeriods).toInt();
               effectivePeriods = remain;
             }
             // 2b. Chặn vượt tổng số tiết tối đa/tuần của khối (đã tính Chào cờ/SHL)
@@ -1058,11 +1093,13 @@ class TimetableSolverService {
             }
             if (effectivePeriods < baseEffective) {
               cappedTrimByClass[cls.name] =
-                  (cappedTrimByClass[cls.name] ?? 0) + (baseEffective - effectivePeriods);
+                  (cappedTrimByClass[cls.name] ?? 0) +
+                      (baseEffective - effectivePeriods);
             }
-            if (exp != null && effectivePeriods > 0) {
-              final csKey = '${cls.id}|${tkbCanonicalSubjectKey(a.subject)}';
-              classSubScheduled[csKey] = (classSubScheduled[csKey] ?? 0) + effectivePeriods;
+            if (matched != null && effectivePeriods > 0) {
+              final csKey = '${cls.id}|${matched.matchedKey}';
+              classSubScheduled[csKey] =
+                  (classSubScheduled[csKey] ?? 0) + effectivePeriods;
             }
             if (effectivePeriods <= 0) continue;
           }
@@ -1081,7 +1118,8 @@ class TimetableSolverService {
             resourceRules.any((rr) =>
                 (rr.type == 'subject' &&
                     rr.subjects.any((s) =>
-                        s.toLowerCase() == a.subject.toLowerCase())) ||
+                        tkbCanonicalSubjectKey(s) ==
+                        tkbCanonicalSubjectKey(a.subject))) ||
                 (rr.type == 'teacher_group' &&
                     rr.teacherIds.contains(a.teacherId)));
 
@@ -1297,11 +1335,13 @@ class TimetableSolverService {
         }
         for (final rr in resourceRules) {
           if (rr.type == 'subject' &&
-              rr.subjects.any(
-                  (sub) => sub.toLowerCase() == u.subject.toLowerCase())) {
+              rr.subjects.any((sub) =>
+                  tkbCanonicalSubjectKey(sub) ==
+                  tkbCanonicalSubjectKey(u.subject))) {
             final used = existingAtTime
-                .where((e) => rr.subjects
-                    .any((sub) => sub.toLowerCase() == e.subject.toLowerCase()))
+                .where((e) => rr.subjects.any((sub) =>
+                    tkbCanonicalSubjectKey(sub) ==
+                    tkbCanonicalSubjectKey(e.subject)))
                 .length;
             if (used >= rr.maxConcurrent) return false;
           } else if (rr.type == 'teacher_group' &&
@@ -1374,9 +1414,10 @@ class TimetableSolverService {
       // Kiểm tra số tiết cùng môn trong cùng 1 ngày của lớp
       int sameSubToday = 0;
       int sameSubPrevNextDay = 0;
+      final uCurKey = tkbCurriculumItemKey(u.subject, u.subSubject);
       for (final e in entries) {
         if (e.classId == u.classId &&
-            e.subject.toLowerCase() == u.subject.toLowerCase()) {
+            tkbCurriculumItemKey(e.subject, e.subSubject) == uCurKey) {
           if (e.day == s0.day) sameSubToday++;
           if ((e.day - s0.day).abs() == 1) sameSubPrevNextDay++;
         }
@@ -1494,6 +1535,7 @@ class TimetableSolverService {
             teacherId: u.teacherId,
             teacherName: u.teacherName,
             subject: u.subject,
+            subSubject: u.subSubject,
             length: 1,
             roomGroup: u.roomGroup,
             preferredSession: u.preferredSession,
@@ -1519,6 +1561,7 @@ class TimetableSolverService {
               classId: u.classId,
               className: u.className,
               subject: u.subject,
+              subSubject: u.subSubject,
               teacherId: u.teacherId,
               teacherName: u.teacherName,
               roomGroup: u.roomGroup,

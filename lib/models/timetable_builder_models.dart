@@ -24,8 +24,34 @@ const List<String> kDefaultVnEduSubjects = [
   'Đạo đức',
   'Tự nhiên và Xã hội',
   'Khoa học',
+  'Tin học và Công nghệ',
   'Nghệ thuật',
+  'Giáo dục kinh tế và pháp luật',
+  'Giáo dục quốc phòng và an ninh',
+  'Chuyên đề học tập',
 ];
+
+/// Xác định cấp học từ khối ('1'..'5' -> 'th', '6'..'9' -> 'thcs', '10'..'12' -> 'thpt').
+String tkbLevelForGrade(String grade) {
+  final g = int.tryParse(grade.trim()) ?? 0;
+  if (g >= 1 && g <= 5) return 'th';
+  if (g >= 6 && g <= 9) return 'thcs';
+  if (g >= 10 && g <= 12) return 'thpt';
+  return 'thcs';
+}
+
+/// Định mức chuẩn tiết dạy/tuần của GV theo Thông tư 05/2025/TT-BGDĐT
+/// (Tiểu học: 23t, THCS: 19t, THPT: 17t).
+int tkbDefaultStandardPeriodsForGrade(String grade) {
+  switch (tkbLevelForGrade(grade)) {
+    case 'th':
+      return 23;
+    case 'thpt':
+      return 17;
+    default:
+      return 19;
+  }
+}
 
 /// Danh sách Học kì / Giai đoạn áp dụng cho TKB.
 const List<Map<String, String>> kTkbTerms = [
@@ -1018,7 +1044,144 @@ String tkbCanonicalSubjectKey(String raw) {
       s.contains('trải nghiệm')) {
     return 'hdtn';
   }
+  if (s == 'tiếng việt') return 'tiengviet';
+  if (s == 'đạo đức') return 'daoduc';
+  if (s.contains('tự nhiên và xã hội') || s == 'tnxh' || s == 'tn&xh') {
+    return 'tnxh';
+  }
+  if (s == 'khoa học') return 'khoahoc';
+  if (s.contains('tin học và công nghệ')) return 'tinhoccongnghe';
+  if (s.contains('kinh tế và pháp luật') || s == 'gdktpl' || s == 'ktpl') {
+    return 'gdktpl';
+  }
+  if (s.contains('quốc phòng') || s == 'gdqpan' || s == 'qpan') {
+    return 'gdqpan';
+  }
+  if (s.contains('chuyên đề')) return 'chuyende';
   return s;
+}
+
+/// Danh sách phân môn chuẩn để chọn riêng trong Định mức Khối.
+const List<String> kGradeCurriculumSubSubjects = [
+  'KHTN - Vật lí',
+  'KHTN - Hóa học',
+  'KHTN - Sinh học',
+  'LS&ĐL - Lịch sử',
+  'LS&ĐL - Địa lí',
+  'Nghệ thuật - Âm nhạc',
+  'Nghệ thuật - Mĩ thuật',
+  'Tin học và Công nghệ - Tin học',
+  'Tin học và Công nghệ - Công nghệ',
+  'HĐTN - Chủ đề',
+];
+
+/// Chuẩn hóa tên phân môn (nếu là phân môn cụ thể) về khóa dạng 'parent::sub', ngược lại rỗng.
+String tkbCanonicalSubSubjectKey(String raw) {
+  var s = raw
+      .trim()
+      .toLowerCase()
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .replaceAll('ý', 'í')
+      .replaceAll('ỳ', 'ì')
+      .replaceAll('ỷ', 'ỉ')
+      .replaceAll('ỹ', 'ĩ')
+      .replaceAll('ỵ', 'ị');
+  if (s.isEmpty) return '';
+  if (s == 'vật lí' || s.endsWith('- vật lí') || s.contains('vật lí')) {
+    return 'khtn::vatli';
+  }
+  if (s == 'hóa học' ||
+      s == 'hoá học' ||
+      s.endsWith('- hóa học') ||
+      s.endsWith('- hoá học') ||
+      s.contains('hóa học') ||
+      s.contains('hoá học')) {
+    return 'khtn::hoahoc';
+  }
+  if (s == 'sinh học' || s.endsWith('- sinh học') || s.contains('sinh học')) {
+    return 'khtn::sinhhoc';
+  }
+  if (s == 'lịch sử' || s.endsWith('- lịch sử')) {
+    return 'lsdl::lichsu';
+  }
+  if (s == 'địa lí' || s.endsWith('- địa lí')) {
+    return 'lsdl::diali';
+  }
+  if (s == 'âm nhạc' || s.endsWith('- âm nhạc') || s.contains('âm nhạc')) {
+    return 'nghethuat::amnhac';
+  }
+  if (s == 'mĩ thuật' ||
+      s == 'mỹ thuật' ||
+      s.endsWith('- mĩ thuật') ||
+      s.endsWith('- mỹ thuật') ||
+      s.contains('mĩ thuật') ||
+      s.contains('mỹ thuật')) {
+    return 'nghethuat::mithuat';
+  }
+  if (s == 'chủ đề' || s.endsWith('- chủ đề') || s.contains('chủ đề')) {
+    return 'hdtn::chude';
+  }
+  if (s == 'chào cờ' || s.endsWith('- chào cờ') || s.contains('chào cờ')) {
+    return 'hdtn::chaoco';
+  }
+  if (s == 'shl' ||
+      s == 'sinh hoạt lớp' ||
+      s.endsWith('- shl') ||
+      s.contains('sinh hoạt lớp')) {
+    return 'hdtn::shl';
+  }
+  if (s.contains('tin học và công nghệ') && s.endsWith('- tin học')) {
+    return 'tinhoccongnghe::tinhoc';
+  }
+  if (s.contains('tin học và công nghệ') && s.endsWith('- công nghệ')) {
+    return 'tinhoccongnghe::congnghe';
+  }
+  return '';
+}
+
+/// Khóa định mức ưu tiên phân môn cụ thể ('khtn::vatli'), nếu không có thì trả về khóa môn mẹ ('khtn').
+String tkbCurriculumItemKey(String subject, [String subSubject = '']) {
+  if (subSubject.trim().isNotEmpty) {
+    final sk = tkbCanonicalSubSubjectKey(subSubject);
+    if (sk.isNotEmpty) return sk;
+    return '${tkbCanonicalSubjectKey(subject)}::${subSubject.trim().toLowerCase()}';
+  }
+  final fromSub = tkbCanonicalSubSubjectKey(subject);
+  if (fromSub.isNotEmpty) return fromSub;
+  return tkbCanonicalSubjectKey(subject);
+}
+
+/// Tách nhãn định mức (VD: 'KHTN - Vật lí') thành (subject: 'Khoa học tự nhiên', subSubject: 'Vật lí').
+({String subject, String subSubject}) tkbSplitCurriculumLabel(String label) {
+  final sk = tkbCanonicalSubSubjectKey(label);
+  switch (sk) {
+    case 'khtn::vatli':
+      return (subject: 'Khoa học tự nhiên', subSubject: 'Vật lí');
+    case 'khtn::hoahoc':
+      return (subject: 'Khoa học tự nhiên', subSubject: 'Hóa học');
+    case 'khtn::sinhhoc':
+      return (subject: 'Khoa học tự nhiên', subSubject: 'Sinh học');
+    case 'lsdl::lichsu':
+      return (subject: 'Lịch sử và Địa lí', subSubject: 'Lịch sử');
+    case 'lsdl::diali':
+      return (subject: 'Lịch sử và Địa lí', subSubject: 'Địa lí');
+    case 'nghethuat::amnhac':
+      return (subject: 'Nghệ thuật', subSubject: 'Âm nhạc');
+    case 'nghethuat::mithuat':
+      return (subject: 'Nghệ thuật', subSubject: 'Mĩ thuật');
+    case 'hdtn::chude':
+      return (subject: 'Hoạt động trải nghiệm', subSubject: 'Chủ đề');
+    case 'hdtn::chaoco':
+      return (subject: 'Hoạt động trải nghiệm', subSubject: 'Chào cờ');
+    case 'hdtn::shl':
+      return (subject: 'Hoạt động trải nghiệm', subSubject: 'SHL');
+    case 'tinhoccongnghe::tinhoc':
+      return (subject: 'Tin học và Công nghệ', subSubject: 'Tin học');
+    case 'tinhoccongnghe::congnghe':
+      return (subject: 'Tin học và Công nghệ', subSubject: 'Công nghệ');
+    default:
+      return (subject: label.trim(), subSubject: '');
+  }
 }
 
 /// Định mức số tiết môn học & tổng số tiết/tuần theo từng Khối học (VD: Khối 6, 7, 8, 9).
@@ -1035,22 +1198,73 @@ class TkbGradeCurriculumRule {
     this.subjectPeriodsByTerm = const {},
   });
 
-  /// Trả về số tiết quy định của môn (môn mẹ) theo kì đang chọn, hoặc null nếu không ràng buộc.
-  int? expectedPeriodsForSubject(String subject, String termKey) {
+  /// Trả về khóa quy định (phân môn cụ thể nếu có trong rule, hoặc môn mẹ) và số tiết quy định.
+  ({String matchedKey, int periods})? matchRuleEntry(
+    String subject,
+    String termKey, {
+    String subSubject = '',
+  }) {
     final target = subject.trim().toLowerCase();
-    final canonical = tkbCanonicalSubjectKey(subject);
-    if (target.isEmpty) return null;
+    final itemKey = tkbCurriculumItemKey(subject, subSubject);
+    final parentKey = tkbCanonicalSubjectKey(subject);
+    if (target.isEmpty && subSubject.trim().isEmpty) return null;
 
-    int? findInMap(Map<String, int>? mp) {
+    ({String matchedKey, int periods})? findInMap(Map<String, int>? mp) {
       if (mp == null || mp.isEmpty) return null;
-      for (final e in mp.entries) {
-        if (e.key.trim().toLowerCase() == target) return e.value;
+      // 1. Khớp chính xác phân môn (VD: khtn::vatli)
+      if (itemKey.contains('::')) {
+        for (final e in mp.entries) {
+          if (tkbCurriculumItemKey(e.key) == itemKey) {
+            return (matchedKey: itemKey, periods: e.value);
+          }
+        }
       }
+      // 2. Khớp chính xác chuỗi gốc
       for (final e in mp.entries) {
-        if (tkbCanonicalSubjectKey(e.key) == canonical) return e.value;
+        if (e.key.trim().toLowerCase() == target &&
+            !tkbCurriculumItemKey(e.key).contains('::')) {
+          return (matchedKey: parentKey, periods: e.value);
+        }
+      }
+      // 3. Khớp môn mẹ (khi rule không tách phân môn)
+      for (final e in mp.entries) {
+        if (tkbCurriculumItemKey(e.key) == parentKey) {
+          return (matchedKey: parentKey, periods: e.value);
+        }
       }
       return null;
     }
+
+    if (termKey != 'all') {
+      final direct = findInMap(subjectPeriodsByTerm[termKey]);
+      if (direct != null) return direct;
+      if (termKey.startsWith('hk1_')) {
+        final h1 = findInMap(subjectPeriodsByTerm['hk1']);
+        if (h1 != null) return h1;
+      }
+      if (termKey.startsWith('hk2_')) {
+        final h2 = findInMap(subjectPeriodsByTerm['hk2']);
+        if (h2 != null) return h2;
+      }
+    }
+    return findInMap(subjectPeriods);
+  }
+
+  /// Trả về số tiết quy định của môn / phân môn theo kì đang chọn, hoặc null nếu không ràng buộc.
+  int? expectedPeriodsForSubject(
+    String subject,
+    String termKey, {
+    String subSubject = '',
+  }) {
+    final m = matchRuleEntry(subject, termKey, subSubject: subSubject);
+    return m?.periods;
+  }
+
+  /// Internal helper kept for backward compat
+  int? _legacyUnused(String subject, String termKey) {
+    final target = subject.trim().toLowerCase();
+    if (target.isEmpty) return null;
+    int? findInMap(Map<String, int>? mp) => null;
 
     if (termKey != 'all') {
       final direct = findInMap(subjectPeriodsByTerm[termKey]);
@@ -1101,28 +1315,130 @@ class TkbGradeCurriculumRule {
     );
   }
 
-  /// Mẫu chuẩn GDPT 2018 cấp THCS (Khối 6-9): 29 tiết/tuần (đã gồm 2 tiết Chào cờ + SHL).
+  /// Mẫu chuẩn GDPT 2018 đầy đủ Liên cấp 1–2–3 (TT 32/2018 & TT 13/2022/TT-BGDĐT):
+  /// - Tiểu học (Khối 1-5): tách riêng Nghệ thuật (Âm nhạc/Mĩ thuật), LS&ĐL (K4-5), Tin học & Công nghệ (K3-5)
+  /// - THCS (Khối 6-9): tách riêng phân môn KHTN, LS&ĐL, Nghệ thuật, HĐTN (kèm HK1/HK2)
+  /// - THPT (Khối 10-12): 8 môn bắt buộc + 4 môn lựa chọn + Chuyên đề học tập (kèm HK1/HK2 Lịch sử 2/1)
   factory TkbGradeCurriculumRule.presetGdpt2018(String grade) {
     final g = grade.trim();
-    final isGrade9 = g == '9';
+    final gNum = int.tryParse(g) ?? 6;
+
+    // 1. CẤP TIỂU HỌC (KHỐI 1 - 5)
+    if (gNum >= 1 && gNum <= 2) {
+      return TkbGradeCurriculumRule(
+        grade: g,
+        maxTotalPeriodsPerWeek: 25,
+        subjectPeriods: {
+          'Tiếng Việt': gNum == 1 ? 12 : 10,
+          'Toán': gNum == 1 ? 3 : 5,
+          'Đạo đức': 1,
+          'Tự nhiên và Xã hội': 2,
+          'Giáo dục thể chất': 2,
+          'Nghệ thuật - Âm nhạc': 1,
+          'Nghệ thuật - Mĩ thuật': 1,
+          'HĐTN - Chủ đề': 1,
+        },
+      );
+    }
+    if (gNum == 3) {
+      return TkbGradeCurriculumRule(
+        grade: g,
+        maxTotalPeriodsPerWeek: 28,
+        subjectPeriods: const {
+          'Tiếng Việt': 7,
+          'Toán': 5,
+          'Tiếng Anh': 4,
+          'Đạo đức': 1,
+          'Tự nhiên và Xã hội': 2,
+          'Tin học và Công nghệ - Tin học': 1,
+          'Tin học và Công nghệ - Công nghệ': 1,
+          'Giáo dục thể chất': 2,
+          'Nghệ thuật - Âm nhạc': 1,
+          'Nghệ thuật - Mĩ thuật': 1,
+          'HĐTN - Chủ đề': 1,
+        },
+      );
+    }
+    if (gNum >= 4 && gNum <= 5) {
+      return TkbGradeCurriculumRule(
+        grade: g,
+        maxTotalPeriodsPerWeek: 30,
+        subjectPeriods: const {
+          'Tiếng Việt': 7,
+          'Toán': 5,
+          'Tiếng Anh': 4,
+          'Đạo đức': 1,
+          'LS&ĐL - Lịch sử': 1,
+          'LS&ĐL - Địa lí': 1,
+          'Khoa học': 2,
+          'Tin học và Công nghệ - Tin học': 1,
+          'Tin học và Công nghệ - Công nghệ': 1,
+          'Giáo dục thể chất': 2,
+          'Nghệ thuật - Âm nhạc': 1,
+          'Nghệ thuật - Mĩ thuật': 1,
+          'HĐTN - Chủ đề': 1,
+        },
+      );
+    }
+
+    // 2. CẤP THPT (KHỐI 10 - 12, Thông tư 13/2022/TT-BGDĐT)
+    if (gNum >= 10 && gNum <= 12) {
+      final base = <String, int>{
+        'Ngữ văn': 3,
+        'Toán': 3,
+        'Tiếng Anh': 3,
+        'Lịch sử': 2, // 52 tiết/năm: HK1 2t, HK2 1t
+        'Giáo dục thể chất': 2,
+        'Giáo dục quốc phòng và an ninh': 1,
+        'Nội dung GD địa phương': 1,
+        'HĐTN - Chủ đề': 1,
+        // 4 môn lựa chọn mặc định (2t/môn - tùy chỉnh theo tổ hợp lớp)
+        'Vật lí': 2,
+        'Hóa học': 2,
+        'Sinh học': 2,
+        'Địa lí': 2,
+        // Chuyên đề học tập (3 cụm × 1t)
+        'Chuyên đề học tập': 3,
+      };
+      final hk2 = Map<String, int>.from(base)..['Lịch sử'] = 1;
+      return TkbGradeCurriculumRule(
+        grade: g,
+        maxTotalPeriodsPerWeek: 30,
+        subjectPeriods: base,
+        subjectPeriodsByTerm: {'hk2': hk2},
+      );
+    }
+
+    // 3. CẤP THCS (KHỐI 6 - 9, Thông tư 32/2018/TT-BGDĐT)
+    final isGrade9 = gNum == 9;
+    final base = <String, int>{
+      'Toán': 4,
+      'Ngữ văn': 4,
+      'Tiếng Anh': 3,
+      'KHTN - Vật lí': 2,
+      'KHTN - Hóa học': 1,
+      'KHTN - Sinh học': 1,
+      'LS&ĐL - Lịch sử': 2,
+      'LS&ĐL - Địa lí': 1,
+      'GDCD': 1,
+      'Tin học': 1,
+      'Công nghệ': 1,
+      'Giáo dục thể chất': 2,
+      'Nghệ thuật - Âm nhạc': 1,
+      'Nghệ thuật - Mĩ thuật': 1,
+      'Nội dung GD địa phương': 1,
+      'HĐTN - Chủ đề': 1,
+    };
+    final hk2 = Map<String, int>.from(base)
+      ..['KHTN - Vật lí'] = 1
+      ..['KHTN - Sinh học'] = 2
+      ..['LS&ĐL - Lịch sử'] = 1
+      ..['LS&ĐL - Địa lí'] = 2;
     return TkbGradeCurriculumRule(
       grade: g,
       maxTotalPeriodsPerWeek: isGrade9 ? 30 : 29,
-      subjectPeriods: {
-        'Toán': 4,
-        'Ngữ văn': 4,
-        'Tiếng Anh': 3,
-        'Khoa học tự nhiên': 4,
-        'Lịch sử và Địa lí': 3,
-        'GDCD': 1,
-        'Tin học': 1,
-        'Công nghệ': 1,
-        'Giáo dục thể chất': 2,
-        'Nghệ thuật': 2,
-        'Nội dung GD địa phương': 1,
-        'Hoạt động trải nghiệm': 1,
-      },
-      subjectPeriodsByTerm: const {},
+      subjectPeriods: base,
+      subjectPeriodsByTerm: {'hk2': hk2},
     );
   }
 
