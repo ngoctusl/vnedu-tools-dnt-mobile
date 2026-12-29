@@ -149,9 +149,45 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     'sub': 'Trung tâm công cụ',
   };
 
+  static const List<Map<String, dynamic>> _utilityTiers = [
+    {
+      'id': 'free',
+      'badge': 'FREE',
+      'title': 'Tiện ích cơ bản',
+      'sub': 'Miễn phí • Tra cứu, TKB & thông báo',
+      'icon': Icons.widgets_rounded,
+      'color': Color(0xFF10B981),
+    },
+    {
+      'id': 'vip1',
+      'badge': 'VIP 1',
+      'title': 'Giáo viên bộ môn',
+      'sub': 'Ký SĐB, LBG, Sổ điểm, Giáo án & Scan',
+      'icon': Icons.menu_book_rounded,
+      'color': Color(0xFF0EA5E9),
+    },
+    {
+      'id': 'vip2',
+      'badge': 'VIP 2',
+      'title': 'Giáo viên chủ nhiệm',
+      'sub': 'Điểm danh, Sơ kết, Lớp & Ảnh, Đếm HS',
+      'icon': Icons.supervisor_account_rounded,
+      'color': Color(0xFFF59E0B),
+    },
+    {
+      'id': 'vip3',
+      'badge': 'VIP 3',
+      'title': 'Ban giám hiệu',
+      'sub': 'Xếp TKB, Thừa giờ, Lương & Dạy thay',
+      'icon': Icons.admin_panel_settings_rounded,
+      'color': Color(0xFF8B5CF6),
+    },
+  ];
+
   static const List<Map<String, dynamic>> _appFeatures = [
     {
       'id': '__tab_vnedu',
+      'tier': 'free',
       'icon': Icons.public_rounded,
       'color': Color(0xFF0068B7),
       'title': 'vnEdu Web',
@@ -160,6 +196,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__tab_tkb',
+      'tier': 'free',
       'icon': Icons.calendar_view_day_rounded,
       'color': Color(0xFF0284C7),
       'title': 'Thời khóa biểu',
@@ -168,6 +205,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__tab_alerts',
+      'tier': 'free',
       'icon': Icons.notifications_active_rounded,
       'color': Color(0xFFF37021),
       'title': 'Thông báo',
@@ -176,6 +214,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__tab_search',
+      'tier': 'free',
       'icon': Icons.person_search_rounded,
       'color': Color(0xFF0D9488),
       'title': 'Tra cứu học sinh',
@@ -184,6 +223,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__tab_settings',
+      'tier': 'free',
       'icon': Icons.settings_rounded,
       'color': Color(0xFF64748B),
       'title': 'Cài đặt',
@@ -192,6 +232,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'autosign',
+      'tier': 'vip1',
       'icon': Icons.draw_rounded,
       'color': Color(0xFF0068B7),
       'title': 'Ký Sổ đầu bài',
@@ -200,6 +241,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'lbg',
+      'tier': 'vip1',
       'icon': Icons.event_note_rounded,
       'color': Color(0xFFF37021),
       'title': 'Xuất Lịch báo giảng',
@@ -207,6 +249,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_kyso_sdth',
+      'tier': 'vip1',
       'icon': Icons.verified_rounded,
       'color': Color(0xFF059669),
       'title': 'Ký số SĐB',
@@ -214,6 +257,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_diem_danh',
+      'tier': 'vip2',
       'icon': Icons.fact_check_rounded,
       'color': Color(0xFF0D9488),
       'title': 'Điểm danh lớp',
@@ -221,6 +265,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_lop_va_anh',
+      'tier': 'vip2',
       'icon': Icons.badge_rounded,
       'color': Color(0xFF0284C7),
       'title': 'Lớp & Ảnh',
@@ -228,6 +273,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_so_diem_gv',
+      'tier': 'vip1',
       'icon': Icons.grading_rounded,
       'color': Color(0xFF4F46E5),
       'title': 'Sổ điểm giáo viên',
@@ -235,6 +281,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_handwriting_scan',
+      'tier': 'vip1',
       'icon': Icons.document_scanner_rounded,
       'color': Color(0xFF0D9488),
       'title': 'Scan chữ viết tay',
@@ -243,6 +290,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_tkb_builder',
+      'tier': 'vip3',
       'icon': Icons.calendar_view_week_rounded,
       'color': Color(0xFF7C3AED),
       'title': 'Tạo TKB thông minh',
@@ -251,6 +299,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'soket',
+      'tier': 'vip2',
       'icon': Icons.analytics_rounded,
       'color': Color(0xFF0EA5E9),
       'title': 'Sơ kết GVCN',
@@ -258,6 +307,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_giao_an',
+      'tier': 'vip1',
       'icon': Icons.menu_book_rounded,
       'color': Color(0xFF10B981),
       'title': 'Quản lý Giáo án',
@@ -265,6 +315,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_khdh',
+      'tier': 'vip1',
       'icon': Icons.edit_calendar_rounded,
       'color': Color(0xFF0068B7),
       'title': 'Lịch báo giảng',
@@ -272,6 +323,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'sdb',
+      'tier': 'vip1',
       'icon': Icons.library_books_rounded,
       'color': Color(0xFF0284C7),
       'title': 'Thống kê SĐB',
@@ -279,6 +331,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'school-ot',
+      'tier': 'vip3',
       'icon': Icons.groups_rounded,
       'color': Color(0xFF7C3AED),
       'title': 'Thừa giờ toàn trường',
@@ -286,6 +339,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_salary_allowance',
+      'tier': 'vip3',
       'icon': Icons.account_balance_wallet_rounded,
       'color': Color(0xFF059669),
       'title': 'Lương & Chế độ',
@@ -294,6 +348,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'daythay',
+      'tier': 'vip3',
       'icon': Icons.swap_horiz_rounded,
       'color': Color(0xFFEA580C),
       'title': 'Tìm GV dạy thay',
@@ -301,6 +356,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_free_periods',
+      'tier': 'vip3',
       'icon': Icons.event_available_rounded,
       'color': Color(0xFF0D9488),
       'title': 'Tìm tiết trống',
@@ -308,6 +364,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_daily_reminder',
+      'tier': 'free',
       'icon': Icons.alarm_on_rounded,
       'color': Color(0xFFD97706),
       'title': 'Nhắc nhở hàng ngày',
@@ -315,6 +372,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_student_count',
+      'tier': 'vip2',
       'icon': Icons.groups_3_rounded,
       'color': Color(0xFF059669),
       'title': 'Đếm học sinh',
@@ -322,6 +380,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_auto_log',
+      'tier': 'free',
       'icon': Icons.history_rounded,
       'color': Color(0xFF4F46E5),
       'title': 'Nhật ký tự động',
@@ -329,6 +388,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'info',
+      'tier': 'free',
       'icon': Icons.info_rounded,
       'color': Color(0xFF0EA5E9),
       'title': 'Thông tin hệ thống',
@@ -4181,19 +4241,141 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 ),
               ],
             ],
-            if (otherList.isNotEmpty)
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 2.15,
-                children: otherList
-                    .map((f) => _buildFeatureTile(f,
-                        isDark: isDark, cs: cs, isFav: false))
-                    .toList(),
-              ),
+            if (otherList.isNotEmpty) ...[
+              for (final tier in _utilityTiers) ...(() {
+                final tId = tier['id'] as String;
+                final tItems = otherList
+                    .where((f) => (f['tier'] as String? ?? 'free') == tId)
+                    .toList();
+                if (tItems.isEmpty) return <Widget>[];
+                final tColor = tier['color'] as Color;
+                final tBadge = tier['badge'] as String;
+                final tTitle = tier['title'] as String;
+                final tSub = tier['sub'] as String;
+                final tIcon = tier['icon'] as IconData;
+                return <Widget>[
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 12),
+                    padding: const EdgeInsets.fromLTRB(10, 10, 10, 11),
+                    decoration: BoxDecoration(
+                      color: isDark
+                          ? Color.alphaBlend(
+                              tColor.withValues(alpha: 0.06),
+                              const Color(0xFF0F172A),
+                            )
+                          : Color.alphaBlend(
+                              tColor.withValues(alpha: 0.035),
+                              const Color(0xFFF8FAFC),
+                            ),
+                      borderRadius: BorderRadius.circular(18),
+                      border: Border.all(
+                        color: tColor.withValues(alpha: isDark ? 0.34 : 0.26),
+                      ),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Container(
+                              width: 28,
+                              height: 28,
+                              decoration: BoxDecoration(
+                                color: tColor.withValues(
+                                    alpha: isDark ? 0.22 : 0.14),
+                                borderRadius: BorderRadius.circular(9),
+                              ),
+                              child: Icon(tIcon, size: 16, color: tColor),
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          tTitle,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w800,
+                                            color: isDark
+                                                ? const Color(0xFFF8FAFC)
+                                                : const Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '(${tItems.length})',
+                                        style: TextStyle(
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                  Text(
+                                    tSub,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      color: cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 8, vertical: 3),
+                              decoration: BoxDecoration(
+                                color: tId == 'free'
+                                    ? tColor.withValues(alpha: 0.16)
+                                    : tColor.withValues(
+                                        alpha: isDark ? 0.24 : 0.14),
+                                borderRadius: BorderRadius.circular(999),
+                                border: Border.all(
+                                  color: tColor.withValues(alpha: 0.55),
+                                ),
+                              ),
+                              child: Text(
+                                tBadge,
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w900,
+                                  letterSpacing: 0.3,
+                                  color: tColor,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 9),
+                        GridView.count(
+                          crossAxisCount: 2,
+                          shrinkWrap: true,
+                          physics: const NeverScrollableScrollPhysics(),
+                          mainAxisSpacing: 8,
+                          crossAxisSpacing: 8,
+                          childAspectRatio: 2.18,
+                          children: tItems
+                              .map((f) => _buildFeatureTile(f,
+                                  isDark: isDark, cs: cs, isFav: false))
+                              .toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+                ];
+              })(),
+            ],
             if (hiddenCount > 0)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
