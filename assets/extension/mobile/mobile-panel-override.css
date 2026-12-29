@@ -2322,18 +2322,36 @@ body.dark-mode .school-ot-kpi-box.is-err .school-ot-kpi-val { color: #fca5a5 !im
   max-height: 320px !important;
   overflow-y: auto !important;
 }
-.school-ot-inp {
-  width: 58px !important;
-  min-width: 54px !important;
+input[type="number"].school-ot-inp,
+body.dnt-dark-mode input[type="number"].school-ot-inp,
+body.dark-mode input[type="number"].school-ot-inp {
+  width: 64px !important;
+  min-width: 62px !important;
+  max-width: 76px !important;
   min-height: 34px !important;
-  padding: 4px 6px !important;
+  padding: 4px 4px !important;
+  font-size: 13px !important;
   text-align: center !important;
   font-weight: 700 !important;
   border-radius: 10px !important;
+  -moz-appearance: textfield !important;
 }
-.school-ot-note-inp {
-  width: 105px !important;
-  min-width: 96px !important;
+input[type="number"].school-ot-inp[data-field="hsl"],
+body.dnt-dark-mode input[type="number"].school-ot-inp[data-field="hsl"],
+body.dark-mode input[type="number"].school-ot-inp[data-field="hsl"] {
+  width: 72px !important;
+  min-width: 70px !important;
+}
+input[type="number"].school-ot-inp::-webkit-outer-spin-button,
+input[type="number"].school-ot-inp::-webkit-inner-spin-button {
+  -webkit-appearance: none !important;
+  margin: 0 !important;
+}
+input[type="text"].school-ot-note-inp,
+body.dnt-dark-mode input[type="text"].school-ot-note-inp,
+body.dark-mode input[type="text"].school-ot-note-inp {
+  width: 120px !important;
+  min-width: 112px !important;
   min-height: 34px !important;
   padding: 4px 8px !important;
   font-size: 12.5px !important;

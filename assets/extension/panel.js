@@ -6827,10 +6827,18 @@ document.addEventListener('DOMContentLoaded', () => {
                     changed = true;
                 } else {
                     if (!cur.name && dispName) { cur.name = dispName; changed = true; }
-                    if (cur.hsl === undefined || (autoApplyAll && prof?.hsl && cur.hsl === 2.34)) { cur.hsl = initHsl; changed = true; }
-                    if (cur.pcTn === undefined || (autoApplyAll && prof?.pcTn !== undefined && !cur.pcTn)) { cur.pcTn = initPcTn; changed = true; }
-                    if (cur.pcVk === undefined || (autoApplyAll && prof?.pcVk !== undefined && !cur.pcVk)) { cur.pcVk = initPcVk; changed = true; }
-                    if (cur.pcKhac === undefined || (autoApplyAll && prof?.pcKhac !== undefined && !cur.pcKhac)) { cur.pcKhac = initPcKhac; changed = true; }
+                    if (cur.hsl === undefined || !cur.hsl || (prof?.hsl > 0 && (cur.hsl === 2.34 || autoApplyAll))) {
+                        if (cur.hsl !== initHsl) { cur.hsl = initHsl; changed = true; }
+                    }
+                    if (cur.pcTn === undefined || (prof?.pcTn > 0 && (!cur.pcTn || autoApplyAll))) {
+                        if (cur.pcTn !== initPcTn) { cur.pcTn = initPcTn; changed = true; }
+                    }
+                    if (cur.pcVk === undefined || (prof?.pcVk > 0 && (!cur.pcVk || autoApplyAll))) {
+                        if (cur.pcVk !== initPcVk) { cur.pcVk = initPcVk; changed = true; }
+                    }
+                    if (cur.pcKhac === undefined || (prof?.pcKhac > 0 && (!cur.pcKhac || autoApplyAll))) {
+                        if (cur.pcKhac !== initPcKhac) { cur.pcKhac = initPcKhac; changed = true; }
+                    }
                     if (autoPcCv > 0 && (autoApplyAll || !cur.pcCv)) {
                         if (cur.pcCv !== autoPcCv) { cur.pcCv = autoPcCv; changed = true; }
                     } else if (cur.pcCv === undefined) {
@@ -7266,7 +7274,7 @@ document.addEventListener('DOMContentLoaded', () => {
                         <td><input type="number" class="school-ot-inp" data-field="quota" step="0.5" min="0" max="40" value="${item.quotaPerWeek}"></td>
                         <td><input type="number" class="school-ot-inp" data-field="cn" step="0.5" min="0" max="20" value="${item.cnPerWeek}"></td>
                         <td><input type="number" class="school-ot-inp" data-field="kn" step="0.5" min="0" max="20" value="${item.knPerWeek}"></td>
-                        <td><input type="number" class="school-ot-inp" data-field="hsl" step="0.01" min="0" max="12" value="${item.hsl}"></td>
+                        <td><input type="number" class="school-ot-inp" data-field="hsl" step="0.01" min="0" max="12" value="${Number(item.hsl || 0).toFixed(2)}"></td>
                         <td><input type="number" class="school-ot-inp" data-field="pcTn" step="1" min="0" max="100" value="${item.pcTn}"></td>
                         <td><input type="number" class="school-ot-inp" data-field="pcVk" step="1" min="0" max="100" value="${item.pcVk}"></td>
                         <td><input type="number" class="school-ot-inp" data-field="pcCv" step="0.05" min="0" max="3" value="${item.pcCv}"></td>
