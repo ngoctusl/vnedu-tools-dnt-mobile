@@ -661,6 +661,33 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     return list;
   }
 
+  /// Toàn bộ danh mục môn học đầy đủ (gộp môn từ PCCM, khung chương trình, vnEdu & chuẩn GDPT 2018).
+  List<String> get _allSelectableSubjects {
+    final seen = <String>{};
+    final out = <String>[];
+    void addSub(String raw) {
+      final t = raw.trim();
+      if (t.isEmpty) return;
+      final norm = tkbNormalizeSubject(t);
+      if (seen.add(norm)) out.add(t);
+    }
+    for (final a in _assignments) {
+      addSub(a.subject);
+    }
+    for (final gc in _gradeCurricula) {
+      for (final item in gc.items) {
+        addSub(item.subject);
+      }
+    }
+    for (final s in _subjects) {
+      addSub(s);
+    }
+    for (final s in kDefaultVnEduSubjects) {
+      addSub(s);
+    }
+    return out;
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -1579,7 +1606,10 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     spacing: 6,
                     runSpacing: 4,
                     children: [
-                      for (final sub in kCommonCrossSubjects)
+                      for (final sub in <String>{
+                        ...kCommonCrossSubjects,
+                        ..._allSelectableSubjects,
+                      })
                         FilterChip(
                           label: Text(tkbGridSubjectLabel(sub),
                               style: const TextStyle(fontSize: 11.5)),
@@ -2744,7 +2774,11 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                       spacing: 6,
                       runSpacing: 6,
                       children: [
-                        for (final sub in kCandidateAutoDoubleSubjects)
+                        for (final sub in <String>{
+                          ...kCandidateAutoDoubleSubjects,
+                          ..._allSelectableSubjects,
+                          ..._constraints.autoDoubleSubjects,
+                        })
                           FilterChip(
                             label: Text(sub, style: const TextStyle(fontSize: 11.5)),
                             selected: _constraints.autoDoubleSubjects.contains(sub),
@@ -3188,27 +3222,76 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
               style: const TextStyle(fontSize: 15.5, fontWeight: FontWeight.w800)),
           content: SizedBox(
             width: double.maxFinite,
-            height: 360,
+            height: 390,
             child: realTeachers.isEmpty
                 ? const Center(child: Text('Chưa có danh sách giáo viên.'))
-                : ListView.builder(
-                    itemCount: realTeachers.length,
-                    itemBuilder: (_, i) {
-                      final t = realTeachers[i];
-                      return CheckboxListTile(
-                        dense: true,
-                        value: selected.contains(t.id),
-                        title: Text(tkbCleanTeacherName(t.name),
-                            style: const TextStyle(fontSize: 13)),
-                        onChanged: (v) => setDlg(() {
-                          if (v == true) {
-                            selected.add(t.id);
-                          } else {
-                            selected.remove(t.id);
-                          }
-                        }),
-                      );
-                    },
+                : Column(
+                    children: [
+                      Row(
+                        children: [
+                          Text(
+                            'Đã chọn ${selected.length}/${realTeachers.length} GV',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          const Spacer(),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              visualDensity: VisualDensity.compact,
+                              padding: const EdgeInsets.symmetric(horizontal: 8),
+                            ),
+                            onPressed: () => setDlg(() {
+                              final allSelected = realTeachers
+                                  .every((t) => selected.contains(t.id));
+                              if (allSelected) {
+                                selected.clear();
+                              } else {
+                                selected.addAll(realTeachers.map((t) => t.id));
+                              }
+                            }),
+                            icon: Icon(
+                              realTeachers.every((t) => selected.contains(t.id))
+                                  ? Icons.deselect_rounded
+                                  : Icons.select_all_rounded,
+                              size: 16,
+                            ),
+                            label: Text(
+                              realTeachers.every((t) => selected.contains(t.id))
+                                  ? 'Bỏ chọn tất cả'
+                                  : 'Chọn tất cả',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const Divider(height: 6),
+                      Expanded(
+                        child: ListView.builder(
+                          itemCount: realTeachers.length,
+                          itemBuilder: (_, i) {
+                            final t = realTeachers[i];
+                            return CheckboxListTile(
+                              dense: true,
+                              value: selected.contains(t.id),
+                              title: Text(tkbCleanTeacherName(t.name),
+                                  style: const TextStyle(fontSize: 13)),
+                              onChanged: (v) => setDlg(() {
+                                if (v == true) {
+                                  selected.add(t.id);
+                                } else {
+                                  selected.remove(t.id);
+                                }
+                              }),
+                            );
+                          },
+                        ),
+                      ),
+                    ],
                   ),
           ),
           actions: [
@@ -7061,7 +7144,10 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                         spacing: 6,
                                         runSpacing: 4,
                                         children: [
-                                          for (final sub in kCommonCrossSubjects)
+                                          for (final sub in <String>{
+                                            ...kCommonCrossSubjects,
+                                            ..._allSelectableSubjects,
+                                          })
                                             FilterChip(
                                               label: Text(
                                                 tkbGridSubjectLabel(sub),
@@ -8295,7 +8381,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     spacing: 6,
                     runSpacing: 4,
                     children: [
-                      for (final s in _subjects.take(16))
+                      for (final s in _allSelectableSubjects)
                         FilterChip(
                           label: Text(s, style: const TextStyle(fontSize: 11.5)),
                           selected: pickedSubjects.contains(s),
@@ -8314,9 +8400,9 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     spacing: 6,
                     runSpacing: 4,
                     children: [
-                      for (final t in _teachers)
+                      for (final t in _teachers.where((x) => !x.isPlaceholder))
                         FilterChip(
-                          label: Text(t.name,
+                          label: Text(tkbCleanTeacherName(t.name),
                               style: const TextStyle(fontSize: 11.5)),
                           selected: pickedTeachers.contains(t.id),
                           onSelected: (sel) => setS(() {
