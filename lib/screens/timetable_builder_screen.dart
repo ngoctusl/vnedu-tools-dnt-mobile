@@ -1713,8 +1713,32 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                 final maxW = tObj?.maxPeriodsPerWeek ?? 0;
                 final isOver = maxW > 0 && teacherTotal > maxW;
 
+                final roleAccent =
+                    tObj != null ? _teacherRoleAccentColor(tObj) : null;
+                final roleLabel =
+                    tObj != null ? tkbSchoolRoleLabel(tObj.schoolRole) : '';
+                final hrName =
+                    tObj != null ? _homeroomClassNameFor(tObj) : '';
+
                 return Card(
                   margin: const EdgeInsets.only(bottom: 6),
+                  color: roleAccent != null
+                      ? Color.alphaBlend(
+                          roleAccent.withValues(alpha: isDark ? 0.10 : 0.05),
+                          isDark
+                              ? cs.surfaceContainerHigh
+                              : cs.surfaceContainerLowest,
+                        )
+                      : null,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(
+                      color: roleAccent != null
+                          ? roleAccent.withValues(alpha: 0.52)
+                          : cs.outlineVariant.withValues(alpha: 0.45),
+                      width: roleAccent != null ? 1.15 : 0.8,
+                    ),
+                  ),
                   child: ListTile(
                     dense: true,
                     contentPadding:
@@ -1725,6 +1749,17 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     ),
                     title: Row(
                       children: [
+                        if (roleAccent != null) ...[
+                          Container(
+                            width: 8,
+                            height: 8,
+                            margin: const EdgeInsets.only(right: 6),
+                            decoration: BoxDecoration(
+                              color: roleAccent,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                        ],
                         Expanded(
                           child: Text(
                             tName,
@@ -1758,17 +1793,43 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                         ),
                       ],
                     ),
-                    subtitle: Padding(
-                      padding: const EdgeInsets.only(top: 2),
-                      child: Text(
-                        summaryParts.join(' • '),
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: cs.onSurfaceVariant,
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (roleLabel.isNotEmpty || hrName.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Wrap(
+                            spacing: 5,
+                            runSpacing: 4,
+                            children: [
+                              if (roleLabel.isNotEmpty)
+                                _roleTag(
+                                  roleLabel,
+                                  _schoolRoleColor(tObj!.schoolRole),
+                                  icon: _schoolRoleIcon(tObj.schoolRole),
+                                ),
+                              if (hrName.isNotEmpty)
+                                _roleTag(
+                                  'GVCN $hrName',
+                                  const Color(0xFFF59E0B),
+                                  icon: Icons.star_rounded,
+                                ),
+                            ],
+                          ),
+                        ],
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(
+                            summaryParts.join(' • '),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
                         ),
-                      ),
+                      ],
                     ),
                     trailing: Icon(
                       Icons.chevron_right_rounded,
@@ -1899,10 +1960,32 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     final t = _teachers[idx];
                     final cleanName = tkbCleanTeacherName(t.name);
                     final hasMain = t.mainSubject.trim().isNotEmpty;
+                    final norm = tkbComputeTeacherNorm(
+                      teacher: t,
+                      classes: _classes,
+                      assignments: _assignments,
+                      activeTerm: _activeTerm,
+                    );
+                    final roleLabel = tkbSchoolRoleLabel(t.schoolRole);
+                    final hrName = _homeroomClassNameFor(t);
+                    final roleAccent = _teacherRoleAccentColor(t);
+                    final baseBg = isDark
+                        ? cs.surfaceContainerHigh
+                        : cs.surfaceContainerLowest;
+                    final cardBg = roleAccent != null
+                        ? Color.alphaBlend(
+                            roleAccent.withValues(alpha: isDark ? 0.11 : 0.05),
+                            baseBg,
+                          )
+                        : baseBg;
+                    final borderColor = !hasMain
+                        ? Colors.amber.withValues(alpha: 0.65)
+                        : (roleAccent != null
+                            ? roleAccent.withValues(alpha: 0.55)
+                            : cs.outlineVariant);
+
                     return Material(
-                      color: isDark
-                          ? cs.surfaceContainerHigh
-                          : cs.surfaceContainerLowest,
+                      color: cardBg,
                       borderRadius: BorderRadius.circular(12),
                       child: InkWell(
                         borderRadius: BorderRadius.circular(12),
@@ -1913,9 +1996,8 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(12),
                             border: Border.all(
-                              color: hasMain
-                                  ? cs.outlineVariant
-                                  : Colors.amber.withValues(alpha: 0.55),
+                              color: borderColor,
+                              width: roleAccent != null ? 1.2 : 1.0,
                             ),
                           ),
                           child: Row(
@@ -1926,6 +2008,17 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                   children: [
                                     Row(
                                       children: [
+                                        if (roleAccent != null)
+                                          Container(
+                                            width: 8,
+                                            height: 8,
+                                            margin:
+                                                const EdgeInsets.only(right: 6),
+                                            decoration: BoxDecoration(
+                                              color: roleAccent,
+                                              shape: BoxShape.circle,
+                                            ),
+                                          ),
                                         Expanded(
                                           child: Text(
                                             cleanName,
@@ -1936,16 +2029,50 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                                             overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
+                                        const SizedBox(width: 6),
                                         Text(
-                                          'Chuẩn ${t.effectiveStandardPeriods}t',
+                                          'Chuẩn ${norm.standardPeriods}t',
                                           style: TextStyle(
                                             fontSize: 11,
-                                            color: cs.onSurfaceVariant,
-                                            fontWeight: FontWeight.w600,
+                                            color: roleAccent ??
+                                                cs.onSurfaceVariant,
+                                            fontWeight: roleAccent != null
+                                                ? FontWeight.w800
+                                                : FontWeight.w600,
                                           ),
                                         ),
                                       ],
                                     ),
+                                    if (roleLabel.isNotEmpty ||
+                                        hrName.isNotEmpty ||
+                                        t.extraReductionPeriods > 0) ...[
+                                      const SizedBox(height: 5),
+                                      Wrap(
+                                        spacing: 5,
+                                        runSpacing: 4,
+                                        children: [
+                                          if (roleLabel.isNotEmpty)
+                                            _roleTag(
+                                              roleLabel,
+                                              _schoolRoleColor(t.schoolRole),
+                                              icon: _schoolRoleIcon(
+                                                  t.schoolRole),
+                                            ),
+                                          if (hrName.isNotEmpty)
+                                            _roleTag(
+                                              'GVCN $hrName',
+                                              const Color(0xFFF59E0B),
+                                              icon: Icons.star_rounded,
+                                            ),
+                                          if (t.extraReductionPeriods > 0)
+                                            _roleTag(
+                                              'Kiêm nhiệm -${t.extraReductionPeriods}t',
+                                              const Color(0xFF64748B),
+                                              icon: Icons.work_outline_rounded,
+                                            ),
+                                        ],
+                                      ),
+                                    ],
                                     const SizedBox(height: 5),
                                     Wrap(
                                       spacing: 6,
@@ -2765,6 +2892,97 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           fontWeight: FontWeight.w700,
           color: color,
         ),
+      ),
+    );
+  }
+
+  Color _schoolRoleColor(String role) {
+    switch (role) {
+      case 'principal':
+        return const Color(0xFFEF4444); // Đỏ - Hiệu trưởng
+      case 'vice_principal':
+      case 'vice_principal_branch':
+        return const Color(0xFFF97316); // Cam đậm - Phó HT
+      case 'tpt':
+        return const Color(0xFF14B8A6); // Ngọc lam - TPT Đội
+      case 'dept_head':
+        return const Color(0xFFEC4899); // Hồng đậm - Tổ trưởng
+      case 'dept_deputy':
+        return const Color(0xFF06B6D4); // Xanh cyan - Tổ phó
+      default:
+        return const Color(0xFF64748B);
+    }
+  }
+
+  IconData _schoolRoleIcon(String role) {
+    switch (role) {
+      case 'principal':
+        return Icons.workspace_premium_rounded;
+      case 'vice_principal':
+      case 'vice_principal_branch':
+        return Icons.shield_rounded;
+      case 'tpt':
+        return Icons.flag_rounded;
+      case 'dept_head':
+        return Icons.groups_rounded;
+      case 'dept_deputy':
+        return Icons.group_rounded;
+      default:
+        return Icons.badge_rounded;
+    }
+  }
+
+  String _homeroomClassNameFor(TkbTeacherItem t) {
+    if (t.homeroomClassId.isNotEmpty) {
+      for (final c in _classes) {
+        if (c.id == t.homeroomClassId) return c.name;
+      }
+    }
+    final clean = tkbCleanTeacherName(t.name).toLowerCase();
+    for (final c in _classes) {
+      if (c.homeroomTeacherId.isNotEmpty && c.homeroomTeacherId == t.id) {
+        return c.name;
+      }
+      if (clean.isNotEmpty &&
+          c.homeroomTeacherName.isNotEmpty &&
+          tkbCleanTeacherName(c.homeroomTeacherName).toLowerCase() == clean) {
+        return c.name;
+      }
+    }
+    return '';
+  }
+
+  Color? _teacherRoleAccentColor(TkbTeacherItem t) {
+    if (t.schoolRole.isNotEmpty) return _schoolRoleColor(t.schoolRole);
+    if (_homeroomClassNameFor(t).isNotEmpty) return const Color(0xFFF59E0B);
+    if (t.extraReductionPeriods > 0) return const Color(0xFF64748B);
+    return null;
+  }
+
+  Widget _roleTag(String text, Color color, {IconData? icon}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2.5),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.18),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: color.withValues(alpha: 0.55), width: 0.8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (icon != null) ...[
+            Icon(icon, size: 11.5, color: color),
+            const SizedBox(width: 3.5),
+          ],
+          Text(
+            text,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w800,
+              color: color,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -4865,11 +5083,49 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                       ),
                     ),
                     const SizedBox(width: 6),
-                    _tinyTag(
-                      '$_lastScore% ($_lastPlaced/$_lastRequested)',
-                      _lastScore >= 95
-                          ? const Color(0xFF059669)
-                          : const Color(0xFFD97706),
+                    InkWell(
+                      borderRadius: BorderRadius.circular(8),
+                      onTap: _showScoreAndWarningsSheet,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 5),
+                        decoration: BoxDecoration(
+                          color: (_lastScore >= 95
+                                  ? const Color(0xFF059669)
+                                  : const Color(0xFFD97706))
+                              .withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(8),
+                          border: Border.all(
+                            color: (_lastScore >= 95
+                                    ? const Color(0xFF059669)
+                                    : const Color(0xFFD97706))
+                                .withValues(alpha: 0.48),
+                          ),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              '$_lastScore% ($_lastPlaced/$_lastRequested)',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: _lastScore >= 95
+                                    ? const Color(0xFF059669)
+                                    : const Color(0xFFF59E0B),
+                              ),
+                            ),
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.chevron_right_rounded,
+                              size: 14,
+                              color: _lastScore >= 95
+                                  ? const Color(0xFF059669)
+                                  : const Color(0xFFF59E0B),
+                            ),
+                          ],
+                        ),
+                      ),
                     ),
                     const SizedBox(width: 6),
                     InkWell(
@@ -5096,19 +5352,54 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                         ),
                       if (!hasFull && curOpt.missingConstraints.isNotEmpty)
                         Padding(
-                          padding: const EdgeInsets.only(top: 3),
-                          child: InkWell(
-                            onTap: _solveCandidates.length >= 2
-                                ? _showCompareCandidatesSheet
-                                : null,
-                            child: Text(
-                              '⚠️ Chưa đạt 100% — Phương án đang xem thiếu: ${curOpt.missingConstraints.take(2).join(" • ")}${curOpt.missingConstraints.length > 2 ? " (+${curOpt.missingConstraints.length - 2})" : ""}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFFB45309),
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Material(
+                            color: const Color(0xFFF59E0B)
+                                .withValues(alpha: isDark ? 0.14 : 0.10),
+                            borderRadius: BorderRadius.circular(8),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(8),
+                              onTap: _showScoreAndWarningsSheet,
+                              child: Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 8, vertical: 5),
+                                decoration: BoxDecoration(
+                                  borderRadius: BorderRadius.circular(8),
+                                  border: Border.all(
+                                    color: const Color(0xFFF59E0B)
+                                        .withValues(alpha: 0.45),
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Expanded(
+                                      child: Text(
+                                        '⚠️ Chưa đạt 100% — Thiếu (${curOpt.missingConstraints.length}): ${curOpt.missingConstraints.take(2).join(" • ")}${curOpt.missingConstraints.length > 2 ? " (+${curOpt.missingConstraints.length - 2})" : ""}',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 11,
+                                          fontWeight: FontWeight.w700,
+                                          color: isDark
+                                              ? const Color(0xFFFBBF24)
+                                              : const Color(0xFFB45309),
+                                        ),
+                                      ),
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      'Xem ›',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: isDark
+                                            ? const Color(0xFFFBBF24)
+                                            : const Color(0xFFB45309),
+                                      ),
+                                    ),
+                                  ],
+                                ),
                               ),
                             ),
                           ),
@@ -6271,6 +6562,240 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                   ),
               ],
             ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showScoreAndWarningsSheet() async {
+    final curOpt = _solveCandidates.isNotEmpty
+        ? _solveCandidates[
+            _activeCandidateIndex.clamp(0, _solveCandidates.length - 1)]
+        : null;
+    final missing = curOpt?.missingConstraints ?? const <String>[];
+    final scoreColor = _lastScore >= 95
+        ? const Color(0xFF059669)
+        : const Color(0xFFF59E0B);
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        final isDark = Theme.of(ctx).brightness == Brightness.dark;
+        return DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.62,
+          minChildSize: 0.35,
+          maxChildSize: 0.92,
+          builder: (_, scrollCtrl) => Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 14, 10, 8),
+                child: Row(
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: scoreColor.withValues(alpha: 0.16),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(
+                            color: scoreColor.withValues(alpha: 0.5)),
+                      ),
+                      child: Text(
+                        '$_lastScore%',
+                        style: TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w900,
+                          color: scoreColor,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Chi tiết điểm & cảnh báo TKB',
+                            style: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                          Text(
+                            'Đã xếp $_lastPlaced/$_lastRequested tiết${curOpt != null ? " • ${curOpt.shortLabel}" : ""}',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: cs.onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => Navigator.pop(ctx),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+                  ],
+                ),
+              ),
+              const Divider(height: 1),
+              Expanded(
+                child: ListView(
+                  controller: scrollCtrl,
+                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                  children: [
+                    if (missing.isEmpty && _warnings.isEmpty)
+                      Container(
+                        padding: const EdgeInsets.all(14),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFF059669)
+                              .withValues(alpha: isDark ? 0.16 : 0.10),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: const Color(0xFF059669)
+                                .withValues(alpha: 0.45),
+                          ),
+                        ),
+                        child: const Row(
+                          children: [
+                            Icon(Icons.verified_rounded,
+                                color: Color(0xFF059669), size: 22),
+                            SizedBox(width: 10),
+                            Expanded(
+                              child: Text(
+                                'Phương án hiện tại đã đạt 100% ràng buộc và không có cảnh báo nào.',
+                                style: TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    if (missing.isNotEmpty) ...[
+                      Text(
+                        'Ràng buộc chưa đạt 100% (${missing.length})',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: isDark
+                              ? const Color(0xFFFBBF24)
+                              : const Color(0xFFB45309),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      for (int i = 0; i < missing.length; i++)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFF59E0B)
+                                .withValues(alpha: isDark ? 0.13 : 0.08),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(
+                              color: const Color(0xFFF59E0B)
+                                  .withValues(alpha: 0.35),
+                            ),
+                          ),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${i + 1}. ',
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: isDark
+                                      ? const Color(0xFFFBBF24)
+                                      : const Color(0xFFB45309),
+                                ),
+                              ),
+                              Expanded(
+                                child: Text(
+                                  missing[i],
+                                  style: const TextStyle(fontSize: 12.5),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      const SizedBox(height: 10),
+                    ],
+                    if (_warnings.isNotEmpty) ...[
+                      Text(
+                        'Lưu ý / Cảnh báo từ bộ xếp TKB (${_warnings.length})',
+                        style: const TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      for (final w in _warnings)
+                        Container(
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: cs.surfaceContainerHighest
+                                .withValues(alpha: isDark ? 0.45 : 0.65),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '⚠️ $w',
+                            style: const TextStyle(fontSize: 12.5),
+                          ),
+                        ),
+                      const SizedBox(height: 10),
+                    ],
+                    const SizedBox(height: 4),
+                    Row(
+                      children: [
+                        if (_solveCandidates.length >= 2) ...[
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(ctx);
+                                _showCompareCandidatesSheet();
+                              },
+                              icon: const Icon(Icons.compare_arrows_rounded,
+                                  size: 16),
+                              label: const Text(
+                                'So sánh các PA',
+                                style: TextStyle(
+                                    fontSize: 12, fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                        ],
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: () {
+                              Navigator.pop(ctx);
+                              _showBghAuditSheet();
+                            },
+                            icon:
+                                const Icon(Icons.fact_check_rounded, size: 16),
+                            label: const Text(
+                              'Thẩm định chi tiết',
+                              style: TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w700),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         );
       },

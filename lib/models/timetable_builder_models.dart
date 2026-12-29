@@ -399,7 +399,13 @@ class TkbTeacherItem {
       schoolRole == 'vice_principal_branch';
 
   int get effectiveStandardPeriods {
-    if (standardPeriodsPerWeek > 0) return standardPeriodsPerWeek;
+    final bool legacyHardcoded = (standardPeriodsPerWeek == 19 ||
+            standardPeriodsPerWeek == 23 ||
+            standardPeriodsPerWeek == 17) &&
+        appointedLevel.isEmpty;
+    if (standardPeriodsPerWeek > 0 && !legacyHardcoded) {
+      return standardPeriodsPerWeek;
+    }
     if (schoolRole == 'principal') return 2;
     if (schoolRole == 'vice_principal_branch') return 3;
     if (schoolRole == 'vice_principal') return 4;
