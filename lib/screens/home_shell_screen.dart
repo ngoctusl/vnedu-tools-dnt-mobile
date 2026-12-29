@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../app_version.dart';
+import '../main.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 import '../services/app_update_service.dart';
@@ -160,7 +161,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'sub': 'Miễn phí • Tra cứu, TKB & thông báo',
       'icon': Icons.grid_view_rounded,
       'color': Color(0xFF10B981),
+      'colorMid': Color(0xFF0D9488),
       'colorEnd': Color(0xFF0D9488),
+      'borderAccent': Color(0xFF10B981),
       'badgeText': Color(0xFFFFFFFF),
     },
     {
@@ -172,9 +175,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'title': 'Giáo viên bộ môn',
       'sub': 'Ký SĐB, LBG, Sổ điểm, Giáo án & Scan',
       'icon': Icons.auto_stories_rounded,
-      'color': Color(0xFF0EA5E9),
-      'colorEnd': Color(0xFF2563EB),
-      'badgeText': Color(0xFFFFFFFF),
+      'color': Color(0xFF06B6D4),
+      'colorMid': Color(0xFF0284C7),
+      'colorEnd': Color(0xFF4F46E5),
+      'borderAccent': Color(0xFF38BDF8),
+      'badgeText': Color(0xFF0369A1),
     },
     {
       'id': 'vip2',
@@ -185,9 +190,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'title': 'Giáo viên chủ nhiệm',
       'sub': 'Điểm danh, Sơ kết, Lớp & Ảnh, Đếm HS',
       'icon': Icons.groups_rounded,
-      'color': Color(0xFFF59E0B),
+      'color': Color(0xFF7C3AED),
+      'colorMid': Color(0xFFC026D3),
       'colorEnd': Color(0xFFEA580C),
-      'badgeText': Color(0xFFFFFFFF),
+      'borderAccent': Color(0xFFEC4899),
+      'badgeText': Color(0xFF9D174D),
     },
     {
       'id': 'vip3',
@@ -198,9 +205,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'title': 'Ban giám hiệu',
       'sub': 'Xếp TKB, Thừa giờ, Lương & Dạy thay',
       'icon': Icons.account_balance_rounded,
-      'color': Color(0xFFF59E0B),
-      'colorEnd': Color(0xFF6D28D9),
-      'badgeText': Color(0xFF2E1065),
+      'color': Color(0xFFFEF08A),
+      'colorMid': Color(0xFFFACC15),
+      'colorEnd': Color(0xFFF59E0B),
+      'borderAccent': Color(0xFFFACC15),
+      'badgeText': Color(0xFFFDE047),
     },
   ];
 
@@ -1119,14 +1128,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                                 begin: Alignment.topLeft,
                                 end: Alignment.bottomRight,
                                 colors: isCrown
-                                    ? const [Color(0xFFFDE047), Color(0xFFF59E0B)]
+                                    ? const [Color(0xFF292524), Color(0xFF1C1917)]
                                     : [vipColor, vipColorEnd],
                               ),
                               shape: BoxShape.circle,
                               border: Border.all(
-                                color: isDark
-                                    ? const Color(0xFF1E293B)
-                                    : Colors.white,
+                                color: isCrown
+                                    ? const Color(0xFFFACC15)
+                                    : (isDark
+                                        ? const Color(0xFF1E293B)
+                                        : Colors.white),
                                 width: 1.5,
                               ),
                             ),
@@ -1134,7 +1145,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                               tierMeta!,
                               size: 10,
                               color: isCrown
-                                  ? const Color(0xFF2E1065)
+                                  ? const Color(0xFFFDE047)
                                   : Colors.white,
                             ),
                           ),
@@ -4338,49 +4349,66 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                     .toList();
                 if (tItems.isEmpty) return <Widget>[];
                 final tColor = tier['color'] as Color;
+                final tColorMid = tier['colorMid'] as Color;
                 final tColorEnd = tier['colorEnd'] as Color;
+                final tBorderAccent = tier['borderAccent'] as Color;
+                final tBadgeText = tier['badgeText'] as Color;
                 final tBadge = tier['badge'] as String;
+                final tIsVip = tier['isVip'] == true;
                 final tIsCrown = tier['isCrown'] == true;
                 final tTitle = tier['title'] as String;
                 final tSub = tier['sub'] as String;
                 final tIcon = tier['icon'] as IconData;
 
                 final borderColor = tIsCrown
-                    ? const Color(0xFFF59E0B)
-                        .withValues(alpha: isDark ? 0.65 : 0.55)
-                    : tColor.withValues(alpha: isDark ? 0.42 : 0.32);
+                    ? const Color(0xFFFACC15)
+                        .withValues(alpha: isDark ? 0.85 : 0.78)
+                    : (tIsVip
+                        ? tBorderAccent
+                            .withValues(alpha: isDark ? 0.68 : 0.56)
+                        : tColor.withValues(alpha: isDark ? 0.38 : 0.30));
 
                 final headerGradColors = tIsCrown
-                    ? (isDark
-                        ? const [Color(0xFF3B0764), Color(0xFF4C1D95), Color(0xFF78350F)]
-                        : const [Color(0xFF581C87), Color(0xFF6D28D9), Color(0xFFB45309)])
-                    : (isDark
-                        ? [
-                            tColor.withValues(alpha: 0.22),
-                            tColorEnd.withValues(alpha: 0.08),
-                          ]
-                        : [
-                            tColor.withValues(alpha: 0.14),
-                            tColorEnd.withValues(alpha: 0.04),
-                          ]);
+                    ? const [
+                        Color(0xFFFEF08A),
+                        Color(0xFFFACC15),
+                        Color(0xFFF59E0B),
+                      ]
+                    : (tIsVip
+                        ? [tColor, tColorMid, tColorEnd]
+                        : (isDark
+                            ? [
+                                tColor.withValues(alpha: 0.20),
+                                tColorEnd.withValues(alpha: 0.06),
+                              ]
+                            : [
+                                tColor.withValues(alpha: 0.14),
+                                tColorEnd.withValues(alpha: 0.04),
+                              ]));
 
                 return <Widget>[
                   Container(
                     margin: const EdgeInsets.only(bottom: 14),
                     decoration: BoxDecoration(
-                      color: isDark
-                          ? const Color(0xFF0F172A)
-                          : const Color(0xFFF8FAFC),
+                      color: tIsCrown
+                          ? (isDark
+                              ? const Color(0xFF14110B)
+                              : const Color(0xFFFFFBEB))
+                          : (isDark
+                              ? const Color(0xFF0F172A)
+                              : const Color(0xFFF8FAFC)),
                       borderRadius: BorderRadius.circular(20),
                       border: Border.all(
                         color: borderColor,
-                        width: tIsCrown ? 1.35 : 1.1,
+                        width: tIsCrown ? 1.65 : (tIsVip ? 1.35 : 1.05),
                       ),
                       boxShadow: [
                         BoxShadow(
-                          color: (tIsCrown ? const Color(0xFFF59E0B) : tColor)
-                              .withValues(alpha: isDark ? 0.10 : 0.07),
-                          blurRadius: 12,
+                          color: tBorderAccent.withValues(
+                              alpha: tIsCrown
+                                  ? (isDark ? 0.18 : 0.14)
+                                  : (tIsVip ? 0.12 : 0.05)),
+                          blurRadius: tIsCrown ? 16 : 12,
                           offset: const Offset(0, 4),
                         ),
                       ],
@@ -4389,170 +4417,236 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        // Dải tiêu đề phân tầng sắc nét
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                          decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.centerLeft,
-                              end: Alignment.centerRight,
-                              colors: headerGradColors,
-                            ),
-                            border: Border(
-                              bottom: BorderSide(
-                                color: borderColor.withValues(alpha: 0.45),
-                              ),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              Container(
-                                width: 34,
-                                height: 34,
-                                alignment: Alignment.center,
+                        // Dải tiêu đề phân tầng có vệt ánh kim chéo cho các gói VIP
+                        Stack(
+                          children: [
+                            Positioned.fill(
+                              child: DecoratedBox(
                                 decoration: BoxDecoration(
                                   gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: tIsCrown
-                                        ? const [
-                                            Color(0xFFFDE047),
-                                            Color(0xFFF59E0B),
-                                          ]
-                                        : [tColor, tColorEnd],
+                                    begin: Alignment.centerLeft,
+                                    end: Alignment.centerRight,
+                                    colors: headerGradColors,
                                   ),
-                                  borderRadius: BorderRadius.circular(11),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: tColor.withValues(alpha: 0.35),
-                                      blurRadius: 6,
-                                      offset: const Offset(0, 2),
-                                    ),
-                                  ],
                                 ),
-                                child: tIsCrown
-                                    ? const _VipCrownIcon(
-                                        size: 19,
-                                        color: Color(0xFF2E1065),
-                                      )
-                                    : Icon(tIcon,
-                                        size: 18, color: Colors.white),
                               ),
-                              const SizedBox(width: 10),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Row(
+                            ),
+                            if (tIsVip)
+                              Positioned.fill(
+                                child: CustomPaint(
+                                  painter: _HeaderSheenPainter(
+                                    opacity: tIsCrown ? 0.30 : 0.13,
+                                  ),
+                                ),
+                              ),
+                            Container(
+                              padding:
+                                  const EdgeInsets.fromLTRB(12, 10.5, 12, 10.5),
+                              decoration: BoxDecoration(
+                                border: Border(
+                                  bottom: BorderSide(
+                                    color: borderColor.withValues(alpha: 0.45),
+                                  ),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  Container(
+                                    width: 35,
+                                    height: 35,
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      gradient: tIsCrown
+                                          ? const LinearGradient(
+                                              begin: Alignment.topLeft,
+                                              end: Alignment.bottomRight,
+                                              colors: [
+                                                Color(0xFF292524),
+                                                Color(0xFF1C1917),
+                                              ],
+                                            )
+                                          : (tIsVip
+                                              ? null
+                                              : LinearGradient(
+                                                  begin: Alignment.topLeft,
+                                                  end: Alignment.bottomRight,
+                                                  colors: [tColor, tColorEnd],
+                                                )),
+                                      color: (tIsVip && !tIsCrown)
+                                          ? Colors.white.withValues(alpha: 0.22)
+                                          : null,
+                                      borderRadius: BorderRadius.circular(11),
+                                      border: tIsCrown
+                                          ? Border.all(
+                                              color: const Color(0xFFFEF08A)
+                                                  .withValues(alpha: 0.75),
+                                            )
+                                          : (tIsVip
+                                              ? Border.all(
+                                                  color: Colors.white
+                                                      .withValues(alpha: 0.38),
+                                                )
+                                              : null),
+                                    ),
+                                    child: tIsCrown
+                                        ? const _VipCrownIcon(
+                                            size: 19,
+                                            color: Color(0xFFFDE047),
+                                          )
+                                        : Icon(tIcon,
+                                            size: 18, color: Colors.white),
+                                  ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        Flexible(
-                                          child: Text(
-                                            tTitle,
-                                            maxLines: 1,
-                                            overflow: TextOverflow.ellipsis,
-                                            style: TextStyle(
-                                              fontSize: 13.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: tIsCrown
-                                                  ? const Color(0xFFFEF3C7)
-                                                  : (isDark
-                                                      ? const Color(0xFFF8FAFC)
-                                                      : const Color(0xFF0F172A)),
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                tTitle,
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 13.5,
+                                                  fontWeight: tIsCrown
+                                                      ? FontWeight.w900
+                                                      : FontWeight.w800,
+                                                  color: tIsCrown
+                                                      ? const Color(0xFF291502)
+                                                      : (tIsVip
+                                                          ? Colors.white
+                                                          : (isDark
+                                                              ? const Color(
+                                                                  0xFFF8FAFC)
+                                                              : const Color(
+                                                                  0xFF0F172A))),
+                                                ),
+                                              ),
                                             ),
-                                          ),
+                                            const SizedBox(width: 6),
+                                            Container(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 1.5),
+                                              decoration: BoxDecoration(
+                                                color: tIsCrown
+                                                    ? const Color(0xFF291502)
+                                                        .withValues(alpha: 0.14)
+                                                    : (tIsVip
+                                                        ? Colors.white
+                                                            .withValues(
+                                                                alpha: 0.22)
+                                                        : tColor.withValues(
+                                                            alpha: 0.15)),
+                                                borderRadius:
+                                                    BorderRadius.circular(999),
+                                              ),
+                                              child: Text(
+                                                '${tItems.length}',
+                                                style: TextStyle(
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w800,
+                                                  color: tIsCrown
+                                                      ? const Color(0xFF291502)
+                                                      : (tIsVip
+                                                          ? Colors.white
+                                                          : tColor),
+                                                ),
+                                              ),
+                                            ),
+                                          ],
                                         ),
-                                        const SizedBox(width: 6),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                              horizontal: 6, vertical: 1.5),
-                                          decoration: BoxDecoration(
+                                        const SizedBox(height: 1),
+                                        Text(
+                                          tSub,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 10.8,
+                                            fontWeight: tIsCrown
+                                                ? FontWeight.w600
+                                                : FontWeight.w400,
                                             color: tIsCrown
-                                                ? Colors.white
-                                                    .withValues(alpha: 0.16)
-                                                : tColor.withValues(alpha: 0.15),
-                                            borderRadius:
-                                                BorderRadius.circular(999),
-                                          ),
-                                          child: Text(
-                                            '${tItems.length}',
-                                            style: TextStyle(
-                                              fontSize: 10.5,
-                                              fontWeight: FontWeight.w800,
-                                              color: tIsCrown
-                                                  ? const Color(0xFFFDE68A)
-                                                  : tColor,
-                                            ),
+                                                ? const Color(0xFF451A03)
+                                                    .withValues(alpha: 0.85)
+                                                : (tIsVip
+                                                    ? Colors.white
+                                                        .withValues(alpha: 0.88)
+                                                    : cs.onSurfaceVariant),
                                           ),
                                         ),
                                       ],
                                     ),
-                                    const SizedBox(height: 1),
-                                    Text(
-                                      tSub,
-                                      maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
-                                      style: TextStyle(
-                                        fontSize: 10.8,
-                                        color: tIsCrown
-                                            ? Colors.white
-                                                .withValues(alpha: 0.80)
-                                            : cs.onSurfaceVariant,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                              const SizedBox(width: 8),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                    horizontal: 9, vertical: 4.5),
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.topLeft,
-                                    end: Alignment.bottomRight,
-                                    colors: tIsCrown
-                                        ? const [
-                                            Color(0xFFFEF08A),
-                                            Color(0xFFF59E0B),
-                                          ]
-                                        : [tColor, tColorEnd],
                                   ),
-                                  borderRadius: BorderRadius.circular(999),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: tColor.withValues(alpha: 0.28),
-                                      blurRadius: 6,
-                                      offset: const Offset(0, 2),
+                                  const SizedBox(width: 8),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 9, vertical: 4.5),
+                                    decoration: BoxDecoration(
+                                      gradient: tIsCrown
+                                          ? const LinearGradient(
+                                              begin: Alignment.topLeft,
+                                              end: Alignment.bottomRight,
+                                              colors: [
+                                                Color(0xFF292524),
+                                                Color(0xFF1C1917),
+                                              ],
+                                            )
+                                          : (tIsVip
+                                              ? null
+                                              : LinearGradient(
+                                                  begin: Alignment.topLeft,
+                                                  end: Alignment.bottomRight,
+                                                  colors: [tColor, tColorEnd],
+                                                )),
+                                      color: (tIsVip && !tIsCrown)
+                                          ? Colors.white
+                                          : null,
+                                      borderRadius: BorderRadius.circular(999),
+                                      border: tIsCrown
+                                          ? Border.all(
+                                              color: const Color(0xFFFEF08A)
+                                                  .withValues(alpha: 0.70),
+                                            )
+                                          : null,
+                                      boxShadow: [
+                                        BoxShadow(
+                                          color: Colors.black
+                                              .withValues(alpha: 0.16),
+                                          blurRadius: 5,
+                                          offset: const Offset(0, 2),
+                                        ),
+                                      ],
                                     ),
-                                  ],
-                                ),
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
-                                  children: [
-                                    _buildTierGlyph(
-                                      tier,
-                                      size: 13,
-                                      color: tIsCrown
-                                          ? const Color(0xFF2E1065)
-                                          : Colors.white,
+                                    child: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _buildTierGlyph(
+                                          tier,
+                                          size: 13,
+                                          color: tBadgeText,
+                                        ),
+                                        const SizedBox(width: 4),
+                                        Text(
+                                          tBadge,
+                                          style: TextStyle(
+                                            fontSize: 10.5,
+                                            fontWeight: FontWeight.w900,
+                                            letterSpacing: 0.4,
+                                            color: tBadgeText,
+                                          ),
+                                        ),
+                                      ],
                                     ),
-                                    const SizedBox(width: 4),
-                                    Text(
-                                      tBadge,
-                                      style: TextStyle(
-                                        fontSize: 10.5,
-                                        fontWeight: FontWeight.w900,
-                                        letterSpacing: 0.4,
-                                        color: tIsCrown
-                                            ? const Color(0xFF2E1065)
-                                            : Colors.white,
-                                      ),
-                                    ),
-                                  ],
-                                ),
+                                  ),
+                                ],
                               ),
-                            ],
-                          ),
+                            ),
+                          ],
                         ),
                         // Lưới tiện ích bên trong
                         Padding(
@@ -5299,6 +5393,22 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       },
       child: Scaffold(
         appBar: AppBar(
+          bottom: PreferredSize(
+            preferredSize: const Size.fromHeight(2.5),
+            child: ValueListenableBuilder<String>(
+              valueListenable: appVipThemeNotifier,
+              builder: (_, vipTier, __) {
+                if (vipTier == 'free') return const SizedBox.shrink();
+                final spec = appVipThemeSpec(vipTier);
+                return Container(
+                  height: 2.5,
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(colors: spec.gradientColors),
+                  ),
+                );
+              },
+            ),
+          ),
           leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14 || _currentTab == 15)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
@@ -5393,6 +5503,66 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                                     fontWeight: FontWeight.w800,
                                     color: Colors.white,
                                   ),
+                                ),
+                              ),
+                            );
+                          },
+                        ),
+                        ValueListenableBuilder<String>(
+                          valueListenable: appVipThemeNotifier,
+                          builder: (_, vipTier, __) {
+                            if (vipTier == 'free') {
+                              return const SizedBox.shrink();
+                            }
+                            final spec = appVipThemeSpec(vipTier);
+                            final isBgh = spec.id == 'bgh';
+                            return Padding(
+                              padding: const EdgeInsets.only(left: 5),
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 6.5, vertical: 2),
+                                decoration: BoxDecoration(
+                                  gradient: LinearGradient(
+                                    colors: [
+                                      spec.badgeBgStart,
+                                      spec.badgeBgEnd,
+                                    ],
+                                  ),
+                                  borderRadius: BorderRadius.circular(10),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: spec.badgeBgStart
+                                          .withValues(alpha: 0.35),
+                                      blurRadius: 6,
+                                      offset: const Offset(0, 1),
+                                    ),
+                                  ],
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (isBgh)
+                                      _VipCrownIcon(
+                                        size: 10.5,
+                                        color: spec.badgeFg,
+                                      )
+                                    else
+                                      Icon(
+                                        spec.icon,
+                                        size: 10.5,
+                                        color: spec.badgeFg,
+                                      ),
+                                    const SizedBox(width: 3),
+                                    Text(
+                                      spec.badge,
+                                      style: TextStyle(
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w900,
+                                        letterSpacing: 0.3,
+                                        color: spec.badgeFg,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             );
@@ -6033,4 +6203,41 @@ class _VipCrownPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _VipCrownPainter oldDelegate) =>
       oldDelegate.color != color;
+}
+
+class _HeaderSheenPainter extends CustomPainter {
+  final double opacity;
+  const _HeaderSheenPainter({this.opacity = 0.14});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final p1 = Paint()
+      ..color = Colors.white.withValues(alpha: opacity)
+      ..style = PaintingStyle.fill;
+    final p2 = Paint()
+      ..color = Colors.white.withValues(alpha: opacity * 0.62)
+      ..style = PaintingStyle.fill;
+
+    final stripe1 = Path()
+      ..moveTo(w * 0.58, 0)
+      ..lineTo(w * 0.73, 0)
+      ..lineTo(w * 0.61, h)
+      ..lineTo(w * 0.46, h)
+      ..close();
+    canvas.drawPath(stripe1, p1);
+
+    final stripe2 = Path()
+      ..moveTo(w * 0.77, 0)
+      ..lineTo(w * 0.83, 0)
+      ..lineTo(w * 0.71, h)
+      ..lineTo(w * 0.65, h)
+      ..close();
+    canvas.drawPath(stripe2, p2);
+  }
+
+  @override
+  bool shouldRepaint(covariant _HeaderSheenPainter oldDelegate) =>
+      oldDelegate.opacity != opacity;
 }

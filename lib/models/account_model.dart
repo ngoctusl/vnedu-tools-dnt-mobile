@@ -71,6 +71,7 @@ class AppAuthSettings {
   final bool autoOpenTeacher;
   final bool desktopMode;
   final String themeMode; // 'system', 'light', 'dark'
+  final String vipThemeTier; // 'free', 'gvbm', 'gvcn', 'bgh', 'admin'
   final double fontScale; // 0.85 .. 1.30 (mặc định 1.0)
   final bool autoSyncAllOnWifi;
 
@@ -81,6 +82,7 @@ class AppAuthSettings {
     this.autoOpenTeacher = true,
     this.desktopMode = true,
     this.themeMode = 'system',
+    this.vipThemeTier = 'free',
     this.fontScale = 1.0,
     this.autoSyncAllOnWifi = true,
   });
@@ -92,6 +94,7 @@ class AppAuthSettings {
     bool? autoOpenTeacher,
     bool? desktopMode,
     String? themeMode,
+    String? vipThemeTier,
     double? fontScale,
     bool? autoSyncAllOnWifi,
   }) {
@@ -102,6 +105,7 @@ class AppAuthSettings {
       autoOpenTeacher: autoOpenTeacher ?? this.autoOpenTeacher,
       desktopMode: desktopMode ?? this.desktopMode,
       themeMode: themeMode ?? this.themeMode,
+      vipThemeTier: vipThemeTier ?? this.vipThemeTier,
       fontScale: (fontScale ?? this.fontScale).clamp(0.85, 1.30),
       autoSyncAllOnWifi: autoSyncAllOnWifi ?? this.autoSyncAllOnWifi,
     );
@@ -114,6 +118,7 @@ class AppAuthSettings {
         'autoOpenTeacher': autoOpenTeacher,
         'desktopMode': desktopMode,
         'themeMode': themeMode,
+        'vipThemeTier': vipThemeTier,
         'fontScale': fontScale,
         'autoSyncAllOnWifi': autoSyncAllOnWifi,
       };
@@ -124,6 +129,9 @@ class AppAuthSettings {
         (rawTheme == 'light' || rawTheme == 'dark' || rawTheme == 'system')
             ? rawTheme
             : 'system';
+    final rawVip = (json['vipThemeTier'] ?? 'free').toString().trim();
+    const validVip = {'free', 'gvbm', 'gvcn', 'bgh', 'admin'};
+    final safeVip = validVip.contains(rawVip) ? rawVip : 'free';
     return AppAuthSettings(
       ssoUrl: (json['ssoUrl']?.toString().trim().isNotEmpty == true)
           ? json['ssoUrl'].toString().trim()
@@ -133,6 +141,7 @@ class AppAuthSettings {
       autoOpenTeacher: json['autoOpenTeacher'] != false,
       desktopMode: json['desktopMode'] != false,
       themeMode: safeTheme,
+      vipThemeTier: safeVip,
       fontScale: ((json['fontScale'] as num?)?.toDouble() ?? 1.0)
           .clamp(0.85, 1.30),
       autoSyncAllOnWifi: json['autoSyncAllOnWifi'] != false,

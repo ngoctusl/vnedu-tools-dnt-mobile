@@ -971,7 +971,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15),
             ),
             subtitle: Text(
-              '${_themeLabel(widget.settings.themeMode)} • Cỡ chữ ${(widget.settings.fontScale * 100).round()}%',
+              '${_themeLabel(widget.settings.themeMode)} • ${appVipThemeSpec(widget.settings.vipThemeTier).badge} • Cỡ chữ ${(widget.settings.fontScale * 100).round()}%',
               style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
             ),
             childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
@@ -1014,6 +1014,179 @@ class _AccountsScreenState extends State<AccountsScreen>
                     ),
                   ),
                   const SizedBox(height: 14),
+                  const Text(
+                    'Chủ đề theo gói VIP & Admin',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Đồng bộ màu chủ đạo, thanh tiêu đề, nút bấm & huy hiệu trên toàn ứng dụng',
+                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 8),
+                  Column(
+                    children: [
+                      for (final spec in kAppVipThemes) ...[
+                        (() {
+                          final selected =
+                              widget.settings.vipThemeTier == spec.id;
+                          final isAdmin = spec.id == 'admin';
+                          final isBgh = spec.id == 'bgh';
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 7),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(14),
+                              onTap: () async {
+                                appVipThemeNotifier.value = spec.id;
+                                await _updateSettings(
+                                  widget.settings
+                                      .copyWith(vipThemeTier: spec.id),
+                                );
+                              },
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 160),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 9),
+                                decoration: BoxDecoration(
+                                  gradient: selected
+                                      ? LinearGradient(
+                                          begin: Alignment.centerLeft,
+                                          end: Alignment.centerRight,
+                                          colors: spec.gradientColors
+                                              .map((c) => c.withValues(
+                                                  alpha: isDark ? 0.28 : 0.16))
+                                              .toList(),
+                                        )
+                                      : null,
+                                  color: selected
+                                      ? null
+                                      : (isDark
+                                          ? Colors.white.withValues(alpha: 0.04)
+                                          : const Color(0xFFF8FAFC)),
+                                  borderRadius: BorderRadius.circular(14),
+                                  border: Border.all(
+                                    color: selected
+                                        ? spec.gradientColors.first
+                                        : cs.outlineVariant
+                                            .withValues(alpha: 0.6),
+                                    width: selected ? 1.6 : 1,
+                                  ),
+                                ),
+                                child: Row(
+                                  children: [
+                                    Container(
+                                      width: 34,
+                                      height: 34,
+                                      alignment: Alignment.center,
+                                      decoration: BoxDecoration(
+                                        gradient: LinearGradient(
+                                          begin: Alignment.topLeft,
+                                          end: Alignment.bottomRight,
+                                          colors: spec.gradientColors,
+                                        ),
+                                        borderRadius: BorderRadius.circular(10),
+                                        boxShadow: [
+                                          BoxShadow(
+                                            color: spec.gradientColors.first
+                                                .withValues(alpha: 0.32),
+                                            blurRadius: 6,
+                                            offset: const Offset(0, 2),
+                                          ),
+                                        ],
+                                      ),
+                                      child: Icon(
+                                        spec.icon,
+                                        size: 18,
+                                        color: isBgh
+                                            ? const Color(0xFF291502)
+                                            : Colors.white,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Row(
+                                            children: [
+                                              Flexible(
+                                                child: Text(
+                                                  spec.label,
+                                                  maxLines: 1,
+                                                  overflow:
+                                                      TextOverflow.ellipsis,
+                                                  style: TextStyle(
+                                                    fontSize: 13,
+                                                    fontWeight: FontWeight.w800,
+                                                    color: isAdmin && selected
+                                                        ? const Color(0xFFFF3358)
+                                                        : cs.onSurface,
+                                                  ),
+                                                ),
+                                              ),
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                        horizontal: 7,
+                                                        vertical: 2),
+                                                decoration: BoxDecoration(
+                                                  gradient: LinearGradient(
+                                                    colors: [
+                                                      spec.badgeBgStart,
+                                                      spec.badgeBgEnd,
+                                                    ],
+                                                  ),
+                                                  borderRadius:
+                                                      BorderRadius.circular(
+                                                          999),
+                                                ),
+                                                child: Text(
+                                                  spec.badge,
+                                                  style: TextStyle(
+                                                    fontSize: 9.5,
+                                                    fontWeight: FontWeight.w900,
+                                                    color: spec.badgeFg,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                          const SizedBox(height: 1),
+                                          Text(
+                                            spec.subtitle,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 11,
+                                              color: cs.onSurfaceVariant,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                    const SizedBox(width: 6),
+                                    Icon(
+                                      selected
+                                          ? Icons.check_circle_rounded
+                                          : Icons.radio_button_unchecked_rounded,
+                                      size: 20,
+                                      color: selected
+                                          ? spec.gradientColors.first
+                                          : cs.onSurfaceVariant
+                                              .withValues(alpha: 0.45),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        })(),
+                      ],
+                    ],
+                  ),
+                  const SizedBox(height: 12),
                   Row(
                     children: [
                       const Text(

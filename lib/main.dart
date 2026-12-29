@@ -17,6 +17,171 @@ final ValueNotifier<ThemeMode> appThemeModeNotifier =
 final ValueNotifier<double> appFontScaleNotifier =
     ValueNotifier<double>(1.0);
 
+final ValueNotifier<String> appVipThemeNotifier =
+    ValueNotifier<String>('free');
+
+class AppVipThemeSpec {
+  final String id;
+  final String badge;
+  final String label;
+  final String subtitle;
+  final List<Color> gradientColors;
+  final Color lightPrimary;
+  final Color lightSecondary;
+  final Color lightScaffold;
+  final Color lightCardBorder;
+  final Color darkPrimary;
+  final Color darkSecondary;
+  final Color darkScaffold;
+  final Color darkSurface;
+  final Color darkCardBorder;
+  final Color darkOnPrimary;
+  final Color badgeBgStart;
+  final Color badgeBgEnd;
+  final Color badgeFg;
+  final IconData icon;
+  final bool isCrown;
+
+  const AppVipThemeSpec({
+    required this.id,
+    required this.badge,
+    required this.label,
+    required this.subtitle,
+    required this.gradientColors,
+    required this.lightPrimary,
+    required this.lightSecondary,
+    required this.lightScaffold,
+    required this.lightCardBorder,
+    required this.darkPrimary,
+    required this.darkSecondary,
+    required this.darkScaffold,
+    required this.darkSurface,
+    required this.darkCardBorder,
+    required this.darkOnPrimary,
+    required this.badgeBgStart,
+    required this.badgeBgEnd,
+    required this.badgeFg,
+    required this.icon,
+    this.isCrown = false,
+  });
+}
+
+const List<AppVipThemeSpec> kAppVipThemes = [
+  AppVipThemeSpec(
+    id: 'free',
+    badge: 'FREE',
+    label: 'Cơ bản (Mặc định)',
+    subtitle: 'Xanh VnEdu chuẩn mực, thanh thoát',
+    gradientColors: [Color(0xFF10B981), Color(0xFF0068B7)],
+    lightPrimary: Color(0xFF0068B7),
+    lightSecondary: Color(0xFF10B981),
+    lightScaffold: Color(0xFFF4F8FC),
+    lightCardBorder: Color(0xFFDCE6F2),
+    darkPrimary: Color(0xFF38BDF8),
+    darkSecondary: Color(0xFF10B981),
+    darkScaffold: Color(0xFF0F172A),
+    darkSurface: Color(0xFF1E293B),
+    darkCardBorder: Color(0xFF334155),
+    darkOnPrimary: Color(0xFFFFFFFF),
+    badgeBgStart: Color(0xFF10B981),
+    badgeBgEnd: Color(0xFF0D9488),
+    badgeFg: Color(0xFFFFFFFF),
+    icon: Icons.check_circle_rounded,
+  ),
+  AppVipThemeSpec(
+    id: 'gvbm',
+    badge: 'GVBM',
+    label: 'Giáo viên bộ môn',
+    subtitle: 'Xanh Ngọc Lam – Chàm điện rực nét',
+    gradientColors: [Color(0xFF06B6D4), Color(0xFF0284C7), Color(0xFF4F46E5)],
+    lightPrimary: Color(0xFF0284C7),
+    lightSecondary: Color(0xFF4F46E5),
+    lightScaffold: Color(0xFFEFF6FF),
+    lightCardBorder: Color(0xFFBAE6FD),
+    darkPrimary: Color(0xFF22D3EE),
+    darkSecondary: Color(0xFF818CF8),
+    darkScaffold: Color(0xFF091326),
+    darkSurface: Color(0xFF11203B),
+    darkCardBorder: Color(0xFF1E40AF),
+    darkOnPrimary: Color(0xFF041424),
+    badgeBgStart: Color(0xFF06B6D4),
+    badgeBgEnd: Color(0xFF4F46E5),
+    badgeFg: Color(0xFFFFFFFF),
+    icon: Icons.auto_stories_rounded,
+  ),
+  AppVipThemeSpec(
+    id: 'gvcn',
+    badge: 'GVCN',
+    label: 'Giáo viên chủ nhiệm',
+    subtitle: 'Tím – Hồng – Cam năng động nổi bật',
+    gradientColors: [Color(0xFF7C3AED), Color(0xFFC026D3), Color(0xFFEA580C)],
+    lightPrimary: Color(0xFF9333EA),
+    lightSecondary: Color(0xFFEA580C),
+    lightScaffold: Color(0xFFFAF5FF),
+    lightCardBorder: Color(0xFFF0ABFC),
+    darkPrimary: Color(0xFFE879F9),
+    darkSecondary: Color(0xFFFB923C),
+    darkScaffold: Color(0xFF160B21),
+    darkSurface: Color(0xFF241335),
+    darkCardBorder: Color(0xFF7E22CE),
+    darkOnPrimary: Color(0xFF1D0628),
+    badgeBgStart: Color(0xFF7C3AED),
+    badgeBgEnd: Color(0xFFEA580C),
+    badgeFg: Color(0xFFFFFFFF),
+    icon: Icons.school_rounded,
+  ),
+  AppVipThemeSpec(
+    id: 'bgh',
+    badge: 'BGH',
+    label: 'Ban giám hiệu',
+    subtitle: 'Vàng sáng Hoàng kim – Vương miện cao cấp',
+    gradientColors: [Color(0xFFFEF08A), Color(0xFFFACC15), Color(0xFFF59E0B)],
+    lightPrimary: Color(0xFFB45309),
+    lightSecondary: Color(0xFFD97706),
+    lightScaffold: Color(0xFFFFFBEB),
+    lightCardBorder: Color(0xFFFDE047),
+    darkPrimary: Color(0xFFFACC15),
+    darkSecondary: Color(0xFFF59E0B),
+    darkScaffold: Color(0xFF120F09),
+    darkSurface: Color(0xFF1F1A10),
+    darkCardBorder: Color(0xFF92400E),
+    darkOnPrimary: Color(0xFF1C1917),
+    badgeBgStart: Color(0xFFFEF08A),
+    badgeBgEnd: Color(0xFFF59E0B),
+    badgeFg: Color(0xFF291502),
+    icon: Icons.workspace_premium_rounded,
+    isCrown: true,
+  ),
+  AppVipThemeSpec(
+    id: 'admin',
+    badge: 'ADMIN',
+    label: 'Admin Độc quyền',
+    subtitle: 'Đỏ rực sáng ánh lửa – Toàn quyền quản trị',
+    gradientColors: [Color(0xFFFF1744), Color(0xFFFF3D00), Color(0xFFFF6D00)],
+    lightPrimary: Color(0xFFDC2626),
+    lightSecondary: Color(0xFFEA580C),
+    lightScaffold: Color(0xFFFFF1F2),
+    lightCardBorder: Color(0xFFFCA5A5),
+    darkPrimary: Color(0xFFFF3358),
+    darkSecondary: Color(0xFFFF6B35),
+    darkScaffold: Color(0xFF17070B),
+    darkSurface: Color(0xFF270E14),
+    darkCardBorder: Color(0xFF9F1239),
+    darkOnPrimary: Color(0xFFFFFFFF),
+    badgeBgStart: Color(0xFFFF1744),
+    badgeBgEnd: Color(0xFFFF5722),
+    badgeFg: Color(0xFFFFFFFF),
+    icon: Icons.local_fire_department_rounded,
+  ),
+];
+
+AppVipThemeSpec appVipThemeSpec(String tier) {
+  for (final s in kAppVipThemes) {
+    if (s.id == tier) return s;
+  }
+  return kAppVipThemes.first;
+}
+
 ThemeMode parseAppThemeMode(String mode) {
   switch (mode) {
     case 'light':
@@ -49,6 +214,7 @@ Future<void> main() async {
     final settings = await AccountVaultService().loadSettings();
     appThemeModeNotifier.value = parseAppThemeMode(settings.themeMode);
     appFontScaleNotifier.value = settings.fontScale;
+    appVipThemeNotifier.value = settings.vipThemeTier;
   } catch (_) {}
 
   SystemChrome.setSystemUIOverlayStyle(
@@ -74,16 +240,17 @@ Future<void> main() async {
 class VnEduToolsApp extends StatelessWidget {
   const VnEduToolsApp({super.key});
 
-  // Signature VnEdu brand palette
   static const Color vnEduBlue = Color(0xFF0068B7);
   static const Color vnEduBlueLight = Color(0xFF0EA5E9);
   static const Color vnEduOrange = Color(0xFFF37021);
 
-  ThemeData _buildLightTheme() {
+  ThemeData _buildLightTheme(AppVipThemeSpec spec) {
+    final primary = spec.lightPrimary;
+    final secondary = spec.lightSecondary;
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: vnEduBlue,
-      primary: vnEduBlue,
-      secondary: vnEduOrange,
+      seedColor: primary,
+      primary: primary,
+      secondary: secondary,
       brightness: Brightness.light,
       surface: Colors.white,
       onSurface: const Color(0xFF0F172A),
@@ -94,7 +261,7 @@ class VnEduToolsApp extends StatelessWidget {
     return ThemeData(
       colorScheme: colorScheme,
       useMaterial3: true,
-      scaffoldBackgroundColor: const Color(0xFFF4F8FC),
+      scaffoldBackgroundColor: spec.lightScaffold,
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.white,
         foregroundColor: Color(0xFF0F172A),
@@ -109,13 +276,13 @@ class VnEduToolsApp extends StatelessWidget {
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: Color(0xFFE2E8F0), width: 1),
+          side: BorderSide(color: spec.lightCardBorder, width: 1),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           elevation: 0,
-          backgroundColor: vnEduBlue,
+          backgroundColor: primary,
           foregroundColor: Colors.white,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           shape: RoundedRectangleBorder(
@@ -130,8 +297,8 @@ class VnEduToolsApp extends StatelessWidget {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-          side: const BorderSide(color: Color(0xFFCBD5E1)),
-          foregroundColor: const Color(0xFF1E293B),
+          side: BorderSide(color: primary.withValues(alpha: 0.45)),
+          foregroundColor: primary,
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
           ),
@@ -148,7 +315,7 @@ class VnEduToolsApp extends StatelessWidget {
           ),
           backgroundColor: WidgetStateProperty.resolveWith((states) {
             return states.contains(WidgetState.selected)
-                ? vnEduBlue
+                ? primary
                 : Colors.white;
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
@@ -156,42 +323,42 @@ class VnEduToolsApp extends StatelessWidget {
                 ? Colors.white
                 : const Color(0xFF334155);
           }),
-          side: const WidgetStatePropertyAll(
-            BorderSide(color: Color(0xFFCBD5E1)),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: spec.lightCardBorder),
           ),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
         fillColor: Colors.white,
-        hintStyle: const TextStyle(color: Color(0xFF475569)),
+        hintStyle: const TextStyle(color: Color(0xFF64748B)),
         labelStyle: const TextStyle(color: Color(0xFF334155)),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFFCBD5E1)),
+          borderSide: BorderSide(color: spec.lightCardBorder),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+          borderSide: BorderSide(color: spec.lightCardBorder),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: vnEduBlue, width: 1.6),
+          borderSide: BorderSide(color: primary, width: 1.6),
         ),
       ),
       chipTheme: ChipThemeData(
         backgroundColor: Colors.white,
-        selectedColor: vnEduBlue,
-        secondarySelectedColor: vnEduBlue,
+        selectedColor: primary,
+        secondarySelectedColor: primary,
         checkmarkColor: Colors.white,
-        side: const BorderSide(color: Color(0xFFCBD5E1)),
+        side: BorderSide(color: spec.lightCardBorder),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
         ),
         labelStyle: const TextStyle(
           fontSize: 12.5,
           fontWeight: FontWeight.w600,
-          color: Color(0xFF1E293B),
+          color: Color(0xFF334155),
         ),
         secondaryLabelStyle: const TextStyle(
           fontSize: 12.5,
@@ -205,11 +372,11 @@ class VnEduToolsApp extends StatelessWidget {
         surfaceTintColor: Colors.transparent,
         elevation: 6,
         shadowColor: Colors.black12,
-        indicatorColor: const Color(0xFFE0F2FE),
+        indicatorColor: primary.withValues(alpha: 0.14),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? vnEduBlue : const Color(0xFF475569),
+            color: selected ? primary : const Color(0xFF475569),
             size: 23,
           );
         }),
@@ -218,7 +385,7 @@ class VnEduToolsApp extends StatelessWidget {
           return TextStyle(
             fontSize: 11.5,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-            color: selected ? vnEduBlue : const Color(0xFF475569),
+            color: selected ? primary : const Color(0xFF475569),
           );
         }),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
@@ -226,13 +393,16 @@ class VnEduToolsApp extends StatelessWidget {
     );
   }
 
-  ThemeData _buildDarkTheme() {
+  ThemeData _buildDarkTheme(AppVipThemeSpec spec) {
+    final primary = spec.darkPrimary;
+    final secondary = spec.darkSecondary;
     final colorScheme = ColorScheme.fromSeed(
-      seedColor: vnEduBlueLight,
-      primary: const Color(0xFF38BDF8),
-      secondary: const Color(0xFFFB923C),
+      seedColor: primary,
+      primary: primary,
+      onPrimary: spec.darkOnPrimary,
+      secondary: secondary,
       brightness: Brightness.dark,
-      surface: const Color(0xFF1E293B),
+      surface: spec.darkSurface,
       onSurface: const Color(0xFFF8FAFC),
       onSurfaceVariant: const Color(0xFFCBD5E1),
       outline: const Color(0xFF64748B),
@@ -241,10 +411,10 @@ class VnEduToolsApp extends StatelessWidget {
     return ThemeData(
       colorScheme: colorScheme,
       useMaterial3: true,
-      scaffoldBackgroundColor: const Color(0xFF0F172A),
-      appBarTheme: const AppBarTheme(
-        backgroundColor: Color(0xFF1E293B),
-        foregroundColor: Color(0xFFF8FAFC),
+      scaffoldBackgroundColor: spec.darkScaffold,
+      appBarTheme: AppBarTheme(
+        backgroundColor: spec.darkSurface,
+        foregroundColor: const Color(0xFFF8FAFC),
         elevation: 0,
         scrolledUnderElevation: 0.5,
         centerTitle: false,
@@ -252,18 +422,18 @@ class VnEduToolsApp extends StatelessWidget {
       ),
       cardTheme: CardThemeData(
         elevation: 0,
-        color: const Color(0xFF1E293B),
+        color: spec.darkSurface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
-          side: const BorderSide(color: Color(0xFF334155), width: 1),
+          side: BorderSide(color: spec.darkCardBorder, width: 1),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           elevation: 0,
-          backgroundColor: vnEduBlueLight,
-          foregroundColor: Colors.white,
+          backgroundColor: primary,
+          foregroundColor: spec.darkOnPrimary,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -277,7 +447,7 @@ class VnEduToolsApp extends StatelessWidget {
       outlinedButtonTheme: OutlinedButtonThemeData(
         style: OutlinedButton.styleFrom(
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 13),
-          side: const BorderSide(color: Color(0xFF64748B)),
+          side: BorderSide(color: spec.darkCardBorder),
           foregroundColor: const Color(0xFFF8FAFC),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(14),
@@ -295,43 +465,43 @@ class VnEduToolsApp extends StatelessWidget {
           ),
           backgroundColor: WidgetStateProperty.resolveWith((states) {
             return states.contains(WidgetState.selected)
-                ? vnEduBlueLight
-                : const Color(0xFF1E293B);
+                ? primary
+                : spec.darkSurface;
           }),
           foregroundColor: WidgetStateProperty.resolveWith((states) {
             return states.contains(WidgetState.selected)
-                ? Colors.white
+                ? spec.darkOnPrimary
                 : const Color(0xFFE2E8F0);
           }),
-          side: const WidgetStatePropertyAll(
-            BorderSide(color: Color(0xFF475569)),
+          side: WidgetStatePropertyAll(
+            BorderSide(color: spec.darkCardBorder),
           ),
         ),
       ),
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: const Color(0xFF0F172A),
+        fillColor: spec.darkScaffold,
         hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
         labelStyle: const TextStyle(color: Color(0xFFCBD5E1)),
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF334155)),
+          borderSide: BorderSide(color: spec.darkCardBorder),
         ),
         enabledBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: Color(0xFF334155)),
+          borderSide: BorderSide(color: spec.darkCardBorder),
         ),
         focusedBorder: OutlineInputBorder(
           borderRadius: BorderRadius.circular(14),
-          borderSide: const BorderSide(color: vnEduBlueLight, width: 1.6),
+          borderSide: BorderSide(color: primary, width: 1.6),
         ),
       ),
       chipTheme: ChipThemeData(
-        backgroundColor: const Color(0xFF1E293B),
-        selectedColor: vnEduBlueLight,
-        secondarySelectedColor: vnEduBlueLight,
-        checkmarkColor: Colors.white,
-        side: const BorderSide(color: Color(0xFF475569)),
+        backgroundColor: spec.darkSurface,
+        selectedColor: primary,
+        secondarySelectedColor: primary,
+        checkmarkColor: spec.darkOnPrimary,
+        side: BorderSide(color: spec.darkCardBorder),
         shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(20),
         ),
@@ -340,23 +510,23 @@ class VnEduToolsApp extends StatelessWidget {
           fontWeight: FontWeight.w600,
           color: Color(0xFFE2E8F0),
         ),
-        secondaryLabelStyle: const TextStyle(
+        secondaryLabelStyle: TextStyle(
           fontSize: 12.5,
           fontWeight: FontWeight.w700,
-          color: Colors.white,
+          color: spec.darkOnPrimary,
         ),
       ),
       navigationBarTheme: NavigationBarThemeData(
         height: 68,
-        backgroundColor: const Color(0xFF1E293B),
+        backgroundColor: spec.darkSurface,
         surfaceTintColor: Colors.transparent,
         elevation: 6,
         shadowColor: Colors.black45,
-        indicatorColor: vnEduBlue.withValues(alpha: 0.4),
+        indicatorColor: primary.withValues(alpha: 0.24),
         iconTheme: WidgetStateProperty.resolveWith((states) {
           final selected = states.contains(WidgetState.selected);
           return IconThemeData(
-            color: selected ? const Color(0xFF38BDF8) : const Color(0xFFCBD5E1),
+            color: selected ? primary : const Color(0xFFCBD5E1),
             size: 23,
           );
         }),
@@ -365,7 +535,7 @@ class VnEduToolsApp extends StatelessWidget {
           return TextStyle(
             fontSize: 11.5,
             fontWeight: selected ? FontWeight.w700 : FontWeight.w600,
-            color: selected ? const Color(0xFF38BDF8) : const Color(0xFFCBD5E1),
+            color: selected ? primary : const Color(0xFFCBD5E1),
           );
         }),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
@@ -378,26 +548,32 @@ class VnEduToolsApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: appThemeModeNotifier,
       builder: (context, mode, _) {
-        return ValueListenableBuilder<double>(
-          valueListenable: appFontScaleNotifier,
-          builder: (context, fontScale, _) {
-            final safeScale = fontScale.clamp(0.85, 1.30);
-            return MaterialApp(
-              title: 'VnEdu Tools - DNT',
-              debugShowCheckedModeBanner: false,
-              themeMode: mode,
-              theme: _buildLightTheme(),
-              darkTheme: _buildDarkTheme(),
-              builder: (context, child) {
-                final mq = MediaQuery.of(context);
-                return MediaQuery(
-                  data: mq.copyWith(
-                    textScaler: TextScaler.linear(safeScale),
-                  ),
-                  child: child ?? const SizedBox.shrink(),
+        return ValueListenableBuilder<String>(
+          valueListenable: appVipThemeNotifier,
+          builder: (context, vipTier, _) {
+            final spec = appVipThemeSpec(vipTier);
+            return ValueListenableBuilder<double>(
+              valueListenable: appFontScaleNotifier,
+              builder: (context, fontScale, _) {
+                final safeScale = fontScale.clamp(0.85, 1.30);
+                return MaterialApp(
+                  title: 'VnEdu Tools - DNT',
+                  debugShowCheckedModeBanner: false,
+                  themeMode: mode,
+                  theme: _buildLightTheme(spec),
+                  darkTheme: _buildDarkTheme(spec),
+                  builder: (context, child) {
+                    final mq = MediaQuery.of(context);
+                    return MediaQuery(
+                      data: mq.copyWith(
+                        textScaler: TextScaler.linear(safeScale),
+                      ),
+                      child: child ?? const SizedBox.shrink(),
+                    );
+                  },
+                  home: const HomeShellScreen(),
                 );
               },
-              home: const HomeShellScreen(),
             );
           },
         );
