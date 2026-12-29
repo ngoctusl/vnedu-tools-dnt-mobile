@@ -153,6 +153,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': 'free',
       'badge': 'FREE',
+      'badgeIcon': Icons.check_circle_outline_rounded,
+      'isVip': false,
       'title': 'Tiện ích cơ bản',
       'sub': 'Miễn phí • Tra cứu, TKB & thông báo',
       'icon': Icons.widgets_rounded,
@@ -160,7 +162,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'vip1',
-      'badge': 'VIP 1',
+      'badge': 'GVBM',
+      'badgeIcon': Icons.workspace_premium_rounded,
+      'isVip': true,
       'title': 'Giáo viên bộ môn',
       'sub': 'Ký SĐB, LBG, Sổ điểm, Giáo án & Scan',
       'icon': Icons.menu_book_rounded,
@@ -168,7 +172,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'vip2',
-      'badge': 'VIP 2',
+      'badge': 'GVCN',
+      'badgeIcon': Icons.military_tech_rounded,
+      'isVip': true,
       'title': 'Giáo viên chủ nhiệm',
       'sub': 'Điểm danh, Sơ kết, Lớp & Ảnh, Đếm HS',
       'icon': Icons.supervisor_account_rounded,
@@ -176,7 +182,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': 'vip3',
-      'badge': 'VIP 3',
+      'badge': 'BGH',
+      'badgeIcon': Icons.diamond_rounded,
+      'isVip': true,
       'title': 'Ban giám hiệu',
       'sub': 'Xếp TKB, Thừa giờ, Lương & Dạy thay',
       'icon': Icons.admin_panel_settings_rounded,
@@ -1040,19 +1048,65 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           ),
           child: Row(
             children: [
-              Container(
-                width: 38,
-                height: 38,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: accent.withValues(alpha: isDark ? 0.22 : 0.12),
-                  borderRadius: BorderRadius.circular(11),
-                ),
-                child: Icon(
-                  f['icon'] as IconData,
-                  size: 20,
-                  color: accent,
-                ),
+              Builder(
+                builder: (_) {
+                  final fTier = f['tier'] as String? ?? 'free';
+                  Map<String, dynamic>? tierMeta;
+                  for (final tm in _utilityTiers) {
+                    if (tm['id'] == fTier) {
+                      tierMeta = tm;
+                      break;
+                    }
+                  }
+                  final showVipPip = tierMeta != null && tierMeta['isVip'] == true;
+                  final vipColor = (tierMeta?['color'] as Color?) ?? accent;
+                  final vipIcon =
+                      (tierMeta?['badgeIcon'] as IconData?) ??
+                          Icons.workspace_premium_rounded;
+                  return Stack(
+                    clipBehavior: Clip.none,
+                    children: [
+                      Container(
+                        width: 38,
+                        height: 38,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: accent.withValues(alpha: isDark ? 0.22 : 0.12),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: Icon(
+                          f['icon'] as IconData,
+                          size: 20,
+                          color: accent,
+                        ),
+                      ),
+                      if (showVipPip)
+                        Positioned(
+                          right: -3,
+                          top: -3,
+                          child: Container(
+                            width: 15,
+                            height: 15,
+                            decoration: BoxDecoration(
+                              color: vipColor,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isDark
+                                    ? const Color(0xFF1E293B)
+                                    : Colors.white,
+                                width: 1.4,
+                              ),
+                            ),
+                            child: Icon(
+                              vipIcon,
+                              size: 9.5,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                    ],
+                  );
+                },
               ),
               const SizedBox(width: 9),
               Expanded(
@@ -4250,6 +4304,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 if (tItems.isEmpty) return <Widget>[];
                 final tColor = tier['color'] as Color;
                 final tBadge = tier['badge'] as String;
+                final tBadgeIcon = tier['badgeIcon'] as IconData;
+                final tIsVip = tier['isVip'] == true;
                 final tTitle = tier['title'] as String;
                 final tSub = tier['sub'] as String;
                 final tIcon = tier['icon'] as IconData;
@@ -4334,25 +4390,42 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                             const SizedBox(width: 6),
                             Container(
                               padding: const EdgeInsets.symmetric(
-                                  horizontal: 8, vertical: 3),
+                                  horizontal: 8, vertical: 3.5),
                               decoration: BoxDecoration(
-                                color: tId == 'free'
-                                    ? tColor.withValues(alpha: 0.16)
-                                    : tColor.withValues(
-                                        alpha: isDark ? 0.24 : 0.14),
+                                gradient: tIsVip
+                                    ? LinearGradient(
+                                        colors: [
+                                          tColor.withValues(
+                                              alpha: isDark ? 0.32 : 0.18),
+                                          tColor.withValues(
+                                              alpha: isDark ? 0.16 : 0.08),
+                                        ],
+                                      )
+                                    : null,
+                                color: tIsVip
+                                    ? null
+                                    : tColor.withValues(alpha: 0.15),
                                 borderRadius: BorderRadius.circular(999),
                                 border: Border.all(
-                                  color: tColor.withValues(alpha: 0.55),
+                                  color: tColor.withValues(
+                                      alpha: tIsVip ? 0.7 : 0.5),
                                 ),
                               ),
-                              child: Text(
-                                tBadge,
-                                style: TextStyle(
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w900,
-                                  letterSpacing: 0.3,
-                                  color: tColor,
-                                ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(tBadgeIcon, size: 12.5, color: tColor),
+                                  const SizedBox(width: 3.5),
+                                  Text(
+                                    tBadge,
+                                    style: TextStyle(
+                                      fontSize: 10,
+                                      fontWeight: FontWeight.w900,
+                                      letterSpacing: 0.35,
+                                      color: tColor,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ],
