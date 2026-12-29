@@ -1571,6 +1571,62 @@ class TkbGradeCurriculumRule {
   }
 }
 
+/// Lịch Sinh hoạt chuyên môn (SHCM) theo Tổ: cả tổ cùng trống 1 buổi hoặc khung tiết cố định.
+class TkbDeptMeetingRule {
+  final String id;
+  final String name;
+  final List<String> teacherIds;
+  final int day; // 2..7
+  final String session; // 'morning' | 'afternoon'
+  final List<int> periods; // rỗng = cả buổi
+
+  const TkbDeptMeetingRule({
+    required this.id,
+    required this.name,
+    required this.teacherIds,
+    required this.day,
+    required this.session,
+    this.periods = const [],
+  });
+
+  bool matchesSlot(int d, String ses, int p) {
+    if (d != day) return false;
+    if (ses != session) return false;
+    if (periods.isNotEmpty && !periods.contains(p)) return false;
+    return true;
+  }
+
+  String describe() {
+    final pTxt = periods.isEmpty
+        ? 'cả buổi'
+        : 'tiết ${periods.join(', ')}';
+    return '${tkbDayLabel(day)} • ${tkbSessionLabel(session)} ($pTxt) • ${teacherIds.length} GV';
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'teacherIds': teacherIds,
+        'day': day,
+        'session': session,
+        'periods': periods,
+      };
+
+  factory TkbDeptMeetingRule.fromJson(Map<String, dynamic> j) =>
+      TkbDeptMeetingRule(
+        id: (j['id'] ?? '').toString(),
+        name: (j['name'] ?? '').toString(),
+        teacherIds: (j['teacherIds'] is List)
+            ? (j['teacherIds'] as List).map((e) => e.toString()).toList()
+            : const [],
+        day: (j['day'] as num?)?.toInt() ?? 4,
+        session: (j['session'] ?? 'afternoon').toString(),
+        periods: (j['periods'] is List)
+            ? (j['periods'] as List).map((e) => (e as num).toInt()).toList()
+            : const [],
+      );
+}
+
 class TkbConstraintConfig {
   final bool twoCampusTravelGap; // 2 điểm trường: không xếp GV dạy 2 điểm liền tiết nhau trong 1 buổi
   final bool preferDoublePeriods; // Ưu tiên ghép tiết đôi (KT 2 tiết / thực hành / Văn-Toán)
@@ -1593,6 +1649,12 @@ class TkbConstraintConfig {
   final bool hardCapSameSubjectPerDay; // Chặn cứng vượt tối đa tiết cùng môn/ngày/lớp
   final bool noSameSubjectBothSessions; // Cấm lặp cùng 1 môn/phân môn cả Sáng & Chiều cùng ngày (học 2 buổi)
   final List<String> autoDoubleSubjects; // Môn kiểm tra > 45 phút tự động cần >= 1 cặp 2 tiết liên tục/tuần
+  final bool noClassSessionGaps; // Lớp học tuyệt đối không trống tiết giữa buổi (dồn tiết trống về cuối buổi)
+  final bool singleCampusPerTeacherSession; // 2 điểm trường xa: 1 GV chỉ dạy duy nhất 1 điểm trường trong cùng 1 buổi
+  final List<TkbDeptMeetingRule> deptMeetingRules; // Lịch SHCM theo Tổ chuyên môn (cả tổ trống giờ chung)
+  final bool preferTeacherDayOff; // Ưu tiên bố trí ít nhất 1 ngày nghỉ trọn vẹn/tuần cho GV
+  final List<String> priorityDayOffTeacherIds; // Danh sách GV ưu tiên cao có ngày nghỉ trọn vẹn/tuần
+  final List<String> priorityCareTeacherIds; // GV thai sản / nuôi con nhỏ < 12 tháng (tránh Tiết 1 Sáng & Tiết cuối Chiều)
 
   // --- NHÓM 6B: RÀNG BUỘC ƯU TIÊN (MỀM — TỐI ƯU CHẤT LƯỢNG TKB) ---
   final bool preferMorningForHeavySubjects; // Ưu tiên tiết 1–3 & buổi Sáng cho môn tư duy nặng
@@ -1620,6 +1682,12 @@ class TkbConstraintConfig {
     this.hardCapSameSubjectPerDay = true,
     this.noSameSubjectBothSessions = true,
     this.autoDoubleSubjects = kDefaultAutoDoubleSubjects,
+    this.noClassSessionGaps = true,
+    this.singleCampusPerTeacherSession = false,
+    this.deptMeetingRules = const [],
+    this.preferTeacherDayOff = true,
+    this.priorityDayOffTeacherIds = const [],
+    this.priorityCareTeacherIds = const [],
     this.preferMorningForHeavySubjects = true,
     this.avoidHeavyConsecutiveForClass = true,
     this.balanceClassDailyLoad = true,
@@ -1646,6 +1714,12 @@ class TkbConstraintConfig {
     bool? hardCapSameSubjectPerDay,
     bool? noSameSubjectBothSessions,
     List<String>? autoDoubleSubjects,
+    bool? noClassSessionGaps,
+    bool? singleCampusPerTeacherSession,
+    List<TkbDeptMeetingRule>? deptMeetingRules,
+    bool? preferTeacherDayOff,
+    List<String>? priorityDayOffTeacherIds,
+    List<String>? priorityCareTeacherIds,
     bool? preferMorningForHeavySubjects,
     bool? avoidHeavyConsecutiveForClass,
     bool? balanceClassDailyLoad,
@@ -1680,6 +1754,15 @@ class TkbConstraintConfig {
       noSameSubjectBothSessions:
           noSameSubjectBothSessions ?? this.noSameSubjectBothSessions,
       autoDoubleSubjects: autoDoubleSubjects ?? this.autoDoubleSubjects,
+      noClassSessionGaps: noClassSessionGaps ?? this.noClassSessionGaps,
+      singleCampusPerTeacherSession:
+          singleCampusPerTeacherSession ?? this.singleCampusPerTeacherSession,
+      deptMeetingRules: deptMeetingRules ?? this.deptMeetingRules,
+      preferTeacherDayOff: preferTeacherDayOff ?? this.preferTeacherDayOff,
+      priorityDayOffTeacherIds:
+          priorityDayOffTeacherIds ?? this.priorityDayOffTeacherIds,
+      priorityCareTeacherIds:
+          priorityCareTeacherIds ?? this.priorityCareTeacherIds,
       preferMorningForHeavySubjects:
           preferMorningForHeavySubjects ?? this.preferMorningForHeavySubjects,
       avoidHeavyConsecutiveForClass:
@@ -1711,6 +1794,12 @@ class TkbConstraintConfig {
         'hardCapSameSubjectPerDay': hardCapSameSubjectPerDay,
         'noSameSubjectBothSessions': noSameSubjectBothSessions,
         'autoDoubleSubjects': autoDoubleSubjects,
+        'noClassSessionGaps': noClassSessionGaps,
+        'singleCampusPerTeacherSession': singleCampusPerTeacherSession,
+        'deptMeetingRules': deptMeetingRules.map((e) => e.toJson()).toList(),
+        'preferTeacherDayOff': preferTeacherDayOff,
+        'priorityDayOffTeacherIds': priorityDayOffTeacherIds,
+        'priorityCareTeacherIds': priorityCareTeacherIds,
         'preferMorningForHeavySubjects': preferMorningForHeavySubjects,
         'avoidHeavyConsecutiveForClass': avoidHeavyConsecutiveForClass,
         'balanceClassDailyLoad': balanceClassDailyLoad,
@@ -1750,6 +1839,27 @@ class TkbConstraintConfig {
                     .toList()
                 : const <String>[])
             : kDefaultAutoDoubleSubjects,
+        noClassSessionGaps: j['noClassSessionGaps'] != false,
+        singleCampusPerTeacherSession:
+            j['singleCampusPerTeacherSession'] == true,
+        deptMeetingRules: (j['deptMeetingRules'] is List)
+            ? (j['deptMeetingRules'] as List)
+                .whereType<Map>()
+                .map((e) => TkbDeptMeetingRule.fromJson(
+                    Map<String, dynamic>.from(e)))
+                .toList()
+            : const [],
+        preferTeacherDayOff: j['preferTeacherDayOff'] != false,
+        priorityDayOffTeacherIds: (j['priorityDayOffTeacherIds'] is List)
+            ? (j['priorityDayOffTeacherIds'] as List)
+                .map((e) => e.toString())
+                .toList()
+            : const [],
+        priorityCareTeacherIds: (j['priorityCareTeacherIds'] is List)
+            ? (j['priorityCareTeacherIds'] as List)
+                .map((e) => e.toString())
+                .toList()
+            : const [],
         preferMorningForHeavySubjects:
             j['preferMorningForHeavySubjects'] != false,
         avoidHeavyConsecutiveForClass:
@@ -1770,6 +1880,7 @@ class TkbSlotEntry {
   final String teacherId;
   final String teacherName;
   final bool isFixed;
+  final bool isLocked;
   final bool isDoublePart;
   final String roomGroup;
   final String campus;
@@ -1785,6 +1896,7 @@ class TkbSlotEntry {
     required this.teacherId,
     required this.teacherName,
     this.isFixed = false,
+    this.isLocked = false,
     this.isDoublePart = false,
     this.roomGroup = '',
     this.campus = 'Điểm chính',
@@ -1806,6 +1918,7 @@ class TkbSlotEntry {
     String? teacherId,
     String? teacherName,
     bool? isFixed,
+    bool? isLocked,
     bool? isDoublePart,
     String? roomGroup,
     String? campus,
@@ -1821,6 +1934,7 @@ class TkbSlotEntry {
       teacherId: teacherId ?? this.teacherId,
       teacherName: teacherName ?? this.teacherName,
       isFixed: isFixed ?? this.isFixed,
+      isLocked: isLocked ?? this.isLocked,
       isDoublePart: isDoublePart ?? this.isDoublePart,
       roomGroup: roomGroup ?? this.roomGroup,
       campus: campus ?? this.campus,
@@ -1838,6 +1952,7 @@ class TkbSlotEntry {
         'teacherId': teacherId,
         'teacherName': teacherName,
         'isFixed': isFixed,
+        'isLocked': isLocked,
         'isDoublePart': isDoublePart,
         'roomGroup': roomGroup,
         'campus': campus,
@@ -1854,6 +1969,7 @@ class TkbSlotEntry {
         teacherId: (j['teacherId'] ?? '').toString(),
         teacherName: (j['teacherName'] ?? '').toString(),
         isFixed: j['isFixed'] == true,
+        isLocked: j['isLocked'] == true,
         isDoublePart: j['isDoublePart'] == true,
         roomGroup: (j['roomGroup'] ?? '').toString(),
         campus: (j['campus'] ?? 'Điểm chính').toString(),

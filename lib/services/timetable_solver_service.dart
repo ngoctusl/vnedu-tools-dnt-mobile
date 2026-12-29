@@ -93,6 +93,42 @@ class TimetableSolveResult {
   });
 }
 
+/// Báo cáo thẩm định nhanh chất lượng TKB dành cho Ban Giám hiệu (BGH) trước khi ký ban hành.
+class TkbBghAuditReport {
+  final int totalEntries;
+  final int lockedCount;
+  final List<String> classSessionGapIssues;
+  final int totalTeacherGaps;
+  final List<String> topTeacherGapDetails;
+  final int teachersWithDayOff;
+  final int totalActiveTeachers;
+  final List<String> teachersFullWeekNames;
+  final List<String> peHealthViolations;
+  final int heavyPeriod5Count;
+  final List<String> teacherOverloadWarnings;
+  final int placeholderPeriods;
+
+  const TkbBghAuditReport({
+    required this.totalEntries,
+    required this.lockedCount,
+    required this.classSessionGapIssues,
+    required this.totalTeacherGaps,
+    required this.topTeacherGapDetails,
+    required this.teachersWithDayOff,
+    required this.totalActiveTeachers,
+    required this.teachersFullWeekNames,
+    required this.peHealthViolations,
+    required this.heavyPeriod5Count,
+    required this.teacherOverloadWarnings,
+    required this.placeholderPeriods,
+  });
+
+  bool get isReadyToSign =>
+      classSessionGapIssues.isEmpty &&
+      peHealthViolations.isEmpty &&
+      placeholderPeriods == 0;
+}
+
 class _TimeSlot {
   final int day;
   final String session;
@@ -950,6 +986,7 @@ class TimetableSolverService {
     required List<TkbTeacherRule> teacherRules,
     required List<TkbSharedResourceRule> resourceRules,
     List<TkbGradeCurriculumRule> gradeCurricula = const [],
+    List<TkbSlotEntry> lockedEntries = const [],
     String activeTerm = 'hk1',
     int attempts = 15,
   }) {
@@ -1040,7 +1077,28 @@ class TimetableSolverService {
       }
     }
 
-    // 1b. Đối soát định mức môn học & tổng tiết theo Khối
+    // 1a. Nạp các ô đã Ghim (🔒) của người dùng vào danh sách giữ nguyên
+    final lockedUsedByClassItem = <String, int>{}; // classId|itemKey -> count
+    final validClassIds = {for (final c in classes) c.id};
+    for (final le in lockedEntries) {
+      if (!le.isLocked || le.isFixed) continue;
+      if (!validClassIds.contains(le.classId)) continue;
+      final cKey = '${le.classId}|${le.timeKey}';
+      if (fixedClassSlotKeys.contains(cKey)) continue;
+      if (le.teacherId.isNotEmpty &&
+          fixedTeacherSlotKeys.contains('${le.teacherId}|${le.timeKey}')) {
+        continue;
+      }
+      fixedEntries.add(le);
+      fixedClassSlotKeys.add(cKey);
+      if (le.teacherId.isNotEmpty) {
+        fixedTeacherSlotKeys.add('${le.teacherId}|${le.timeKey}');
+      }
+      final lk = '${le.classId}|${tkbCurriculumItemKey(le.subject, le.subSubject)}';
+      lockedUsedByClassItem[lk] = (lockedUsedByClassItem[lk] ?? 0) + 1;
+    }
+
+        // 1b. Đối soát định mức môn học & tổng tiết theo Khối
     final gradeRuleByGrade = <String, TkbGradeCurriculumRule>{
       for (final r in gradeCurricula) r.grade.trim(): r,
     };
@@ -1108,7 +1166,16 @@ class TimetableSolverService {
             if (effectivePeriods <= 0) continue;
           }
         }
-        final effectiveCampus =
+        // Trừ các tiết đã được Ghim (🔒) sẵn trên lưới cho lớp & môn này để không xếp trùng lặp
+        final lkKey = '${cls.id}|${tkbCurriculumItemKey(a.subject, a.subSubject)}';
+        final lockedAlready = lockedUsedByClassItem[lkKey] ?? 0;
+        if (lockedAlready > 0) {
+          final deduct = min(effectivePeriods, lockedAlready);
+          effectivePeriods -= deduct;
+          lockedUsedByClassItem[lkKey] = lockedAlready - deduct;
+          if (effectivePeriods <= 0) continue;
+        }
+                final effectiveCampus =
             a.campus.trim().isNotEmpty ? a.campus.trim() : cls.campus;
         final isPhysical = tkbIsPhysicalSubject(a.subject);
         final autoMinDouble = (effectivePeriods >= 2 &&
@@ -1398,7 +1465,32 @@ class TimetableSolverService {
           }
         }
 
-        // 5. Ràng buộc 2 điểm trường: GV không thể dạy 2 điểm trường khác nhau ở 2 tiết liền kề trong cùng buổi
+        // 4b. Lịch Sinh hoạt chuyên môn (SHCM) theo Tổ chuyên môn (cả tổ trống giờ chung)
+        if (u.teacherId.isNotEmpty && constraints.deptMeetingRules.isNotEmpty) {
+          for (final dm in constraints.deptMeetingRules) {
+            if (dm.teacherIds.contains(u.teacherId) &&
+                dm.matchesSlot(s.day, s.session, s.period)) {
+              return false;
+            }
+          }
+        }
+
+        // 5a. 2 điểm trường xa: 1 GV chỉ dạy tối đa 1 điểm trường trong cùng 1 buổi
+        if (constraints.singleCampusPerTeacherSession &&
+            u.teacherId.isNotEmpty &&
+            u.campus.isNotEmpty) {
+          for (final e in entries) {
+            if (e.teacherId == u.teacherId &&
+                e.day == s.day &&
+                e.session == s.session &&
+                e.campus.isNotEmpty &&
+                e.campus != u.campus) {
+              return false;
+            }
+          }
+        }
+
+                // 5. Ràng buộc 2 điểm trường: GV không thể dạy 2 điểm trường khác nhau ở 2 tiết liền kề trong cùng buổi
         if (constraints.twoCampusTravelGap && u.teacherId.isNotEmpty) {
           for (final adjP in [s.period - 1, s.period + 1]) {
             if (adjP < 1 || adjP > 5) continue;
@@ -1659,7 +1751,64 @@ class TimetableSolverService {
         }
       }
 
-      // 6. Hạn chế tiết 1 / tiết cuối cho Ban Giám hiệu (BGH)
+      // 5b. Ép lớp học lấp từ Tiết 1 trở xuống để không bị trống tiết giữa buổi
+      if (constraints.noClassSessionGaps) {
+        for (final s in candidateSlots) {
+          if (s.period > 1) {
+            int emptyBefore = 0;
+            for (int prevP = 1; prevP < s.period; prevP++) {
+              final prevKey = '${u.classId}|${s.day}|${s.session}|$prevP';
+              final inCand = candidateSlots.any((cs) => cs.period == prevP);
+              if (!inCand && !classOccupied.containsKey(prevKey)) {
+                emptyBefore++;
+              }
+            }
+            if (emptyBefore > 0) {
+              penalty += emptyBefore * 14;
+            }
+          }
+        }
+      }
+
+      // 5c. Ưu tiên bố trí ít nhất 1 ngày nghỉ trọn vẹn/tuần cho GV (tự chọn ngày linh hoạt)
+      if (u.teacherId.isNotEmpty &&
+          (constraints.preferTeacherDayOff ||
+              constraints.priorityDayOffTeacherIds.contains(u.teacherId))) {
+        final teacherDays = <int>{};
+        for (final e in entries) {
+          if (e.teacherId == u.teacherId) teacherDays.add(e.day);
+        }
+        if (!teacherDays.contains(s0.day)) {
+          final schoolDays = classTeachingDays.values.isEmpty
+              ? 6
+              : classTeachingDays.values.reduce(max);
+          final isPrioOff =
+              constraints.priorityDayOffTeacherIds.contains(u.teacherId);
+          if (teacherDays.length + 1 >= schoolDays) {
+            penalty += isPrioOff ? 45 : 22;
+          } else if (isPrioOff && teacherDays.length >= 4) {
+            penalty += 14;
+          }
+        }
+      }
+
+      // 5d. Ưu tiên GV thai sản / nuôi con nhỏ < 12 tháng (tránh Tiết 1 Sáng & Tiết cuối buổi)
+      if (u.teacherId.isNotEmpty &&
+          constraints.priorityCareTeacherIds.contains(u.teacherId)) {
+        for (final s in candidateSlots) {
+          if (s.session == 'morning' && s.period == 1) {
+            penalty += 26;
+          } else if (s.session == 'afternoon' &&
+              s.period == s.maxPeriodInSession) {
+            penalty += 26;
+          } else if (s.session == 'morning' &&
+              s.period == s.maxPeriodInSession) {
+            penalty += 14;
+          }
+        }
+      }
+
+            // 6. Hạn chế tiết 1 / tiết cuối cho Ban Giám hiệu (BGH)
       if (constraints.avoidFirstLastForManagers &&
           u.teacherId.isNotEmpty &&
           constraints.managerTeacherIds.contains(u.teacherId)) {
@@ -1790,7 +1939,79 @@ class TimetableSolverService {
       }
     }
 
-    final warnings = List<String>.from(preWarnings);
+    // Vòng 3: Dồn tiết trống giữa buổi của lớp học lên trên (tuyệt đối tránh học sinh trống tiết giữa buổi)
+    if (constraints.noClassSessionGaps) {
+      bool movedAny = true;
+      int guard = 0;
+      while (movedAny && guard < 12) {
+        movedAny = false;
+        guard++;
+        for (final cls in classes) {
+          final clsSlots = classSlotsMap[cls.id] ?? const [];
+          final byDaySes = <String, List<_TimeSlot>>{};
+          for (final s in clsSlots) {
+            byDaySes.putIfAbsent('${s.day}|${s.session}', () => []).add(s);
+          }
+          for (final slotList in byDaySes.values) {
+            slotList.sort((a, b) => a.period.compareTo(b.period));
+            for (int i = 0; i < slotList.length; i++) {
+              final gapSlot = slotList[i];
+              if (classOccupied.containsKey('${cls.id}|${gapSlot.key}')) {
+                continue;
+              }
+              // Tìm tiết xếp sau gần nhất (từ cuối lên) có thể kéo lên lấp gapSlot
+              for (int j = slotList.length - 1; j > i; j--) {
+                final srcSlot = slotList[j];
+                final srcEntry = classOccupied['${cls.id}|${srcSlot.key}'];
+                if (srcEntry == null ||
+                    srcEntry.isFixed ||
+                    srcEntry.isLocked ||
+                    srcEntry.isDoublePart) {
+                  continue;
+                }
+                // Thử tạm gỡ srcEntry khỏi cấu trúc kiểm tra
+                entries.remove(srcEntry);
+                classOccupied.remove('${cls.id}|${srcSlot.key}');
+                if (srcEntry.teacherId.isNotEmpty) {
+                  teacherOccupied.remove('${srcEntry.teacherId}|${srcSlot.key}');
+                }
+                slotEntries[srcSlot.key]?.remove(srcEntry);
+
+                final probeUnit = _TeachUnit(
+                  classId: srcEntry.classId,
+                  className: srcEntry.className,
+                  grade: cls.grade,
+                  teacherId: srcEntry.teacherId,
+                  teacherName: srcEntry.teacherName,
+                  subject: srcEntry.subject,
+                  subSubject: srcEntry.subSubject,
+                  length: 1,
+                  roomGroup: srcEntry.roomGroup,
+                  preferredSession: 'any',
+                  campus: srcEntry.campus,
+                  priority: 0,
+                );
+                if (canPlaceAt(probeUnit, [gapSlot], relaxPedagogical: false)) {
+                  final moved = srcEntry.copyWith(
+                    day: gapSlot.day,
+                    session: gapSlot.session,
+                    period: gapSlot.period,
+                  );
+                  addEntry(moved);
+                  movedAny = true;
+                  break;
+                } else {
+                  // Hoàn tác nếu không kéo được
+                  addEntry(srcEntry);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+        final warnings = List<String>.from(preWarnings);
     if (splitDoubleCount > 0) {
       warnings.add(
         'Có $splitDoubleCount cặp tiết đôi (KT >45p / thực hành) chưa ghép liền được do kẹt khung giờ, đã tách thành tiết đơn.',
@@ -1854,6 +2075,9 @@ class TimetableSolverService {
     final issues = <String>[];
     if (a.isFixed || b.isFixed) {
       issues.add('Tiết cố định (Chào cờ / Sinh hoạt lớp) không nên hoán đổi.');
+    }
+    if (a.isLocked || b.isLocked) {
+      issues.add('Có ô đang được Ghim khóa (🔒). Hãy mở khóa trước nếu muốn đổi.');
     }
 
     // 1. Kiểm tra trùng GV tại thời điểm mới
@@ -1989,6 +2213,197 @@ class TimetableSolverService {
     checkPhysical(a, b);
     checkPhysical(b, a);
 
+    // 6. Kiểm tra SHCM theo Tổ chuyên môn & 1 buổi 1 điểm trường
+    void checkDeptAndCampus(TkbSlotEntry moved, TkbSlotEntry targetSlot) {
+      if (moved.teacherId.isEmpty) return;
+      for (final dm in constraints.deptMeetingRules) {
+        if (dm.teacherIds.contains(moved.teacherId) &&
+            dm.matchesSlot(targetSlot.day, targetSlot.session, targetSlot.period)) {
+          issues.add(
+              'Trùng lịch SHCM ${dm.name} của GV ${moved.teacherName} (${dm.describe()}).');
+        }
+      }
+      if (constraints.singleCampusPerTeacherSession && moved.campus.isNotEmpty) {
+        for (final e in entries) {
+          if (identical(e, a) || identical(e, b)) continue;
+          if (e.teacherId == moved.teacherId &&
+              e.day == targetSlot.day &&
+              e.session == targetSlot.session &&
+              e.campus.isNotEmpty &&
+              e.campus != moved.campus) {
+            issues.add(
+                'Vi phạm 1 buổi 1 điểm trường: GV ${moved.teacherName} đang dạy ở ${e.campus} trong ${tkbDayShort(targetSlot.day)} ${tkbSessionLabel(targetSlot.session)}.');
+            break;
+          }
+        }
+      }
+    }
+
+    checkDeptAndCampus(a, b);
+    checkDeptAndCampus(b, a);
+
     return issues;
+  }
+
+  /// Tạo bảng Thẩm định nhanh chất lượng TKB cho Ban Giám hiệu (BGH) trước khi ký duyệt.
+  static TkbBghAuditReport generateBghAuditReport({
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbSlotEntry> entries,
+    required TkbSlotConfig slotConfig,
+  }) {
+    final teacherById = {for (final t in teachers) t.id: t};
+    final classSessionGapIssues = <String>[];
+    final peHealthViolations = <String>[];
+    int heavyPeriod5Count = 0;
+    int lockedCount = 0;
+    int placeholderPeriods = 0;
+
+    final classDaySesPeriods = <String, Set<int>>{};
+    final teacherDaySesPeriods = <String, Set<int>>{};
+    final teacherDays = <String, Set<int>>{};
+    final teacherWeeklyCount = <String, int>{};
+    final classPeByDay = <String, int>{};
+    final allSchoolDays = <int>{};
+
+    for (final cls in classes) {
+      for (final s in _slotsForClass(cls, slotConfig)) {
+        allSchoolDays.add(s.day);
+      }
+    }
+    final schoolDaysCount = allSchoolDays.isEmpty ? 6 : allSchoolDays.length;
+
+    for (final e in entries) {
+      if (e.isLocked) lockedCount++;
+      final tMeta = teacherById[e.teacherId];
+      if (tMeta != null && tMeta.isPlaceholder) {
+        placeholderPeriods++;
+      }
+      classDaySesPeriods
+          .putIfAbsent('${e.className}|${e.day}|${e.session}', () => <int>{})
+          .add(e.period);
+
+      if (e.teacherId.isNotEmpty) {
+        teacherDaySesPeriods
+            .putIfAbsent('${e.teacherId}|${e.day}|${e.session}', () => <int>{})
+            .add(e.period);
+        teacherDays.putIfAbsent(e.teacherId, () => <int>{}).add(e.day);
+        if (!e.isFixed) {
+          teacherWeeklyCount[e.teacherId] =
+              (teacherWeeklyCount[e.teacherId] ?? 0) + 1;
+        }
+      }
+
+      if (!e.isFixed && tkbIsPhysicalSubject(e.subject)) {
+        if (e.session == 'morning' && e.period >= 5) {
+          peHealthViolations.add(
+              '${e.className} • ${tkbDayShort(e.day)} Sáng T${e.period}: ${e.subject} xếp Tiết 5 Sáng');
+        }
+        if (e.session == 'afternoon' && e.period == 1) {
+          peHealthViolations.add(
+              '${e.className} • ${tkbDayShort(e.day)} Chiều T1: ${e.subject} xếp Tiết 1 Chiều');
+        }
+        final pk = '${e.className}|${e.day}';
+        classPeByDay[pk] = (classPeByDay[pk] ?? 0) + 1;
+      }
+
+      if (!e.isFixed &&
+          e.session == 'morning' &&
+          e.period >= 5 &&
+          tkbIsHeavySubject(e.subject, e.subSubject)) {
+        heavyPeriod5Count++;
+      }
+    }
+
+    for (final pe in classPeByDay.entries) {
+      if (pe.value > 1) {
+        final parts = pe.key.split('|');
+        peHealthViolations.add(
+            '${parts[0]} • ${tkbDayShort(int.tryParse(parts[1]) ?? 2)}: có ${pe.value} tiết GDTC/GDQP&AN trong cùng 1 ngày');
+      }
+    }
+
+    // 1. Kiểm tra lớp bị trống tiết giữa buổi
+    for (final kv in classDaySesPeriods.entries) {
+      final periods = kv.value.toList()..sort();
+      if (periods.isEmpty) continue;
+      final maxP = periods.last;
+      final missing = <int>[];
+      for (int p = 1; p < maxP; p++) {
+        if (!kv.value.contains(p)) missing.add(p);
+      }
+      if (missing.isNotEmpty) {
+        final parts = kv.key.split('|');
+        final d = int.tryParse(parts[1]) ?? 2;
+        classSessionGapIssues.add(
+            '${parts[0]} • ${tkbDayShort(d)} ${tkbSessionLabel(parts[2])}: trống tiết ${missing.join(', ')} giữa buổi');
+      }
+    }
+
+    // 2. Kiểm tra tiết trống giữa buổi của GV
+    final gapsByTeacher = <String, int>{};
+    int totalTeacherGaps = 0;
+    for (final kv in teacherDaySesPeriods.entries) {
+      final periods = kv.value;
+      if (periods.length < 2) continue;
+      final minP = periods.reduce(min);
+      final maxP = periods.reduce(max);
+      final g = (maxP - minP + 1) - periods.length;
+      if (g > 0) {
+        final tid = kv.key.split('|').first;
+        gapsByTeacher[tid] = (gapsByTeacher[tid] ?? 0) + g;
+        totalTeacherGaps += g;
+      }
+    }
+    final sortedGapTeachers = gapsByTeacher.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    final topTeacherGapDetails = sortedGapTeachers.take(6).map((e) {
+      final name = tkbCleanTeacherName(teacherById[e.key]?.name ?? e.key);
+      return '$name: ${e.value} tiết trống/tuần';
+    }).toList();
+
+    // 3. Số ngày đi dạy của GV
+    int teachersWithDayOff = 0;
+    final teachersFullWeekNames = <String>[];
+    for (final kv in teacherDays.entries) {
+      final t = teacherById[kv.key];
+      if (t != null && t.isPlaceholder) continue;
+      if (kv.value.length < schoolDaysCount) {
+        teachersWithDayOff++;
+      } else {
+        teachersFullWeekNames.add(tkbCleanTeacherName(t?.name ?? kv.key));
+      }
+    }
+
+    // 4. Định mức tiết GV theo TT 05/2025
+    final teacherOverloadWarnings = <String>[];
+    for (final kv in teacherWeeklyCount.entries) {
+      final t = teacherById[kv.key];
+      if (t == null || t.isPlaceholder) continue;
+      final cap = t.effectiveOvertimeCap;
+      final std = t.effectiveStandardPeriods;
+      if (kv.value > cap) {
+        teacherOverloadWarnings.add(
+            '${tkbCleanTeacherName(t.name)}: ${kv.value}t (vượt trần $cap tiết)');
+      } else if (kv.value > std) {
+        teacherOverloadWarnings.add(
+            '${tkbCleanTeacherName(t.name)}: ${kv.value}t (tăng giờ +${kv.value - std}t so chuẩn ${std}t)');
+      }
+    }
+
+    return TkbBghAuditReport(
+      totalEntries: entries.length,
+      lockedCount: lockedCount,
+      classSessionGapIssues: classSessionGapIssues,
+      totalTeacherGaps: totalTeacherGaps,
+      topTeacherGapDetails: topTeacherGapDetails,
+      teachersWithDayOff: teachersWithDayOff,
+      totalActiveTeachers: teachersWithDayOff + teachersFullWeekNames.length,
+      teachersFullWeekNames: teachersFullWeekNames,
+      peHealthViolations: peHealthViolations,
+      heavyPeriod5Count: heavyPeriod5Count,
+      teacherOverloadWarnings: teacherOverloadWarnings,
+      placeholderPeriods: placeholderPeriods,
+    );
   }
 }
