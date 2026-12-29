@@ -363,6 +363,7 @@ class TkbTeacherItem {
   final int maxPeriodsPerWeek; // Trần tối đa (tăng giờ), 0 = tự tính (chuẩn + 4, không quá +50% TT 05/2025)
   final String appointedLevel; // '' (Tự động) | 'th' (Tiểu học 23t) | 'thcs' (THCS 19t) | 'thpt' (THPT 17t)
   final String schoolRole; // '' (GV) | 'principal' (Hiệu trưởng 2t) | 'vice_principal' (Phó HT 4t) | 'dept_head' (Tổ trưởng -3t) | 'dept_deputy' (Tổ phó -1t)
+  final int extraReductionPeriods; // Tiết giảm kiêm nhiệm khác (Công đoàn, Đoàn Đội, thiết bị, tập sự, con nhỏ...)
   final int maxPeriodsPerDay; // 0 = theo mặc định chung
   final int maxConsecutivePeriods; // 0 = theo mặc định chung
   final String homeroomClassId;
@@ -381,6 +382,7 @@ class TkbTeacherItem {
     this.maxPeriodsPerWeek = 0,
     this.appointedLevel = '',
     this.schoolRole = '',
+    this.extraReductionPeriods = 0,
     this.maxPeriodsPerDay = 0,
     this.maxConsecutivePeriods = 0,
     this.homeroomClassId = '',
@@ -414,6 +416,7 @@ class TkbTeacherItem {
     if (schoolRole == 'dept_head') base -= 3;
     if (schoolRole == 'dept_deputy') base -= 1;
     if (homeroomClassId.isNotEmpty) base -= 4;
+    if (extraReductionPeriods > 0) base -= extraReductionPeriods;
     return base.clamp(2, 30).toInt();
   }
 
@@ -435,6 +438,7 @@ class TkbTeacherItem {
     int? maxPeriodsPerWeek,
     String? appointedLevel,
     String? schoolRole,
+    int? extraReductionPeriods,
     int? maxPeriodsPerDay,
     int? maxConsecutivePeriods,
     String? homeroomClassId,
@@ -454,6 +458,7 @@ class TkbTeacherItem {
       maxPeriodsPerWeek: maxPeriodsPerWeek ?? this.maxPeriodsPerWeek,
       appointedLevel: appointedLevel ?? this.appointedLevel,
       schoolRole: schoolRole ?? this.schoolRole,
+      extraReductionPeriods: extraReductionPeriods ?? this.extraReductionPeriods,
       maxPeriodsPerDay: maxPeriodsPerDay ?? this.maxPeriodsPerDay,
       maxConsecutivePeriods: maxConsecutivePeriods ?? this.maxConsecutivePeriods,
       homeroomClassId: homeroomClassId ?? this.homeroomClassId,
@@ -474,6 +479,7 @@ class TkbTeacherItem {
         'maxPeriodsPerWeek': maxPeriodsPerWeek,
         'appointedLevel': appointedLevel,
         'schoolRole': schoolRole,
+        'extraReductionPeriods': extraReductionPeriods,
         'maxPeriodsPerDay': maxPeriodsPerDay,
         'maxConsecutivePeriods': maxConsecutivePeriods,
         'homeroomClassId': homeroomClassId,
@@ -494,6 +500,7 @@ class TkbTeacherItem {
         maxPeriodsPerWeek: (j['maxPeriodsPerWeek'] as num?)?.toInt() ?? 0,
         appointedLevel: (j['appointedLevel'] ?? '').toString(),
         schoolRole: (j['schoolRole'] ?? '').toString(),
+        extraReductionPeriods: (j['extraReductionPeriods'] as num?)?.toInt() ?? 0,
         maxPeriodsPerDay: (j['maxPeriodsPerDay'] as num?)?.toInt() ?? 0,
         maxConsecutivePeriods: (j['maxConsecutivePeriods'] as num?)?.toInt() ?? 0,
         homeroomClassId: (j['homeroomClassId'] ?? '').toString(),
@@ -2253,7 +2260,9 @@ class TkbTeacherNormInfo {
   final bool isExplicitLevel;
   final bool isCustomStandard;
   final bool isMultiLevel;
-  final int standardPeriods; // Định mức chuẩn/tuần áp dụng
+  final int baseLevelPeriods; // Định mức gốc theo cấp học (TH 23 / THCS 19 / THPT 17)
+  final int totalReductionPeriods; // Tổng tiết giảm kiêm nhiệm (GVCN + Tổ trưởng/phó + khác)
+  final int standardPeriods; // Định mức đứng lớp sau khi trừ kiêm nhiệm
   final int softOvertimeCap; // Mục tiêu phân công tối đa thông thường
   final int legalMaxPeriods; // Trần tối đa +50% theo Khoản 2 Điều 3 TT 05/2025
   final Map<String, int> periodsByLevel; // {'th': 6, 'thcs': 12}
@@ -2263,6 +2272,8 @@ class TkbTeacherNormInfo {
     required this.isExplicitLevel,
     required this.isCustomStandard,
     required this.isMultiLevel,
+    this.baseLevelPeriods = 19,
+    this.totalReductionPeriods = 0,
     required this.standardPeriods,
     required this.softOvertimeCap,
     required this.legalMaxPeriods,
@@ -2367,27 +2378,47 @@ TkbTeacherNormInfo tkbComputeTeacherNorm({
     if (effectiveLevel.isEmpty) effectiveLevel = 'thcs';
   }
 
-  int levelStd = tkbStandardPeriodsForLevel(effectiveLevel);
+  final int baseLevelStd = tkbStandardPeriodsForLevel(effectiveLevel);
+  int levelStd = baseLevelStd;
+  int totalReduction = 0;
   if (teacher.schoolRole == 'principal') {
     levelStd = 2; // Điều 8 TT 05/2025: Hiệu trưởng 2 tiết/tuần
+    totalReduction = (baseLevelStd - 2).clamp(0, 30).toInt();
   } else if (teacher.schoolRole == 'vice_principal') {
     levelStd = 4; // Điều 8 TT 05/2025: Phó Hiệu trưởng 4 tiết/tuần
+    totalReduction = (baseLevelStd - 4).clamp(0, 30).toInt();
   } else {
-    if (teacher.schoolRole == 'dept_head') levelStd -= 3; // Khoản 3 Điều 9: Tổ trưởng -3t
-    if (teacher.schoolRole == 'dept_deputy') levelStd -= 1; // Khoản 3 Điều 9: Tổ phó -1t
-    if (teacher.homeroomClassId.isNotEmpty) levelStd -= 4; // Khoản 1 Điều 9: GVCN -4t
+    if (teacher.schoolRole == 'dept_head') {
+      levelStd -= 3; // Khoản 3 Điều 9: Tổ trưởng -3t
+      totalReduction += 3;
+    }
+    if (teacher.schoolRole == 'dept_deputy') {
+      levelStd -= 1; // Khoản 3 Điều 9: Tổ phó -1t
+      totalReduction += 1;
+    }
+    if (teacher.homeroomClassId.isNotEmpty) {
+      levelStd -= 4; // Khoản 1 Điều 9: GVCN -4t
+      totalReduction += 4;
+    }
+    if (teacher.extraReductionPeriods > 0) {
+      levelStd -= teacher.extraReductionPeriods;
+      totalReduction += teacher.extraReductionPeriods;
+    }
     if (levelStd < 2) levelStd = 2;
   }
   final bool legacyHardcoded19 = teacher.standardPeriodsPerWeek == 19 &&
       !isExplicitLevel &&
       !isMultiLevel &&
-      (effectiveLevel == 'th' || effectiveLevel == 'thpt' || teacher.schoolRole.isNotEmpty);
+      (effectiveLevel == 'th' ||
+          effectiveLevel == 'thpt' ||
+          teacher.schoolRole.isNotEmpty ||
+          teacher.extraReductionPeriods > 0);
   final bool isCustomStandard =
       teacher.standardPeriodsPerWeek > 0 && !legacyHardcoded19;
   final int standardPeriods =
       isCustomStandard ? teacher.standardPeriodsPerWeek : levelStd;
   final int legalMaxPeriods = teacher.isBghRole
-      ? (standardPeriods + 4)
+      ? (standardPeriods + 6)
       : (standardPeriods * 1.5).floor();
   final int softOvertimeCap = teacher.maxPeriodsPerWeek > 0
       ? teacher.maxPeriodsPerWeek
@@ -2402,6 +2433,8 @@ TkbTeacherNormInfo tkbComputeTeacherNorm({
     isExplicitLevel: isExplicitLevel,
     isCustomStandard: isCustomStandard,
     isMultiLevel: isMultiLevel,
+    baseLevelPeriods: baseLevelStd,
+    totalReductionPeriods: totalReduction,
     standardPeriods: standardPeriods,
     softOvertimeCap: softOvertimeCap,
     legalMaxPeriods: legalMaxPeriods,
@@ -2422,4 +2455,63 @@ String tkbSchoolRoleLabel(String role) {
     default:
       return '';
   }
+}
+
+/// Nhóm tổ chuyên môn gần nhau để ưu tiên chia môn thiếu khi trường thiếu GV.
+Set<String> tkbSubjectDeptGroups(String subject) {
+  final k = tkbCanonicalSubjectKey(subject);
+  if (k.isEmpty) return const {};
+  final groups = <String>{};
+  const khtn = {
+    'toan',
+    'khtn',
+    'vatli',
+    'hoahoc',
+    'sinhhoc',
+    'tinhoc',
+    'congnghe',
+    'khoahoc',
+  };
+  const khxh = {
+    'nguvan',
+    'tiengviet',
+    'lsdl',
+    'lichsu',
+    'diali',
+    'gdcd',
+    'ktpl',
+    'daoduc',
+    'gddp',
+    'hdtn',
+    'tnxh',
+  };
+  const nttc = {
+    'amnhac',
+    'mithuat',
+    'nghethuat',
+    'gdtc',
+    'gdqpan',
+    'hdtn',
+  };
+  const nn = {
+    'tienganh',
+    'nguvan',
+    'hdtn',
+  };
+  if (khtn.contains(k)) groups.add('khtn');
+  if (khxh.contains(k)) groups.add('khxh');
+  if (nttc.contains(k)) groups.add('nttc');
+  if (nn.contains(k)) groups.add('nn');
+  return groups;
+}
+
+/// Kiểm tra môn cần chia có cùng tổ / gần chuyên môn chính của GV hay không.
+bool tkbAreSameDeptAffinity(String teacherMainSubject, String targetSubject) {
+  if (teacherMainSubject.trim().isEmpty || targetSubject.trim().isEmpty) {
+    return false;
+  }
+  final g1 = tkbSubjectDeptGroups(teacherMainSubject);
+  final g2 = tkbSubjectDeptGroups(targetSubject);
+  if (g1.isEmpty || g2.isEmpty) return false;
+  return g1.any(g2.contains);
 }

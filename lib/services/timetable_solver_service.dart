@@ -93,6 +93,31 @@ class TimetableSolveResult {
   });
 }
 
+/// Một phương án xếp TKB để Ban Giám hiệu so sánh & lựa chọn.
+class TkbCandidateOption {
+  final String id;
+  final String title;
+  final String shortLabel;
+  final String subtitle;
+  final TimetableSolveResult result;
+  final int teacherDaysOffCount;
+  final int totalRealTeachers;
+  final int teacherGapCount;
+  final int heavyMorningPercent;
+
+  const TkbCandidateOption({
+    required this.id,
+    required this.title,
+    required this.shortLabel,
+    required this.subtitle,
+    required this.result,
+    required this.teacherDaysOffCount,
+    required this.totalRealTeachers,
+    required this.teacherGapCount,
+    required this.heavyMorningPercent,
+  });
+}
+
 /// Báo cáo thẩm định nhanh chất lượng TKB dành cho Ban Giám hiệu (BGH) trước khi ký ban hành.
 class TkbBghAuditReport {
   final int totalEntries;
@@ -162,10 +187,12 @@ class TkbTeacherLoadSummary {
   final String teacherName;
   final int periods;
   final int standardPeriods;
+  final int reductionPeriods;
   final int overtimeCap;
   final int distinctGrades;
   final int classCount;
   final String subjectsSummary;
+  final String schoolRole;
   final bool isPlaceholder;
 
   const TkbTeacherLoadSummary({
@@ -173,10 +200,12 @@ class TkbTeacherLoadSummary {
     required this.teacherName,
     required this.periods,
     required this.standardPeriods,
+    this.reductionPeriods = 0,
     required this.overtimeCap,
     required this.distinctGrades,
     required this.classCount,
     required this.subjectsSummary,
+    this.schoolRole = '',
     this.isPlaceholder = false,
   });
 }
@@ -3163,6 +3192,11 @@ class TimetableSolverService {
     bool keepGvcnOnHomeroom = true,
     bool allowCrossSubjectAutoFill = true,
     bool balanceOvertimeEvenly = true,
+    bool allowExtraForPrincipal = false,
+    bool allowExtraForVicePrincipal = false,
+    bool allowExtraForDeptHead = true,
+    bool allowExtraForDeptDeputy = true,
+    bool ensureFullCoverage = true,
   }) {
     if (classes.isEmpty) {
       return TkbPccmOptimizeResult(
@@ -3207,6 +3241,32 @@ class TimetableSolverService {
     final teacherLoads = <String, int>{for (final t in workingTeachers) t.id: 0};
     final teacherGrades = <String, Set<String>>{};
     final teacherCampuses = <String, Set<String>>{};
+
+    // Tính sẵn định mức chuẩn & kiêm nhiệm cho từng GV
+    final normByTeacher = <String, TkbTeacherNormInfo>{
+      for (final t in workingTeachers)
+        t.id: tkbComputeTeacherNorm(
+          teacher: t,
+          classes: classes,
+          assignments: existingAssignments,
+          activeTerm: activeTerm,
+        ),
+    };
+
+    bool canTakeExtra(TkbTeacherItem t) {
+      switch (t.schoolRole) {
+        case 'principal':
+          return allowExtraForPrincipal;
+        case 'vice_principal':
+          return allowExtraForVicePrincipal;
+        case 'dept_head':
+          return allowExtraForDeptHead;
+        case 'dept_deputy':
+          return allowExtraForDeptDeputy;
+        default:
+          return true;
+      }
+    }
 
     // Sắp xếp lớp theo Khối -> Điểm trường -> Tên lớp
     final sortedClasses = List<TkbClassItem>.from(classes)
@@ -3268,7 +3328,7 @@ class TimetableSolverService {
       String subject,
       String subSubject,
       int periods,
-      int tier, // 1-2 = main, 3 = cross, 4 = placeholder
+      int tier, // 1-2 = main, 3 = cross/same-dept/shared, 4 = placeholder
     })>[];
 
     bool matchesMain(TkbTeacherItem t, String subject, String subSubject) {
@@ -3312,16 +3372,22 @@ class TimetableSolverService {
       required TkbClassItem cls,
       required int need,
       required bool overtimeMode,
+      bool relaxedCap = false,
+      String? preferDeptForSubject,
     }) {
       final eligible = pool.where((t) {
         final cur = teacherLoads[t.id] ?? 0;
-        final tNorm = tkbComputeTeacherNorm(
-          teacher: t,
-          classes: classes,
-          assignments: existingAssignments,
-          activeTerm: activeTerm,
-        );
-        final cap = overtimeMode ? tNorm.softOvertimeCap : tNorm.standardPeriods;
+        final tNorm = normByTeacher[t.id]!;
+        if (!overtimeMode) {
+          return cur + need <= tNorm.standardPeriods;
+        }
+        if (!canTakeExtra(t)) {
+          return cur + need <= tNorm.standardPeriods;
+        }
+        if (relaxedCap) return true;
+        final cap = t.isBghRole
+            ? (tNorm.standardPeriods + 6)
+            : tNorm.softOvertimeCap;
         return cur + need <= cap;
       }).toList();
       if (eligible.isEmpty) return null;
@@ -3333,25 +3399,19 @@ class TimetableSolverService {
           final bH = cls.homeroomTeacherId == b.id ? 0 : 1;
           if (aH != bH) return aH.compareTo(bH);
         }
-        // 2. Trong chế độ tăng giờ cân bằng -> ưu tiên người tăng giờ ít nhất
-        if (overtimeMode && balanceOvertimeEvenly) {
-          final aStd = tkbComputeTeacherNorm(
-            teacher: a,
-            classes: classes,
-            assignments: existingAssignments,
-            activeTerm: activeTerm,
-          ).standardPeriods;
-          final bStd = tkbComputeTeacherNorm(
-            teacher: b,
-            classes: classes,
-            assignments: existingAssignments,
-            activeTerm: activeTerm,
-          ).standardPeriods;
-          final aOt = (teacherLoads[a.id] ?? 0) - aStd;
-          final bOt = (teacherLoads[b.id] ?? 0) - bStd;
-          if (aOt != bOt) return aOt.compareTo(bOt);
+        // 2. Khi chia môn thiếu: ưu tiên GV cùng tổ / gần chuyên môn chính
+        if (preferDeptForSubject != null && preferDeptForSubject.isNotEmpty) {
+          final aAff = tkbAreSameDeptAffinity(
+                  a.mainSubject, preferDeptForSubject)
+              ? 0
+              : 1;
+          final bAff = tkbAreSameDeptAffinity(
+                  b.mainSubject, preferDeptForSubject)
+              ? 0
+              : 1;
+          if (aAff != bAff) return aAff.compareTo(bAff);
         }
-        // 3. Khối ưu tiên khớp lớp
+        // 3. Khối ưu tiên khớp lớp (nếu GV có ấn định khối)
         final aPref = a.preferredGrades.isEmpty
             ? 1
             : (a.preferredGrades.contains(cls.grade) ? 0 : 2);
@@ -3359,27 +3419,34 @@ class TimetableSolverService {
             ? 1
             : (b.preferredGrades.contains(cls.grade) ? 0 : 2);
         if (aPref != bPref) return aPref.compareTo(bPref);
-        // 4. Gom cùng khối (ít giáo án nhất)
+
+        // 4. Cân bằng tổng tải (đứng lớp + kiêm nhiệm => delta = đứng lớp - chuẩn ròng)
+        //    Giữ xêm xêm nhau toàn trường, nhưng trong biên độ <= 2 tiết thì ưu tiên gom cùng khối
+        final aStd = normByTeacher[a.id]!.standardPeriods;
+        final bStd = normByTeacher[b.id]!.standardPeriods;
+        final aDelta = (teacherLoads[a.id] ?? 0) - aStd;
+        final bDelta = (teacherLoads[b.id] ?? 0) - bStd;
+        if (balanceOvertimeEvenly && (aDelta - bDelta).abs() > 2) {
+          return aDelta.compareTo(bDelta);
+        }
+
+        // 5. Gom cùng khối (tránh soạn quá nhiều giáo án khác nhau)
         final aSameG = (teacherGrades[a.id]?.contains(cls.grade) ?? false) ? 0 : 1;
         final bSameG = (teacherGrades[b.id]?.contains(cls.grade) ?? false) ? 0 : 1;
         if (aSameG != bSameG) return aSameG.compareTo(bSameG);
-        // 5. Gom cùng điểm trường
+
+        // 6. Gom cùng điểm trường
         final aSameC = (teacherCampuses[a.id]?.contains(cls.campus) ?? false) ? 0 : 1;
         final bSameC = (teacherCampuses[b.id]?.contains(cls.campus) ?? false) ? 0 : 1;
         if (aSameC != bSameC) return aSameC.compareTo(bSameC);
-        // 6. Cân bằng tỷ lệ tải so với định mức chuẩn
-        final aStd = tkbComputeTeacherNorm(
-          teacher: a,
-          classes: classes,
-          assignments: existingAssignments,
-          activeTerm: activeTerm,
-        ).standardPeriods;
-        final bStd = tkbComputeTeacherNorm(
-          teacher: b,
-          classes: classes,
-          assignments: existingAssignments,
-          activeTerm: activeTerm,
-        ).standardPeriods;
+
+        // 7. Người chênh tải (đứng lớp - chuẩn ròng) thấp nhất nhận tiếp
+        if (aDelta != bDelta) return aDelta.compareTo(bDelta);
+
+        // 8. Ít khối đã nhận hơn -> tỷ lệ tải thấp hơn
+        final aGCnt = teacherGrades[a.id]?.length ?? 0;
+        final bGCnt = teacherGrades[b.id]?.length ?? 0;
+        if (aGCnt != bGCnt) return aGCnt.compareTo(bGCnt);
         final aRatio = (teacherLoads[a.id] ?? 0) / max(1, aStd);
         final bRatio = (teacherLoads[b.id] ?? 0) / max(1, bStd);
         return aRatio.compareTo(bRatio);
@@ -3405,7 +3472,7 @@ class TimetableSolverService {
       teacherCampuses.putIfAbsent(t.id, () => <String>{}).add(d.cls.campus);
     }
 
-    // Vòng 1: Môn chính trong chuẩn
+    // Vòng 1: Môn chính trong chuẩn định mức
     final afterTier1 = <({
       TkbClassItem cls,
       String subject,
@@ -3429,7 +3496,7 @@ class TimetableSolverService {
       }
     }
 
-    // Vòng 2: Môn chính tăng giờ hợp lý (chia đều)
+    // Vòng 2: Môn chính tăng giờ cân bằng (tôn trọng tùy chọn HT/PHT/TT/TP)
     final afterTier2 = <({
       TkbClassItem cls,
       String subject,
@@ -3453,7 +3520,7 @@ class TimetableSolverService {
       }
     }
 
-    // Vòng 3: Kiêm nhiệm / Môn phụ cho GV còn thiếu định mức chuẩn
+    // Vòng 3: Môn phụ / năng khiếu GV đã khai báo (ưu tiên sẵn)
     final afterTier3 = <({
       TkbClassItem cls,
       String subject,
@@ -3471,14 +3538,6 @@ class TimetableSolverService {
           need: d.periods,
           overtimeMode: false,
         );
-        if (picked == null && isMinorCrossSubject(d.subject)) {
-          picked = pickBest(
-            pool: realTeachers,
-            cls: d.cls,
-            need: d.periods,
-            overtimeMode: false,
-          );
-        }
         picked ??= pickBest(
           pool: crossPool,
           cls: d.cls,
@@ -3495,12 +3554,98 @@ class TimetableSolverService {
       afterTier3.addAll(afterTier2);
     }
 
-    // Vòng 4: Tạo [Chờ GV - Tên môn] cho phần thực sự thiếu biên chế
+    // Vòng 4: Môn cùng tổ / gần chuyên môn chính của GV (trong chuẩn -> tăng giờ cân bằng)
+    final afterTier4 = <({
+      TkbClassItem cls,
+      String subject,
+      String subSubject,
+      int periods,
+    })>[];
+    if (allowCrossSubjectAutoFill) {
+      for (final d in afterTier3) {
+        final deptPool = realTeachers
+            .where((t) => tkbAreSameDeptAffinity(t.mainSubject, d.subject))
+            .toList();
+        var picked = pickBest(
+          pool: deptPool,
+          cls: d.cls,
+          need: d.periods,
+          overtimeMode: false,
+        );
+        if (picked == null && isMinorCrossSubject(d.subject)) {
+          picked = pickBest(
+            pool: realTeachers,
+            cls: d.cls,
+            need: d.periods,
+            overtimeMode: false,
+            preferDeptForSubject: d.subject,
+          );
+        }
+        picked ??= pickBest(
+          pool: deptPool,
+          cls: d.cls,
+          need: d.periods,
+          overtimeMode: true,
+        );
+        if (picked != null) {
+          assignItem(d, picked, 3);
+        } else {
+          afterTier4.add(d);
+        }
+      }
+    } else {
+      afterTier4.addAll(afterTier3);
+    }
+
+    // Vòng 5: Đảm bảo 100% lớp đủ môn, đủ tiết (chia đều phần thiếu, ưu tiên cùng tổ & GV được phép gánh thêm)
+    final afterTier5 = <({
+      TkbClassItem cls,
+      String subject,
+      String subSubject,
+      int periods,
+    })>[];
+    if (ensureFullCoverage && realTeachers.isNotEmpty) {
+      for (final d in afterTier4) {
+        var picked = pickBest(
+          pool: realTeachers,
+          cls: d.cls,
+          need: d.periods,
+          overtimeMode: true,
+          relaxedCap: false,
+          preferDeptForSubject: d.subject,
+        );
+        picked ??= pickBest(
+          pool: realTeachers,
+          cls: d.cls,
+          need: d.periods,
+          overtimeMode: true,
+          relaxedCap: true,
+          preferDeptForSubject: d.subject,
+        );
+        // Nếu toàn trường không ai bật canTakeExtra, vẫn phải chọn GV tải thấp nhất để lớp không mất môn
+        if (picked == null) {
+          final fallback = List<TkbTeacherItem>.from(realTeachers)
+            ..sort((a, b) {
+              final aDelta = (teacherLoads[a.id] ?? 0) -
+                  normByTeacher[a.id]!.standardPeriods;
+              final bDelta = (teacherLoads[b.id] ?? 0) -
+                  normByTeacher[b.id]!.standardPeriods;
+              return aDelta.compareTo(bDelta);
+            });
+          picked = fallback.first;
+        }
+        assignItem(d, picked, 3);
+      }
+    } else {
+      afterTier5.addAll(afterTier4);
+    }
+
+    // Dự phòng: Chỉ tạo [Chờ GV - Tên môn] khi tắt ensureFullCoverage hoặc chưa có GV thật
     final placeholderByKey = <String, TkbTeacherItem>{
       for (final t in workingTeachers.where((x) => x.isPlaceholder))
         tkbCurriculumItemKey(t.mainSubject, t.mainSubSubject): t,
     };
-    for (final d in afterTier3) {
+    for (final d in afterTier5) {
       final itemKey = tkbCurriculumItemKey(d.subject, d.subSubject);
       var ph = placeholderByKey[itemKey];
       if (ph == null) {
@@ -3591,18 +3736,23 @@ class TimetableSolverService {
         activeTerm: activeTerm,
       );
       final baseSub = (subsByTeacher[t.id]?.toList() ?? const []).join(', ');
+      final rolePrefix = t.schoolRole.isNotEmpty
+          ? '[${tkbSchoolRoleLabel(t.schoolRole)}] '
+          : '';
       final subWithLevel = norm.isMultiLevel
-          ? '$baseSub • Liên cấp (${norm.multiLevelDetail})'
-          : '$baseSub • ${tkbSchoolLevelShort(norm.effectiveLevel)}';
+          ? '$rolePrefix$baseSub • Liên cấp (${norm.multiLevelDetail})'
+          : '$rolePrefix$baseSub • ${tkbSchoolLevelShort(norm.effectiveLevel)}';
       summaries.add(TkbTeacherLoadSummary(
         teacherId: t.id,
         teacherName: tkbCleanTeacherName(t.name),
         periods: load,
         standardPeriods: norm.standardPeriods,
+        reductionPeriods: norm.totalReductionPeriods,
         overtimeCap: norm.softOvertimeCap,
         distinctGrades: teacherGrades[t.id]?.length ?? 0,
         classCount: classesByTeacher[t.id]?.length ?? 0,
         subjectsSummary: subWithLevel,
+        schoolRole: t.schoolRole,
         isPlaceholder: t.isPlaceholder,
       ));
     }
@@ -4248,4 +4398,160 @@ class TkbBatchDiffResult {
   });
 
   bool get hasChanges => classDiffs.isNotEmpty || teacherDiffs.isNotEmpty;
+
+  /// Tạo nhiều phương án TKB khác nhau (Cân bằng / Ưu tiên GV / Ưu tiên Học sinh)
+  /// để Ban Giám hiệu xem xét, so sánh chỉ số và lựa chọn phương án tốt nhất.
+  static List<TkbCandidateOption> solveMultipleCandidates({
+    required List<TkbClassItem> classes,
+    required List<TkbTeacherItem> teachers,
+    required List<TkbAssignment> assignments,
+    required TkbSlotConfig slotConfig,
+    required TkbConstraintConfig constraints,
+    required List<TkbTeacherRule> teacherRules,
+    required List<TkbSharedResourceRule> resourceRules,
+    List<TkbGradeCurriculumRule> gradeCurricula = const [],
+    List<TkbSlotEntry> lockedEntries = const [],
+    String activeTerm = 'hk1',
+  }) {
+    final configs = <({
+      String id,
+      String title,
+      String shortLabel,
+      String subtitle,
+      TkbConstraintConfig cfg,
+    })>[
+      (
+        id: 'balanced',
+        title: 'Phương án 1: Cân bằng toàn diện',
+        shortLabel: 'PA 1 • Cân bằng',
+        subtitle: 'Hài hòa giữa quyền lợi GV (ngày nghỉ, ít trống) và nhịp học của HS',
+        cfg: constraints,
+      ),
+      (
+        id: 'teacher_focus',
+        title: 'Phương án 2: Ưu tiên Giáo viên',
+        shortLabel: 'PA 2 • Ưu tiên GV',
+        subtitle: 'Tối đa hóa số GV có ngày nghỉ trọn vẹn, gom buổi & giảm tiết trống giữa buổi',
+        cfg: constraints.copyWith(
+          compactTeacherSessions: true,
+          preferTeacherDayOff: true,
+          minimizeTeacherGaps: true,
+          preferMorningForHeavySubjects: false,
+          balanceClassDailyLoad: false,
+        ),
+      ),
+      (
+        id: 'student_focus',
+        title: 'Phương án 3: Ưu tiên Học sinh',
+        shortLabel: 'PA 3 • Ưu tiên HS',
+        subtitle: 'Đẩy tối đa môn tư duy nặng vào giờ vàng T1–T3 sáng & rải đều độ nặng cả tuần',
+        cfg: constraints.copyWith(
+          preferMorningForHeavySubjects: true,
+          avoidHeavyConsecutiveForClass: true,
+          balanceClassDailyLoad: true,
+          spreadSubjectAcrossWeek: true,
+          compactTeacherSessions: false,
+        ),
+      ),
+    ];
+
+    final out = <TkbCandidateOption>[];
+    final seenSigs = <String>{};
+    final activeDays = <int>[];
+    for (int d = 2; d <= 7; d++) {
+      final sp = slotConfig.daySpec(d);
+      if (sp.morningPeriods > 0 || sp.afternoonPeriods > 0) {
+        activeDays.add(d);
+      }
+    }
+    final realTeacherIds = teachers
+        .where((t) => !t.isPlaceholder && t.id.isNotEmpty)
+        .map((t) => t.id)
+        .toSet();
+
+    for (final spec in configs) {
+      final res = solve(
+        classes: classes,
+        teachers: teachers,
+        assignments: assignments,
+        slotConfig: slotConfig,
+        constraints: spec.cfg,
+        teacherRules: teacherRules,
+        resourceRules: resourceRules,
+        gradeCurricula: gradeCurricula,
+        lockedEntries: lockedEntries,
+        activeTerm: activeTerm,
+        attempts: 10,
+      );
+      final sigParts = res.entries
+          .map((e) => '${e.classId}|${e.day}|${e.session}|${e.period}|${e.subject}|${e.teacherId}')
+          .toList()
+        ..sort();
+      final sig = sigParts.join(';');
+      if (!seenSigs.add(sig)) continue;
+
+      // Tính các chỉ số so sánh trực quan cho BGH
+      final teachDaysByTeacher = <String, Set<int>>{};
+      final periodsByTeacherSession = <String, List<int>>{};
+      int heavyTotal = 0;
+      int heavyMorningGold = 0;
+      for (final e in res.entries) {
+        if (!e.isFixed && e.teacherId.isNotEmpty && realTeacherIds.contains(e.teacherId)) {
+          teachDaysByTeacher.putIfAbsent(e.teacherId, () => <int>{}).add(e.day);
+          periodsByTeacherSession
+              .putIfAbsent('${e.teacherId}|${e.day}|${e.session}', () => <int>[])
+              .add(e.period);
+        }
+        if (!e.isFixed && tkbIsHeavySubject(e.subject)) {
+          heavyTotal++;
+          if (e.session == 'morning' && e.period <= 3) {
+            heavyMorningGold++;
+          }
+        }
+      }
+
+      int daysOffCount = 0;
+      final activeTeachers = teachDaysByTeacher.keys.length;
+      for (final tid in teachDaysByTeacher.keys) {
+        if (teachDaysByTeacher[tid]!.length < activeDays.length) {
+          daysOffCount++;
+        }
+      }
+
+      int gapCount = 0;
+      for (final plist in periodsByTeacherSession.values) {
+        if (plist.length < 2) continue;
+        plist.sort();
+        for (int i = 1; i < plist.length; i++) {
+          final diff = plist[i] - plist[i - 1] - 1;
+          if (diff > 0) gapCount += diff;
+        }
+      }
+
+      final heavyPct = heavyTotal == 0
+          ? 100
+          : ((heavyMorningGold * 100) / heavyTotal).round();
+
+      out.add(TkbCandidateOption(
+        id: spec.id,
+        title: spec.title,
+        shortLabel: spec.shortLabel,
+        subtitle: spec.subtitle,
+        result: res,
+        teacherDaysOffCount: daysOffCount,
+        totalRealTeachers: activeTeachers,
+        teacherGapCount: gapCount,
+        heavyMorningPercent: heavyPct,
+      ));
+    }
+
+    // Sắp xếp phương án đạt nhiều tiết nhất & điểm cao nhất lên đầu (nhưng giữ PA 1 nếu ngang nhau)
+    out.sort((a, b) {
+      final cp = b.result.placedPeriods.compareTo(a.result.placedPeriods);
+      if (cp != 0) return cp;
+      return b.result.score.compareTo(a.result.score);
+    });
+    return out;
+  }
+
 }
