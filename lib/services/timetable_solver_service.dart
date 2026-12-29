@@ -3507,7 +3507,6 @@ class TimetableSolverService {
         subject: first.subject,
         subSubject: first.subSubject,
         classIds: clsList.map((c) => c.id).toList(),
-        classNames: clsList.map((c) => c.name).toList(),
         periodsPerWeek: first.periods,
         campus: first.cls.campus,
       ));
