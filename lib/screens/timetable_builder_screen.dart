@@ -57,6 +57,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   // Bộ lọc UI
   int _pccmSubTab = 0; // 0 = Danh sách PCCM, 1 = Môn chính GV
   String _pccmSearch = '';
+  String _mainSubjectSearch = '';
   String _pccmGradeFilter = '';
   int _resultViewMode = 0; // 0: Theo lớp, 1: Theo GV, 2: Bảng PCCM
   String _selectedClassId = '';
@@ -1376,7 +1377,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 2),
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
           child: SizedBox(
             width: double.infinity,
             child: SegmentedButton<int>(
@@ -1391,7 +1392,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                 ButtonSegment(
                   value: 0,
                   icon: const Icon(Icons.assignment_ind_rounded, size: 15),
-                  label: Text('Danh sách PCCM (${_assignments.length})'),
+                  label: Text('PCCM (${_assignments.length})'),
                 ),
                 ButtonSegment(
                   value: 1,
@@ -1409,155 +1410,17 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           Expanded(child: _buildMainSubjectSubTab(cs, isDark))
         else ...[
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
           child: Column(
             children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: _miniStatButton(
-                      icon: Icons.class_rounded,
-                      label: '${_classes.length} Lớp & Điểm trường',
-                      onTap: _showClassesManagerSheet,
-                      cs: cs,
-                      isDark: isDark,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: _miniStatButton(
-                      icon: Icons.badge_rounded,
-                      label: '${_teachers.length} GV & Định mức',
-                      onTap: _showTeachersManagerSheet,
-                      cs: cs,
-                      isDark: isDark,
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: FilledButton.tonalIcon(
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 9),
-                      ),
-                      onPressed:
-                          _autoBuildingPccm ? null : _showAutoPccmFromLbgDialog,
-                      icon: _autoBuildingPccm
-                          ? const SizedBox(
-                              width: 14,
-                              height: 14,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : const Icon(Icons.auto_fix_high_rounded, size: 16),
-                      label: Text(
-                        _autoBuildingPccm
-                            ? 'Đang quét LBG...'
-                            : 'Tự tạo từ LBG',
-                        style: const TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 9),
-                      ),
-                      onPressed: _showCurriculumGapFillerSheet,
-                      icon: const Icon(Icons.playlist_add_check_rounded,
-                          size: 16),
-                      label: const Text(
-                        'Lấp chỗ thiếu (3 tầng)',
-                        style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 6),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.icon(
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFF059669),
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 12, vertical: 9),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed: _showAutoOptimizePccmSheet,
-                  icon: const Icon(Icons.auto_awesome_motion_rounded, size: 17),
-                  label: const Text(
-                    'Tối ưu PCCM tự động (theo môn & tiết của lớp)',
-                    style:
-                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w800),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 8),
-              // Thanh chọn Học kì / Đợt áp dụng & nút Khung tiết HK1/HK2
-              Row(
-                children: [
-                  Expanded(
-                    child: SingleChildScrollView(
-                      scrollDirection: Axis.horizontal,
-                      child: Row(
-                        children: [
-                          for (final t in kTkbTerms)
-                            Padding(
-                              padding: const EdgeInsets.only(right: 6),
-                              child: ChoiceChip(
-                                label: Text(
-                                  t['short']!,
-                                  style: const TextStyle(
-                                    fontSize: 11.5,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                                visualDensity: VisualDensity.compact,
-                                selected: _activeTerm == t['key'],
-                                onSelected: (_) async {
-                                  setState(() => _activeTerm = t['key']!);
-                                  await _persistDraft();
-                                },
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 4),
-                  OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 8, vertical: 6),
-                      visualDensity: VisualDensity.compact,
-                    ),
-                    onPressed: _showCurriculumTermPresetSheet,
-                    icon: const Icon(Icons.tune_rounded, size: 15),
-                    label: const Text('Khung tiết',
-                        style: TextStyle(fontSize: 11.5)),
-                  ),
-                ],
-              ),
-              const SizedBox(height: 8),
+              // Hàng 1: Tìm kiếm + Thêm nhanh + Menu Công cụ gọn
               Row(
                 children: [
                   Expanded(
                     child: TextField(
                       onChanged: (v) => setState(() => _pccmSearch = v),
                       decoration: InputDecoration(
-                        hintText: 'Tìm GV, môn học, phòng...',
+                        hintText: 'Tìm GV, môn, phòng...',
                         prefixIcon: const Icon(Icons.search_rounded, size: 18),
                         isDense: true,
                         contentPadding: const EdgeInsets.symmetric(
@@ -1568,54 +1431,161 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  FilledButton.icon(
+                  const SizedBox(width: 6),
+                  FilledButton.tonalIcon(
                     style: FilledButton.styleFrom(
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 10),
+                          horizontal: 10, vertical: 9),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                    onPressed: _showDataToolsSheet,
+                    icon: const Icon(Icons.tune_rounded, size: 16),
+                    label: const Text('Công cụ',
+                        style: TextStyle(
+                            fontSize: 12, fontWeight: FontWeight.w700)),
+                  ),
+                  const SizedBox(width: 6),
+                  IconButton.filled(
+                    tooltip: 'Thêm mục phân công mới',
+                    style: IconButton.styleFrom(
                       shape: RoundedRectangleBorder(
                         borderRadius: BorderRadius.circular(10),
                       ),
                     ),
                     onPressed: () => _showAssignmentEditorSheet(),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('Thêm', style: TextStyle(fontSize: 12.5)),
+                    icon: const Icon(Icons.add_rounded, size: 20),
                   ),
                 ],
               ),
-              if (_allGrades.isNotEmpty) ...[
-                const SizedBox(height: 6),
-                SizedBox(
-                  height: 32,
-                  child: ListView(
-                    scrollDirection: Axis.horizontal,
-                    children: [
+              const SizedBox(height: 6),
+              // Hàng 2: Thanh lọc & thao tác nhanh 1 dòng (Học kì + Tối ưu PCCM + Lọc khối)
+              SizedBox(
+                height: 32,
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  children: [
+                    PopupMenuButton<String>(
+                      tooltip: 'Chọn học kì áp dụng',
+                      onSelected: (k) async {
+                        setState(() => _activeTerm = k);
+                        await _persistDraft();
+                      },
+                      itemBuilder: (_) => [
+                        for (final t in kTkbTerms)
+                          PopupMenuItem<String>(
+                            value: t['key']!,
+                            child: Row(
+                              children: [
+                                Icon(
+                                  _activeTerm == t['key']
+                                      ? Icons.check_circle_rounded
+                                      : Icons.circle_outlined,
+                                  size: 16,
+                                  color: _activeTerm == t['key']
+                                      ? cs.primary
+                                      : cs.onSurfaceVariant,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(t['short']!,
+                                    style: const TextStyle(
+                                        fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                          ),
+                      ],
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 9, vertical: 5),
+                        margin: const EdgeInsets.only(right: 6),
+                        decoration: BoxDecoration(
+                          color: cs.primaryContainer.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              kTkbTerms.firstWhere(
+                                (t) => t['key'] == _activeTerm,
+                                orElse: () => kTkbTerms.first,
+                              )['short']!,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: cs.onPrimaryContainer,
+                              ),
+                            ),
+                            Icon(Icons.arrow_drop_down_rounded,
+                                size: 16, color: cs.onPrimaryContainer),
+                          ],
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: _showAutoOptimizePccmSheet,
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 9, vertical: 5),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFF059669)
+                                .withValues(alpha: isDark ? 0.24 : 0.14),
+                            borderRadius: BorderRadius.circular(8),
+                            border: Border.all(
+                              color: const Color(0xFF059669)
+                                  .withValues(alpha: 0.5),
+                            ),
+                          ),
+                          child: const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(Icons.auto_awesome_rounded,
+                                  size: 13.5, color: Color(0xFF10B981)),
+                              SizedBox(width: 4),
+                              Text(
+                                'Tối ưu PCCM',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF10B981),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        visualDensity: VisualDensity.compact,
+                        label: Text('Tất cả ($totalPeriodsAll t)',
+                            style: const TextStyle(fontSize: 11.5)),
+                        selected: _pccmGradeFilter.isEmpty,
+                        onSelected: (_) =>
+                            setState(() => _pccmGradeFilter = ''),
+                      ),
+                    ),
+                    for (final g in _allGrades)
                       Padding(
                         padding: const EdgeInsets.only(right: 6),
                         child: ChoiceChip(
-                          label: Text('Tất cả ($totalPeriodsAll tiết)',
+                          visualDensity: VisualDensity.compact,
+                          label: Text('K$g',
                               style: const TextStyle(fontSize: 11.5)),
-                          selected: _pccmGradeFilter.isEmpty,
-                          onSelected: (_) =>
-                              setState(() => _pccmGradeFilter = ''),
+                          selected: _pccmGradeFilter == g,
+                          onSelected: (_) => setState(() =>
+                              _pccmGradeFilter =
+                                  _pccmGradeFilter == g ? '' : g),
                         ),
                       ),
-                      for (final g in _allGrades)
-                        Padding(
-                          padding: const EdgeInsets.only(right: 6),
-                          child: ChoiceChip(
-                            label: Text('Khối $g',
-                                style: const TextStyle(fontSize: 11.5)),
-                            selected: _pccmGradeFilter == g,
-                            onSelected: (_) => setState(() =>
-                                _pccmGradeFilter =
-                                    _pccmGradeFilter == g ? '' : g),
-                          ),
-                        ),
-                    ],
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ],
           ),
         ),
@@ -1845,97 +1815,241 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
     );
   }
 
+  Future<void> _showDataToolsSheet() async {
+    await showModalBottomSheet<void>(
+      context: context,
+      useSafeArea: true,
+      showDragHandle: true,
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Công cụ dữ liệu & PCCM',
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w800,
+                    color: cs.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  'QUẢN LÝ DANH MỤC',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                ListTile(
+                  dense: true,
+                  leading: Icon(Icons.class_rounded, color: cs.primary),
+                  title: Text('Lớp học & Điểm trường (${_classes.length})',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Chỉnh điểm trường, GVCN, khối học'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showClassesManagerSheet();
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: Icon(Icons.badge_rounded, color: cs.primary),
+                  title: Text('Giáo viên & Định mức (${_teachers.length})',
+                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Chức vụ BGH/TT/TP/TPT, kiêm nhiệm & định mức TT 99'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showTeachersManagerSheet();
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: Icon(Icons.tune_rounded, color: cs.primary),
+                  title: const Text('Khung tiết học kì (HK1 / HK2)',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Điều chỉnh số tiết chuẩn từng môn theo khối'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showCurriculumTermPresetSheet();
+                  },
+                ),
+                const Divider(height: 16),
+                Text(
+                  'TỰ ĐỘNG LẬP & TỐI ƯU PCCM',
+                  style: TextStyle(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 0.6,
+                    color: cs.onSurfaceVariant,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.auto_awesome_motion_rounded,
+                      color: Color(0xFF059669)),
+                  title: const Text('Tối ưu PCCM tự động',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Cân bằng tải toàn trường theo môn & tiết của lớp'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showAutoOptimizePccmSheet();
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.auto_fix_high_rounded,
+                      color: Color(0xFF0284C7)),
+                  title: Text(
+                    _autoBuildingPccm
+                        ? 'Đang quét LBG...'
+                        : 'Tự tạo PCCM từ LBG nhiều tuần',
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
+                  subtitle: const Text('Đọc lịch báo giảng trên vnEdu để tự dựng PCCM'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  enabled: !_autoBuildingPccm,
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showAutoPccmFromLbgDialog();
+                  },
+                ),
+                ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.playlist_add_check_rounded,
+                      color: Color(0xFFD97706)),
+                  title: const Text('Lấp chỗ thiếu (3 tầng)',
+                      style: TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: const Text('Rà soát môn còn thiếu tiết và gợi ý GV dạy bổ sung'),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showCurriculumGapFillerSheet();
+                  },
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _buildMainSubjectSubTab(ColorScheme cs, bool isDark) {
-    final realIndices = <int>[];
+    final allRealIndices = <int>[];
     for (int i = 0; i < _teachers.length; i++) {
-      if (!_teachers[i].isPlaceholder) realIndices.add(i);
+      if (!_teachers[i].isPlaceholder) allRealIndices.add(i);
     }
-    final configuredCount = realIndices
+    final configuredCount = allRealIndices
         .where((i) => _teachers[i].mainSubject.trim().isNotEmpty)
         .length;
+    final mq = _mainSubjectSearch.trim().toLowerCase();
+    final realIndices = mq.isEmpty
+        ? allRealIndices
+        : allRealIndices.where((i) {
+            final t = _teachers[i];
+            return tkbCleanTeacherName(t.name).toLowerCase().contains(mq) ||
+                t.mainSubjectDisplay.toLowerCase().contains(mq) ||
+                tkbSchoolRoleLabel(t.schoolRole).toLowerCase().contains(mq) ||
+                _homeroomClassNameFor(t).toLowerCase().contains(mq);
+          }).toList();
 
     return Column(
       children: [
         Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 6),
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 6),
           child: Column(
             children: [
               Row(
                 children: [
                   Expanded(
-                    child: OutlinedButton.icon(
-                      style: OutlinedButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 9),
-                      ),
-                      onPressed: _assignments.isEmpty
-                          ? null
-                          : () async {
-                              final updated = TimetableSolverService
-                                  .inferMainSubjectsFromAssignments(
-                                teachers: _teachers,
-                                assignments: _assignments,
-                                classes: _classes,
-                                activeTerm: _activeTerm,
-                              );
-                              final added = updated
-                                      .where((t) =>
-                                          !t.isPlaceholder &&
-                                          t.mainSubject.isNotEmpty)
-                                      .length -
-                                  configuredCount;
-                              setState(() => _teachers = updated);
-                              await _persistDraft();
-                              _toast(added > 0
-                                  ? 'Đã tự điền môn chính cho thêm $added giáo viên từ PCCM hiện có.'
-                                  : 'Các giáo viên có trong PCCM đều đã có môn chính.');
-                            },
-                      icon: const Icon(Icons.auto_fix_high_rounded, size: 16),
-                      label: const Text(
-                        'Tự điền từ PCCM',
-                        style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
-                        overflow: TextOverflow.ellipsis,
+                    child: TextField(
+                      onChanged: (v) => setState(() => _mainSubjectSearch = v),
+                      decoration: InputDecoration(
+                        hintText: 'Tìm GV, môn chính, chức vụ...',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
+                        isDense: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 8),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(10),
+                        ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: FilledButton.icon(
-                      style: FilledButton.styleFrom(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 9),
+                  const SizedBox(width: 6),
+                  OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 9, vertical: 9),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
                       ),
-                      onPressed: configuredCount == 0
-                          ? () => _toast(
-                                'Hãy chọn môn dạy chính cho ít nhất 1 GV (hoặc bấm "Tự điền từ PCCM").',
-                                isError: true,
-                              )
-                          : _showMainDistributeReviewSheet,
-                      icon: const Icon(Icons.auto_awesome_rounded, size: 16),
-                      label: const Text(
-                        'Tự chia lớp → Lấp thiếu',
-                        style: TextStyle(
-                            fontSize: 12, fontWeight: FontWeight.w700),
-                        overflow: TextOverflow.ellipsis,
+                    ),
+                    onPressed: _assignments.isEmpty
+                        ? null
+                        : () async {
+                            final updated = TimetableSolverService
+                                .inferMainSubjectsFromAssignments(
+                              teachers: _teachers,
+                              assignments: _assignments,
+                              classes: _classes,
+                              activeTerm: _activeTerm,
+                            );
+                            final added = updated
+                                    .where((t) =>
+                                        !t.isPlaceholder &&
+                                        t.mainSubject.isNotEmpty)
+                                    .length -
+                                configuredCount;
+                            setState(() => _teachers = updated);
+                            await _persistDraft();
+                            _toast(added > 0
+                                ? 'Đã tự điền môn chính cho thêm $added giáo viên từ PCCM hiện có.'
+                                : 'Các giáo viên có trong PCCM đều đã có môn chính.');
+                          },
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 15),
+                    label: const Text(
+                      'Tự điền',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  FilledButton.icon(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 9),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(10),
                       ),
+                    ),
+                    onPressed: configuredCount == 0
+                        ? () => _toast(
+                              'Hãy chọn môn dạy chính cho ít nhất 1 GV (hoặc bấm "Tự điền").',
+                              isError: true,
+                            )
+                        : _showMainDistributeReviewSheet,
+                    icon: const Icon(Icons.auto_awesome_rounded, size: 15),
+                    label: const Text(
+                      'Chia lớp',
+                      style:
+                          TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
                     ),
                   ),
                 ],
-              ),
-              const SizedBox(height: 6),
-              Container(
-                width: double.infinity,
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                decoration: BoxDecoration(
-                  color: cs.primaryContainer.withValues(alpha: 0.3),
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: Text(
-                  'Chạm vào từng GV để chọn Môn dạy chính (kèm phân môn, khối ưu tiên, môn phụ). Xong bấm "Tự chia lớp → Lấp thiếu".',
-                  style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
-                ),
               ),
             ],
           ),
