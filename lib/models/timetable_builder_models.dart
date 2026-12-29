@@ -1,3 +1,4 @@
+import '../services/law_update_service.dart';
 import 'dart:convert';
 
 /// Danh mục môn học chuẩn GDPT 2018 (dùng làm gợi ý mặc định + gộp với môn từ vnEdu).
@@ -43,14 +44,7 @@ String tkbLevelForGrade(String grade) {
 /// Định mức chuẩn tiết dạy/tuần của GV theo Thông tư 99/2026/TT-BGDĐT (hiệu lực 30/11/2026)
 /// (Tiểu học: 24t, THCS: 20t, THPT: 18t).
 int tkbDefaultStandardPeriodsForGrade(String grade) {
-  switch (tkbLevelForGrade(grade)) {
-    case 'th':
-      return 24;
-    case 'thpt':
-      return 18;
-    default:
-      return 20;
-  }
+  return LawUpdateService.quotaForLevel(tkbLevelForGrade(grade));
 }
 
 /// Danh sách Học kì / Giai đoạn áp dụng cho TKB.
@@ -2247,16 +2241,7 @@ String tkbSchoolLevelShort(String level) {
 
 /// Định mức tiết dạy chuẩn / tuần theo Điều 7 Thông tư 99/2026/TT-BGDĐT (hiệu lực 30/11/2026).
 int tkbStandardPeriodsForLevel(String level) {
-  switch (level) {
-    case 'th':
-      return 24;
-    case 'thcs':
-      return 20;
-    case 'thpt':
-      return 18;
-    default:
-      return 20;
-  }
+  return LawUpdateService.quotaForLevel(level);
 }
 
 class TkbTeacherNormInfo {

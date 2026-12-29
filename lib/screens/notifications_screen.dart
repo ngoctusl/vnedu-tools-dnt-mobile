@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import '../services/offline_cache_service.dart';
 import '../services/auto_activity_log_service.dart';
 import '../services/lesson_alarm_service.dart';
+import '../services/law_update_service.dart';
 
 class NotificationsScreen extends StatelessWidget {
   final OfflineDashboardData data;
@@ -19,6 +20,13 @@ class NotificationsScreen extends StatelessWidget {
   final bool isFillingSoKet;
   final ValueChanged<bool>? onToggleLockScreenTodo;
   final ValueChanged<String>? onChangeLiveLessonDisplayMode;
+  final PendingLawUpdate? pendingLawUpdate;
+  final AppliedLawConfig appliedLawConfig;
+  final int lastLawCheckMs;
+  final bool isCheckingLaw;
+  final Future<void> Function()? onCheckLawNow;
+  final Future<void> Function()? onApplyLawUpdate;
+  final Future<void> Function()? onDismissLawUpdate;
 
   const NotificationsScreen({
     super.key,
@@ -37,6 +45,13 @@ class NotificationsScreen extends StatelessWidget {
     this.isFillingSoKet = false,
     this.onToggleLockScreenTodo,
     this.onChangeLiveLessonDisplayMode,
+    this.pendingLawUpdate,
+    this.appliedLawConfig = const AppliedLawConfig(),
+    this.lastLawCheckMs = 0,
+    this.isCheckingLaw = false,
+    this.onCheckLawNow,
+    this.onApplyLawUpdate,
+    this.onDismissLawUpdate,
   });
 
   @override
@@ -82,7 +97,8 @@ class NotificationsScreen extends StatelessWidget {
         (needCreateNextWeekLbg ? 1 : 0) +
         (filteredPpctIssueCount > 0 ? 1 : 0) +
         (data.lbgMissingTransferWeeks.isNotEmpty ? 1 : 0) +
-        finishedUnsignedAlerts.length;
+        finishedUnsignedAlerts.length +
+        (pendingLawUpdate != null ? 1 : 0);
     final hasAnyAlert = totalTaskCount > 0;
 
     return RefreshIndicator(
@@ -120,6 +136,100 @@ class NotificationsScreen extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
+          if (pendingLawUpdate != null) ...[
+            Card(
+              elevation: 0,
+              color: isDark
+                  ? const Color(0xFF0F2942)
+                  : const Color(0xFFEFF6FF),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+                side: BorderSide(
+                  color: const Color(0xFF2563EB).withValues(alpha: 0.45),
+                ),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.gavel_rounded,
+                          color: Color(0xFF2563EB),
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        const Expanded(
+                          child: Text(
+                            'Phát hiện cập nhật luật mới cho giáo viên',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 14,
+                              color: Color(0xFF2563EB),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    for (final line in pendingLawUpdate!.changeSummaries)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 4),
+                        child: Text(
+                          '• $line',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: cs.onSurface,
+                          ),
+                        ),
+                      ),
+                    for (final h in pendingLawUpdate!.newsHeadlines)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 3),
+                        child: Text(
+                          '📰 $h',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    if (pendingLawUpdate!.sourceLabel.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        'Nguồn: ${pendingLawUpdate!.sourceLabel}',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Expanded(
+                          child: FilledButton.icon(
+                            onPressed: onApplyLawUpdate,
+                            icon: const Icon(Icons.system_update_alt_rounded, size: 17),
+                            label: const Text('Cập nhật dữ liệu theo luật mới'),
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        TextButton(
+                          onPressed: onDismissLawUpdate,
+                          child: const Text('Bỏ qua'),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: 10),
+          ],
           if (!hasAnyAlert)
             Card(
               child: Padding(
@@ -648,6 +758,67 @@ class NotificationsScreen extends StatelessWidget {
                 ),
               );
             },
+          ),
+          const SizedBox(height: 10),
+          Card(
+            elevation: 0,
+            color: isDark
+                ? Colors.white.withValues(alpha: 0.04)
+                : const Color(0xFFF8FAFC),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(14),
+              side: BorderSide(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.08)
+                    : const Color(0xFFE2E8F0),
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.balance_rounded,
+                    size: 20,
+                    color: Color(0xFF059669),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Chuẩn pháp lý: ${appliedLawConfig.quotaLaw} • ${appliedLawConfig.salaryDecree}',
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          'ĐM: TH ${appliedLawConfig.quotaTh}t • THCS ${appliedLawConfig.quotaThcs}t • THPT ${appliedLawConfig.quotaThpt}t • ${appliedLawConfig.overtimeLaw} (tự kiểm tra mỗi 3 ngày)',
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            color: cs.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  TextButton(
+                    onPressed: isCheckingLaw ? null : onCheckLawNow,
+                    child: isCheckingLaw
+                        ? const SizedBox(
+                            width: 16,
+                            height: 16,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Text('Kiểm tra'),
+                  ),
+                ],
+              ),
+            ),
           ),
         ],
       ),

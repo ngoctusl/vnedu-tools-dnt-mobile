@@ -22,6 +22,7 @@ import '../services/shared_sync_hub_service.dart';
 import 'accounts_screen.dart';
 import '../services/attendance_schedule_service.dart';
 import '../services/auto_activity_log_service.dart';
+import '../services/law_update_service.dart';
 import 'auto_log_screen.dart';
 import 'diem_danh_screen.dart';
 import 'lop_va_anh_screen.dart';
@@ -69,6 +70,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   int _handwritingScanOpenTrigger = 0;
   int _tkbBuilderOpenTrigger = 0;
   int _salaryAllowanceOpenTrigger = 0;
+  PendingLawUpdate? _pendingLawUpdate;
+  AppliedLawConfig _appliedLawConfig = const AppliedLawConfig();
+  int _lastLawCheckMs = 0;
+  bool _checkingLaw = false;
   int _previousNavTab = 0;
   int? _jumpWeekNum;
   int? _jumpThuNum;
@@ -1041,10 +1046,89 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     );
   }
 
+
+  Future<void> _initLawUpdateMonitor() async {
+    final applied = await LawUpdateService.loadApplied();
+    final pending = await LawUpdateService.loadPending();
+    final lastMs = await LawUpdateService.getLastCheckMs();
+    if (mounted) {
+      setState(() {
+        _appliedLawConfig = applied;
+        _pendingLawUpdate = pending;
+        _lastLawCheckMs = lastMs;
+      });
+    }
+    // Thi thoảng (mỗi 3 ngày 1 lần) tự động kiểm tra luật mới sau khi app mở ổn định
+    Future.delayed(const Duration(seconds: 5), () async {
+      if (!mounted) return;
+      final res = await LawUpdateService.checkForUpdates(force: false);
+      final newLastMs = await LawUpdateService.getLastCheckMs();
+      if (!mounted) return;
+      setState(() {
+        _appliedLawConfig = res.applied;
+        _pendingLawUpdate = res.pending;
+        _lastLawCheckMs = newLastMs;
+      });
+    });
+  }
+
+  Future<void> _checkLawUpdateNow() async {
+    if (_checkingLaw) return;
+    setState(() => _checkingLaw = true);
+    try {
+      final res = await LawUpdateService.checkForUpdates(force: true);
+      final newLastMs = await LawUpdateService.getLastCheckMs();
+      if (!mounted) return;
+      setState(() {
+        _checkingLaw = false;
+        _appliedLawConfig = res.applied;
+        _pendingLawUpdate = res.pending;
+        _lastLawCheckMs = newLastMs;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (mounted) setState(() => _checkingLaw = false);
+    }
+  }
+
+  Future<void> _applyPendingLawUpdate() async {
+    final p = _pendingLawUpdate;
+    if (p == null) return;
+    final applied = await LawUpdateService.applyPendingUpdate(p, _bridge);
+    if (!mounted) return;
+    setState(() {
+      _appliedLawConfig = applied;
+      _pendingLawUpdate = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          'Đã cập nhật dữ liệu theo luật mới (${applied.quotaLaw} • ${applied.salaryDecree})',
+        ),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  Future<void> _dismissPendingLawUpdate() async {
+    final p = _pendingLawUpdate;
+    if (p == null) return;
+    await LawUpdateService.dismissPendingUpdate(p);
+    if (mounted) {
+      setState(() => _pendingLawUpdate = null);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _loadFeaturePrefs();
+    unawaited(_initLawUpdateMonitor());
     _attendanceScheduleTimer = Timer.periodic(
       const Duration(seconds: 60),
       (_) {
@@ -4819,7 +4903,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         kySoBadge +
         giaoAnBadge +
         soKetBadge +
-        needNextWeekLbgCount;
+        needNextWeekLbgCount +
+        (_pendingLawUpdate != null ? 1 : 0);
 
     return PopScope(
       canPop: false,
@@ -5194,6 +5279,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               hasAccount: _activeAccount != null,
               isSyncing: _isSyncing,
               onSyncOfflineData: () => _syncFeatureData('notifications'),
+              pendingLawUpdate: _pendingLawUpdate,
+              appliedLawConfig: _appliedLawConfig,
+              lastLawCheckMs: _lastLawCheckMs,
+              isCheckingLaw: _checkingLaw,
+              onCheckLawNow: _checkLawUpdateNow,
+              onApplyLawUpdate: _applyPendingLawUpdate,
+              onDismissLawUpdate: _dismissPendingLawUpdate,
               onJumpToTimetable: (tuan, thuNum) {
                 setState(() {
                   _jumpWeekNum = tuan > 0 ? tuan : null;
