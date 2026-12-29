@@ -7186,6 +7186,403 @@
     }
 
 
+
+    // =========================================================================
+    // HỒ SƠ NHÂN SỰ CHI TIẾT (LƯƠNG, HẠNG, BẬC, PHỤ CẤP, CHỨC VỤ, MÔN DẠY)
+    // Sử dụng API chuẩn vnEdu v5:
+    // - app.edu.giao_vien.service.nhan_su.getDanhSach
+    // - vnedu.giaovien.api.getHoSoGV&id=<gv_id>
+    // - edu.giao_vien.listToBoMonByTruong
+    // - vnedu.pmis_common.getDMMonPhu
+    // =========================================================================
+    async function fetchSchoolStaffHoSoFromVnEdu(options = {}) {
+        const st = await new Promise(resolve =>
+            safeStorageGet(['loginInfo', 'schoolStaffProfiles', 'schoolClassesInfo', 'schoolOvertimeConfig'], resolve)
+        );
+        const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+        const token = String(info?.myToken || info?.token || '').trim();
+        const uid = String(info?.myUserId || info?.userId || info?.id || '').trim();
+        const year = String(info?.namHoc || (new Date().getMonth() >= 7 ? new Date().getFullYear() : new Date().getFullYear() - 1)).trim();
+
+        const cached = st.schoolStaffProfiles;
+        if (!options.force && cached && cached.ok && Array.isArray(cached.staff) && cached.staff.length > 0) {
+            const ageMs = Date.now() - (Number(cached.fetchedAt) || 0);
+            if (ageMs < 30 * 60 * 1000) {
+                return cached;
+            }
+        }
+
+        if (!token || !uid) {
+            if (cached && cached.ok && Array.isArray(cached.staff) && cached.staff.length > 0) {
+                return cached;
+            }
+            return { ok: false, error: 'Chưa có thông tin đăng nhập vnEdu. Hãy mở trang vnEdu và tải lại.' };
+        }
+
+        const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+            ? window.location.origin
+            : 'https://vnedu.vn';
+
+        const fetchJson = async (qsObj) => {
+            try {
+                const qs = new URLSearchParams({
+                    _dc: String(Date.now()),
+                    my_user_id: uid,
+                    app_nam_hoc: year,
+                    my_token: token,
+                    ...qsObj
+                }).toString();
+                const resp = await fetch(`${origin}/v5/?${qs}`, { credentials: 'include' });
+                if (!resp.ok) return null;
+                const txt = (await resp.text()).trim();
+                if (!txt || (txt[0] !== '{' && txt[0] !== '[')) return null;
+                return JSON.parse(txt);
+            } catch (_) {
+                return null;
+            }
+        };
+
+        const extractArr = (data) => {
+            if (!data) return [];
+            if (Array.isArray(data)) return data;
+            const arr = data.aRoot || data.data || data.rows || data.items || data.list || findFirstObjectArray(data) || [];
+            return Array.isArray(arr) ? arr : [];
+        };
+
+        const parseNum = (v) => {
+            if (v === null || v === undefined || v === '') return null;
+            const s = String(v).replace(',', '.').replace(/[^0-9.-]/g, '');
+            const n = parseFloat(s);
+            return Number.isFinite(n) ? n : null;
+        };
+
+        const cleanName = (raw) => {
+            let s = String(raw || '').replace(/\s+/g, ' ').trim();
+            s = s.replace(/\s*\([^)]*(hiệu\s*trưởng|hiệu\s*phó|tổ\s*trưởng|tổ\s*phó|cbql|bgh)[^)]*\)\s*/gi, ' ');
+            s = s.replace(/\s*[-–—]\s*[a-zA-Z0-9._%+-]+(?:@|_gmail\.com|_yahoo|_outlook|_vnedu)[a-zA-Z0-9._-]*\s*$/i, '');
+            s = s.replace(/\s*[-–—]\s*[a-z0-9_.-]{4,}\s*$/i, '');
+            return s.replace(/\s+/g, ' ').trim();
+        };
+
+        // Bước 1: Gọi song song DS nhân sự + DS Tổ bộ môn + Danh mục môn phụ
+        const [nsData, toData, monPhuData, gvListData] = await Promise.all([
+            fetchJson({ call: 'app.edu.giao_vien.service.nhan_su.getDanhSach', page: '1', start: '0', limit: '1000' }),
+            fetchJson({ call: 'edu.giao_vien.listToBoMonByTruong', nam_hoc: year, page: '1', start: '0', limit: '500' }),
+            fetchJson({ call: 'vnedu.pmis_common.getDMMonPhu', page: '1', start: '0', limit: '500' }),
+            fetchJson({ call: 'edu.giao_vien.getList', nam_hoc: year, page: '1', start: '0', limit: '1000' })
+        ]);
+
+        const deptById = new Map();
+        const roleByGvId = new Map(); // gv_id -> { role, groupName }
+        const ROLE_PRIO = { HT: 5, PHT: 4, TPT: 3, TT: 2, TP: 1 };
+        const setRoleId = (id, role, groupName = '') => {
+            const k = String(id || '').trim();
+            if (!k || k === '0' || k === '-1') return;
+            const prev = roleByGvId.get(k);
+            if (!prev || (ROLE_PRIO[role] || 0) > (ROLE_PRIO[prev.role] || 0)) {
+                roleByGvId.set(k, { role, groupName: String(groupName || '').trim() });
+            } else if (prev && !prev.groupName && groupName) {
+                prev.groupName = String(groupName).trim();
+            }
+        };
+
+        const departments = [];
+        for (const t of extractArr(toData)) {
+            if (!t || typeof t !== 'object') continue;
+            const id = String(t.id ?? t.to_bo_mon_id ?? t.to_chuyen_mon_id ?? '').trim();
+            const ten = String(t.ten ?? t.ten_to ?? t.ten_to_bo_mon ?? '').replace(/\s+/g, ' ').trim();
+            if (!id || !ten) continue;
+            const rec = {
+                id,
+                ten,
+                toTruongId: String(t.to_truong_id ?? '').trim(),
+                toTruongTen: cleanName(t.to_truong_ten ?? t.ho_ten ?? ''),
+                toPhoId: String(t.to_pho_id ?? '').trim(),
+                toPhoTen: cleanName(t.to_pho_ten ?? ''),
+                toPho2Id: String(t.to_pho2_id ?? '').trim(),
+                bghId: String(t.ban_giam_hieu_id ?? '').trim()
+            };
+            deptById.set(id, rec);
+            departments.push(rec);
+            if (rec.toTruongId && rec.toTruongId !== '0') setRoleId(rec.toTruongId, 'TT', ten);
+            if (rec.toPhoId && rec.toPhoId !== '0') setRoleId(rec.toPhoId, 'TP', ten);
+            if (rec.toPho2Id && rec.toPho2Id !== '0') setRoleId(rec.toPho2Id, 'TP', ten);
+            if (rec.bghId && rec.bghId !== '0') setRoleId(rec.bghId, 'PHT', ten);
+        }
+
+        const subjectById = new Map();
+        for (const m of extractArr(monPhuData)) {
+            if (!m || typeof m !== 'object') continue;
+            const id = String(m.id ?? '').trim();
+            const ten = String(m.ten1 ?? m.ten2 ?? m.ten ?? m.name ?? '').trim();
+            if (id && ten) subjectById.set(id, ten);
+        }
+
+        // Gom danh sách gv_id cần lấy hồ sơ
+        const baseByGvId = new Map();
+        const addBase = (item) => {
+            if (!item || typeof item !== 'object') return;
+            if (String(item.deleted ?? '0') === '1') return;
+            const gvId = String(item.gv_id ?? item.giao_vien_id ?? item.id ?? '').trim();
+            const hoTen = cleanName(item.ho_ten ?? item.full_name ?? item.hoten ?? item.ten_giao_vien ?? item.name ?? '');
+            if (!gvId || gvId === '0' || gvId === '-1' || !hoTen || hoTen.length < 2) return;
+            if (!baseByGvId.has(gvId)) {
+                baseByGvId.set(gvId, {
+                    gvId,
+                    userId: String(item.user_id ?? '').trim(),
+                    fullName: hoTen,
+                    gender: String(item.gioi_tinh ?? '').trim(),
+                    dob: String(item.ngay_sinh ?? '').trim(),
+                    phone: String(item.dien_thoai ?? item.dien_thoai_dd ?? '').trim(),
+                    status: String(item.trang_thai ?? '').trim(),
+                    chucVuBase: String(item.chuc_vu ?? '').trim()
+                });
+            }
+        };
+
+        extractArr(nsData).forEach(addBase);
+        extractArr(gvListData).forEach(addBase);
+
+        // Nếu tài khoản GV chỉ thấy 1 người nhưng có giaoVienId của bản thân -> vẫn đảm bảo có mặt
+        if (info.giaoVienId && !baseByGvId.has(String(info.giaoVienId))) {
+            addBase({
+                gv_id: String(info.giaoVienId),
+                user_id: uid,
+                ho_ten: info.hoTen || info.fullName || ''
+            });
+        }
+
+        const gvIds = Array.from(baseByGvId.keys());
+        const hoSoByGvId = new Map();
+
+        // Bước 2: Lấy chi tiết getHoSoGV song song (tối đa 6 luồng đồng thời để nhẹ máy chủ)
+        const CONCURRENCY = 6;
+        let cursor = 0;
+        const worker = async () => {
+            while (cursor < gvIds.length) {
+                const idx = cursor++;
+                const gvId = gvIds[idx];
+                const raw = await fetchJson({
+                    call: 'vnedu.giaovien.api.getHoSoGV',
+                    id: gvId,
+                    page: '1',
+                    start: '0',
+                    limit: '25'
+                });
+                if (!raw) continue;
+                let rec = null;
+                if (Array.isArray(raw)) {
+                    rec = raw[0] || null;
+                } else if (raw && typeof raw === 'object') {
+                    if (raw.gv_id || raw.full_name || raw.hs_luong || raw.ngach_id || raw.hang_gv_id) {
+                        rec = raw;
+                    } else {
+                        const arr = extractArr(raw);
+                        if (arr.length > 0 && typeof arr[0] === 'object') rec = arr[0];
+                        else if (raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)) rec = raw.data;
+                    }
+                }
+                if (rec) hoSoByGvId.set(gvId, rec);
+            }
+        };
+        await Promise.all(Array.from({ length: Math.min(CONCURRENCY, Math.max(1, gvIds.length)) }, () => worker()));
+
+        const classifyPos = (txt) => {
+            const n = normVnStr(txt || '');
+            if (!n) return '';
+            if (/pho\s*hieu\s*truong|\bpht\b|hieu\s*pho/.test(n)) return 'PHT';
+            if (/\bhieu\s*truong\b|\bht\b/.test(n) && !n.includes('pho')) return 'HT';
+            if (/tong\s*phu\s*trach|\btpt\s*doi\b|phu\s*trach\s*doi/.test(n)) return 'TPT';
+            if (/to\s*truong|truong\s*to|\bttcm\b/.test(n) && !n.includes('pho')) return 'TT';
+            if (/to\s*pho|pho\s*to|\btpcm\b/.test(n)) return 'TP';
+            return '';
+        };
+
+        const extractHoSoDuties = (txt) => {
+            const n = normVnStr(txt || '');
+            if (!n) return [];
+            const out = [];
+            if (/bi\s*thu\s*(chi\s*bo|dang\s*bo|dang\s*uy)/.test(n)) out.push('BT_CB');
+            if (/chu\s*tich\s*cong\s*doan|\bctcd\b/.test(n)) out.push('CT_CD');
+            if (/bi\s*thu\s*doan|tro\s*ly\s*thanh\s*nien/.test(n)) out.push('BT_DOAN');
+            if (/phong\s*tin\s*hoc|chuyen\s*doi\s*so|cong\s*nghe\s*thong\s*tin|\bcntt\b|quan\s*tri\s*(mang|he\s*thong)/.test(n)) out.push('CNTT');
+            if (/thiet\s*bi|thi\s*nghiem|phong\s*(hoc\s*)?bo\s*mon/.test(n)) out.push('THIET_BI');
+            if (/thu\s*vien/.test(n)) out.push('THU_VIEN');
+            if (/tu\s*van\s*hoc\s*sinh|tu\s*van\s*tam\s*ly/.test(n)) out.push('TU_VAN');
+            if (/tap\s*su|thu\s*viec/.test(n)) out.push('TAP_SU');
+            return out;
+        };
+
+        const myNormName = normVnStr(info.hoTen || info.fullName || '');
+        const staff = [];
+
+        for (const [gvId, base] of baseByGvId.entries()) {
+            const h = hoSoByGvId.get(gvId) || {};
+            const fullName = cleanName(h.full_name ?? h.ho_ten ?? base.fullName);
+            const normName = normVnStr(fullName);
+            const userId = String(h.user_id ?? base.userId ?? '').trim();
+
+            const deptId = String(h.to_chuyen_mon ?? '').trim();
+            const deptRec = deptById.get(deptId) || null;
+            const roleFromDept = roleByGvId.get(gvId) || null;
+            const departmentName = deptRec?.ten || roleFromDept?.groupName || '';
+
+            const highestPosition = String(h.chucvu_caonhat ?? base.chucVuBase ?? '').trim();
+            const isTptFlag = String(h.IS_TONG_PHU_TRACH_DOI ?? '0') === '1' || /tong\s*phu\s*trach|phu\s*trach\s*doi/.test(normVnStr(highestPosition));
+
+            let roleCode = classifyPos(highestPosition);
+            if (isTptFlag && (!roleCode || (ROLE_PRIO.TPT > (ROLE_PRIO[roleCode] || 0)))) {
+                roleCode = 'TPT';
+            }
+            if (roleFromDept && (!roleCode || (ROLE_PRIO[roleFromDept.role] || 0) > (ROLE_PRIO[roleCode] || 0))) {
+                roleCode = roleFromDept.role;
+            }
+
+            const duties = extractHoSoDuties(highestPosition);
+            const mainSubjectId = String(h.nhiemvu_monday_id ?? '').trim();
+            const mainSubject = subjectById.get(mainSubjectId) || '';
+
+            const crossSet = new Set();
+            const rawMonPhu = String(h.mon_phu ?? '').trim();
+            if (rawMonPhu) {
+                rawMonPhu.split(/[,;|]+/).map(x => x.trim()).filter(Boolean).forEach(tok => {
+                    const mapped = subjectById.get(tok) || (!/^\d+$/.test(tok) ? tok : '');
+                    if (mapped && mapped !== mainSubject) crossSet.add(mapped);
+                });
+            }
+            const rawNangKhieu = String(h.nang_khieu ?? '').trim();
+            if (rawNangKhieu) {
+                const nkNorm = normVnStr(rawNangKhieu);
+                if (/the\s*duc|the\s*thao|gdtc/.test(nkNorm) && mainSubject !== 'GDTC') crossSet.add('GDTC');
+                if (/am\s*nhac|ca\s*hat|dan/.test(nkNorm) && mainSubject !== 'Âm nhạc') crossSet.add('Âm nhạc');
+                if (/my\s*thuat|ve|hoi\s*hoa/.test(nkNorm) && mainSubject !== 'Mỹ thuật') crossSet.add('Mỹ thuật');
+                if (/tin\s*hoc|may\s*tinh|cntt/.test(nkNorm) && mainSubject !== 'Tin học') crossSet.add('Tin học');
+            }
+
+            const teachingClasses = String(h.day_cac_lop ?? '')
+                .split(/[,;|]+/)
+                .map(x => x.trim())
+                .filter(Boolean);
+
+            const hsl = parseNum(h.hs_luong);
+            const pcThamNien = parseNum(h.phu_cap_tn_nghe_nghiep ?? h.MUC_PHU_CAP_THAM_NIEN);
+            const pcUuDai = parseNum(h.phu_cap_uu_dai);
+            const pcVuotKhung = parseNum(h.phu_cap_tnvk);
+            const pcThuHut = parseNum(h.phu_cap_thu_hut);
+            const pcDacBiet = parseNum(h.phu_cap_dac_biet);
+            const pcDacThu = parseNum(h.phu_cap_dac_thu);
+            const pcKiemNhiem = parseNum(h.phu_cap_kiem_nhiem);
+            const pcCongVu = parseNum(h.phu_cap_cong_vu);
+            const pcChucVu = parseNum(h.hs_phucap_cv);
+            const pcKhuVuc = parseNum(h.hs_pc_khu_vuc);
+            const pcTrachNhiem = parseNum(h.hs_pc_trach_nhiem);
+            const pcDocHai = parseNum(h.hs_pc_doc_hai);
+            const pcKhac = parseNum(h.hs_phu_cap_khac);
+            const chenhLechBaoLuu = parseNum(h.chenh_lech_bao_luu);
+
+            const isMe = (userId && userId === uid)
+                || (info.giaoVienId && gvId === String(info.giaoVienId))
+                || (myNormName && normName === myNormName);
+
+            staff.push({
+                gvId,
+                userId,
+                fullName,
+                normName,
+                gender: String(h.gioi_tinh ?? base.gender ?? '').trim(),
+                dob: String(h.ngay_sinh ?? base.dob ?? '').trim(),
+                phone: String(h.dien_thoai_dd ?? base.phone ?? '').trim(),
+                email: String(h.email ?? '').trim(),
+                status: String(base.status || 'Đang làm việc'),
+                departmentId: deptId,
+                departmentName,
+                highestPosition,
+                isTpt: isTptFlag,
+                roleCode,
+                duties,
+                actualTeachPeriods: parseNum(h.SO_TIET_THUC_DAY_TREN_TUAN) || 0,
+                actualDutyPeriods: parseNum(h.SO_TIET_THUC_KIEM_NHIEM_TREN_TUAN) || 0,
+                mainSubjectId,
+                mainSubject,
+                crossSubjects: Array.from(crossSet),
+                teachingClasses,
+                ngachCode: String(h.ngach_id ?? h.hang_gv_id ?? '').trim(),
+                hangTen: String(h.hang_gv_ten ?? '').trim(),
+                bac: parseInt(String(h.bac ?? '0'), 10) || 0,
+                hsl: hsl || 0,
+                ngayHuongNgach: String(h.ngay_huong_ngach ?? '').trim(),
+                mocTinhLuongSau: String(h.moc_tinh_luong_sau ?? '').trim(),
+                ngayTuyenDung: String(h.ngay_tuyen_dung ?? '').trim(),
+                ngayVaoNganh: String(h.ngay_vaonganh_gd ?? '').trim(),
+                ngayBhxh: String(h.ngay_bhxh ?? '').trim(),
+                ngayHuongTtn: String(h.ngay_huong_ttn ?? '').trim(),
+                pcUuDai: pcUuDai || 0,
+                pcThamNien: pcThamNien || 0,
+                pcVuotKhung: pcVuotKhung || 0,
+                pcThuHut: pcThuHut || 0,
+                pcDacBiet: pcDacBiet || 0,
+                pcDacThu: pcDacThu || 0,
+                pcKiemNhiem: pcKiemNhiem || 0,
+                pcCongVu: pcCongVu || 0,
+                pcChucVu: pcChucVu || 0,
+                pcKhuVuc: pcKhuVuc || 0,
+                pcTrachNhiem: pcTrachNhiem || 0,
+                pcDocHai: pcDocHai || 0,
+                pcKhac: pcKhac || 0,
+                chenhLechBaoLuu: chenhLechBaoLuu || 0,
+                hasHoSo: hoSoByGvId.has(gvId),
+                isMe
+            });
+        }
+
+        // Tính phụ cấp phổ biến toàn trường (mode) cho Ưu đãi nghề, Khu vực, Thu hút
+        const pickMode = (vals) => {
+            const freq = new Map();
+            for (const v of vals) {
+                if (!v || v <= 0) continue;
+                const k = String(v);
+                freq.set(k, (freq.get(k) || 0) + 1);
+            }
+            let bestV = 0;
+            let bestC = 0;
+            for (const [k, c] of freq.entries()) {
+                if (c > bestC) { bestC = c; bestV = parseFloat(k); }
+            }
+            return bestV;
+        };
+
+        const commonAllowances = {
+            pcUd: pickMode(staff.map(s => s.pcUuDai)),
+            pcKv: pickMode(staff.map(s => s.pcKhuVuc)),
+            pcTh: pickMode(staff.map(s => s.pcThuHut))
+        };
+
+        const baseSalary = Number(st.schoolOvertimeConfig?.baseSalary) > 0
+            ? Number(st.schoolOvertimeConfig.baseSalary)
+            : 2340000;
+
+        const payload = {
+            ok: true,
+            year,
+            fetchedAt: Date.now(),
+            schoolName: String(info?.tenTruong || info?.schoolName || info?.truong || document.title || '').trim(),
+            currentUserId: uid,
+            currentTeacherName: String(info?.hoTen || info?.fullName || '').trim(),
+            baseSalary,
+            staffCount: staff.length,
+            hoSoCount: staff.filter(s => s.hasHoSo).length,
+            commonAllowances,
+            departments,
+            staff
+        };
+
+        try {
+            chrome.storage.local.set({ schoolStaffProfiles: payload }, () => { void chrome.runtime.lastError; });
+        } catch (_) {}
+
+        return payload;
+    }
+
     async function fetchSchoolLeadershipRolesFromVnEdu(options = {}) {
         const st = await new Promise(resolve => safeStorageGet(['loginInfo', 'schoolClassesInfo', 'schoolLeadershipRoles'], resolve));
         const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
@@ -7516,6 +7913,11 @@
                         registerRole(nm, 'TP', gName);
                     }
                 }
+                if (item.ban_giam_hieu_id && String(item.ban_giam_hieu_id) !== '0') {
+                    for (const nm of resolveTeacherToken(item.ban_giam_hieu_id)) {
+                        registerRole(nm, 'PHT', gName);
+                    }
+                }
             }
         }
 
@@ -7540,6 +7942,41 @@
                 }
             }));
         }
+
+        // BƯỚC 5: Bổ sung hồ sơ nhân sự chi tiết (getHoSoGV: chức vụ, TPT, HSL, thâm niên, vượt khung, phụ cấp chức vụ & khác)
+        let commonAllowances = { pcUd: 0, pcKv: 0, pcTh: 0 };
+        try {
+            const staffRes = await fetchSchoolStaffHoSoFromVnEdu({ force: !!options.force });
+            if (staffRes && staffRes.ok && Array.isArray(staffRes.staff)) {
+                if (staffRes.commonAllowances) commonAllowances = staffRes.commonAllowances;
+                for (const s of staffRes.staff) {
+                    if (!s || !s.fullName) continue;
+                    if (s.roleCode) {
+                        registerRole(s.fullName, s.roleCode, s.departmentName || '');
+                    } else if (s.isTpt) {
+                        registerRole(s.fullName, 'TPT', s.departmentName || '');
+                    }
+                    const startYr = parseStartYear(s.ngayVaoNganh || s.ngayTuyenDung || s.ngayBhxh);
+                    const extraPcSum = Number(((s.pcTrachNhiem || 0) + (s.pcDocHai || 0) + (s.pcKhac || 0) + (s.chenhLechBaoLuu || 0)).toFixed(3));
+                    // Ưu tiên ghi đè trực tiếp dữ liệu chuẩn từ getHoSoGV lên profileMap
+                    const nameC = cleanName(s.fullName);
+                    const nKey = normVnStr(nameC);
+                    if (nKey) {
+                        const cur = profileMap.get(nKey) || { name: nameC, normName: nKey, duties: [] };
+                        if (Array.isArray(s.duties)) {
+                            s.duties.forEach(d => { if (d && !cur.duties.includes(d)) cur.duties.push(d); });
+                        }
+                        if (s.hsl > 1 && s.hsl <= 12) cur.hsl = s.hsl;
+                        if (s.pcThamNien >= 0 && s.pcThamNien <= 100 && s.hasHoSo) cur.pcTn = s.pcThamNien;
+                        if (s.pcVuotKhung >= 0 && s.pcVuotKhung <= 100 && s.hasHoSo) cur.pcVk = s.pcVuotKhung;
+                        if (s.pcChucVu > 0 && s.pcChucVu <= 3) cur.pcCv = s.pcChucVu;
+                        if (extraPcSum > 0) cur.pcKhac = extraPcSum;
+                        if (startYr) cur.startYear = startYr;
+                        profileMap.set(nKey, cur);
+                    }
+                }
+            }
+        } catch (_) {}
 
         const roles = Array.from(roleMap.values());
         const profiles = Array.from(profileMap.values());
@@ -7573,7 +8010,7 @@
             classCount: allCls.length,
             totalStudents
         };
-        const payload = { ok: true, year, fetchedAt: Date.now(), roles, profiles, counts, schoolMeta };
+        const payload = { ok: true, year, fetchedAt: Date.now(), roles, profiles, counts, schoolMeta, commonAllowances };
         try {
             chrome.storage.local.set({ schoolLeadershipRoles: payload }, () => { void chrome.runtime.lastError; });
         } catch (_) {}
@@ -7958,6 +8395,42 @@
                         if (tTcm) applyRole(tTcm, rTcm);
                     }
                 }
+
+                // Nguồn D2: Hồ sơ nhân sự chi tiết (getHoSoGV + getDMMonPhu + listToBoMonByTruong)
+                // Bổ sung môn dạy chính, môn kiêm dạy (mon_phu / nang_khieu), tổ chuyên môn, TPT & số tiết kiêm nhiệm
+                try {
+                    const staffRes = await fetchSchoolStaffHoSoFromVnEdu({ force: false });
+                    if (staffRes && staffRes.ok && Array.isArray(staffRes.staff)) {
+                        for (const s of staffRes.staff) {
+                            if (!s || !s.fullName) continue;
+                            const target = teacherMap.get(String(s.gvId || ''))
+                                || teacherMap.get(String(s.userId || ''))
+                                || matchTeacherByName(s.fullName, s.normName);
+                            if (!target) continue;
+                            if (s.departmentName && !target.department) {
+                                target.department = s.departmentName;
+                            }
+                            if (s.roleCode) {
+                                const mapped = roleCodeToApp2[s.roleCode] || '';
+                                if (mapped) applyRole(target, mapped, s.departmentName || '');
+                            }
+                            if (s.isTpt || s.roleCode === 'TPT') {
+                                target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, 3);
+                            }
+                            if (s.actualDutyPeriods > 0 && !target.schoolRole) {
+                                target.extraReductionPeriods = Math.max(target.extraReductionPeriods || 0, Math.min(Math.round(s.actualDutyPeriods), 10));
+                            }
+                            if (s.mainSubject && !target.mainSubject) {
+                                target.mainSubject = s.mainSubject;
+                            }
+                            if (Array.isArray(s.crossSubjects) && s.crossSubjects.length > 0) {
+                                const curCross = Array.isArray(target.crossSubjects) ? target.crossSubjects : [];
+                                const merged = Array.from(new Set([...curCross, ...s.crossSubjects]));
+                                target.crossSubjects = merged;
+                            }
+                        }
+                    }
+                } catch (_) {}
 
                 // Nguồn E: Đồng nhất ID GVCN trên danh sách lớp với ID giáo viên trong teacherMap (tránh lệch chu_nhiem_id vs user_id)
                 for (const c of classes) {
@@ -8467,6 +8940,10 @@
             }
             if (request && request.action === 'MOBILE_TKB_FETCH_VNEDU_DATA') {
                 fetchTkbVnEduData().then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'MOBILE_FETCH_STAFF_PROFILES') {
+                fetchSchoolStaffHoSoFromVnEdu(request.options || {}).then(sendResponse);
                 return true;
             }
             if (request && request.action === 'CHECK_LBG_APPROVAL_STATUS') {

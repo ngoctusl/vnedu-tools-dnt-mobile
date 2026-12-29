@@ -6722,6 +6722,24 @@ document.addEventListener('DOMContentLoaded', () => {
                     changed = true;
                 }
             }
+            const cAllow = latestLeadershipRoles?.commonAllowances || null;
+            if (cAllow && typeof cAllow === 'object') {
+                if (Number(cAllow.pcUd) > 0 && (autoApplyAll || !Number(schoolConfig.commonPcUd))) {
+                    schoolConfig.commonPcUd = Number(cAllow.pcUd);
+                    if (commonPcUdInput) commonPcUdInput.value = String(cAllow.pcUd);
+                    changed = true;
+                }
+                if (Number(cAllow.pcKv) > 0 && (autoApplyAll || !Number(schoolConfig.commonPcKv))) {
+                    schoolConfig.commonPcKv = Number(cAllow.pcKv);
+                    if (commonPcKvInput) commonPcKvInput.value = String(cAllow.pcKv);
+                    changed = true;
+                }
+                if (Number(cAllow.pcTh) > 0 && (autoApplyAll || !Number(schoolConfig.commonPcTh))) {
+                    schoolConfig.commonPcTh = Number(cAllow.pcTh);
+                    if (commonPcThInput) commonPcThInput.value = String(cAllow.pcTh);
+                    changed = true;
+                }
+            }
 
             const defQuota = Math.max(1, parseFloat(schoolConfig.defaultQuota) || legalDefQuota);
             const numClasses = Math.max(1, parseInt(classCountInput?.value, 10) || autoClasses || 12);

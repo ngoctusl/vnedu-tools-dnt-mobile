@@ -263,10 +263,19 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
           homeroomClassId: hrClass.isNotEmpty
               ? hrClass.first.id
               : (prev?.homeroomClassId ?? ''),
-          mainSubject: prev?.mainSubject ?? '',
+          mainSubject: (prev?.mainSubject.isNotEmpty == true)
+              ? prev!.mainSubject
+              : (m['mainSubject'] ?? '').toString().trim(),
           mainSubSubject: prev?.mainSubSubject ?? '',
           preferredGrades: prev?.preferredGrades ?? const [],
-          crossSubjects: prev?.crossSubjects ?? const [],
+          crossSubjects: (prev?.crossSubjects.isNotEmpty == true)
+              ? prev!.crossSubjects
+              : ((m['crossSubjects'] is List)
+                  ? (m['crossSubjects'] as List)
+                      .map((e) => e.toString().trim())
+                      .where((e) => e.isNotEmpty)
+                      .toList()
+                  : const []),
           isPlaceholder: prev?.isPlaceholder ?? false,
         ));
       }
