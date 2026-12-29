@@ -47,6 +47,7 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
   List<SavedTimetableBatch> _savedBatches = [];
 
   bool _syncing = false;
+  bool _autoBuildingPccm = false;
   bool _solving = false;
   bool _exporting = false;
 
@@ -632,6 +633,31 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
                     ),
                   ),
                 ],
+              ),
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 9),
+                  ),
+                  onPressed: _autoBuildingPccm ? null : _showAutoPccmFromLbgDialog,
+                  icon: _autoBuildingPccm
+                      ? const SizedBox(
+                          width: 15,
+                          height: 15,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.auto_fix_high_rounded, size: 17),
+                  label: Text(
+                    _autoBuildingPccm
+                        ? 'Đang quét LBG nhiều tuần để tạo PCCM...'
+                        : 'Tự tạo PCCM từ LBG nhiều tuần',
+                    style: const TextStyle(
+                        fontSize: 12.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
               ),
               const SizedBox(height: 8),
               // Thanh chọn Học kì / Đợt áp dụng & nút Khung tiết HK1/HK2
@@ -2764,6 +2790,243 @@ class _TimetableBuilderScreenState extends State<TimetableBuilderScreen>
       }
     });
     await _persistDraft();
+  }
+
+  Future<void> _showAutoPccmFromLbgDialog() async {
+    int weekCount = 5;
+    int minConsistent = 2;
+    String scope = _activeTerm.startsWith('hk2')
+        ? 'hk2'
+        : (_activeTerm.startsWith('hk1') ? 'hk1' : 'recent');
+    bool replaceExisting = _assignments.isEmpty;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Tự tạo PCCM từ LBG nhiều tuần'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Quét Lịch báo giảng nhiều tuần của các giáo viên, lấy số tiết đồng thuận (lặp lại ở nhiều tuần) để lọc bỏ dạy thay hoặc tuần nghỉ lễ.',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+                const SizedBox(height: 12),
+                const Text('Phạm vi tuần LBG để quét:',
+                    style:
+                        TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
+                const SizedBox(height: 6),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 4,
+                  children: [
+                    ChoiceChip(
+                      label: const Text('Các tuần gần nhất',
+                          style: TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      selected: scope == 'recent',
+                      onSelected: (_) => setD(() => scope = 'recent'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Học kì 1 (T2–17)',
+                          style: TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      selected: scope == 'hk1',
+                      onSelected: (_) => setD(() => scope = 'hk1'),
+                    ),
+                    ChoiceChip(
+                      label: const Text('Học kì 2 (T20–34)',
+                          style: TextStyle(fontSize: 12)),
+                      visualDensity: VisualDensity.compact,
+                      selected: scope == 'hk2',
+                      onSelected: (_) => setD(() => scope = 'hk2'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Số tuần quét',
+                              style: TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w700)),
+                          _miniStepper(
+                            value: weekCount,
+                            minVal: 3,
+                            maxVal: 8,
+                            onChanged: (v) => setD(() {
+                              weekCount = v;
+                              if (minConsistent > v) minConsistent = v;
+                            }),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text('Trùng tối thiểu',
+                              style: TextStyle(
+                                  fontSize: 12, fontWeight: FontWeight.w700)),
+                          _miniStepper(
+                            value: minConsistent,
+                            minVal: 2,
+                            maxVal: weekCount,
+                            onChanged: (v) => setD(() => minConsistent = v),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                SwitchListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('Thay thế toàn bộ PCCM hiện tại',
+                      style: TextStyle(fontSize: 12.5)),
+                  subtitle: Text(
+                    replaceExisting
+                        ? 'Xóa danh sách PCCM cũ và tạo mới từ LBG'
+                        : 'Giữ PCCM cũ, chỉ thêm các mục chưa có',
+                    style: const TextStyle(fontSize: 11.5),
+                  ),
+                  value: replaceExisting,
+                  onChanged: (v) => setD(() => replaceExisting = v),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Hủy'),
+            ),
+            FilledButton.icon(
+              onPressed: () => Navigator.pop(ctx, true),
+              icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+              label: const Text('Bắt đầu quét'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (confirmed != true) return;
+    await _runAutoPccmFromLbg(
+      weekCount: weekCount,
+      minConsistentWeeks: minConsistent,
+      scope: scope,
+      replaceExisting: replaceExisting,
+    );
+  }
+
+  Future<void> _runAutoPccmFromLbg({
+    required int weekCount,
+    required int minConsistentWeeks,
+    required String scope,
+    required bool replaceExisting,
+  }) async {
+    if (_autoBuildingPccm) return;
+    setState(() => _autoBuildingPccm = true);
+    try {
+      final res = await widget.onBridgeCall('MOBILE_TKB_AUTO_PCCM_FROM_LBG', {
+        'options': {
+          'weekCount': weekCount,
+          'minConsistentWeeks': minConsistentWeeks,
+          'scope': scope,
+          'classes': _classes.map((c) => c.toJson()).toList(),
+          'teachers': _teachers.map((t) => t.toJson()).toList(),
+        },
+      });
+      if (!mounted) return;
+      if (res['ok'] != true) {
+        _toast(
+          (res['error'] ?? 'Không tạo được PCCM từ LBG.').toString(),
+          isError: true,
+        );
+        return;
+      }
+
+      final rawList = (res['assignments'] is List) ? res['assignments'] as List : [];
+      final scannedWeeks = (res['scannedWeeks'] is List)
+          ? (res['scannedWeeks'] as List).map((e) => e.toString()).toList()
+          : <String>[];
+      final scannedTeachers = (res['scannedTeachers'] as num?)?.toInt() ?? 0;
+
+      final built = <TkbAssignment>[];
+      final ts = DateTime.now().millisecondsSinceEpoch;
+      final termKeyForSave = scope == 'hk1'
+          ? 'hk1'
+          : (scope == 'hk2' ? 'hk2' : _activeTerm);
+
+      for (int i = 0; i < rawList.length; i++) {
+        final item = rawList[i];
+        if (item is! Map) continue;
+        final m = Map<String, dynamic>.from(item);
+        final tName = (m['teacherName'] ?? '').toString().trim();
+        final sub = (m['subject'] ?? '').toString().trim();
+        if (tName.isEmpty || sub.isEmpty) continue;
+        final p = ((m['periodsPerWeek'] as num?)?.toInt() ?? 2).clamp(1, 10).toInt();
+        final d = ((m['doublePeriodCount'] as num?)?.toInt() ?? 0).clamp(0, p ~/ 2).toInt();
+        built.add(TkbAssignment(
+          id: 'lbg_${ts}_$i',
+          teacherId: (m['teacherId'] ?? '').toString().trim(),
+          teacherName: tName,
+          subject: sub,
+          subSubject: (m['subSubject'] ?? '').toString().trim(),
+          grade: (m['grade'] ?? '').toString().trim(),
+          classIds: (m['classIds'] is List)
+              ? (m['classIds'] as List).map((e) => e.toString()).toList()
+              : const [],
+          periodsPerWeek: p,
+          periodsByTerm: termKeyForSave != 'all' ? {termKeyForSave: p} : const {},
+          doublePeriodCount: d,
+          preferredSession: (m['preferredSession'] ?? 'any').toString(),
+        ));
+      }
+
+      if (built.isEmpty) {
+        _toast(
+          'Không tìm thấy phân công nào lặp lại đủ $minConsistentWeeks tuần trong LBG.',
+          isError: true,
+        );
+        return;
+      }
+
+      setState(() {
+        if (replaceExisting) {
+          _assignments = built;
+        } else {
+          final existingKeys = _assignments
+              .map((a) =>
+                  '${a.teacherId}|${a.subject.toLowerCase()}|${a.subSubject.toLowerCase()}|${a.grade}|${(List<String>.from(a.classIds)..sort()).join(",")}')
+              .toSet();
+          for (final b in built) {
+            final k =
+                '${b.teacherId}|${b.subject.toLowerCase()}|${b.subSubject.toLowerCase()}|${b.grade}|${(List<String>.from(b.classIds)..sort()).join(",")}';
+            if (!existingKeys.contains(k)) {
+              _assignments.add(b);
+            }
+          }
+        }
+      });
+      await _persistDraft();
+      _toast(
+        'Đã tạo ${built.length} mục PCCM từ ${scannedWeeks.length} tuần LBG '
+        '(${scannedWeeks.join(", ")}) của $scannedTeachers GV.',
+      );
+    } catch (e) {
+      if (mounted) _toast('Lỗi tự tạo PCCM từ LBG: $e', isError: true);
+    } finally {
+      if (mounted) setState(() => _autoBuildingPccm = false);
+    }
   }
 
   Future<void> _showCurriculumTermPresetSheet() async {

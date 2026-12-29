@@ -7798,6 +7798,399 @@
         }
     }
 
+
+    // =========================================================================
+    // TỰ TẠO PCCM TỪ LBG NHIỀU TUẦN (ĐỐI CHIẾU ĐỒNG THUẬN QUA NHIỀU TUẦN)
+    // =========================================================================
+    async function autoBuildPccmFromMultiWeekLbg(options = {}) {
+        try {
+            try {
+                window.postMessage({ type: 'VNEDU_REFRESH_LOGIN_INFO' }, '*');
+                await new Promise(r => setTimeout(r, 300));
+            } catch (_) {}
+
+            const st = await new Promise(resolve =>
+                safeStorageGet(['loginInfo', 'schoolClassesInfo', 'lbgKhdhData', 'dayThayMeta', 'schoolWeeks'], resolve)
+            );
+            const info = { ...(st.loginInfo || {}), ...(latestLoginInfoFromPage || {}) };
+            const uid = String(info.myUserId || info.userId || info.id || '').trim();
+            const token = String(info.myToken || info.token || '').trim();
+            const year = String(info.namHoc || (new Date().getMonth() >= 7 ? new Date().getFullYear() : new Date().getFullYear() - 1)).trim();
+            if (!uid || !token) {
+                return { ok: false, error: 'Chưa có phiên đăng nhập vnEdu. Hãy mở tab vnEdu và tải lại trang trước.' };
+            }
+            const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+                ? window.location.origin
+                : 'https://vnedu.vn';
+
+            const weekCount = Math.max(2, Math.min(8, parseInt(options.weekCount || '5', 10) || 5));
+            const minConsistent = Math.max(1, Math.min(weekCount, parseInt(options.minConsistentWeeks || '2', 10) || 2));
+            const scope = String(options.scope || 'recent').trim(); // 'recent' | 'hk1' | 'hk2'
+
+            // Lấy danh sách lớp & giáo viên (dùng lại fetchTkbVnEduData)
+            const baseData = await fetchTkbVnEduData();
+            const classes = (Array.isArray(options.classes) && options.classes.length > 0)
+                ? options.classes
+                : (baseData.classes || []);
+            const teachers = (Array.isArray(options.teachers) && options.teachers.length > 0)
+                ? options.teachers
+                : (baseData.teachers || []);
+
+            if (teachers.length === 0) {
+                return { ok: false, error: 'Không tìm thấy danh sách giáo viên trên vnEdu để quét LBG.' };
+            }
+
+            const firstKhoi = parseInt(String(classes[0]?.grade || '6'), 10) || 6;
+            let capHoc = firstKhoi >= 10 ? '3' : (firstKhoi <= 5 ? '1' : '2');
+            try {
+                const qsCap = new URLSearchParams({
+                    call: 'edu.lich_bao_giang.getCapHoc2',
+                    namHoc: year,
+                    _dc: String(Date.now()),
+                    my_user_id: uid,
+                    app_nam_hoc: year,
+                    my_token: token
+                }).toString();
+                const rc = await fetch(`${origin}/v5/?${qsCap}`, { credentials: 'include' });
+                if (rc.ok) {
+                    const dc = JSON.parse((await rc.text()).trim());
+                    const arrC = Array.isArray(dc) ? dc : (dc?.data || findFirstObjectArray(dc) || []);
+                    if (arrC.length > 0) {
+                        const cid = String(arrC[0]?.id ?? arrC[0]?.cap_hoc ?? arrC[0]?.value ?? '').trim();
+                        if (/^[1-4]$/.test(cid)) capHoc = cid;
+                    }
+                }
+            } catch (_) {}
+
+            // Xác định danh sách tuần học & chọn các tuần đại diện
+            let schoolWeeks = [];
+            try {
+                schoolWeeks = await fetchSchoolWeeksFromVnEdu(info, false);
+            } catch (_) {}
+            let currentWeek = 10;
+            try {
+                currentWeek = await fetchCurrentWeekFromVnEdu(origin, token, year, schoolWeeks, st.lbgKhdhData?.lessons || []);
+            } catch (_) {}
+            if (!currentWeek || currentWeek < 2) currentWeek = 10;
+
+            const allWeekNums = (Array.isArray(schoolWeeks) && schoolWeeks.length > 0)
+                ? schoolWeeks.map(w => parseInt(String(w.tuan || w.week || w.id || '0'), 10)).filter(n => n >= 1 && n <= 37)
+                : Array.from({ length: 35 }, (_, idx) => idx + 1);
+            const uniqueWeeks = Array.from(new Set(allWeekNums)).sort((a, b) => a - b);
+
+            let candidateWeeks = [];
+            if (scope === 'hk1') {
+                // Ưu tiên các tuần ổn định HK1 (tránh tuần 1 & tuần thi 18)
+                const hk1 = uniqueWeeks.filter(w => w >= 2 && w <= 17 && w <= Math.max(currentWeek, 6));
+                const pool = hk1.length >= 2 ? hk1 : uniqueWeeks.filter(w => w >= 1 && w <= 18);
+                candidateWeeks = pool.slice(-weekCount);
+            } else if (scope === 'hk2') {
+                const hk2 = uniqueWeeks.filter(w => w >= 20 && w <= 34 && w <= Math.max(currentWeek, 24));
+                const pool = hk2.length >= 2 ? hk2 : uniqueWeeks.filter(w => w >= 19 && w <= 35);
+                candidateWeeks = pool.slice(-weekCount);
+            } else {
+                // Các tuần gần nhất tính tới tuần hiện tại (lùi lại weekCount tuần)
+                const upto = uniqueWeeks.filter(w => w <= currentWeek);
+                candidateWeeks = (upto.length >= 2 ? upto : uniqueWeeks).slice(-weekCount);
+            }
+            if (candidateWeeks.length === 0) candidateWeeks = [2, 3, 4, 5, 6].slice(0, weekCount);
+
+            // Map lớp theo tên chuẩn hóa -> class object
+            const classByNorm = new Map();
+            const classesByGrade = new Map();
+            for (const c of classes) {
+                const cName = String(c.name || c.tenLop || '').trim();
+                const cId = String(c.id || cName).trim();
+                const cGrade = String(c.grade || '').trim();
+                if (!cName) continue;
+                const norm = cName.toUpperCase().replace(/\s+/g, '');
+                classByNorm.set(norm, { id: cId, name: cName, grade: cGrade });
+                if (cGrade) {
+                    if (!classesByGrade.has(cGrade)) classesByGrade.set(cGrade, new Set());
+                    classesByGrade.get(cGrade).add(cId);
+                }
+            }
+
+            // Chuẩn hóa môn + tách phân môn tích hợp
+            const normalizeSubjectAndSub = (rawMon) => {
+                const m = String(rawMon || '').replace(/\s+/g, ' ').trim();
+                if (!m) return null;
+                const low = m.toLowerCase();
+                if (low.includes('chào cờ') || low.includes('dưới cờ') || low === 'shl' || low.includes('sinh hoạt lớp') || low.includes('sinh hoạt tập thể')) {
+                    return null; // Tiết cố định GVCN
+                }
+                if (low === 'vật lí' || low === 'vật lý' || low.includes('khtn (lí)') || low.includes('khtn - lí') || low.includes('khtn(lí)') || low.includes('khtn-lí') || low.includes('khtn (vật')) {
+                    return { subject: 'Khoa học tự nhiên', subSubject: 'Vật lí' };
+                }
+                if (low === 'hóa học' || low === 'hoá học' || low.includes('khtn (hóa)') || low.includes('khtn - hóa') || low.includes('khtn(hóa)') || low.includes('khtn (hoá)')) {
+                    return { subject: 'Khoa học tự nhiên', subSubject: 'Hóa học' };
+                }
+                if (low === 'sinh học' || low.includes('khtn (sinh)') || low.includes('khtn - sinh') || low.includes('khtn(sinh)')) {
+                    return { subject: 'Khoa học tự nhiên', subSubject: 'Sinh học' };
+                }
+                if (low === 'lịch sử' || low.includes('ls&đl (sử)') || low.includes('sử - địa (sử)')) {
+                    return { subject: 'Lịch sử và Địa lí', subSubject: 'Lịch sử' };
+                }
+                if (low === 'địa lí' || low === 'địa lý' || low.includes('ls&đl (địa)') || low.includes('sử - địa (địa)')) {
+                    return { subject: 'Lịch sử và Địa lí', subSubject: 'Địa lí' };
+                }
+                if (low === 'âm nhạc' || low.includes('nghệ thuật (âm nhạc)')) {
+                    return { subject: 'Nghệ thuật', subSubject: 'Âm nhạc' };
+                }
+                if (low === 'mĩ thuật' || low === 'mỹ thuật' || low.includes('nghệ thuật (mĩ thuật)') || low.includes('nghệ thuật (mỹ thuật)')) {
+                    return { subject: 'Nghệ thuật', subSubject: 'Mĩ thuật' };
+                }
+                if (low.includes('toán')) return { subject: 'Toán', subSubject: '' };
+                if (low.includes('ngữ văn') || low === 'văn') return { subject: 'Ngữ văn', subSubject: '' };
+                if (low.includes('tiếng anh') || low === 'anh' || low.includes('ngoại ngữ')) return { subject: 'Tiếng Anh', subSubject: '' };
+                if (low.includes('khoa học tự nhiên') || low === 'khtn') return { subject: 'Khoa học tự nhiên', subSubject: '' };
+                if ((low.includes('lịch sử') && low.includes('địa')) || low === 'ls&đl' || low === 'ls-đl') return { subject: 'Lịch sử và Địa lí', subSubject: '' };
+                if (low === 'gdcd' || low.includes('giáo dục công dân')) return { subject: 'GDCD', subSubject: '' };
+                if (low.includes('tin học') || low === 'tin') return { subject: 'Tin học', subSubject: '' };
+                if (low.includes('công nghệ')) return { subject: 'Công nghệ', subSubject: '' };
+                if (low.includes('thể dục') || low.includes('giáo dục thể chất') || low === 'gdtc') return { subject: 'Giáo dục thể chất', subSubject: '' };
+                if (low.includes('địa phương') || low === 'gdđp') return { subject: 'Nội dung GD địa phương', subSubject: '' };
+                if (low.includes('trải nghiệm') || low.startsWith('hđtn')) return { subject: 'Hoạt động trải nghiệm', subSubject: 'Chủ đề' };
+                return { subject: m, subSubject: '' };
+            };
+
+            // Thăm dò 1 GV ở tuần đầu để chọn HTML hay Excel nhanh nhất
+            let preferExcel = false;
+            try {
+                const probe = await fetchTeacherWeekLbgSmart(origin, token, uid, year, capHoc, teachers[0], candidateWeeks[candidateWeeks.length - 1], schoolWeeks, false);
+                if (probe && probe.source === 'excel') preferExcel = true;
+            } catch (_) {}
+
+            // Tạo danh sách task (teacher, week) và chạy song song với worker pool 15 luồng
+            const tasks = [];
+            for (const gv of teachers) {
+                for (const w of candidateWeeks) {
+                    tasks.push({ gv, w });
+                }
+            }
+
+            // statsMap: key = `${gvId}|${subject}|${subSubject}|${classId}` -> { gv, subject, subSubject, cls, weekCounts: Map<week, count>, weekDoubles: Map<week, pairs>, morning: 0, afternoon: 0 }
+            const statsMap = new Map();
+            const activeWeeksFound = new Set();
+            const activeTeachersFound = new Set();
+
+            await runWithConcurrency(tasks, 15, async ({ gv, w }) => {
+                let parsed = null;
+                try {
+                    parsed = await fetchTeacherWeekLbgSmart(origin, token, uid, year, capHoc, gv, w, schoolWeeks, preferExcel);
+                } catch (_) {}
+                if (!parsed || !Array.isArray(parsed.lessons) || parsed.lessons.length === 0) return;
+
+                activeWeeksFound.add(w);
+                activeTeachersFound.add(String(gv.id));
+
+                // Gom tiết trong tuần w của GV này theo (subject, subSubject, classId)
+                const weekBuckets = new Map();
+                for (const les of parsed.lessons) {
+                    const tenBaiLow = String(les.tenBai || '').toLowerCase();
+                    if (tenBaiLow.includes('nghỉ lễ') || tenBaiLow.includes('nghỉ tết') || tenBaiLow.includes('dạy thay')) continue;
+
+                    const normSub = normalizeSubjectAndSub(les.mon);
+                    if (!normSub) continue;
+
+                    const lopRaw = String(les.lop || '').trim();
+                    if (!lopRaw) continue;
+                    const lopNorm = lopRaw.toUpperCase().replace(/\s+/g, '');
+                    let clsObj = classByNorm.get(lopNorm);
+                    if (!clsObj) {
+                        const mg = lopRaw.match(/\d+/);
+                        clsObj = { id: lopNorm, name: lopRaw, grade: mg ? mg[0] : '' };
+                    }
+
+                    const k = `${gv.id}|${normSub.subject}|${normSub.subSubject}|${clsObj.id}`;
+                    if (!weekBuckets.has(k)) {
+                        weekBuckets.set(k, {
+                            gv,
+                            subject: normSub.subject,
+                            subSubject: normSub.subSubject,
+                            cls: clsObj,
+                            slots: [],
+                            morning: 0,
+                            afternoon: 0
+                        });
+                    }
+                    const b = weekBuckets.get(k);
+                    b.slots.push({ thu: les.thuNum || 2, buoi: les.buoiKey || 'sang', tiet: les.tiet || 1 });
+                    if (les.buoiKey === 'chieu') b.afternoon++;
+                    else b.morning++;
+                }
+
+                for (const [k, b] of weekBuckets.entries()) {
+                    if (!statsMap.has(k)) {
+                        statsMap.set(k, {
+                            gv: b.gv,
+                            subject: b.subject,
+                            subSubject: b.subSubject,
+                            cls: b.cls,
+                            weekCounts: new Map(),
+                            weekDoubles: new Map(),
+                            morning: 0,
+                            afternoon: 0
+                        });
+                    }
+                    const stItem = statsMap.get(k);
+                    stItem.weekCounts.set(w, b.slots.length);
+                    stItem.morning += b.morning;
+                    stItem.afternoon += b.afternoon;
+
+                    // Đếm số cặp tiết liền nhau (tiết đôi) trong cùng ngày & cùng buổi
+                    const byDaySess = new Map();
+                    for (const sl of b.slots) {
+                        const dsk = `${sl.thu}_${sl.buoi}`;
+                        if (!byDaySess.has(dsk)) byDaySess.set(dsk, []);
+                        byDaySess.get(dsk).push(sl.tiet);
+                    }
+                    let dPairs = 0;
+                    for (const arrT of byDaySess.values()) {
+                        const sortedT = Array.from(new Set(arrT)).sort((a, b2) => a - b2);
+                        let i2 = 0;
+                        while (i2 + 1 < sortedT.length) {
+                            if (sortedT[i2 + 1] === sortedT[i2] + 1) {
+                                dPairs++;
+                                i2 += 2;
+                            } else {
+                                i2++;
+                            }
+                        }
+                    }
+                    stItem.weekDoubles.set(w, dPairs);
+                }
+            });
+
+            if (statsMap.size === 0) {
+                return {
+                    ok: false,
+                    error: `Không đọc được dữ liệu LBG nào ở các tuần ${candidateWeeks.join(', ')}. Hãy kiểm tra các GV đã nộp LBG trên vnEdu chưa.`
+                };
+            }
+
+            // Nếu thực tế chỉ có 1 tuần có dữ liệu thì nới minConsistent xuống 1
+            const effectiveMinWeeks = activeWeeksFound.size < minConsistent ? 1 : minConsistent;
+
+            // Tính đồng thuận (mode) số tiết/tuần và số cặp tiết đôi qua nhiều tuần
+            const confirmedPerClass = [];
+            let droppedLowConfidence = 0;
+            for (const item of statsMap.values()) {
+                const counts = Array.from(item.weekCounts.values());
+                if (counts.length < effectiveMinWeeks) {
+                    droppedLowConfidence++;
+                    continue;
+                }
+                // Tìm số tiết xuất hiện ở nhiều tuần nhất (mode); nếu hòa ưu tiên số tiết cao hơn (do tuần nghỉ lễ làm giảm tiết)
+                const freq = new Map();
+                for (const c of counts) freq.set(c, (freq.get(c) || 0) + 1);
+                let bestCount = counts[0];
+                let bestFreq = 0;
+                for (const [cnt, f] of freq.entries()) {
+                    if (f > bestFreq || (f === bestFreq && cnt > bestCount)) {
+                        bestFreq = f;
+                        bestCount = cnt;
+                    }
+                }
+                // Đảm bảo có ít nhất effectiveMinWeeks tuần trùng khớp (hoặc nếu chỉ có 2 tuần khác nhau nhẹ thì vẫn lấy mode khi counts.length >= effectiveMinWeeks)
+                if (bestFreq < effectiveMinWeeks && activeWeeksFound.size >= effectiveMinWeeks + 1) {
+                    // Kiểm tra xem phần lớn tuần có >= 1 tiết không (chấp nhận nếu xuất hiện >= effectiveMinWeeks + 1 tuần)
+                    if (counts.length < effectiveMinWeeks + 1) {
+                        droppedLowConfidence++;
+                        continue;
+                    }
+                }
+
+                // Tính số cặp tiết đôi đồng thuận
+                const dCounts = Array.from(item.weekDoubles.values());
+                const dPositiveWeeks = dCounts.filter(x => x > 0).length;
+                let doublePeriodCount = 0;
+                if (dPositiveWeeks >= effectiveMinWeeks) {
+                    const dfreq = new Map();
+                    for (const dc of dCounts.filter(x => x > 0)) dfreq.set(dc, (dfreq.get(dc) || 0) + 1);
+                    let bestD = 0, bestDF = 0;
+                    for (const [dc, f] of dfreq.entries()) {
+                        if (f > bestDF || (f === bestDF && dc > bestD)) {
+                            bestDF = f;
+                            bestD = dc;
+                        }
+                    }
+                    doublePeriodCount = Math.min(bestD, Math.floor(bestCount / 2));
+                }
+
+                let preferredSession = 'any';
+                if (item.morning > 0 && item.afternoon === 0 && counts.length >= 2) preferredSession = 'morning';
+                else if (item.afternoon > 0 && item.morning === 0 && counts.length >= 2) preferredSession = 'afternoon';
+
+                confirmedPerClass.push({
+                    teacherId: String(item.gv.id),
+                    teacherName: String(item.gv.name),
+                    subject: item.subject,
+                    subSubject: item.subSubject,
+                    grade: item.cls.grade || '',
+                    classId: item.cls.id,
+                    periodsPerWeek: Math.max(1, Math.min(10, bestCount)),
+                    doublePeriodCount,
+                    preferredSession,
+                    consistentWeeks: bestFreq,
+                    appearedWeeks: counts.length
+                });
+            }
+
+            // Gom các lớp cùng (teacher, subject, subSubject, grade, periodsPerWeek, doublePeriodCount) thành 1 mục PCCM gọn gàng
+            const grouped = new Map();
+            for (const r of confirmedPerClass) {
+                const gk = `${r.teacherId}|${r.subject}|${r.subSubject}|${r.grade}|${r.periodsPerWeek}|${r.doublePeriodCount}`;
+                if (!grouped.has(gk)) {
+                    grouped.set(gk, {
+                        teacherId: r.teacherId,
+                        teacherName: r.teacherName,
+                        subject: r.subject,
+                        subSubject: r.subSubject,
+                        grade: r.grade,
+                        classIds: [],
+                        periodsPerWeek: r.periodsPerWeek,
+                        doublePeriodCount: r.doublePeriodCount,
+                        preferredSession: r.preferredSession
+                    });
+                }
+                const g = grouped.get(gk);
+                if (!g.classIds.includes(r.classId)) g.classIds.push(r.classId);
+                if (g.preferredSession !== r.preferredSession) g.preferredSession = 'any';
+            }
+
+            // Nếu 1 mục phủ đủ 100% lớp của khối đó -> để classIds = [] (áp dụng cả khối!)
+            const assignments = [];
+            for (const g of grouped.values()) {
+                if (g.grade && classesByGrade.has(g.grade)) {
+                    const allInGrade = classesByGrade.get(g.grade);
+                    if (allInGrade.size >= 2 && g.classIds.length === allInGrade.size && g.classIds.every(id => allInGrade.has(id))) {
+                        g.classIds = [];
+                    }
+                }
+                assignments.push(g);
+            }
+
+            assignments.sort((a, b) =>
+                a.teacherName.localeCompare(b.teacherName, 'vi') ||
+                a.subject.localeCompare(b.subject, 'vi') ||
+                a.grade.localeCompare(b.grade)
+            );
+
+            return {
+                ok: true,
+                assignments,
+                scannedTeachers: activeTeachersFound.size,
+                totalTeachers: teachers.length,
+                scannedWeeks: Array.from(activeWeeksFound).sort((a, b) => a - b),
+                requestedWeeks: candidateWeeks,
+                droppedLowConfidence
+            };
+        } catch (err) {
+            return { ok: false, error: err && err.message ? err.message : String(err) };
+        }
+    }
+
         chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
             if (request && request.action === 'REFRESH_LOGIN_INFO') {
                 hasAutoFetchedClassesThisLoad = false;
@@ -7821,6 +8214,10 @@
             }
             if (request && request.action === 'FIND_SUBSTITUTE_TEACHERS') {
                 findSubstituteTeachersFromVnEdu(request.options || {}).then(sendResponse);
+                return true;
+            }
+            if (request && request.action === 'MOBILE_TKB_AUTO_PCCM_FROM_LBG') {
+                autoBuildPccmFromMultiWeekLbg(request.options || {}).then(sendResponse);
                 return true;
             }
             if (request && request.action === 'MOBILE_TKB_FETCH_VNEDU_DATA') {
