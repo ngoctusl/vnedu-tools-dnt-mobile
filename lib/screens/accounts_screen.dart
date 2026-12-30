@@ -1201,7 +1201,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                           size: 17, color: cs.primary),
                       const SizedBox(width: 6),
                       const Text(
-                        'Độ sáng & chống loá:',
+                        'Độ rực rỡ chủ đề VIP:',
                         style: TextStyle(
                             fontSize: 13.5, fontWeight: FontWeight.w700),
                       ),
@@ -1284,6 +1284,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                   SizedBox(
                     width: double.infinity,
                     child: SegmentedButton<double>(
+                      showSelectedIcon: false,
                       segments: const [
                         ButtonSegment<double>(
                           value: 0.90,
