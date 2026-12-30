@@ -1,7 +1,7 @@
 name: vnedu_tools_dnt
 description: Ứng dụng di động VnEdu Tools - DNT (Android & iOS) tích hợp tự động đăng nhập SSO, tự vào khu vực Giáo viên, báo thức tiết dạy giọng nói tiếng Việt và bộ công cụ tự động hóa vnEdu.
 publish_to: 'none'
-version: 1.5.346+464
+version: 1.5.347+465
 
 environment:
   sdk: '>=3.4.0 <4.0.0'
@@ -24,13 +24,7 @@ dev_dependencies:
   flutter_test:
     sdk: flutter
   flutter_lints: ^5.0.0
-  flutter_launcher_icons: ^0.14.2
 
-flutter_launcher_icons:
-  android: true
-  ios: false
-  image_path: "assets/extension/images/icon128.png"
-  remove_alpha_ios: true
 
 flutter:
   uses-material-design: true

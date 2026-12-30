@@ -35,10 +35,8 @@ jobs:
         run: |
           VER=$(grep -E '^version:' pubspec.yaml | head -n1 | sed -E 's/^version:\s*([^+[:space:]]+).*/\1/')
           PUB_HASH=$(grep -vE '^version:' pubspec.yaml | sha256sum | cut -d' ' -f1)
-          GRADLE_HASH=$( (grep -vE '^version:' pubspec.yaml; grep -E 'implementation\(|compileSdk|targetSdk|minSdk|kotlin|gradle' scripts/configure_platforms.py || true) | sha256sum | cut -d' ' -f1 )
           echo "version=$VER" >> "$GITHUB_OUTPUT"
           echo "pub_hash=$PUB_HASH" >> "$GITHUB_OUTPUT"
-          echo "gradle_hash=$GRADLE_HASH" >> "$GITHUB_OUTPUT"
           echo "Detected version: v$VER"
 
       - name: Setup Java 17
@@ -47,23 +45,18 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Gradle (Turbo cache & build-cache)
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: false
+
       - name: Cache Pub packages
         uses: actions/cache@v4
         with:
           path: ~/.pub-cache
-          key: ${{ runner.os }}-pub-v1-${{ steps.meta.outputs.pub_hash }}
+          key: ${{ runner.os }}-pub-v2-${{ steps.meta.outputs.pub_hash }}
           restore-keys: |
-            ${{ runner.os }}-pub-v1-
-
-      - name: Cache Gradle packages
-        uses: actions/cache@v4
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: ${{ runner.os }}-gradle-v1-${{ steps.meta.outputs.gradle_hash }}
-          restore-keys: |
-            ${{ runner.os }}-gradle-v1-
+            ${{ runner.os }}-pub-v2-
 
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
@@ -71,17 +64,51 @@ jobs:
           channel: 'stable'
           cache: true
 
-      - name: Generate Android platform files
-        run: flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=android .
+      - name: Read Flutter SDK version key
+        id: flutter_meta
+        run: |
+          SDK_HASH=$(flutter --version --machine | sha256sum | cut -d' ' -f1)
+          echo "sdk_hash=$SDK_HASH" >> "$GITHUB_OUTPUT"
+          echo "Flutter SDK hash: $SDK_HASH"
+
+      - name: Cache Android Gradle skeleton (skip flutter create on hit)
+        id: gradle_skel
+        uses: actions/cache@v4
+        with:
+          path: .android-gradle-skeleton
+          key: ${{ runner.os }}-android-skel-v1-${{ steps.flutter_meta.outputs.sdk_hash }}
+
+      - name: Generate Android Gradle skeleton (cache miss only)
+        if: steps.gradle_skel.outputs.cache-hit != 'true'
+        run: |
+          rm -rf /tmp/dnt_skel .android-gradle-skeleton
+          mkdir -p /tmp/dnt_skel .android-gradle-skeleton/app/src
+          flutter create --org vn.dnt.vnedutools --project-name vnedu_tools_dnt --platforms=android /tmp/dnt_skel
+          cp -a /tmp/dnt_skel/android/build.gradle* .android-gradle-skeleton/
+          cp -a /tmp/dnt_skel/android/settings.gradle* .android-gradle-skeleton/
+          cp -a /tmp/dnt_skel/android/gradlew* .android-gradle-skeleton/
+          cp -a /tmp/dnt_skel/android/gradle .android-gradle-skeleton/
+          cp -a /tmp/dnt_skel/android/app/build.gradle* .android-gradle-skeleton/app/
+          [ -d /tmp/dnt_skel/android/app/src/debug ] && cp -a /tmp/dnt_skel/android/app/src/debug .android-gradle-skeleton/app/src/
+          [ -d /tmp/dnt_skel/android/app/src/profile ] && cp -a /tmp/dnt_skel/android/app/src/profile .android-gradle-skeleton/app/src/
+          rm -rf /tmp/dnt_skel
+
+      - name: Apply cached Android Gradle skeleton
+        run: |
+          cp -a .android-gradle-skeleton/build.gradle* android/
+          cp -a .android-gradle-skeleton/settings.gradle* android/
+          cp -a .android-gradle-skeleton/gradlew* android/
+          cp -a .android-gradle-skeleton/gradle android/
+          cp -a .android-gradle-skeleton/app/build.gradle* android/app/
+          [ -d .android-gradle-skeleton/app/src/debug ] && cp -a .android-gradle-skeleton/app/src/debug android/app/src/
+          [ -d .android-gradle-skeleton/app/src/profile ] && cp -a .android-gradle-skeleton/app/src/profile android/app/src/
+          chmod +x android/gradlew
 
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Configure Android & sync version
+      - name: Configure Android Gradle & sync version
         run: python3 scripts/configure_platforms.py
-
-      - name: Generate app icons
-        run: dart run flutter_launcher_icons
 
       - name: Build Android Release APK
         run: |
@@ -116,7 +143,7 @@ jobs:
           VER="${{ steps.meta.outputs.version }}"
           TAG="v${VER}"
           APK_NAME="VnEduToolsDNT-v${VER}-Android.apk"
-          NOTES="- Tối ưu gói cài đặt Android 64-bit (arm64-v8a) giúp giảm hơn một nửa dung lượng tải về.
+          NOTES="- Tối ưu gói cài đặt Android 64-bit (arm64-v8a) và tăng tốc quy trình build Release.
           - Cải thiện hiệu năng, sửa lỗi và nâng cao độ ổn định của ứng dụng."
 
           for attempt in 1 2 3; do

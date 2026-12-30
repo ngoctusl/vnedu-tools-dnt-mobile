@@ -6,7 +6,12 @@
 .pub-cache/
 .pub/
 build/
-android/
+.android-gradle-skeleton/
+android/.gradle/
+android/local.properties
+android/captures/
+android/build/
+android/app/build/
 ios/
 macos/
 linux/
