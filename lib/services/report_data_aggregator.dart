@@ -1521,17 +1521,14 @@ class ReportDataAggregator {
             heading: 'I. CÔNG TÁC CHUẨN BỊ VÀ TỔ CHỨC LỄ KHAI GIẢNG',
             phraseCategoryKey: 'pho_cap_tuyen_sinh',
             body:
-                '- Nhà trường đã hoàn thành vệ sinh khuôn viên, tu sửa cơ sở vật chất, trang trí khánh tiết và tổ chức Lễ Khai giảng trang trọng, an toàn, tạo không khí phấn khởi cho giáo viên và học sinh.
-- Công tác vận động học sinh ra lớp và đảm bảo sách giáo khoa, đồ dùng học tập: ......',
+                '- Nhà trường đã hoàn thành vệ sinh khuôn viên, tu sửa cơ sở vật chất, trang trí khánh tiết và tổ chức Lễ Khai giảng trang trọng, an toàn, tạo không khí phấn khởi cho giáo viên và học sinh.\n- Công tác vận động học sinh ra lớp và đảm bảo sách giáo khoa, đồ dùng học tập: ......',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. QUY MÔ TRƯỜNG LỚP, SĨ SỐ VÀ ĐỘI NGŨ ĐẦU NĂM HỌC',
             phraseCategoryKey: 'quy_mo_si_so',
             body:
-                '- $hsSummary
-- $staffSummary
-- Đã hoàn tất phân công chuyên môn, ban hành Thời khóa biểu chính thức và ổn định nền nếp dạy học từ tuần đầu tiên.',
+                '- $hsSummary\n- $staffSummary\n- Đã hoàn tất phân công chuyên môn, ban hành Thời khóa biểu chính thức và ổn định nền nếp dạy học từ tuần đầu tiên.',
             tables: enrollTable != null ? [enrollTable] : const [],
           ),
           ReportSectionDraft(
@@ -1539,8 +1536,7 @@ class ReportDataAggregator {
             heading: 'III. KHÓ KHĂN VÀ KIẾN NGHỊ ĐẦU NĂM HỌC',
             phraseCategoryKey: 'kien_nghi_de_xuat',
             body:
-                '- Khó khăn về đội ngũ / cơ sở vật chất / thiết bị dạy học: ......
-- Kiến nghị, đề xuất với cấp trên: ......',
+                '- Khó khăn về đội ngũ / cơ sở vật chất / thiết bị dạy học: ......\n- Kiến nghị, đề xuất với cấp trên: ......',
           ),
         ];
 
@@ -1557,9 +1553,7 @@ class ReportDataAggregator {
             heading: 'I. QUY MÔ HỌC SINH BÁN TRÚ VÀ ĐỐI TƯỢNG HƯỞNG CHÍNH SÁCH',
             phraseCategoryKey: 'ban_tru_chinh_sach',
             body:
-                '- $hsSummary
-- Số học sinh dân tộc thiểu số: ${snap.totalStudents > 0 ? "$totalEthnic em" : "...... em"}; Số học sinh ở bán trú tại trường: ${snap.totalStudents > 0 ? "$totalBoarding em" : "...... em"}.
-- Công tác rà soát, lập danh sách đề nghị hưởng chế độ tiền ăn, nhà ở, gạo và chi phí học tập được thực hiện công khai, đúng đối tượng.',
+                '- $hsSummary\n- Số học sinh dân tộc thiểu số: ${snap.totalStudents > 0 ? "$totalEthnic em" : "...... em"}; Số học sinh ở bán trú tại trường: ${snap.totalStudents > 0 ? "$totalBoarding em" : "...... em"}.\n- Công tác rà soát, lập danh sách đề nghị hưởng chế độ tiền ăn, nhà ở, gạo và chi phí học tập được thực hiện công khai, đúng đối tượng.',
             tables: enrollTable != null ? [enrollTable] : const [],
           ),
           ReportSectionDraft(
@@ -1567,16 +1561,14 @@ class ReportDataAggregator {
             heading: 'II. CÔNG TÁC QUẢN LÝ NUÔI DƯỠNG, ATTP VÀ TỰ HỌC BUỔI TỐI',
             phraseCategoryKey: 'ban_tru_chinh_sach',
             body:
-                '- Bếp ăn tập thể thực hiện nghiêm quy trình bếp một chiều, kiểm thực 3 bước, lưu mẫu thức ăn 24 giờ và công khai thực đơn hằng ngày; không để xảy ra ngộ độc thực phẩm.
-- Duy trì phân công giáo viên trực quản lý khu bán trú, hướng dẫn học sinh tự học buổi tối và rèn luyện kỹ năng sống.',
+                '- Bếp ăn tập thể thực hiện nghiêm quy trình bếp một chiều, kiểm thực 3 bước, lưu mẫu thức ăn 24 giờ và công khai thực đơn hằng ngày; không để xảy ra ngộ độc thực phẩm.\n- Duy trì phân công giáo viên trực quản lý khu bán trú, hướng dẫn học sinh tự học buổi tối và rèn luyện kỹ năng sống.',
           ),
           ReportSectionDraft(
             id: 'sec_3',
             heading: 'III. TỒN TẠI VÀ KIẾN NGHỊ',
             phraseCategoryKey: 'kien_nghi_de_xuat',
             body:
-                '- Khó khăn về nhà ở bán trú, nước sinh hoạt, trang thiết bị bếp ăn: ......
-- Kiến nghị: ......',
+                '- Khó khăn về nhà ở bán trú, nước sinh hoạt, trang thiết bị bếp ăn: ......\n- Kiến nghị: ......',
           ),
         ];
 
@@ -1587,9 +1579,7 @@ class ReportDataAggregator {
             heading: 'I. KẾT QUẢ ĐIỀU TRA VÀ HUY ĐỘNG ĐỐI TƯỢNG PHỔ CẬP',
             phraseCategoryKey: 'pho_cap_tuyen_sinh',
             body:
-                '- $hsSummary
-- Số trẻ trong độ tuổi phổ cập trên địa bàn: ......; Số huy động ra lớp: ...... (đạt ......%).
-- Tỷ lệ học sinh hoàn thành chương trình / tốt nghiệp THCS đạt: ......%; Tỷ lệ thanh thiếu niên 15-18 tuổi có bằng tốt nghiệp THCS đạt: ......%.',
+                '- $hsSummary\n- Số trẻ trong độ tuổi phổ cập trên địa bàn: ......; Số huy động ra lớp: ...... (đạt ......%).\n- Tỷ lệ học sinh hoàn thành chương trình / tốt nghiệp THCS đạt: ......%; Tỷ lệ thanh thiếu niên 15-18 tuổi có bằng tốt nghiệp THCS đạt: ......%.',
             tables: enrollTable != null ? [enrollTable] : const [],
           ),
           ReportSectionDraft(
@@ -1597,8 +1587,7 @@ class ReportDataAggregator {
             heading: 'II. CÔNG TÁC CẬP NHẬT HỒ SƠ PHỔ CẬP VÀ GIẢI PHÁP DUY TRÌ',
             phraseCategoryKey: 'quy_mo_si_so',
             body:
-                '- Cập nhật đầy đủ phiếu điều tra và số liệu lên hệ thống phần mềm Phổ cập giáo dục - Xóa mù chữ khớp với CSDL ngành.
-- Phối hợp chặt chẽ với UBND xã, các thôn/bản vận động học sinh có nguy cơ nghỉ học tiếp tục đến trường.',
+                '- Cập nhật đầy đủ phiếu điều tra và số liệu lên hệ thống phần mềm Phổ cập giáo dục - Xóa mù chữ khớp với CSDL ngành.\n- Phối hợp chặt chẽ với UBND xã, các thôn/bản vận động học sinh có nguy cơ nghỉ học tiếp tục đến trường.',
           ),
         ];
 
@@ -1609,19 +1598,14 @@ class ReportDataAggregator {
             heading: 'I. KẾT QUẢ THỰC HIỆN KẾ HOẠCH KIỂM TRA NỘI BỘ',
             phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
             body:
-                '- Kiểm tra toàn diện hoạt động sư phạm nhà giáo: ...... đồng chí (Xếp loại Tốt: ......; Khá: ......; Đạt: ......).
-- Kiểm tra chuyên đề hồ sơ chuyên môn, giáo án điện tử, lịch báo giảng và sổ đầu bài:
-$kySoSummary
-- Kiểm tra công tác tài chính, tài sản, thư viện, thiết bị và bán trú: ......',
+                '- Kiểm tra toàn diện hoạt động sư phạm nhà giáo: ...... đồng chí (Xếp loại Tốt: ......; Khá: ......; Đạt: ......).\n- Kiểm tra chuyên đề hồ sơ chuyên môn, giáo án điện tử, lịch báo giảng và sổ đầu bài:\n$kySoSummary\n- Kiểm tra công tác tài chính, tài sản, thư viện, thiết bị và bán trú: ......',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. NHẬN XÉT, XỬ LÝ SAU KIỂM TRA VÀ KẾ HOẠCH TIẾP THEO',
             phraseCategoryKey: 'ton_tai_han_che',
             body:
-                '- Ưu điểm nổi bật: ......
-- Tồn tại đã yêu cầu khắc phục và thời hạn hoàn thành: ......
-- Trọng tâm kiểm tra nội bộ kỳ tới: ......',
+                '- Ưu điểm nổi bật: ......\n- Tồn tại đã yêu cầu khắc phục và thời hạn hoàn thành: ......\n- Trọng tâm kiểm tra nội bộ kỳ tới: ......',
           ),
         ];
 
@@ -1632,9 +1616,7 @@ $kySoSummary
             heading: 'I. CÔNG TÁC CHUẨN BỊ, RA ĐỀ VÀ COI THI, CHẤM THI',
             phraseCategoryKey: 'chuyen_mon_day_hoc',
             body:
-                '- Nhà trường đã ban hành Quyết định thành lập Hội đồng ra đề, coi thi, chấm thi; phổ biến quy chế đầy đủ tới 100% cán bộ, giáo viên và học sinh.
-- Đề kiểm tra được xây dựng đúng ma trận, bản đặc tả theo Thông tư 22/2021/TT-BGDĐT, bảo mật tuyệt đối.
-- Số phòng thi: ...... phòng; Tổng số thí sinh dự thi: ...... / ...... (vắng: ......, lý do: ......). Quá trình coi thi diễn ra nghiêm túc, an toàn, không có trường hợp vi phạm quy chế.',
+                '- Nhà trường đã ban hành Quyết định thành lập Hội đồng ra đề, coi thi, chấm thi; phổ biến quy chế đầy đủ tới 100% cán bộ, giáo viên và học sinh.\n- Đề kiểm tra được xây dựng đúng ma trận, bản đặc tả theo Thông tư 22/2021/TT-BGDĐT, bảo mật tuyệt đối.\n- Số phòng thi: ...... phòng; Tổng số thí sinh dự thi: ...... / ...... (vắng: ......, lý do: ......). Quá trình coi thi diễn ra nghiêm túc, an toàn, không có trường hợp vi phạm quy chế.',
           ),
           ReportSectionDraft(
             id: 'sec_2',
@@ -1661,16 +1643,14 @@ $kySoSummary
             heading: 'I. CÔNG TÁC TUYÊN TRUYỀN, PHÒNG CHỐNG BẠO LỰC HỌC ĐƯỜNG & ATGT',
             phraseCategoryKey: 'an_toan_pccc_yte',
             body:
-                '- 100% học sinh và cha mẹ học sinh ký cam kết chấp hành Luật Giao thông đường bộ, phòng chống bạo lực học đường, phòng chống ma túy, thuốc lá điện tử, đuối nước và sử dụng mạng xã hội an toàn.
-- Số buổi tuyên truyền, sinh hoạt chuyên đề đã tổ chức: ...... buổi; Không để xảy ra vụ việc bạo lực học đường hoặc mất an toàn nghiêm trọng.',
+                '- 100% học sinh và cha mẹ học sinh ký cam kết chấp hành Luật Giao thông đường bộ, phòng chống bạo lực học đường, phòng chống ma túy, thuốc lá điện tử, đuối nước và sử dụng mạng xã hội an toàn.\n- Số buổi tuyên truyền, sinh hoạt chuyên đề đã tổ chức: ...... buổi; Không để xảy ra vụ việc bạo lực học đường hoặc mất an toàn nghiêm trọng.',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. CÔNG TÁC PHÒNG CHÁY CHỮA CHÁY, Y TẾ VÀ AN NINH TRƯỜNG HỌC',
             phraseCategoryKey: 'an_toan_pccc_yte',
             body:
-                '- Rà soát định kỳ hệ thống điện, bình chữa cháy, phương án thoát nạn; phối hợp với Trạm Y tế xã theo dõi sức khỏe, phòng chống dịch bệnh cho học sinh.
-- Phối hợp chặt chẽ với Công an xã bảo đảm an ninh trật tự khu vực cổng trường.',
+                '- Rà soát định kỳ hệ thống điện, bình chữa cháy, phương án thoát nạn; phối hợp với Trạm Y tế xã theo dõi sức khỏe, phòng chống dịch bệnh cho học sinh.\n- Phối hợp chặt chẽ với Công an xã bảo đảm an ninh trật tự khu vực cổng trường.',
           ),
         ];
 
@@ -1681,18 +1661,14 @@ $kySoSummary
             heading: 'I. HIỆN TRẠNG CƠ SỞ VẬT CHẤT, PHÒNG HỌC VÀ PHÒNG BỘ MÔN',
             phraseCategoryKey: 'csvc_tai_chinh_xhh',
             body:
-                '- Quy mô hiện có: ${snap.totalClasses > 0 ? "${snap.totalClasses} lớp học" : "...... lớp học"}.
-- Tổng số phòng học kiên cố: ...... phòng; bán kiên cố: ...... phòng; phòng học bộ môn: ...... phòng; phòng chức năng / thư viện: ...... phòng.
-- Tình trạng bàn ghế, bảng viết, điện chiếu sáng, nước sạch và công trình vệ sinh: ......',
+                '- Quy mô hiện có: ${snap.totalClasses > 0 ? "${snap.totalClasses} lớp học" : "...... lớp học"}.\n- Tổng số phòng học kiên cố: ...... phòng; bán kiên cố: ...... phòng; phòng học bộ môn: ...... phòng; phòng chức năng / thư viện: ...... phòng.\n- Tình trạng bàn ghế, bảng viết, điện chiếu sáng, nước sạch và công trình vệ sinh: ......',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. TÌNH HÌNH THIẾT BỊ DẠY HỌC, THƯ VIỆN VÀ ĐỀ XUẤT ĐẦU TƯ',
             phraseCategoryKey: 'kien_nghi_de_xuat',
             body:
-                '- Tỷ lệ đáp ứng thiết bị dạy học tối thiểu theo CTGDPT 2018 đạt khoảng: ......%.
-- Số lượt giáo viên, học sinh mượn sách và sử dụng thiết bị thí nghiệm: ...... lượt.
-- Đề xuất bổ sung, sửa chữa hạng mục cấp thiết: ......',
+                '- Tỷ lệ đáp ứng thiết bị dạy học tối thiểu theo CTGDPT 2018 đạt khoảng: ......%.\n- Số lượt giáo viên, học sinh mượn sách và sử dụng thiết bị thí nghiệm: ...... lượt.\n- Đề xuất bổ sung, sửa chữa hạng mục cấp thiết: ......',
           ),
         ];
 
@@ -1703,17 +1679,14 @@ $kySoSummary
             heading: 'I. CÔNG KHAI TÌNH HÌNH THU – CHI TÀI CHÍNH VÀ NGÂN SÁCH',
             phraseCategoryKey: 'csvc_tai_chinh_xhh',
             body:
-                '- Nhà trường thực hiện nghiêm túc quy chế công khai tài chính theo Thông tư 09/2024/TT-BGDĐT trên bảng tin trường và Cổng thông tin điện tử.
-- Tổng dự toán ngân sách được giao: ...... đồng; Đã giải ngân: ...... đồng (đạt ......%).
-- Các khoản thu dịch vụ phục vụ, hỗ trợ hoạt động giáo dục thực hiện đúng Nghị quyết HĐND tỉnh, tuyệt đối không lạm thu.',
+                '- Nhà trường thực hiện nghiêm túc quy chế công khai tài chính theo Thông tư 09/2024/TT-BGDĐT trên bảng tin trường và Cổng thông tin điện tử.\n- Tổng dự toán ngân sách được giao: ...... đồng; Đã giải ngân: ...... đồng (đạt ......%).\n- Các khoản thu dịch vụ phục vụ, hỗ trợ hoạt động giáo dục thực hiện đúng Nghị quyết HĐND tỉnh, tuyệt đối không lạm thu.',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. CÔNG TÁC VẬN ĐỘNG TÀI TRỢ, XÃ HỘI HÓA GIÁO DỤC',
             phraseCategoryKey: 'csvc_tai_chinh_xhh',
             body:
-                '- Thực hiện vận động tài trợ theo đúng quy trình Thông tư 16/2018/TT-BGDĐT trên tinh thần tự nguyện, công khai, minh bạch.
-- Tổng giá trị huy động tài trợ (tiền mặt/hiện vật quy đổi): ...... đồng; Mục đích sử dụng: ......',
+                '- Thực hiện vận động tài trợ theo đúng quy trình Thông tư 16/2018/TT-BGDĐT trên tinh thần tự nguyện, công khai, minh bạch.\n- Tổng giá trị huy động tài trợ (tiền mặt/hiện vật quy đổi): ...... đồng; Mục đích sử dụng: ......',
           ),
         ];
 
@@ -1724,9 +1697,7 @@ $kySoSummary
             heading: 'I. KẾT QUẢ PHONG TRÀO THI ĐUA VÀ ĐÁNH GIÁ VIÊN CHỨC',
             phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
             body:
-                '- $staffSummary
-- Kết quả đánh giá, xếp loại viên chức cuối năm: Hoàn thành xuất sắc nhiệm vụ: ...... người; Hoàn thành tốt nhiệm vụ: ...... người; Hoàn thành nhiệm vụ: ...... người; Không hoàn thành nhiệm vụ: ...... người.
-- Số sáng kiến kinh nghiệm / giải pháp công tác được công nhận: ...... sáng kiến.',
+                '- $staffSummary\n- Kết quả đánh giá, xếp loại viên chức cuối năm: Hoàn thành xuất sắc nhiệm vụ: ...... người; Hoàn thành tốt nhiệm vụ: ...... người; Hoàn thành nhiệm vụ: ...... người; Không hoàn thành nhiệm vụ: ...... người.\n- Số sáng kiến kinh nghiệm / giải pháp công tác được công nhận: ...... sáng kiến.',
             tables: staffTable != null ? [staffTable] : const [],
           ),
           ReportSectionDraft(
@@ -1734,8 +1705,7 @@ $kySoSummary
             heading: 'II. ĐỀ NGHỊ KHEN THƯỞNG TẬP THỂ VÀ CÁ NHÂN',
             phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
             body:
-                '- Danh hiệu Tập thể Lao động tiên tiến / Xuất sắc: ......
-- Danh hiệu Chiến sĩ thi đua cơ sở: ...... đồng chí; Lao động tiên tiến: ...... đồng chí; Giấy khen các cấp: ...... đồng chí.',
+                '- Danh hiệu Tập thể Lao động tiên tiến / Xuất sắc: ......\n- Danh hiệu Chiến sĩ thi đua cơ sở: ...... đồng chí; Lao động tiên tiến: ...... đồng chí; Giấy khen các cấp: ...... đồng chí.',
           ),
         ];
 
@@ -1746,19 +1716,14 @@ $kySoSummary
             heading: 'I. TIẾN ĐỘ TỰ ĐÁNH GIÁ 5 TIÊU CHUẨN KIỂM ĐỊNH CHẤT LƯỢNG',
             phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
             body:
-                '- Tiêu chuẩn 1 (Tổ chức và quản lý nhà trường): Đạt mức ......
-- Tiêu chuẩn 2 (Cán bộ quản lý, giáo viên, nhân viên): $staffSummary — Đạt mức ......
-- Tiêu chuẩn 3 (Cơ sở vật chất và thiết bị dạy học): Đạt mức ......
-- Tiêu chuẩn 4 (Quan hệ giữa nhà trường, gia đình và xã hội): Đạt mức ......
-- Tiêu chuẩn 5 (Hoạt động giáo dục và kết quả giáo dục): $hsSummary — Đạt mức ......',
+                '- Tiêu chuẩn 1 (Tổ chức và quản lý nhà trường): Đạt mức ......\n- Tiêu chuẩn 2 (Cán bộ quản lý, giáo viên, nhân viên): $staffSummary — Đạt mức ......\n- Tiêu chuẩn 3 (Cơ sở vật chất và thiết bị dạy học): Đạt mức ......\n- Tiêu chuẩn 4 (Quan hệ giữa nhà trường, gia đình và xã hội): Đạt mức ......\n- Tiêu chuẩn 5 (Hoạt động giáo dục và kết quả giáo dục): $hsSummary — Đạt mức ......',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. KHÓ KHĂN, LỘ TRÌNH HOÀN THIỆN VÀ KIẾN NGHỊ',
             phraseCategoryKey: 'kien_nghi_de_xuat',
             body:
-                '- Các tiêu chí chưa đạt hoặc cần bổ sung minh chứng: ......
-- Đề xuất cấp trên hỗ trợ đầu tư để đạt chuẩn quốc gia mức độ ...... vào năm ......',
+                '- Các tiêu chí chưa đạt hoặc cần bổ sung minh chứng: ......\n- Đề xuất cấp trên hỗ trợ đầu tư để đạt chuẩn quốc gia mức độ ...... vào năm ......',
           ),
         ];
 
@@ -1769,18 +1734,14 @@ $kySoSummary
             heading: 'I. CÔNG TÁC TRỰC BẢO VỆ, AN NINH VÀ AN TOÀN TRƯỜNG HỌC',
             phraseCategoryKey: 'an_toan_pccc_yte',
             body:
-                '- Nhà trường đã ban hành lịch phân công trực lãnh đạo, giáo viên và nhân viên bảo vệ 24/24 giờ trong suốt kỳ nghỉ.
-- Tình hình an ninh trật tự, phòng chống cháy nổ và bảo vệ tài sản công: Đảm bảo an toàn tuyệt đối, không xảy ra mất mát hay sự cố cháy nổ.
-- Tình hình cán bộ, giáo viên và học sinh đón lễ, Tết an toàn, chấp hành nghiêm quy định ATGT và pháp luật.',
+                '- Nhà trường đã ban hành lịch phân công trực lãnh đạo, giáo viên và nhân viên bảo vệ 24/24 giờ trong suốt kỳ nghỉ.\n- Tình hình an ninh trật tự, phòng chống cháy nổ và bảo vệ tài sản công: Đảm bảo an toàn tuyệt đối, không xảy ra mất mát hay sự cố cháy nổ.\n- Tình hình cán bộ, giáo viên và học sinh đón lễ, Tết an toàn, chấp hành nghiêm quy định ATGT và pháp luật.',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. TÌNH HÌNH SĨ SỐ VÀ ỔN ĐỊNH DẠY HỌC SAU KỲ NGHỈ',
             phraseCategoryKey: 'quy_mo_si_so',
             body:
-                '- $hsSummary
-- Tỷ lệ học sinh đi học ngày đầu tiên sau kỳ nghỉ đạt: ......% (vắng: ...... em, lý do: ......).
-- Nhà trường đã triển khai ngay công tác vận động học sinh vắng học quay trở lại lớp và duy trì nền nếp dạy học bình thường.',
+                '- $hsSummary\n- Tỷ lệ học sinh đi học ngày đầu tiên sau kỳ nghỉ đạt: ......% (vắng: ...... em, lý do: ......).\n- Nhà trường đã triển khai ngay công tác vận động học sinh vắng học quay trở lại lớp và duy trì nền nếp dạy học bình thường.',
           ),
         ];
 
@@ -1792,8 +1753,7 @@ $kySoSummary
             heading: 'I. TÌNH HÌNH BỒI DƯỠNG HỌC SINH GIỎI VÀ PHỤ ĐẠO HỌC SINH CHƯA ĐẠT',
             phraseCategoryKey: 'boi_duong_hsg_on_thi',
             body:
-                '- Đội tuyển học sinh giỏi các môn trong tổ: tổng số ...... học sinh; đã thực hiện ...... buổi bồi dưỡng.
-- Công tác phụ đạo học sinh chưa đạt: lập danh sách ...... học sinh, phân công giáo viên kèm cặp và theo dõi tiến bộ hằng tháng.',
+                '- Đội tuyển học sinh giỏi các môn trong tổ: tổng số ...... học sinh; đã thực hiện ...... buổi bồi dưỡng.\n- Công tác phụ đạo học sinh chưa đạt: lập danh sách ...... học sinh, phân công giáo viên kèm cặp và theo dõi tiến bộ hằng tháng.',
             tables: gradeTable != null ? [gradeTable] : const [],
           ),
           ReportSectionDraft(
@@ -1801,8 +1761,7 @@ $kySoSummary
             heading: 'II. KẾT QUẢ BƯỚC ĐẦU VÀ GIẢI PHÁP GIAI ĐOẠN TỚI',
             phraseCategoryKey: 'phuong_huong_nhiem_vu',
             body:
-                '- Kết quả đạt được / số giải HSG (nếu có): ......
-- Biện pháp tiếp theo: Tăng cường luyện đề bám sát cấu trúc thi, kèm cặp sát nhóm học sinh còn hổng kiến thức cơ bản.',
+                '- Kết quả đạt được / số giải HSG (nếu có): ......\n- Biện pháp tiếp theo: Tăng cường luyện đề bám sát cấu trúc thi, kèm cặp sát nhóm học sinh còn hổng kiến thức cơ bản.',
           ),
         ];
 
@@ -1813,17 +1772,14 @@ $kySoSummary
             heading: 'I. TỔNG HỢP KẾT QUẢ DỰ GIỜ, THĂM LỚP VÀ THAO GIẢNG',
             phraseCategoryKey: 'sinh_hoat_to_chuyen_mon',
             body:
-                '- Tổng số tiết dự giờ định kỳ và đột xuất trong tổ: ...... tiết (bình quân ...... tiết/GV).
-- Kết quả xếp loại tiết dạy: Giỏi: ...... tiết (......%); Khá: ...... tiết (......%); Đạt: ...... tiết.
-- Số tiết thao giảng / dạy minh họa nghiên cứu bài học cấp tổ, cấp trường: ...... tiết.',
+                '- Tổng số tiết dự giờ định kỳ và đột xuất trong tổ: ...... tiết (bình quân ...... tiết/GV).\n- Kết quả xếp loại tiết dạy: Giỏi: ...... tiết (......%); Khá: ...... tiết (......%); Đạt: ...... tiết.\n- Số tiết thao giảng / dạy minh họa nghiên cứu bài học cấp tổ, cấp trường: ...... tiết.',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. RÚT KINH NGHIỆM CHUYÊN MÔN VÀ ĐỀ XUẤT',
             phraseCategoryKey: 'chuyen_mon_day_hoc',
             body:
-                '- Ưu điểm chung trong tổ chức hoạt động học của giáo viên: ......
-- Điểm cần khắc phục về phân bổ thời gian, kỹ thuật đặt câu hỏi và ứng dụng thiết bị/CNTT: ......',
+                '- Ưu điểm chung trong tổ chức hoạt động học của giáo viên: ......\n- Điểm cần khắc phục về phân bổ thời gian, kỹ thuật đặt câu hỏi và ứng dụng thiết bị/CNTT: ......',
           ),
         ];
 
@@ -1834,8 +1790,7 @@ $kySoSummary
             heading: 'I. TÌNH HÌNH THỰC HIỆN CHƯƠNG TRÌNH VÀ DẠY THAY, DẠY BÙ',
             phraseCategoryKey: 'doi_ngu_che_do_gio',
             body:
-                '- Toàn bộ các môn trong tổ bảo đảm tiến độ phân phối chương trình đến tuần thứ ......
-- Tổng số tiết bố trí dạy thay / dạy bù trong kỳ: ...... tiết (do GV đi tập huấn, nghỉ chế độ, công tác: ......). Không để xảy ra tình trạng bỏ tiết hoặc trống lớp.',
+                '- Toàn bộ các môn trong tổ bảo đảm tiến độ phân phối chương trình đến tuần thứ ......\n- Tổng số tiết bố trí dạy thay / dạy bù trong kỳ: ...... tiết (do GV đi tập huấn, nghỉ chế độ, công tác: ......). Không để xảy ra tình trạng bỏ tiết hoặc trống lớp.',
             tables: workloadTable != null ? [workloadTable] : const [],
           ),
           ReportSectionDraft(
@@ -1854,16 +1809,14 @@ $kySoSummary
             heading: 'I. KẾT QUẢ TRIỂN KHAI GIÁO DỤC STEM/STEAM VÀ NĂNG LỰC SỐ',
             phraseCategoryKey: 'chuyen_mon_day_hoc',
             body:
-                '- Số bài học STEM / chủ đề liên môn đã tổ chức trong kỳ: ...... chủ đề; Số sản phẩm học sinh trưng bày: ...... sản phẩm.
-- Ứng dụng công nghệ thông tin, học liệu số, thí nghiệm ảo và công cụ AI hỗ trợ thiết kế bài giảng, kiểm tra đánh giá: ......',
+                '- Số bài học STEM / chủ đề liên môn đã tổ chức trong kỳ: ...... chủ đề; Số sản phẩm học sinh trưng bày: ...... sản phẩm.\n- Ứng dụng công nghệ thông tin, học liệu số, thí nghiệm ảo và công cụ AI hỗ trợ thiết kế bài giảng, kiểm tra đánh giá: ......',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. KHÓ KHĂN VÀ KẾ HOẠCH NHÂN RỘNG',
             phraseCategoryKey: 'phuong_huong_nhiem_vu',
             body:
-                '- Hạn chế về vật tư thực hành, thời lượng và thiết bị số: ......
-- Kế hoạch tổ chức Ngày hội STEM / chuyên đề đổi mới PPDH kỳ tới: ......',
+                '- Hạn chế về vật tư thực hành, thời lượng và thiết bị số: ......\n- Kế hoạch tổ chức Ngày hội STEM / chuyên đề đổi mới PPDH kỳ tới: ......',
           ),
         ];
 
@@ -1876,17 +1829,14 @@ $kySoSummary
             heading: 'I. TÌNH HÌNH SĨ SỐ, NỀ NẾP VÀ HOẠT ĐỘNG CỦA LỚP',
             phraseCategoryKey: 'cong_tac_chu_nhiem',
             body:
-                '- Lớp ${lopP.isNotEmpty ? lopP : "......"}: Sĩ số hiện tại ...... học sinh; tỷ lệ chuyên cần đạt ......%.
-- Nhận xét chung về ý thức học tập, đồng phục, vệ sinh, an toàn giao thông và tham gia phong trào thi đua của học sinh.',
+                '- Lớp ${lopP.isNotEmpty ? lopP : "......"}: Sĩ số hiện tại ...... học sinh; tỷ lệ chuyên cần đạt ......%.\n- Nhận xét chung về ý thức học tập, đồng phục, vệ sinh, an toàn giao thông và tham gia phong trào thi đua của học sinh.',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. KẾT QUẢ HỌC TẬP, RÈN LUYỆN VÀ PHƯƠNG HƯỚNG PHỐI HỢP',
             phraseCategoryKey: 'chat_luong_giao_duc',
             body:
-                '- Kết quả rèn luyện: Tốt: ......; Khá: ......; Đạt: ......; Chưa đạt: ......
-- Kết quả học tập: Tốt: ......; Khá: ......; Đạt: ......; Chưa đạt: ......
-- Nội dung đề nghị Cha mẹ học sinh phối hợp quản lý giờ tự học ở nhà, an toàn giao thông và sử dụng điện thoại hợp lý.',
+                '- Kết quả rèn luyện: Tốt: ......; Khá: ......; Đạt: ......; Chưa đạt: ......\n- Kết quả học tập: Tốt: ......; Khá: ......; Đạt: ......; Chưa đạt: ......\n- Nội dung đề nghị Cha mẹ học sinh phối hợp quản lý giờ tự học ở nhà, an toàn giao thông và sử dụng điện thoại hợp lý.',
             tables: gradeTable != null ? [gradeTable] : const [],
           ),
         ];
@@ -1898,16 +1848,14 @@ $kySoSummary
             heading: 'I. THỰC TRẠNG HỌC SINH VẮNG NHIỀU NGÀY / NGUY CƠ BỎ HỌC',
             phraseCategoryKey: 'quy_mo_si_so',
             body:
-                '- Số học sinh có nguy cơ bỏ học / nghỉ học không phép nhiều ngày trong lớp: ...... em.
-- Nguyên nhân chủ yếu (hoàn cảnh gia đình, đi làm xa, lực học yếu, khoảng cách địa lý...): ......',
+                '- Số học sinh có nguy cơ bỏ học / nghỉ học không phép nhiều ngày trong lớp: ...... em.\n- Nguyên nhân chủ yếu (hoàn cảnh gia đình, đi làm xa, lực học yếu, khoảng cách địa lý...): ......',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. BIỆN PHÁP ĐÃ VẬN ĐỘNG VÀ ĐỀ XUẤT HỖ TRỢ',
             phraseCategoryKey: 'cong_tac_chu_nhiem',
             body:
-                '- Số lượt đến thăm gia đình và liên hệ phụ huynh, trưởng bản: ...... lượt; Số em đã vận động quay trở lại lớp: ...... em.
-- Đề xuất Ban Giám hiệu và địa phương tiếp tục hỗ trợ: ......',
+                '- Số lượt đến thăm gia đình và liên hệ phụ huynh, trưởng bản: ...... lượt; Số em đã vận động quay trở lại lớp: ...... em.\n- Đề xuất Ban Giám hiệu và địa phương tiếp tục hỗ trợ: ......',
           ),
         ];
 
@@ -1918,16 +1866,14 @@ $kySoSummary
             heading: 'I. TỔNG KẾT CÔNG TÁC GIÁO DỤC ĐẠO ĐỨC VÀ AN TOÀN TRONG NĂM HỌC',
             phraseCategoryKey: 'an_toan_pccc_yte',
             body:
-                '- 100% học sinh trong lớp được phổ biến kỹ năng phòng chống đuối nước, tai nạn thương tích, an toàn giao thông và không vi phạm pháp luật.
-- Xếp loại rèn luyện cả năm: Tốt: ......; Khá: ......; Đạt: ......; Chưa đạt: ......',
+                '- 100% học sinh trong lớp được phổ biến kỹ năng phòng chống đuối nước, tai nạn thương tích, an toàn giao thông và không vi phạm pháp luật.\n- Xếp loại rèn luyện cả năm: Tốt: ......; Khá: ......; Đạt: ......; Chưa đạt: ......',
           ),
           ReportSectionDraft(
             id: 'sec_2',
             heading: 'II. CÔNG TÁC BÀN GIAO HỌC SINH VỀ SINH HOẠT HÈ TẠI ĐỊA PHƯƠNG',
             phraseCategoryKey: 'cong_tac_chu_nhiem',
             body:
-                '- Đã phát đủ Phiếu sinh hoạt hè và lập danh sách bàn giao ...... học sinh về Đoàn thanh niên / chi bộ thôn, bản quản lý trong dịp hè.
-- Đề nghị địa phương và gia đình tiếp tục phối hợp quản lý, nhắc nhở học sinh tựu trường đúng lịch năm học mới.',
+                '- Đã phát đủ Phiếu sinh hoạt hè và lập danh sách bàn giao ...... học sinh về Đoàn thanh niên / chi bộ thôn, bản quản lý trong dịp hè.\n- Đề nghị địa phương và gia đình tiếp tục phối hợp quản lý, nhắc nhở học sinh tựu trường đúng lịch năm học mới.',
           ),
         ];
 
@@ -1939,8 +1885,7 @@ $kySoSummary
             heading: 'I. KẾT QUẢ PHÂN LOẠI VÀ TỔ CHỨC PHỤ ĐẠO, BỒI DƯỠNG',
             phraseCategoryKey: 'boi_duong_hsg_on_thi',
             body:
-                '- Tổng số học sinh chưa đạt được lập danh sách phụ đạo: ...... em; số buổi đã tổ chức kèm cặp: ...... buổi.
-- Tổng số học sinh năng khiếu được bồi dưỡng nâng cao: ...... em.',
+                '- Tổng số học sinh chưa đạt được lập danh sách phụ đạo: ...... em; số buổi đã tổ chức kèm cặp: ...... buổi.\n- Tổng số học sinh năng khiếu được bồi dưỡng nâng cao: ...... em.',
             tables: gradeTable != null ? [gradeTable] : const [],
           ),
           ReportSectionDraft(
@@ -1948,8 +1893,7 @@ $kySoSummary
             heading: 'II. CHUYỂN BIẾN SAU PHỤ ĐẠO VÀ KẾ HOẠCH TIẾP THEO',
             phraseCategoryKey: 'phuong_huong_nhiem_vu',
             body:
-                '- Số học sinh có tiến bộ rõ rệt đạt từ mức Đạt trở lên: ...... em; số em cần tiếp tục hỗ trợ: ...... em.
-- Giải pháp tiếp theo: ......',
+                '- Số học sinh có tiến bộ rõ rệt đạt từ mức Đạt trở lên: ...... em; số em cần tiếp tục hỗ trợ: ...... em.\n- Giải pháp tiếp theo: ......',
           ),
         ];
 
@@ -1960,11 +1904,7 @@ $kySoSummary
             heading: 'I. TỰ ĐÁNH GIÁ KẾT QUẢ THỰC HIỆN CHỨC TRÁCH, NHIỆM VỤ ĐƯỢC GIAO',
             phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
             body:
-                '1. Tư tưởng chính trị, đạo đức, lối sống và ý thức tổ chức kỷ luật
-- Chấp hành nghiêm chủ trương của Đảng, chính sách pháp luật của Nhà nước, nội quy nhà trường và đạo đức nhà giáo.
-2. Kết quả thực hiện nhiệm vụ chuyên môn
-- Tổng số tiết đã lên Lịch báo giảng: ${snap.dashboard.lessons.length} tiết; Sổ đầu bài chưa ký còn: ${snap.dashboard.unsignedAlerts.length} tiết.
-- Thực hiện đầy đủ hồ sơ chuyên môn điện tử, tích cực đổi mới phương pháp dạy học và tham gia sinh hoạt tổ chuyên môn.',
+                '1. Tư tưởng chính trị, đạo đức, lối sống và ý thức tổ chức kỷ luật\n- Chấp hành nghiêm chủ trương của Đảng, chính sách pháp luật của Nhà nước, nội quy nhà trường và đạo đức nhà giáo.\n2. Kết quả thực hiện nhiệm vụ chuyên môn\n- Tổng số tiết đã lên Lịch báo giảng: ${snap.dashboard.lessons.length} tiết; Sổ đầu bài chưa ký còn: ${snap.dashboard.unsignedAlerts.length} tiết.\n- Thực hiện đầy đủ hồ sơ chuyên môn điện tử, tích cực đổi mới phương pháp dạy học và tham gia sinh hoạt tổ chuyên môn.',
             tables: gradeTable != null
                 ? [gradeTable]
                 : (lbgTable != null ? [lbgTable] : const []),
@@ -1974,9 +1914,7 @@ $kySoSummary
             heading: 'II. TỰ XẾP LOẠI CHẤT LƯỢNG VÀ PHƯƠNG HƯỚNG KHẮC PHỤC',
             phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
             body:
-                '- Hạn chế, khuyết điểm tự nhận thấy: ......
-- Tự đánh giá chuẩn nghề nghiệp giáo viên: Mức ......
-- Tự xếp loại chất lượng viên chức năm học: ...... (Hoàn thành xuất sắc / Hoàn thành tốt / Hoàn thành nhiệm vụ).',
+                '- Hạn chế, khuyết điểm tự nhận thấy: ......\n- Tự đánh giá chuẩn nghề nghiệp giáo viên: Mức ......\n- Tự xếp loại chất lượng viên chức năm học: ...... (Hoàn thành xuất sắc / Hoàn thành tốt / Hoàn thành nhiệm vụ).',
           ),
         ];
 

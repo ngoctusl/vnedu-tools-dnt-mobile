@@ -501,8 +501,7 @@ class ReportPhraseLibrary {
           title: 'Tổ chức ăn ở, vệ sinh ATTP & tự học buổi tối',
           tag: 'BGH',
           text:
-              '- Khu bếp ăn tập thể bảo đảm quy trình bếp một chiều, thực hiện nghiêm túc lưu mẫu thức ăn 24 giờ, kiểm thực ba bước và công khai thực đơn hằng ngày; không để xảy ra sự cố mất an toàn thực phẩm.
-- Duy trì phân công giáo viên trực quản lý khu ở bán trú 24/24 giờ, hướng dẫn học sinh ôn bài, tự học buổi tối và rèn luyện kỹ năng tự phục vụ.',
+              '- Khu bếp ăn tập thể bảo đảm quy trình bếp một chiều, thực hiện nghiêm túc lưu mẫu thức ăn 24 giờ, kiểm thực ba bước và công khai thực đơn hằng ngày; không để xảy ra sự cố mất an toàn thực phẩm.\n- Duy trì phân công giáo viên trực quản lý khu ở bán trú 24/24 giờ, hướng dẫn học sinh ôn bài, tự học buổi tối và rèn luyện kỹ năng tự phục vụ.',
         ),
       ],
     ),
@@ -523,8 +522,7 @@ class ReportPhraseLibrary {
           title: 'Ổn định tổ chức & nền nếp ngay sau Khai giảng',
           tag: 'BGH',
           text:
-              '- Lễ Khai giảng được tổ chức trang trọng, ngắn gọn, an toàn, tạo không khí phấn khởi cho cán bộ, giáo viên và học sinh bước vào năm học mới.
-- Ngay sau khai giảng, nhà trường đã ổn định biên chế lớp học, phân công chuyên môn, ban hành Thời khóa biểu chính thức và bảo đảm 100% học sinh có đủ sách giáo khoa, vở viết.',
+              '- Lễ Khai giảng được tổ chức trang trọng, ngắn gọn, an toàn, tạo không khí phấn khởi cho cán bộ, giáo viên và học sinh bước vào năm học mới.\n- Ngay sau khai giảng, nhà trường đã ổn định biên chế lớp học, phân công chuyên môn, ban hành Thời khóa biểu chính thức và bảo đảm 100% học sinh có đủ sách giáo khoa, vở viết.',
         ),
       ],
     ),
@@ -545,8 +543,7 @@ class ReportPhraseLibrary {
           title: 'Công tác PCCC, trực bảo vệ & an ninh trường học dịp lễ Tết',
           tag: 'BGH',
           text:
-              '- Kiểm tra định kỳ hệ thống điện, bình chữa cháy, lối thoát nạn và thiết bị phòng cháy chữa cháy tại các phòng học, phòng thiết bị và khu bán trú.
-- Phân công lịch trực lãnh đạo và bảo vệ 24/24 giờ trong các dịp nghỉ lễ, Tết; giữ mối liên hệ chặt chẽ với Công an xã bảo đảm tuyệt đối an toàn tài sản, cơ sở vật chất nhà trường.',
+              '- Kiểm tra định kỳ hệ thống điện, bình chữa cháy, lối thoát nạn và thiết bị phòng cháy chữa cháy tại các phòng học, phòng thiết bị và khu bán trú.\n- Phân công lịch trực lãnh đạo và bảo vệ 24/24 giờ trong các dịp nghỉ lễ, Tết; giữ mối liên hệ chặt chẽ với Công an xã bảo đảm tuyệt đối an toàn tài sản, cơ sở vật chất nhà trường.',
         ),
       ],
     ),
@@ -561,8 +558,7 @@ class ReportPhraseLibrary {
           title: 'Quản lý, sử dụng hiệu quả CSVC, thiết bị & thư viện',
           tag: 'BGH',
           text:
-              '- Nhà trường thực hiện kiểm kê tài sản, trang thiết bị dạy học định kỳ; chủ động tu sửa nhỏ bàn ghế, bảng viết, hệ thống chiếu sáng và công trình vệ sinh nước sạch phục vụ học sinh.
-- Thư viện mở cửa thường xuyên, luân chuyển sách báo và tổ chức các hoạt động phát triển văn hóa đọc trong nhà trường.',
+              '- Nhà trường thực hiện kiểm kê tài sản, trang thiết bị dạy học định kỳ; chủ động tu sửa nhỏ bàn ghế, bảng viết, hệ thống chiếu sáng và công trình vệ sinh nước sạch phục vụ học sinh.\n- Thư viện mở cửa thường xuyên, luân chuyển sách báo và tổ chức các hoạt động phát triển văn hóa đọc trong nhà trường.',
         ),
         ReportPhraseItem(
           title: 'Công khai tài chính & thực hiện đúng quy định thu chi',
