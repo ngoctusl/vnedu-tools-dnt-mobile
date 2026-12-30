@@ -2258,7 +2258,7 @@ class ReportDataAggregator {
             body:
                 '- Căn cứ Thông tư 15/2026/TT-BGDĐT ngày 24/3/2026 của Bộ GD&ĐT ban hành Điều lệ trường phổ thông; Thông tư 99/2026/TT-BGDĐT quy định chế độ làm việc của giáo viên; Công văn 5512/BGDĐT-GDTrH về xây dựng kế hoạch giáo dục nhà trường.\n- $hsSummary\n- $staffSummary',
             tables: [
-              if (classTable != null) classTable,
+              if (enrollTable != null) enrollTable,
               if (staffTable != null) staffTable,
             ],
           ),
@@ -2420,7 +2420,7 @@ class ReportDataAggregator {
             phraseCategoryKey: 'chu_nhiem_nen_nep',
             body:
                 '1. GVCN thông qua tình hình học tập, rèn luyện, chuyên cần và các quy định mới của nhà trường (TT 15/2026, TT 19/2025, TT 29/2024).\n2. Công khai các khoản thu – chi và chế độ chính sách hỗ trợ học sinh theo đúng quy định.\n3. Thảo luận, ý kiến của Cha mẹ học sinh: ......\n4. Kết luận và tỷ lệ biểu quyết thống nhất: 100% phụ huynh dự họp nhất trí.',
-            tables: attTable != null ? [attTable] : const [],
+            tables: enrollTable != null ? [enrollTable] : const [],
           ),
         ];
 
@@ -2741,7 +2741,7 @@ class ReportDataAggregator {
             phraseCategoryKey: 'luong_che_do_doi_ngu',
             body:
                 '- Căn cứ Thông tư 21/2025/TT-BGDĐT ngày 23/9/2025 quy định chế độ trả lương dạy thêm giờ; Thông tư 99/2026/TT-BGDĐT quy định chế độ làm việc của giáo viên phổ thông; Nghị định 161/2026/NĐ-CP về mức lương cơ sở (2.530.000 đ/tháng).\n- Họ và tên giáo viên: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Số tiết đã đồng bộ trên LBG: ${snap.dashboard.lessons.length} tiết.\n- Định mức tiết dạy/năm: ...... tiết; Giảm trừ kiêm nhiệm (nếu có): ...... tiết; Tổng tiết thực dạy & quy đổi: ...... tiết.\n- Tổng số tiết dạy thêm giờ đề nghị thanh toán (không vượt trần 200 tiết/năm học): ...... tiết.',
-            tables: overtimeTable != null ? [overtimeTable] : const [],
+            tables: workloadTable != null ? [workloadTable] : const [],
           ),
           ReportSectionDraft(
             id: 'sec_2',
