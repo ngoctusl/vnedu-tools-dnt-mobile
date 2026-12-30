@@ -484,6 +484,136 @@ class ReportPhraseLibrary {
         ),
       ],
     ),
+
+    // 15. BÁN TRÚ, DÂN TỘC & CHÍNH SÁCH HỖ TRỢ
+    ReportPhraseCategory(
+      key: 'ban_tru_chinh_sach',
+      name: '15. Bán trú, Dân tộc & Chính sách',
+      description: 'Quản lý học sinh bán trú, nuôi dưỡng, an toàn thực phẩm & chế độ',
+      items: [
+        ReportPhraseItem(
+          title: 'Thực hiện công khai chế độ hỗ trợ học sinh bán trú',
+          tag: 'BGH',
+          text:
+              '- Nhà trường thực hiện rà soát, xét duyệt đúng đối tượng, công khai minh bạch các chế độ hỗ trợ tiền ăn, tiền nhà ở, hỗ trợ gạo và chi phí học tập cho học sinh dân tộc thiểu số, học sinh bán trú và học sinh thuộc hộ nghèo theo đúng quy định hiện hành.',
+        ),
+        ReportPhraseItem(
+          title: 'Tổ chức ăn ở, vệ sinh ATTP & tự học buổi tối',
+          tag: 'BGH',
+          text:
+              '- Khu bếp ăn tập thể bảo đảm quy trình bếp một chiều, thực hiện nghiêm túc lưu mẫu thức ăn 24 giờ, kiểm thực ba bước và công khai thực đơn hằng ngày; không để xảy ra sự cố mất an toàn thực phẩm.
+- Duy trì phân công giáo viên trực quản lý khu ở bán trú 24/24 giờ, hướng dẫn học sinh ôn bài, tự học buổi tối và rèn luyện kỹ năng tự phục vụ.',
+        ),
+      ],
+    ),
+
+    // 16. PHỔ CẬP GIÁO DỤC, TUYỂN SINH & KHAI GIẢNG
+    ReportPhraseCategory(
+      key: 'pho_cap_tuyen_sinh',
+      name: '16. Phổ cập GD, Tuyển sinh & Khai giảng',
+      description: 'Điều tra phổ cập, huy động trẻ ra lớp, ổn định đầu năm học',
+      items: [
+        ReportPhraseItem(
+          title: 'Công tác điều tra, cập nhật dữ liệu Phổ cập giáo dục',
+          tag: 'BGH',
+          text:
+              '- Nhà trường phối hợp chặt chẽ với Ban Chỉ đạo Phổ cập giáo dục cấp xã tổ chức rà soát, điều tra chính xác đối tượng trong độ tuổi trên từng thôn/bản; cập nhật đầy đủ, kịp thời hồ sơ lên hệ thống phần mềm quản lý phổ cập giáo dục, xóa mù chữ và đối chiếu khớp số liệu với cơ sở dữ liệu ngành.',
+        ),
+        ReportPhraseItem(
+          title: 'Ổn định tổ chức & nền nếp ngay sau Khai giảng',
+          tag: 'BGH',
+          text:
+              '- Lễ Khai giảng được tổ chức trang trọng, ngắn gọn, an toàn, tạo không khí phấn khởi cho cán bộ, giáo viên và học sinh bước vào năm học mới.
+- Ngay sau khai giảng, nhà trường đã ổn định biên chế lớp học, phân công chuyên môn, ban hành Thời khóa biểu chính thức và bảo đảm 100% học sinh có đủ sách giáo khoa, vở viết.',
+        ),
+      ],
+    ),
+
+    // 17. AN TOÀN TRƯỜNG HỌC, PCCC, ATGT & Y TẾ HỌC ĐƯỜNG
+    ReportPhraseCategory(
+      key: 'an_toan_pccc_yte',
+      name: '17. An toàn trường học, PCCC & ATGT',
+      description: 'Phòng chống bạo lực học đường, đuối nước, PCCC, trực Tết/lễ',
+      items: [
+        ReportPhraseItem(
+          title: 'Xây dựng môi trường giáo dục an toàn, phòng chống BLHĐ',
+          tag: 'BGH',
+          text:
+              '- Nhà trường thành lập và duy trì hiệu quả Tổ tư vấn tâm lý học đường, đường dây nóng tiếp nhận thông tin; tổ chức ký cam kết giữa Nhà trường – Gia đình – Học sinh về thực hiện an toàn giao thông, phòng chống bạo lực học đường, phòng chống ma túy, thuốc lá điện tử, đuối nước và tai nạn thương tích.',
+        ),
+        ReportPhraseItem(
+          title: 'Công tác PCCC, trực bảo vệ & an ninh trường học dịp lễ Tết',
+          tag: 'BGH',
+          text:
+              '- Kiểm tra định kỳ hệ thống điện, bình chữa cháy, lối thoát nạn và thiết bị phòng cháy chữa cháy tại các phòng học, phòng thiết bị và khu bán trú.
+- Phân công lịch trực lãnh đạo và bảo vệ 24/24 giờ trong các dịp nghỉ lễ, Tết; giữ mối liên hệ chặt chẽ với Công an xã bảo đảm tuyệt đối an toàn tài sản, cơ sở vật chất nhà trường.',
+        ),
+      ],
+    ),
+
+    // 18. CƠ SỞ VẬT CHẤT, THIẾT BỊ, TÀI CHÍNH & XÃ HỘI HÓA
+    ReportPhraseCategory(
+      key: 'csvc_tai_chinh_xhh',
+      name: '18. CSVC, Thiết bị, Tài chính & XHH',
+      description: 'Quản lý tài sản công, thư viện, công khai tài chính, vận động tài trợ',
+      items: [
+        ReportPhraseItem(
+          title: 'Quản lý, sử dụng hiệu quả CSVC, thiết bị & thư viện',
+          tag: 'BGH',
+          text:
+              '- Nhà trường thực hiện kiểm kê tài sản, trang thiết bị dạy học định kỳ; chủ động tu sửa nhỏ bàn ghế, bảng viết, hệ thống chiếu sáng và công trình vệ sinh nước sạch phục vụ học sinh.
+- Thư viện mở cửa thường xuyên, luân chuyển sách báo và tổ chức các hoạt động phát triển văn hóa đọc trong nhà trường.',
+        ),
+        ReportPhraseItem(
+          title: 'Công khai tài chính & thực hiện đúng quy định thu chi',
+          tag: 'BGH',
+          text:
+              '- Thực hiện nghiêm túc quy chế chi tiêu nội bộ, công khai dự toán, quyết toán ngân sách và các khoản thu – chi đầu năm học theo đúng quy định của Bộ Giáo dục và Đào tạo; tuyệt đối không để xảy ra tình trạng lạm thu. Công tác vận động tài trợ, xã hội hóa giáo dục thực hiện trên nguyên tắc tự nguyện, công khai, minh bạch và đúng mục đích.',
+        ),
+      ],
+    ),
+
+    // 19. KIỂM TRA NỘI BỘ, THI ĐUA & KIỂM ĐỊNH CHẤT LƯỢNG
+    ReportPhraseCategory(
+      key: 'kiem_tra_noi_bo_thi_dua',
+      name: '19. Kiểm tra nội bộ, Thi đua & Kiểm định',
+      description: 'KTNB trường học, đánh giá viên chức, chuẩn quốc gia',
+      items: [
+        ReportPhraseItem(
+          title: 'Triển khai kế hoạch Kiểm tra nội bộ đúng quy trình',
+          tag: 'BGH',
+          text:
+              '- Ban Kiểm tra nội bộ nhà trường đã xây dựng kế hoạch cụ thể từ đầu năm học, tổ chức kiểm tra toàn diện và kiểm tra chuyên đề đối với tổ chuyên môn, cá nhân giáo viên, công tác tài chính, bán trú và thiết bị trường học; sau kiểm tra đều có biên bản kết luận rõ ràng và theo dõi việc khắc phục hạn chế.',
+        ),
+        ReportPhraseItem(
+          title: 'Đánh giá, xếp loại viên chức & thi đua khen thưởng khách quan',
+          tag: 'BGH',
+          text:
+              '- Công tác đánh giá, xếp loại chất lượng viên chức và bình xét thi đua khen thưởng được thực hiện dân chủ, công khai, đúng tiêu chuẩn, gắn chặt với hiệu quả thực hiện nhiệm vụ chuyên môn và kết quả giáo dục thực chất của từng cá nhân, tập thể.',
+        ),
+      ],
+    ),
+
+    // 20. BỒI DƯỠNG HSG, PHỤ ĐẠO & ÔN THI
+    ReportPhraseCategory(
+      key: 'boi_duong_hsg_on_thi',
+      name: '20. Bồi dưỡng HSG, Phụ đạo & Ôn thi',
+      description: 'Nâng cao chất lượng mũi nhọn, ôn thi vào 10/TN THPT, kèm HS chưa đạt',
+      items: [
+        ReportPhraseItem(
+          title: 'Kế hoạch bồi dưỡng HSG & phụ đạo học sinh chưa đạt',
+          tag: 'TCM',
+          text:
+              '- Ngay sau các đợt kiểm tra khảo sát và kiểm tra định kỳ, giáo viên bộ môn đã rà soát, phân nhóm học sinh theo năng lực: nhóm học sinh có tố chất được tuyển chọn bồi dưỡng chuyên sâu dự thi học sinh giỏi các cấp; nhóm học sinh chưa đạt được lập sổ theo dõi riêng, giao bài tập vừa sức và tổ chức phụ đạo củng cố kiến thức nền tảng.',
+        ),
+        ReportPhraseItem(
+          title: 'Công tác ôn thi tuyển sinh vào lớp 10 / Tốt nghiệp THPT',
+          tag: 'BGH',
+          text:
+              '- Nhà trường xây dựng kế hoạch ôn tập khoa học theo từng giai đoạn, phân công giáo viên giàu kinh nghiệm giảng dạy lớp cuối cấp; tổ chức các đợt thi thử nghiêm túc như thi thật để phân tích phổ điểm, kịp thời điều chỉnh nội dung ôn tập và định hướng phân luồng phù hợp cho học sinh.',
+        ),
+      ],
+    ),
   ];
 
   static ReportPhraseCategory? byKey(String key) {

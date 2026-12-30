@@ -352,7 +352,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'color': Color(0xFFD97706),
       'title': 'Tạo báo cáo',
       'navLabel': 'Báo cáo',
-      'sub': 'Chuẩn NĐ 30, 16 mẫu BGH/TCM & thư viện văn',
+      'sub': 'Chuẩn NĐ 30, 36 mẫu BGH/TCM/GV & thư viện văn',
     },
     {
       'id': '__native_exam_schedule',

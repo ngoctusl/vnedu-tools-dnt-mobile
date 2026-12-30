@@ -21,6 +21,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
   ReportAppSnapshot? _snap;
   ReportHeaderConfig _defaultHeader = ReportHeaderConfig();
   List<SavedReportDraft> _savedDrafts = [];
+  String _searchQuery = '';
 
   @override
   void initState() {
@@ -160,7 +161,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
                           ),
                         ),
                         Text(
-                          '16 mẫu BGH / Tổ CM / GVCN / GVBM • Tự điền số liệu & xuất Word A4',
+                          '${ReportDataAggregator.templates.length} mẫu BGH / Tổ CM / GVCN / GVBM • Tự điền số liệu & xuất Word A4',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: cs.onSurfaceVariant,
@@ -217,6 +218,27 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
           ),
         ),
 
+        // Ô tìm nhanh trong 36 mẫu báo cáo
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 2, 12, 4),
+          child: TextField(
+            onChanged: (v) => setState(() => _searchQuery = v),
+            style: const TextStyle(fontSize: 13),
+            decoration: InputDecoration(
+              prefixIcon: const Icon(Icons.search_rounded, size: 19),
+              hintText: 'Tìm nhanh mẫu báo cáo (VD: bán trú, phổ cập, KTNB, họp PH...)',
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 8),
+              suffixIcon: _searchQuery.isNotEmpty
+                  ? IconButton(
+                      icon: const Icon(Icons.close_rounded, size: 18),
+                      onPressed: () => setState(() => _searchQuery = ''),
+                    )
+                  : null,
+            ),
+          ),
+        ),
+
         // Tab vai trò
         TabBar(
           controller: _tabCtrl,
@@ -225,10 +247,22 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
           labelStyle:
               const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
           tabs: [
-            const Tab(text: 'BGH (7)'),
-            const Tab(text: 'Tổ CM (4)'),
-            const Tab(text: 'GVCN (3)'),
-            const Tab(text: 'GVBM (2)'),
+            Tab(
+              text:
+                  'BGH (${ReportDataAggregator.templates.where((t) => t.roleGroup == ReportRoleGroup.bgh).length})',
+            ),
+            Tab(
+              text:
+                  'Tổ CM (${ReportDataAggregator.templates.where((t) => t.roleGroup == ReportRoleGroup.tcm).length})',
+            ),
+            Tab(
+              text:
+                  'GVCN (${ReportDataAggregator.templates.where((t) => t.roleGroup == ReportRoleGroup.gvcn).length})',
+            ),
+            Tab(
+              text:
+                  'GVBM (${ReportDataAggregator.templates.where((t) => t.roleGroup == ReportRoleGroup.gvbm).length})',
+            ),
             Tab(text: 'Đã lưu (${_savedDrafts.length})'),
           ],
         ),
@@ -250,9 +284,13 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
   }
 
   Widget _buildTemplateList(ReportRoleGroup group) {
-    final list = ReportDataAggregator.templates
-        .where((t) => t.roleGroup == group)
-        .toList();
+    final q = _searchQuery.trim().toLowerCase();
+    final list = ReportDataAggregator.templates.where((t) {
+      if (q.isEmpty) return t.roleGroup == group;
+      return t.name.toLowerCase().contains(q) ||
+          t.subtitle.toLowerCase().contains(q) ||
+          t.legalBasis.toLowerCase().contains(q);
+    }).toList();
     final cs = Theme.of(context).colorScheme;
     return ListView.separated(
       padding: const EdgeInsets.fromLTRB(12, 10, 12, 24),
