@@ -106,8 +106,8 @@ class ReportDocxExportService {
     // Lề chuẩn NĐ 30/2020: Trái 30mm (1701), Phải 20mm (1134), Trên 20mm (1134), Dưới 20mm (1134)
     // Vùng nội dung ngang: 11906 - 1701 - 1134 = 9071 twips
     const int contentWidth = 9071;
-    const int leftHeaderW = 3810; // ~42%
-    const int rightHeaderW = contentWidth - leftHeaderW; // ~58% (đủ rộng cho Quốc hiệu 13pt 1 dòng)
+    const int leftHeaderW = 4080; // ~45% (đủ rộng cho Tên trường + Tên tổ gọn đúng 2 dòng)
+    const int rightHeaderW = contentWidth - leftHeaderW; // ~55% (đủ rộng cho Quốc hiệu 12pt 1 dòng)
 
     final body = StringBuffer();
 
@@ -169,14 +169,14 @@ class ReportDocxExportService {
     body.writeln('<w:tc><w:tcPr><w:tcW w:w="$rightHeaderW" w:type="dxa"/></w:tcPr>');
     body.writeln(_p(
       'CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM',
-      sizeHalfPt: 25, // 12.5pt đậm (không bao giờ vỡ dòng trên A4)
+      sizeHalfPt: 24, // 12pt đậm — khớp đúng 1 dòng ngang hàng với Tên trường bên trái
       bold: true,
       align: 'center',
       spaceAfter: 20,
     ));
     body.writeln(_p(
       'Độc lập - Tự do - Hạnh phúc',
-      sizeHalfPt: 27, // 13.5pt đậm
+      sizeHalfPt: 26, // 13pt đậm — khớp đúng dòng 2 ngang hàng với Tên tổ bên trái
       bold: true,
       align: 'center',
       spaceAfter: 20,

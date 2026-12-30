@@ -78,6 +78,8 @@ class AttendanceHistoryStat {
 class ReportAppSnapshot {
   final String schoolName;
   final String teacherName;
+  final String teacherDepartment;
+  final String detectedPlaceName;
   final String schoolYear;
   final String hocKy;
   final OfflineDashboardData dashboard;
@@ -91,6 +93,8 @@ class ReportAppSnapshot {
   const ReportAppSnapshot({
     required this.schoolName,
     required this.teacherName,
+    this.teacherDepartment = '',
+    this.detectedPlaceName = '',
     required this.schoolYear,
     required this.hocKy,
     required this.dashboard,
@@ -786,10 +790,10 @@ class ReportDataAggregator {
             for (final e in staffList) {
               if (e is Map) {
                 salaryStaff.add(SalaryStaffSummaryItem(
-                  name: (e['name'] ?? e['hoTen'] ?? '').toString().trim(),
+                  name: (e['fullName'] ?? e['name'] ?? e['hoTen'] ?? '').toString().trim(),
                   position:
-                      (e['position'] ?? e['chucVu'] ?? 'Giáo viên').toString().trim(),
-                  department: (e['department'] ?? e['toChuyenMon'] ?? '').toString().trim(),
+                      (e['roleDisplay'] ?? e['position'] ?? e['chucVu'] ?? 'Giáo viên').toString().trim(),
+                  department: (e['departmentName'] ?? e['department'] ?? e['toChuyenMon'] ?? '').toString().trim(),
                   rankCode: (e['rankCode'] ?? e['maNgach'] ?? '').toString().trim(),
                   coefficient: (e['coefficient'] as num?)?.toDouble() ??
                       (e['heSoLuong'] as num?)?.toDouble() ??
@@ -937,9 +941,20 @@ class ReportDataAggregator {
         : defaultYear;
     final hocKy = dashboard.hocKy == '2' ? 'Học kỳ II' : 'Học kỳ I';
 
-    return ReportAppSnapshot(
-      schoolName: schoolName,
+    final rawSchool = schoolName;
+    final cleanSchool = _cleanSchoolName(rawSchool);
+    final detectedPlace = _extractPlaceFromSchoolName(rawSchool);
+    final teacherDepartment = _resolveTeacherDepartment(
       teacherName: teacherName,
+      salaryStaff: salaryStaff,
+      latestTkb: latestTkb,
+    );
+
+    return ReportAppSnapshot(
+      schoolName: cleanSchool,
+      teacherName: teacherName,
+      teacherDepartment: teacherDepartment,
+      detectedPlaceName: detectedPlace,
       schoolYear: schoolYear,
       hocKy: hocKy,
       dashboard: dashboard,
@@ -1200,6 +1215,93 @@ class ReportDataAggregator {
     return buf.toString();
   }
 
+  static String _normVnSimple(String s) {
+    final lower = s.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+    const src =
+        'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
+    const dst =
+        'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+    final sb = StringBuffer();
+    for (int i = 0; i < lower.length; i++) {
+      final idx = src.indexOf(lower[i]);
+      sb.write(idx >= 0 ? dst[idx] : lower[i]);
+    }
+    return sb.toString();
+  }
+
+  /// Rút gọn tên trường bỏ phần hậu tố tỉnh/huyện từ vnEdu (VD: "TRƯỜNG THCS MƯỜNG BÁM - SƠN LA" -> "TRƯỜNG THCS MƯỜNG BÁM")
+  static String _cleanSchoolName(String raw) {
+    var s = raw.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (s.isEmpty) return '';
+    // Bỏ phần sau dấu " - " hoặc " – " hoặc " (" nếu là tên tỉnh/huyện
+    s = s.replaceFirst(RegExp(r'\s*[-–—]\s*[^-–—]+$'), '').trim();
+    s = s.replaceFirst(RegExp(r'\s*\([^)]*\)\s*$'), '').trim();
+    return s;
+  }
+
+  /// Tự tách tên địa danh từ tên trường (VD: "Trường THCS Mường Bám - Sơn La" -> "Mường Bám")
+  static String _extractPlaceFromSchoolName(String raw) {
+    final clean = _cleanSchoolName(raw);
+    if (clean.isEmpty) return '';
+    final m = RegExp(
+      r'(?:trường\s+)?(?:ptdtbt\s+)?(?:ptdtnt\s+)?(?:tiểu\s+học\s+và\s+thcs|th\s*&\s*thcs|thcs\s*&\s*thpt|thcs|thpt|tiểu\s+học|mầm\s+non)\s+(.+)$',
+      caseSensitive: false,
+    ).firstMatch(clean);
+    if (m != null) {
+      final p = (m.group(1) ?? '').trim();
+      if (p.isNotEmpty && p.length <= 36) return p;
+    }
+    return '';
+  }
+
+  /// Tự tìm Tổ chuyên môn của giáo viên đang đăng nhập từ cache Lương/Nhân sự hoặc TKB/PCCM
+  static String _resolveTeacherDepartment({
+    required String teacherName,
+    required List<SalaryStaffSummaryItem> salaryStaff,
+    required SavedTimetableBatch? latestTkb,
+  }) {
+    final targetNorm = _normVnSimple(teacherName);
+    if (targetNorm.isNotEmpty) {
+      for (final st in salaryStaff) {
+        if (st.department.trim().isEmpty) continue;
+        final n = _normVnSimple(st.name);
+        if (n == targetNorm || (n.isNotEmpty && (n.contains(targetNorm) || targetNorm.contains(n)))) {
+          return st.department.trim();
+        }
+      }
+      if (latestTkb != null) {
+        for (final t in latestTkb.teachers) {
+          if (t.department.trim().isEmpty) continue;
+          final n = _normVnSimple(t.name);
+          if (n == targetNorm || (n.isNotEmpty && (n.contains(targetNorm) || targetNorm.contains(n)))) {
+            return t.department.trim();
+          }
+        }
+      }
+    }
+    // Fallback: nếu chỉ có 1 tổ duy nhất trong danh sách hoặc lấy tổ đầu tiên khác rỗng
+    for (final st in salaryStaff) {
+      if (st.department.trim().isNotEmpty) return st.department.trim();
+    }
+    if (latestTkb != null) {
+      for (final t in latestTkb.teachers) {
+        if (t.department.trim().isNotEmpty) return t.department.trim();
+      }
+    }
+    return '';
+  }
+
+  /// Chuẩn hóa dòng 2 tiêu đề Tổ (luôn gọn 1 dòng: "TỔ KHOA HỌC TỰ NHIÊN", không lặp "TỔ TỔ")
+  static String _formatDepartmentHeader(String rawDept) {
+    final d = rawDept.replaceAll(RegExp(r'\s+'), ' ').trim();
+    if (d.isEmpty) return 'TỔ CHUYÊN MÔN';
+    final upper = d.toUpperCase();
+    if (upper.startsWith('TỔ ') || upper.startsWith('TO ')) {
+      return upper;
+    }
+    return 'TỔ $upper';
+  }
+
   /// Sinh hoàn chỉnh một bản nháp Báo cáo chuẩn Nghị định 30/2020/NĐ-CP cho mẫu bất kỳ
   static SavedReportDraft generateDraft({
     required ReportTemplateInfo template,
@@ -1207,16 +1309,28 @@ class ReportDataAggregator {
     required ReportHeaderConfig baseHeader,
   }) {
     final now = DateTime.now();
+    final cleanBaseSchool = _cleanSchoolName(baseHeader.issuingOrg);
     final schoolNameUpper = snap.schoolName.isNotEmpty
-        ? snap.schoolName.toUpperCase()
-        : baseHeader.issuingOrg;
+        ? _cleanSchoolName(snap.schoolName).toUpperCase()
+        : (cleanBaseSchool.isNotEmpty ? cleanBaseSchool.toUpperCase() : baseHeader.issuingOrg.toUpperCase());
+    final deptHeaderUpper = _formatDepartmentHeader(snap.teacherDepartment);
+    final deptDisplay = snap.teacherDepartment.trim().isNotEmpty
+        ? (snap.teacherDepartment.trim().toLowerCase().startsWith('tổ ')
+            ? snap.teacherDepartment.trim()
+            : 'Tổ ${snap.teacherDepartment.trim()}')
+        : 'Tổ chuyên môn';
     final teacherName = snap.teacherName.isNotEmpty
         ? snap.teacherName
         : baseHeader.signerName;
+    final resolvedPlace = (baseHeader.placeName.trim().isEmpty ||
+            baseHeader.placeName.trim() == '...') &&
+        snap.detectedPlaceName.isNotEmpty
+        ? snap.detectedPlaceName
+        : baseHeader.placeName;
 
-    // Thiết lập tiêu đề & thể thức theo từng vai trò
-    String governing = baseHeader.governingOrg;
-    String issuing = schoolNameUpper;
+    // Thiết lập tiêu đề 2 dòng gọn (Tên trường + Tên tổ tự lấy từ app)
+    String governing = schoolNameUpper;
+    String issuing = deptHeaderUpper;
     String abbr = baseHeader.orgAbbr;
     String signerRole = baseHeader.signerAuthority;
     List<String> kinhGui = List<String>.from(baseHeader.kinhGui);
@@ -1224,11 +1338,10 @@ class ReportDataAggregator {
 
     switch (template.roleGroup) {
       case ReportRoleGroup.bgh:
-        if (baseHeader.schoolLevel == 'THPT') {
-          governing = governing.contains('XÃ')
-              ? 'SỞ GIÁO DỤC VÀ ĐÀO TẠO ...'
-              : governing;
-        }
+        governing = schoolNameUpper;
+        issuing = snap.teacherDepartment.trim().isNotEmpty
+            ? deptHeaderUpper
+            : 'BAN GIÁM HIỆU';
         signerRole = 'HIỆU TRƯỞNG';
         kinhGui = baseHeader.schoolLevel == 'THPT'
             ? ['Sở Giáo dục và Đào tạo ...']
@@ -1237,7 +1350,7 @@ class ReportDataAggregator {
         break;
       case ReportRoleGroup.tcm:
         governing = schoolNameUpper;
-        issuing = 'TỔ CHUYÊN MÔN ...';
+        issuing = deptHeaderUpper;
         abbr = 'TCM';
         signerRole = 'TỔ TRƯỞNG CHUYÊN MÔN';
         kinhGui = ['Ban Giám hiệu $schoolNameUpper'];
@@ -1245,10 +1358,7 @@ class ReportDataAggregator {
         break;
       case ReportRoleGroup.gvcn:
         governing = schoolNameUpper;
-        final lop = snap.dashboard.soKetLopName.trim().isNotEmpty
-            ? 'LỚP ${snap.dashboard.soKetLopName.trim().toUpperCase()}'
-            : 'LỚP ...';
-        issuing = lop;
+        issuing = deptHeaderUpper;
         abbr = 'GVCN';
         signerRole = 'GIÁO VIÊN CHỦ NHIỆM';
         kinhGui = ['Ban Giám hiệu $schoolNameUpper'];
@@ -1256,10 +1366,10 @@ class ReportDataAggregator {
         break;
       case ReportRoleGroup.gvbm:
         governing = schoolNameUpper;
-        issuing = 'TỔ CHUYÊN MÔN ...';
+        issuing = deptHeaderUpper;
         abbr = 'GVBM';
         signerRole = 'GIÁO VIÊN BỘ MÔN';
-        kinhGui = ['Ban Giám hiệu $schoolNameUpper', 'Tổ chuyên môn ...'];
+        kinhGui = ['Ban Giám hiệu $schoolNameUpper', deptDisplay];
         noiNhan = ['Như trên', 'Lưu: Cá nhân'];
         break;
     }
@@ -1269,6 +1379,7 @@ class ReportDataAggregator {
       governingOrg: governing,
       issuingOrg: issuing,
       orgAbbr: abbr,
+      placeName: resolvedPlace,
       reportDate: now,
       schoolYear: snap.schoolYear,
       periodLabel: snap.hocKy,
