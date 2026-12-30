@@ -1472,7 +1472,7 @@ class _ExamScheduleScreenState extends State<ExamScheduleScreen>
                 flex: 2,
                 child: FilledButton.icon(
                   icon: _exporting
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 15,
                           height: 15,
                           child: CircularProgressIndicator(

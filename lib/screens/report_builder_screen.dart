@@ -1011,7 +1011,7 @@ class _ReportEditorPageState extends State<_ReportEditorPage> {
               Expanded(
                 child: FilledButton.icon(
                   icon: _exporting
-                      ? const SizedBox(
+                      ? SizedBox(
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(
