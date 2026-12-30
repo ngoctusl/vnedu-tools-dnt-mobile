@@ -284,6 +284,9 @@ class OfflineDashboardData {
   final List<int> soKetMissingWeekNums;
   final Map<String, LocalLbgEdit> localEdits;
   final List<String> reviewPresets;
+  final List<String> testReviewPresets;
+  final List<String> testLessonKeywords;
+  final bool testLessonIgnoreAccents;
 
   const OfflineDashboardData({
     this.teacherName = '',
@@ -328,6 +331,9 @@ class OfflineDashboardData {
       'Hoàn thành nội dung bài học.',
       'Học sinh chú ý nghe giảng, thực hành tốt.',
     ],
+    this.testReviewPresets = const ['Lớp nghiêm túc'],
+    this.testLessonKeywords = const ['Kiểm tra'],
+    this.testLessonIgnoreAccents = true,
   });
 }
 
@@ -724,7 +730,7 @@ class OfflineCacheService {
     final rawNx = (savedCfg['nhanXet'] ?? '').toString().trim();
     final presets = rawNx.isNotEmpty
         ? rawNx
-            .split(';')
+            .split(RegExp(r'[;\r\n]+'))
             .map((s) => s.trim())
             .where((s) => s.isNotEmpty)
             .toList()
@@ -734,6 +740,23 @@ class OfflineCacheService {
             'Hoàn thành nội dung bài học.',
             'Học sinh chú ý nghe giảng, thực hành tốt.',
           ];
+    final rawTestNx = (savedCfg['nhanXetKiemTra'] ?? '').toString().trim();
+    final testPresets = rawTestNx.isNotEmpty
+        ? rawTestNx
+            .split(RegExp(r'[;\r\n]+'))
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
+        : const ['Lớp nghiêm túc'];
+    final rawTestKeys = (savedCfg['dauHieuNhanBiet'] ?? '').toString().trim();
+    final testKeywords = rawTestKeys.isNotEmpty
+        ? rawTestKeys
+            .split(RegExp(r'[,;|\r\n]+'))
+            .map((s) => s.trim())
+            .where((s) => s.isNotEmpty)
+            .toList()
+        : const ['Kiểm tra'];
+    final testIgnoreAccents = savedCfg['dauHieuKhongDau'] != false;
 
     final kySoRaw = data[_kySoSdbSummaryKey] is Map
         ? Map<String, dynamic>.from(data[_kySoSdbSummaryKey] as Map)
@@ -818,6 +841,9 @@ class OfflineCacheService {
       soKetMissingWeekNums: soKetMissingWeekNums,
       localEdits: localEdits,
       reviewPresets: presets,
+      testReviewPresets: testPresets,
+      testLessonKeywords: testKeywords,
+      testLessonIgnoreAccents: testIgnoreAccents,
     );
   }
 

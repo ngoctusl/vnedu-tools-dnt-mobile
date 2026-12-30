@@ -122,8 +122,14 @@
                         <input type="text" id="nhanXetKiemTra" value="Lớp nghiêm túc" placeholder="VD: Lớp làm bài nghiêm túc">
                     </div>
                     <div class="form-group">
-                        <label for="dauHieuNhanBiet">Dấu hiệu nhận biết</label>
-                        <input type="text" id="dauHieuNhanBiet" value="Kiểm tra" placeholder="VD: Kiểm tra">
+                        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
+                            <label for="dauHieuNhanBiet" style="margin-bottom:0;">Dấu hiệu nhận biết</label>
+                            <label for="dauHieuKhongDau" title="Bỏ dấu tiếng Việt và không phân biệt hoa/thường khi so khớp tên bài kiểm tra" style="display:inline-flex;align-items:center;gap:4px;margin-bottom:0;font-size:11.5px;font-weight:600;cursor:pointer;color:var(--primary-dark);user-select:none;">
+                                <input type="checkbox" id="dauHieuKhongDau" checked style="width:14px;height:14px;margin:0;accent-color:var(--primary);cursor:pointer;">
+                                <span>Không dấu</span>
+                            </label>
+                        </div>
+                        <input type="text" id="dauHieuNhanBiet" value="Kiểm tra" placeholder="VD: Kiểm tra, KT, thi (cách nhau dấu phẩy)">
                     </div>
                     <div class="form-group">
                         <label for="diem">Điểm tiết học</label>

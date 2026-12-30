@@ -200,6 +200,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const nhanXetInput = document.getElementById('nhanXet');
     const nhanXetKiemTraInput = document.getElementById('nhanXetKiemTra');
     const dauHieuNhanBietInput = document.getElementById('dauHieuNhanBiet');
+    const dauHieuKhongDauChk = document.getElementById('dauHieuKhongDau');
     const diemInput = document.getElementById('diem');
     const xepLoaiInput = document.getElementById('xepLoai');
     const kiemTraMiengInput = document.getElementById('kiemTraMieng');
@@ -395,6 +396,7 @@ document.addEventListener('DOMContentLoaded', () => {
         nhanXetInput.value = config.nhanXet || 'Lớp học chú ý';
         nhanXetKiemTraInput.value = config.nhanXetKiemTra || 'Lớp nghiêm túc';
         dauHieuNhanBietInput.value = config.dauHieuNhanBiet || 'Kiểm tra';
+        if (dauHieuKhongDauChk) dauHieuKhongDauChk.checked = config.dauHieuKhongDau !== false;
         diemInput.value = config.diem || '9';
         xepLoaiInput.value = config.xepLoai || 'Tốt';
 
@@ -464,6 +466,7 @@ document.addEventListener('DOMContentLoaded', () => {
             nhanXet: nhanXetInput.value,
             nhanXetKiemTra: nhanXetKiemTraInput.value || 'Lớp nghiêm túc',
             dauHieuNhanBiet: dauHieuNhanBietInput.value || 'Kiểm tra',
+            dauHieuKhongDau: dauHieuKhongDauChk ? dauHieuKhongDauChk.checked : true,
             diem: diemInput.value,
             xepLoai: xepLoaiInput.value,
             kiemTraMieng: ktRawVal,
@@ -3454,6 +3457,7 @@ document.addEventListener('DOMContentLoaded', () => {
         ].forEach(el => {
             if (el) el.addEventListener('input', () => saveAutoSignData());
         });
+        if (dauHieuKhongDauChk) dauHieuKhongDauChk.addEventListener('change', () => saveAutoSignData());
 
         doMoGiaoDienInput.addEventListener('input', () => {
             applyOpacityPreview(doMoGiaoDienInput.value);
@@ -5476,6 +5480,7 @@ document.addEventListener('DOMContentLoaded', () => {
             nhanXet: 'Lớp học chú ý',
             nhanXetKiemTra: 'Lớp nghiêm túc',
             dauHieuNhanBiet: 'Kiểm tra',
+            dauHieuKhongDau: true,
             diem: '9',
             xepLoai: 'Tốt',
             kiemTraMieng: 'Không',

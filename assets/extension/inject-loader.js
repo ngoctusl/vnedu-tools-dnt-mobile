@@ -5246,6 +5246,27 @@
                 const lines = String(raw || fb).split(/\r?\n/).map(s => s.trim()).filter(Boolean);
                 return lines.length ? lines[Math.floor(Math.random() * lines.length)] : fb;
             };
+            const normVnKeepTone = (s) => String(s || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+            const isTestLessonTitle = (tenBai) => {
+                const rawTitle = String(tenBai || '').trim();
+                if (!rawTitle) return false;
+                const rawKeys = String(
+                    cfg.dauHieuNhanBiet !== undefined && cfg.dauHieuNhanBiet !== null && String(cfg.dauHieuNhanBiet).trim() !== ''
+                        ? cfg.dauHieuNhanBiet
+                        : 'Kiểm tra'
+                );
+                const ignoreAccents = cfg.dauHieuKhongDau !== false;
+                const normFn = ignoreAccents ? normVnStr : normVnKeepTone;
+                const normTitle = normFn(rawTitle);
+                if (!normTitle) return false;
+                const keywords = rawKeys.split(/[,;|\r\n]+/).map(k => normFn(k)).filter(Boolean);
+                return keywords.some(k => normTitle.includes(k));
+            };
+            const pickLessonComment = (tenBai) => {
+                return isTestLessonTitle(tenBai)
+                    ? pickComment(cfg.nhanXetKiemTra, 'Lớp nghiêm túc')
+                    : pickComment(cfg.nhanXet, 'Lớp chú ý');
+            };
             const mapXepLoaiId = (xl) => {
                 const n = normVnStr(xl || 'tot');
                 if (n.includes('kha')) return '2';
@@ -5559,8 +5580,7 @@
                     }
 
                     const ktVal = genKtMieng(grp.lop);
-                    const isTestLesson = Boolean(cfg.dauHieuNhanBiet && normVnStr(ls.tenBai || '').includes(normVnStr(cfg.dauHieuNhanBiet)));
-                    const nxVal = isTestLesson ? pickComment(cfg.nhanXetKiemTra, 'Lớp nghiêm túc') : pickComment(cfg.nhanXet, 'Lớp chú ý');
+                    const nxVal = pickLessonComment(ls.tenBai);
                     const diemVal = String(cfg.diem || '9').trim();
                     const xlId = mapXepLoaiId(cfg.xepLoai || 'Tốt');
 
@@ -5928,7 +5948,7 @@
                                     if (!ngay) continue;
                                     if (isSilentAuto && !isLessonFinishedByBell(ngay, missBuoiCode, uRow.tiet, activeBellCfg, false)) continue;
                                     const ktVal = genKtMieng(lopUp);
-                                    const nxVal = pickComment(cfg.nhanXet, 'Lớp chú ý');
+                                    const nxVal = pickLessonComment(uRow.tenBai);
                                     const body = new URLSearchParams({
                                         my_token: token,
                                         my_user_id: String(uid),
@@ -6001,7 +6021,7 @@
 
                             if (ls.__rowIdx !== undefined) liveModal.updateRow(ls.__rowIdx, `🔄 Đang ký lại (${retryRound}/3)...`, '#b45309', '#fef3c7', miss.buoi);
                             const ktVal = genKtMieng(lopUp);
-                            const nxVal = pickComment(cfg.nhanXet, 'Lớp chú ý');
+                            const nxVal = pickLessonComment(ls.tenBai);
                             const body = new URLSearchParams({
                                 my_token: token,
                                 my_user_id: String(uid),

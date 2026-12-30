@@ -424,17 +424,55 @@ class _TimetableScreenState extends State<TimetableScreen> {
     final learnedKeys = learnedRemarks
         .map((e) => e.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase())
         .toSet();
+    String normVnForMatch(String input, bool ignoreAccents) {
+      var s = input.toLowerCase().replaceAll(RegExp(r'\s+'), ' ').trim();
+      if (!ignoreAccents) return s;
+      const src =
+          'àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ';
+      const dst =
+          'aaaaaaaaaaaaaaaaaeeeeeeeeeeeiiiiiooooooooooooooooouuuuuuuuuuuyyyyyd';
+      final sb = StringBuffer();
+      for (var i = 0; i < s.length; i++) {
+        final idx = src.indexOf(s[i]);
+        sb.write(idx >= 0 ? dst[idx] : s[i]);
+      }
+      return sb.toString();
+    }
+
+    final normLessonTitle = normVnForMatch(
+      lesson.tenBai,
+      widget.data.testLessonIgnoreAccents,
+    );
+    final isTestLesson = normLessonTitle.isNotEmpty &&
+        widget.data.testLessonKeywords.any((kw) {
+          final nKw = normVnForMatch(kw, widget.data.testLessonIgnoreAccents);
+          return nKw.isNotEmpty && normLessonTitle.contains(nKw);
+        });
+    final testPresets = widget.data.testReviewPresets
+        .where((p) => p.trim().isNotEmpty)
+        .toList();
+    final testKeys = testPresets
+        .map((e) => e.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase())
+        .toSet();
     final combinedPresets = <String>[
-      ...learnedRemarks,
+      if (isTestLesson) ...testPresets,
+      ...learnedRemarks.where((p) {
+        final k = p.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
+        return !isTestLesson || !testKeys.contains(k);
+      }),
       ...widget.data.reviewPresets.where((p) {
         final k = p.trim().replaceAll(RegExp(r'\s+'), ' ').toLowerCase();
-        return k.isNotEmpty && !learnedKeys.contains(k);
+        return k.isNotEmpty &&
+            !learnedKeys.contains(k) &&
+            (!isTestLesson || !testKeys.contains(k));
       }),
     ];
     final nhanXetCtrl = TextEditingController(
-      text: combinedPresets.isNotEmpty
-          ? combinedPresets.first
-          : 'Học sinh tích cực, hiểu bài.',
+      text: isTestLesson
+          ? (testPresets.isNotEmpty ? testPresets.first : 'Lớp nghiêm túc')
+          : (combinedPresets.isNotEmpty
+              ? combinedPresets.first
+              : 'Học sinh tích cực, hiểu bài.'),
     );
     final tenBaiCtrl = TextEditingController(text: lesson.tenBai);
     final ppctCtrl = TextEditingController(text: lesson.ppctRaw);

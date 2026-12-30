@@ -138,6 +138,7 @@
             nhanXet: options.nhanXet || 'Lớp học chú ý',
             nhanXetKiemTra: options.nhanXetKiemTra || 'Hoàn thành bài kiểm tra',
             dauHieuNhanBiet: options.dauHieuNhanBiet || 'Kiểm tra',
+            dauHieuKhongDau: options.dauHieuKhongDau !== false,
             diem: options.diem || '9',
             xepLoai: options.xepLoai || 'Tốt',
             kiemTraMieng: (options.kiemTraMieng !== undefined && options.kiemTraMieng !== 'RANDOM') ? String(options.kiemTraMieng) : 'Không',
@@ -699,12 +700,18 @@
             if (noiDungInput) {
                 const textNoiDung = (noiDungInput.value || noiDungInput.textContent || '').trim();
 
-                const danhSachDauHieu = config.dauHieuNhanBiet
-                    .split(/[,;|]/)
-                    .map(s => s.trim())
+                const normalizeForMatch = (str) => {
+                    const base = String(str || '').normalize('NFC').toLowerCase().replace(/\s+/g, ' ').trim();
+                    if (!config.dauHieuKhongDau) return base;
+                    return base.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd');
+                };
+                const normNoiDung = normalizeForMatch(textNoiDung);
+                const danhSachDauHieu = String(config.dauHieuNhanBiet || 'Kiểm tra')
+                    .split(/[,;|\r\n]+/)
+                    .map(s => normalizeForMatch(s))
                     .filter(Boolean);
 
-                const coDauHieu = danhSachDauHieu.some(dh => textNoiDung.toLowerCase().includes(dh.toLowerCase()));
+                const coDauHieu = Boolean(normNoiDung) && danhSachDauHieu.some(dh => normNoiDung.includes(dh));
 
                 if (coDauHieu) {
                     noiDungNhanXetCanDien = pickRandomComment(config.nhanXetKiemTra, 'Hoàn thành bài kiểm tra');
