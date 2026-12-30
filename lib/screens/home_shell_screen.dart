@@ -1327,10 +1327,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               _dashboardData.unsignedAlerts.isNotEmpty) ||
           (_bellSettings.lbgNextWeekReminderEnabled &&
               _dashboardData.lessons.isNotEmpty)) {
-        await LessonAlarmService.instance.scheduleAllAlarms(
-          lessons: _dashboardData.lessons,
+        await LessonAlarmService.instance.rescheduleAll(
+          _dashboardData.lessons,
+          _bellSettings,
           unsignedAlerts: _dashboardData.unsignedAlerts,
-          settings: _bellSettings,
         );
       }
     } catch (_) {}
