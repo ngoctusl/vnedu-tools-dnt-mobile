@@ -58,14 +58,22 @@
         <!-- ==================== TAB 1: KÝ SỔ ĐẦU BÀI ==================== -->
         <section class="tab-panel active" id="tab-autosign" role="tabpanel">
             <details class="section" id="configSection">
-                <summary class="section-title">
-                    ⚙️ Cấu hình Ký sổ &amp; GVCN
-                    <span class="hint-text">(Ngăn cách bằng ; để lấy ngẫu nhiên)</span>
+                <summary class="section-title sdb-config-sum-wrap">
+                    <div class="sdb-config-sum-top">
+                        <span>⚙️ Cấu hình Ký sổ &amp; GVCN</span>
+                        <span class="sdb-config-caret">▾</span>
+                    </div>
+                    <div class="sdb-config-summary" id="sdbConfigSummary">Điểm 9 • Tốt • KT: Lớp nghiêm túc • So khớp không dấu</div>
                 </summary>
                 <div class="grid-2">
                     <div class="form-group">
                         <label for="nhanXet">Nhận xét thường</label>
                         <input type="text" id="nhanXet" value="Lớp học chú ý" placeholder="VD: Lớp học chú ý; Học sinh tích cực">
+                        <div class="sdb-chip-row">
+                            <button type="button" class="sdb-chip-btn" data-target="nhanXet" data-phrase="Lớp học chú ý">+ Chú ý</button>
+                            <button type="button" class="sdb-chip-btn" data-target="nhanXet" data-phrase="Học sinh tích cực">+ Tích cực</button>
+                            <button type="button" class="sdb-chip-btn" data-target="nhanXet" data-phrase="Lớp trật tự, hiểu bài">+ Hiểu bài</button>
+                        </div>
                     </div>
                     <div class="form-group">
                         <label for="kiemTraMieng">Điểm kiểm tra</label>
@@ -120,6 +128,10 @@
                     <div class="form-group">
                         <label for="nhanXetKiemTra">Nhận xét kiểm tra</label>
                         <input type="text" id="nhanXetKiemTra" value="Lớp nghiêm túc" placeholder="VD: Lớp làm bài nghiêm túc">
+                        <div class="sdb-chip-row">
+                            <button type="button" class="sdb-chip-btn" data-target="nhanXetKiemTra" data-phrase="Lớp làm bài nghiêm túc">+ Nghiêm túc</button>
+                            <button type="button" class="sdb-chip-btn" data-target="nhanXetKiemTra" data-phrase="Kiểm tra đúng quy chế">+ Đúng quy chế</button>
+                        </div>
                     </div>
                     <div class="form-group">
                         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:4px;">
@@ -145,17 +157,22 @@
                         </select>
                     </div>
                     <div class="form-group">
-                        <label for="chuNhiemLop">Lớp chủ nhiệm (nếu có)</label>
-                        <input type="text" id="chuNhiemLop" value="" placeholder="VD: 7A1 (hoặc 7A1, 7A2)">
-                    </div>
-                    <div class="form-group">
                         <label for="yKienNhanXet">Ý kiến nhận xét GVCN</label>
                         <input type="text" id="yKienNhanXet" value="Nhất trí với ý kiến nhận xét, đánh giá của GVBM." placeholder="Nhận xét của giáo viên chủ nhiệm">
                     </div>
-                    <div class="form-group">
-                        <label for="tenGiaoVien" style="color: var(--primary-dark);">Họ và tên giáo viên</label>
-                        <input type="text" id="tenGiaoVien" value="Dương Ngọc Tú" placeholder="VD: Nguyễn Văn A">
-                    </div>
+                    <details class="sdb-advanced-details">
+                        <summary>Tuỳ chọn nâng cao (GV &amp; Lớp CN tự nhận diện)</summary>
+                        <div class="sdb-advanced-body">
+                            <div class="form-group">
+                                <label for="chuNhiemLop">Lớp chủ nhiệm (nếu có)</label>
+                                <input type="text" id="chuNhiemLop" value="" placeholder="VD: 7A1 (hoặc 7A1, 7A2)">
+                            </div>
+                            <div class="form-group">
+                                <label for="tenGiaoVien">Họ và tên giáo viên</label>
+                                <input type="text" id="tenGiaoVien" value="Dương Ngọc Tú" placeholder="VD: Nguyễn Văn A">
+                            </div>
+                        </div>
+                    </details>
 
                     <div class="options-row">
                         <div class="checkbox-item" title="Cho phép ký đè (cập nhật lại) các tiết sổ đầu bài đã ký của bạn theo cấu hình hiện tại (chỉ áp dụng khi bấm Ký SĐB thủ công, không ghi đè tiết của GV khác)">
@@ -167,16 +184,12 @@
                             <label for="ghiDeGVCN">Ghi đè GVCN</label>
                         </div>
                         <div class="checkbox-item">
-                            <input type="checkbox" id="autoCheckThongKe" checked>
-                            <label for="autoCheckThongKe">Auto thống kê</label>
-                        </div>
-                        <div class="checkbox-item">
                             <input type="checkbox" id="amBaoHoanTat" checked>
                             <label for="amBaoHoanTat">🔔 Âm báo</label>
                         </div>
-                        <div class="checkbox-item" title="Khi mở Danh sách sổ đầu bài tự chọn Khối/Lớp/Tuần = Tất cả, Vai trò ký = GVBM">
+                        <div class="sdb-legacy-hidden" hidden>
+                            <input type="checkbox" id="autoCheckThongKe" checked>
                             <input type="checkbox" id="autoFilterDsSdb" checked>
-                            <label for="autoFilterDsSdb">📋 DS ký SĐB</label>
                         </div>
                     </div>
                 </div>
@@ -212,8 +225,12 @@
                     <span class="sdb-control-title">⚡ Điều khiển Ký Sổ đầu bài</span>
                 </div>
 
+                <div class="sdb-week-pills" id="sdbWeekPills">
+                    <button type="button" class="sdb-week-pill is-active" data-week="CURRENT">📅 Tuần hiện tại</button>
+                    <button type="button" class="sdb-week-pill" data-week="ALL">📚 Tất cả tuần</button>
+                </div>
                 <div class="sdb-setting-row">
-                    <label for="autoSignKhdhWeekSelect" class="sdb-setting-label">📅 Tuần ký &amp; thống kê</label>
+                    <label for="autoSignKhdhWeekSelect" class="sdb-setting-label">Chọn tuần cụ thể</label>
                     <select id="autoSignKhdhWeekSelect" class="sdb-week-select" title="Mặc định tự cập nhật theo Tuần hiện tại; dùng chung cho Ký SĐB và Thống kê">
                         <option value="CURRENT">Tuần hiện tại</option>
                         <option value="ALL">Tất cả tuần</option>
@@ -242,9 +259,11 @@
                 <div class="sdb-action-stack">
                     <button type="button" class="btn btn-primary sdb-btn-main" id="runApiSignBtn" title="Ký SĐB trực tiếp qua API siêu tốc theo LBG/KHDH (tự đồng bộ điểm danh &amp; nhận xét GVCN)">⚡ Ký Sổ đầu bài ngay</button>
                     <div class="sdb-action-subrow">
-                        <button type="button" class="btn btn-teal sdb-btn-sub" id="statsBtn" title="Thống kê sổ đầu bài siêu tốc qua API theo tuần đã chọn">📊 Thống kê SĐB</button>
-                        <button type="button" class="btn btn-danger sdb-btn-sub" id="stopBtn" title="Dừng quá trình đang chạy">🛑 Dừng</button>
+                        <button type="button" class="btn btn-outline sdb-btn-sub" id="sdbPreviewBtn" title="Xem trước nhận xét sẽ ký cho từng tiết chưa ký trước khi ghi thật">👁 Xem trước</button>
+                        <button type="button" class="btn btn-teal sdb-btn-sub" id="statsBtn" title="Thống kê sổ đầu bài siêu tốc qua API theo tuần đã chọn">📊 Thống kê</button>
+                        <button type="button" class="btn btn-danger sdb-btn-sub sdb-hidden" id="stopBtn" title="Dừng quá trình đang chạy">🛑 Dừng</button>
                     </div>
+                    <div id="sdbPreviewBox" class="sdb-preview-box" style="display:none;"></div>
                 </div>
             </div>
 
@@ -1620,5 +1639,6 @@
             </div>
         </div>
     </div>
+<script src="mobile/sdb-ux-enhance.js"></script>
 </body>
 </html>
