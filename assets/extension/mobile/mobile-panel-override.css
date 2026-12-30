@@ -3826,3 +3826,75 @@ body.dnt-dark-mode #unsignedAlertsTitle {
   font-size: 12px !important;
   line-height: 1.45 !important;
 }
+
+
+/* =====================================================================
+   v1.5.348: ELIMINATE NESTED VERTICAL SCROLL TRAPS ACROSS ALL PANEL TABS
+   - Single smooth outer scroll on .tab-content-wrap (no double scroll)
+   - Remove desktop popup max-height/overflow-y traps on details.section
+     (#configSection in Ký SĐB), config boxes, checklists, analysis lists,
+     and inline tables (keep horizontal scroll overflow-x: auto for wide tables
+     and keep modal overlays scrollable).
+   ===================================================================== */
+.tab-content-wrap {
+  height: 100vh !important;
+  overflow-y: auto !important;
+  overflow-x: hidden !important;
+  -webkit-overflow-scrolling: touch !important;
+}
+
+.tab-panel,
+#tab-autosign,
+#tab-lbg,
+#tab-lbg.active,
+#tab-soket,
+#tab-upga,
+#tab-khdh,
+#tab-sdb,
+#tab-school-ot,
+#tab-daythay,
+#tab-info {
+  height: auto !important;
+  min-height: 100% !important;
+  max-height: none !important;
+  overflow-y: visible !important;
+  overflow-x: hidden !important;
+}
+
+/* Remove cramped vertical scrollboxes inside collapsible sections & forms */
+details.section,
+#configSection,
+#soKetConfigDetails,
+#schoolOtConfigDetails,
+#schoolOtStaffingDetails,
+#sdbSalaryDetails,
+#sdbAnalysisDetails,
+#dtFilterDetails,
+#infoSessionDetails,
+.school-ot-config-wrap,
+.soket-grid,
+.soket-plan-editor,
+.lbg-checklist,
+#tab-lbg .lbg-folder-tree,
+.lbg-folder-tree,
+.khdh-analysis-list,
+.sdb-stats-cards,
+#autoLogDetails .log-container {
+  max-height: none !important;
+  overflow-y: visible !important;
+}
+
+/* Tables: expand vertically with the page, scroll horizontally only when wider than screen */
+.khdh-table-wrap,
+#tab-school-ot .khdh-table-card .khdh-table-wrap,
+.inline-stats-table-wrap,
+.table-wrap,
+.table-wrap.sm,
+.table-wrap.lg,
+.info-classes-table-wrap,
+.dt-table-wrap {
+  max-height: none !important;
+  overflow-y: visible !important;
+  overflow-x: auto !important;
+  -webkit-overflow-scrolling: touch !important;
+}
