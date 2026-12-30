@@ -3,6 +3,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/report_builder_models.dart';
 import '../models/timetable_builder_models.dart';
 import 'account_vault_service.dart';
+import 'extension_storage_service.dart';
 import 'offline_cache_service.dart';
 import 'timetable_solver_service.dart';
 
@@ -347,7 +348,7 @@ class ReportDataAggregator {
   /// Thu thập đồng thời mọi dữ liệu thực tế hiện có trên thiết bị
   static Future<ReportAppSnapshot> collectAppSnapshot() async {
     final prefs = await SharedPreferences.getInstance();
-    final dashboard = await OfflineCacheService().loadDashboardData();
+    final dashboard = await OfflineCacheService(ExtensionStorageService()).loadDashboardData();
     final batches = await TimetableSolverService.loadBatches();
     final tkbDraft = await TimetableSolverService.loadDraft();
     SavedTimetableBatch? latestTkb;
