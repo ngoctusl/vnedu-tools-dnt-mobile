@@ -73,6 +73,7 @@ class AppAuthSettings {
   final String themeMode; // 'system', 'light', 'dark'
   final String vipThemeTier; // 'free', 'gvbm', 'gvcn', 'bgh', 'admin'
   final double fontScale; // 0.85 .. 1.30 (mặc định 1.0)
+  final double displayBrightness; // 0.55 .. 1.00 (mặc định 1.0)
   final bool autoSyncAllOnWifi;
 
   const AppAuthSettings({
@@ -84,6 +85,7 @@ class AppAuthSettings {
     this.themeMode = 'system',
     this.vipThemeTier = 'free',
     this.fontScale = 1.0,
+    this.displayBrightness = 1.0,
     this.autoSyncAllOnWifi = true,
   });
 
@@ -96,6 +98,7 @@ class AppAuthSettings {
     String? themeMode,
     String? vipThemeTier,
     double? fontScale,
+    double? displayBrightness,
     bool? autoSyncAllOnWifi,
   }) {
     return AppAuthSettings(
@@ -107,6 +110,8 @@ class AppAuthSettings {
       themeMode: themeMode ?? this.themeMode,
       vipThemeTier: vipThemeTier ?? this.vipThemeTier,
       fontScale: (fontScale ?? this.fontScale).clamp(0.85, 1.30),
+      displayBrightness:
+          (displayBrightness ?? this.displayBrightness).clamp(0.55, 1.0),
       autoSyncAllOnWifi: autoSyncAllOnWifi ?? this.autoSyncAllOnWifi,
     );
   }
@@ -120,6 +125,7 @@ class AppAuthSettings {
         'themeMode': themeMode,
         'vipThemeTier': vipThemeTier,
         'fontScale': fontScale,
+        'displayBrightness': displayBrightness,
         'autoSyncAllOnWifi': autoSyncAllOnWifi,
       };
 
@@ -144,6 +150,8 @@ class AppAuthSettings {
       vipThemeTier: safeVip,
       fontScale: ((json['fontScale'] as num?)?.toDouble() ?? 1.0)
           .clamp(0.85, 1.30),
+      displayBrightness: ((json['displayBrightness'] as num?)?.toDouble() ?? 1.0)
+          .clamp(0.55, 1.0),
       autoSyncAllOnWifi: json['autoSyncAllOnWifi'] != false,
     );
   }

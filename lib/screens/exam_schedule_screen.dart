@@ -1476,7 +1476,7 @@ class _ExamScheduleScreenState extends State<ExamScheduleScreen>
                           width: 15,
                           height: 15,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white),
+                              strokeWidth: 2, color: cs.onPrimary),
                         )
                       : const Icon(Icons.description_rounded, size: 16),
                   label: Text(

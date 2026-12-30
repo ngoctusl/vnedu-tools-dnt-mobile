@@ -1068,7 +1068,9 @@ class _AccountsScreenState extends State<AccountsScreen>
                                   borderRadius: BorderRadius.circular(14),
                                   border: Border.all(
                                     color: selected
-                                        ? spec.gradientColors.first
+                                        ? (isDark
+                                            ? spec.darkPrimary
+                                            : spec.lightPrimary)
                                         : cs.outlineVariant
                                             .withValues(alpha: 0.6),
                                     width: selected ? 1.6 : 1,
@@ -1122,7 +1124,9 @@ class _AccountsScreenState extends State<AccountsScreen>
                                                     fontSize: 13,
                                                     fontWeight: FontWeight.w800,
                                                     color: isAdmin && selected
-                                                        ? const Color(0xFFFF3358)
+                                                        ? (isDark
+                                                            ? spec.darkPrimary
+                                                            : spec.lightPrimary)
                                                         : cs.onSurface,
                                                   ),
                                                 ),
@@ -1175,7 +1179,9 @@ class _AccountsScreenState extends State<AccountsScreen>
                                           : Icons.radio_button_unchecked_rounded,
                                       size: 20,
                                       color: selected
-                                          ? spec.gradientColors.first
+                                          ? (isDark
+                                              ? spec.darkPrimary
+                                              : spec.lightPrimary)
                                           : cs.onSurfaceVariant
                                               .withValues(alpha: 0.45),
                                     ),
@@ -1186,6 +1192,74 @@ class _AccountsScreenState extends State<AccountsScreen>
                           );
                         })(),
                       ],
+                    ],
+                  ),
+                  const SizedBox(height: 14),
+                  Row(
+                    children: [
+                      Icon(Icons.brightness_6_rounded,
+                          size: 17, color: cs.primary),
+                      const SizedBox(width: 6),
+                      const Text(
+                        'Độ sáng & chống loá:',
+                        style: TextStyle(
+                            fontSize: 13.5, fontWeight: FontWeight.w700),
+                      ),
+                      const Spacer(),
+                      Text(
+                        '${(widget.settings.displayBrightness * 100).round()}%',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w800,
+                          color: cs.primary,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Slider(
+                    value: widget.settings.displayBrightness.clamp(0.55, 1.0),
+                    min: 0.55,
+                    max: 1.0,
+                    divisions: 9,
+                    label:
+                        '${(widget.settings.displayBrightness * 100).round()}%',
+                    onChanged: (v) {
+                      appDisplayBrightnessNotifier.value = v;
+                    },
+                    onChangeEnd: (v) async {
+                      appDisplayBrightnessNotifier.value = v;
+                      await _updateSettings(
+                        widget.settings.copyWith(displayBrightness: v),
+                      );
+                    },
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      for (final preset in const [
+                        (label: 'Dịu mắt 70%', val: 0.70),
+                        (label: 'Cân bằng 85%', val: 0.85),
+                        (label: 'Rực rỡ 100%', val: 1.00),
+                      ])
+                        ChoiceChip(
+                          label: Text(
+                            preset.label,
+                            style: const TextStyle(fontSize: 11.5),
+                          ),
+                          selected: (widget.settings.displayBrightness -
+                                      preset.val)
+                                  .abs() <
+                              0.03,
+                          onSelected: (_) async {
+                            appDisplayBrightnessNotifier.value = preset.val;
+                            await _updateSettings(
+                              widget.settings
+                                  .copyWith(displayBrightness: preset.val),
+                            );
+                          },
+                        ),
                     ],
                   ),
                   const SizedBox(height: 12),

@@ -977,7 +977,7 @@ class _ReportEditorPageState extends State<_ReportEditorPage> {
                           width: 16,
                           height: 16,
                           child: CircularProgressIndicator(
-                              strokeWidth: 2, color: Colors.white),
+                              strokeWidth: 2, color: cs.onPrimary),
                         )
                       : const Icon(Icons.description_rounded, size: 18),
                   label: Text(

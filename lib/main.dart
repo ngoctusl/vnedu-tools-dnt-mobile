@@ -20,6 +20,9 @@ final ValueNotifier<double> appFontScaleNotifier =
 final ValueNotifier<String> appVipThemeNotifier =
     ValueNotifier<String>('free');
 
+final ValueNotifier<double> appDisplayBrightnessNotifier =
+    ValueNotifier<double>(1.0);
+
 class AppVipThemeSpec {
   final String id;
   final String badge;
@@ -82,7 +85,7 @@ const List<AppVipThemeSpec> kAppVipThemes = [
     darkScaffold: Color(0xFF0F172A),
     darkSurface: Color(0xFF1E293B),
     darkCardBorder: Color(0xFF334155),
-    darkOnPrimary: Color(0xFFFFFFFF),
+    darkOnPrimary: Color(0xFF041C2C),
     badgeBgStart: Color(0xFF10B981),
     badgeBgEnd: Color(0xFF0D9488),
     badgeFg: Color(0xFFFFFFFF),
@@ -138,8 +141,8 @@ const List<AppVipThemeSpec> kAppVipThemes = [
     gradientColors: [Color(0xFFFEF08A), Color(0xFFFACC15), Color(0xFFF59E0B)],
     lightPrimary: Color(0xFFB45309),
     lightSecondary: Color(0xFFD97706),
-    lightScaffold: Color(0xFFFFFBEB),
-    lightCardBorder: Color(0xFFFDE047),
+    lightScaffold: Color(0xFFFCFBF5),
+    lightCardBorder: Color(0xFFE5C068),
     darkPrimary: Color(0xFFFACC15),
     darkSecondary: Color(0xFFF59E0B),
     darkScaffold: Color(0xFF120F09),
@@ -160,9 +163,9 @@ const List<AppVipThemeSpec> kAppVipThemes = [
     gradientColors: [Color(0xFFFF1744), Color(0xFFFF3D00), Color(0xFFFF6D00)],
     lightPrimary: Color(0xFFDC2626),
     lightSecondary: Color(0xFFEA580C),
-    lightScaffold: Color(0xFFFFF1F2),
-    lightCardBorder: Color(0xFFFCA5A5),
-    darkPrimary: Color(0xFFFF3358),
+    lightScaffold: Color(0xFFFCF6F7),
+    lightCardBorder: Color(0xFFF3B8BE),
+    darkPrimary: Color(0xFFFF3B5C),
     darkSecondary: Color(0xFFFF6B35),
     darkScaffold: Color(0xFF17070B),
     darkSurface: Color(0xFF270E14),
@@ -215,6 +218,7 @@ Future<void> main() async {
     appThemeModeNotifier.value = parseAppThemeMode(settings.themeMode);
     appFontScaleNotifier.value = settings.fontScale;
     appVipThemeNotifier.value = settings.vipThemeTier;
+    appDisplayBrightnessNotifier.value = settings.displayBrightness;
   } catch (_) {}
 
   SystemChrome.setSystemUIOverlayStyle(
@@ -390,6 +394,27 @@ class VnEduToolsApp extends StatelessWidget {
         }),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       ),
+      tabBarTheme: TabBarThemeData(
+        labelColor: primary,
+        unselectedLabelColor: const Color(0xFF475569),
+        indicatorColor: primary,
+        dividerColor: spec.lightCardBorder,
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor: primary,
+        foregroundColor: Colors.white,
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(foregroundColor: primary),
+      ),
+      dialogTheme: const DialogThemeData(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+      ),
+      bottomSheetTheme: const BottomSheetThemeData(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+      ),
     );
   }
 
@@ -432,7 +457,8 @@ class VnEduToolsApp extends StatelessWidget {
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
           elevation: 0,
-          backgroundColor: primary,
+          backgroundColor:
+              spec.id == 'admin' ? const Color(0xFFE11D48) : primary,
           foregroundColor: spec.darkOnPrimary,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           shape: RoundedRectangleBorder(
@@ -540,6 +566,28 @@ class VnEduToolsApp extends StatelessWidget {
         }),
         labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
       ),
+      tabBarTheme: TabBarThemeData(
+        labelColor: primary,
+        unselectedLabelColor: const Color(0xFFCBD5E1),
+        indicatorColor: primary,
+        dividerColor: spec.darkCardBorder,
+      ),
+      floatingActionButtonTheme: FloatingActionButtonThemeData(
+        backgroundColor:
+            spec.id == 'admin' ? const Color(0xFFE11D48) : primary,
+        foregroundColor: spec.darkOnPrimary,
+      ),
+      textButtonTheme: TextButtonThemeData(
+        style: TextButton.styleFrom(foregroundColor: primary),
+      ),
+      dialogTheme: DialogThemeData(
+        backgroundColor: spec.darkSurface,
+        surfaceTintColor: Colors.transparent,
+      ),
+      bottomSheetTheme: BottomSheetThemeData(
+        backgroundColor: spec.darkSurface,
+        surfaceTintColor: Colors.transparent,
+      ),
     );
   }
 
@@ -564,11 +612,31 @@ class VnEduToolsApp extends StatelessWidget {
                   darkTheme: _buildDarkTheme(spec),
                   builder: (context, child) {
                     final mq = MediaQuery.of(context);
-                    return MediaQuery(
-                      data: mq.copyWith(
-                        textScaler: TextScaler.linear(safeScale),
-                      ),
-                      child: child ?? const SizedBox.shrink(),
+                    return ValueListenableBuilder<double>(
+                      valueListenable: appDisplayBrightnessNotifier,
+                      builder: (_, brightness, __) {
+                        final safeB = brightness.clamp(0.55, 1.0);
+                        final dimAlpha = ((1.0 - safeB) * 0.72).clamp(0.0, 0.36);
+                        return MediaQuery(
+                          data: mq.copyWith(
+                            textScaler: TextScaler.linear(safeScale),
+                          ),
+                          child: Stack(
+                            children: [
+                              child ?? const SizedBox.shrink(),
+                              if (dimAlpha > 0.005)
+                                Positioned.fill(
+                                  child: IgnorePointer(
+                                    child: ColoredBox(
+                                      color: Colors.black
+                                          .withValues(alpha: dimAlpha),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        );
+                      },
                     );
                   },
                   home: const HomeShellScreen(),

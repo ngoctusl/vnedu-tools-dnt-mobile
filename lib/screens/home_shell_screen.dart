@@ -5183,19 +5183,22 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     required bool isDark,
     required int totalAlerts,
   }) {
-    final bgColor = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
-    final activeBlue =
-        isDark ? const Color(0xFF38BDF8) : const Color(0xFF0068B7);
-    final inactiveColor =
-        isDark ? const Color(0xFFCBD5E1) : const Color(0xFF475569);
-    final pillBlue = isDark
-        ? const Color(0xFF0068B7).withValues(alpha: 0.35)
-        : const Color(0xFFE0F2FE);
-    final pillOrange = isDark
-        ? const Color(0xFFF37021).withValues(alpha: 0.25)
-        : const Color(0xFFFFF7ED);
+    final cs = Theme.of(context).colorScheme;
+    final spec = appVipThemeSpec(appVipThemeNotifier.value);
+    final bgColor = isDark
+        ? spec.darkSurface
+        : Color.alphaBlend(
+            spec.lightPrimary.withValues(alpha: 0.03),
+            Colors.white,
+          );
+    final borderColor = isDark ? spec.darkCardBorder : spec.lightCardBorder;
+    final activePrimary = cs.primary;
+    final activeSecondary = cs.secondary;
+    final inactiveColor = cs.onSurfaceVariant;
+    final pillPrimary =
+        activePrimary.withValues(alpha: isDark ? 0.22 : 0.14);
+    final pillSecondary =
+        activeSecondary.withValues(alpha: isDark ? 0.22 : 0.14);
 
     Widget buildItem({
       required String label,
@@ -5207,9 +5210,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       int badgeCount = 0,
     }) {
       final fg = selected
-          ? (isOrangeAccent ? const Color(0xFFF37021) : activeBlue)
+          ? (isOrangeAccent ? activeSecondary : activePrimary)
           : inactiveColor;
-      final pill = isOrangeAccent ? pillOrange : pillBlue;
+      final pill = isOrangeAccent ? pillSecondary : pillPrimary;
 
       Widget iconWidget = Icon(
         selected ? activeIcon : icon,
@@ -5316,16 +5319,29 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     return Container(
       decoration: BoxDecoration(
         color: bgColor,
-        border: Border(top: BorderSide(color: borderColor, width: 1)),
+        border: Border(top: BorderSide(color: borderColor, width: 0.8)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.28 : 0.06),
+            color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.07),
             blurRadius: 10,
             offset: const Offset(0, -2),
           ),
         ],
       ),
-      child: SafeArea(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Container(
+            height: 2,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                colors: spec.gradientColors
+                    .map((c) => c.withValues(alpha: isDark ? 0.85 : 0.72))
+                    .toList(),
+              ),
+            ),
+          ),
+          SafeArea(
         top: false,
         child: SizedBox(
           height: 68,
@@ -5352,6 +5368,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             ),
           ),
         ),
+          ),
+        ],
       ),
     );
   }
@@ -5541,9 +5559,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                         ValueListenableBuilder<String>(
                           valueListenable: appVipThemeNotifier,
                           builder: (_, vipTier, __) {
-                            if (vipTier == 'free') {
-                              return const SizedBox.shrink();
-                            }
                             final spec = appVipThemeSpec(vipTier);
                             final isBgh = spec.id == 'bgh';
                             return Padding(
@@ -5701,9 +5716,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               child: Tooltip(
                 message: 'Đồng bộ toàn bộ dữ liệu',
                 child: Material(
-                  color: isDark
-                      ? const Color(0xFF0068B7).withValues(alpha: 0.25)
-                      : const Color(0xFFE0F2FE),
+                  color: Theme.of(context)
+                      .colorScheme
+                      .primary
+                      .withValues(alpha: isDark ? 0.20 : 0.12),
                   shape: const CircleBorder(),
                   child: InkWell(
                     customBorder: const CircleBorder(),
@@ -5718,16 +5734,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                                 height: 18,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2.2,
-                                  color: isDark
-                                      ? const Color(0xFF38BDF8)
-                                      : const Color(0xFF0068B7),
+                                  color: Theme.of(context).colorScheme.primary,
                                 ),
                               )
                             : Icon(
                                 Icons.sync_rounded,
-                                color: isDark
-                                    ? const Color(0xFF38BDF8)
-                                    : const Color(0xFF0068B7),
+                                color: Theme.of(context).colorScheme.primary,
                                 size: 21,
                               ),
                       ),
@@ -5756,14 +5768,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 return ValueListenableBuilder<String>(
                   valueListenable: appVipThemeNotifier,
                   builder: (_, vipTier, __) {
-                    if (vipTier == 'free') {
-                      return const Divider(height: 1, color: Color(0xFFE2E8F0));
-                    }
                     final spec = appVipThemeSpec(vipTier);
                     return Container(
                       height: 2.5,
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(colors: spec.gradientColors),
+                        gradient: LinearGradient(
+                          colors: spec.gradientColors
+                              .map((c) => c.withValues(alpha: isDark ? 0.90 : 0.78))
+                              .toList(),
+                        ),
                       ),
                     );
                   },
