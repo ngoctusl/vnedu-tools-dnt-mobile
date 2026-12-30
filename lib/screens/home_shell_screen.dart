@@ -112,6 +112,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   DateTime? _lastUpdateCheckAt;
   bool? _lastSyncedPanelDark;
   double? _lastSyncedPanelFontScale;
+  String? _lastSyncedPanelThemeSig;
 
   List<VnEduAccount> _accounts = [];
   AppAuthSettings _settings = const AppAuthSettings();
@@ -2888,26 +2889,109 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
 
 
+  String _cssHex(Color c) {
+    final argb = c.toARGB32();
+    return '#${(argb & 0xFFFFFF).toRadixString(16).padLeft(6, '0')}';
+  }
+
+  String _cssRgb(Color c) {
+    final argb = c.toARGB32();
+    final r = (argb >> 16) & 0xFF;
+    final g = (argb >> 8) & 0xFF;
+    final b = argb & 0xFF;
+    return '$r, $g, $b';
+  }
+
   Future<void> _syncPanelTheme(bool isDark) async {
-    _lastSyncedPanelDark = isDark;
+    if (!mounted) return;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
     final scale = _settings.fontScale.clamp(0.85, 1.30);
+    final bgColor = theme.scaffoldBackgroundColor;
+    final cardColor = theme.cardTheme.color ?? cs.surface;
+    final surfaceAlt = isDark
+        ? Color.alphaBlend(cs.primary.withValues(alpha: 0.08), bgColor)
+        : Color.alphaBlend(cs.primary.withValues(alpha: 0.04), cardColor);
+    final borderColor = isDark
+        ? cs.outlineVariant.withValues(alpha: 0.72)
+        : cs.outlineVariant;
+    final primary = cs.primary;
+    final primaryDark = isDark
+        ? Color.alphaBlend(Colors.black.withValues(alpha: 0.16), primary)
+        : Color.alphaBlend(Colors.black.withValues(alpha: 0.18), primary);
+    final accent = cs.secondary;
+    final onPrimary = cs.onPrimary;
+    final textMain = cs.onSurface;
+    final textSub = cs.onSurfaceVariant;
+    final textMuted = cs.onSurfaceVariant.withValues(alpha: isDark ? 0.85 : 0.82);
+
+    _lastSyncedPanelDark = isDark;
     _lastSyncedPanelFontScale = scale;
+    _lastSyncedPanelThemeSig =
+        '$isDark|${primary.toARGB32()}|${accent.toARGB32()}|${bgColor.toARGB32()}|${cardColor.toARGB32()}|${scale.toStringAsFixed(2)}';
+
+    final pHex = _cssHex(primary);
+    final pDarkHex = _cssHex(primaryDark);
+    final pRgb = _cssRgb(primary);
+    final aHex = _cssHex(accent);
+    final aRgb = _cssRgb(accent);
+    final onPHex = _cssHex(onPrimary);
+    final bgHex = _cssHex(bgColor);
+    final cardHex = _cssHex(cardColor);
+    final altHex = _cssHex(surfaceAlt);
+    final borderHex = _cssHex(borderColor);
+    final textHex = _cssHex(textMain);
+    final subHex = _cssHex(textSub);
+    final mutedHex = _cssHex(textMuted);
+    final softAlpha = isDark ? '0.18' : '0.11';
+
+    final jsVars = '(function(){'
+        'var r=document.documentElement;'
+        'r.classList.toggle("dnt-dark-mode",$isDark);'
+        'r.classList.toggle("dark-mode",$isDark);'
+        'var b=document.body;'
+        'if(b){b.classList.toggle("dnt-dark-mode",$isDark);b.classList.toggle("dark-mode",$isDark);b.style.zoom="${scale.toStringAsFixed(2)}";}'
+        'var vars={'
+        '"--primary":"$pHex",'
+        '"--primary-dark":"$pDarkHex",'
+        '"--primary-rgb":"$pRgb",'
+        '"--primary-soft":"rgba($pRgb,$softAlpha)",'
+        '"--on-primary":"$onPHex",'
+        '"--accent":"$aHex",'
+        '"--accent-rgb":"$aRgb",'
+        '"--accent-soft":"rgba($aRgb,$softAlpha)",'
+        '"--bg":"$bgHex",'
+        '"--card":"$cardHex",'
+        '"--surface-alt":"$altHex",'
+        '"--border":"$borderHex",'
+        '"--border-light":"$borderHex",'
+        '"--text":"$textHex",'
+        '"--text-sub":"$subHex",'
+        '"--text-muted":"$mutedHex"'
+        '};'
+        'Object.keys(vars).forEach(function(k){'
+        '  r.style.setProperty(k,vars[k]);'
+        '  if(b)b.style.setProperty(k,vars[k]);'
+        '});'
+        '})();';
+
     try {
-      await _bridge.panelController?.evaluateJavascript(
-        source:
-            'document.documentElement.classList.toggle("dnt-dark-mode", $isDark);'
-            'document.documentElement.classList.toggle("dark-mode", $isDark);'
-            'if (document.body) {'
-            '  document.body.classList.toggle("dnt-dark-mode", $isDark);'
-            '  document.body.classList.toggle("dark-mode", $isDark);'
-            '  document.body.style.zoom = "${scale.toStringAsFixed(2)}";'
-            '}',
-      );
+      await _bridge.panelController?.evaluateJavascript(source: jsVars);
     } catch (_) {}
     try {
       await _bridge.pageController?.evaluateJavascript(
-        source:
-            'document.documentElement.classList.toggle("dnt-vnedu-dark", $isDark);',
+        source: '(function(){'
+            'var r=document.documentElement;'
+            'r.classList.toggle("dnt-vnedu-dark",$isDark);'
+            'r.style.setProperty("--dnt-bg","$bgHex");'
+            'r.style.setProperty("--dnt-surface","$cardHex");'
+            'r.style.setProperty("--dnt-surface-2","$altHex");'
+            'r.style.setProperty("--dnt-border","$borderHex");'
+            'r.style.setProperty("--dnt-primary","$pHex");'
+            'r.style.setProperty("--dnt-primary-2","$aHex");'
+            'r.style.setProperty("--dnt-text","$textHex");'
+            'r.style.setProperty("--dnt-muted","$mutedHex");'
+            '})();',
       );
     } catch (_) {}
   }
@@ -5394,9 +5478,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       );
     }
 
-    final isDark = Theme.of(context).brightness == Brightness.dark;
+    final themeNow = Theme.of(context);
+    final csNow = themeNow.colorScheme;
+    final isDark = themeNow.brightness == Brightness.dark;
+    final cardNow = themeNow.cardTheme.color ?? csNow.surface;
+    final panelThemeSig =
+        '$isDark|${csNow.primary.toARGB32()}|${csNow.secondary.toARGB32()}|${themeNow.scaffoldBackgroundColor.toARGB32()}|${cardNow.toARGB32()}|${_settings.fontScale.clamp(0.85, 1.30).toStringAsFixed(2)}';
     if ((_lastSyncedPanelDark != isDark ||
-            _lastSyncedPanelFontScale != _settings.fontScale) &&
+            _lastSyncedPanelFontScale != _settings.fontScale ||
+            _lastSyncedPanelThemeSig != panelThemeSig) &&
         _bridge.panelController != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _syncPanelTheme(isDark);
@@ -6025,13 +6115,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             ),
 
             // 5: Chức năng mở rộng tích hợp
-            InAppWebView(
+            Container(
+              color: themeNow.scaffoldBackgroundColor,
+              child: InAppWebView(
               initialUrlRequest: URLRequest(
                 url: WebUri('http://127.0.0.1:8765/panel.html'),
               ),
               initialSettings: InAppWebViewSettings(
                 javaScriptEnabled: true,
                 domStorageEnabled: true,
+                transparentBackground: true,
                 mixedContentMode: MixedContentMode.MIXED_CONTENT_ALWAYS_ALLOW,
                 allowFileAccessFromFileURLs: true,
                 allowUniversalAccessFromFileURLs: true,
@@ -6050,6 +6143,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                       Theme.of(context).brightness == Brightness.dark);
                 }
               },
+            ),
             ),
 
             // 6: Lịch báo giảng (quản lý, tạo tuần mới, chỉnh sửa & kiểm tra PPCT)

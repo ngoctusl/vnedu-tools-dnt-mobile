@@ -965,10 +965,12 @@ class _StudentCountScreenState extends State<StudentCountScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final cardBg = isDark ? const Color(0xFF151C2C) : Colors.white;
-    final borderColor = isDark ? const Color(0xFF263248) : const Color(0xFFE2E8F0);
-    final mutedText = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final cardBg = theme.cardTheme.color ?? cs.surface;
+    final borderColor = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
+    final mutedText = cs.onSurfaceVariant;
     final latest = _history.isNotEmpty ? _history.first : null;
 
     return ListView(

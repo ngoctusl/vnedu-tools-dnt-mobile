@@ -1014,9 +1014,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                             ? (isDark
                                 ? const Color(0xFF10B981).withValues(alpha: 0.18)
                                 : const Color(0xFFECFDF5))
-                            : (isDark
-                                ? const Color(0xFF1E293B)
-                                : const Color(0xFFF1F5F9));
+                            : (Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface);
                         final fgColor = hasCreds
                             ? (isDark
                                 ? const Color(0xFF6EE7B7)
@@ -1087,9 +1085,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                       height: 40,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
-                        color: isDark
-                            ? const Color(0xFF1E293B)
-                            : const Color(0xFFF8FAFC),
+                        color: Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: isDark
@@ -1132,9 +1128,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                       height: 40,
                       padding: const EdgeInsets.symmetric(horizontal: 10),
                       decoration: BoxDecoration(
-                        color: isDark
-                            ? const Color(0xFF1E293B)
-                            : const Color(0xFFF8FAFC),
+                        color: Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface,
                         borderRadius: BorderRadius.circular(12),
                         border: Border.all(
                           color: isDark
@@ -1252,9 +1246,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
             margin: const EdgeInsets.fromLTRB(12, 4, 12, 2),
             padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
             decoration: BoxDecoration(
-              color: isDark
-                  ? const Color(0xFF1E293B)
-                  : const Color(0xFFF1F5F9),
+              color: Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface,
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
                 color: allSelected

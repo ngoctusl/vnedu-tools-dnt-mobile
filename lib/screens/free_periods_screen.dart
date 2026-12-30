@@ -571,9 +571,10 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
   }
 
   Widget _buildTopControls(bool isDark, ColorScheme cs) {
-    final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final fieldBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
-    final border = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final theme = Theme.of(context);
+    final cardBg = theme.cardTheme.color ?? cs.surface;
+    final fieldBg = theme.scaffoldBackgroundColor;
+    final border = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
     final classNames = _availableClasses;
     final effectiveClass =
         (_selectedClass != 'all' && classNames.contains(_selectedClass))
@@ -1017,8 +1018,9 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
     bool isDark,
     ColorScheme cs,
   ) {
-    final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final border = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final theme = Theme.of(context);
+    final cardBg = theme.cardTheme.color ?? cs.surface;
+    final border = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
 
     return ListView.builder(
       padding: const EdgeInsets.fromLTRB(12, 2, 12, 24),
@@ -1211,8 +1213,9 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
     bool isDark,
     ColorScheme cs,
   ) {
-    final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final border = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final theme = Theme.of(context);
+    final cardBg = theme.cardTheme.color ?? cs.surface;
+    final border = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
     final days = _selectedThu > 0 ? [_selectedThu] : [2, 3, 4, 5, 6, 7];
 
     return ListView.builder(

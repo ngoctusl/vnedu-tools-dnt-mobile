@@ -1473,10 +1473,11 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
       builder: (ctx) {
-        final isDark = Theme.of(ctx).brightness == Brightness.dark;
-        final cardBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC);
-        final borderColor =
-            isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+        final theme = Theme.of(ctx);
+        final cs = theme.colorScheme;
+        final isDark = theme.brightness == Brightness.dark;
+        final cardBg = theme.cardTheme.color ?? cs.surface;
+        final borderColor = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
         final mutedText =
             isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 
@@ -5408,7 +5409,7 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -6542,11 +6543,13 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
       builder: (ctx) {
-        final isDark = Theme.of(ctx).brightness == Brightness.dark;
-        final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
-        final subtleBg = isDark ? const Color(0xFF0F172A) : const Color(0xFFF8FAFC);
-        final borderColor = isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
-        final muted = isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
+        final theme = Theme.of(ctx);
+        final cs = theme.colorScheme;
+        final isDark = theme.brightness == Brightness.dark;
+        final cardBg = theme.cardTheme.color ?? cs.surface;
+        final subtleBg = theme.scaffoldBackgroundColor;
+        final borderColor = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
+        final muted = cs.onSurfaceVariant;
 
         bool initialized = false;
 
@@ -7820,9 +7823,10 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       filtered.add(i);
     }
 
-    final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final cardBg = theme.cardTheme.color ?? cs.surface;
+    final borderColor = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
     final mutedText =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 

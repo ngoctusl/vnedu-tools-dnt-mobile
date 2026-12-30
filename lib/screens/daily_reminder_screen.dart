@@ -318,10 +318,10 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-        color: isDark ? const Color(0xFF1E293B) : Colors.white,
+        color: Theme.of(context).cardTheme.color ?? Theme.of(context).colorScheme.surface,
         borderRadius: BorderRadius.circular(20),
         border: Border.all(
-          color: isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0),
+          color: Theme.of(context).colorScheme.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9),
         ),
       ),
       child: Column(
@@ -407,10 +407,8 @@ class _DailyReminderScreenState extends State<DailyReminderScreen>
             borderRadius: BorderRadius.circular(20),
             border: Border.all(
               color: _settings.enabled
-                  ? (isDark ? const Color(0xFF38BDF8) : const Color(0xFF0068B7))
-                  : (isDark
-                      ? const Color(0xFF334155)
-                      : const Color(0xFFCBD5E1)),
+                  ? Theme.of(context).colorScheme.primary
+                  : Theme.of(context).colorScheme.outlineVariant,
             ),
           ),
           child: Column(

@@ -1189,7 +1189,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -1618,7 +1618,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -1965,7 +1965,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
     showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(22)),
       ),
@@ -2112,10 +2112,11 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgCard = isDark ? const Color(0xFF1E293B) : Colors.white;
-    final borderCol =
-        isDark ? const Color(0xFF334155) : const Color(0xFFE2E8F0);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final bgCard = theme.cardTheme.color ?? cs.surface;
+    final borderCol = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
     final subText =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
 

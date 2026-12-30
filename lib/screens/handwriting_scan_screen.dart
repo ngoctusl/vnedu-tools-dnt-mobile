@@ -618,7 +618,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1753,7 +1753,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1911,7 +1911,7 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -2613,11 +2613,12 @@ class _HandwritingScanScreenState extends State<HandwritingScanScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bgColor = isDark ? const Color(0xFF0B1120) : const Color(0xFFF1F5F9);
-    final cardBg = isDark ? const Color(0xFF111827) : Colors.white;
-    final borderColor =
-        isDark ? const Color(0xFF1F2937) : const Color(0xFFE2E8F0);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final bgColor = theme.scaffoldBackgroundColor;
+    final cardBg = theme.cardTheme.color ?? cs.surface;
+    final borderColor = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
     final mutedText =
         isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B);
     final hasText = _contentCtrl.text.trim().isNotEmpty;

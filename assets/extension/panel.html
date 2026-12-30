@@ -207,33 +207,45 @@
                 </div>
             </div>
 
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:7px;flex:0 0 auto;">
-                <label for="autoSignKhdhWeekSelect" style="font-size:12px;font-weight:700;color:#1e293b;margin:0;white-space:nowrap;">📅 Tuần ký &amp; thống kê:</label>
-                <select id="autoSignKhdhWeekSelect" style="flex:1;max-width:210px;padding:3px 6px;font-size:12px;font-weight:600;height:26px;" title="Mặc định tự cập nhật theo Tuần hiện tại; dùng chung cho Ký SĐB và Thống kê">
-                    <option value="CURRENT">Tuần hiện tại</option>
-                    <option value="ALL">Tất cả tuần</option>
-                </select>
-            </div>
+            <div class="card sdb-control-card" id="sdbControlCard">
+                <div class="sdb-control-header">
+                    <span class="sdb-control-title">⚡ Điều khiển Ký Sổ đầu bài</span>
+                </div>
 
-            <div id="autoSignAfterLessonRow" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;flex:0 0 auto;">
-                <label for="autoSignAfterLessonChk" style="display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:700;color:#1e293b;margin:0;cursor:pointer;user-select:none;">
-                    <input type="checkbox" id="autoSignAfterLessonChk" style="width:auto;margin:0;cursor:pointer;">
-                    ⏱️ Ký tự động ngay sau tiết dạy
-                </label>
-            </div>
+                <div class="sdb-setting-row">
+                    <label for="autoSignKhdhWeekSelect" class="sdb-setting-label">📅 Tuần ký &amp; thống kê</label>
+                    <select id="autoSignKhdhWeekSelect" class="sdb-week-select" title="Mặc định tự cập nhật theo Tuần hiện tại; dùng chung cho Ký SĐB và Thống kê">
+                        <option value="CURRENT">Tuần hiện tại</option>
+                        <option value="ALL">Tất cả tuần</option>
+                    </select>
+                </div>
 
-            <div id="autoSignStartTimeRow" style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 10px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;flex:0 0 auto;">
-                <label for="autoSignAfterTimeInput" style="font-size:12px;font-weight:700;color:#1e293b;margin:0;white-space:nowrap;">⏰ Ký tự động từ sau:</label>
-                <input type="time" id="autoSignAfterTimeInput" value="17:00" style="width:128px;max-width:140px;padding:4px 8px;font-size:13px;font-weight:700;border-radius:8px;" title="Chỉ tự động ký Sổ đầu bài khi thời gian trong ngày từ sau mốc giờ này">
-            </div>
+                <div id="autoSignAfterLessonRow" class="sdb-setting-row sdb-setting-check-row">
+                    <label for="autoSignAfterLessonChk" class="sdb-check-label">
+                        <input type="checkbox" id="autoSignAfterLessonChk">
+                        <span>⏱️ Ký tự động ngay sau tiết dạy</span>
+                    </label>
+                </div>
 
-            <div class="btn-row" style="align-items:center;">
-                <label title="Ký tự động SĐB khi mở hoặc làm mới trang vnEdu nếu có tiết chưa ký đến hôm nay (khi bật sẽ khoá nút Ký SĐB thủ công)" style="display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:700;color:#047857;background:#ecfdf5;border:1px solid #a7f3d0;padding:6px 8px;border-radius:7px;cursor:pointer;margin:0;white-space:nowrap;user-select:none;">
-                    <input type="checkbox" id="autoSignOnLoadChk" style="width:auto;margin:0;cursor:pointer;"> Ký tự động
-                </label>
-                <button type="button" class="btn btn-primary" id="runApiSignBtn" style="flex: 1.25; background: linear-gradient(135deg, #059669, #10b981);" title="Ký SĐB trực tiếp qua API siêu tốc theo LBG/KHDH (tự đồng bộ điểm danh &amp; nhận xét GVCN)">⚡ Ký SĐB</button>
-                <button type="button" class="btn btn-teal" id="statsBtn" style="flex: 0.95;" title="Thống kê sổ đầu bài siêu tốc qua API theo tuần đã chọn">📊 Thống kê</button>
-                <button type="button" class="btn btn-danger" id="stopBtn" style="flex: 0.72;" title="Dừng quá trình đang chạy">🛑 Dừng</button>
+                <div id="autoSignStartTimeRow" class="sdb-setting-row">
+                    <label for="autoSignAfterTimeInput" class="sdb-setting-label">⏰ Ký tự động từ sau</label>
+                    <input type="time" id="autoSignAfterTimeInput" class="sdb-time-input" value="17:00" title="Chỉ tự động ký Sổ đầu bài khi thời gian trong ngày từ sau mốc giờ này">
+                </div>
+
+                <div class="sdb-setting-row sdb-setting-check-row sdb-autoload-row">
+                    <label for="autoSignOnLoadChk" class="sdb-check-label" title="Ký tự động SĐB khi mở hoặc làm mới trang vnEdu nếu có tiết chưa ký đến hôm nay (khi bật sẽ khoá nút Ký SĐB thủ công)">
+                        <input type="checkbox" id="autoSignOnLoadChk">
+                        <span>🤖 Tự động ký khi mở / làm mới trang vnEdu</span>
+                    </label>
+                </div>
+
+                <div class="sdb-action-stack">
+                    <button type="button" class="btn btn-primary sdb-btn-main" id="runApiSignBtn" title="Ký SĐB trực tiếp qua API siêu tốc theo LBG/KHDH (tự đồng bộ điểm danh &amp; nhận xét GVCN)">⚡ Ký Sổ đầu bài ngay</button>
+                    <div class="sdb-action-subrow">
+                        <button type="button" class="btn btn-teal sdb-btn-sub" id="statsBtn" title="Thống kê sổ đầu bài siêu tốc qua API theo tuần đã chọn">📊 Thống kê SĐB</button>
+                        <button type="button" class="btn btn-danger sdb-btn-sub" id="stopBtn" title="Dừng quá trình đang chạy">🛑 Dừng</button>
+                    </div>
+                </div>
             </div>
 
             <div class="progress-card" id="autoSignProgressCard" style="cursor:pointer;" title="Bấm để mở lại / thu gọn bảng tiến độ Ký SĐB qua API">
@@ -267,7 +279,7 @@
 
             <details class="card sdb-collapsible" id="autoLogDetails" style="padding:5px 8px;">
                 <summary class="sdb-collapsible-summary" style="font-size:12px;">
-                    <span id="status" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:260px;font-weight:600;color:#334155;">Trạng thái: Sẵn sàng</span>
+                    <span id="status" class="sdb-status-text">Trạng thái: Sẵn sàng</span>
                     <div style="display:flex;align-items:center;gap:5px;">
                         <button type="button" class="small-btn" id="clearLogBtn" title="Xóa lịch sử nhật ký" style="padding:1px 6px;font-size:11.5px;">🧹 Xóa</button>
                         <span class="sdb-caret">▾</span>

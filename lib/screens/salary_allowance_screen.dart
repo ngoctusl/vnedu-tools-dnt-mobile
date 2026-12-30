@@ -1108,7 +1108,7 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -1202,9 +1202,10 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
     bool isDark, {
     VoidCallback? onEditOverride,
   }) {
-    final cardBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC);
-    final borderCol =
-        isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final cardBg = theme.cardTheme.color ?? cs.surface;
+    final borderCol = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
     final ov = _overrides[p.overrideKey];
 
     Color raiseColor = const Color(0xFF059669);
@@ -1851,10 +1852,12 @@ class _SalaryAllowanceScreenState extends State<SalaryAllowanceScreen>
     _StatutoryAnalysis a,
     bool isDark,
   ) {
-    final cardBg = isDark ? const Color(0xFF1E293B) : Colors.white;
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final cardBg = theme.cardTheme.color ?? cs.surface;
     final borderCol = a.needsAttention
-        ? const Color(0xFFD97706).withValues(alpha: 0.45)
-        : (isDark ? Colors.white.withValues(alpha: 0.08) : const Color(0xFFE2E8F0));
+        ? const Color(0xFFD97706).withValues(alpha: 0.5)
+        : cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
     final ov = _overrides[p.overrideKey];
 
     return Card(

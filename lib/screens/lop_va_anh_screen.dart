@@ -426,7 +426,7 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
     final isDark = Theme.of(context).brightness == Brightness.dark;
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: isDark ? const Color(0xFF0F172A) : Colors.white,
+      backgroundColor: Theme.of(context).scaffoldBackgroundColor,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
       ),
@@ -623,11 +623,12 @@ class _LopVaAnhScreenState extends State<LopVaAnhScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? const Color(0xFF0B1120) : const Color(0xFFF1F5F9);
-    final cardBg = isDark ? const Color(0xFF111827) : Colors.white;
-    final borderCol =
-        isDark ? const Color(0xFF1E293B) : const Color(0xFFE2E8F0);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final bg = theme.scaffoldBackgroundColor;
+    final cardBg = theme.cardTheme.color ?? cs.surface;
+    final borderCol = cs.outlineVariant.withValues(alpha: isDark ? 0.65 : 0.9);
 
     final total = _students.length;
     final withPhoto = _students.where((s) => s.hasPhoto).length;
@@ -1564,9 +1565,11 @@ class _StudentEditSheetState extends State<_StudentEditSheet> {
 
   @override
   Widget build(BuildContext context) {
-    final isDark = Theme.of(context).brightness == Brightness.dark;
-    final bg = isDark ? const Color(0xFF0F172A) : Colors.white;
-    final cardBg = isDark ? const Color(0xFF1E293B) : const Color(0xFFF8FAFC);
+    final theme = Theme.of(context);
+    final cs = theme.colorScheme;
+    final isDark = theme.brightness == Brightness.dark;
+    final bg = theme.scaffoldBackgroundColor;
+    final cardBg = theme.cardTheme.color ?? cs.surface;
 
     return Container(
       height: MediaQuery.of(context).size.height * 0.92,
