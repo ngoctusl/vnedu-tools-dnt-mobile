@@ -5347,7 +5347,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }) {
       final bg = selected
           ? cs.primary
-          : (isDark ? spec.darkCard : cs.surfaceContainerHighest.withValues(alpha: 0.6));
+          : (isDark ? spec.darkScaffold : cs.surfaceContainerHighest.withValues(alpha: 0.6));
       final fg = selected ? cs.onPrimary : cs.onSurfaceVariant;
       final badgeBg = selected
           ? cs.onPrimary.withValues(alpha: 0.22)
