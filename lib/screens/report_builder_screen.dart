@@ -4,6 +4,7 @@ import '../models/report_builder_models.dart';
 import '../services/report_data_aggregator.dart';
 import '../services/report_docx_export_service.dart';
 import '../services/report_phrase_library.dart';
+import '../services/legal_standards_service.dart';
 
 class ReportBuilderScreen extends StatefulWidget {
   final int openTrigger;
@@ -22,6 +23,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
   ReportHeaderConfig _defaultHeader = ReportHeaderConfig();
   List<SavedReportDraft> _savedDrafts = [];
   String _searchQuery = '';
+  bool _syncingLaws = false;
 
   @override
   void initState() {
@@ -51,6 +53,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
         ReportDataAggregator.collectAppSnapshot(),
         ReportDataAggregator.loadDefaultHeader(),
         ReportDataAggregator.loadSavedDrafts(),
+        LegalStandardsService.instance.ensureLoaded(),
       ]);
       if (!mounted) return;
       setState(() {
@@ -63,6 +66,44 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
       if (!mounted) return;
       setState(() => _loading = false);
     }
+  }
+
+  Future<void> _syncLatestLaws({bool openSheetAfter = false}) async {
+    if (_syncingLaws) return;
+    setState(() => _syncingLaws = true);
+    try {
+      final res = await LegalStandardsService.instance.checkAndSyncLatestLaws();
+      if (!mounted) return;
+      setState(() => _syncingLaws = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(res.message),
+          duration: const Duration(seconds: 4),
+        ),
+      );
+      if (openSheetAfter || res.freshOnlineNotices.isNotEmpty || res.updatedFromRemote > 0) {
+        _openLegalStandardsSheet();
+      }
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _syncingLaws = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Lỗi cập nhật luật: $e')),
+      );
+    }
+  }
+
+  void _openLegalStandardsSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _LegalStandardsSheet(
+        onUpdated: () {
+          if (mounted) setState(() {});
+        },
+      ),
+    );
   }
 
   Future<void> _openTemplate(ReportTemplateInfo tpl) async {
@@ -214,6 +255,82 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
                   'Chưa có dữ liệu đồng bộ: các mục số liệu sẽ tự để trống (......) để bạn điền hoặc xuất mẫu.',
                   style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
                 ),
+              const SizedBox(height: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: cs.surface.withValues(alpha: 0.72),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: cs.outlineVariant.withValues(alpha: 0.65),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(Icons.gavel_rounded, size: 16, color: cs.primary),
+                    const SizedBox(width: 6),
+                    Expanded(
+                      child: InkWell(
+                        onTap: _openLegalStandardsSheet,
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Chuẩn luật hiện hành (${LegalStandardsService.instance.documents.length} văn bản)',
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w700,
+                                color: cs.onSurface,
+                              ),
+                            ),
+                            Text(
+                              LegalStandardsService.instance.lastSyncLabel,
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                color: cs.onSurfaceVariant,
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _openLegalStandardsSheet,
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      child: const Text('Tra cứu', style: TextStyle(fontSize: 11.5)),
+                    ),
+                    const SizedBox(width: 4),
+                    FilledButton.tonalIcon(
+                      onPressed: _syncingLaws ? null : () => _syncLatestLaws(openSheetAfter: true),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                        minimumSize: Size.zero,
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      icon: _syncingLaws
+                          ? SizedBox(
+                              width: 13,
+                              height: 13,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: cs.primary,
+                              ),
+                            )
+                          : const Icon(Icons.sync_rounded, size: 15),
+                      label: const Text(
+                        'Cập nhật luật mới',
+                        style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ],
           ),
         ),
@@ -226,7 +343,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
             style: const TextStyle(fontSize: 13),
             decoration: InputDecoration(
               prefixIcon: const Icon(Icons.search_rounded, size: 19),
-              hintText: 'Tìm nhanh mẫu báo cáo (VD: bán trú, phổ cập, KTNB, họp PH...)',
+              hintText: 'Tìm nhanh trong ${ReportDataAggregator.templates.length} mẫu (báo cáo, kế hoạch, biên bản, đơn, tờ trình...)',
               isDense: true,
               contentPadding: const EdgeInsets.symmetric(vertical: 8),
               suffixIcon: _searchQuery.isNotEmpty
@@ -328,12 +445,34 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              tpl.name,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 14,
-                              ),
+                            Row(
+                              children: [
+                                Container(
+                                  padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1.5),
+                                  margin: const EdgeInsets.only(right: 6),
+                                  decoration: BoxDecoration(
+                                    color: cs.secondaryContainer,
+                                    borderRadius: BorderRadius.circular(5),
+                                  ),
+                                  child: Text(
+                                    tpl.defaultTitleType,
+                                    style: TextStyle(
+                                      fontSize: 9.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: cs.onSecondaryContainer,
+                                    ),
+                                  ),
+                                ),
+                                Expanded(
+                                  child: Text(
+                                    tpl.name,
+                                    style: const TextStyle(
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 13.5,
+                                    ),
+                                  ),
+                                ),
+                              ],
                             ),
                             const SizedBox(height: 2),
                             Text(
@@ -633,6 +772,46 @@ class _ReportEditorPageState extends State<_ReportEditorPage> {
     );
   }
 
+  void _openEditorLegalSheet() {
+    showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      builder: (_) => _LegalStandardsSheet(
+        onUpdated: () {
+          if (mounted) setState(() {});
+        },
+        onInsertCitation: (citation) {
+          final line = 'Căn cứ $citation;';
+          final cur = _openingCtrl.text.trim();
+          _openingCtrl.text = cur.isEmpty ? line : '$line\n$cur';
+          _syncDraftFromControllers();
+          setState(() {});
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Đã chèn căn cứ pháp lý vào phần mở đầu văn bản.')),
+          );
+        },
+        onNormalizeDraft: () {
+          final svc = LegalStandardsService.instance;
+          _openingCtrl.text = svc.normalizeLegalCitations(_openingCtrl.text);
+          _closingCtrl.text = svc.normalizeLegalCitations(_closingCtrl.text);
+          for (int i = 0; i < _secBodyCtrls.length; i++) {
+            _secBodyCtrls[i].text = svc.normalizeLegalCitations(_secBodyCtrls[i].text);
+          }
+          _syncDraftFromControllers();
+          setState(() {});
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                'Đã rà soát & chuẩn hóa dẫn chứng theo kho luật v${svc.registryVersion}.',
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   void _openPreviewA4() {
     final d = _syncDraftFromControllers();
     Navigator.of(context).push(
@@ -678,6 +857,11 @@ class _ReportEditorPageState extends State<_ReportEditorPage> {
           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
         ),
         actions: [
+          IconButton(
+            tooltip: 'Cập nhật & Chèn dẫn chứng luật hiện hành',
+            icon: const Icon(Icons.gavel_rounded),
+            onPressed: _openEditorLegalSheet,
+          ),
           IconButton(
             tooltip: 'Xem trước chuẩn A4',
             icon: const Icon(Icons.preview_rounded),
@@ -1537,6 +1721,498 @@ class _PhraseLibrarySheetState extends State<_PhraseLibrarySheet> {
                   ),
                 );
               },
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Bottom sheet tra cứu, cập nhật trực tuyến và chỉnh sửa Kho Văn bản Luật hiện hành
+class _LegalStandardsSheet extends StatefulWidget {
+  final VoidCallback? onUpdated;
+  final ValueChanged<String>? onInsertCitation;
+  final VoidCallback? onNormalizeDraft;
+
+  const _LegalStandardsSheet({
+    this.onUpdated,
+    this.onInsertCitation,
+    this.onNormalizeDraft,
+  });
+
+  @override
+  State<_LegalStandardsSheet> createState() => _LegalStandardsSheetState();
+}
+
+class _LegalStandardsSheetState extends State<_LegalStandardsSheet> {
+  final _svc = LegalStandardsService.instance;
+  bool _syncing = false;
+  String _query = '';
+  String _statusMsg = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _svc.ensureLoaded().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _runOnlineSync() async {
+    if (_syncing) return;
+    setState(() {
+      _syncing = true;
+      _statusMsg = 'Đang kiểm tra công văn & luật giáo dục mới nhất...';
+    });
+    final res = await _svc.checkAndSyncLatestLaws();
+    if (!mounted) return;
+    setState(() {
+      _syncing = false;
+      _statusMsg = res.message;
+    });
+    widget.onUpdated?.call();
+  }
+
+  Future<void> _showAddOrEditDialog({LegalDocumentItem? existing}) async {
+    final codeCtrl = TextEditingController(text: existing?.code ?? '');
+    final titleCtrl = TextEditingController(text: existing?.title ?? '');
+    final issuedCtrl = TextEditingController(text: existing?.issuedDate ?? '');
+    final replacesCtrl = TextEditingController(text: existing?.replaces ?? '');
+    final citationCtrl = TextEditingController(text: existing?.citation ?? '');
+    final summaryCtrl = TextEditingController(text: existing?.summary ?? '');
+    final catCtrl = TextEditingController(text: existing?.category ?? 'Công văn địa phương');
+
+    final saved = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(existing == null ? 'Thêm văn bản / Công văn mới' : 'Chỉnh sửa văn bản luật'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: codeCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Số hiệu văn bản *',
+                  hintText: 'VD: Công văn 123/SGDĐT-GDTrH',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: titleCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Trích yếu / Tên văn bản *',
+                  hintText: 'VD: Hướng dẫn nhiệm vụ năm học...',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: issuedCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Ngày ban hành / Hiệu lực',
+                  hintText: 'VD: 15/08/2026',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: catCtrl,
+                decoration: const InputDecoration(labelText: 'Nhóm lĩnh vực'),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: replacesCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Thay thế văn bản cũ (nếu có)',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: citationCtrl,
+                maxLines: 2,
+                decoration: const InputDecoration(
+                  labelText: 'Câu dẫn chứng chuẩn (sau chữ "Căn cứ ...")',
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextField(
+                controller: summaryCtrl,
+                maxLines: 3,
+                decoration: const InputDecoration(
+                  labelText: 'Tóm tắt quy định chính',
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('Hủy'),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (codeCtrl.text.trim().isEmpty || titleCtrl.text.trim().isEmpty) {
+                return;
+              }
+              Navigator.pop(ctx, true);
+            },
+            child: const Text('Lưu'),
+          ),
+        ],
+      ),
+    );
+
+    if (saved == true) {
+      final code = codeCtrl.text.trim();
+      final title = titleCtrl.text.trim();
+      final item = LegalDocumentItem(
+        id: existing?.id ?? 'custom_${DateTime.now().millisecondsSinceEpoch}',
+        code: code,
+        title: title,
+        issuedDate: issuedCtrl.text.trim(),
+        effectiveDate: issuedCtrl.text.trim(),
+        replaces: replacesCtrl.text.trim(),
+        category: catCtrl.text.trim().isEmpty ? 'Công văn địa phương' : catCtrl.text.trim(),
+        summary: summaryCtrl.text.trim(),
+        citation: citationCtrl.text.trim().isNotEmpty
+            ? citationCtrl.text.trim()
+            : '$code về $title',
+        isCustom: true,
+      );
+      await _svc.upsertDocument(item);
+      if (mounted) {
+        setState(() {});
+        widget.onUpdated?.call();
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final q = _query.trim().toLowerCase();
+    final docs = _svc.documents.where((d) {
+      if (q.isEmpty) return true;
+      return d.code.toLowerCase().contains(q) ||
+          d.title.toLowerCase().contains(q) ||
+          d.category.toLowerCase().contains(q) ||
+          d.summary.toLowerCase().contains(q);
+    }).toList();
+    final notices = _svc.lastOnlineNotices;
+
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.88,
+      minChildSize: 0.55,
+      maxChildSize: 0.96,
+      builder: (_, scrollCtrl) => Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 12, 12, 6),
+            child: Row(
+              children: [
+                Icon(Icons.gavel_rounded, color: cs.primary),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Kho Văn bản Luật & Thể thức hiện hành',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15),
+                      ),
+                      Text(
+                        _svc.lastSyncLabel,
+                        style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                      ),
+                    ],
+                  ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.close_rounded),
+                  onPressed: () => Navigator.pop(context),
+                ),
+              ],
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            child: Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: [
+                FilledButton.icon(
+                  onPressed: _syncing ? null : _runOnlineSync,
+                  icon: _syncing
+                      ? SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: cs.onPrimary,
+                          ),
+                        )
+                      : const Icon(Icons.cloud_sync_rounded, size: 17),
+                  label: const Text('Cập nhật luật mới'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _showAddOrEditDialog(),
+                  icon: const Icon(Icons.add_rounded, size: 17),
+                  label: const Text('Thêm công văn'),
+                ),
+                if (widget.onNormalizeDraft != null)
+                  FilledButton.tonalIcon(
+                    onPressed: () {
+                      widget.onNormalizeDraft?.call();
+                      Navigator.pop(context);
+                    },
+                    icon: const Icon(Icons.auto_fix_high_rounded, size: 17),
+                    label: const Text('Chuẩn hóa bản nháp'),
+                  ),
+              ],
+            ),
+          ),
+          if (_statusMsg.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 8, 14, 0),
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+                decoration: BoxDecoration(
+                  color: cs.primaryContainer.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Text(
+                  _statusMsg,
+                  style: TextStyle(fontSize: 12, color: cs.onSurface),
+                ),
+              ),
+            ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(14, 8, 14, 6),
+            child: TextField(
+              onChanged: (v) => setState(() => _query = v),
+              style: const TextStyle(fontSize: 13),
+              decoration: const InputDecoration(
+                prefixIcon: Icon(Icons.search_rounded, size: 19),
+                hintText: 'Tìm số hiệu luật, Thông tư, Nghị định, Công văn...',
+                isDense: true,
+              ),
+            ),
+          ),
+          Expanded(
+            child: ListView(
+              controller: scrollCtrl,
+              padding: const EdgeInsets.fromLTRB(14, 4, 14, 24),
+              children: [
+                if (notices.isNotEmpty) ...[
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    margin: const EdgeInsets.only(bottom: 10),
+                    decoration: BoxDecoration(
+                      color: cs.tertiaryContainer.withValues(alpha: 0.45),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: cs.tertiary.withValues(alpha: 0.35)),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(Icons.new_releases_rounded, size: 17, color: cs.tertiary),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Văn bản mới phát hiện trực tuyến (${notices.length})',
+                              style: TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 12.5,
+                                color: cs.onSurface,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        for (final n in notices)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    '• ${n.code}: ${n.title}',
+                                    style: const TextStyle(fontSize: 11.8),
+                                  ),
+                                ),
+                                const SizedBox(width: 6),
+                                TextButton(
+                                  onPressed: () async {
+                                    await _svc.upsertDocument(
+                                      LegalDocumentItem(
+                                        id: 'online_${n.code.hashCode}',
+                                        code: n.code,
+                                        title: n.title,
+                                        issuedDate: 'Mới cập nhật',
+                                        effectiveDate: 'Hiện hành',
+                                        category: 'Văn bản mới (${n.source})',
+                                        summary: n.title,
+                                        citation: '${n.code} (${n.title})',
+                                        url: n.url,
+                                        isCustom: true,
+                                      ),
+                                    );
+                                    if (mounted) {
+                                      setState(() {});
+                                      widget.onUpdated?.call();
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text('Đã lưu ${n.code} vào kho luật.')),
+                                      );
+                                    }
+                                  },
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  child: const Text('Lưu', style: TextStyle(fontSize: 11.5)),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+                for (final d in docs)
+                  Card(
+                    margin: const EdgeInsets.only(bottom: 8),
+                    child: Padding(
+                      padding: const EdgeInsets.all(11),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: cs.primary.withValues(alpha: 0.14),
+                                  borderRadius: BorderRadius.circular(6),
+                                ),
+                                child: Text(
+                                  d.code,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w800,
+                                    color: cs.primary,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(
+                                  d.category,
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (d.isCustom)
+                                Icon(Icons.edit_note_rounded, size: 16, color: cs.tertiary),
+                            ],
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            d.title,
+                            style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                          ),
+                          if (d.replaces.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              'Thay thế: ${d.replaces}',
+                              style: TextStyle(
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: cs.error,
+                              ),
+                            ),
+                          ],
+                          if (d.summary.isNotEmpty) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              d.summary,
+                              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                            ),
+                          ],
+                          const SizedBox(height: 6),
+                          Wrap(
+                            spacing: 6,
+                            runSpacing: 4,
+                            children: [
+                              if (widget.onInsertCitation != null)
+                                FilledButton.tonalIcon(
+                                  onPressed: () {
+                                    widget.onInsertCitation?.call(d.citation);
+                                    Navigator.pop(context);
+                                  },
+                                  style: FilledButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  icon: const Icon(Icons.add_task_rounded, size: 14),
+                                  label: const Text('Chèn căn cứ', style: TextStyle(fontSize: 11.5)),
+                                ),
+                              OutlinedButton.icon(
+                                onPressed: () {
+                                  Clipboard.setData(ClipboardData(text: 'Căn cứ ${d.citation};'));
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(content: Text('Đã sao chép dẫn chứng ${d.code}.')),
+                                  );
+                                },
+                                style: OutlinedButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                icon: const Icon(Icons.copy_rounded, size: 14),
+                                label: const Text('Chép dẫn chứng', style: TextStyle(fontSize: 11.5)),
+                              ),
+                              TextButton(
+                                onPressed: () => _showAddOrEditDialog(existing: d),
+                                style: TextButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                child: const Text('Sửa', style: TextStyle(fontSize: 11.5)),
+                              ),
+                              if (d.isCustom)
+                                TextButton(
+                                  onPressed: () async {
+                                    await _svc.deleteCustomDocument(d.id);
+                                    if (mounted) {
+                                      setState(() {});
+                                      widget.onUpdated?.call();
+                                    }
+                                  },
+                                  style: TextButton.styleFrom(
+                                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                                    minimumSize: Size.zero,
+                                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                  ),
+                                  child: const Text('Xóa / Mặc định', style: TextStyle(fontSize: 11.5)),
+                                ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
         ],

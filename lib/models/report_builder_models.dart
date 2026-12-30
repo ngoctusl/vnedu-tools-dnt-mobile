@@ -72,7 +72,8 @@ class ReportHeaderConfig {
   String schoolYear; // VD: 2026 - 2027
   String periodLabel; // VD: Học kỳ I, Cả năm học, Tháng 12/2026, Tuần 16
   String schoolLevel; // 'TH' | 'THCS' | 'THPT' | 'PT nhiều cấp'
-  String titleType; // Mặc định: BÁO CÁO
+  String titleType; // Mặc định: BÁO CÁO (hoặc KẾ HOẠCH, TỜ TRÌNH, BIÊN BẢN, ĐƠN...)
+  String docTypeAbbr; // Ký hiệu viết tắt theo NĐ 30/2020: BC, KH, TTr, BB, TB, GM, QĐ (rỗng cho văn bản cá nhân)
   String extractTitle; // Trích yếu nội dung báo cáo
   List<String> kinhGui; // Danh sách nơi kính gửi
   String signerAuthority; // VD: HIỆU TRƯỞNG / KT. HIỆU TRƯỞNG\nPHÓ HIỆU TRƯỞNG
@@ -90,6 +91,7 @@ class ReportHeaderConfig {
     this.periodLabel = 'Học kỳ I',
     this.schoolLevel = 'THCS',
     this.titleType = 'BÁO CÁO',
+    this.docTypeAbbr = 'BC',
     this.extractTitle = '',
     List<String>? kinhGui,
     this.signerAuthority = 'HIỆU TRƯỞNG',
@@ -103,11 +105,14 @@ class ReportHeaderConfig {
           noiNhan ?? const ['Như trên', 'Lưu: VT, CM'],
         );
 
-  /// Định dạng "Số: .../BC-..." đúng Nghị định 30/2020/NĐ-CP
+  /// Định dạng "Số: .../<Ký hiệu>-<Đơn vị>" đúng Nghị định 30/2020/NĐ-CP Phụ lục III
   String get formattedNumberLine {
+    final typeAbbr = docTypeAbbr.trim();
+    if (typeAbbr.isEmpty && reportNumber.trim().isEmpty) return '';
     final numPart = reportNumber.trim().isEmpty ? '......' : reportNumber.trim();
     final abbr = orgAbbr.trim().isEmpty ? '......' : orgAbbr.trim().toUpperCase();
-    return 'Số: $numPart/BC-$abbr';
+    if (typeAbbr.isEmpty) return 'Số: $numPart/$abbr';
+    return 'Số: $numPart/$typeAbbr-$abbr';
   }
 
   /// Định dạng "Địa danh, ngày 05 tháng 01 năm 2026" (thêm số 0 với ngày 1-9, tháng 1-2)
@@ -132,6 +137,7 @@ class ReportHeaderConfig {
     String? periodLabel,
     String? schoolLevel,
     String? titleType,
+    String? docTypeAbbr,
     String? extractTitle,
     List<String>? kinhGui,
     String? signerAuthority,
@@ -149,6 +155,7 @@ class ReportHeaderConfig {
       periodLabel: periodLabel ?? this.periodLabel,
       schoolLevel: schoolLevel ?? this.schoolLevel,
       titleType: titleType ?? this.titleType,
+      docTypeAbbr: docTypeAbbr ?? this.docTypeAbbr,
       extractTitle: extractTitle ?? this.extractTitle,
       kinhGui: kinhGui ?? List<String>.from(this.kinhGui),
       signerAuthority: signerAuthority ?? this.signerAuthority,
@@ -168,6 +175,7 @@ class ReportHeaderConfig {
         'periodLabel': periodLabel,
         'schoolLevel': schoolLevel,
         'titleType': titleType,
+        'docTypeAbbr': docTypeAbbr,
         'extractTitle': extractTitle,
         'kinhGui': kinhGui,
         'signerAuthority': signerAuthority,
@@ -190,6 +198,7 @@ class ReportHeaderConfig {
       periodLabel: (j['periodLabel'] ?? 'Học kỳ I').toString(),
       schoolLevel: (j['schoolLevel'] ?? 'THCS').toString(),
       titleType: (j['titleType'] ?? 'BÁO CÁO').toString(),
+      docTypeAbbr: (j['docTypeAbbr'] ?? 'BC').toString(),
       extractTitle: (j['extractTitle'] ?? '').toString(),
       kinhGui: (j['kinhGui'] is List)
           ? (j['kinhGui'] as List).map((e) => e.toString()).toList()
@@ -326,6 +335,8 @@ class ReportTemplateInfo {
   final String subtitle;
   final String legalBasis;
   final List<String> autoDataSources; // Các nguồn dữ liệu app tự động lấy
+  final String defaultTitleType; // BÁO CÁO, KẾ HOẠCH, TỜ TRÌNH, BIÊN BẢN, ĐƠN...
+  final String docTypeAbbr; // BC, KH, TTr, BB, TB, GM, QĐ hoặc rỗng
 
   const ReportTemplateInfo({
     required this.id,
@@ -334,6 +345,8 @@ class ReportTemplateInfo {
     required this.subtitle,
     required this.legalBasis,
     this.autoDataSources = const [],
+    this.defaultTitleType = 'BÁO CÁO',
+    this.docTypeAbbr = 'BC',
   });
 }
 

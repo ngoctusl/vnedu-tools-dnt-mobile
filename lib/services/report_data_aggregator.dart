@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../models/report_builder_models.dart';
+import 'legal_standards_service.dart';
 import '../models/timetable_builder_models.dart';
 import 'account_vault_service.dart';
 import 'extension_storage_service.dart';
@@ -450,8 +451,255 @@ class ReportDataAggregator {
       roleGroup: ReportRoleGroup.gvbm,
       name: 'Báo cáo Tự đánh giá, Xếp loại viên chức & Chuẩn nghề nghiệp',
       subtitle: 'Tự kiểm điểm thực hiện nhiệm vụ năm học, số tiết & kết quả giảng dạy',
-      legalBasis: 'Luật Nhà giáo 73/2025/QH15, NĐ 90/2020/NĐ-CP',
+      legalBasis: 'Luật Nhà giáo 73/2025/QH15, NĐ 90/2020/NĐ-CP, Thông tư 93/2026/TT-BGDĐT',
       autoDataSources: ['Lịch báo giảng', 'Sổ điểm giáo viên'],
+    ),
+    // === BỔ SUNG ĐỦ LOẠI VĂN BẢN, KẾ HOẠCH, BIÊN BẢN, TỜ TRÌNH, ĐƠN CHUẨN LUẬT ===
+    ReportTemplateInfo(
+      id: 'bgh_ke_hoach_giao_duc_nha_truong',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Kế hoạch Giáo dục của Nhà trường năm học',
+      subtitle: 'Khung thời gian năm học, mục tiêu, chỉ tiêu, phân công nhiệm vụ và tổ chức thực hiện',
+      legalBasis: 'Thông tư 15/2026/TT-BGDĐT, Công văn 5512/BGDĐT-GDTrH, Thông tư 99/2026/TT-BGDĐT',
+      autoDataSources: ['Thống kê sĩ số', 'Nhân sự CBGVNV', 'PCCM & TKB'],
+      defaultTitleType: 'KẾ HOẠCH',
+      docTypeAbbr: 'KH',
+    ),
+    ReportTemplateInfo(
+      id: 'bgh_to_trinh_cap_tren',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Tờ trình Đề nghị UBND xã / Sở GD&ĐT',
+      subtitle: 'Trình phê duyệt kinh phí, CSVC, chế độ chính sách, nhân sự hoặc kế hoạch lớn',
+      legalBasis: 'Nghị định 30/2020/NĐ-CP, Thông tư 15/2026/TT-BGDĐT (Điều 6)',
+      autoDataSources: ['Thống kê sĩ số', 'Nhân sự CBGVNV'],
+      defaultTitleType: 'TỜ TRÌNH',
+      docTypeAbbr: 'TTr',
+    ),
+    ReportTemplateInfo(
+      id: 'bgh_thong_bao_chi_dao',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Thông báo / Triển khai nhiệm vụ, Lịch kiểm tra, Nghỉ lễ',
+      subtitle: 'Thông báo lịch kiểm tra định kỳ, lịch nghỉ lễ Tết, triển khai công văn cấp trên',
+      legalBasis: 'Nghị định 30/2020/NĐ-CP, Thông tư 15/2026/TT-BGDĐT',
+      autoDataSources: ['Lịch báo giảng', 'Thông tin trường'],
+      defaultTitleType: 'THÔNG BÁO',
+      docTypeAbbr: 'TB',
+    ),
+
+    // Tổ CM (+4)
+    ReportTemplateInfo(
+      id: 'tcm_ke_hoach_day_hoc_mon_hoc',
+      roleGroup: ReportRoleGroup.tcm,
+      name: 'Kế hoạch Dạy học & Hoạt động GD của Tổ chuyên môn (Phụ lục I, II)',
+      subtitle: 'Khung kế hoạch giáo dục môn học, phân phối chương trình, thiết bị và kiểm tra định kỳ',
+      legalBasis: 'Công văn 5512/BGDĐT-GDTrH, Thông tư 15/2026/TT-BGDĐT (Điều 13)',
+      autoDataSources: ['PCCM & TKB', 'Lịch báo giảng'],
+      defaultTitleType: 'KẾ HOẠCH',
+      docTypeAbbr: 'KH',
+    ),
+    ReportTemplateInfo(
+      id: 'tcm_bien_ban_shcm',
+      roleGroup: ReportRoleGroup.tcm,
+      name: 'Biên bản Sinh hoạt chuyên môn định kỳ / Nghiên cứu bài học',
+      subtitle: 'Ghi chép thành phần tham dự, kiểm điểm công tác, thảo luận chuyên đề và biểu quyết',
+      legalBasis: 'Thông tư 15/2026/TT-BGDĐT (Điều 13), Công văn 5555/BGDĐT-GDTrH',
+      autoDataSources: ['Lịch báo giảng', 'Hồ sơ giáo án'],
+      defaultTitleType: 'BIÊN BẢN',
+      docTypeAbbr: 'BB',
+    ),
+    ReportTemplateInfo(
+      id: 'tcm_to_trinh_de_nghi_cm',
+      roleGroup: ReportRoleGroup.tcm,
+      name: 'Tờ trình Đề nghị chuyên môn (Điều chỉnh PPCT / Thiết bị / Dạy thêm)',
+      subtitle: 'Đề xuất BGH phê duyệt kế hoạch phụ đạo, bồi dưỡng HSG, thiết bị hoặc điều chỉnh dạy học',
+      legalBasis: 'Thông tư 15/2026/TT-BGDĐT, Thông tư 29/2024/TT-BGDĐT, NĐ 30/2020/NĐ-CP',
+      autoDataSources: ['Lịch báo giảng', 'Sổ điểm giáo viên'],
+      defaultTitleType: 'TỜ TRÌNH',
+      docTypeAbbr: 'TTr',
+    ),
+    ReportTemplateInfo(
+      id: 'tcm_bien_ban_duyet_de_kiem_tra',
+      roleGroup: ReportRoleGroup.tcm,
+      name: 'Biên bản Thẩm định & Duyệt đề kiểm tra định kỳ',
+      subtitle: 'Kiểm duyệt ma trận, bản đặc tả, đề kiểm tra, đáp án và thang điểm giữa/cuối kỳ',
+      legalBasis: 'Thông tư 22/2021/TT-BGDĐT, Công văn 7991/BGDĐT-GDTrH',
+      autoDataSources: ['Sổ điểm giáo viên'],
+      defaultTitleType: 'BIÊN BẢN',
+      docTypeAbbr: 'BB',
+    ),
+
+    // GVCN (+7)
+    ReportTemplateInfo(
+      id: 'gvcn_ke_hoach_chu_nhiem',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Kế hoạch Công tác Chủ nhiệm lớp năm học',
+      subtitle: 'Đặc điểm lớp, chỉ tiêu học tập - rèn luyện, biện pháp giáo dục và lịch công tác tháng',
+      legalBasis: 'Thông tư 15/2026/TT-BGDĐT, Thông tư 22/2021/TT-BGDĐT, Thông tư 19/2025/TT-BGDĐT',
+      autoDataSources: ['Điểm danh chuyên cần', 'Sơ kết lớp CN'],
+      defaultTitleType: 'KẾ HOẠCH',
+      docTypeAbbr: 'KH',
+    ),
+    ReportTemplateInfo(
+      id: 'gvcn_bien_ban_hop_phu_huynh',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Biên bản Họp Cha mẹ học sinh (Đầu năm / HK I / Cuối năm)',
+      subtitle: 'Thành phần tham dự, báo cáo tình hình lớp, ý kiến đóng góp và thống nhất phối hợp',
+      legalBasis: 'Thông tư 55/2011/TT-BGDĐT, Thông tư 15/2026/TT-BGDĐT',
+      autoDataSources: ['Điểm danh chuyên cần', 'Sơ kết lớp CN'],
+      defaultTitleType: 'BIÊN BẢN',
+      docTypeAbbr: 'BB',
+    ),
+    ReportTemplateInfo(
+      id: 'gvcn_bien_ban_xu_ly_vi_pham_hs',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Biên bản Làm việc / Xử lý vi phạm & Giáo dục học sinh (TT 19/2025)',
+      subtitle: 'Xác định mức độ vi phạm, biện pháp giáo dục không bạo lực và cam kết phối hợp gia đình',
+      legalBasis: 'Thông tư 19/2025/TT-BGDĐT (hiệu lực 31/10/2025), Thông tư 15/2026/TT-BGDĐT',
+      autoDataSources: ['Điểm danh chuyên cần'],
+      defaultTitleType: 'BIÊN BẢN',
+      docTypeAbbr: 'BB',
+    ),
+    ReportTemplateInfo(
+      id: 'gvcn_de_nghi_khen_thuong_hs',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Tờ trình Đề nghị Khen thưởng học sinh (TT 19/2025 & TT 22/2021)',
+      subtitle: 'Danh sách đề nghị khen thưởng HS Xuất sắc, HS Giỏi, Thư khen và tuyên dương đột xuất',
+      legalBasis: 'Thông tư 19/2025/TT-BGDĐT, Thông tư 22/2021/TT-BGDĐT, Luật Thi đua khen thưởng 05/2022',
+      autoDataSources: ['Sơ kết lớp CN'],
+      defaultTitleType: 'TỜ TRÌNH',
+      docTypeAbbr: 'TTr',
+    ),
+    ReportTemplateInfo(
+      id: 'gvcn_giay_moi_phu_huynh',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Giấy mời Cha mẹ học sinh (Họp lớp / Trao đổi phối hợp)',
+      subtitle: 'Mời phụ huynh dự họp sơ kết, tổng kết hoặc trao đổi riêng về học tập, rèn luyện',
+      legalBasis: 'Nghị định 30/2020/NĐ-CP, Thông tư 15/2026/TT-BGDĐT',
+      autoDataSources: ['Sơ kết lớp CN'],
+      defaultTitleType: 'GIẤY MỜI',
+      docTypeAbbr: 'GM',
+    ),
+    ReportTemplateInfo(
+      id: 'gvcn_ban_cam_ket_ph_hs',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Bản cam kết phối hợp Gia đình – Nhà trường (ATGT, PCCC, BLHĐ)',
+      subtitle: 'Cam kết thực hiện nội quy, ATGT, phòng chống ma túy, thuốc lá điện tử, đuối nước và BLHĐ',
+      legalBasis: 'Thông tư 15/2026/TT-BGDĐT, Thông tư 19/2025/TT-BGDĐT, Luật Trẻ em',
+      autoDataSources: ['Sơ kết lớp CN'],
+      defaultTitleType: 'BẢN CAM KẾT',
+      docTypeAbbr: '',
+    ),
+    ReportTemplateInfo(
+      id: 'gvcn_ho_so_xet_mien_giam_ho_tro',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Tờ trình Rà soát & Đề nghị xét miễn giảm học phí, Hỗ trợ bán trú',
+      subtitle: 'Danh sách học sinh thuộc diện DTTS, hộ nghèo, khuyết tật hưởng chế độ NĐ 66/2025 & NĐ 81/2021',
+      legalBasis: 'Nghị định 66/2025/NĐ-CP, Nghị định 81/2021/NĐ-CP (sửa đổi NĐ 97/2023/NĐ-CP)',
+      autoDataSources: ['Thống kê sĩ số', 'Sơ kết lớp CN'],
+      defaultTitleType: 'TỜ TRÌNH',
+      docTypeAbbr: 'TTr',
+    ),
+
+    // GVBM (+10)
+    ReportTemplateInfo(
+      id: 'gvbm_ke_hoach_giao_duc_ca_nhan',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Kế hoạch Giáo dục của Giáo viên năm học (Phụ lục III – CV 5512)',
+      subtitle: 'Phân phối bài học, thời lượng, thiết bị dạy học và địa điểm tổ chức theo từng khối lớp',
+      legalBasis: 'Công văn 5512/BGDĐT-GDTrH, Thông tư 15/2026/TT-BGDĐT',
+      autoDataSources: ['Lịch báo giảng', 'PCCM & TKB'],
+      defaultTitleType: 'KẾ HOẠCH',
+      docTypeAbbr: 'KH',
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_ke_hoach_boi_duong_thuong_xuyen',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Kế hoạch Tự học & Bồi dưỡng thường xuyên (BDTX 120 tiết)',
+      subtitle: 'Kế hoạch học tập Chương trình 1, Chương trình 2 và mô-đun tự chọn Chương trình 3',
+      legalBasis: 'Thông tư 17/2019/TT-BGDĐT, Thông tư 19/2019/TT-BGDĐT, Thông tư 93/2026/TT-BGDĐT',
+      autoDataSources: ['Thông tin giáo viên'],
+      defaultTitleType: 'KẾ HOẠCH',
+      docTypeAbbr: 'KH',
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_phieu_du_gio_danh_gia',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Phiếu Dự giờ & Đánh giá tiết dạy (12 tiêu chí CV 5555/5512)',
+      subtitle: 'Ghi chép tiến trình bài dạy, nhận xét ưu điểm, tồn tại và xếp loại giờ dạy',
+      legalBasis: 'Công văn 5555/BGDĐT-GDTrH, Công văn 5512/BGDĐT-GDTrH',
+      autoDataSources: ['Lịch báo giảng'],
+      defaultTitleType: 'PHIẾU DỰ GIỜ',
+      docTypeAbbr: '',
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_ban_cam_ket_day_them_tt29',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Bản cam kết & Báo cáo về Dạy thêm, Học thêm (TT 29/2024)',
+      subtitle: 'Cam kết chấp hành Thông tư 29/2024/TT-BGDĐT và báo cáo (nếu tham gia dạy thêm ngoài trường)',
+      legalBasis: 'Thông tư 29/2024/TT-BGDĐT (hiệu lực 14/02/2025), Luật Nhà giáo 73/2025/QH15',
+      autoDataSources: ['Thông tin giáo viên'],
+      defaultTitleType: 'BẢN CAM KẾT',
+      docTypeAbbr: '',
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_bao_cao_sang_kien_kinh_nghiem',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Báo cáo Sáng kiến kinh nghiệm / Biện pháp nâng cao chất lượng',
+      subtitle: 'Đặt vấn đề, thực trạng, giải pháp mới, hiệu quả áp dụng và khả năng nhân rộng',
+      legalBasis: 'Nghị định 13/2012/NĐ-CP, Luật Thi đua khen thưởng 05/2022/QH15',
+      autoDataSources: ['Sổ điểm giáo viên', 'Lịch báo giảng'],
+      defaultTitleType: 'BÁO CÁO SÁNG KIẾN',
+      docTypeAbbr: '',
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_don_xin_nghi_phep',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Đơn xin Nghỉ phép / Nghỉ việc riêng / Nghỉ ốm',
+      subtitle: 'Trình bày lý do, thời gian nghỉ và phương án bàn giao lớp, bố trí dạy thay/dạy bù',
+      legalBasis: 'Bộ luật Lao động 45/2019/QH14, Thông tư 99/2026/TT-BGDĐT, Thông tư 15/2026/TT-BGDĐT',
+      autoDataSources: ['Thông tin giáo viên', 'Lịch báo giảng'],
+      defaultTitleType: 'ĐƠN XIN NGHỈ PHÉP',
+      docTypeAbbr: '',
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_don_xin_day_thay_doi_tiet',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Giấy đề nghị Dạy thay / Dạy bù / Đổi tiết giảng dạy',
+      subtitle: 'Thống nhất lịch đổi tiết, dạy thay có xác nhận của hai giáo viên, Tổ trưởng và BGH',
+      legalBasis: 'Thông tư 99/2026/TT-BGDĐT, Thông tư 15/2026/TT-BGDĐT',
+      autoDataSources: ['Lịch báo giảng'],
+      defaultTitleType: 'GIẤY ĐỀ NGHỊ',
+      docTypeAbbr: '',
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_ban_kiem_diem_dang_vien',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Bản tự kiểm điểm, Đánh giá, Xếp loại cuối năm (Viên chức / Đảng viên)',
+      subtitle: 'Kiểm điểm phẩm chất chính trị, đạo đức, thực hiện chức trách, hạn chế và tự xếp loại',
+      legalBasis: 'NĐ 90/2020/NĐ-CP (sửa đổi NĐ 48/2023), Quy định 227-QĐ/TW & HD 17-HD/BTCTW (2026)',
+      autoDataSources: ['Lịch báo giảng', 'Sổ điểm giáo viên'],
+      defaultTitleType: 'BẢN KIỂM ĐIỂM CÁ NHÂN',
+      docTypeAbbr: '',
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_phieu_tu_danh_gia_chuan_nn',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Phiếu Tự đánh giá theo Chuẩn nghề nghiệp giáo viên',
+      subtitle: 'Tự chấm 05 tiêu chuẩn, 15 tiêu chí kèm minh chứng cụ thể và xếp loại chung',
+      legalBasis: 'Thông tư 20/2018/TT-BGDĐT, Thông tư 93/2026/TT-BGDĐT, Luật Nhà giáo 73/2025/QH15',
+      autoDataSources: ['Lịch báo giảng', 'Sổ điểm giáo viên'],
+      defaultTitleType: 'PHIẾU TỰ ĐÁNH GIÁ',
+      docTypeAbbr: '',
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_de_nghi_thanh_toan_day_them_gio',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Giấy đề nghị & Bảng kê Thanh toán tiền Dạy thêm giờ',
+      subtitle: 'Tổng hợp số tiết thực dạy, định mức, giảm trừ kiêm nhiệm và số tiết vượt định mức (<=200t)',
+      legalBasis: 'Thông tư 21/2025/TT-BGDĐT, Thông tư 99/2026/TT-BGDĐT, Nghị định 161/2026/NĐ-CP',
+      autoDataSources: ['Lịch báo giảng', 'Tính lương & Dạy thêm giờ'],
+      defaultTitleType: 'GIẤY ĐỀ NGHỊ',
+      docTypeAbbr: '',
     ),
   ];
 
@@ -1024,7 +1272,8 @@ class ReportDataAggregator {
       reportDate: now,
       schoolYear: snap.schoolYear,
       periodLabel: snap.hocKy,
-      titleType: 'BÁO CÁO',
+      titleType: template.defaultTitleType,
+      docTypeAbbr: template.docTypeAbbr,
       extractTitle: extract,
       kinhGui: kinhGui,
       signerAuthority: signerRole,
@@ -1032,11 +1281,12 @@ class ReportDataAggregator {
       noiNhan: noiNhan,
     );
 
-    final opening = _buildOpening(template, snap);
-    final sections = _buildSections(template, snap);
-    final closing = template.roleGroup == ReportRoleGroup.bgh
-        ? 'Trên đây là nội dung báo cáo của nhà trường. Kính trình cấp có thẩm quyền xem xét, tổng hợp và tiếp tục quan tâm chỉ đạo để nhà trường hoàn thành thắng lợi nhiệm vụ năm học ${snap.schoolYear}./.'
-        : 'Trên đây là nội dung báo cáo kết quả thực hiện nhiệm vụ. Kính trình Ban Giám hiệu xem xét, cho ý kiến chỉ đạo./.';
+    final legalSvc = LegalStandardsService.instance;
+    final opening = legalSvc.normalizeLegalCitations(_buildOpening(template, snap));
+    final sections = _buildSections(template, snap).map((s) {
+      return s.copyWith(body: legalSvc.normalizeLegalCitations(s.body));
+    }).toList();
+    final closing = legalSvc.normalizeLegalCitations(_buildClosing(template, snap));
 
     return SavedReportDraft(
       id: 'rep_${template.id}_${now.millisecondsSinceEpoch}',
@@ -1048,6 +1298,38 @@ class ReportDataAggregator {
       sections: sections,
       closingParagraph: closing,
     );
+  }
+
+  static String _buildClosing(
+      ReportTemplateInfo template, ReportAppSnapshot snap) {
+    final t = template.defaultTitleType.toUpperCase();
+    if (t.contains('KẾ HOẠCH')) {
+      return 'Trên đây là ${template.name} năm học ${snap.schoolYear}. Đề nghị các bộ phận, cá nhân có liên quan nghiêm túc triển khai thực hiện; trong quá trình thực hiện nếu có vướng mắc kịp thời báo cáo để xem xét điều chỉnh./.';
+    }
+    if (t.contains('TỜ TRÌNH')) {
+      return 'Kính trình cấp có thẩm quyền xem xét, phê duyệt để đơn vị/lớp kịp thời triển khai thực hiện theo đúng quy định./.';
+    }
+    if (t.contains('BIÊN BẢN')) {
+      return 'Biên bản kết thúc vào hồi ... giờ ... phút cùng ngày, đã được thông qua trước toàn thể thành viên tham dự, nhất trí 100% và cùng ký tên xác nhận./.';
+    }
+    if (t.contains('ĐƠN') || t.contains('GIẤY ĐỀ NGHỊ')) {
+      return 'Tôi xin cam đoan thực hiện đúng nội dung đã đề nghị và bảo đảm tiến độ chương trình giảng dạy. Kính mong Ban Giám hiệu xem xét, giải quyết. Tôi xin trân trọng cảm ơn./.';
+    }
+    if (t.contains('CAM KẾT')) {
+      return 'Tôi/Chúng tôi xin cam kết thực hiện nghiêm túc toàn bộ các nội dung nêu trên; nếu vi phạm xin chịu hoàn toàn trách nhiệm trước nhà trường và quy định của pháp luật./.';
+    }
+    if (t.contains('GIẤY MỜI')) {
+      return 'Sự hiện diện của Quý phụ huynh góp phần quan trọng vào kết quả học tập và rèn luyện của các em học sinh. Rất mong Quý phụ huynh sắp xếp thời gian tham dự đầy đủ, đúng giờ. Trân trọng kính mời./.';
+    }
+    if (t.contains('THÔNG BÁO')) {
+      return 'Đề nghị toàn thể cán bộ, giáo viên, nhân viên và học sinh nghiêm túc triển khai thực hiện nội dung Thông báo này./.';
+    }
+    if (t.contains('KIỂM ĐIỂM') || t.contains('PHIẾU')) {
+      return 'Tôi xin hoàn toàn chịu trách nhiệm về tính trung thực của các nội dung tự kiểm điểm, đánh giá nêu trên. Kính đề nghị Tổ chuyên môn và Ban Giám hiệu xem xét, nhận xét, xếp loại./.';
+    }
+    return template.roleGroup == ReportRoleGroup.bgh
+        ? 'Trên đây là nội dung báo cáo của nhà trường. Kính trình cấp có thẩm quyền xem xét, tổng hợp và tiếp tục quan tâm chỉ đạo để nhà trường hoàn thành thắng lợi nhiệm vụ năm học ${snap.schoolYear}./.'
+        : 'Trên đây là nội dung báo cáo kết quả thực hiện nhiệm vụ. Kính trình Ban Giám hiệu xem xét, cho ý kiến chỉ đạo./.';
   }
 
   static String _buildExtractTitle(
@@ -1131,6 +1413,54 @@ class ReportDataAggregator {
         return 'Kết quả phụ đạo học sinh chưa đạt và bồi dưỡng học sinh năng khiếu bộ môn $hk năm học $sy';
       case 'gvbm_tu_danh_gia_vien_chuc':
         return 'Tự đánh giá, xếp loại chất lượng viên chức và chuẩn nghề nghiệp giáo viên năm học $sy';
+      case 'bgh_ke_hoach_giao_duc_nha_truong':
+        return 'Thực hiện nhiệm vụ giáo dục năm học $sy';
+      case 'bgh_to_trinh_cap_tren':
+        return 'Về việc đề nghị phê duyệt ...... năm học $sy';
+      case 'bgh_thong_bao_chi_dao':
+        return 'Về việc triển khai ...... ($hk năm học $sy)';
+      case 'tcm_ke_hoach_day_hoc_mon_hoc':
+        return 'Dạy học các môn học và tổ chức hoạt động giáo dục Tổ chuyên môn năm học $sy';
+      case 'tcm_bien_ban_shcm':
+        return 'Sinh hoạt chuyên môn định kỳ / Nghiên cứu bài học tháng ${now.month}/${now.year}';
+      case 'tcm_to_trinh_de_nghi_cm':
+        return 'Về việc đề nghị phê duyệt ...... của Tổ chuyên môn ($hk năm học $sy)';
+      case 'tcm_bien_ban_duyet_de_kiem_tra':
+        return 'Thẩm định và duyệt đề kiểm tra định kỳ $hk năm học $sy';
+      case 'gvcn_ke_hoach_chu_nhiem':
+        return 'Công tác chủ nhiệm lớp năm học $sy';
+      case 'gvcn_bien_ban_hop_phu_huynh':
+        return 'Họp Cha mẹ học sinh $hk năm học $sy';
+      case 'gvcn_bien_ban_xu_ly_vi_pham_hs':
+        return 'Làm việc và phối hợp giáo dục học sinh vi phạm nội quy (theo Thông tư 19/2025/TT-BGDĐT)';
+      case 'gvcn_de_nghi_khen_thuong_hs':
+        return 'Về việc đề nghị khen thưởng học sinh $hk năm học $sy';
+      case 'gvcn_giay_moi_phu_huynh':
+        return 'Dự họp Cha mẹ học sinh / Trao đổi phối hợp giáo dục $hk năm học $sy';
+      case 'gvcn_ban_cam_ket_ph_hs':
+        return 'Phối hợp quản lý, giáo dục học sinh thực hiện ATGT, PCCC và phòng chống BLHĐ năm học $sy';
+      case 'gvcn_ho_so_xet_mien_giam_ho_tro':
+        return 'Về việc đề nghị xét miễn giảm học phí và hỗ trợ chi phí học tập, bán trú năm học $sy';
+      case 'gvbm_ke_hoach_giao_duc_ca_nhan':
+        return 'Giáo dục của giáo viên môn ...... năm học $sy (Phụ lục III – CV 5512)';
+      case 'gvbm_ke_hoach_boi_duong_thuong_xuyen':
+        return 'Tự học và Bồi dưỡng thường xuyên cá nhân năm học $sy (120 tiết)';
+      case 'gvbm_phieu_du_gio_danh_gia':
+        return 'Dự giờ và đánh giá giờ dạy môn ...... lớp ...... (theo Công văn 5555/5512)';
+      case 'gvbm_ban_cam_ket_day_them_tt29':
+        return 'Thực hiện quy định về dạy thêm, học thêm theo Thông tư 29/2024/TT-BGDĐT năm học $sy';
+      case 'gvbm_bao_cao_sang_kien_kinh_nghiem':
+        return 'Một số biện pháp nâng cao chất lượng dạy học môn ...... năm học $sy';
+      case 'gvbm_don_xin_nghi_phep':
+        return 'Xin nghỉ phép / nghỉ việc riêng (từ ngày .../.../${now.year} đến ngày .../.../${now.year})';
+      case 'gvbm_don_xin_day_thay_doi_tiet':
+        return 'Về việc đề nghị bố trí dạy thay / đổi tiết giảng dạy tuần ......';
+      case 'gvbm_ban_kiem_diem_dang_vien':
+        return 'Tự kiểm điểm, đánh giá, xếp loại chất lượng viên chức / đảng viên năm ${now.year}';
+      case 'gvbm_phieu_tu_danh_gia_chuan_nn':
+        return 'Tự đánh giá theo Chuẩn nghề nghiệp giáo viên cơ sở giáo dục phổ thông năm học $sy';
+      case 'gvbm_de_nghi_thanh_toan_day_them_gio':
+        return 'Về việc đề nghị thanh toán tiền lương dạy thêm giờ năm học $sy (theo TT 21/2025/TT-BGDĐT)';
       default:
         return '${template.name} năm học $sy';
     }
@@ -1915,6 +2245,510 @@ class ReportDataAggregator {
             phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
             body:
                 '- Hạn chế, khuyết điểm tự nhận thấy: ......\n- Tự đánh giá chuẩn nghề nghiệp giáo viên: Mức ......\n- Tự xếp loại chất lượng viên chức năm học: ...... (Hoàn thành xuất sắc / Hoàn thành tốt / Hoàn thành nhiệm vụ).',
+          ),
+        ];
+
+      // === 24 MẪU VĂN BẢN, KẾ HOẠCH, BIÊN BẢN, TỜ TRÌNH, ĐƠN CHUẨN LUẬT ===
+      case 'bgh_ke_hoach_giao_duc_nha_truong':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. CĂN CỨ XÂY DỰNG KẾ HOẠCH VÀ ĐẶC ĐIỂM TÌNH HÌNH',
+            phraseCategoryKey: 'mo_dau_can_cu',
+            body:
+                '- Căn cứ Thông tư 15/2026/TT-BGDĐT ngày 24/3/2026 của Bộ GD&ĐT ban hành Điều lệ trường phổ thông; Thông tư 99/2026/TT-BGDĐT quy định chế độ làm việc của giáo viên; Công văn 5512/BGDĐT-GDTrH về xây dựng kế hoạch giáo dục nhà trường.\n- $hsSummary\n- $staffSummary',
+            tables: [
+              if (classTable != null) classTable,
+              if (staffTable != null) staffTable,
+            ],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. MỤC TIÊU, CHỈ TIÊU VÀ KHUNG THỜI GIAN NĂM HỌC',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '- Duy trì sĩ số đạt từ ......% trở lên; tỷ lệ chuyên cần bình quân đạt ......%.\n- Chất lượng giáo dục đại trà: Rèn luyện Tốt/Khá đạt ......%; Học tập từ Đạt trở lên đạt ......%.\n- Khung thời gian năm học: Học kỳ I gồm 18 tuần thực học; Học kỳ II gồm 17 tuần thực học (tổng 35 tuần).',
+          ),
+          ReportSectionDraft(
+            id: 'sec_3',
+            heading: 'III. NHIỆM VỤ TRỌNG TÂM, GIẢI PHÁP VÀ TỔ CHỨC THỰC HIỆN',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Phân công chuyên môn hợp lý đúng định mức Thông tư 99/2026/TT-BGDĐT; đẩy mạnh chuyển đổi số, ký số hồ sơ điện tử và kiểm tra nội bộ định kỳ.\n- Ban Giám hiệu chỉ đạo chung; Tổ chuyên môn cụ thể hóa thành kế hoạch dạy học; GVCN và GVBM xây dựng kế hoạch cá nhân thực hiện nghiêm túc.',
+          ),
+        ];
+
+      case 'bgh_to_trinh_cap_tren':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. CĂN CỨ PHÁP LÝ VÀ SỰ CẦN THIẾT',
+            phraseCategoryKey: 'mo_dau_can_cu',
+            body:
+                '- Căn cứ Thông tư 15/2026/TT-BGDĐT của Bộ GD&ĐT; Nghị định 30/2020/NĐ-CP của Chính phủ và tình hình thực tế của nhà trường năm học ${snap.schoolYear}.\n- $hsSummary\n- $staffSummary\n- Lý do, sự cần thiết trình cấp trên xem xét: ......',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NỘI DUNG ĐỀ NGHỊ PHÊ DUYỆT VÀ DỰ KIẾN KINH PHÍ / PHƯƠNG ÁN',
+            phraseCategoryKey: 'csvc_tai_chinh_xhh',
+            body:
+                '- Nội dung đề nghị cụ thể: ......\n- Quy mô, số lượng, hạng mục: ......\n- Dự kiến tổng kinh phí / nguồn kinh phí (nếu có): ...... đồng.\n- Thời gian dự kiến thực hiện: từ ...... đến ......',
+          ),
+        ];
+
+      case 'bgh_thong_bao_chi_dao':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. NỘI DUNG THÔNG BÁO',
+            phraseCategoryKey: 'mo_dau_can_cu',
+            body:
+                '- Căn cứ kế hoạch năm học ${snap.schoolYear} và công văn chỉ đạo của cấp trên, Ban Giám hiệu thông báo tới toàn thể cán bộ, giáo viên, nhân viên và học sinh nội dung sau:\n- Thời gian thực hiện: ......\n- Địa điểm / Phạm vi áp dụng: ......\n- Nội dung cụ thể: ......',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. PHÂN CÔNG TỔ CHỨC THỰC HIỆN',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '- Tổ trưởng chuyên môn, giáo viên chủ nhiệm phổ biến đầy đủ nội dung thông báo tới giáo viên, học sinh và cha mẹ học sinh.\n- Bộ phận Văn phòng, Bảo vệ bảo đảm điều kiện cơ sở vật chất, trực trường an toàn theo lịch phân công.',
+          ),
+        ];
+
+      case 'tcm_ke_hoach_day_hoc_mon_hoc':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. ĐẶC ĐIỂM TÌNH HÌNH TỔ CHUYÊN MÔN (PHỤ LỤC I – CV 5512)',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Tổng số giáo viên trong tổ: ...... đồng chí (đạt chuẩn: ......; trên chuẩn: ......).\n- Tình hình thiết bị dạy học, phòng học bộ môn, học liệu số phục vụ giảng dạy: ......\n- Tổng số tiết đã phân bổ trên Lịch báo giảng đồng bộ: ${snap.dashboard.lessons.length} tiết.',
+            tables: lbgTable != null ? [lbgTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾ HOẠCH DẠY HỌC, KIỂM TRA ĐÁNH GIÁ VÀ HOẠT ĐỘNG GIÁO DỤC (PHỤ LỤC I & II)',
+            phraseCategoryKey: 'boi_duong_hsg_on_thi',
+            body:
+                '- Thực hiện nghiêm túc khung phân phối chương trình 35 tuần (HK I: 18 tuần, HK II: 17 tuần).\n- Kiểm tra định kỳ (Giữa kỳ, Cuối kỳ) thực hiện theo Thông tư 22/2021/TT-BGDĐT; có ma trận, bản đặc tả và duyệt đề thống nhất trong tổ.\n- Tổ chức chuyên đề, STEM/STEAM, trải nghiệm và bồi dưỡng HSG, phụ đạo HS chưa đạt đúng quy định Thông tư 29/2024/TT-BGDĐT.',
+          ),
+        ];
+
+      case 'tcm_bien_ban_shcm':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THỜI GIAN, ĐỊA ĐIỂM VÀ THÀNH PHẦN THAM DỰ',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Thời gian: ...... giờ ...... phút, ngày ...... tháng ...... năm ...... .\n- Địa điểm: Phòng họp Tổ chuyên môn ...... .\n- Chủ trì: ...... (Tổ trưởng); Thư ký: ...... .\n- Thành phần: Có mặt ....../...... đồng chí; Vắng mặt: ...... (có lý do: ......; không lý do: ......).',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NỘI DUNG SINH HOẠT VÀ THẢO LUẬN',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '1. Đánh giá công tác chuyên môn thời gian qua:\n- Tiến độ chương trình, hồ sơ điện tử, ký số SĐB/Giáo án: ${_buildKySoSummaryText(snap)}\n2. Thảo luận chuyên đề / Nghiên cứu bài học / Dự giờ rút kinh nghiệm:\n- Ý kiến đóng góp của các thành viên: ......\n3. Kế hoạch công tác tuần/tháng tới và biểu quyết thống nhất:\n- Tỷ lệ biểu quyết nhất trí: ....../...... (100%).',
+          ),
+        ];
+
+      case 'tcm_to_trinh_de_nghi_cm':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. CĂN CỨ VÀ LÝ DO ĐỀ NGHỊ',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Căn cứ Thông tư 15/2026/TT-BGDĐT, Thông tư 29/2024/TT-BGDĐT và Kế hoạch giáo dục của nhà trường năm học ${snap.schoolYear}.\n- Xuất phát từ tình hình thực tế giảng dạy của Tổ chuyên môn: ......',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NỘI DUNG ĐỀ XUẤT BAN GIÁM HIỆU PHÊ DUYỆT',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '- Nội dung đề nghị (điều chỉnh phân phối chương trình / bổ sung thiết bị / tổ chức phụ đạo không thu tiền / hội giảng): ......\n- Thời gian, đối tượng và giáo viên phụ trách: ......\n- Cam kết bảo đảm chất lượng và đúng quy định hiện hành.',
+          ),
+        ];
+
+      case 'tcm_bien_ban_duyet_de_kiem_tra':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THÀNH PHẦN THẨM ĐỊNH ĐỀ KIỂM TRA',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Thời gian: ...... giờ ...... phút, ngày ...... tháng ...... năm ...... .\n- Thành phần: Tổ trưởng chuyên môn, nhóm trưởng bộ môn và các giáo viên giảng dạy khối ...... .\n- Môn kiểm tra: ...... ; Khối lớp: ...... ; Kỳ kiểm tra: ${snap.hocKy} năm học ${snap.schoolYear}.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾT QUẢ THẨM ĐỊNH VÀ KẾT LUẬN',
+            phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
+            body:
+                '- Tính chuẩn xác khoa học, bám sát yêu cầu cần đạt của Chương trình GDPT 2018 và Thông tư 22/2021/TT-BGDĐT: Đạt / Cần chỉnh sửa.\n- Tỷ lệ mức độ nhận thức (Nhận biết – Thông hiểu – Vận dụng) trong ma trận và bản đặc tả: ......\n- Độ chính xác của đáp án, hướng dẫn chấm và biểu điểm: ......\n- Kết luận: Thống nhất phê duyệt đề chính thức và đề dự phòng, thực hiện bảo mật tuyệt đối theo quy chế.',
+          ),
+        ];
+
+      case 'gvcn_ke_hoach_chu_nhiem':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. ĐẶC ĐIỂM TÌNH HÌNH LỚP CHỦ NHIỆM',
+            phraseCategoryKey: 'chu_nhiem_nen_nep',
+            body:
+                '- Lớp chủ nhiệm: ${snap.dashboard.soKetLopName.isNotEmpty ? snap.dashboard.soKetLopName : '......'} ; Năm học: ${snap.schoolYear}.\n- Tổng số học sinh: ${snap.totalStudents > 0 ? '${snap.totalStudents} em' : '......'} (Nữ: ......; Dân tộc thiểu số: ......; Hộ nghèo/Cận nghèo: ......; Học sinh bán trú: ......).\n- Thuận lợi và khó khăn đặc thù của lớp: ......',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. CHỈ TIÊU PHẤN ĐẤU VÀ BIỆN PHÁP THỰC HIỆN',
+            phraseCategoryKey: 'chu_nhiem_nen_nep',
+            body:
+                '- Duy trì sĩ số: 100%; Chuyên cần: >= ......%.\n- Kết quả Rèn luyện (theo TT 22/2021): Tốt ......%, Khá ......%, Đạt ......%, Chưa đạt 0%.\n- Kết quả Học tập: Tốt ......%, Khá ......%, Đạt ......%, hạn chế tối đa học sinh Chưa đạt.\n- Biện pháp: Xây dựng ban cán sự lớp tự quản, phối hợp chặt chẽ với Cha mẹ học sinh, giáo viên bộ môn và thực hiện khen thưởng - giáo dục kỷ luật tích cực theo Thông tư 19/2025/TT-BGDĐT.',
+          ),
+        ];
+
+      case 'gvcn_bien_ban_hop_phu_huynh':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THỜI GIAN, ĐỊA ĐIỂM VÀ THÀNH PHẦN',
+            phraseCategoryKey: 'chu_nhiem_nen_nep',
+            body:
+                '- Thời gian: ...... giờ ...... phút, ngày ...... tháng ...... năm ...... .\n- Địa điểm: Phòng học lớp ${snap.dashboard.soKetLopName.isNotEmpty ? snap.dashboard.soKetLopName : '......'}.\n- Chủ trì: Giáo viên chủ nhiệm ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Thư ký: ...... .\n- Phụ huynh có mặt: ....../...... ; Vắng mặt: ...... (có lý do: ......).',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NỘI DUNG CUỘC HỌP VÀ THỐNG NHẤT PHỐI HỢP',
+            phraseCategoryKey: 'chu_nhiem_nen_nep',
+            body:
+                '1. GVCN thông qua tình hình học tập, rèn luyện, chuyên cần và các quy định mới của nhà trường (TT 15/2026, TT 19/2025, TT 29/2024).\n2. Công khai các khoản thu – chi và chế độ chính sách hỗ trợ học sinh theo đúng quy định.\n3. Thảo luận, ý kiến của Cha mẹ học sinh: ......\n4. Kết luận và tỷ lệ biểu quyết thống nhất: 100% phụ huynh dự họp nhất trí.',
+            tables: attTable != null ? [attTable] : const [],
+          ),
+        ];
+
+      case 'gvcn_bien_ban_xu_ly_vi_pham_hs':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THÀNH PHẦN LÀM VIỆC VÀ NỘI DUNG SỰ VIỆC',
+            phraseCategoryKey: 'an_toan_pccc_yte',
+            body:
+                '- Thời gian: ...... giờ ...... phút, ngày ...... tháng ...... năm ...... .\n- Thành phần: GVCN, đại diện Ban Giám hiệu / Tổ tư vấn tâm lý (nếu có), Cha mẹ học sinh và em học sinh: ...... (Lớp ......).\n- Mô tả cụ thể hành vi vi phạm và thời điểm xảy ra: ......\n- Xác định mức độ vi phạm theo Điều 12 Thông tư 19/2025/TT-BGDĐT (Mức độ 1 / Mức độ 2 / Mức độ 3): ......',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. BIỆN PHÁP GIÁO DỤC VÀ CAM KẾT PHỐI HỢP (THÔNG TƯ 19/2025/TT-BGDĐT)',
+            phraseCategoryKey: 'chu_nhiem_nen_nep',
+            body:
+                '- Áp dụng biện pháp giáo dục tích cực, tôn trọng nhân phẩm, không bạo lực (nhắc nhở / phê bình / viết bản tự kiểm điểm có xác nhận của gia đình / tư vấn tâm lý hỗ trợ khắc phục).\n- Học sinh tự nhận thức khuyết điểm và cam kết sửa chữa: ......\n- Gia đình cam kết phối hợp quản lý, giám sát và đồng hành cùng nhà trường (theo Điều 19 Thông tư 19/2025/TT-BGDĐT).',
+          ),
+        ];
+
+      case 'gvcn_de_nghi_khen_thuong_hs':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. CĂN CỨ ĐỀ NGHỊ KHEN THƯỞNG',
+            phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
+            body:
+                '- Căn cứ Thông tư 19/2025/TT-BGDĐT quy định về khen thưởng và kỷ luật học sinh; Thông tư 22/2021/TT-BGDĐT quy định về đánh giá học sinh.\n- Căn cứ kết quả học tập, rèn luyện và thành tích phong trào của lớp ${snap.dashboard.soKetLopName.isNotEmpty ? snap.dashboard.soKetLopName : '......'} trong ${snap.hocKy} năm học ${snap.schoolYear}.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. DANH SÁCH HỌC SINH ĐỀ NGHỊ KHEN THƯỞNG',
+            phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
+            body:
+                '- Số học sinh đề nghị danh hiệu "Học sinh Xuất sắc": ...... em.\n- Số học sinh đề nghị danh hiệu "Học sinh Giỏi": ...... em.\n- Số học sinh đề nghị trao Giấy khen / Thư khen đột xuất, tiến bộ vượt bậc: ...... em.',
+            tables: const [
+              ReportTableData(
+                title: 'Danh sách học sinh đề nghị khen thưởng',
+                headers: ['STT', 'Họ và tên học sinh', 'Thành tích nổi bật', 'Hình thức đề nghị'],
+                rows: [
+                  ['1', '..............................', '..............................', 'Giấy khen / Thư khen'],
+                  ['2', '..............................', '..............................', 'Giấy khen / Thư khen'],
+                ],
+                colWeights: [10, 34, 34, 22],
+                numericCols: {0},
+              ),
+            ],
+          ),
+        ];
+
+      case 'gvcn_giay_moi_phu_huynh':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'NỘI DUNG TRÂN TRỌNG KÍNH MỜI',
+            phraseCategoryKey: 'chu_nhiem_nen_nep',
+            body:
+                '- Kính mời: Ông/Bà là cha mẹ của học sinh: .................................... (Lớp ${snap.dashboard.soKetLopName.isNotEmpty ? snap.dashboard.soKetLopName : '......'}).\n- Nội dung: Dự buổi họp Cha mẹ học sinh ${snap.hocKy} năm học ${snap.schoolYear} (hoặc trao đổi phối hợp giáo dục học sinh).\n- Thời gian: ...... giờ ...... phút, Thứ ...... ngày ...... tháng ...... năm ...... .\n- Địa điểm: Phòng học lớp ${snap.dashboard.soKetLopName.isNotEmpty ? snap.dashboard.soKetLopName : '......'} – ${snap.schoolName.isNotEmpty ? snap.schoolName : 'Nhà trường'}.',
+          ),
+        ];
+
+      case 'gvcn_ban_cam_ket_ph_hs':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THÔNG TIN HỌC SINH VÀ CHA MẸ HỌC SINH',
+            phraseCategoryKey: 'an_toan_pccc_yte',
+            body:
+                '- Họ và tên học sinh: .................................... ; Lớp: ${snap.dashboard.soKetLopName.isNotEmpty ? snap.dashboard.soKetLopName : '......'}.\n- Họ và tên Cha/Mẹ (Người giám hộ): .................................... ; SĐT liên hệ: ...................... .\n- Địa chỉ cư trú: ........................................................................ .',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NỘI DUNG CAM KẾT THỰC HIỆN',
+            phraseCategoryKey: 'an_toan_pccc_yte',
+            body:
+                '1. Chấp hành nghiêm Luật Trật tự an toàn giao thông đường bộ (đội mũ bảo hiểm đạt chuẩn, không điều khiển xe máy khi chưa đủ tuổi, không chở quá số người quy định).\n2. Tuyệt đối không tàng trữ, sử dụng pháo nổ, vũ khí, hung khí, ma túy, thuốc lá điện tử, chất kích thích; không tham gia bạo lực học đường và tệ nạn xã hội.\n3. Thực hiện tốt phòng chống đuối nước, phòng cháy chữa cháy và sử dụng mạng xã hội an toàn, lành mạnh.\n4. Gia đình thường xuyên quản lý thời gian học tập, sinh hoạt tại nhà và phối hợp chặt chẽ với GVCN, nhà trường.',
+          ),
+        ];
+
+      case 'gvcn_ho_so_xet_mien_giam_ho_tro':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. CĂN CỨ RÀ SOÁT ĐỐI TƯỢNG HƯỞNG CHÍNH SÁCH',
+            phraseCategoryKey: 'ban_tru_chinh_sach',
+            body:
+                '- Căn cứ Nghị định 66/2025/NĐ-CP của Chính phủ quy định chính sách hỗ trợ học sinh bán trú, vùng đồng bào dân tộc thiểu số và miền núi; Nghị định 81/2021/NĐ-CP (sửa đổi bởi Nghị định 97/2023/NĐ-CP) về miễn, giảm học phí và hỗ trợ chi phí học tập.\n- GVCN lớp ${snap.dashboard.soKetLopName.isNotEmpty ? snap.dashboard.soKetLopName : '......'} đã kiểm tra, đối chiếu hồ sơ gốc (giấy khai sinh, xác nhận hộ nghèo/cận nghèo, xác nhận cư trú) của học sinh.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. DANH SÁCH ĐỀ NGHỊ XÉT DUYỆT CHẾ ĐỘ',
+            phraseCategoryKey: 'ban_tru_chinh_sach',
+            body:
+                '- Tổng số học sinh đề nghị miễn giảm học phí / hỗ trợ chi phí học tập: ...... em.\n- Tổng số học sinh đề nghị hưởng chế độ bán trú (tiền ăn, nhà ở, gạo): ...... em.',
+            tables: const [
+              ReportTableData(
+                title: 'Danh sách học sinh đề nghị xét duyệt chế độ chính sách',
+                headers: ['STT', 'Họ và tên', 'Đối tượng ưu tiên', 'Chế độ đề nghị'],
+                rows: [
+                  ['1', '..............................', 'Hộ nghèo / DTTS / ...', 'Hỗ trợ CPHT / Bán trú'],
+                  ['2', '..............................', '..............................', '..............................'],
+                ],
+                colWeights: [10, 34, 28, 28],
+                numericCols: {0},
+              ),
+            ],
+          ),
+        ];
+
+      case 'gvbm_ke_hoach_giao_duc_ca_nhan':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THÔNG TIN CHUNG VÀ NHIỆM VỤ ĐƯỢC PHÂN CÔNG (PHỤ LỤC III – CV 5512)',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Họ và tên giáo viên: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Tổ chuyên môn: ...... .\n- Môn giảng dạy: ...... ; Các lớp phụ trách: ...... .\n- Tổng số tiết đã đồng bộ trên Lịch báo giảng: ${snap.dashboard.lessons.length} tiết.',
+            tables: lbgTable != null ? [lbgTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾ HOẠCH DẠY HỌC CÁC BÀI HỌC VÀ CHỈ TIÊU CHẤT LƯỢNG',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Thực hiện đúng tiến độ phân phối chương trình, sử dụng hiệu quả thiết bị dạy học, học liệu số và phương pháp dạy học phát triển phẩm chất, năng lực học sinh.\n- Chỉ tiêu chất lượng bộ môn: Tỷ lệ từ Đạt trở lên >= ......% (trong đó Tốt/Khá >= ......%).',
+            tables: const [
+              ReportTableData(
+                title: 'Khung kế hoạch bài học (Phụ lục III – Công văn 5512)',
+                headers: ['STT', 'Bài học / Chủ đề', 'Số tiết', 'Thời điểm (Tuần)', 'Thiết bị / Địa điểm'],
+                rows: [
+                  ['1', '..............................', '...', 'Tuần ...', 'Phòng học / Thiết bị ...'],
+                  ['2', '..............................', '...', 'Tuần ...', 'Phòng học / Thiết bị ...'],
+                ],
+                colWeights: [8, 36, 12, 18, 26],
+                numericCols: {0, 2},
+              ),
+            ],
+          ),
+        ];
+
+      case 'gvbm_ke_hoach_boi_duong_thuong_xuyen':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. MỤC TIÊU VÀ CĂN CỨ BỒI DƯỠNG THƯỜNG XUYÊN',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Căn cứ Thông tư 17/2019/TT-BGDĐT, Thông tư 19/2019/TT-BGDĐT và Thông tư 93/2026/TT-BGDĐT về chuẩn nghề nghiệp giáo viên.\n- Họ và tên giáo viên: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Năm học: ${snap.schoolYear}.\n- Tổng thời lượng bồi dưỡng: 120 tiết/năm học nhằm nâng cao năng lực chuyên môn, năng lực số và ứng dụng AI an toàn trong dạy học.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NỘI DUNG, THỜI LƯỢNG VÀ HÌNH THỨC TỰ HỌC',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Chương trình 1 (40 tiết): Cập nhật kiến thức, kỹ năng chuyên ngành đáp ứng nhiệm vụ năm học theo hướng dẫn của Bộ GD&ĐT.\n- Chương trình 2 (40 tiết): Cập nhật kiến thức, kỹ năng thực hiện nhiệm vụ phát triển giáo dục địa phương theo hướng dẫn của Sở GD&ĐT.\n- Chương trình 3 (40 tiết – Tự chọn): Đăng ký các mô-đun phát triển năng lực nghề nghiệp phù hợp với nhu cầu cá nhân (VD: Mô-đun ......).',
+          ),
+        ];
+
+      case 'gvbm_phieu_du_gio_danh_gia':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THÔNG TIN TIẾT DỰ GIỜ',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Họ tên giáo viên dạy: .............................. ; Môn: ............ ; Lớp: ...... ; Tiết TKB: ...... ; PPCT: ...... .\n- Tên bài dạy: ........................................................................ .\n- Ngày dự giờ: ....../....../...... ; Người dự giờ: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'}.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. ĐÁNH GIÁ THEO 12 TIÊU CHÍ CÔNG VĂN 5555/5512 VÀ XẾP LOẠI',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '1. Kế hoạch và tài liệu dạy học (4 tiêu chí): Chuỗi hoạt động học rõ ràng, phù hợp mục tiêu và thiết bị dạy học.\n2. Tổ chức hoạt động học cho học sinh (4 tiêu chí): Chuyển giao nhiệm vụ rõ, theo dõi hỗ trợ kịp thời, tổng hợp nhận xét chính xác.\n3. Hoạt động của học sinh (4 tiêu chí): Tiếp nhận nhiệm vụ tích cực, hợp tác hiệu quả, báo cáo sản phẩm tự tin.\n- Ưu điểm nổi bật: ......\n- Điểm cần rút kinh nghiệm: ......\n- Tổng điểm: ....../20 điểm — Xếp loại giờ dạy: ...... (Giỏi / Khá / Đạt).',
+          ),
+        ];
+
+      case 'gvbm_ban_cam_ket_day_them_tt29':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THÔNG TIN GIÁO VIÊN',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Họ và tên: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Chức danh: Giáo viên bộ môn ...... .\n- Đơn vị công tác: ${snap.schoolName.isNotEmpty ? snap.schoolName : '......'}.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NỘI DUNG CAM KẾT VÀ BÁO CÁO (THÔNG TƯ 29/2024/TT-BGDĐT)',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '1. Thực hiện nghiêm quy định tại Thông tư 29/2024/TT-BGDĐT ngày 30/12/2024 của Bộ GD&ĐT (hiệu lực từ 14/02/2025).\n2. Không tổ chức dạy thêm thu tiền sai quy định; không dạy thêm ngoài nhà trường có thu tiền đối với học sinh mà bản thân đang được nhà trường phân công giảng dạy chính khóa.\n3. Không tham gia quản lý, điều hành việc dạy thêm ngoài nhà trường.\n4. Tình hình tham gia dạy thêm ngoài nhà trường (nếu có theo Điều 6 TT 29/2024): Không tham gia / Có tham gia tại cơ sở đăng ký kinh doanh ...... (môn: ......, địa điểm: ......, lịch dạy: ......).',
+          ),
+        ];
+
+      case 'gvbm_bao_cao_sang_kien_kinh_nghiem':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THÔNG TIN CHUNG VÀ LÝ DO CHỌN SÁNG KIẾN / BIỆN PHÁP',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Tên sáng kiến / biện pháp: ........................................................................ .\n- Tác giả: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Lĩnh vực áp dụng: Giảng dạy môn ...... / Công tác chủ nhiệm.\n- Thực trạng trước khi áp dụng và tính cấp thiết của vấn đề: ......',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NỘI DUNG GIẢI PHÁP MỚI VÀ HIỆU QUẢ ÁP DỤNG',
+            phraseCategoryKey: 'boi_duong_hsg_on_thi',
+            body:
+                '1. Các giải pháp trọng tâm đã triển khai:\n- Giải pháp 1: ......\n- Giải pháp 2: ......\n- Giải pháp 3: ......\n2. Hiệu quả định lượng sau khi áp dụng (so sánh trước và sau khảo sát):\n- Kết quả bộ môn đồng bộ hiện tại được tổng hợp ở bảng dưới đây.\n3. Khả năng áp dụng và nhân rộng trong tổ chuyên môn, nhà trường và cụm trường.',
+            tables: gradeTable != null ? [gradeTable] : const [],
+          ),
+        ];
+
+      case 'gvbm_don_xin_nghi_phep':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THÔNG TIN NGƯỜI LÀM ĐƠN VÀ LÝ DO XIN NGHỈ',
+            phraseCategoryKey: 'mo_dau_can_cu',
+            body:
+                '- Tôi tên là: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Chức vụ / Tổ chuyên môn: ...... .\n- Đơn vị công tác: ${snap.schoolName.isNotEmpty ? snap.schoolName : '......'}.\n- Nay tôi làm đơn này kính đề nghị Ban Giám hiệu cho phép tôi được nghỉ phép / nghỉ việc riêng / nghỉ ốm từ ngày ....../....../...... đến hết ngày ....../....../...... (tổng số: ...... ngày).\n- Lý do xin nghỉ: ........................................................................ .',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. PHƯƠNG ÁN BÀN GIAO VÀ BẢO ĐẢM TIẾN ĐỘ GIẢNG DẠY',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Số tiết theo Thời khóa biểu trong thời gian nghỉ: ...... tiết (các lớp: ......).\n- Phương án xử lý: Đã trao đổi nhờ đồng chí ...... dạy thay / hoặc bố trí dạy bù vào ngày ...... (có xác nhận của Tổ trưởng chuyên môn).\n- Số điện thoại liên hệ khi cần thiết: ...................... .',
+          ),
+        ];
+
+      case 'gvbm_don_xin_day_thay_doi_tiet':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. NỘI DUNG ĐỀ NGHỊ DẠY THAY / ĐỔI TIẾT',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Người đề nghị: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Tổ chuyên môn: ...... .\n- Lý do cần dạy thay / đổi tiết: ...... .\n- Giáo viên nhận dạy thay / đổi tiết cùng: .................................... .',
+            tables: const [
+              ReportTableData(
+                title: 'Bảng chi tiết lịch dạy thay / đổi tiết',
+                headers: ['Thứ, ngày', 'Buổi / Tiết', 'Lớp', 'Môn / Tên bài (PPCT)', 'GV thực hiện'],
+                rows: [
+                  ['Thứ ..., .../.../...', 'Sáng T...', '...', '...', '...'],
+                ],
+                colWeights: [20, 16, 10, 32, 22],
+              ),
+            ],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. XÁC NHẬN CỦA GIÁO VIÊN DẠY THAY VÀ TỔ TRƯỞNG CHUYÊN MÔN',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Ý kiến xác nhận của GV dạy thay / đổi tiết: Nhất trí thực hiện đúng lịch và ký Sổ đầu bài đầy đủ.\n- Ý kiến xác nhận của Tổ trưởng chuyên môn: .................................... .',
+          ),
+        ];
+
+      case 'gvbm_ban_kiem_diem_dang_vien':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. ƯU ĐIỂM, KẾT QUẢ ĐẠT ĐƯỢC (NĐ 90/2020, QĐ 227-QĐ/TW & HD 17-HD/BTCTW)',
+            phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
+            body:
+                '1. Về phẩm chất chính trị, đạo đức, lối sống; tinh thần đoàn kết và ý thức tổ chức kỷ luật:\n- Chấp hành nghiêm Cương lĩnh, Điều lệ Đảng, chính sách pháp luật của Nhà nước và Quy định về những điều đảng viên không được làm.\n2. Về kết quả thực hiện chức trách, nhiệm vụ được giao:\n- Tổng số tiết đã lên Lịch báo giảng: ${snap.dashboard.lessons.length} tiết; Sổ đầu bài chưa ký còn: ${snap.dashboard.unsignedAlerts.length} tiết.\n- Hoàn thành đúng, đủ chỉ tiêu chất lượng bộ môn và các nhiệm vụ kiêm nhiệm được phân công.',
+            tables: gradeTable != null ? [gradeTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. HẠN CHẾ, KHUYẾT ĐIỂM, PHƯƠNG HƯỚNG KHẮC PHỤC VÀ TỰ XẾP LOẠI',
+            phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
+            body:
+                '- Hạn chế, khuyết điểm và nguyên nhân: ......\n- Phương hướng, biện pháp khắc phục thời gian tới: ......\n- Tự nhận mức xếp loại chất lượng viên chức / đảng viên: ...... (Hoàn thành xuất sắc / Hoàn thành tốt / Hoàn thành / Không hoàn thành nhiệm vụ).',
+          ),
+        ];
+
+      case 'gvbm_phieu_tu_danh_gia_chuan_nn':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THÔNG TIN GIÁO VIÊN VÀ BẢNG TỰ ĐÁNH GIÁ 05 TIÊU CHUẨN',
+            phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
+            body:
+                '- Họ và tên: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Năm học: ${snap.schoolYear}.\n- Căn cứ Thông tư 20/2018/TT-BGDĐT và Thông tư 93/2026/TT-BGDĐT quy định chuẩn nghề nghiệp giáo viên cơ sở giáo dục phổ thông.',
+            tables: const [
+              ReportTableData(
+                title: 'Bảng tổng hợp tự đánh giá theo Chuẩn nghề nghiệp giáo viên',
+                headers: ['STT', 'Tiêu chuẩn (15 tiêu chí)', 'Mức đạt', 'Minh chứng chính'],
+                rows: [
+                  ['1', 'Tiêu chuẩn 1: Phẩm chất nhà giáo (TC 1–2)', 'Tốt / Khá / Đạt', 'Bản kiểm điểm, nhận xét tổ'],
+                  ['2', 'Tiêu chuẩn 2: Phát triển chuyên môn, nghiệp vụ (TC 3–7)', 'Tốt / Khá / Đạt', 'KHBD, LBG, Phiếu dự giờ, BDTX'],
+                  ['3', 'Tiêu chuẩn 3: Xây dựng môi trường giáo dục (TC 8–10)', 'Tốt / Khá / Đạt', 'Sổ CN, văn hóa học đường'],
+                  ['4', 'Tiêu chuẩn 4: Phát triển mối quan hệ NT-GĐ-XH (TC 11–13)', 'Tốt / Khá / Đạt', 'Biên bản họp PH, phối hợp'],
+                  ['5', 'Tiêu chuẩn 5: Sử dụng ngoại ngữ, CNTT, chuyển đổi số (TC 14–15)', 'Tốt / Khá / Đạt', 'Ký số vnEdu, học liệu số'],
+                ],
+                colWeights: [8, 42, 18, 32],
+                numericCols: {0},
+              ),
+            ],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾT LUẬN TỰ XẾP LOẠI CHUẨN NGHỀ NGHIỆP',
+            phraseCategoryKey: 'kiem_tra_noi_bo_thi_dua',
+            body:
+                '- Kết quả tự đánh giá chung theo Chuẩn nghề nghiệp giáo viên năm học ${snap.schoolYear}: Mức ...... (Tốt / Khá / Đạt / Chưa đạt).',
+          ),
+        ];
+
+      case 'gvbm_de_nghi_thanh_toan_day_them_gio':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. CĂN CỨ VÀ TỔNG HỢP SỐ TIẾT DẠY THÊM GIỜ (TT 21/2025 & TT 99/2026)',
+            phraseCategoryKey: 'luong_che_do_doi_ngu',
+            body:
+                '- Căn cứ Thông tư 21/2025/TT-BGDĐT ngày 23/9/2025 quy định chế độ trả lương dạy thêm giờ; Thông tư 99/2026/TT-BGDĐT quy định chế độ làm việc của giáo viên phổ thông; Nghị định 161/2026/NĐ-CP về mức lương cơ sở (2.530.000 đ/tháng).\n- Họ và tên giáo viên: ${snap.teacherName.isNotEmpty ? snap.teacherName : '......'} ; Số tiết đã đồng bộ trên LBG: ${snap.dashboard.lessons.length} tiết.\n- Định mức tiết dạy/năm: ...... tiết; Giảm trừ kiêm nhiệm (nếu có): ...... tiết; Tổng tiết thực dạy & quy đổi: ...... tiết.\n- Tổng số tiết dạy thêm giờ đề nghị thanh toán (không vượt trần 200 tiết/năm học): ...... tiết.',
+            tables: overtimeTable != null ? [overtimeTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. ĐỀ NGHỊ XÁC NHẬN VÀ THANH TOÁN',
+            phraseCategoryKey: 'luong_che_do_doi_ngu',
+            body:
+                '- Kính đề nghị Tổ trưởng chuyên môn, Kế toán và Hiệu trưởng kiểm tra, xác nhận số tiết dạy thêm giờ thực tế và chi trả tiền lương dạy thêm giờ theo đúng quy định hiện hành.',
           ),
         ];
 

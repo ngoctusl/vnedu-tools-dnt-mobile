@@ -41,7 +41,9 @@ class ReportDocxExportService {
       sb.writeln(h.governingOrg.trim().toUpperCase());
     }
     sb.writeln(h.issuingOrg.trim().toUpperCase());
-    sb.writeln(h.formattedNumberLine);
+    if (h.formattedNumberLine.trim().isNotEmpty) {
+      sb.writeln(h.formattedNumberLine);
+    }
     sb.writeln('CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM');
     sb.writeln('Độc lập - Tự do - Hạnh phúc');
     sb.writeln(h.formattedDateLine);
@@ -154,12 +156,14 @@ class ReportDocxExportService {
       spaceBefore: 0,
       spaceAfter: 80,
     ));
-    body.writeln(_p(
-      h.formattedNumberLine,
-      sizeHalfPt: 26, // 13pt
-      align: 'center',
-      spaceAfter: 40,
-    ));
+    if (h.formattedNumberLine.trim().isNotEmpty) {
+      body.writeln(_p(
+        h.formattedNumberLine,
+        sizeHalfPt: 26, // 13pt
+        align: 'center',
+        spaceAfter: 40,
+      ));
+    }
     body.writeln('</w:tc>');
 
     body.writeln('<w:tc><w:tcPr><w:tcW w:w="$rightHeaderW" w:type="dxa"/></w:tcPr>');
