@@ -1028,6 +1028,8 @@ class _AccountsScreenState extends State<AccountsScreen>
                     children: [
                       for (final spec in kAppVipThemes) ...[
                         (() {
+                          final isDark =
+                              Theme.of(context).brightness == Brightness.dark;
                           final selected =
                               widget.settings.vipThemeTier == spec.id;
                           final isAdmin = spec.id == 'admin';

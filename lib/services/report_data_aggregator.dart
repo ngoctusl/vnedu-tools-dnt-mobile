@@ -1,0 +1,1365 @@
+import 'dart:convert';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../models/report_builder_models.dart';
+import '../models/timetable_builder_models.dart';
+import 'account_vault_service.dart';
+import 'offline_cache_service.dart';
+import 'timetable_solver_service.dart';
+
+class GradebookClassStat {
+  final String className;
+  final String subjectName;
+  final String semester;
+  final int totalStudents;
+  final int gradedCount;
+  final int totCount;
+  final int khaCount;
+  final int datCount;
+  final int chuaDatCount;
+  final double avgScore;
+
+  const GradebookClassStat({
+    required this.className,
+    required this.subjectName,
+    required this.semester,
+    required this.totalStudents,
+    required this.gradedCount,
+    required this.totCount,
+    required this.khaCount,
+    required this.datCount,
+    required this.chuaDatCount,
+    required this.avgScore,
+  });
+
+  double get passRate => gradedCount == 0
+      ? 0
+      : ((totCount + khaCount + datCount) * 100.0) / gradedCount;
+}
+
+class SalaryStaffSummaryItem {
+  final String name;
+  final String position;
+  final String department;
+  final String rankCode;
+  final double coefficient;
+  final int seniorityPct;
+  final bool isDueSoon;
+
+  const SalaryStaffSummaryItem({
+    required this.name,
+    required this.position,
+    required this.department,
+    required this.rankCode,
+    required this.coefficient,
+    required this.seniorityPct,
+    required this.isDueSoon,
+  });
+}
+
+class AttendanceHistoryStat {
+  final String className;
+  final String dateLabel;
+  final int total;
+  final int present;
+  final int absent;
+
+  const AttendanceHistoryStat({
+    required this.className,
+    required this.dateLabel,
+    required this.total,
+    required this.present,
+    required this.absent,
+  });
+}
+
+/// Bản chụp toàn bộ dữ liệu thực tế hiện có trong ứng dụng để tự động điền báo cáo
+class ReportAppSnapshot {
+  final String schoolName;
+  final String teacherName;
+  final String schoolYear;
+  final String hocKy;
+  final OfflineDashboardData dashboard;
+  final SavedTimetableBatch? latestTkb;
+  final List<GradebookClassStat> gradeStats;
+  final List<SalaryStaffSummaryItem> salaryStaff;
+  final double baseSalary;
+  final int weeklyQuota;
+  final List<AttendanceHistoryStat> attendanceHistory;
+
+  const ReportAppSnapshot({
+    required this.schoolName,
+    required this.teacherName,
+    required this.schoolYear,
+    required this.hocKy,
+    required this.dashboard,
+    required this.latestTkb,
+    required this.gradeStats,
+    required this.salaryStaff,
+    required this.baseSalary,
+    required this.weeklyQuota,
+    required this.attendanceHistory,
+  });
+
+  int get totalStudents => dashboard.students.length;
+
+  int get totalClasses {
+    if (dashboard.students.isNotEmpty) {
+      return dashboard.students
+          .map((s) => s.lop.trim())
+          .where((l) => l.isNotEmpty)
+          .toSet()
+          .length;
+    }
+    return latestTkb?.classes.length ?? 0;
+  }
+
+  int get totalStaff {
+    if (salaryStaff.isNotEmpty) return salaryStaff.length;
+    if (latestTkb != null) {
+      return latestTkb!.teachers.where((t) => !t.isPlaceholder).length;
+    }
+    return 0;
+  }
+
+  List<String> get availableSourceBadges {
+    final out = <String>[];
+    if (totalStudents > 0) {
+      out.add('$totalStudents HS / $totalClasses lớp');
+    }
+    if (totalStaff > 0) {
+      out.add('$totalStaff CBGVNV');
+    }
+    if (latestTkb != null && latestTkb!.teachers.isNotEmpty) {
+      out.add('TKB ${latestTkb!.classes.length} lớp');
+    }
+    if (gradeStats.isNotEmpty) {
+      out.add('${gradeStats.length} bảng điểm');
+    }
+    if (dashboard.lessons.isNotEmpty) {
+      out.add('${dashboard.lessons.length} tiết LBG');
+    }
+    if (dashboard.kySoGvcnTotalCount > 0 ||
+        dashboard.kySoGvbmPendingCount > 0 ||
+        dashboard.giaoAnUnsignedGvCount > 0 ||
+        dashboard.giaoAnPendingReviewCount > 0) {
+      out.add('Ký số & Giáo án');
+    }
+    if (attendanceHistory.isNotEmpty) {
+      out.add('${attendanceHistory.length} lượt điểm danh');
+    }
+    return out;
+  }
+}
+
+class ReportDataAggregator {
+  static const String _kDefaultHeaderKey = 'dnt_report_header_default_v1';
+  static const String _kSavedReportsKey = 'dnt_admin_reports_v1';
+
+  /// Danh mục 16 mẫu báo cáo chuẩn hành chính theo 4 nhóm vai trò
+  static const List<ReportTemplateInfo> templates = [
+    // === NHÓM 1: BAN GIÁM HIỆU (7 mẫu) ===
+    ReportTemplateInfo(
+      id: 'bgh_so_ket_hk',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Báo cáo Sơ kết Học kỳ',
+      subtitle: 'Toàn diện quy mô, đội ngũ, chuyên môn, chất lượng, ký số',
+      legalBasis: 'TT 15/2026/TT-BGDĐT, TT 22/2021/TT-BGDĐT, NĐ 30/2020/NĐ-CP',
+      autoDataSources: ['Sĩ số & Học sinh', 'Đội ngũ CBGVNV', 'Bảng điểm', 'Ký số & Giáo án'],
+    ),
+    ReportTemplateInfo(
+      id: 'bgh_tong_ket_nam',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Báo cáo Tổng kết Năm học',
+      subtitle: 'Tổng kết kết quả thực hiện nhiệm vụ năm học toàn trường',
+      legalBasis: 'TT 15/2026/TT-BGDĐT, Luật Nhà giáo 73/2025/QH15',
+      autoDataSources: ['Sĩ số & Học sinh', 'Đội ngũ CBGVNV', 'Bảng điểm', 'TKB & PCCM'],
+    ),
+    ReportTemplateInfo(
+      id: 'bgh_cong_tac_thang',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Báo cáo Công tác Tháng / Tuần',
+      subtitle: 'Tổng hợp nề nếp, chuyên cần, ký số SĐB, duyệt giáo án định kỳ',
+      legalBasis: 'TT 15/2026/TT-BGDĐT, NĐ 30/2020/NĐ-CP',
+      autoDataSources: ['Sĩ số & Điểm danh', 'Ký số SĐB', 'Duyệt Giáo án', 'Lịch báo giảng'],
+    ),
+    ReportTemplateInfo(
+      id: 'bgh_si_so_chuyen_can',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Báo cáo Quy mô, Sĩ số & Chuyên cần toàn trường',
+      subtitle: 'Bảng thống kê chi tiết từng lớp: Tổng HS, Nữ, Dân tộc, Bán trú',
+      legalBasis: 'TT 15/2026/TT-BGDĐT',
+      autoDataSources: ['Danh sách Học sinh toàn trường', 'Lịch sử Điểm danh'],
+    ),
+    ReportTemplateInfo(
+      id: 'bgh_pccm_tkb_thua_thieu',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Báo cáo PCCM, TKB & Chế độ Dạy thêm giờ',
+      subtitle: 'Bảng định mức, số tiết thực dạy, thừa/thiếu giờ theo TT 99/2026',
+      legalBasis: 'TT 99/2026/TT-BGDĐT, TT 21/2025/TT-BGDĐT, NĐ 161/2026/NĐ-CP',
+      autoDataSources: ['Tạo TKB & PCCM', 'Định mức & Lương cơ sở'],
+    ),
+    ReportTemplateInfo(
+      id: 'bgh_ho_so_chuyen_doi_so',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Báo cáo Chuyển đổi số, Ký số & Hồ sơ điện tử',
+      subtitle: 'Thống kê tiến độ ký số SĐB, Học bạ, Giáo án & Lịch báo giảng',
+      legalBasis: 'TT 15/2026/TT-BGDĐT (Điều 3 - Chuyển đổi số)',
+      autoDataSources: ['Ký số SĐB/Học bạ', 'Quản lý Giáo án', 'Lịch báo giảng', 'Cảnh báo chưa ký'],
+    ),
+    ReportTemplateInfo(
+      id: 'bgh_doi_ngu_luong_che_do',
+      roleGroup: ReportRoleGroup.bgh,
+      name: 'Báo cáo Đội ngũ CBGVNV, Nâng bậc lương & Phụ cấp',
+      subtitle: 'Cơ cấu chức vụ, hệ số lương, thâm niên & danh sách đến hạn',
+      legalBasis: 'Luật Nhà giáo 73/2025/QH15, NĐ 161/2026/NĐ-CP',
+      autoDataSources: ['Lương & Chế độ (CBGVNV)', 'TKB Giáo viên'],
+    ),
+
+    // === NHÓM 2: TỔ CHUYÊN MÔN (4 mẫu) ===
+    ReportTemplateInfo(
+      id: 'tcm_so_ket_tong_ket',
+      roleGroup: ReportRoleGroup.tcm,
+      name: 'Báo cáo Sơ kết / Tổng kết Tổ chuyên môn',
+      subtitle: 'Tổng hợp hoạt động chuyên môn, PCCM, hồ sơ & chất lượng tổ',
+      legalBasis: 'TT 15/2026/TT-BGDĐT, CV 5512/BGDĐT-GDTrH',
+      autoDataSources: ['TKB & PCCM', 'Quản lý Giáo án', 'Bảng điểm'],
+    ),
+    ReportTemplateInfo(
+      id: 'tcm_sinh_hoat_chuyen_mon',
+      roleGroup: ReportRoleGroup.tcm,
+      name: 'Báo cáo Sinh hoạt chuyên môn định kỳ / NCBH',
+      subtitle: 'Kết quả SHCM 2 lần/tháng, dự giờ nghiên cứu bài học, chuyên đề',
+      legalBasis: 'TT 15/2026/TT-BGDĐT, CV 5512/BGDĐT-GDTrH',
+      autoDataSources: ['Lịch báo giảng', 'Quản lý Giáo án'],
+    ),
+    ReportTemplateInfo(
+      id: 'tcm_kiem_tra_ho_so',
+      roleGroup: ReportRoleGroup.tcm,
+      name: 'Báo cáo Kiểm tra Hồ sơ, Giáo án & LBG của Tổ',
+      subtitle: 'Tình hình nộp/duyệt giáo án, cảnh báo PPCT & tiết SĐB chưa ký',
+      legalBasis: 'TT 15/2026/TT-BGDĐT',
+      autoDataSources: ['Quản lý Giáo án', 'Lịch báo giảng & PPCT', 'Tiết SĐB chưa ký'],
+    ),
+    ReportTemplateInfo(
+      id: 'tcm_chat_luong_bo_mon',
+      roleGroup: ReportRoleGroup.tcm,
+      name: 'Báo cáo Chất lượng bộ môn & Kiểm tra đánh giá',
+      subtitle: 'Bảng thống kê Tốt/Khá/Đạt/Chưa đạt & ĐTB các lớp trong tổ',
+      legalBasis: 'TT 22/2021/TT-BGDĐT',
+      autoDataSources: ['Sổ điểm giáo viên'],
+    ),
+
+    // === NHÓM 3: GIÁO VIÊN CHỦ NHIỆM (3 mẫu) ===
+    ReportTemplateInfo(
+      id: 'gvcn_so_ket_lop',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Báo cáo Sơ kết / Tổng kết công tác Chủ nhiệm lớp',
+      subtitle: 'Sĩ số, chuyên cần, nề nếp, kết quả học tập & rèn luyện lớp',
+      legalBasis: 'TT 15/2026/TT-BGDĐT, TT 22/2021/TT-BGDĐT',
+      autoDataSources: ['Danh sách HS lớp', 'Sơ kết GVCN', 'Sổ điểm'],
+    ),
+    ReportTemplateInfo(
+      id: 'gvcn_si_so_chuyen_can',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Báo cáo Sĩ số, Điểm danh & Chuyên cần lớp',
+      subtitle: 'Tổng hợp biến động sĩ số, lịch sử điểm danh & giải pháp duy trì',
+      legalBasis: 'TT 15/2026/TT-BGDĐT',
+      autoDataSources: ['Sĩ số lớp', 'Lịch sử Điểm danh'],
+    ),
+    ReportTemplateInfo(
+      id: 'gvcn_tinh_hinh_tuan_thang',
+      roleGroup: ReportRoleGroup.gvcn,
+      name: 'Báo cáo Tình hình lớp chủ nhiệm (Tuần / Tháng)',
+      subtitle: 'Sơ kết tuần/tháng gửi BGH & thông báo Ban đại diện CMHS',
+      legalBasis: 'TT 15/2026/TT-BGDĐT',
+      autoDataSources: ['Sơ kết GVCN', 'Sĩ số lớp'],
+    ),
+
+    // === NHÓM 4: GIÁO VIÊN BỘ MÔN (2 mẫu) ===
+    ReportTemplateInfo(
+      id: 'gvbm_chat_luong_mon',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Báo cáo Chất lượng giảng dạy bộ môn',
+      subtitle: 'Bảng thống kê điểm chi tiết từng lớp phụ trách & giải pháp',
+      legalBasis: 'TT 22/2021/TT-BGDĐT',
+      autoDataSources: ['Sổ điểm giáo viên'],
+    ),
+    ReportTemplateInfo(
+      id: 'gvbm_tien_do_chuong_trinh',
+      roleGroup: ReportRoleGroup.gvbm,
+      name: 'Báo cáo Thực hiện chương trình, LBG & SĐB cá nhân',
+      subtitle: 'Thống kê số tiết đã dạy theo lớp/môn, trạng thái ký SĐB & PPCT',
+      legalBasis: 'TT 15/2026/TT-BGDĐT, TT 99/2026/TT-BGDĐT',
+      autoDataSources: ['Lịch báo giảng', 'Cảnh báo SĐB chưa ký'],
+    ),
+  ];
+
+  static Future<ReportHeaderConfig> loadDefaultHeader() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kDefaultHeaderKey);
+      if (raw != null && raw.trim().isNotEmpty) {
+        final map = jsonDecode(raw);
+        if (map is Map) {
+          return ReportHeaderConfig.fromJson(Map<String, dynamic>.from(map));
+        }
+      }
+    } catch (_) {}
+    return ReportHeaderConfig();
+  }
+
+  static Future<void> saveDefaultHeader(ReportHeaderConfig header) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kDefaultHeaderKey, jsonEncode(header.toJson()));
+  }
+
+  static Future<List<SavedReportDraft>> loadSavedDrafts() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final raw = prefs.getString(_kSavedReportsKey) ?? '';
+      final list = SavedReportDraft.decodeList(raw);
+      list.sort((a, b) => b.updatedAtMs.compareTo(a.updatedAtMs));
+      return list;
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> saveDraft(SavedReportDraft draft) async {
+    final drafts = await loadSavedDrafts();
+    draft.updatedAtMs = DateTime.now().millisecondsSinceEpoch;
+    drafts.removeWhere((d) => d.id == draft.id);
+    drafts.insert(0, draft);
+    if (drafts.length > 50) {
+      drafts.removeRange(50, drafts.length);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kSavedReportsKey, SavedReportDraft.encodeList(drafts));
+  }
+
+  static Future<void> deleteDraft(String id) async {
+    final drafts = await loadSavedDrafts();
+    drafts.removeWhere((d) => d.id == id);
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_kSavedReportsKey, SavedReportDraft.encodeList(drafts));
+  }
+
+  /// Thu thập đồng thời mọi dữ liệu thực tế hiện có trên thiết bị
+  static Future<ReportAppSnapshot> collectAppSnapshot() async {
+    final prefs = await SharedPreferences.getInstance();
+    final dashboard = await OfflineCacheService().loadDashboardData();
+    final batches = await TimetableSolverService.loadBatches();
+    final tkbDraft = await TimetableSolverService.loadDraft();
+    SavedTimetableBatch? latestTkb;
+    if (batches.isNotEmpty) {
+      latestTkb = batches.firstWhere(
+        (b) => b.isApplied,
+        orElse: () => batches.first,
+      );
+    } else {
+      latestTkb = tkbDraft;
+    }
+
+    // 1. Đọc cache Lương & Chế độ
+    String schoolName = '';
+    final salaryStaff = <SalaryStaffSummaryItem>[];
+    final baseSalary =
+        prefs.getDouble('salary_allowance_base_salary_v1') ?? 2530000;
+    final weeklyQuota = prefs.getInt('salary_allowance_weekly_quota_v1') ?? 20;
+    try {
+      final rawSalary = prefs.getString('salary_allowance_staff_cache_v1');
+      if (rawSalary != null && rawSalary.trim().isNotEmpty) {
+        final dec = jsonDecode(rawSalary);
+        if (dec is Map) {
+          schoolName = (dec['schoolName'] ?? '').toString().trim();
+          final staffList = dec['staff'];
+          if (staffList is List) {
+            for (final e in staffList) {
+              if (e is Map) {
+                salaryStaff.add(SalaryStaffSummaryItem(
+                  name: (e['name'] ?? e['hoTen'] ?? '').toString().trim(),
+                  position:
+                      (e['position'] ?? e['chucVu'] ?? 'Giáo viên').toString().trim(),
+                  department: (e['department'] ?? e['toChuyenMon'] ?? '').toString().trim(),
+                  rankCode: (e['rankCode'] ?? e['maNgach'] ?? '').toString().trim(),
+                  coefficient: (e['coefficient'] as num?)?.toDouble() ??
+                      (e['heSoLuong'] as num?)?.toDouble() ??
+                      0,
+                  seniorityPct: (e['seniorityPct'] as num?)?.toInt() ??
+                      (e['thamNien'] as num?)?.toInt() ??
+                      0,
+                  isDueSoon: e['isDueSoon'] == true,
+                ));
+              }
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 2. Quét toàn bộ Sổ điểm giáo viên đã lưu
+    final gradeStats = <GradebookClassStat>[];
+    for (final k in prefs.getKeys()) {
+      if (!k.startsWith('teacher_gradebook_sheet_v1_')) continue;
+      try {
+        final raw = prefs.getString(k);
+        if (raw == null || raw.trim().isEmpty) continue;
+        final dec = jsonDecode(raw);
+        if (dec is! Map) continue;
+        final cls = (dec['className'] ?? '').toString().trim();
+        final subj = (dec['subjectName'] ?? '').toString().trim();
+        final sem = (dec['semester'] ?? 'HK1').toString().trim();
+        final rows = (dec['rows'] is List) ? (dec['rows'] as List) : const [];
+        if (cls.isEmpty || subj.isEmpty || rows.isEmpty) continue;
+
+        int graded = 0;
+        int tot = 0;
+        int kha = 0;
+        int dat = 0;
+        int chuaDat = 0;
+        double sumAvg = 0;
+        for (final r in rows) {
+          if (r is! Map) continue;
+          final scores = <double>[];
+          double weightedSum = 0;
+          int weightTotal = 0;
+          if (r['tx'] is List) {
+            for (final t in (r['tx'] as List)) {
+              final v = double.tryParse(t.toString().replaceAll(',', '.').trim());
+              if (v != null && v >= 0 && v <= 10) {
+                scores.add(v);
+                weightedSum += v;
+                weightTotal += 1;
+              }
+            }
+          }
+          final gk = double.tryParse(
+              (r['gk'] ?? '').toString().replaceAll(',', '.').trim());
+          if (gk != null && gk >= 0 && gk <= 10) {
+            weightedSum += gk * 2;
+            weightTotal += 2;
+          }
+          final ck = double.tryParse(
+              (r['ck'] ?? '').toString().replaceAll(',', '.').trim());
+          if (ck != null && ck >= 0 && ck <= 10) {
+            weightedSum += ck * 3;
+            weightTotal += 3;
+          }
+          if (weightTotal > 0) {
+            final dtb = weightedSum / weightTotal;
+            graded++;
+            sumAvg += dtb;
+            if (dtb >= 8.0) {
+              tot++;
+            } else if (dtb >= 6.5) {
+              kha++;
+            } else if (dtb >= 5.0) {
+              dat++;
+            } else {
+              chuaDat++;
+            }
+          }
+        }
+        gradeStats.add(GradebookClassStat(
+          className: cls,
+          subjectName: subj,
+          semester: sem,
+          totalStudents: rows.length,
+          gradedCount: graded,
+          totCount: tot,
+          khaCount: kha,
+          datCount: dat,
+          chuaDatCount: chuaDat,
+          avgScore: graded == 0 ? 0 : sumAvg / graded,
+        ));
+      } catch (_) {}
+    }
+    gradeStats.sort((a, b) {
+      final c = a.subjectName.compareTo(b.subjectName);
+      return c != 0 ? c : a.className.compareTo(b.className);
+    });
+
+    // 3. Đọc lịch sử Sĩ số / Điểm danh
+    final attendanceHistory = <AttendanceHistoryStat>[];
+    try {
+      final rawHist = prefs.getString('dnt_student_count_history_v1');
+      if (rawHist != null && rawHist.trim().isNotEmpty) {
+        final dec = jsonDecode(rawHist);
+        if (dec is List) {
+          for (final item in dec.take(20)) {
+            if (item is Map) {
+              final total = (item['expected'] as num?)?.toInt() ??
+                  (item['total'] as num?)?.toInt() ??
+                  0;
+              final present = (item['present'] as num?)?.toInt() ??
+                  (item['detected'] as num?)?.toInt() ??
+                  0;
+              final absent = (total - present).clamp(0, 999);
+              attendanceHistory.add(AttendanceHistoryStat(
+                className: (item['className'] ?? 'Lớp').toString(),
+                dateLabel: (item['timeLabel'] ?? item['date'] ?? '').toString(),
+                total: total,
+                present: present,
+                absent: absent,
+              ));
+            }
+          }
+        }
+      }
+    } catch (_) {}
+
+    // 4. Tên GV fallback từ AccountVaultService
+    String teacherName = dashboard.teacherName.trim();
+    if (teacherName.isEmpty) {
+      try {
+        final accs = await AccountVaultService().loadAccounts();
+        if (accs.isNotEmpty) {
+          teacherName = accs.first.label.trim();
+        }
+      } catch (_) {}
+    }
+
+    final now = DateTime.now();
+    final defaultYear = now.month >= 8
+        ? '${now.year} - ${now.year + 1}'
+        : '${now.year - 1} - ${now.year}';
+    final schoolYear = dashboard.schoolYear.trim().isNotEmpty
+        ? dashboard.schoolYear.trim()
+        : defaultYear;
+    final hocKy = dashboard.hocKy == '2' ? 'Học kỳ II' : 'Học kỳ I';
+
+    return ReportAppSnapshot(
+      schoolName: schoolName,
+      teacherName: teacherName,
+      schoolYear: schoolYear,
+      hocKy: hocKy,
+      dashboard: dashboard,
+      latestTkb: latestTkb,
+      gradeStats: gradeStats,
+      salaryStaff: salaryStaff,
+      baseSalary: baseSalary,
+      weeklyQuota: weeklyQuota,
+      attendanceHistory: attendanceHistory,
+    );
+  }
+
+  /// Tạo bảng Quy mô - Sĩ số toàn trường theo từng lớp từ dữ liệu thực tế
+  static ReportTableData? _buildSchoolEnrollmentTable(ReportAppSnapshot snap) {
+    if (snap.dashboard.students.isEmpty) return null;
+    final byClass = <String, List<StudentEntry>>{};
+    for (final s in snap.dashboard.students) {
+      final key = s.lop.trim().isEmpty ? 'Chưa rõ lớp' : s.lop.trim();
+      byClass.putIfAbsent(key, () => []).add(s);
+    }
+    final sortedClasses = byClass.keys.toList()..sort();
+    final rows = <List<String>>[];
+    int stt = 1;
+    int sumAll = 0;
+    int sumFemale = 0;
+    int sumEthnic = 0;
+    int sumBoarding = 0;
+
+    for (final cls in sortedClasses) {
+      final list = byClass[cls]!;
+      final total = list.length;
+      final female = list.where((s) {
+        final g = s.gioiTinh.trim().toLowerCase();
+        return g == 'nữ' || g == 'nu' || g == 'f' || g == '0';
+      }).length;
+      final ethnic = list.where((s) {
+        final dt = s.danToc.trim().toLowerCase();
+        return dt.isNotEmpty && dt != 'kinh';
+      }).length;
+      final boarding = list.where((s) => s.isBoarding).length;
+      sumAll += total;
+      sumFemale += female;
+      sumEthnic += ethnic;
+      sumBoarding += boarding;
+      rows.add([
+        '$stt',
+        cls,
+        '$total',
+        '$female',
+        '$ethnic',
+        '$boarding',
+        '',
+      ]);
+      stt++;
+    }
+    rows.add([
+      '',
+      'TỔNG CỘNG (${sortedClasses.length} lớp)',
+      '$sumAll',
+      '$sumFemale',
+      '$sumEthnic',
+      '$sumBoarding',
+      '',
+    ]);
+
+    return ReportTableData(
+      title: 'Bảng tổng hợp quy mô lớp học và sĩ số học sinh toàn trường',
+      headers: const ['STT', 'Lớp', 'Tổng HS', 'Nữ', 'Dân tộc', 'Bán trú', 'Ghi chú'],
+      rows: rows,
+      colWeights: const [8, 20, 12, 11, 12, 12, 25],
+      numericCols: const {0, 2, 3, 4, 5},
+      footnote: 'Số liệu tự động tổng hợp từ dữ liệu học sinh đã đồng bộ trên hệ thống vnEdu.',
+    );
+  }
+
+  /// Tạo bảng Phân công chuyên môn & Số tiết thực dạy từ TKB Builder
+  static ReportTableData? _buildTeacherWorkloadTable(ReportAppSnapshot snap) {
+    final tkb = snap.latestTkb;
+    if (tkb == null || tkb.teachers.isEmpty) return null;
+    final realTeachers = tkb.teachers.where((t) => !t.isPlaceholder).toList();
+    if (realTeachers.isEmpty) return null;
+
+    final periodsByTeacher = <String, int>{};
+    if (tkb.entries.isNotEmpty) {
+      for (final e in tkb.entries) {
+        if (e.teacherId.isEmpty) continue;
+        periodsByTeacher[e.teacherId] = (periodsByTeacher[e.teacherId] ?? 0) + 1;
+      }
+    } else {
+      for (final a in tkb.assignments) {
+        final clsCount = a.classIds.isNotEmpty
+            ? a.classIds.length
+            : tkb.classes.where((c) => a.grade.isEmpty || c.grade == a.grade).length;
+        periodsByTeacher[a.teacherId] =
+            (periodsByTeacher[a.teacherId] ?? 0) + a.periodsPerWeek * clsCount;
+      }
+    }
+
+    final rows = <List<String>>[];
+    int stt = 1;
+    int totalAssigned = 0;
+    for (final t in realTeachers) {
+      final assigned = periodsByTeacher[t.id] ?? 0;
+      totalAssigned += assigned;
+      final quota = t.standardPeriodsPerWeek > 0
+          ? t.standardPeriodsPerWeek
+          : (t.schoolRole == 'principal'
+              ? 2
+              : t.schoolRole == 'vice_principal'
+                  ? 4
+                  : snap.weeklyQuota);
+      final diff = assigned - quota;
+      final diffStr = diff > 0 ? '+$diff' : '$diff';
+      rows.add([
+        '$stt',
+        t.name,
+        t.mainSubject.isNotEmpty ? t.mainSubject : (t.department.isNotEmpty ? t.department : '......'),
+        '$quota',
+        '$assigned',
+        diffStr,
+      ]);
+      stt++;
+    }
+    rows.add([
+      '',
+      'TỔNG CỘNG (${realTeachers.length} GV)',
+      '',
+      '',
+      '$totalAssigned',
+      '',
+    ]);
+
+    return ReportTableData(
+      title: 'Bảng tổng hợp phân công chuyên môn và định mức tiết dạy (${tkb.name})',
+      headers: const ['STT', 'Họ và tên GV', 'Môn / Tổ', 'Định mức', 'Thực dạy', 'Thừa/Thiếu'],
+      rows: rows,
+      colWeights: const [8, 30, 22, 13, 13, 14],
+      numericCols: const {0, 3, 4, 5},
+      footnote:
+          'Định mức tham chiếu theo Thông tư 99/2026/TT-BGDĐT; trần thanh toán dạy thêm giờ tối đa 200 tiết/năm học theo Thông tư 21/2025/TT-BGDĐT.',
+    );
+  }
+
+  /// Tạo bảng Thống kê Chất lượng bộ môn từ Sổ điểm giáo viên
+  static ReportTableData? _buildGradebookSummaryTable(ReportAppSnapshot snap) {
+    if (snap.gradeStats.isEmpty) return null;
+    final rows = <List<String>>[];
+    int stt = 1;
+    int sumHs = 0;
+    int sumTot = 0;
+    int sumKha = 0;
+    int sumDat = 0;
+    int sumCd = 0;
+    for (final g in snap.gradeStats) {
+      sumHs += g.totalStudents;
+      sumTot += g.totCount;
+      sumKha += g.khaCount;
+      sumDat += g.datCount;
+      sumCd += g.chuaDatCount;
+      rows.add([
+        '$stt',
+        '${g.className} - ${g.subjectName}',
+        '${g.totalStudents}',
+        '${g.totCount}',
+        '${g.khaCount}',
+        '${g.datCount}',
+        '${g.chuaDatCount}',
+        g.gradedCount > 0 ? g.avgScore.toStringAsFixed(1) : '...',
+      ]);
+      stt++;
+    }
+    rows.add([
+      '',
+      'TỔNG CỘNG',
+      '$sumHs',
+      '$sumTot',
+      '$sumKha',
+      '$sumDat',
+      '$sumCd',
+      '',
+    ]);
+
+    return ReportTableData(
+      title: 'Bảng thống kê kết quả học tập các lớp đã tổng hợp trên Sổ điểm',
+      headers: const ['STT', 'Lớp - Môn', 'Sĩ số', 'Tốt', 'Khá', 'Đạt', 'CĐ', 'ĐTB'],
+      rows: rows,
+      colWeights: const [7, 29, 10, 10, 10, 10, 10, 14],
+      numericCols: const {0, 2, 3, 4, 5, 6, 7},
+      footnote: 'Xếp loại tham chiếu theo Thông tư 22/2021/TT-BGDĐT (Tốt ≥ 8,0; Khá ≥ 6,5; Đạt ≥ 5,0; CĐ < 5,0).',
+    );
+  }
+
+  /// Tạo bảng Đội ngũ CBGVNV & Hệ số lương
+  static ReportTableData? _buildStaffSalaryTable(ReportAppSnapshot snap) {
+    if (snap.salaryStaff.isEmpty) return null;
+    final rows = <List<String>>[];
+    int stt = 1;
+    for (final s in snap.salaryStaff) {
+      rows.add([
+        '$stt',
+        s.name.isEmpty ? '......' : s.name,
+        s.position.isEmpty ? 'Giáo viên' : s.position,
+        s.rankCode.isEmpty ? '......' : s.rankCode,
+        s.coefficient > 0 ? s.coefficient.toStringAsFixed(2) : '......',
+        s.seniorityPct > 0 ? '${s.seniorityPct}%' : '......',
+        s.isDueSoon ? 'Đến hạn nâng bậc' : '',
+      ]);
+      stt++;
+    }
+    return ReportTableData(
+      title: 'Bảng tổng hợp đội ngũ cán bộ, giáo viên, nhân viên',
+      headers: const ['STT', 'Họ và tên', 'Chức vụ', 'Mã ngạch', 'HSL', 'Thâm niên', 'Ghi chú'],
+      rows: rows,
+      colWeights: const [7, 26, 17, 13, 10, 11, 16],
+      numericCols: const {0, 4, 5},
+      footnote:
+          'Mức lương cơ sở áp dụng: ${_formatMoney(snap.baseSalary)} đồng/tháng theo Nghị định 161/2026/NĐ-CP.',
+    );
+  }
+
+  /// Tạo bảng Tiến độ Lịch báo giảng cá nhân (GVBM)
+  static ReportTableData? _buildPersonalLbgTable(ReportAppSnapshot snap) {
+    if (snap.dashboard.lessons.isEmpty) return null;
+    final counts = <String, int>{};
+    for (final l in snap.dashboard.lessons) {
+      final key = '${l.lop.trim()} | ${l.mon.trim()}';
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    final keys = counts.keys.toList()..sort();
+    final rows = <List<String>>[];
+    int stt = 1;
+    int total = 0;
+    for (final k in keys) {
+      final parts = k.split(' | ');
+      final c = counts[k] ?? 0;
+      total += c;
+      rows.add(['$stt', parts.first, parts.length > 1 ? parts[1] : '', '$c', 'Đúng tiến độ']);
+      stt++;
+    }
+    rows.add(['', 'TỔNG SỐ TIẾT ĐÃ LÊN LỊCH', '', '$total', '']);
+    return ReportTableData(
+      title: 'Bảng thống kê số tiết thực hiện theo Lịch báo giảng',
+      headers: const ['STT', 'Lớp', 'Môn học', 'Số tiết', 'Đánh giá'],
+      rows: rows,
+      colWeights: const [9, 18, 31, 14, 28],
+      numericCols: const {0, 3},
+    );
+  }
+
+  static String _formatMoney(double v) {
+    final s = v.round().toString();
+    final buf = StringBuffer();
+    for (int i = 0; i < s.length; i++) {
+      final fromEnd = s.length - i;
+      buf.write(s[i]);
+      if (fromEnd > 1 && fromEnd % 3 == 1) buf.write('.');
+    }
+    return buf.toString();
+  }
+
+  /// Sinh hoàn chỉnh một bản nháp Báo cáo chuẩn Nghị định 30/2020/NĐ-CP cho mẫu bất kỳ
+  static SavedReportDraft generateDraft({
+    required ReportTemplateInfo template,
+    required ReportAppSnapshot snap,
+    required ReportHeaderConfig baseHeader,
+  }) {
+    final now = DateTime.now();
+    final schoolNameUpper = snap.schoolName.isNotEmpty
+        ? snap.schoolName.toUpperCase()
+        : baseHeader.issuingOrg;
+    final teacherName = snap.teacherName.isNotEmpty
+        ? snap.teacherName
+        : baseHeader.signerName;
+
+    // Thiết lập tiêu đề & thể thức theo từng vai trò
+    String governing = baseHeader.governingOrg;
+    String issuing = schoolNameUpper;
+    String abbr = baseHeader.orgAbbr;
+    String signerRole = baseHeader.signerAuthority;
+    List<String> kinhGui = List<String>.from(baseHeader.kinhGui);
+    List<String> noiNhan = List<String>.from(baseHeader.noiNhan);
+
+    switch (template.roleGroup) {
+      case ReportRoleGroup.bgh:
+        if (baseHeader.schoolLevel == 'THPT') {
+          governing = governing.contains('XÃ')
+              ? 'SỞ GIÁO DỤC VÀ ĐÀO TẠO ...'
+              : governing;
+        }
+        signerRole = 'HIỆU TRƯỞNG';
+        kinhGui = baseHeader.schoolLevel == 'THPT'
+            ? ['Sở Giáo dục và Đào tạo ...']
+            : ['Ủy ban nhân dân xã ... (qua Phòng Văn hóa - Xã hội)'];
+        noiNhan = ['Như trên', 'Lưu: VT, CM'];
+        break;
+      case ReportRoleGroup.tcm:
+        governing = schoolNameUpper;
+        issuing = 'TỔ CHUYÊN MÔN ...';
+        abbr = 'TCM';
+        signerRole = 'TỔ TRƯỞNG CHUYÊN MÔN';
+        kinhGui = ['Ban Giám hiệu $schoolNameUpper'];
+        noiNhan = ['Ban Giám hiệu (để báo cáo)', 'Lưu: Hồ sơ TCM'];
+        break;
+      case ReportRoleGroup.gvcn:
+        governing = schoolNameUpper;
+        final lop = snap.dashboard.soKetLopName.trim().isNotEmpty
+            ? 'LỚP ${snap.dashboard.soKetLopName.trim().toUpperCase()}'
+            : 'LỚP ...';
+        issuing = lop;
+        abbr = 'GVCN';
+        signerRole = 'GIÁO VIÊN CHỦ NHIỆM';
+        kinhGui = ['Ban Giám hiệu $schoolNameUpper'];
+        noiNhan = ['Ban Giám hiệu', 'Lưu: Hồ sơ chủ nhiệm'];
+        break;
+      case ReportRoleGroup.gvbm:
+        governing = schoolNameUpper;
+        issuing = 'TỔ CHUYÊN MÔN ...';
+        abbr = 'GVBM';
+        signerRole = 'GIÁO VIÊN BỘ MÔN';
+        kinhGui = ['Ban Giám hiệu $schoolNameUpper', 'Tổ chuyên môn ...'];
+        noiNhan = ['Như trên', 'Lưu: Cá nhân'];
+        break;
+    }
+
+    final extract = _buildExtractTitle(template, snap);
+    final header = baseHeader.copyWith(
+      governingOrg: governing,
+      issuingOrg: issuing,
+      orgAbbr: abbr,
+      reportDate: now,
+      schoolYear: snap.schoolYear,
+      periodLabel: snap.hocKy,
+      titleType: 'BÁO CÁO',
+      extractTitle: extract,
+      kinhGui: kinhGui,
+      signerAuthority: signerRole,
+      signerName: teacherName,
+      noiNhan: noiNhan,
+    );
+
+    final opening = _buildOpening(template, snap);
+    final sections = _buildSections(template, snap);
+    final closing = template.roleGroup == ReportRoleGroup.bgh
+        ? 'Trên đây là nội dung báo cáo của nhà trường. Kính trình cấp có thẩm quyền xem xét, tổng hợp và tiếp tục quan tâm chỉ đạo để nhà trường hoàn thành thắng lợi nhiệm vụ năm học ${snap.schoolYear}./.'
+        : 'Trên đây là nội dung báo cáo kết quả thực hiện nhiệm vụ. Kính trình Ban Giám hiệu xem xét, cho ý kiến chỉ đạo./.';
+
+    return SavedReportDraft(
+      id: 'rep_${template.id}_${now.millisecondsSinceEpoch}',
+      templateId: template.id,
+      roleGroup: template.roleGroup,
+      name: '${template.name} (${snap.schoolYear})',
+      header: header,
+      openingParagraph: opening,
+      sections: sections,
+      closingParagraph: closing,
+    );
+  }
+
+  static String _buildExtractTitle(
+      ReportTemplateInfo template, ReportAppSnapshot snap) {
+    final sy = snap.schoolYear;
+    final hk = snap.hocKy;
+    final now = DateTime.now();
+    switch (template.id) {
+      case 'bgh_so_ket_hk':
+        return 'Sơ kết $hk năm học $sy';
+      case 'bgh_tong_ket_nam':
+        return 'Tổng kết thực hiện nhiệm vụ năm học $sy';
+      case 'bgh_cong_tac_thang':
+        return 'Kết quả thực hiện công tác tháng ${now.month}/${now.year} và phương hướng nhiệm vụ tháng tiếp theo';
+      case 'bgh_si_so_chuyen_can':
+        return 'Tình hình quy mô trường lớp, sĩ số và công tác duy trì chuyên cần học sinh năm học $sy';
+      case 'bgh_pccm_tkb_thua_thieu':
+        return 'Tình hình phân công chuyên môn, thực hiện định mức tiết dạy và chế độ dạy thêm giờ năm học $sy';
+      case 'bgh_ho_so_chuyen_doi_so':
+        return 'Kết quả triển khai chuyển đổi số, ký số và quản lý hồ sơ giáo dục điện tử năm học $sy';
+      case 'bgh_doi_ngu_luong_che_do':
+        return 'Tình hình đội ngũ cán bộ, giáo viên, nhân viên và thực hiện chế độ nâng bậc lương, phụ cấp năm học $sy';
+      case 'tcm_so_ket_tong_ket':
+        return 'Sơ kết công tác Tổ chuyên môn $hk năm học $sy';
+      case 'tcm_sinh_hoat_chuyen_mon':
+        return 'Kết quả sinh hoạt tổ chuyên môn định kỳ tháng ${now.month}/${now.year}';
+      case 'tcm_kiem_tra_ho_so':
+        return 'Kết quả kiểm tra hồ sơ chuyên môn, kế hoạch bài dạy và lịch báo giảng tháng ${now.month}/${now.year}';
+      case 'tcm_chat_luong_bo_mon':
+        return 'Đánh giá chất lượng bộ môn $hk năm học $sy';
+      case 'gvcn_so_ket_lop':
+        final lop = snap.dashboard.soKetLopName.trim().isNotEmpty
+            ? 'lớp ${snap.dashboard.soKetLopName.trim()}'
+            : 'lớp ......';
+        return 'Sơ kết công tác chủ nhiệm $lop - $hk năm học $sy';
+      case 'gvcn_si_so_chuyen_can':
+        return 'Tình hình sĩ số, điểm danh và duy trì chuyên cần học sinh tháng ${now.month}/${now.year}';
+      case 'gvcn_tinh_hinh_tuan_thang':
+        return 'Tình hình nề nếp, học tập và rèn luyện của lớp chủ nhiệm tháng ${now.month}/${now.year}';
+      case 'gvbm_chat_luong_mon':
+        return 'Kết quả giảng dạy và chất lượng bộ môn $hk năm học $sy';
+      case 'gvbm_tien_do_chuong_trinh':
+        return 'Tình hình thực hiện chương trình, lịch báo giảng và sổ đầu bài cá nhân năm học $sy';
+      default:
+        return '${template.name} năm học $sy';
+    }
+  }
+
+  static String _buildOpening(
+      ReportTemplateInfo template, ReportAppSnapshot snap) {
+    final sy = snap.schoolYear;
+    switch (template.id) {
+      case 'bgh_pccm_tkb_thua_thieu':
+        return 'Căn cứ Luật Nhà giáo số 73/2025/QH15; Thông tư số 99/2026/TT-BGDĐT ngày 30/11/2026 của Bộ Giáo dục và Đào tạo quy định chế độ làm việc đối với giáo viên phổ thông; Thông tư số 21/2025/TT-BGDĐT ngày 23/9/2025 quy định chế độ trả tiền lương dạy thêm giờ và Nghị định số 161/2026/NĐ-CP quy định mức lương cơ sở (${_formatMoney(snap.baseSalary)} đồng/tháng), nhà trường báo cáo tình hình phân công chuyên môn và thực hiện chế độ làm việc năm học $sy như sau:';
+      case 'bgh_doi_ngu_luong_che_do':
+        return 'Căn cứ Luật Nhà giáo số 73/2025/QH15 và Nghị định số 161/2026/NĐ-CP của Chính phủ quy định mức lương cơ sở (${_formatMoney(snap.baseSalary)} đồng/tháng), nhà trường báo cáo tình hình đội ngũ cán bộ, giáo viên, nhân viên và thực hiện chế độ lương, phụ cấp năm học $sy như sau:';
+      case 'tcm_so_ket_tong_ket':
+      case 'tcm_sinh_hoat_chuyen_mon':
+      case 'tcm_kiem_tra_ho_so':
+      case 'tcm_chat_luong_bo_mon':
+        return 'Thực hiện Kế hoạch giáo dục nhà trường năm học $sy, Thông tư số 15/2026/TT-BGDĐT ban hành Điều lệ trường phổ thông và Công văn số 5512/BGDĐT-GDTrH, Tổ chuyên môn kính báo cáo Ban Giám hiệu kết quả triển khai nhiệm vụ như sau:';
+      case 'gvcn_so_ket_lop':
+      case 'gvcn_si_so_chuyen_can':
+      case 'gvcn_tinh_hinh_tuan_thang':
+        return 'Thực hiện Kế hoạch công tác chủ nhiệm lớp năm học $sy của nhà trường, Giáo viên chủ nhiệm kính báo cáo tình hình sĩ số, chuyên cần, nề nếp, kết quả học tập và rèn luyện của lớp như sau:';
+      case 'gvbm_chat_luong_mon':
+      case 'gvbm_tien_do_chuong_trinh':
+        return 'Thực hiện Kế hoạch dạy học năm học $sy và Thông tư số 22/2021/TT-BGDĐT quy định về đánh giá học sinh, cá nhân giáo viên kính báo cáo Ban Giám hiệu và Tổ chuyên môn kết quả thực hiện nhiệm vụ như sau:';
+      default:
+        return 'Thực hiện Thông tư số 15/2026/TT-BGDĐT ngày 24/3/2026 của Bộ trưởng Bộ Giáo dục và Đào tạo ban hành Điều lệ trường phổ thông và Kế hoạch thực hiện nhiệm vụ năm học $sy, nhà trường báo cáo kết quả triển khai các mặt công tác như sau:';
+    }
+  }
+
+  static List<ReportSectionDraft> _buildSections(
+      ReportTemplateInfo template, ReportAppSnapshot snap) {
+    final enrollTable = _buildSchoolEnrollmentTable(snap);
+    final workloadTable = _buildTeacherWorkloadTable(snap);
+    final gradeTable = _buildGradebookSummaryTable(snap);
+    final staffTable = _buildStaffSalaryTable(snap);
+    final lbgTable = _buildPersonalLbgTable(snap);
+
+    final hsSummary = snap.totalStudents > 0
+        ? 'Toàn trường hiện có ${snap.totalClasses} lớp với tổng số ${snap.totalStudents} học sinh.'
+        : 'Toàn trường có ...... lớp với tổng số ...... học sinh (trong đó nữ: ...... em; dân tộc thiểu số: ...... em; bán trú: ...... em).';
+
+    final staffSummary = snap.totalStaff > 0
+        ? 'Tổng số cán bộ, giáo viên, nhân viên hiện có: ${snap.totalStaff} người.'
+        : 'Tổng số cán bộ, giáo viên, nhân viên: ...... người (trong đó CBQL: ......; Giáo viên: ......; Nhân viên: ......).';
+
+    final kySoSummary = _buildKySoSummaryText(snap);
+
+    switch (template.id) {
+      // 1 & 2: Sơ kết HK / Tổng kết năm học BGH
+      case 'bgh_so_ket_hk':
+      case 'bgh_tong_ket_nam':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. ĐẶC ĐIỂM TÌNH HÌNH',
+            phraseCategoryKey: 'dac_diem_thuan_loi',
+            body:
+                '1. Quy mô trường lớp và đội ngũ\n- $hsSummary\n- $staffSummary\n- Cơ sở vật chất, phòng học và thiết bị dạy học: ......\n2. Thuận lợi\n- Nhận được sự quan tâm chỉ đạo sát sao của cấp ủy Đảng, chính quyền địa phương và sự phối hợp tích cực của cha mẹ học sinh.\n- Tập thể cán bộ, giáo viên, nhân viên đoàn kết, tâm huyết, nghiêm túc chấp hành kỷ cương, nề nếp trường học.\n3. Khó khăn\n- Cơ sở vật chất, thiết bị dạy học một số môn còn hạn chế; đời sống của một bộ phận gia đình học sinh còn khó khăn.',
+            tables: enrollTable != null ? [enrollTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾT QUẢ THỰC HIỆN CÁC NHIỆM VỤ TRỌNG TÂM',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '1. Công tác quản lý, chỉ đạo và thực hiện chương trình\n- Nhà trường tổ chức thực hiện nghiêm túc kế hoạch giáo dục theo Chương trình GDPT 2018, bảo đảm dạy đủ, đúng phân phối chương trình.\n- Duy trì nề nếp sinh hoạt tổ chuyên môn tối thiểu 02 lần/tháng gắn với đổi mới phương pháp dạy học, giáo dục STEM và kiểm tra đánh giá theo Thông tư 22/2021/TT-BGDĐT.\n2. Công tác duy trì sĩ số và giáo dục đạo đức, kỹ năng sống\n- Tỷ lệ duy trì sĩ số đạt: ......%; tỷ lệ chuyên cần bình quân đạt: ......%.\n- Làm tốt công tác giáo dục đạo đức, an toàn giao thông, phòng chống bạo lực học đường và chăm lo học sinh bán trú.\n3. Kết quả chất lượng giáo dục (Học tập & Rèn luyện)\n- Kết quả học tập: Mức Tốt: ...... em (......%); Khá: ...... em (......%); Đạt: ...... em (......%); Chưa đạt: ...... em (......%).\n- Kết quả rèn luyện: Mức Tốt: ...... em (......%); Khá: ...... em (......%); Đạt: ...... em (......%); Chưa đạt: ...... em (......%).\n4. Chuyển đổi số và quản lý hồ sơ điện tử\n$kySoSummary',
+            tables: gradeTable != null ? [gradeTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_3',
+            heading: 'III. ĐÁNH GIÁ CHUNG, TỒN TẠI VÀ NGUYÊN NHÂN',
+            phraseCategoryKey: 'ton_tai_han_che',
+            body:
+                '1. Ưu điểm nổi bật\n- Kỷ cương, nền nếp dạy và học được giữ vững; các chỉ tiêu cơ bản bám sát kế hoạch năm học đề ra.\n2. Tồn tại, hạn chế\n- Chất lượng giáo dục giữa các lớp, bộ môn còn chưa thật sự đồng đều; còn một bộ phận nhỏ học sinh chưa tự giác học tập.\n- ......',
+          ),
+          ReportSectionDraft(
+            id: 'sec_4',
+            heading: 'IV. PHƯƠNG HƯỚNG, NHIỆM VỤ TRỌNG TÂM THỜI GIAN TỚI',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '1. Tiếp tục đẩy mạnh công tác duy trì sĩ số, nâng cao tỷ lệ chuyên cần và chất lượng giáo dục đại trà, mũi nhọn.\n2. Tăng cường kiểm tra nội bộ, đổi mới sinh hoạt chuyên môn theo nghiên cứu bài học và chuẩn hóa 100% hồ sơ ký số trên vnEdu.\n3. Bảo đảm đầy đủ, kịp thời chế độ chính sách đối với đội ngũ nhà giáo và học sinh theo quy định.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_5',
+            heading: 'V. KIẾN NGHỊ, ĐỀ XUẤT',
+            phraseCategoryKey: 'kien_nghi_de_xuat',
+            body:
+                '- Đề nghị cấp ủy, chính quyền địa phương và cơ quan quản lý cấp trên tiếp tục quan tâm đầu tư cơ sở vật chất, trang thiết bị dạy học và hỗ trợ công tác vận động học sinh ra lớp.\n- ......',
+          ),
+        ];
+
+      // 3: Báo cáo Công tác Tháng / Tuần
+      case 'bgh_cong_tac_thang':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. TÌNH HÌNH SĨ SỐ, CHUYÊN CẦN VÀ NỀ NẾP',
+            phraseCategoryKey: 'quy_mo_si_so',
+            body:
+                '- $hsSummary\n- Tình hình chuyên cần và điểm danh trong kỳ: ${snap.attendanceHistory.isNotEmpty ? "đã ghi nhận ${snap.attendanceHistory.length} lượt kiểm tra sĩ số" : "......"}.\n- Nề nếp dạy và học, trực ban, vệ sinh trường lớp được duy trì ổn định.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾT QUẢ CÔNG TÁC CHUYÊN MÔN & HỒ SƠ ĐIỆN TỬ',
+            phraseCategoryKey: 'ho_so_chuyen_doi_so',
+            body:
+                '- Thực hiện chương trình và Thời khóa biểu: Đảm bảo đúng tiến độ tuần học; công tác bố trí dạy thay, dạy bù thực hiện kịp thời.\n- Tình hình hồ sơ điện tử, ký số Sổ đầu bài và duyệt Giáo án:\n$kySoSummary',
+          ),
+          ReportSectionDraft(
+            id: 'sec_3',
+            heading: 'III. TỒN TẠI VÀ BIỆN PHÁP KHẮC PHỤC',
+            phraseCategoryKey: 'ton_tai_han_che',
+            body:
+                '- Tiếp tục đôn đốc các trường hợp hoàn thiện ký số hồ sơ và rà soát học sinh vắng học không phép.\n- ......',
+          ),
+          ReportSectionDraft(
+            id: 'sec_4',
+            heading: 'IV. NHIỆM VỤ TRỌNG TÂM KỲ TIẾP THEO',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '1. Duy trì nghiêm túc nền nếp chuyên môn, sinh hoạt tổ chuyên môn và kiểm tra định kỳ theo kế hoạch.\n2. Hoàn thành đúng hạn các loại báo cáo, dữ liệu ngành và hồ sơ ký số trên vnEdu.\n3. ......',
+          ),
+        ];
+
+      // 4: Quy mô, Sĩ số & Chuyên cần
+      case 'bgh_si_so_chuyen_can':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THỐNG KÊ QUY MÔ TRƯỜNG LỚP VÀ SĨ SỐ HỌC SINH',
+            phraseCategoryKey: 'quy_mo_si_so',
+            body:
+                '- $hsSummary\n- Số học sinh chuyển đến: ...... em; số học sinh chuyển đi: ...... em; số học sinh bỏ học: ...... em.\n- Tỷ lệ duy trì sĩ số so với đầu năm học đạt: ......%.',
+            tables: enrollTable != null ? [enrollTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. TÌNH HÌNH CHUYÊN CẦN VÀ GIẢI PHÁP DUY TRÌ SĨ SỐ',
+            phraseCategoryKey: 'quy_mo_si_so',
+            body:
+                '- Nhà trường tổ chức điểm danh hằng ngày, nắm bắt kịp thời nguyên nhân vắng học của từng em để phối hợp cùng gia đình, trưởng bản và các đoàn thể vận động học sinh ra lớp.\n- Đối với học sinh bán trú, duy trì tốt chế độ chăm sóc, tự học buổi tối và bảo đảm an toàn.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_3',
+            heading: 'III. KIẾN NGHỊ, ĐỀ XUẤT',
+            phraseCategoryKey: 'kien_nghi_de_xuat',
+            body:
+                '- Đề nghị Ủy ban nhân dân xã và các thôn/bản tiếp tục phối hợp chặt chẽ trong công tác tuyên truyền, vận động học sinh đi học chuyên cần.\n- ......',
+          ),
+        ];
+
+      // 5: PCCM, TKB & Dạy thêm giờ
+      case 'bgh_pccm_tkb_thua_thieu':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. CĂN CỨ XÂY DỰNG ĐỊNH MỨC VÀ PHÂN CÔNG CHUYÊN MÔN',
+            phraseCategoryKey: 'doi_ngu_che_do_gio',
+            body:
+                '- Áp dụng định mức tiết dạy theo Thông tư số 99/2026/TT-BGDĐT (Tiểu học: 24 tiết/tuần; THCS: 20 tiết/tuần; THPT: 18 tiết/tuần; Hiệu trưởng: 02 tiết/tuần; Phó Hiệu trưởng: 04 tiết/tuần; giảm trừ GVCN: 04 tiết, Tổ trưởng: 03 tiết, Tổ phó: 01 tiết).\n- Áp dụng cách tính tiền lương dạy thêm giờ theo Thông tư số 21/2025/TT-BGDĐT (tổng số tiết dạy thêm giờ được thanh toán không quá 200 tiết/năm học/nhà giáo) và mức lương cơ sở ${_formatMoney(snap.baseSalary)} đồng/tháng theo Nghị định số 161/2026/NĐ-CP.',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾT QUẢ PHÂN CÔNG CHUYÊN MÔN VÀ THỪA/THIẾU GIỜ',
+            phraseCategoryKey: 'doi_ngu_che_do_gio',
+            body: workloadTable != null
+                ? '- Tổng hợp chi tiết định mức và số tiết thực dạy của từng giáo viên theo đợt TKB hiện hành tại bảng dưới đây:'
+                : '- Chưa có dữ liệu đợt TKB trong ứng dụng. Số liệu tổng hợp (điền bổ sung): Tổng số GV: ......; Tổng số tiết thực dạy/tuần: ......; Số tiết thừa giờ dự kiến: ...... tiết.',
+            tables: workloadTable != null ? [workloadTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_3',
+            heading: 'III. ĐỀ XUẤT, KIẾN NGHỊ',
+            phraseCategoryKey: 'kien_nghi_de_xuat',
+            body:
+                '- Đề nghị cơ quan có thẩm quyền xem xét phê duyệt phương án phân công chuyên môn và bố trí kinh phí thanh toán tiền lương dạy thêm giờ đúng quy định cho đội ngũ giáo viên.\n- ......',
+          ),
+        ];
+
+      // 6: Chuyển đổi số, Ký số & Hồ sơ điện tử
+      case 'bgh_ho_so_chuyen_doi_so':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. TÌNH HÌNH TRIỂN KHAI HỒ SƠ ĐIỆN TỬ VÀ KÝ SỐ',
+            phraseCategoryKey: 'ho_so_chuyen_doi_so',
+            body:
+                '- 100% cán bộ quản lý, giáo viên sử dụng hệ thống vnEdu trong quản lý dạy học, sổ điểm, học bạ số, sổ đầu bài điện tử, lịch báo giảng và kế hoạch bài dạy.\n$kySoSummary',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. TỒN TẠI VÀ GIẢI PHÁP HOÀN THIỆN',
+            phraseCategoryKey: 'ton_tai_han_che',
+            body:
+                '- Tiếp tục rà soát, nhắc nhở cá nhân còn chậm ký số sổ đầu bài hoặc nộp kế hoạch bài dạy hoàn thiện trước thời hạn cuối tuần/tháng.\n- Tăng cường hỗ trợ kỹ thuật và bảo đảm hạ tầng mạng ổn định phục vụ chuyển đổi số toàn diện.',
+          ),
+        ];
+
+      // 7: Đội ngũ CBGVNV, Nâng bậc lương & Phụ cấp
+      case 'bgh_doi_ngu_luong_che_do':
+        final dueCount = snap.salaryStaff.where((e) => e.isDueSoon).length;
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THỰC TRẠNG ĐỘI NGŨ CÁN BỘ, GIÁO VIÊN, NHÂN VIÊN',
+            phraseCategoryKey: 'doi_ngu_che_do_gio',
+            body:
+                '- $staffSummary\n- Mức lương cơ sở hiện áp dụng: ${_formatMoney(snap.baseSalary)} đồng/tháng theo Nghị định 161/2026/NĐ-CP.\n- Số cán bộ, giáo viên dự kiến đến hạn nâng bậc lương / phụ cấp thâm niên trong kỳ: ${snap.salaryStaff.isNotEmpty ? "$dueCount người" : "...... người"}.',
+            tables: staffTable != null ? [staffTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. CÔNG TÁC THỰC HIỆN CHẾ ĐỘ CHÍNH SÁCH VÀ ĐỀ XUẤT',
+            phraseCategoryKey: 'kien_nghi_de_xuat',
+            body:
+                '- Nhà trường thực hiện rà soát công khai, minh bạch, lập đầy đủ hồ sơ đề nghị giải quyết chế độ nâng bậc lương thường xuyên, nâng bậc lương trước thời hạn và phụ cấp thâm niên nhà giáo đúng quy định.\n- Kiến nghị: ......',
+          ),
+        ];
+
+      // 8: Tổ CM - Sơ kết / Tổng kết
+      case 'tcm_so_ket_tong_ket':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. ĐẶC ĐIỂM TÌNH HÌNH TỔ CHUYÊN MÔN',
+            phraseCategoryKey: 'dac_diem_thuan_loi',
+            body:
+                '- Tổng số thành viên trong tổ: ...... đồng chí (Đảng viên: ......; Trình độ chuẩn/trên chuẩn: ......).\n- Các môn học phụ trách: ......\n- Thuận lợi & Khó khăn: ......',
+            tables: workloadTable != null ? [workloadTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾT QUẢ THỰC HIỆN NHIỆM VỤ CHUYÊN MÔN',
+            phraseCategoryKey: 'sinh_hoat_to_chuyen_mon',
+            body:
+                '1. Thực hiện chương trình và sinh hoạt chuyên môn\n- Duy trì sinh hoạt tổ chuyên môn định kỳ 02 lần/tháng; tổ chức ...... chuyên đề / tiết dạy minh họa nghiên cứu bài học.\n2. Kiểm tra hồ sơ chuyên môn, giáo án & lịch báo giảng\n$kySoSummary\n3. Chất lượng bộ môn\n- Tổng hợp kết quả kiểm tra đánh giá các lớp phụ trách:',
+            tables: gradeTable != null ? [gradeTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_3',
+            heading: 'III. TỒN TẠI, PHƯƠNG HƯỚNG VÀ ĐỀ XUẤT',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '- Tồn tại: ......\n- Phương hướng thời gian tới: Tập trung nâng cao chất lượng đại trà, phụ đạo học sinh chưa đạt và bồi dưỡng học sinh năng khiếu.\n- Đề xuất với Ban Giám hiệu: ......',
+          ),
+        ];
+
+      // 9: Tổ CM - Sinh hoạt chuyên môn định kỳ
+      case 'tcm_sinh_hoat_chuyen_mon':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. CÔNG TÁC TỔ CHỨC SINH HOẠT CHUYÊN MÔN',
+            phraseCategoryKey: 'sinh_hoat_to_chuyen_mon',
+            body:
+                '- Số buổi sinh hoạt chuyên môn đã tổ chức trong tháng: 02 buổi (đạt 100% kế hoạch).\n- Thành phần tham dự: ...... / ...... thành viên (vắng: ......, lý do: ......).\n- Chủ đề sinh hoạt / Nghiên cứu bài học: ......',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾT QUẢ THẢO LUẬN, DỰ GIỜ VÀ RÚT KINH NGHIỆM',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Số tiết dự giờ, thao giảng trong kỳ: ...... tiết (xếp loại Giỏi: ......; Khá: ......).\n- Những nội dung chuyên môn đã thống nhất điều chỉnh về phương pháp dạy học, phân phối chương trình và kiểm tra đánh giá: ......\n- Tình hình hồ sơ giáo án, lịch báo giảng của tổ:\n$kySoSummary',
+          ),
+          ReportSectionDraft(
+            id: 'sec_3',
+            heading: 'III. KẾ HOẠCH SINH HOẠT KỲ TỚI',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '- Nội dung trọng tâm kỳ tới: ......\n- Phân công giáo viên dạy minh họa / chuẩn bị chuyên đề: ......',
+          ),
+        ];
+
+      // 10: Tổ CM - Kiểm tra hồ sơ, Giáo án & LBG
+      case 'tcm_kiem_tra_ho_so':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. KẾT QUẢ KIỂM TRA HỒ SƠ CHUYÊN MÔN TRONG TỔ',
+            phraseCategoryKey: 'ho_so_chuyen_doi_so',
+            body:
+                '- Nội dung kiểm tra: Kế hoạch giáo dục cá nhân, Kế hoạch bài dạy (Giáo án ký số), Lịch báo giảng và Sổ đầu bài điện tử.\n$kySoSummary',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NHẬN XÉT, ĐÁNH GIÁ VÀ BIỆN PHÁP ĐÔN ĐỐC',
+            phraseCategoryKey: 'ton_tai_han_che',
+            body:
+                '- Ưu điểm: Đa số giáo viên nộp kế hoạch bài dạy và cập nhật lịch báo giảng đúng tiến độ.\n- Hạn chế cần khắc phục: Nhắc nhở các đồng chí còn thiếu tiết ký sổ đầu bài hoặc giáo án cần chỉnh sửa bổ sung hoàn thành trước ngày ....../....../......',
+          ),
+        ];
+
+      // 11: Tổ CM - Chất lượng bộ môn
+      case 'tcm_chat_luong_bo_mon':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THỐNG KÊ CHẤT LƯỢNG BỘ MÔN',
+            phraseCategoryKey: 'chat_luong_giao_duc',
+            body: gradeTable != null
+                ? '- Kết quả đánh giá học sinh các lớp đã nhập điểm trên Sổ điểm giáo viên được tổng hợp tại bảng sau:'
+                : '- Chưa có dữ liệu bảng điểm trong Sổ điểm giáo viên. Số liệu tổng hợp (điền bổ sung): Tổng số HS: ......; Tốt: ......; Khá: ......; Đạt: ......; Chưa đạt: ......',
+            tables: gradeTable != null ? [gradeTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. PHÂN TÍCH NGUYÊN NHÂN VÀ GIẢI PHÁP NÂNG CAO CHẤT LƯỢNG',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '- Nguyên nhân đạt được & hạn chế: ......\n- Giải pháp thời gian tới: Phân loại sát nhóm học sinh chưa đạt để tổ chức phụ đạo, tăng cường luyện tập thực hành và đổi mới câu hỏi kiểm tra đánh giá.',
+          ),
+        ];
+
+      // 12, 13, 14: GVCN
+      case 'gvcn_so_ket_lop':
+      case 'gvcn_si_so_chuyen_can':
+      case 'gvcn_tinh_hinh_tuan_thang':
+        final lop = snap.dashboard.soKetLopName.trim();
+        final lopStudents = lop.isNotEmpty
+            ? snap.dashboard.students
+                .where((s) => s.lop.trim().toLowerCase() == lop.toLowerCase())
+                .toList()
+            : <StudentEntry>[];
+        final lopFemaleCount = lopStudents
+            .where((s) =>
+                s.gioiTinh.toLowerCase().contains('nữ') ||
+                s.gioiTinh.toLowerCase() == 'nu')
+            .length;
+        final lopBoardingCount = lopStudents.where((s) => s.isBoarding).length;
+        final lopInfo = lopStudents.isNotEmpty
+            ? 'Lớp $lop có tổng số ${lopStudents.length} học sinh (Nữ: $lopFemaleCount em; Bán trú: $lopBoardingCount em).'
+            : 'Lớp ...... có tổng số ...... học sinh (Nữ: ...... em; Dân tộc: ...... em; Bán trú: ...... em).';
+        final soKetNote = snap.dashboard.soKetMissingWeekLabels.isNotEmpty
+            ? 'Các tuần chưa hoàn thiện sơ kết GVCN: ${snap.dashboard.soKetMissingWeekLabels.join(', ')}.'
+            : 'Đã theo dõi, cập nhật đầy đủ sơ kết nề nếp các tuần trong kỳ.';
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. TÌNH HÌNH SĨ SỐ VÀ CHUYÊN CẦN CỦA LỚP',
+            phraseCategoryKey: 'quy_mo_si_so',
+            body:
+                '- $lopInfo\n- Tổng số lượt nghỉ học trong kỳ: ...... (Có phép: ......; Không phép: ......). Tỷ lệ chuyên cần đạt: ......%.\n- $soKetNote',
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. KẾT QUẢ RÈN LUYỆN, NỀ NẾP VÀ HỌC TẬP',
+            phraseCategoryKey: 'cong_tac_chu_nhiem',
+            body:
+                '1. Về nề nếp, đạo đức và phong trào thi đua\n- Đa số học sinh chấp hành tốt nội quy trường lớp, tham gia tích cực các hoạt động tập thể, giữ gìn vệ sinh và an toàn trường học.\n2. Về kết quả học tập\n- Mức Tốt: ...... em; Khá: ...... em; Đạt: ...... em; Chưa đạt: ...... em.\n- Học sinh tiêu biểu cần biểu dương: ......\n- Học sinh cần quan tâm, phối hợp gia đình hỗ trợ: ......',
+            tables: gradeTable != null ? [gradeTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_3',
+            heading: 'III. BIỆN PHÁP PHỐI HỢP VÀ PHƯƠNG HƯỚNG KỲ TỚI',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '1. Duy trì chặt chẽ việc điểm danh đầu buổi và thông tin kịp thời với cha mẹ học sinh.\n2. Phát huy vai trò Ban cán sự lớp và mô hình "Đôi bạn cùng tiến" giúp đỡ học sinh chưa đạt.\n3. Đề xuất với Ban Giám hiệu (nếu có): ......',
+          ),
+        ];
+
+      // 15: GVBM - Chất lượng môn
+      case 'gvbm_chat_luong_mon':
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. THỐNG KÊ CHẤT LƯỢNG BỘ MÔN PHỤ TRÁCH',
+            phraseCategoryKey: 'chat_luong_giao_duc',
+            body: gradeTable != null
+                ? '- Kết quả đánh giá học sinh các lớp phụ trách được tổng hợp tự động từ Sổ điểm giáo viên:'
+                : '- Các lớp giảng dạy: ......; Tổng số học sinh: ......; Mức Tốt: ......; Khá: ......; Đạt: ......; Chưa đạt: ......',
+            tables: gradeTable != null ? [gradeTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. NHẬN XÉT VÀ GIẢI PHÁP NÂNG CAO CHẤT LƯỢNG',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '- Nhận xét ưu điểm và hạn chế của học sinh trong quá trình học tập bộ môn: ......\n- Giải pháp kỳ tới: Tăng cường hướng dẫn tự học, giao bài tập phân hóa và kèm cặp trực tiếp các em chưa đạt yêu cầu.',
+          ),
+        ];
+
+      // 16: GVBM - Tiến độ chương trình, LBG & SĐB
+      case 'gvbm_tien_do_chuong_trinh':
+      default:
+        return [
+          ReportSectionDraft(
+            id: 'sec_1',
+            heading: 'I. TÌNH HÌNH THỰC HIỆN CHƯƠNG TRÌNH VÀ LỊCH BÁO GIẢNG',
+            phraseCategoryKey: 'chuyen_mon_day_hoc',
+            body:
+                '- Tổng số tiết đã lên Lịch báo giảng trong dữ liệu đồng bộ: ${snap.dashboard.lessons.length} tiết.\n- Số tiết Sổ đầu bài chưa ký cần hoàn thiện: ${snap.dashboard.unsignedAlerts.length} tiết.\n- Cảnh báo lệch/thiếu phân phối chương trình (PPCT): ${snap.dashboard.ppctIssueCount} mục.',
+            tables: lbgTable != null ? [lbgTable] : const [],
+          ),
+          ReportSectionDraft(
+            id: 'sec_2',
+            heading: 'II. CAM KẾT THỰC HIỆN THỜI GIAN TỚI',
+            phraseCategoryKey: 'phuong_huong_nhiem_vu',
+            body:
+                '- Tiếp tục bảo đảm giảng dạy đúng, đủ phân phối chương trình; cập nhật Lịch báo giảng, nộp Kế hoạch bài dạy và ký Sổ đầu bài điện tử đúng thời hạn quy định.',
+          ),
+        ];
+    }
+  }
+
+  static String _buildKySoSummaryText(ReportAppSnapshot snap) {
+    final d = snap.dashboard;
+    final lines = <String>[];
+    if (d.unsignedAlerts.isNotEmpty) {
+      lines.add('- Sổ đầu bài chưa ký (cá nhân): còn ${d.unsignedAlerts.length} tiết cần hoàn thiện.');
+    }
+    if (d.kySoGvbmPendingCount > 0 ||
+        d.kySoGvcnTotalCount > 0 ||
+        d.kySoBghPendingCount > 0) {
+      lines.add(
+          '- Tiến độ ký số SĐB/Học bạ: GVBM còn ${d.kySoGvbmPendingCount} mục chờ ký; GVCN sẵn sàng ${d.kySoGvcnReadyCount}/${d.kySoGvcnTotalCount}; BGH còn ${d.kySoBghPendingCount} mục chờ phê duyệt.');
+    }
+    if (d.giaoAnUnsignedGvCount > 0 ||
+        d.giaoAnPendingReviewCount > 0 ||
+        d.giaoAnRejectedCount > 0) {
+      lines.add(
+          '- Quản lý Giáo án điện tử: ${d.giaoAnUnsignedGvCount} giáo án chưa ký GV, ${d.giaoAnPendingReviewCount} giáo án chờ tổ/BGH duyệt, ${d.giaoAnRejectedCount} giáo án cần chỉnh sửa.');
+    }
+    if (d.ppctIssueCount > 0) {
+      lines.add('- Lịch báo giảng: phát hiện ${d.ppctIssueCount} mục cần rà soát phân phối chương trình.');
+    }
+    if (lines.isEmpty) {
+      lines.add(
+          '- Sổ đầu bài điện tử, Lịch báo giảng, Kế hoạch bài dạy và Học bạ số được triển khai ký số theo tiến độ kế hoạch (số liệu chi tiết: ......).');
+    }
+    return lines.join('\n');
+  }
+}
