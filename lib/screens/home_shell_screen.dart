@@ -281,13 +281,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'sub': 'Tài khoản, giao diện & cập nhật',
     },
     {
-      'id': 'autosign',
+      'id': '__native_kyso_sdth',
       'tier': 'vip1',
-      'icon': Icons.draw_rounded,
-      'color': Color(0xFF0068B7),
-      'title': 'Ký Sổ đầu bài',
-      'navLabel': 'Ký SĐB',
-      'sub': 'Tự động & ký nhanh',
+      'icon': Icons.verified_rounded,
+      'color': Color(0xFF059669),
+      'title': 'Sổ đầu bài',
+      'navLabel': 'SĐB',
+      'sub': 'Ký số SmartCA & ghi tiết',
     },
     {
       'id': 'lbg',
@@ -296,14 +296,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'color': Color(0xFFF37021),
       'title': 'Xuất Lịch báo giảng',
       'sub': 'Ký số & duyệt LBG',
-    },
-    {
-      'id': '__native_kyso_sdth',
-      'tier': 'vip1',
-      'icon': Icons.verified_rounded,
-      'color': Color(0xFF059669),
-      'title': 'Ký số SĐB',
-      'sub': 'SmartCA GVBM & GVCN',
     },
     {
       'id': '__native_diem_danh',
@@ -5306,13 +5298,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       case 4:
         return 'Cài đặt';
       case 5:
-        return _activeFeatureTitle;
+        return _activeFeatureId == 'autosign' ? 'Sổ đầu bài' : _activeFeatureTitle;
       case 6:
         return 'Lịch báo giảng';
       case 7:
         return 'Tiện ích';
       case 8:
-        return 'Ký số SĐB';
+        return 'Sổ đầu bài';
       case 9:
         return 'Nhắc nhở hàng ngày';
       case 10:
@@ -5334,6 +5326,132 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       default:
         return 'VnEdu Tools - DNT';
     }
+  }
+
+  Widget _buildSdbUnifiedTabBar({
+    required bool isDark,
+    required int kySoPendingCount,
+    required int missingLessonCount,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final spec = appVipThemeSpec(appVipThemeNotifier.value);
+    final isKySoActive = _currentTab == 8;
+    final isWriteActive = _currentTab == 5 && _activeFeatureId == 'autosign';
+
+    Widget buildTab({
+      required String label,
+      required IconData icon,
+      required bool selected,
+      required int badgeCount,
+      required VoidCallback onTap,
+    }) {
+      final bg = selected
+          ? cs.primary
+          : (isDark ? spec.darkCard : cs.surfaceContainerHighest.withValues(alpha: 0.6));
+      final fg = selected ? cs.onPrimary : cs.onSurfaceVariant;
+      final badgeBg = selected
+          ? cs.onPrimary.withValues(alpha: 0.22)
+          : cs.primary.withValues(alpha: isDark ? 0.24 : 0.14);
+      final badgeFg = selected ? cs.onPrimary : cs.primary;
+
+      return Expanded(
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(13),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: bg,
+              borderRadius: BorderRadius.circular(13),
+              border: selected
+                  ? null
+                  : Border.all(
+                      color: (isDark ? spec.darkCardBorder : spec.lightCardBorder)
+                          .withValues(alpha: 0.8),
+                    ),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon, size: 17, color: fg),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                    ),
+                  ),
+                ),
+                if (badgeCount > 0) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 6.5, vertical: 1.5),
+                    decoration: BoxDecoration(
+                      color: badgeBg,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Text(
+                      '$badgeCount',
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w800,
+                        color: badgeFg,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+      decoration: BoxDecoration(
+        color: isDark ? spec.darkSurface : Colors.white,
+        border: Border(
+          bottom: BorderSide(
+            color: (isDark ? spec.darkCardBorder : spec.lightCardBorder)
+                .withValues(alpha: 0.7),
+          ),
+        ),
+      ),
+      child: Row(
+        children: [
+          buildTab(
+            label: 'Ký số SmartCA',
+            icon: Icons.verified_rounded,
+            selected: isKySoActive,
+            badgeCount: kySoPendingCount,
+            onTap: () {
+              if (_currentTab != 8) {
+                setState(() => _currentTab = 8);
+              }
+            },
+          ),
+          const SizedBox(width: 8),
+          buildTab(
+            label: 'Ghi SĐB',
+            icon: Icons.draw_rounded,
+            selected: isWriteActive,
+            badgeCount: missingLessonCount,
+            onTap: () {
+              if (!isWriteActive) {
+                _openAppFeature('autosign', 'Sổ đầu bài');
+              }
+            },
+          ),
+        ],
+      ),
+    );
   }
 
   Widget _buildScrollableBottomBar({
@@ -5436,7 +5554,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         case '__native_khdh':
           return _currentTab == 6;
         case '__native_kyso_sdth':
-          return _currentTab == 8;
+          return _currentTab == 8 || (_currentTab == 5 && _activeFeatureId == 'autosign');
         case '__native_daily_reminder':
           return _currentTab == 9;
         case '__native_student_count':
@@ -5982,6 +6100,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         body: Column(
           children: [
             if (!_vnEduOnline) _buildOfflineBanner(),
+            if (_currentTab == 8 || (_currentTab == 5 && _activeFeatureId == 'autosign'))
+              _buildSdbUnifiedTabBar(
+                isDark: isDark,
+                kySoPendingCount: _dashboardData.kySoGvbmPendingCount +
+                    _dashboardData.kySoGvcnReadyCount +
+                    _dashboardData.kySoBghPendingCount,
+                missingLessonCount: finishedAlertCount,
+              ),
             Expanded(
               child: IndexedStack(
           index: _currentTab,
