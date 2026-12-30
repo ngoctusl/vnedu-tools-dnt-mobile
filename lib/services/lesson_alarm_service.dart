@@ -10,6 +10,7 @@ import 'package:timezone/data/latest_all.dart' as tz_data;
 import 'package:timezone/timezone.dart' as tz;
 import 'background_permission_service.dart';
 import 'offline_cache_service.dart';
+import 'hidden_reminders_service.dart';
 
 class PeriodTimeRange {
   final int startMinutes; // minutes from 00:00
@@ -829,6 +830,16 @@ class LessonAlarmService {
     if (!settings.endOfDayUnsignedReminderEnabled || unsignedAlerts.isEmpty) {
       return 0;
     }
+    await HiddenRemindersService.instance.load();
+    final visibleAlerts = unsignedAlerts
+        .where((a) => !HiddenRemindersService.instance.isHidden(
+              HiddenRemindersService.unsignedSdbKey(a.tuan, a.ngay, a.tiet, a.lop),
+            ))
+        .toList();
+    if (visibleAlerts.isEmpty) {
+      return 0;
+    }
+    unsignedAlerts = visibleAlerts;
     final totalMin = LessonBellSettings.parseHmToMinutes(
       settings.endOfDayUnsignedReminderTime,
       20 * 60,
@@ -1008,6 +1019,7 @@ class LessonAlarmService {
     required LessonBellSettings settings,
   }) async {
     if (!settings.kySoSdbReminderEnabled) return;
+    if (await HiddenRemindersService.instance.isHiddenAsync(HiddenRemindersService.kKySoSdb)) return;
     final total = gvbmCount + gvcnReadyCount + bghCount;
     if (total <= 0) return;
     if (!_initialized) {
@@ -1054,6 +1066,16 @@ class LessonAlarmService {
     required int pendingReviewCount,
     required int unsignedGvCount,
   }) async {
+    await HiddenRemindersService.instance.load();
+    if (HiddenRemindersService.instance.isHidden(HiddenRemindersService.kGiaoAnRejected)) {
+      rejectedCount = 0;
+    }
+    if (HiddenRemindersService.instance.isHidden(HiddenRemindersService.kGiaoAnPendingReview)) {
+      pendingReviewCount = 0;
+    }
+    if (HiddenRemindersService.instance.isHidden(HiddenRemindersService.kGiaoAnUnsigned)) {
+      unsignedGvCount = 0;
+    }
     final total = rejectedCount + draftCount + pendingReviewCount;
     if (total <= 0 && unsignedGvCount <= 0) return;
     if (!_initialized) {
@@ -1104,6 +1126,10 @@ class LessonAlarmService {
     required List<String> tcmApprovedNames,
     required List<String> rejectedNames,
   }) async {
+    await HiddenRemindersService.instance.load();
+    if (HiddenRemindersService.instance.isHidden(HiddenRemindersService.kGiaoAnRejected)) {
+      rejectedNames = const <String>[];
+    }
     final total = bghApprovedNames.length + tcmApprovedNames.length + rejectedNames.length;
     if (total <= 0) return;
     if (!_initialized) {
@@ -1200,6 +1226,7 @@ class LessonAlarmService {
     required LessonBellSettings settings,
   }) async {
     if (!settings.soKetGvcnReminderEnabled) return;
+    if (await HiddenRemindersService.instance.isHiddenAsync(HiddenRemindersService.kSoKetGvcn)) return;
     if (missingWeekLabels.isEmpty) return;
     if (!_initialized) {
       await initialize();
@@ -1239,6 +1266,7 @@ class LessonAlarmService {
     LessonBellSettings settings,
   ) async {
     if (!settings.lbgNextWeekReminderEnabled || lessons.isEmpty) return;
+    if (await HiddenRemindersService.instance.isHiddenAsync(HiddenRemindersService.kNextWeekLbg)) return;
     final now = DateTime.now();
     final totalMin = LessonBellSettings.parseHmToMinutes(
       settings.lbgNextWeekReminderTime,
@@ -1640,29 +1668,50 @@ class LessonAlarmService {
       return;
     }
 
+    await HiddenRemindersService.instance.load();
+    final hidden = HiddenRemindersService.instance;
     final finishedUnsigned = filterFinishedUnsignedAlerts(
       data.unsignedAlerts,
       settings,
-    );
+    )
+        .where((a) => !hidden.isHidden(
+              HiddenRemindersService.unsignedSdbKey(a.tuan, a.ngay, a.tiet, a.lop),
+            ))
+        .toList();
     final needNextWeekLbg = shouldShowNextWeekLbgReminder(
-      data.lessons,
-      settings,
-    );
+          data.lessons,
+          settings,
+        ) &&
+        !hidden.isHidden(HiddenRemindersService.kNextWeekLbg);
     final kySoTotal = data.kySoGvbmPendingCount +
         data.kySoGvcnReadyCount +
         data.kySoBghPendingCount;
-    final showKySo = settings.kySoSdbReminderEnabled && kySoTotal > 0;
+    final showKySo = settings.kySoSdbReminderEnabled &&
+        kySoTotal > 0 &&
+        !hidden.isHidden(HiddenRemindersService.kKySoSdb);
     final showSoKet = settings.soKetGvcnReminderEnabled &&
-        data.soKetMissingWeekLabels.isNotEmpty;
+        data.soKetMissingWeekLabels.isNotEmpty &&
+        !hidden.isHidden(HiddenRemindersService.kSoKetGvcn);
     final rawPpct = countFilteredPpctIssues(
       data.lessons,
       data.ppctIssueCount,
       settings,
     );
-    final ppctIssues = rawPpct > 0 ? rawPpct : data.ppctIssueCount;
+    final ppctIssues = hidden.isHidden(HiddenRemindersService.kPpctIssues)
+        ? 0
+        : (rawPpct > 0 ? rawPpct : data.ppctIssueCount);
+    final showNoAccount = !hasAccount && !hidden.isHidden(HiddenRemindersService.kNoAccount);
+    final showLbgTransfer = data.lbgMissingTransferWeeks.isNotEmpty &&
+        !hidden.isHidden(HiddenRemindersService.kLbgTransfer);
+    final showGiaoAnUnsigned = data.giaoAnUnsignedGvCount > 0 &&
+        !hidden.isHidden(HiddenRemindersService.kGiaoAnUnsigned);
+    final showGiaoAnPendingReview = data.giaoAnPendingReviewCount > 0 &&
+        !hidden.isHidden(HiddenRemindersService.kGiaoAnPendingReview);
+    final showGiaoAnRejected = data.giaoAnRejectedCount > 0 &&
+        !hidden.isHidden(HiddenRemindersService.kGiaoAnRejected);
 
     final lines = <String>[];
-    if (!hasAccount) {
+    if (showNoAccount) {
       lines.add('• Chưa đăng nhập tài khoản vnEdu');
     }
     if (finishedUnsigned.isNotEmpty) {
@@ -1674,7 +1723,7 @@ class LessonAlarmService {
         '• ${finishedUnsigned.length} tiết chưa ký SĐB${sample.isNotEmpty ? ' ($sample${finishedUnsigned.length > 2 ? '...' : ''})' : ''}',
       );
     }
-    if (data.lbgMissingTransferWeeks.isNotEmpty) {
+    if (showLbgTransfer) {
       final wks = data.lbgMissingTransferWeeks;
       final wksTxt = wks.length > 4
           ? 'Tuần ${wks.first}–${wks.last} (${wks.length} tuần)'
@@ -1684,13 +1733,13 @@ class LessonAlarmService {
     if (showKySo) {
       lines.add('• $kySoTotal tệp SĐB điện tử chờ ký số SmartCA');
     }
-    if (data.giaoAnUnsignedGvCount > 0) {
+    if (showGiaoAnUnsigned) {
       lines.add('• ${data.giaoAnUnsignedGvCount} giáo án của tôi chưa ký số');
     }
-    if (data.giaoAnPendingReviewCount > 0) {
+    if (showGiaoAnPendingReview) {
       lines.add('• ${data.giaoAnPendingReviewCount} giáo án Tổ BM chờ duyệt');
     }
-    if (data.giaoAnRejectedCount > 0) {
+    if (showGiaoAnRejected) {
       lines.add('• ${data.giaoAnRejectedCount} giáo án bị từ chối cần sửa');
     }
     if (showSoKet) {
@@ -1712,15 +1761,15 @@ class LessonAlarmService {
       return;
     }
 
-    final totalCount = (!hasAccount ? 1 : 0) +
+    final totalCount = (showNoAccount ? 1 : 0) +
         (showKySo ? 1 : 0) +
-        (data.giaoAnUnsignedGvCount > 0 ? 1 : 0) +
-        (data.giaoAnPendingReviewCount > 0 ? 1 : 0) +
-        (data.giaoAnRejectedCount > 0 ? 1 : 0) +
+        (showGiaoAnUnsigned ? 1 : 0) +
+        (showGiaoAnPendingReview ? 1 : 0) +
+        (showGiaoAnRejected ? 1 : 0) +
         (showSoKet ? 1 : 0) +
         (needNextWeekLbg ? 1 : 0) +
         (ppctIssues > 0 ? 1 : 0) +
-        (data.lbgMissingTransferWeeks.isNotEmpty ? 1 : 0) +
+        (showLbgTransfer ? 1 : 0) +
         finishedUnsigned.length;
     final title = '📌 VnEdu: $totalCount việc cần làm';
     final body = lines.join('\n');

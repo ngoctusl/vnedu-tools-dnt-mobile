@@ -5,6 +5,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'screens/home_shell_screen.dart';
 import 'services/account_vault_service.dart';
 import 'services/auto_activity_log_service.dart';
+import 'services/hidden_reminders_service.dart';
 
 final InAppLocalhostServer localExtensionServer = InAppLocalhostServer(
   port: 8765,
@@ -261,6 +262,7 @@ Future<void> main() async {
     appFontScaleNotifier.value = settings.fontScale;
     appVipThemeNotifier.value = settings.vipThemeTier;
     appDisplayBrightnessNotifier.value = settings.displayBrightness;
+    await HiddenRemindersService.instance.load();
   } catch (_) {}
 
   SystemChrome.setSystemUIOverlayStyle(

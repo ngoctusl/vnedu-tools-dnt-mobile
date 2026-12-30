@@ -15,6 +15,7 @@ import '../services/account_vault_service.dart';
 import '../services/app_update_service.dart';
 import '../services/background_bridge_service.dart';
 import '../services/lesson_alarm_service.dart';
+import '../services/hidden_reminders_service.dart';
 import '../services/background_permission_service.dart';
 import '../services/face_recognition_service.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1307,9 +1308,39 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
   }
 
+  void _onHiddenRemindersChanged() {
+    if (mounted) {
+      setState(() {});
+    }
+    unawaited(_resyncRemindersAfterHideToggle());
+  }
+
+  Future<void> _resyncRemindersAfterHideToggle() async {
+    try {
+      await LessonAlarmService.instance.syncLockScreenTodoNotification(
+        data: _dashboardData,
+        settings: _bellSettings,
+        hasAccount: _activeAccount != null,
+      );
+      if ((_bellSettings.enabled && _dashboardData.lessons.isNotEmpty) ||
+          (_bellSettings.endOfDayUnsignedReminderEnabled &&
+              _dashboardData.unsignedAlerts.isNotEmpty) ||
+          (_bellSettings.lbgNextWeekReminderEnabled &&
+              _dashboardData.lessons.isNotEmpty)) {
+        await LessonAlarmService.instance.scheduleAllAlarms(
+          lessons: _dashboardData.lessons,
+          unsignedAlerts: _dashboardData.unsignedAlerts,
+          settings: _bellSettings,
+        );
+      }
+    } catch (_) {}
+  }
+
   @override
   void initState() {
     super.initState();
+    HiddenRemindersService.instance.hiddenKeysNotifier
+        .addListener(_onHiddenRemindersChanged);
     _loadFeaturePrefs();
     unawaited(_initLawUpdateMonitor());
     _attendanceScheduleTimer = Timer.periodic(
@@ -1392,6 +1423,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
   @override
   void dispose() {
+    HiddenRemindersService.instance.hiddenKeysNotifier
+        .removeListener(_onHiddenRemindersChanged);
     _postWorkVerifyTimer?.cancel();
     WidgetsBinding.instance.removeObserver(this);
     _updateCheckTimer?.cancel();
@@ -5492,26 +5525,39 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         if (mounted) _syncPanelTheme(isDark);
       });
     }
+    final hiddenRem = HiddenRemindersService.instance;
     final finishedAlertCount = LessonAlarmService.filterFinishedUnsignedAlerts(
       _dashboardData.unsignedAlerts,
       _bellSettings,
-    ).length;
-    final needNextWeekLbgCount =
-        LessonAlarmService.shouldShowNextWeekLbgReminder(
-      _dashboardData.lessons,
-      _bellSettings,
     )
+        .where((a) => !hiddenRem.isHidden(
+              HiddenRemindersService.unsignedSdbKey(
+                a.tuan,
+                a.ngay,
+                a.tiet,
+                a.lop,
+              ),
+            ))
+        .length;
+    final needNextWeekLbgCount =
+        (LessonAlarmService.shouldShowNextWeekLbgReminder(
+                  _dashboardData.lessons,
+                  _bellSettings,
+                ) &&
+                !hiddenRem.isHidden(HiddenRemindersService.kNextWeekLbg))
             ? 1
             : 0;
     final kySoBadge = (_bellSettings.kySoSdbReminderEnabled &&
             (_dashboardData.kySoGvbmPendingCount +
                     _dashboardData.kySoGvcnReadyCount +
                     _dashboardData.kySoBghPendingCount) >
-                0)
+                0 &&
+            !hiddenRem.isHidden(HiddenRemindersService.kKySoSdb))
         ? 1
         : 0;
     final soKetBadge = (_bellSettings.soKetGvcnReminderEnabled &&
-            _dashboardData.soKetMissingWeekLabels.isNotEmpty)
+            _dashboardData.soKetMissingWeekLabels.isNotEmpty &&
+            !hiddenRem.isHidden(HiddenRemindersService.kSoKetGvcn))
         ? 1
         : 0;
     final rawFilteredPpct = LessonAlarmService.countFilteredPpctIssues(
@@ -5519,17 +5565,35 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       _dashboardData.ppctIssueCount,
       _bellSettings,
     );
-    final filteredPpctCount =
-        rawFilteredPpct > 0 ? rawFilteredPpct : _dashboardData.ppctIssueCount;
-    final giaoAnBadge = (_dashboardData.giaoAnUnsignedGvCount > 0 ? 1 : 0) +
-        (_dashboardData.giaoAnPendingReviewCount > 0 ? 1 : 0) +
-        (_dashboardData.giaoAnRejectedCount > 0 ? 1 : 0) +
+    final filteredPpctCount = hiddenRem.isHidden(HiddenRemindersService.kPpctIssues)
+        ? 0
+        : (rawFilteredPpct > 0 ? rawFilteredPpct : _dashboardData.ppctIssueCount);
+    final giaoAnBadge = ((_dashboardData.giaoAnUnsignedGvCount > 0 &&
+                !hiddenRem.isHidden(HiddenRemindersService.kGiaoAnUnsigned))
+            ? 1
+            : 0) +
+        ((_dashboardData.giaoAnPendingReviewCount > 0 &&
+                !hiddenRem.isHidden(HiddenRemindersService.kGiaoAnPendingReview))
+            ? 1
+            : 0) +
+        ((_dashboardData.giaoAnRejectedCount > 0 &&
+                !hiddenRem.isHidden(HiddenRemindersService.kGiaoAnRejected))
+            ? 1
+            : 0) +
         ((_dashboardData.giaoAnMissingSubjects.isNotEmpty &&
-                _dashboardData.giaoAnMissingWeekNum > 0)
+                _dashboardData.giaoAnMissingWeekNum > 0 &&
+                !hiddenRem.isHidden(HiddenRemindersService.kGiaoAnMissing))
             ? 1
             : 0);
     final lbgTransferBadge =
-        _dashboardData.lbgMissingTransferWeeks.isNotEmpty ? 1 : 0;
+        (_dashboardData.lbgMissingTransferWeeks.isNotEmpty &&
+                !hiddenRem.isHidden(HiddenRemindersService.kLbgTransfer))
+            ? 1
+            : 0;
+    final lawUpdateBadge = (_pendingLawUpdate != null &&
+            !hiddenRem.isHidden(HiddenRemindersService.kLawUpdate))
+        ? 1
+        : 0;
     final totalAlerts = finishedAlertCount +
         (filteredPpctCount > 0 ? 1 : 0) +
         lbgTransferBadge +
@@ -5537,7 +5601,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         giaoAnBadge +
         soKetBadge +
         needNextWeekLbgCount +
-        (_pendingLawUpdate != null ? 1 : 0);
+        lawUpdateBadge;
 
     return PopScope(
       canPop: false,
