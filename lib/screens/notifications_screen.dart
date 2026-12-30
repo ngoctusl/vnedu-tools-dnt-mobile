@@ -759,67 +759,7 @@ class NotificationsScreen extends StatelessWidget {
               );
             },
           ),
-          const SizedBox(height: 10),
-          Card(
-            elevation: 0,
-            color: isDark
-                ? Colors.white.withValues(alpha: 0.04)
-                : const Color(0xFFF8FAFC),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: BorderSide(
-                color: isDark
-                    ? Colors.white.withValues(alpha: 0.08)
-                    : const Color(0xFFE2E8F0),
-              ),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
-              child: Row(
-                children: [
-                  const Icon(
-                    Icons.balance_rounded,
-                    size: 20,
-                    color: Color(0xFF059669),
-                  ),
-                  const SizedBox(width: 10),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Chuẩn pháp lý: ${appliedLawConfig.quotaLaw} • ${appliedLawConfig.salaryDecree}',
-                          style: const TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        const SizedBox(height: 2),
-                        Text(
-                          'ĐM: TH ${appliedLawConfig.quotaTh}t • THCS ${appliedLawConfig.quotaThcs}t • THPT ${appliedLawConfig.quotaThpt}t • ${appliedLawConfig.overtimeLaw} (tự kiểm tra mỗi 3 ngày)',
-                          style: TextStyle(
-                            fontSize: 11.5,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                  TextButton(
-                    onPressed: isCheckingLaw ? null : onCheckLawNow,
-                    child: isCheckingLaw
-                        ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                        : const Text('Kiểm tra'),
-                  ),
-                ],
-              ),
-            ),
-          ),
+
         ],
       ),
     );

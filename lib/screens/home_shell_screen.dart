@@ -4273,9 +4273,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             ..sort((a, b) => _favFeatureIds
                 .indexOf(a['id'] as String)
                 .compareTo(_favFeatureIds.indexOf(b['id'] as String)));
-          final otherList = visible
-              .where((f) => !_favFeatureIds.contains(f['id'] as String))
-              .toList();
+          final otherList = visible;
           final hiddenCount = ordered.length - visible.length;
 
           return <Widget>[
@@ -4701,8 +4699,13 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                             crossAxisSpacing: 8,
                             childAspectRatio: 2.18,
                             children: tItems
-                                .map((f) => _buildFeatureTile(f,
-                                    isDark: isDark, cs: cs, isFav: false))
+                                .map((f) => _buildFeatureTile(
+                                      f,
+                                      isDark: isDark,
+                                      cs: cs,
+                                      isFav: _favFeatureIds
+                                          .contains(f['id'] as String),
+                                    ))
                                 .toList(),
                           ),
                         ),
