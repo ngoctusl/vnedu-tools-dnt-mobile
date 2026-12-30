@@ -4081,3 +4081,228 @@ details.section,
   text-align: center;
   padding: 6px 4px;
 }
+
+/* === SDB COMPACT UX v1.5.355 === */
+#tab-autosign .sdb-master-auto-card {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 12px !important;
+  padding: 12px 14px !important;
+  margin-bottom: 10px !important;
+  border-radius: 16px !important;
+  border: 1.5px solid color-mix(in srgb, var(--primary) 35%, var(--border)) !important;
+  background: color-mix(in srgb, var(--primary) 8%, var(--card-bg)) !important;
+}
+#tab-autosign .sdb-master-auto-text {
+  min-width: 0;
+  flex: 1;
+}
+#tab-autosign .sdb-master-auto-title {
+  font-size: 14.5px;
+  font-weight: 800;
+  color: var(--text);
+  line-height: 1.25;
+}
+#tab-autosign .sdb-master-auto-sub {
+  font-size: 11.8px;
+  font-weight: 600;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+
+/* Material 3 Pill Switch */
+#tab-autosign .sdb-switch {
+  position: relative;
+  display: inline-block;
+  width: 48px;
+  height: 28px;
+  flex-shrink: 0;
+  margin: 0 !important;
+  cursor: pointer;
+}
+#tab-autosign .sdb-switch.sdb-switch-sm {
+  width: 42px;
+  height: 24px;
+}
+#tab-autosign .sdb-switch input {
+  opacity: 0;
+  width: 0;
+  height: 0;
+  position: absolute;
+}
+#tab-autosign .sdb-switch-slider {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--text-muted) 32%, var(--card-bg));
+  border: 1.5px solid color-mix(in srgb, var(--text-muted) 40%, transparent);
+  transition: background 0.18s ease, border-color 0.18s ease;
+}
+#tab-autosign .sdb-switch-slider::before {
+  content: '';
+  position: absolute;
+  width: 20px;
+  height: 20px;
+  left: 3px;
+  top: 50%;
+  transform: translateY(-50%);
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.28);
+  transition: transform 0.18s ease;
+}
+#tab-autosign .sdb-switch.sdb-switch-sm .sdb-switch-slider::before {
+  width: 16px;
+  height: 16px;
+}
+#tab-autosign .sdb-switch input:checked + .sdb-switch-slider {
+  background: var(--primary);
+  border-color: var(--primary);
+}
+#tab-autosign .sdb-switch input:checked + .sdb-switch-slider::before {
+  transform: translate(20px, -50%);
+}
+#tab-autosign .sdb-switch.sdb-switch-sm input:checked + .sdb-switch-slider::before {
+  transform: translate(18px, -50%);
+}
+
+/* Single-row Auto Mode Dropdown + Time Input */
+#tab-autosign .sdb-automode-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+  margin-bottom: 10px !important;
+  transition: opacity 0.18s ease;
+}
+#tab-autosign .sdb-automode-row.is-dimmed {
+  opacity: 0.62;
+}
+#tab-autosign .sdb-automode-select {
+  flex: 1 1 auto !important;
+  min-width: 0 !important;
+  height: 40px !important;
+  padding: 0 10px !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  border-radius: 12px !important;
+  border: 1px solid var(--border) !important;
+  background: var(--input-bg, var(--card-bg)) !important;
+  color: var(--text) !important;
+}
+#tab-autosign .sdb-automode-time {
+  flex: 0 0 auto !important;
+  width: 112px !important;
+  height: 40px !important;
+  padding: 0 8px !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  border-radius: 12px !important;
+  border: 1px solid color-mix(in srgb, var(--primary) 45%, var(--border)) !important;
+  background: var(--input-bg, var(--card-bg)) !important;
+  color: var(--text) !important;
+}
+
+/* Single-row Compact Action Buttons (Ký SĐB + Xem trước + conditional Dừng) */
+#tab-autosign .sdb-action-inline-row {
+  display: flex !important;
+  align-items: center !important;
+  gap: 8px !important;
+}
+#tab-autosign .sdb-btn-compact-main {
+  flex: 1.35 1 0 !important;
+  min-height: 40px !important;
+  padding: 8px 12px !important;
+  font-size: 13.5px !important;
+  font-weight: 800 !important;
+  border-radius: 12px !important;
+  margin: 0 !important;
+}
+#tab-autosign .sdb-btn-compact-sub {
+  flex: 1 1 0 !important;
+  min-height: 40px !important;
+  padding: 8px 10px !important;
+  font-size: 13px !important;
+  font-weight: 700 !important;
+  border-radius: 12px !important;
+  margin: 0 !important;
+}
+#tab-autosign .sdb-btn-compact-stop {
+  flex: 0 0 auto !important;
+  min-height: 40px !important;
+  padding: 8px 12px !important;
+  font-size: 13px !important;
+  font-weight: 800 !important;
+  border-radius: 12px !important;
+  margin: 0 !important;
+}
+#tab-autosign .sdb-hidden {
+  display: none !important;
+}
+
+/* Inline Stats: Full-week toggle + Clickable KPI filter cards */
+#tab-autosign .sdb-stats-toggle-bar {
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 10px !important;
+  padding: 6px 2px 8px !important;
+}
+#tab-autosign .sdb-stats-toggle-lbl {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+#tab-autosign .sdb-stats-reload-btn {
+  padding: 3px 8px !important;
+  font-size: 13px !important;
+  border-radius: 9px !important;
+}
+#tab-autosign .sdb-kpi-box.is-clickable {
+  cursor: pointer !important;
+  appearance: none;
+  border: 1.5px solid var(--border) !important;
+  transition: transform 0.12s ease, border-color 0.15s ease, box-shadow 0.15s ease;
+  text-align: center;
+  width: 100%;
+}
+#tab-autosign .sdb-kpi-box.is-clickable:active {
+  transform: scale(0.97);
+}
+#tab-autosign .sdb-kpi-box.is-clickable.is-selected {
+  border: 2px solid var(--primary) !important;
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--primary) 22%, transparent) !important;
+  background: color-mix(in srgb, var(--primary) 13%, var(--card-bg)) !important;
+}
+
+/* Compact Log Section (Hình 1) */
+#tab-autosign #autoLogDetails.sdb-log-compact {
+  padding: 7px 10px !important;
+  margin-top: 8px !important;
+  border-radius: 14px !important;
+}
+#tab-autosign #autoLogDetails.sdb-log-compact summary {
+  font-size: 12px !important;
+  gap: 6px !important;
+}
+#tab-autosign #autoLogDetails.sdb-log-compact .sdb-status-text {
+  font-size: 12px !important;
+  line-height: 1.3 !important;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+#tab-autosign #autoLogDetails.sdb-log-compact .sdb-clear-log-btn {
+  padding: 2px 7px !important;
+  font-size: 11px !important;
+}
+#tab-autosign #logBox.sdb-log-box-compact {
+  margin-top: 6px !important;
+  max-height: 150px !important;
+  min-height: 54px !important;
+  overflow-y: auto !important;
+  font-size: 11px !important;
+  line-height: 1.38 !important;
+  padding: 8px !important;
+}

@@ -6882,9 +6882,18 @@
         const cfgSt = await new Promise(resolve => safeStorageGet(['savedConfig', 'mobileBellSettings'], resolve));
         const bellCfg = cfgSt.mobileBellSettings || null;
         const autoOnLoadEnabled = Boolean(cfgSt.savedConfig && cfgSt.savedConfig.autoSignOnLoad === true);
-        const afterLessonEnabled = !bellCfg || bellCfg.autoSignAfterLessonEnabled !== false;
-        if ((!autoOnLoadEnabled && !(forceAfterLesson && afterLessonEnabled)) || isRunningApiSign) {
+        const isAfterLessonMode = !cfgSt.savedConfig || cfgSt.savedConfig.autoSignAfterLesson !== false;
+        if (!autoOnLoadEnabled || isRunningApiSign) {
+            if (refreshStats && isExtContextAlive()) {
+                await fetchSignedSdbFromVnEdu({ backgroundAuto: true }).catch(() => {});
+            }
             return { ok: true, signed: 0, skipped: 'disabled' };
+        }
+        if (!isAfterLessonMode && !isAfterAutoSignTime(cfgSt.savedConfig)) {
+            if (refreshStats && isExtContextAlive()) {
+                await fetchSignedSdbFromVnEdu({ backgroundAuto: true }).catch(() => {});
+            }
+            return { ok: true, signed: 0, skipped: 'before_time' };
         }
 
         const uRes = await fetchUnsignedAlertsForRecentWeeks().catch(() => null);

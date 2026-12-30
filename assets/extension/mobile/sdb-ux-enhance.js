@@ -30,40 +30,138 @@
 
     const $ = (id) => document.getElementById(id);
 
-    // 1. Live config summary line under #configSection summary
+    // 1. Live config summary line under #configSection summary (Họ tên, Lớp CN, Điểm, Xếp loại, KT — không hiện So khớp không dấu)
     function updateSummary() {
       const el = $('sdbConfigSummary');
       if (!el) return;
+      const gv = ($('tenGiaoVien')?.value || '').trim();
+      const cn = ($('chuNhiemLop')?.value || '').trim();
       const diem = ($('diem')?.value || '9').trim();
       const xl = ($('xepLoai')?.value || 'Tốt').trim();
       const kt = ($('nhanXetKiemTra')?.value || 'Lớp nghiêm túc').trim();
-      const afterTime = ($('autoSignAfterTimeInput')?.value || '17:00').trim();
-      const autoOn = $('autoSignOnLoadChk')?.checked || $('autoSignAfterLessonChk')?.checked;
-      const noAccent = $('dauHieuKhongDau')?.checked;
-      const parts = [
-        `Điểm ${diem}`,
-        xl,
-        `KT: ${kt.split(';')[0].trim().slice(0, 20)}`,
-        noAccent ? 'So khớp không dấu' : 'So khớp có dấu',
-        autoOn ? `Tự ký sau ${afterTime}` : 'Ký thủ công',
-      ];
+      const parts = [];
+      if (gv) parts.push(`👤 ${gv}`);
+      if (cn) parts.push(`CN: ${cn}`);
+      parts.push(`Điểm ${diem}`);
+      parts.push(xl);
+      parts.push(`KT: ${kt.split(';')[0].trim().slice(0, 22)}`);
       el.textContent = parts.join(' • ');
     }
 
+    // 2. Sync master auto-sign toggle (#sdbMasterAutoToggle) + mode dropdown (#sdbAutoModeSelect) + time input (#autoSignAfterTimeInput)
+    const masterToggle = $('sdbMasterAutoToggle');
+    const masterSub = $('sdbMasterAutoSub');
+    const autoLoadChk = $('autoSignOnLoadChk');
+    const afterLessonChk = $('autoSignAfterLessonChk');
+    const modeSelect = $('sdbAutoModeSelect');
+    const timeInput = $('autoSignAfterTimeInput');
+    const modeRow = $('sdbAutoModeRow');
+
+    function syncAutoControlsFromHidden() {
+      const isAutoOn = Boolean(autoLoadChk?.checked);
+      const isAfterLesson = afterLessonChk ? afterLessonChk.checked : true;
+      const afterTime = (timeInput?.value || '17:00').trim();
+
+      if (masterToggle && masterToggle.checked !== isAutoOn) {
+        masterToggle.checked = isAutoOn;
+      }
+      if (modeSelect) {
+        const expectedMode = isAfterLesson ? 'after_lesson' : 'by_time';
+        if (modeSelect.value !== expectedMode) {
+          modeSelect.value = expectedMode;
+        }
+      }
+      if (timeInput) {
+        timeInput.style.display = isAfterLesson ? 'none' : 'inline-flex';
+      }
+      if (modeRow) {
+        modeRow.classList.toggle('is-dimmed', !isAutoOn);
+      }
+      if (masterSub) {
+        if (!isAutoOn) {
+          masterSub.textContent = 'Đang tắt • Chỉ ký thủ công';
+        } else if (isAfterLesson) {
+          masterSub.textContent = 'Đang bật • Ký ngay sau tiết dạy';
+        } else {
+          masterSub.textContent = `Đang bật • Tự ký nốt sau ${afterTime}`;
+        }
+      }
+    }
+
+    if (masterToggle && autoLoadChk) {
+      masterToggle.addEventListener('change', () => {
+        autoLoadChk.checked = masterToggle.checked;
+        autoLoadChk.dispatchEvent(new Event('change', { bubbles: true }));
+        syncAutoControlsFromHidden();
+      });
+    }
+
+    if (modeSelect && afterLessonChk) {
+      modeSelect.addEventListener('change', () => {
+        const isAfterLesson = modeSelect.value === 'after_lesson';
+        afterLessonChk.checked = isAfterLesson;
+        afterLessonChk.dispatchEvent(new Event('change', { bubbles: true }));
+        syncAutoControlsFromHidden();
+      });
+    }
+
+    if (timeInput) {
+      timeInput.addEventListener('change', syncAutoControlsFromHidden);
+      timeInput.addEventListener('input', syncAutoControlsFromHidden);
+    }
+
+    // 3. Sync "Hiển thị cả tuần" toggle switch <-> hidden #inlineStatsOnlyToday (inverted)
+    const fullWeekToggle = $('sdbShowFullWeekToggle');
+    const onlyTodayChk = $('inlineStatsOnlyToday');
+    if (fullWeekToggle && onlyTodayChk) {
+      fullWeekToggle.checked = !onlyTodayChk.checked;
+      fullWeekToggle.addEventListener('change', () => {
+        onlyTodayChk.checked = !fullWeekToggle.checked;
+        onlyTodayChk.dispatchEvent(new Event('change', { bubbles: true }));
+      });
+    }
+
+    // 4. Refresh stats icon button
+    const refreshStatsBtn = $('sdbRefreshStatsBtn');
+    if (refreshStatsBtn) {
+      refreshStatsBtn.addEventListener('click', () => {
+        if (typeof window.dntAutoLoadSdbStats === 'function') {
+          window.dntAutoLoadSdbStats(true);
+        } else {
+          $('statsBtn')?.click();
+        }
+      });
+    }
+
     [
-      'diem', 'xepLoai', 'nhanXet', 'nhanXetKiemTra',
-      'dauHieuNhanBiet', 'dauHieuKhongDau',
+      'tenGiaoVien', 'chuNhiemLop', 'diem', 'xepLoai',
+      'nhanXet', 'nhanXetKiemTra', 'dauHieuNhanBiet',
       'autoSignAfterTimeInput', 'autoSignAfterLessonChk', 'autoSignOnLoadChk',
     ].forEach((id) => {
       const node = $(id);
       if (node) {
-        node.addEventListener('input', updateSummary);
-        node.addEventListener('change', updateSummary);
+        node.addEventListener('input', () => {
+          updateSummary();
+          syncAutoControlsFromHidden();
+        });
+        node.addEventListener('change', () => {
+          updateSummary();
+          syncAutoControlsFromHidden();
+        });
       }
     });
-    updateSummary();
 
-    // 2. Quick remark chips (1-tap fill / toggle)
+    // Re-sync after panel.js finishes async storage load
+    updateSummary();
+    syncAutoControlsFromHidden();
+    [250, 750, 1600].forEach((ms) => {
+      setTimeout(() => {
+        updateSummary();
+        syncAutoControlsFromHidden();
+      }, ms);
+    });
+
+    // 5. Quick remark chips (1-tap fill / toggle)
     document.querySelectorAll('.sdb-chip-btn[data-target]').forEach((btn) => {
       btn.addEventListener('click', () => {
         const targetId = btn.getAttribute('data-target');
@@ -90,30 +188,7 @@
       });
     });
 
-    // 3. Quick week selector pills synced to #autoSignKhdhWeekSelect
-    const weekSelect = $('autoSignKhdhWeekSelect');
-    const pillBar = $('sdbWeekPills');
-    if (weekSelect && pillBar) {
-      const syncPills = () => {
-        const val = weekSelect.value;
-        pillBar.querySelectorAll('.sdb-week-pill').forEach((p) => {
-          p.classList.toggle('is-active', p.getAttribute('data-week') === val);
-        });
-      };
-      pillBar.querySelectorAll('.sdb-week-pill').forEach((p) => {
-        p.addEventListener('click', () => {
-          const val = p.getAttribute('data-week');
-          if (!val) return;
-          weekSelect.value = val;
-          weekSelect.dispatchEvent(new Event('change', { bubbles: true }));
-          syncPills();
-        });
-      });
-      weekSelect.addEventListener('change', syncPills);
-      syncPills();
-    }
-
-    // 4. Dry-run preview (#sdbPreviewBtn -> #sdbPreviewBox)
+    // 6. Dry-run preview (#sdbPreviewBtn -> #sdbPreviewBox)
     const previewBtn = $('sdbPreviewBtn');
     const previewBox = $('sdbPreviewBox');
     if (previewBtn && previewBox) {
@@ -123,8 +198,6 @@
           previewBox.style.display = 'none';
           return;
         }
-        const rows = Array.from(document.querySelectorAll('#unsignedAlertsTbody tr'));
-        const validRows = rows.filter((tr) => tr.querySelectorAll('td').length >= 6);
         const nxThuong = ($('nhanXet')?.value || 'Lớp học chú ý').split(';')[0].trim();
         const nxKT = ($('nhanXetKiemTra')?.value || 'Lớp nghiêm túc').split(';')[0].trim();
         const kw = $('dauHieuNhanBiet')?.value || 'Kiểm tra';
@@ -132,34 +205,53 @@
         const diem = ($('diem')?.value || '9').trim();
         const xl = ($('xepLoai')?.value || 'Tốt').trim();
 
-        if (!validRows.length) {
-          previewBox.innerHTML = '<div class="sdb-preview-empty">✅ Hiện không có tiết nào chưa ký trong danh sách để xem trước.</div>';
+        // Ưu tiên lấy từ báo cáo Thống kê SĐB hiện có, dự phòng từ bảng ẩn #unsignedAlertsTbody
+        let items = [];
+        const rep = window.__dntInlineStatsReport;
+        if (rep && Array.isArray(rep.myItems) && rep.myItems.length > 0) {
+          items = rep.myItems.map((it) => ({
+            lop: it.lop || '—',
+            tiet: it.tiet || '—',
+            mon: it.mon || '—',
+          }));
+        } else {
+          const rows = Array.from(document.querySelectorAll('#unsignedAlertsTbody tr'));
+          items = rows
+            .filter((tr) => tr.querySelectorAll('td').length >= 6)
+            .map((tr) => {
+              const tds = Array.from(tr.querySelectorAll('td'));
+              return {
+                lop: (tds[4]?.textContent || '').trim(),
+                tiet: (tds[3]?.textContent || '').trim(),
+                mon: (tds[5]?.textContent || '').trim(),
+              };
+            });
+        }
+
+        if (!items.length) {
+          previewBox.innerHTML = '<div class="sdb-preview-empty">✅ Hiện không có tiết nào chưa ký để xem trước.</div>';
           previewBox.style.display = 'block';
           return;
         }
 
-        const htmlRows = validRows.slice(0, 12).map((tr) => {
-          const tds = Array.from(tr.querySelectorAll('td'));
-          const lop = (tds[4]?.textContent || '').trim();
-          const mon = (tds[5]?.textContent || '').trim();
-          const tiet = (tds[3]?.textContent || '').trim();
-          const isKt = matchTestLesson(mon, kw, noAccent);
+        const htmlRows = items.slice(0, 12).map((it) => {
+          const isKt = matchTestLesson(it.mon, kw, noAccent);
           const nx = isKt ? nxKT : nxThuong;
           const badge = isKt
             ? '<span class="sdb-pv-badge is-kt">Kiểm tra</span>'
             : '<span class="sdb-pv-badge">Thường</span>';
           return `<div class="sdb-pv-item">
-            <div class="sdb-pv-head"><strong>${lop} • Tiết ${tiet}</strong> ${badge}</div>
-            <div class="sdb-pv-sub">${mon || '—'}</div>
+            <div class="sdb-pv-head"><strong>${it.lop} • Tiết ${it.tiet}</strong> ${badge}</div>
+            <div class="sdb-pv-sub">${it.mon || '—'}</div>
             <div class="sdb-pv-nx">→ “${nx}” • Điểm ${diem} • ${xl}</div>
           </div>`;
         }).join('');
 
-        const more = validRows.length > 12
-          ? `<div class="sdb-preview-more">… và ${validRows.length - 12} tiết khác</div>`
+        const more = items.length > 12
+          ? `<div class="sdb-preview-more">… và ${items.length - 12} tiết khác</div>`
           : '';
         previewBox.innerHTML = `<div class="sdb-preview-head">
-            <span>👁 Xem trước nhận xét sắp ký (${validRows.length} tiết)</span>
+            <span>👁 Xem trước nhận xét sắp ký (${items.length} tiết)</span>
             <button type="button" class="sdb-pv-close" id="sdbPvCloseBtn">✕</button>
           </div>
           <div class="sdb-pv-list">${htmlRows}</div>${more}`;
@@ -169,11 +261,10 @@
       });
     }
 
-    // 5. Show #stopBtn ONLY while actively running
+    // 7. Show #stopBtn ONLY while actively running
     const stopBtn = $('stopBtn');
     const progLabel = $('progressLabel');
     const dot = $('runningDot');
-    const subRow = stopBtn?.closest('.sdb-action-subrow');
     function syncStopVisibility() {
       if (!stopBtn) return;
       const lbl = (progLabel?.textContent || '').toLowerCase();
@@ -181,7 +272,6 @@
       const runningByText = /đang|quét|ký\s*\d|xử lý|tiến hành/.test(lbl) && !/sẵn sàng|hoàn tất|xong|đã dừng|lỗi/.test(lbl);
       const isRunning = runningByDot || runningByText;
       stopBtn.classList.toggle('sdb-hidden', !isRunning);
-      if (subRow) subRow.classList.toggle('is-running', isRunning);
     }
     syncStopVisibility();
     if (progLabel) {

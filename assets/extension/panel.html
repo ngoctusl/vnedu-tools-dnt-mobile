@@ -57,13 +57,24 @@
     <main class="tab-content-wrap">
         <!-- ==================== TAB 1: KÝ SỔ ĐẦU BÀI ==================== -->
         <section class="tab-panel active" id="tab-autosign" role="tabpanel">
+            <div class="card sdb-master-auto-card" id="sdbMasterAutoCard">
+                <div class="sdb-master-auto-text">
+                    <div class="sdb-master-auto-title">🤖 Tự động ký Sổ đầu bài</div>
+                    <div class="sdb-master-auto-sub" id="sdbMasterAutoSub">Đang tắt • Chỉ ký thủ công</div>
+                </div>
+                <label class="sdb-switch" title="Bật/tắt tự động ký Sổ đầu bài">
+                    <input type="checkbox" id="sdbMasterAutoToggle">
+                    <span class="sdb-switch-slider"></span>
+                </label>
+            </div>
+
             <details class="section" id="configSection">
                 <summary class="section-title sdb-config-sum-wrap">
                     <div class="sdb-config-sum-top">
                         <span>⚙️ Cấu hình Ký sổ &amp; GVCN</span>
                         <span class="sdb-config-caret">▾</span>
                     </div>
-                    <div class="sdb-config-summary" id="sdbConfigSummary">Điểm 9 • Tốt • KT: Lớp nghiêm túc • So khớp không dấu</div>
+                    <div class="sdb-config-summary" id="sdbConfigSummary">👤 Dương Ngọc Tú • Điểm 9 • Tốt • KT: Lớp nghiêm túc</div>
                 </summary>
                 <div class="grid-2">
                     <div class="form-group">
@@ -160,19 +171,10 @@
                         <label for="yKienNhanXet">Ý kiến nhận xét GVCN</label>
                         <input type="text" id="yKienNhanXet" value="Nhất trí với ý kiến nhận xét, đánh giá của GVBM." placeholder="Nhận xét của giáo viên chủ nhiệm">
                     </div>
-                    <details class="sdb-advanced-details">
-                        <summary>Tuỳ chọn nâng cao (GV &amp; Lớp CN tự nhận diện)</summary>
-                        <div class="sdb-advanced-body">
-                            <div class="form-group">
-                                <label for="chuNhiemLop">Lớp chủ nhiệm (nếu có)</label>
-                                <input type="text" id="chuNhiemLop" value="" placeholder="VD: 7A1 (hoặc 7A1, 7A2)">
-                            </div>
-                            <div class="form-group">
-                                <label for="tenGiaoVien">Họ và tên giáo viên</label>
-                                <input type="text" id="tenGiaoVien" value="Dương Ngọc Tú" placeholder="VD: Nguyễn Văn A">
-                            </div>
-                        </div>
-                    </details>
+                    <div class="sdb-legacy-hidden" hidden>
+                        <input type="text" id="chuNhiemLop" value="">
+                        <input type="text" id="tenGiaoVien" value="Dương Ngọc Tú">
+                    </div>
 
                     <div class="options-row">
                         <div class="checkbox-item" title="Cho phép ký đè (cập nhật lại) các tiết sổ đầu bài đã ký của bạn theo cấu hình hiện tại (chỉ áp dụng khi bấm Ký SĐB thủ công, không ghi đè tiết của GV khác)">
@@ -195,79 +197,57 @@
                 </div>
             </details>
 
-            <div class="card khdh-table-card" id="unsignedAlertsCard" style="min-height:150px;">
-                <div class="card-title" style="flex-wrap:wrap;gap:4px;">
-                    <span id="unsignedAlertsTitle" style="color:#b91c1c;">🔔 Các tiết chưa ký (đến hôm nay)</span>
-                    <button type="button" class="small-btn" id="refreshUnsignedAlertsBtn" title="Quét lại các tiết chưa ký của Tuần trước &amp; Tuần hiện tại đến hôm nay">🔄 Quét lại</button>
+            <div class="card khdh-table-card sdb-legacy-hidden" id="unsignedAlertsCard" hidden>
+                <div class="card-title">
+                    <span id="unsignedAlertsTitle">🔔 Các tiết chưa ký (đến hôm nay)</span>
+                    <button type="button" class="small-btn" id="refreshUnsignedAlertsBtn">🔄 Quét lại</button>
                 </div>
                 <div class="khdh-table-wrap">
                     <table>
                         <thead>
                             <tr>
-                                <th style="width:42px;">Tuần</th>
-                                <th style="width:66px;">Ngày</th>
-                                <th style="width:74px;">Thứ/Buổi</th>
-                                <th style="width:44px;">Tiết</th>
-                                <th style="width:42px;">Lớp</th>
+                                <th>Tuần</th>
+                                <th>Ngày</th>
+                                <th>Thứ/Buổi</th>
+                                <th>Tiết</th>
+                                <th>Lớp</th>
                                 <th>Môn học</th>
-                                <th style="width:30px;text-align:center;">SL</th>
+                                <th>SL</th>
                             </tr>
                         </thead>
-                        <tbody id="unsignedAlertsTbody">
-                            <tr><td colspan="7" style="text-align:center;color:#64748b;padding:12px;">⏳ Đang chờ tự động kiểm tra tuần trước &amp; tuần hiện tại...</td></tr>
-                        </tbody>
+                        <tbody id="unsignedAlertsTbody"></tbody>
                     </table>
                 </div>
             </div>
 
             <div class="card sdb-control-card" id="sdbControlCard">
-                <div class="sdb-control-header">
-                    <span class="sdb-control-title">⚡ Điều khiển Ký Sổ đầu bài</span>
-                </div>
-
-                <div class="sdb-week-pills" id="sdbWeekPills">
-                    <button type="button" class="sdb-week-pill is-active" data-week="CURRENT">📅 Tuần hiện tại</button>
-                    <button type="button" class="sdb-week-pill" data-week="ALL">📚 Tất cả tuần</button>
-                </div>
-                <div class="sdb-setting-row">
-                    <label for="autoSignKhdhWeekSelect" class="sdb-setting-label">Chọn tuần cụ thể</label>
-                    <select id="autoSignKhdhWeekSelect" class="sdb-week-select" title="Mặc định tự cập nhật theo Tuần hiện tại; dùng chung cho Ký SĐB và Thống kê">
-                        <option value="CURRENT">Tuần hiện tại</option>
+                <div class="sdb-legacy-hidden" hidden>
+                    <select id="autoSignKhdhWeekSelect">
+                        <option value="CURRENT" selected>Tuần hiện tại</option>
                         <option value="ALL">Tất cả tuần</option>
                     </select>
+                    <input type="checkbox" id="autoSignAfterLessonChk" checked>
+                    <input type="checkbox" id="autoSignOnLoadChk">
+                    <button type="button" id="statsBtn">📊 Thống kê</button>
                 </div>
 
-                <div id="autoSignAfterLessonRow" class="sdb-setting-row sdb-setting-check-row">
-                    <label for="autoSignAfterLessonChk" class="sdb-check-label">
-                        <input type="checkbox" id="autoSignAfterLessonChk">
-                        <span>⏱️ Ký tự động ngay sau tiết dạy</span>
-                    </label>
+                <div class="sdb-automode-row" id="sdbAutoModeRow">
+                    <select id="sdbAutoModeSelect" class="sdb-automode-select" title="Chọn chế độ tự động ký SĐB">
+                        <option value="after_lesson">⏱️ Ký tự động ngay sau tiết dạy</option>
+                        <option value="by_time">⏰ Ký tự động theo thời gian</option>
+                    </select>
+                    <input type="time" id="autoSignAfterTimeInput" class="sdb-time-input sdb-automode-time" value="17:00" title="Sau giờ này nếu còn tiết chưa ký sẽ tự động ký nốt" style="display:none;">
                 </div>
 
-                <div id="autoSignStartTimeRow" class="sdb-setting-row">
-                    <label for="autoSignAfterTimeInput" class="sdb-setting-label">⏰ Ký tự động từ sau</label>
-                    <input type="time" id="autoSignAfterTimeInput" class="sdb-time-input" value="17:00" title="Chỉ tự động ký Sổ đầu bài khi thời gian trong ngày từ sau mốc giờ này">
+                <div class="sdb-action-inline-row">
+                    <button type="button" class="btn btn-primary sdb-btn-compact-main" id="runApiSignBtn" title="Ký SĐB trực tiếp qua API siêu tốc theo LBG/KHDH">⚡ Ký SĐB</button>
+                    <button type="button" class="btn btn-outline sdb-btn-compact-sub" id="sdbPreviewBtn" title="Xem trước nhận xét sẽ ký cho từng tiết chưa ký">👁 Xem trước</button>
+                    <button type="button" class="btn btn-danger sdb-btn-compact-stop sdb-hidden" id="stopBtn" title="Dừng quá trình đang chạy">🛑 Dừng</button>
                 </div>
-
-                <div class="sdb-setting-row sdb-setting-check-row sdb-autoload-row">
-                    <label for="autoSignOnLoadChk" class="sdb-check-label" title="Ký tự động SĐB khi mở hoặc làm mới trang vnEdu nếu có tiết chưa ký đến hôm nay (khi bật sẽ khoá nút Ký SĐB thủ công)">
-                        <input type="checkbox" id="autoSignOnLoadChk">
-                        <span>🤖 Tự động ký khi mở / làm mới trang vnEdu</span>
-                    </label>
-                </div>
-
-                <div class="sdb-action-stack">
-                    <button type="button" class="btn btn-primary sdb-btn-main" id="runApiSignBtn" title="Ký SĐB trực tiếp qua API siêu tốc theo LBG/KHDH (tự đồng bộ điểm danh &amp; nhận xét GVCN)">⚡ Ký Sổ đầu bài ngay</button>
-                    <div class="sdb-action-subrow">
-                        <button type="button" class="btn btn-outline sdb-btn-sub" id="sdbPreviewBtn" title="Xem trước nhận xét sẽ ký cho từng tiết chưa ký trước khi ghi thật">👁 Xem trước</button>
-                        <button type="button" class="btn btn-teal sdb-btn-sub" id="statsBtn" title="Thống kê sổ đầu bài siêu tốc qua API theo tuần đã chọn">📊 Thống kê</button>
-                        <button type="button" class="btn btn-danger sdb-btn-sub sdb-hidden" id="stopBtn" title="Dừng quá trình đang chạy">🛑 Dừng</button>
-                    </div>
-                    <div id="sdbPreviewBox" class="sdb-preview-box" style="display:none;"></div>
-                </div>
+                <div id="sdbPreviewBox" class="sdb-preview-box" style="display:none;"></div>
             </div>
 
-            <div class="progress-card" id="autoSignProgressCard" style="cursor:pointer;" title="Bấm để mở lại / thu gọn bảng tiến độ Ký SĐB qua API">
+            <div class="progress-card sdb-legacy-hidden" id="autoSignProgressCard" hidden>
                 <div class="progress-top">
                     <span id="progressLabel">Tiến độ: Sẵn sàng</span>
                     <span id="progressPercent">0%</span>
@@ -277,34 +257,41 @@
                 </div>
             </div>
 
-            <div class="card inline-stats-card" id="inlineApiStatsCard" style="display:none;">
+            <div class="card inline-stats-card" id="inlineApiStatsCard" style="display:block;">
                 <div class="inline-stats-header">
-                    <strong id="inlineStatsTitle">📊 Thống kê SĐB chưa ký</strong>
-                    <button type="button" class="small-btn inline-stats-close" id="inlineStatsCloseBtn" title="Đóng bảng thống kê">✕</button>
+                    <strong id="inlineStatsTitle">📊 Thống kê SĐB</strong>
+                    <div style="display:flex;align-items:center;gap:6px;">
+                        <button type="button" class="small-btn sdb-stats-reload-btn" id="sdbRefreshStatsBtn" title="Tải lại thống kê SĐB">🔄</button>
+                        <button type="button" class="small-btn inline-stats-close sdb-legacy-hidden" id="inlineStatsCloseBtn" hidden>✕</button>
+                    </div>
                 </div>
-                <div class="inline-stats-controls">
-                    <label class="inline-stats-chk">
-                        <input type="checkbox" id="inlineStatsOnlyToday" checked>
-                        Chỉ hiển thị tới hôm nay
+                <div class="inline-stats-controls sdb-stats-toggle-bar">
+                    <span class="sdb-stats-toggle-lbl">Hiển thị cả tuần</span>
+                    <label class="sdb-switch sdb-switch-sm" title="Bật để xem cả tuần, tắt để chỉ xem đến hôm nay">
+                        <input type="checkbox" id="sdbShowFullWeekToggle">
+                        <span class="sdb-switch-slider"></span>
                     </label>
-                    <div class="inline-stats-tabs">
-                        <button type="button" class="inline-stats-tab active" id="inlineStatsTabMine">👤 Của tôi</button>
-                        <button type="button" class="inline-stats-tab" id="inlineStatsTabAll">🏫 Toàn trường</button>
+                    <div class="sdb-legacy-hidden" hidden>
+                        <input type="checkbox" id="inlineStatsOnlyToday" checked>
+                        <button type="button" id="inlineStatsTabMine">Của tôi</button>
+                        <button type="button" id="inlineStatsTabAll">Toàn trường</button>
                     </div>
                 </div>
                 <div class="inline-stats-summary" id="inlineStatsSummary"></div>
-                <div class="inline-stats-table-wrap" id="inlineStatsTableWrap"></div>
+                <div class="inline-stats-table-wrap" id="inlineStatsTableWrap">
+                    <div class="sdb-stats-empty">⏳ Đang tải thống kê SĐB...</div>
+                </div>
             </div>
 
-            <details class="card sdb-collapsible" id="autoLogDetails" style="padding:5px 8px;">
-                <summary class="sdb-collapsible-summary" style="font-size:12px;">
+            <details class="card sdb-collapsible sdb-log-compact" id="autoLogDetails">
+                <summary class="sdb-collapsible-summary">
                     <span id="status" class="sdb-status-text">Trạng thái: Sẵn sàng</span>
                     <div style="display:flex;align-items:center;gap:5px;">
-                        <button type="button" class="small-btn" id="clearLogBtn" title="Xóa lịch sử nhật ký" style="padding:1px 6px;font-size:11.5px;">🧹 Xóa</button>
+                        <button type="button" class="small-btn sdb-clear-log-btn" id="clearLogBtn" title="Xóa lịch sử nhật ký">🧹 Xóa</button>
                         <span class="sdb-caret">▾</span>
                     </div>
                 </summary>
-                <div class="log-container" id="logBox" style="margin-top:6px;max-height:130px;min-height:70px;">Nhật ký hoạt động sẽ hiển thị ở đây...</div>
+                <div class="log-container sdb-log-box-compact" id="logBox">Nhật ký hoạt động sẽ hiển thị ở đây...</div>
             </details>
         </section>
 

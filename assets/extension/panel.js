@@ -435,7 +435,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (ghiDeSdbInput) ghiDeSdbInput.checked = config.ghiDeSdb === true;
         ghiDeGVCNInput.checked = config.ghiDeGVCN === true;
         autoCheckThongKeInput.checked = config.autoCheckThongKe !== false;
-        if (autoSignOnLoadChk) { autoSignOnLoadChk.checked = config.autoSignOnLoad === true; if (runApiSignBtn && !runApiSignBtn.textContent.includes('Đang ký')) { runApiSignBtn.disabled = autoSignOnLoadChk.checked; runApiSignBtn.style.opacity = autoSignOnLoadChk.checked ? '0.55' : '1'; } }
+        if (autoSignOnLoadChk) { autoSignOnLoadChk.checked = config.autoSignOnLoad === true; if (runApiSignBtn && !runApiSignBtn.textContent.includes('Đang ký')) { runApiSignBtn.disabled = false; runApiSignBtn.style.opacity = '1'; } }
         if (autoSignAfterLessonChk) {
             autoSignAfterLessonChk.addEventListener('change', async () => {
                 const afterLesson = autoSignAfterLessonChk.checked;
@@ -583,6 +583,7 @@ document.addEventListener('DOMContentLoaded', () => {
     if (runBtn) runBtn.addEventListener('click', () => startAutoSign('FULL'));
     let inlineStatsReport = null;
     let inlineStatsShowAll = false;
+    let inlineStatsFilterMode = 'mine'; // 'mine' | 'all' | 'future'
     let inlineStatsOnlyTodayVal = true;
 
     let inlineStatsSearchQuery = '';
@@ -595,11 +596,14 @@ document.addEventListener('DOMContentLoaded', () => {
         const btnMine = document.getElementById('inlineStatsTabMine');
         const btnAll = document.getElementById('inlineStatsTabAll');
         const chkToday = document.getElementById('inlineStatsOnlyToday');
+        const fullWeekToggle = document.getElementById('sdbShowFullWeekToggle');
         if (!card || !report) return;
 
         inlineStatsReport = report;
+        window.__dntInlineStatsReport = report;
         card.style.display = 'block';
         if (chkToday) chkToday.checked = inlineStatsOnlyTodayVal;
+        if (fullWeekToggle) fullWeekToggle.checked = !inlineStatsOnlyTodayVal;
 
         const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g, m => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
         const myAllWeek = Array.isArray(report.myItemsAllWeek) ? report.myItemsAllWeek : (Array.isArray(report.myItems) ? report.myItems : []);
@@ -607,11 +611,18 @@ document.addEventListener('DOMContentLoaded', () => {
 
         const myFiltered = inlineStatsOnlyTodayVal ? myAllWeek.filter(x => !x.isFuture) : myAllWeek;
         const allFiltered = inlineStatsOnlyTodayVal ? allAllWeek.filter(x => !x.isFuture) : allAllWeek;
+        const myFutureList = myAllWeek.filter(x => !!x.isFuture);
+        const futureList = myFutureList.length > 0 ? myFutureList : allAllWeek.filter(x => !!x.isFuture);
         const myTotal = myFiltered.reduce((s, x) => s + (Number(x.soTiet) || 0), 0);
         const allTotal = allFiltered.reduce((s, x) => s + (Number(x.soTiet) || 0), 0);
+        const futureTotal = report.skippedFuture !== undefined
+            ? (Number(report.skippedFuture) || 0)
+            : futureList.reduce((s, x) => s + (Number(x.soTiet) || 0), 0);
 
         const q = inlineStatsSearchQuery.trim().toLowerCase();
-        const baseList = inlineStatsShowAll ? allFiltered : myFiltered;
+        const baseList = inlineStatsFilterMode === 'all'
+            ? allFiltered
+            : (inlineStatsFilterMode === 'future' ? futureList : myFiltered);
         const list = q
             ? baseList.filter((it) => {
                 const hay = `${it.giaoVien || ''} ${it.lop || ''} ${it.mon || ''} ${it.ngay || ''} ${it.thuLabel || ''}`.toLowerCase();
@@ -623,32 +634,38 @@ document.addEventListener('DOMContentLoaded', () => {
             titleEl.textContent = `📊 Thống kê SĐB — Tuần ${report.tuan || '?'} (${report.todayStr || ''})`;
         }
         if (summaryEl) {
-            const teacherLabel = escHtml(report.teacherName || 'Giáo viên');
             summaryEl.innerHTML = `
                 <div class="sdb-kpi-grid">
-                    <div class="sdb-kpi-box ${myTotal > 0 ? 'is-warn' : 'is-ok'}">
+                    <button type="button" class="sdb-kpi-box is-clickable ${myTotal > 0 ? 'is-warn' : 'is-ok'} ${inlineStatsFilterMode === 'mine' ? 'is-selected' : ''}" data-filter="mine">
                         <div class="sdb-kpi-num">${myTotal}</div>
-                        <div class="sdb-kpi-lbl">Tiết tôi thiếu</div>
-                    </div>
-                    <div class="sdb-kpi-box is-info">
+                        <div class="sdb-kpi-lbl">Của tôi thiếu</div>
+                    </button>
+                    <button type="button" class="sdb-kpi-box is-clickable is-info ${inlineStatsFilterMode === 'all' ? 'is-selected' : ''}" data-filter="all">
                         <div class="sdb-kpi-num">${allTotal}</div>
                         <div class="sdb-kpi-lbl">Toàn trường thiếu</div>
-                    </div>
-                    <div class="sdb-kpi-box is-neutral">
-                        <div class="sdb-kpi-num">${report.skippedFuture || 0}</div>
+                    </button>
+                    <button type="button" class="sdb-kpi-box is-clickable is-neutral ${inlineStatsFilterMode === 'future' ? 'is-selected' : ''}" data-filter="future">
+                        <div class="sdb-kpi-num">${futureTotal}</div>
                         <div class="sdb-kpi-lbl">Tiết chưa tới</div>
-                    </div>
+                    </button>
                 </div>
-                <div class="sdb-kpi-meta">👤 ${teacherLabel} • ${inlineStatsOnlyTodayVal ? 'Tính đến hôm nay' : 'Cả tuần học'}</div>
             `;
+            summaryEl.querySelectorAll('.sdb-kpi-box[data-filter]').forEach((box) => {
+                box.addEventListener('click', () => {
+                    const mode = box.getAttribute('data-filter') || 'mine';
+                    inlineStatsFilterMode = mode;
+                    inlineStatsShowAll = (mode === 'all');
+                    renderInlineApiStats(inlineStatsReport);
+                });
+            });
         }
         if (btnMine) {
             btnMine.textContent = `👤 Của tôi (${myTotal})`;
-            btnMine.classList.toggle('active', !inlineStatsShowAll);
+            btnMine.classList.toggle('active', inlineStatsFilterMode === 'mine');
         }
         if (btnAll) {
             btnAll.textContent = `🏫 Toàn trường (${allTotal})`;
-            btnAll.classList.toggle('active', inlineStatsShowAll);
+            btnAll.classList.toggle('active', inlineStatsFilterMode === 'all');
         }
         if (wrapEl) {
             const searchBarHtml = (baseList.length > 3 || q)
@@ -657,6 +674,13 @@ document.addEventListener('DOMContentLoaded', () => {
                 </div>`
                 : '';
 
+            const showGvLine = inlineStatsFilterMode === 'all' || (inlineStatsFilterMode === 'future' && myFutureList.length === 0);
+            const emptyMsg = q
+                ? '🔍 Không tìm thấy mục nào khớp từ khoá.'
+                : (inlineStatsFilterMode === 'future'
+                    ? '✅ Không có tiết nào chưa tới trong tuần này.'
+                    : `🎉 Không còn tiết nào chưa ký ${inlineStatsOnlyTodayVal ? `đến hôm nay (${escHtml(report.todayStr || '')})` : 'trong tuần này'}!`);
+
             const cardsHtml = list.length > 0
                 ? `<div class="sdb-stats-cards">` + list.map((it) => {
                     const cnt = Number(it.soTiet) || 1;
@@ -664,7 +688,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     const statusBadge = isFut
                         ? `<span class="sdb-card-badge is-future">🕒 Chưa tới</span>`
                         : `<span class="sdb-card-badge is-missing">⚠️ Thiếu ${cnt} tiết</span>`;
-                    const gvLine = inlineStatsShowAll && it.giaoVien
+                    const gvLine = showGvLine && it.giaoVien
                         ? `<div class="sdb-card-gv">👤 ${escHtml(it.giaoVien)}</div>`
                         : '';
                     return `
@@ -681,7 +705,7 @@ document.addEventListener('DOMContentLoaded', () => {
                             <div class="sdb-stat-right">${statusBadge}</div>
                         </div>`;
                 }).join('') + `</div>`
-                : `<div class="sdb-stats-empty">${q ? '🔍 Không tìm thấy mục nào khớp từ khoá.' : `🎉 Không còn tiết nào chưa ký ${inlineStatsOnlyTodayVal ? `đến hôm nay (${escHtml(report.todayStr || '')})` : 'trong tuần này'}!`}</div>`;
+                : `<div class="sdb-stats-empty">${emptyMsg}</div>`;
 
             wrapEl.innerHTML = searchBarHtml + cardsHtml;
             const searchInp = document.getElementById('inlineStatsSearchInput');
@@ -757,6 +781,24 @@ document.addEventListener('DOMContentLoaded', () => {
             statsBtn.textContent = '📊 Thống kê';
         }
     });
+    let _lastAutoStatsLoadTs = 0;
+    window.dntAutoLoadSdbStats = function (force) {
+        if (!statsBtn || statsBtn.disabled) return;
+        const now = Date.now();
+        if (!force && now - _lastAutoStatsLoadTs < 4000) return;
+        _lastAutoStatsLoadTs = now;
+        const wrapEl = document.getElementById('inlineStatsTableWrap');
+        if (wrapEl && !inlineStatsReport) {
+            wrapEl.innerHTML = '<div class="sdb-stats-empty">⏳ Đang tải thống kê SĐB...</div>';
+        }
+        statsBtn.click();
+    };
+    setTimeout(() => {
+        const autoTab = document.getElementById('tab-autosign');
+        if (autoTab && autoTab.classList.contains('active') && !inlineStatsReport) {
+            window.dntAutoLoadSdbStats(false);
+        }
+    }, 900);
     stopBtn.addEventListener('click', async () => {
         await storageSet({
             stopAuto: true,
@@ -3467,9 +3509,9 @@ document.addEventListener('DOMContentLoaded', () => {
         if (autoSignOnLoadChk) {
         autoSignOnLoadChk.addEventListener('change', async () => {
             const isAuto = autoSignOnLoadChk.checked;
-            if (runApiSignBtn) {
-                runApiSignBtn.disabled = isAuto;
-                runApiSignBtn.style.opacity = isAuto ? '0.55' : '1';
+            if (runApiSignBtn && !runApiSignBtn.textContent.includes('Đang ký')) {
+                runApiSignBtn.disabled = false;
+                runApiSignBtn.style.opacity = '1';
             }
             await saveAutoSignData();
             if (isAuto && hasChromeRuntime) {

@@ -1755,15 +1755,24 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
   void _showToast(String msg) {
     if (!mounted || msg.trim().isEmpty) return;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
+    final messenger = ScaffoldMessenger.of(context);
+    messenger.hideCurrentSnackBar();
+    final ctrl = messenger.showSnackBar(
       SnackBar(
         content: Text(msg),
         behavior: SnackBarBehavior.floating,
+        dismissDirection: DismissDirection.horizontal,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-        duration: const Duration(seconds: 3),
+        duration: const Duration(milliseconds: 2200),
       ),
     );
+    Timer(const Duration(milliseconds: 2400), () {
+      if (mounted) {
+        try {
+          ctrl.close();
+        } catch (_) {}
+      }
+    });
   }
 
   Future<void> _injectExtensionAndAutoLogin(
@@ -3600,6 +3609,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         } else if (typeof window.dntSwitchTab === 'function') {
           window.dntSwitchTab('$tabId', true);
         }
+        if ('$tabId' === 'autosign' && typeof window.dntAutoLoadSdbStats === 'function') {
+          setTimeout(function() { window.dntAutoLoadSdbStats(false); }, 180);
+        }
       })();
     ''');
   }
@@ -3673,11 +3685,19 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   /// Thống kê từ SĐB + Ký số SĐB mà không làm gián đoạn màn hình đang mở.
   Future<void> _checkAndRunPostLessonAutoSign() async {
     if (!mounted ||
-        !_bellSettings.autoSignAfterLessonEnabled ||
         _isRunningPostLessonAutoSign ||
         _bridge.pageController == null) {
       return;
     }
+
+    final st = await _bridge.storage.getItems(const ['savedConfig']);
+    final cfg = st['savedConfig'] is Map
+        ? Map<String, dynamic>.from(st['savedConfig'] as Map)
+        : const <String, dynamic>{};
+    if (cfg['autoSignOnLoad'] != true) {
+      return;
+    }
+    final isAfterLessonMode = cfg['autoSignAfterLesson'] != false;
 
     final now = DateTime.now();
     final today = DateTime(now.year, now.month, now.day);
@@ -3692,27 +3712,44 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     final newlyFinishedKeys = <String>[];
     final newlyFinishedLabels = <String>[];
 
-    for (final lesson in _dashboardData.lessons) {
-      final day = _parseLessonDay(lesson, now);
-      if (day == null || day != today) continue;
-      final endTiet = _extractLessonEndTiet(lesson);
-      if (endTiet <= 0) continue;
-      final buoiCode = lesson.buoi.trim() == '2' ? '2' : '1';
-      final range = _bellSettings.computePeriodTime(buoiCode, endTiet);
-      if (nowMinutes >= range.endMinutes) {
-        final key = '${dateKey}_${buoiCode}_$endTiet';
-        if (!_triggeredLessonEndKeys.contains(key)) {
-          newlyFinishedKeys.add(key);
-          final bLabel = buoiCode == '2' ? 'Chiều' : 'Sáng';
-          newlyFinishedLabels.add(
-            'T$endTiet $bLabel${lesson.lop.isNotEmpty ? ' (${lesson.lop})' : ''}',
-          );
+    if (!isAfterLessonMode) {
+      final rawTime = (cfg['autoSignAfterTime'] ?? '17:00').toString().trim();
+      final targetMins = LessonBellSettings.parseHmToMinutes(rawTime, 17 * 60);
+      final byTimeKey = '${dateKey}_bytime_$rawTime';
+      if (nowMinutes >= targetMins && !_triggeredLessonEndKeys.contains(byTimeKey)) {
+        final finishedUnsigned = LessonAlarmService.filterFinishedUnsignedAlerts(
+          _dashboardData.unsignedAlerts,
+          _bellSettings,
+          now: now,
+        );
+        if (finishedUnsigned.isNotEmpty) {
+          newlyFinishedKeys.add(byTimeKey);
+          newlyFinishedLabels.add('Sau $rawTime (${finishedUnsigned.length} mục)');
+        }
+      }
+    } else {
+      for (final lesson in _dashboardData.lessons) {
+        final day = _parseLessonDay(lesson, now);
+        if (day == null || day != today) continue;
+        final endTiet = _extractLessonEndTiet(lesson);
+        if (endTiet <= 0) continue;
+        final buoiCode = lesson.buoi.trim() == '2' ? '2' : '1';
+        final range = _bellSettings.computePeriodTime(buoiCode, endTiet);
+        if (nowMinutes >= range.endMinutes) {
+          final key = '${dateKey}_${buoiCode}_$endTiet';
+          if (!_triggeredLessonEndKeys.contains(key)) {
+            newlyFinishedKeys.add(key);
+            final bLabel = buoiCode == '2' ? 'Chiều' : 'Sáng';
+            newlyFinishedLabels.add(
+              'T$endTiet $bLabel${lesson.lop.isNotEmpty ? ' (${lesson.lop})' : ''}',
+            );
+          }
         }
       }
     }
 
     if (newlyFinishedKeys.isEmpty) {
-      _scheduleNextPostLessonAutoSignTimer();
+      if (isAfterLessonMode) _scheduleNextPostLessonAutoSignTimer();
       return;
     }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/offline_cache_service.dart';
@@ -147,10 +148,12 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
     if (!mounted) return;
     final messenger = ScaffoldMessenger.maybeOf(this.context);
     messenger?.hideCurrentSnackBar();
-    messenger?.showSnackBar(
+    final ctrl = messenger?.showSnackBar(
       SnackBar(
         behavior: SnackBarBehavior.floating,
-        duration: const Duration(seconds: 3),
+        dismissDirection: DismissDirection.horizontal,
+        duration: const Duration(milliseconds: 2200),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
         content: Text(
           isHidden
               ? 'Đã bỏ ẩn và bật lại thông báo điện thoại.'
@@ -168,6 +171,15 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         ),
       ),
     );
+    Timer(const Duration(milliseconds: 2500), () {
+      if (mounted) {
+        try {
+          ctrl?.close();
+        } catch (_) {
+          messenger?.hideCurrentSnackBar();
+        }
+      }
+    });
   }
 
   Widget _wrapLongPress({
