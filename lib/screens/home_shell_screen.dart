@@ -113,6 +113,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   Timer? _postWorkVerifyTimer;
   final Set<String> _pendingPostWorkActions = <String>{};
   DateTime? _lastHeavyWifiSyncAt;
+  DateTime? _lastLightOfflineSyncAt;
   int _lastNotifiedKySoCount = 0;
   String _lastNotifiedSoKetKey = '';
   String _lastNotifiedGiaoAnKey = '';
@@ -1734,6 +1735,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
   Future<void> _reloadOfflineCache({bool rescheduleAlarms = true}) async {
     final updated = await _offlineCache.loadDashboardData();
+    AppSharedDataStore.instance.ingestOfflineDashboard(updated);
     if (mounted) {
       setState(() => _dashboardData = updated);
     }
@@ -1956,26 +1958,19 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         !_hasAutoSyncedThisSession &&
         (lower.contains('/v5') || lower.contains('giao-vien') || lower.contains('app.'))) {
       _hasAutoSyncedThisSession = true;
-      // Tầng 1 (Nhẹ & nhanh): Tự động nạp vai trò + hồ sơ GV + ngữ cảnh chung ngay khi vào vnEdu
-      Future.delayed(const Duration(milliseconds: 900), () async {
+      // Tầng 1 (Nhẹ & nhanh — chạy trên MỌI mạng 4G/5G & Wi-Fi):
+      // Nạp ngay Vai trò, Hồ sơ GV, LBG/TKB, SĐB chưa ký, Ký số SĐB, Giáo án, Sơ kết GVCN
+      Future.delayed(const Duration(milliseconds: 800), () async {
         if (!mounted) return;
         await _detectAndSyncVnEduRoles();
         if (!mounted) return;
         await AppSharedDataStore.instance.runStartupLightSync(_bridge.pageController);
-      });
-      Future.delayed(const Duration(seconds: 3), () {
         if (mounted && !_isSyncing) {
-          _syncAllOfflineData(silent: true);
+          unawaited(_syncAllOfflineData(silent: true));
         }
       });
-      Future.delayed(const Duration(seconds: 5), () {
+      Future.delayed(const Duration(seconds: 4), () {
         if (mounted) _checkAndRunDueAttendanceSchedules();
-      });
-      // Tầng 2 (Nặng hơn): Tự động tải sẵn dữ liệu GVBM / GVCN / BGH mỗi ngày 1 lần vào sáng sớm (hoặc lần mở app đầu tiên trong ngày)
-      Future.delayed(const Duration(seconds: 7), () {
-        if (mounted) {
-          AppSharedDataStore.instance.runDailyMorningHeavySync(_bridge.pageController);
-        }
       });
     }
   }
@@ -2288,26 +2283,23 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     final nowForDaily = DateTime.now();
     final todayKey =
         '${nowForDaily.year}-${nowForDaily.month.toString().padLeft(2, '0')}-${nowForDaily.day.toString().padLeft(2, '0')}';
-    if (silent) {
-      if (!_settings.autoSyncAllOnWifi) return;
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        final lastDaily = prefs.getString('dnt_daily_morning_sync_date_v1') ?? '';
-        // Đã đồng bộ gói buổi sáng hôm nay và đã có dữ liệu trên máy -> bỏ qua để mở app tức thì
-        if (lastDaily == todayKey && _dashboardData.lessons.isNotEmpty) {
-          return;
-        }
-        // Chỉ tự động chạy từ 6h sáng trở đi (tránh tải nặng lúc nửa đêm nếu đã có dữ liệu)
-        if (nowForDaily.hour < 6 && _dashboardData.lessons.isNotEmpty) {
-          return;
-        }
-      } catch (_) {}
-      final netType = await BackgroundPermissionService.instance.getNetworkType();
-      if (netType != 'wifi') {
-        debugPrint('Skip silent auto-sync because network=$netType (Wi-Fi only).');
-        return;
-      }
+    String lastDaily = '';
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      lastDaily = prefs.getString('dnt_daily_morning_sync_date_v1') ?? '';
+    } catch (_) {}
+
+    // Tầng 1 (Nhẹ & nhanh — LBG/TKB, SĐB chưa ký, Ký số SĐB, Giáo án, Sơ kết GVCN):
+    // Luôn tự động chạy trên MỌI mạng (4G/5G & Wi-Fi) khi mở app, chốt chặn chống lặp 2 phút cho silent.
+    if (silent &&
+        _lastLightOfflineSyncAt != null &&
+        nowForDaily.difference(_lastLightOfflineSyncAt!) < const Duration(minutes: 2)) {
+      return;
     }
+    final bool needDailyMorningHeavy = !silent ||
+        lastDaily != todayKey ||
+        _dashboardData.students.isEmpty ||
+        !AppSharedDataStore.instance.hasMorningSyncedToday;
     if (_bridge.pageController == null) {
       if (!silent) _showToast('Trang vnEdu chưa sẵn sàng.');
       return;
@@ -2367,27 +2359,17 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           await safeStep({'action': 'REFRESH_LOGIN_INFO'}, 12);
         }
       }
-      if (silent) {
-        await Future.delayed(const Duration(milliseconds: 300));
-        await safeStep({'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 20);
-        await Future.delayed(const Duration(milliseconds: 350));
-        await safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20);
-        await Future.delayed(const Duration(milliseconds: 350));
-        await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 35);
-        await Future.delayed(const Duration(milliseconds: 250));
-        await safeStep({'action': 'CHECK_LBG_APPROVAL_STATUS', 'options': {}}, 25);
-      } else {
-        // Đồng bộ chủ động: chạy song song 3 lệnh đọc nhẹ độc lập giúp giảm ~50% thời gian chờ
-        await Future.wait([
-          safeStep({'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 20),
-          safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20),
-          safeStep({'action': 'CHECK_LBG_APPROVAL_STATUS', 'options': {}}, 25),
-        ]);
-        await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 35);
-      }
+      // Tầng 1 (Nhẹ & nhanh): Chạy song song 3 lệnh đọc LBG/TKB, SĐB chưa ký, Trạng thái duyệt LBG
+      await Future.wait([
+        safeStep({'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 20),
+        safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20),
+        safeStep({'action': 'CHECK_LBG_APPROVAL_STATUS', 'options': {}}, 25),
+      ]);
+      await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 35);
 
       if (_bellSettings.autoSyncKySoSdbEnabled) {
         try {
+          final sharedCapHoc = AppSharedDataStore.instance.capHoc.toString();
           Future<List<Map<String, dynamic>>> fetchSdth(int role) async {
             final resp = await _bridge
                 .handleRuntimeMessage(
@@ -2399,7 +2381,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                       'trangThaiKy': 1,
                       'hocKy': 0,
                       'objectType': '33',
-                      'capHoc': '2',
+                      'capHoc': sharedCapHoc,
                       'limit': '50',
                     },
                   },
@@ -2420,18 +2402,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           late final List<Map<String, dynamic>> gvbmItems;
           late final List<Map<String, dynamic>> gvcnItems;
           late final List<Map<String, dynamic>> bghItems;
-          if (silent) {
-            gvbmItems = await fetchSdth(1);
-            await Future.delayed(const Duration(milliseconds: 350));
-            gvcnItems = await fetchSdth(2);
-            await Future.delayed(const Duration(milliseconds: 350));
-            bghItems = await fetchSdth(3);
-          } else {
-            final results = await Future.wait([fetchSdth(1), fetchSdth(2), fetchSdth(3)]);
-            gvbmItems = results[0];
-            gvcnItems = results[1];
-            bghItems = results[2];
-          }
+          final results = await Future.wait([fetchSdth(1), fetchSdth(2), fetchSdth(3)]);
+          gvbmItems = results[0];
+          gvcnItems = results[1];
+          bghItems = results[2];
           int gvcnReadyCount = 0;
           final names = <String>[];
           for (final it in gvbmItems) {
@@ -2670,25 +2644,59 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         debugPrint('Auto-sync Giáo án warning: $e');
       }
 
-      // Tầng 2b (Nhẹ/Trung bình): Danh sách học sinh
-      await safeStep({'action': 'REFRESH_STUDENTS'}, 20);
+      _lastLightOfflineSyncAt = DateTime.now();
       await _offlineCache.markSyncedNow();
       await _reloadOfflineCache(rescheduleAlarms: true);
+      unawaited(_maybeAutoCreateWeekendLbg());
+
+      // Tầng 2 (Nặng hơn — tự động 1 lần/ngày vào sáng sớm hoặc lần mở đầu tiên trong ngày, hỗ trợ cả 4G/5G & Wi-Fi):
+      // Danh sách HS + Dữ liệu GVBM/GVCN/BGH (RAM) + Thống kê SĐB cá nhân
+      if (needDailyMorningHeavy) {
+        await safeStep({'action': 'REFRESH_STUDENTS'}, 22);
+        await _reloadOfflineCache(rescheduleAlarms: false);
+        unawaited(
+          AppSharedDataStore.instance.runDailyMorningHeavySync(
+            _bridge.pageController,
+            force: !silent,
+          ),
+        );
+        // SĐB cá nhân chạy nền không chặn UI (1 lần/ngày)
+        unawaited(() async {
+          try {
+            await _bridge
+                .handleRuntimeMessage(
+                  source: 'panel',
+                  message: {
+                    'action': 'FETCH_SDB_SIGNED',
+                    'options': {
+                      'mode': 'personal',
+                      'rangeMode': 'all',
+                      'isBgAuto': true,
+                      'backgroundMode': true,
+                    },
+                  },
+                )
+                .timeout(const Duration(seconds: 90), onTimeout: () => null);
+          } catch (e) {
+            debugPrint('Daily morning personal SĐB warning: $e');
+          }
+        }());
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString('dnt_daily_morning_sync_date_v1', todayKey);
+        } catch (_) {}
+      }
+
       await AutoActivityLogService.log(
         category: 'sync',
-        title: silent ? 'Tự động đồng bộ dữ liệu vnEdu' : 'Đồng bộ dữ liệu vnEdu',
+        title: silent ? 'Tự động đồng bộ Tầng 1${needDailyMorningHeavy ? " + Sáng sớm" : ""}' : 'Đồng bộ toàn diện vnEdu',
         detail:
-            'Đã cập nhật ${_dashboardData.lessons.length} tiết LBG và ${_dashboardData.unsignedAlerts.length} tiết chưa ký SĐB.',
+            'LBG: ${_dashboardData.lessons.length} tiết • SĐB chưa ký: ${_dashboardData.unsignedAlerts.length} • Ký số: ${AppSharedDataStore.instance.kySoTotalPending} • Giáo án: ${AppSharedDataStore.instance.giaoAnTotalPending} • HS: ${_dashboardData.students.length}.',
       );
-      unawaited(_maybeAutoCreateWeekendLbg());
-      try {
-        final prefs = await SharedPreferences.getInstance();
-        await prefs.setString('dnt_daily_morning_sync_date_v1', todayKey);
-      } catch (_) {}
       if (!silent) {
-        _showToast('Đã đồng bộ dữ liệu cá nhân về máy!');
+        _showToast('Đã đồng bộ đầy đủ LBG, SĐB, Giáo án, HS & Kho chung!');
       }
-      // Tầng 3 & 4 (Nặng -> Ít cấp thiết nhất): tối đa 1 lần/ngày qua Wi-Fi
+      // Tầng 3 (Nặng nhất — CHỈ Wi-Fi, tối đa 1 lần/ngày): SĐB toàn trường + Ảnh khuôn mặt HS/GV
       unawaited(_runThrottledWifiHeavySync());
     } catch (e) {
       if (!silent) _showToast('Lỗi đồng bộ: $e');
@@ -2741,29 +2749,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       await Future.delayed(const Duration(seconds: 2));
       if (!await stillAllowedOnWifi()) return;
 
-      // Bước 3a: SĐB cá nhân (2 luồng nhẹ)
-      try {
-        await _bridge
-            .handleRuntimeMessage(
-              source: 'panel',
-              message: {
-                'action': 'FETCH_SDB_SIGNED',
-                'options': {
-                  'mode': 'personal',
-                  'rangeMode': 'all',
-                  'isBgAuto': true,
-                  'backgroundMode': true,
-                },
-              },
-            )
-            .timeout(const Duration(seconds: 90), onTimeout: () => null);
-      } catch (e) {
-        debugPrint('Wi-Fi bg personal SĐB warning: $e');
-      }
-
-      // Nghỉ 3s giữa 2 tác vụ nặng để tránh chiếm dụng mạng điện thoại
-      await Future.delayed(const Duration(seconds: 3));
-      if (!await stillAllowedOnWifi()) return;
+      // Bước 3a (Wi-Fi): Quét SĐB toàn trường (SĐB cá nhân đã tự nạp ở Tầng 2 sáng sớm)
 
       // Bước 3b: SĐB toàn trường (2 luồng nhẹ, dùng chung cache với SĐB cá nhân)
       try {

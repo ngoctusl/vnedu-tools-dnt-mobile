@@ -352,8 +352,10 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Tầng 1 (Vai trò, Hồ sơ GV, ngữ cảnh trường) tự động nạp khi mở app. Tầng 2 (GVBM, GVCN, BGH theo đúng vai trò) tự động nạp sẵn mỗi ngày 1 lần vào sáng sớm trên RAM.',
-                  style: TextStyle(fontSize: 12.2, color: cs.onSurfaceVariant),
+                  '• Tầng 1 (Mở app là tự nạp ngay cả 4G/5G): Vai trò, Hồ sơ GV, LBG/TKB, SĐB chưa ký, Ký số SĐB, Giáo án, Sơ kết GVCN.\n'
+                  '• Tầng 2 (Tự nạp 1 lần/ngày vào sáng sớm): Danh sách HS, GVBM, GVCN, BGH, SĐB cá nhân.\n'
+                  '• Tầng 3 (Chỉ Wi-Fi 1 lần/ngày): SĐB toàn trường & Ảnh khuôn mặt HS/GV.',
+                  style: TextStyle(fontSize: 12.0, height: 1.38, color: cs.onSurfaceVariant),
                 ),
                 const SizedBox(height: 8),
                 Wrap(
@@ -572,6 +574,14 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                 _infoRow('Vai trò vnEdu', rolesText, cs),
                 if (_store.activeHomeroomLopName.isNotEmpty)
                   _infoRow('Lớp chủ nhiệm', _store.activeHomeroomLopName, cs),
+                if (_store.lbgMaxApprovedWeek > 0 || _store.lbgMaxTcmWeek > 0)
+                  _infoRow(
+                    'Duyệt LBG',
+                    'BGH: Tuần ${_store.lbgMaxApprovedWeek} • Tổ CM: Tuần ${_store.lbgMaxTcmWeek}',
+                    cs,
+                  ),
+                if (_store.soKetMissingCount > 0)
+                  _infoRow('Sơ kết GVCN', 'Còn thiếu ${_store.soKetMissingCount} tuần chưa chốt', cs),
               ],
             ),
           ),
@@ -579,7 +589,19 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
 
         const SizedBox(height: 12),
 
-        // 3. Thống kê nhanh dữ liệu sống đang chia sẻ trên RAM
+        // 3. Thống kê nhanh toàn bộ tiện ích đang chia sẻ sống trong Kho chung
+        Row(
+          children: [
+            _statPill('Tiết LBG', '${_store.lessonsCount}', Colors.cyan.shade700),
+            const SizedBox(width: 8),
+            _statPill('SĐB chưa ký', '${_store.unsignedSdbCount}', _store.unsignedSdbCount > 0 ? Colors.red.shade600 : Colors.green.shade700),
+            const SizedBox(width: 8),
+            _statPill('Ký số SĐB', '${_store.kySoTotalPending}', _store.kySoTotalPending > 0 ? Colors.amber.shade800 : Colors.green.shade700),
+            const SizedBox(width: 8),
+            _statPill('Giáo án', '${_store.giaoAnTotalPending}', _store.giaoAnTotalPending > 0 ? Colors.purple.shade700 : Colors.green.shade700),
+          ],
+        ),
+        const SizedBox(height: 8),
         Row(
           children: [
             _statPill('Lớp CN', '${_store.lopCnList.length}', Colors.teal),
@@ -588,7 +610,7 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
             const SizedBox(width: 8),
             _statPill('GV Tổ CM', '${_store.dsGvTbm.length}', Colors.deepOrange),
             const SizedBox(width: 8),
-            _statPill('HS cache', '${_store.cachedStudentTotal}', Colors.blue),
+            _statPill('Học sinh', '${_store.cachedStudentTotal}', Colors.blue),
           ],
         ),
 

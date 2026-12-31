@@ -96,6 +96,24 @@ class AppSharedDataStore extends ChangeNotifier {
   int cachedStudentTotal = 0;
   int cachedClassTotal = 0;
 
+  // Tóm tắt sống các tiện ích lõi từ OfflineCacheService (LBG, SĐB, Ký số, Giáo án, Sơ kết)
+  int lessonsCount = 0;
+  int unsignedSdbCount = 0;
+  int kySoGvbmPending = 0;
+  int kySoGvcnReady = 0;
+  int kySoBghPending = 0;
+  int giaoAnUnsignedGv = 0;
+  int giaoAnPendingReview = 0;
+  int giaoAnRejected = 0;
+  int giaoAnDraft = 0;
+  int soKetMissingCount = 0;
+  int lbgMaxApprovedWeek = 0;
+  int lbgMaxTcmWeek = 0;
+  String lastOfflineSyncedAt = '';
+
+  int get kySoTotalPending => kySoGvbmPending + kySoGvcnReady + kySoBghPending;
+  int get giaoAnTotalPending => giaoAnUnsignedGv + giaoAnPendingReview + giaoAnRejected + giaoAnDraft;
+
   // ── 4. Thông tin hành chính bổ sung (lưu nhẹ SharedPreferences) ──
   String customSchoolName = '';
   String customTeacherName = '';
@@ -358,6 +376,21 @@ class AppSharedDataStore extends ChangeNotifier {
       if (s.lop.trim().isNotEmpty) classSet.add(s.lop.trim());
     }
     cachedClassTotal = classSet.length;
+    lessonsCount = dash.lessons.length;
+    unsignedSdbCount = dash.unsignedAlerts.length;
+    kySoGvbmPending = dash.kySoGvbmPendingCount;
+    kySoGvcnReady = dash.kySoGvcnReadyCount;
+    kySoBghPending = dash.kySoBghPendingCount;
+    giaoAnUnsignedGv = dash.giaoAnUnsignedGvCount;
+    giaoAnPendingReview = dash.giaoAnPendingReviewCount;
+    giaoAnRejected = dash.giaoAnRejectedCount;
+    giaoAnDraft = dash.giaoAnDraftCount;
+    soKetMissingCount = dash.soKetMissingWeekLabels.length;
+    lbgMaxApprovedWeek = dash.lbgMaxApprovedWeek;
+    lbgMaxTcmWeek = dash.lbgMaxTcmWeek;
+    if (dash.lastSyncedAt.trim().isNotEmpty) {
+      lastOfflineSyncedAt = dash.lastSyncedAt.trim();
+    }
     if (!silent) notifyListeners();
   }
 
