@@ -2,9 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
-import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/home_shell_screen.dart';
-import 'widgets/utility_layouts_v3.dart';
 import 'services/account_vault_service.dart';
 import 'services/auto_activity_log_service.dart';
 import 'services/hidden_reminders_service.dart';
@@ -26,19 +24,6 @@ final ValueNotifier<String> appVipThemeNotifier =
 
 final ValueNotifier<double> appDisplayBrightnessNotifier =
     ValueNotifier<double>(1.0);
-
-const String kUtilityLayoutPrefKey = 'dnt_utility_layout_v3';
-
-final ValueNotifier<String> appUtilityLayoutNotifier =
-    ValueNotifier<String>('layout_1');
-
-Future<void> setAppUtilityLayout(String layoutId) async {
-  appUtilityLayoutNotifier.value = layoutId;
-  try {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString(kUtilityLayoutPrefKey, layoutId);
-  } catch (_) {}
-}
 
 class AppVipThemeSpec {
   final String id;
@@ -278,11 +263,6 @@ Future<void> main() async {
     appFontScaleNotifier.value = settings.fontScale;
     appVipThemeNotifier.value = settings.vipThemeTier;
     appDisplayBrightnessNotifier.value = settings.displayBrightness;
-    final prefs = await SharedPreferences.getInstance();
-    final savedLayout = prefs.getString(kUtilityLayoutPrefKey);
-    if (savedLayout != null && savedLayout.isNotEmpty) {
-      appUtilityLayoutNotifier.value = savedLayout;
-    }
     await HiddenRemindersService.instance.load();
     await AppSharedDataStore.instance.loadPrefs();
   } catch (_) {}
@@ -314,7 +294,7 @@ class VnEduToolsApp extends StatelessWidget {
   static const Color vnEduBlueLight = Color(0xFF0EA5E9);
   static const Color vnEduOrange = Color(0xFFF37021);
 
-  ThemeData _buildLightTheme(AppVipThemeSpec spec, UtilityLayoutSpec layout) {
+  ThemeData _buildLightTheme(AppVipThemeSpec spec) {
     final primary = spec.lightPrimary;
     final secondary = spec.lightSecondary;
     final onPrimary = spec.lightOnPrimary;
@@ -333,7 +313,6 @@ class VnEduToolsApp extends StatelessWidget {
     return ThemeData(
       colorScheme: colorScheme,
       useMaterial3: true,
-      visualDensity: layout.visualDensity,
       scaffoldBackgroundColor: spec.lightScaffold,
       appBarTheme: const AppBarTheme(
         backgroundColor: Colors.white,
@@ -344,13 +323,12 @@ class VnEduToolsApp extends StatelessWidget {
         surfaceTintColor: Colors.transparent,
       ),
       cardTheme: CardThemeData(
-        elevation: layout.cardElevation,
-        shadowColor: Colors.black.withValues(alpha: 0.08),
+        elevation: 0,
         color: Colors.white,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(layout.cardRadius),
-          side: BorderSide(color: spec.lightCardBorder, width: layout.cardBorderWidth),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: spec.lightCardBorder, width: 1),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -360,7 +338,7 @@ class VnEduToolsApp extends StatelessWidget {
           foregroundColor: onPrimary,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(layout.buttonRadius),
+            borderRadius: BorderRadius.circular(14),
           ),
           textStyle: const TextStyle(
             fontWeight: FontWeight.w700,
@@ -374,7 +352,7 @@ class VnEduToolsApp extends StatelessWidget {
           side: BorderSide(color: primary.withValues(alpha: 0.45)),
           foregroundColor: primary,
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(layout.buttonRadius),
+            borderRadius: BorderRadius.circular(14),
           ),
           textStyle: const TextStyle(
             fontWeight: FontWeight.w600,
@@ -408,15 +386,15 @@ class VnEduToolsApp extends StatelessWidget {
         hintStyle: const TextStyle(color: Color(0xFF64748B)),
         labelStyle: const TextStyle(color: Color(0xFF334155)),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(layout.cardRadius.clamp(10, 18)),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: spec.lightCardBorder),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(layout.cardRadius.clamp(10, 18)),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: spec.lightCardBorder),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(layout.cardRadius.clamp(10, 18)),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: primary, width: 1.6),
         ),
       ),
@@ -488,7 +466,7 @@ class VnEduToolsApp extends StatelessWidget {
     );
   }
 
-  ThemeData _buildDarkTheme(AppVipThemeSpec spec, UtilityLayoutSpec layout) {
+  ThemeData _buildDarkTheme(AppVipThemeSpec spec) {
     final primary = spec.darkPrimary;
     final secondary = spec.darkSecondary;
     final colorScheme = ColorScheme.fromSeed(
@@ -506,7 +484,6 @@ class VnEduToolsApp extends StatelessWidget {
     return ThemeData(
       colorScheme: colorScheme,
       useMaterial3: true,
-      visualDensity: layout.visualDensity,
       scaffoldBackgroundColor: spec.darkScaffold,
       appBarTheme: AppBarTheme(
         backgroundColor: spec.darkSurface,
@@ -517,13 +494,12 @@ class VnEduToolsApp extends StatelessWidget {
         surfaceTintColor: Colors.transparent,
       ),
       cardTheme: CardThemeData(
-        elevation: layout.cardElevation,
-        shadowColor: Colors.black.withValues(alpha: 0.35),
+        elevation: 0,
         color: spec.darkSurface,
         surfaceTintColor: Colors.transparent,
         shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(layout.cardRadius),
-          side: BorderSide(color: spec.darkCardBorder, width: layout.cardBorderWidth),
+          borderRadius: BorderRadius.circular(20),
+          side: BorderSide(color: spec.darkCardBorder, width: 1),
         ),
       ),
       filledButtonTheme: FilledButtonThemeData(
@@ -534,7 +510,7 @@ class VnEduToolsApp extends StatelessWidget {
           foregroundColor: spec.darkOnPrimary,
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 13),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(layout.buttonRadius),
+            borderRadius: BorderRadius.circular(14),
           ),
           textStyle: const TextStyle(
             fontWeight: FontWeight.w700,
@@ -548,7 +524,7 @@ class VnEduToolsApp extends StatelessWidget {
           side: BorderSide(color: spec.darkCardBorder),
           foregroundColor: const Color(0xFFF8FAFC),
           shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(layout.buttonRadius),
+            borderRadius: BorderRadius.circular(14),
           ),
           textStyle: const TextStyle(
             fontWeight: FontWeight.w600,
@@ -582,15 +558,15 @@ class VnEduToolsApp extends StatelessWidget {
         hintStyle: const TextStyle(color: Color(0xFF94A3B8)),
         labelStyle: const TextStyle(color: Color(0xFFCBD5E1)),
         border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(layout.cardRadius.clamp(10, 18)),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: spec.darkCardBorder),
         ),
         enabledBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(layout.cardRadius.clamp(10, 18)),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: spec.darkCardBorder),
         ),
         focusedBorder: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(layout.cardRadius.clamp(10, 18)),
+          borderRadius: BorderRadius.circular(14),
           borderSide: BorderSide(color: primary, width: 1.6),
         ),
       ),
@@ -680,16 +656,12 @@ class VnEduToolsApp extends StatelessWidget {
                   valueListenable: appFontScaleNotifier,
                   builder: (context, fontScale, _) {
                     final safeScale = fontScale.clamp(0.85, 1.30);
-                    return ValueListenableBuilder<String>(
-                      valueListenable: appUtilityLayoutNotifier,
-                      builder: (context, layoutId, _) {
-                        final layoutSpec = utilityLayoutSpecById(layoutId);
-                        return MaterialApp(
-                          title: 'VnEdu Tools - DNT',
-                          debugShowCheckedModeBanner: false,
-                          themeMode: mode,
-                          theme: _buildLightTheme(spec, layoutSpec),
-                          darkTheme: _buildDarkTheme(spec, layoutSpec),
+                    return MaterialApp(
+                      title: 'VnEdu Tools - DNT',
+                      debugShowCheckedModeBanner: false,
+                      themeMode: mode,
+                      theme: _buildLightTheme(spec),
+                      darkTheme: _buildDarkTheme(spec),
                       builder: (context, child) {
                         final mq = MediaQuery.of(context);
                         return MediaQuery(
@@ -699,9 +671,7 @@ class VnEduToolsApp extends StatelessWidget {
                           child: child ?? const SizedBox.shrink(),
                         );
                       },
-                          home: const HomeShellScreen(),
-                        );
-                      },
+                      home: const HomeShellScreen(),
                     );
                   },
                 );
