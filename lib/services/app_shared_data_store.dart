@@ -116,6 +116,16 @@ class AppSharedDataStore extends ChangeNotifier {
   int cachedClassTotal = 0;
   int detectedTeachingClassCount = 0;
 
+  // Điểm danh trực tiếp trong ngày (đồng bộ từ DiemDanhScreen sang GVCN Bán trú & Rèn luyện)
+  String attendanceLopId = '';
+  String attendanceLopName = '';
+  String attendanceDateKey = '';
+  String attendanceMonthLabel = '';
+  int attendanceTotalStudents = 0;
+  List<Map<String, String>> attendanceAbsentToday = const [];
+  Map<String, double> attendanceMonthAbsentByStudent = const {};
+  DateTime? attendanceSyncedAt;
+
   // Tóm tắt sống các tiện ích lõi từ OfflineCacheService (LBG, SĐB, Ký số, Giáo án, Sơ kết)
   int lessonsCount = 0;
   int unsignedSdbCount = 0;
@@ -543,6 +553,28 @@ class AppSharedDataStore extends ChangeNotifier {
   }
 
   /// Tiếp nhận danh sách Điểm trường (cho trường có nhiều điểm trường lẻ)
+  void ingestDailyAttendance({
+    required String lopId,
+    required String lopName,
+    required String dateKey,
+    required String monthLabel,
+    required int totalStudents,
+    required List<Map<String, String>> absentToday,
+    required Map<String, double> monthAbsentByStudent,
+    bool silent = false,
+  }) {
+    attendanceLopId = lopId;
+    attendanceLopName = lopName;
+    attendanceDateKey = dateKey;
+    attendanceMonthLabel = monthLabel;
+    attendanceTotalStudents = totalStudents;
+    attendanceAbsentToday = List<Map<String, String>>.unmodifiable(absentToday);
+    attendanceMonthAbsentByStudent =
+        Map<String, double>.unmodifiable(monthAbsentByStudent);
+    attendanceSyncedAt = DateTime.now();
+    if (!silent) notifyListeners();
+  }
+
   void ingestDiemTruong(Map<String, dynamic> res, {bool silent = false}) {
     if (res['ok'] != true) return;
     if (res['items'] is List) {
@@ -746,6 +778,14 @@ class AppSharedDataStore extends ChangeNotifier {
     gvbmAuditData = const {};
     gvcnHomeroomData = const {};
     bghDashboardData = const {};
+    attendanceLopId = '';
+    attendanceLopName = '';
+    attendanceDateKey = '';
+    attendanceMonthLabel = '';
+    attendanceTotalStudents = 0;
+    attendanceAbsentToday = const [];
+    attendanceMonthAbsentByStudent = const {};
+    attendanceSyncedAt = null;
     _lastSyncAt = null;
     _lastLightSyncAt = null;
     _lastMorningSyncAt = null;

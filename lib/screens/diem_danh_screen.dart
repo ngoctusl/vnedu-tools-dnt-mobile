@@ -782,6 +782,7 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
         _pendingChanges.clear();
       });
 
+      _pushLiveAttendanceToSharedStore();
       _scrollToSelectedDay();
       if (_queuedFaceSync != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -796,6 +797,41 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
         });
       }
     }
+  }
+
+  void _pushLiveAttendanceToSharedStore() {
+    if (_students.isEmpty) return;
+    final todayDayObj = _days.where((d) => d.isToday).toList();
+    final targetDay = todayDayObj.isNotEmpty ? todayDayObj.first.day : _selectedDay;
+    final now = DateTime.now();
+    final dateKey = todayDayObj.isNotEmpty
+        ? '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}'
+        : 'Ngày $targetDay (${_currentMonth?.label ?? _selectedMonthId})';
+    final absentToday = <Map<String, String>>[];
+    final monthMap = <String, double>{};
+    for (final s in _students) {
+      final key = s.hoTen.trim().toLowerCase().replaceAll(RegExp(r'\s+'), ' ');
+      if (key.isNotEmpty) {
+        monthMap[key] = s.totalTs;
+      }
+      final code = _effectiveCode(s, targetDay).trim();
+      if (code.isNotEmpty) {
+        absentToday.add({
+          'name': s.hoTen.trim(),
+          'code': code.toUpperCase(),
+          'kind': _classifyCode(code),
+        });
+      }
+    }
+    AppSharedDataStore.instance.ingestDailyAttendance(
+      lopId: _selectedLopId,
+      lopName: _currentLop?.ten ?? _selectedLopId,
+      dateKey: dateKey,
+      monthLabel: _currentMonth?.label ?? _selectedMonthId,
+      totalStudents: _students.length,
+      absentToday: absentToday,
+      monthAbsentByStudent: monthMap,
+    );
   }
 
   void _scrollToSelectedDay() {
