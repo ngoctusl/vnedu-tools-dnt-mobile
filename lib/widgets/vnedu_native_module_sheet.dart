@@ -153,10 +153,13 @@ class _VnEduNativeModuleSheetState extends State<VnEduNativeModuleSheet> {
             ? Map<String, dynamic>.from(res['summary'] as Map)
             : <String, dynamic>{};
         _sourceHint = (res['source'] ?? '').toString();
-        if (res['ok'] != true && fallbackItems.isEmpty) {
-          _error = (res['error'] ??
-                  'Phân hệ này chưa có dữ liệu hoặc cần đăng nhập vnEdu trước.')
-              .toString();
+        if (fallbackItems.isEmpty) {
+          final reason = (res['emptyReason'] ?? res['error'] ?? '').toString().trim();
+          if (reason.isNotEmpty) {
+            _error = reason;
+          } else if (res['ok'] != true) {
+            _error = 'Phân hệ này chưa có dữ liệu hoặc cần đăng nhập vnEdu trước.';
+          }
         }
         _loading = false;
       });

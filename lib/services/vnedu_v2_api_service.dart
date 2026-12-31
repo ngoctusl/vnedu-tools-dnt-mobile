@@ -1278,7 +1278,11 @@ return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' 
     );
   }
 
-  /// Tải dữ liệu JSON sống cho bất kỳ phân hệ vnEdu nào ngay trong nền (không chuyển sang tab WebView)
+  /// Tải dữ liệu sống cho mọi phân hệ vnEdu ngay trong nền (KHÔNG chuyển sang tab WebView):
+  /// - Lớp 1: Gọi trực tiếp các API JSON đã xác thực 100% (0ms đụng UI web).
+  /// - Lớp 2: Với các phân hệ ExtJS / iframe (Thi lại, Lịch công tác, Công văn, CSVC, Thiết bị, Nghỉ phép...),
+  ///   tự động kích hoạt ngầm trên WebView ẩn, đọc trực tiếp ExtJS GridPanel Store hoặc HTML Table
+  ///   (kèm đúng tên cột tiếng Việt) trả về giao diện native của app.
   static Future<Map<String, dynamic>> fetchNativeModuleData(
     InAppWebViewController? controller, {
     required String openClass,
@@ -1297,67 +1301,223 @@ const baseP = {
   cap_hoc: capHoc || 2,
   truong_id: ctx.truongId || '',
   lop_id: lopId || '',
+  id_lop: lopId || '',
   start: 0,
   limit: 100,
   page: 1,
 };
 
-// Bản đồ các API JSON đọc dữ liệu tương ứng từng phân hệ ExtJS
-const routeMap = {
-  'Module.Edu.Lich_Cong_Tac_Tuan.Lich_Cong_Tac_User': ['edu.lichcongtac.getList', 'app.lichcongtac.get_list'],
-  'Module.Edu.Lich_Cong_Tac_Tuan.Lich_Cong_Tac': ['edu.lichcongtac.getList', 'app.lichcongtac.get_list'],
-  'MyDesktop.Edu.Vb_Search.List': ['edu.vanban.getList', 'app.vanban.get_list'],
-  'MyDesktop.Edu.Vb_Publish.List': ['edu.vanban.getList', 'app.vanban.get_list'],
-  'MyDesktop.Edu.Thong_Bao.List': ['app.thongbao.get_list', 'edu.thongbao.getList'],
-  'module.edu.khcn.Main': ['edu.khcn.getList', 'edu.gadt.getList'],
-  'app.kyso.hocba.js.hoc_ba_dien_tu': ['app.kyso.serv.get_list_hocba', 'app.kyso.serv.get_list'],
-  'app.kyso.hocba.js.dashboard_sodiemtonghop': ['app.kyso.serv.get_list', 'app.kyso.serv.get_list_hocba'],
-  'app.kyso.hocba.js.ket_chuyen_hoc_ba': ['app.kyso.serv.get_list_hocba'],
-  'app.kyso.hocba.js.so_hoa_hoc_ba': ['app.kyso.serv.get_list_hocba'],
-  'app.kyso.hocba.js.dashboard_gcntn': ['app.kyso.serv.get_list_hocba'],
-  'app.nenep.main': ['app.nenep.serv.get_list', 'edu.khenthuong.getList'],
-  'app.qlbuaan.main': ['app.qlbuaan.serv.get_list', 'edu.bantru.getList'],
-  'app.yte.main': ['app.yte.serv.suckhoe.get_list', 'edu.yte.getList'],
-  'app.nghiphepgv.thongkenhansu': ['app.nghiphep.serv.get_list', 'app.nghiphepgv.get_list'],
-  'app.taisanthietbi.main': ['app.taisanthietbi.serv.get_list'],
-  'app.csvc.main': ['app.csvc.serv.get_list'],
-  'app.sotochuyenmon.main': ['edu.tochuyenmon.getList', 'vnedu.giaovien.api.getDsGvTbm'],
-  'MyDesktop.Edu.Mien_Giam.List_MienGiam_ByHs': ['edu.miengiam.getList'],
-  'MyDesktop.Edu.Report.Hs_thi_lai': ['edu.thilai.getList'],
-  'MyDesktop.Edu.cau_hinh_cot_diem.Cau_hinh_cot_diem': ['edu.cotdiem.getList'],
+const stripHtml = (s) => String(s == null ? '' : s)
+  .replace(/<br\s*\/?>/gi, ' ')
+  .replace(/<[^>]+>/g, ' ')
+  .replace(/&nbsp;/gi, ' ')
+  .replace(/\s+/g, ' ')
+  .trim();
+
+const extractArr = (d) => {
+  if (!d) return [];
+  if (Array.isArray(d)) return d;
+  for (const k of ['data', 'rows', 'items', 'list', 'danh_sach', 'result', 'records']) {
+    if (Array.isArray(d[k])) return d[k];
+  }
+  if (d.data && typeof d.data === 'object') {
+    for (const k of ['rows', 'items', 'list', 'records', 'data']) {
+      if (Array.isArray(d.data[k])) return d.data[k];
+    }
+  }
+  return [];
 };
 
-const candidates = routeMap[openClass] || [];
+// ── LỚP 1: API JSON ĐÃ XÁC THỰC 100% ──
+const verifiedMap = {
+  'app.kyso.hocba.js.hoc_ba_dien_tu': ['app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu'],
+  'app.kyso.hocba.js.dashboard_sodiemtonghop': ['app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu'],
+  'app.kyso.hocba.js.ket_chuyen_hoc_ba': ['app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu'],
+  'app.kyso.hocba.js.so_hoa_hoc_ba': ['app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu'],
+  'app.kyso.hocba.js.dashboard_gcntn': ['app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu'],
+  'app.qlbuaan.main': ['edu.hoc_sinh.getListHocBanTru'],
+  'app.yte.main': ['edu.hoc_sinh.getLatestSucKhoe'],
+  'app.nenep.main': ['edu.khen_thuong.getLopHocTheoQuyen', 'edu.ky_luat.getLopHocTheoQuyen'],
+  'app.sotochuyenmon.main': ['edu.giao_vien.listToBoMonByTruong', 'edu.gadt.dsGiaoVienTbm'],
+  'MyDesktop.Edu.cau_hinh_cot_diem.Cau_hinh_cot_diem': ['edu.khoa_so_diem.getKhoaTheoCot'],
+  'Module.Edu.Teacher.Info': ['vnedu.giaovien.api.getHoSoGV'],
+  'module.edu.khcn.Main': ['edu.gadt.tongquanht', 'edu.gadt.tongquantt'],
+  'MyDesktop.Edu.Copy_Lop.Copy_Lop': ['edu.pcgd.getList'],
+};
+
+const directCalls = verifiedMap[openClass] || [];
 const opts = force ? { force: true } : {};
 
-for (const callName of candidates) {
+for (const callName of directCalls) {
   try {
     const res = await window.__v2Call(callName, baseP, 'GET', 7000, opts);
     if (res && res.ok && res.data) {
-      const d = res.data;
-      const arr = Array.isArray(d) ? d
-        : (Array.isArray(d.data) ? d.data
-        : (Array.isArray(d.rows) ? d.rows
-        : (Array.isArray(d.items) ? d.items
-        : (Array.isArray(d.list) ? d.list : []))));
+      const arr = extractArr(res.data);
       if (arr.length > 0) {
         return {
           ok: true,
           items: arr.slice(0, 120),
-          summary: { tong: d.total || arr.length },
-          source: 'vnEdu trực tiếp',
+          summary: { tong: res.data.total || arr.length },
+          source: 'API vnEdu trực tiếp',
         };
+      }
+      if (typeof res.data === 'object' && !Array.isArray(res.data) && callName === 'vnedu.giaovien.api.getHoSoGV') {
+        const obj = res.data.data || res.data;
+        const rows = Object.entries(obj)
+          .filter(([_, v]) => v != null && typeof v !== 'object' && String(v).trim() !== '')
+          .map(([k, v]) => ({ ten: k, noi_dung: String(v) }));
+        if (rows.length > 0) {
+          return { ok: true, items: rows, summary: { tong: rows.length }, source: 'API vnEdu trực tiếp' };
+        }
       }
     }
   } catch (_) {}
 }
+
+// ── LỚP 2: ĐỌC TRỰC TIẾP TỪ EXTJS GRID / IFRAME TABLE TRÊN WEBVIEW NỀN (KHÔNG CHUYỂN TAB) ──
+const readGridFromWindow = (win) => {
+  if (!win || typeof win.query !== 'function') return null;
+  const grids = win.query('gridpanel') || [];
+  let foundGrid = false;
+  let anyLoading = false;
+  const allRows = [];
+  for (const g of grids) {
+    foundGrid = true;
+    const store = g.getStore ? g.getStore() : g.store;
+    if (store && typeof store.isLoading === 'function' && store.isLoading()) {
+      anyLoading = true;
+    }
+    const cols = [];
+    const rawCols = (g.columnManager && g.columnManager.getColumns)
+      ? g.columnManager.getColumns()
+      : (g.columns || []);
+    for (const c of rawCols) {
+      if (!c || c.hidden) continue;
+      const di = String(c.dataIndex || '').trim();
+      const tx = stripHtml(c.text || c.header || di);
+      if (di && tx) cols.push({ di, tx });
+    }
+    const recs = (store && typeof store.getRange === 'function')
+      ? store.getRange(0, 119)
+      : [];
+    for (const r of recs) {
+      const raw = r && r.data ? r.data : {};
+      const item = {};
+      if (cols.length > 0) {
+        for (const c of cols) {
+          const val = raw[c.di];
+          if (val != null && typeof val !== 'object') {
+            const sv = stripHtml(val);
+            if (sv) item[c.tx] = sv;
+          }
+        }
+      }
+      if (Object.keys(item).length === 0) {
+        for (const [k, v] of Object.entries(raw)) {
+          if (v != null && typeof v !== 'object' && !k.endsWith('_id')) {
+            const sv = stripHtml(v);
+            if (sv) item[k] = sv;
+          }
+        }
+      }
+      if (Object.keys(item).length > 0) allRows.push(item);
+    }
+  }
+  // Kiểm tra thêm bảng HTML bên trong iframe của cửa sổ ExtJS (nếu có)
+  if (allRows.length === 0 && win.el && win.el.dom) {
+    const iframes = win.el.dom.querySelectorAll('iframe');
+    for (const ifr of iframes) {
+      try {
+        const doc = ifr.contentDocument || (ifr.contentWindow && ifr.contentWindow.document);
+        if (!doc) continue;
+        const tables = doc.querySelectorAll('table');
+        for (const tb of tables) {
+          const ths = Array.from(tb.querySelectorAll('thead th, tr:first-child th')).map(th => stripHtml(th.textContent));
+          const trs = Array.from(tb.querySelectorAll('tbody tr'));
+          for (const tr of trs.slice(0, 100)) {
+            const tds = Array.from(tr.querySelectorAll('td')).map(td => stripHtml(td.textContent));
+            if (tds.length === 0 || tds.every(x => !x)) continue;
+            const obj = {};
+            for (let j = 0; j < tds.length; j++) {
+              const key = (ths[j] && ths[j].length > 0) ? ths[j] : ('Cột ' + (j + 1));
+              if (tds[j]) obj[key] = tds[j];
+            }
+            if (Object.keys(obj).length > 0) allRows.push(obj);
+          }
+          if (allRows.length > 0) { foundGrid = true; break; }
+        }
+      } catch (_) {}
+    }
+  }
+  return { foundGrid, anyLoading, rows: allRows };
+};
+
+try {
+  let triggered = false;
+  if (window.Ext && window.Ext.ComponentQuery && typeof window.Ext.ComponentQuery.query === 'function') {
+    const items = window.Ext.ComponentQuery.query('menuitem') || [];
+    for (const it of items) {
+      const oc = String(it.open_class || (it.initialConfig && it.initialConfig.open_class) || '').trim();
+      if (oc === openClass) {
+        if (typeof it.handler === 'function') {
+          it.handler.call(it.scope || it, it);
+          triggered = true;
+          break;
+        }
+        if (typeof it.fireEvent === 'function') {
+          it.fireEvent('click', it);
+          triggered = true;
+          break;
+        }
+      }
+    }
+  }
+
+  if (triggered && window.Ext && window.Ext.WindowManager) {
+    let lastGridSeen = false;
+    for (let attempt = 0; attempt < 9; attempt++) {
+      await new Promise(r => setTimeout(r, 380));
+      const activeWin = window.Ext.WindowManager.getActive();
+      const parsed = readGridFromWindow(activeWin);
+      if (parsed) {
+        if (parsed.foundGrid) lastGridSeen = true;
+        if (parsed.rows.length > 0) {
+          return {
+            ok: true,
+            items: parsed.rows.slice(0, 120),
+            summary: { tong: parsed.rows.length },
+            source: 'vnEdu trực tiếp (ExtJS)',
+          };
+        }
+        if (parsed.foundGrid && !parsed.anyLoading && attempt >= 4) {
+          return {
+            ok: true,
+            items: [],
+            summary: { tong: 0 },
+            source: 'vnEdu trực tiếp (ExtJS)',
+            emptyReason: 'Đã kết nối trực tiếp phân hệ trên vnEdu — hiện có 0 bản ghi trong kỳ/thời điểm này (nếu phân hệ cần chọn thêm bộ lọc, hãy bấm 🌐 ở góc trên).',
+          };
+        }
+      }
+    }
+    if (lastGridSeen) {
+      return {
+        ok: true,
+        items: [],
+        summary: { tong: 0 },
+        source: 'vnEdu trực tiếp (ExtJS)',
+        emptyReason: 'Phân hệ đã mở thành công trên nền nhưng hiện chưa có dữ liệu hiển thị (có thể cần chọn lớp/kỳ trên biểu mẫu gốc 🌐).',
+      };
+    }
+  }
+} catch (_) {}
 
 return {
   ok: false,
   items: [],
   summary: {},
   source: '',
-  error: 'Chưa có dữ liệu trực tuyến từ phân hệ này. Bạn có thể bấm biểu tượng 🌐 ở góc trên để mở bản web gốc nếu cần thao tác nâng cao.',
+  error: 'Phân hệ này là biểu mẫu tương tác chuyên sâu hoặc chưa có dữ liệu ở kỳ hiện tại. Bạn có thể bấm 🌐 ở góc trên để thao tác trực tiếp trên bản web gốc.',
 };
 """,
       args: {
