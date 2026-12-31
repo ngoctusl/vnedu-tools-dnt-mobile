@@ -513,6 +513,49 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                       label: const Text('Mở Học bạ số'),
                     ),
                     FilledButton.tonalIcon(
+                      onPressed: () async {
+                        final r = await VnEduV2ApiService.fetchGradebookColumnLocks(
+                          widget.getWebController(),
+                          hocKy: _hocKy,
+                          lopId: _selectedLopId,
+                        );
+                        if (!mounted) return;
+                        final txt = VnEduV2ApiService.cleanApiText(r['data'], maxLen: 160);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              r['ok'] == true
+                                  ? 'Trạng thái khóa cột điểm: ${txt.isNotEmpty ? txt : "Đã kiểm tra (${(r['items'] is List ? (r['items'] as List).length : 0)} mục)"}'
+                                  : 'Chưa kiểm tra được khóa cột điểm — hãy mở tab vnEdu trước.',
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.lock_clock_rounded, size: 17),
+                      label: const Text('Khóa cột điểm'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () async {
+                        final r = await VnEduV2ApiService.checkKySoCredentials(
+                          widget.getWebController(),
+                          force: true,
+                        );
+                        if (!mounted) return;
+                        final txt = VnEduV2ApiService.cleanApiText(r['credentials'] ?? r['license'], maxLen: 160);
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              r['ok'] == true
+                                  ? 'Chứng thư số: ${txt.isNotEmpty ? txt : "Hợp lệ"}'
+                                  : 'Chưa kiểm tra được chứng thư số SmartCA/VNPT.',
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.key_rounded, size: 17),
+                      label: const Text('Kiểm tra Chữ ký số'),
+                    ),
+                    FilledButton.tonalIcon(
                       onPressed: () => widget.onOpenVnEduModule(
                         VnEduV2ApiService.kModKhcn,
                         'Kế hoạch cá nhân (KHCN)',

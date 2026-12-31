@@ -208,6 +208,92 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     );
   }
 
+  Future<void> _openQuickReviewDialog() async {
+    String kind = 'gadt'; // gadt | khcn | lbg
+    final idCtrl = TextEditingController();
+    final commentCtrl = TextEditingController(text: 'Đã kiểm tra, thống nhất duyệt.');
+    bool approve = true;
+
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setD) => AlertDialog(
+          title: const Text('Duyệt nhanh Tổ CM / BGH', style: TextStyle(fontSize: 15.5)),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                DropdownButtonFormField<String>(
+                  value: kind,
+                  decoration: const InputDecoration(labelText: 'Loại hồ sơ', isDense: true, border: OutlineInputBorder()),
+                  items: const [
+                    DropdownMenuItem(value: 'gadt', child: Text('Giáo án điện tử (GAĐT)')),
+                    DropdownMenuItem(value: 'khcn', child: Text('Kế hoạch cá nhân (KHCN)')),
+                    DropdownMenuItem(value: 'lbg', child: Text('Ý kiến BGH trên LBG')),
+                  ],
+                  onChanged: (v) => setD(() => kind = v ?? 'gadt'),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: idCtrl,
+                  decoration: const InputDecoration(labelText: 'Mã / ID hồ sơ cần duyệt', isDense: true, border: OutlineInputBorder()),
+                ),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: commentCtrl,
+                  maxLines: 2,
+                  decoration: const InputDecoration(labelText: 'Nhận xét / Ý kiến', isDense: true, border: OutlineInputBorder()),
+                ),
+                if (kind != 'lbg')
+                  SwitchListTile(
+                    value: approve,
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(approve ? 'Phê duyệt' : 'Trả lại / Từ chối', style: const TextStyle(fontSize: 13)),
+                    onChanged: (v) => setD(() => approve = v),
+                  ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Gửi lên vnEdu')),
+          ],
+        ),
+      ),
+    );
+    if (ok != true || !mounted) return;
+    final id = idCtrl.text.trim();
+    if (id.isEmpty) return;
+    setState(() => _busyAction = true);
+    final res = kind == 'lbg'
+        ? await VnEduV2ApiService.saveLbgBghComment(
+            widget.getWebController(),
+            id: id,
+            comment: commentCtrl.text.trim(),
+          )
+        : await VnEduV2ApiService.reviewGadtOrKhcn(
+            widget.getWebController(),
+            kind: kind,
+            id: id,
+            approve: approve,
+            comment: commentCtrl.text.trim(),
+          );
+    if (!mounted) return;
+    setState(() => _busyAction = false);
+    if (res['ok'] == true) {
+      AppSharedDataStore.instance.markDirty(SharedDataDomain.bgh);
+    }
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          res['ok'] == true
+              ? 'Đã gửi kết quả duyệt lên vnEdu thành công!'
+              : 'Chưa gửi được: ${res['error'] ?? res['status']}',
+        ),
+      ),
+    );
+  }
+
   Future<void> _confirmPushMoet(String modType, String label) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -776,6 +862,72 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                       ),
                       icon: const Icon(Icons.copy_all_rounded, size: 17),
                       label: const Text('Copy lớp'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => widget.onOpenVnEduModule(
+                        VnEduV2ApiService.kModSoToChuyenMon,
+                        'Sổ Tổ chuyên môn',
+                      ),
+                      icon: const Icon(Icons.menu_book_rounded, size: 17),
+                      label: const Text('Sổ Tổ CM'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => widget.onOpenVnEduModule(
+                        VnEduV2ApiService.kModThongKeAppVnEdu,
+                        'Thống kê App vnEdu',
+                      ),
+                      icon: const Icon(Icons.analytics_outlined, size: 17),
+                      label: const Text('TK App vnEdu'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => widget.onOpenVnEduModule(
+                        VnEduV2ApiService.kModBaoCaoSll,
+                        'Báo cáo Sổ liên lạc trường',
+                      ),
+                      icon: const Icon(Icons.sms_outlined, size: 17),
+                      label: const Text('BC Sổ liên lạc'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: _busyAction ? null : _openQuickReviewDialog,
+                      icon: const Icon(Icons.task_alt_rounded, size: 17),
+                      label: const Text('Duyệt nhanh GA/KHCN/LBG'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => widget.onOpenVnEduModule(
+                        VnEduV2ApiService.kModCoSoVatChat,
+                        'Quản lý Cơ sở vật chất',
+                      ),
+                      icon: const Icon(Icons.domain_rounded, size: 17),
+                      label: const Text('Cơ sở vật chất'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => widget.onOpenVnEduModule(
+                        VnEduV2ApiService.kModTaiSanThietBi,
+                        'Tài sản & Thiết bị dạy học',
+                      ),
+                      icon: const Icon(Icons.inventory_2_outlined, size: 17),
+                      label: const Text('Thiết bị'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () async {
+                        final r = await VnEduV2ApiService.triggerVnEduExport(
+                          widget.getWebController(),
+                          callName: 'app.moet.gadt.exportToExcel',
+                          extraParams: {'hoc_ky': _hocKy},
+                        );
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              r['ok'] == true
+                                  ? 'Đang tải Excel Thống kê Giáo án từ vnEdu...'
+                                  : 'Chưa xuất được Excel — hãy mở tab vnEdu trước.',
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.table_view_rounded, size: 17),
+                      label: const Text('Xuất Excel GAĐT'),
                     ),
                   ],
                 ),

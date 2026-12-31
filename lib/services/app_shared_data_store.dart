@@ -108,6 +108,7 @@ class AppSharedDataStore extends ChangeNotifier {
   List<Map<String, dynamic>> homeroomStudents = const [];
   List<Map<String, dynamic>> lopMonDay = const [];
   List<Map<String, dynamic>> dsGvTbm = const [];
+  List<Map<String, dynamic>> diemTruongList = const [];
   Map<String, dynamic> gvbmAuditData = const {};
   Map<String, dynamic> gvcnHomeroomData = const {};
   Map<String, dynamic> bghDashboardData = const {};
@@ -507,6 +508,18 @@ class AppSharedDataStore extends ChangeNotifier {
     if (!silent) notifyListeners();
   }
 
+  /// Tiếp nhận danh sách Điểm trường (cho trường có nhiều điểm trường lẻ)
+  void ingestDiemTruong(Map<String, dynamic> res, {bool silent = false}) {
+    if (res['ok'] != true) return;
+    if (res['items'] is List) {
+      diemTruongList = (res['items'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    if (!silent) notifyListeners();
+  }
+
   /// Tiếp nhận danh sách GV Tổ bộ môn từ BGH Hub
   void ingestBghDashboard(Map<String, dynamic> res, {bool silent = false}) {
     if (res['ok'] != true) return;
@@ -638,15 +651,19 @@ class AppSharedDataStore extends ChangeNotifier {
         VnEduV2ApiService.fetchTeacherProfile(controller, force: force)
             .timeout(const Duration(seconds: 7), onTimeout: () => {'ok': false, 'error': 'Hết thời gian chờ tải hồ sơ GV.'}),
         OfflineCacheService(ExtensionStorageService()).loadDashboardData(),
+        VnEduV2ApiService.fetchDiemTruong(controller, force: force)
+            .timeout(const Duration(seconds: 6), onTimeout: () => {'ok': false}),
       ]);
 
       final roleRes = results[0] as Map<String, dynamic>;
       final profileRes = results[1] as Map<String, dynamic>;
       final dash = results[2] as OfflineDashboardData;
+      final dtRes = results[3] as Map<String, dynamic>;
 
       ingestOfflineDashboard(dash, silent: true);
       ingestRoleDetection(roleRes, silent: true);
       ingestTeacherProfile(profileRes, silent: true);
+      ingestDiemTruong(dtRes, silent: true);
 
       final anyOk = roleRes['ok'] == true || profileRes['ok'] == true;
       if (!anyOk) {

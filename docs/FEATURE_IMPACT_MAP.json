@@ -1,6 +1,6 @@
 {
-  "version": "3.1.011",
-  "totalScreens": 26,
+  "version": "3.1.013",
+  "totalScreens": 27,
   "features": [
     {
       "id": "home_shell",
@@ -597,6 +597,35 @@
       "services": [
         "auto_activity_log_service.dart"
       ]
+    },
+    {
+      "id": "hocba_sll_hub",
+      "title": "Trung tâm Học bạ số, SLL Thông minh & Nề nếp – Bán trú",
+      "screen": "lib/screens/hocba_sll_hub_screen.dart",
+      "tabIndex": 26,
+      "vipTier": "GVCN",
+      "syncTier": "manual",
+      "reads": [
+        "context",
+        "roles",
+        "gvcn",
+        "students",
+        "kySo"
+      ],
+      "writes": [
+        "gvcn",
+        "kySo"
+      ],
+      "apiGroups": [
+        "04_sdb_kyso",
+        "06_homeroom_gvcn",
+        "07_students_attendance",
+        "10_school_info_docs"
+      ],
+      "services": [
+        "app_shared_data_store.dart",
+        "vnedu_v2_api_service.dart"
+      ]
     }
   ],
   "impactByDomain": {
@@ -632,7 +661,8 @@
         "lib/screens/report_builder_screen.dart",
         "lib/screens/free_periods_screen.dart",
         "lib/screens/timetable_builder_screen.dart",
-        "lib/screens/exam_schedule_screen.dart"
+        "lib/screens/exam_schedule_screen.dart",
+        "lib/screens/hocba_sll_hub_screen.dart"
       ],
       "writers": [
         "lib/screens/school_info_hub_screen.dart",
@@ -672,10 +702,12 @@
         "lib/screens/gvcn_hub_screen.dart",
         "lib/screens/diem_danh_screen.dart",
         "lib/screens/lop_va_anh_screen.dart",
-        "lib/screens/report_builder_screen.dart"
+        "lib/screens/report_builder_screen.dart",
+        "lib/screens/hocba_sll_hub_screen.dart"
       ],
       "writers": [
-        "lib/screens/gvcn_hub_screen.dart"
+        "lib/screens/gvcn_hub_screen.dart",
+        "lib/screens/hocba_sll_hub_screen.dart"
       ]
     },
     "kySo": {
@@ -684,11 +716,13 @@
         "lib/screens/notifications_screen.dart",
         "lib/screens/school_info_hub_screen.dart",
         "lib/screens/kyso_sodiem_screen.dart",
-        "lib/screens/daily_reminder_screen.dart"
+        "lib/screens/daily_reminder_screen.dart",
+        "lib/screens/hocba_sll_hub_screen.dart"
       ],
       "writers": [
         "lib/screens/home_shell_screen.dart",
-        "lib/screens/kyso_sodiem_screen.dart"
+        "lib/screens/kyso_sodiem_screen.dart",
+        "lib/screens/hocba_sll_hub_screen.dart"
       ]
     },
     "lbg": {
@@ -731,7 +765,8 @@
         "lib/screens/gvcn_hub_screen.dart",
         "lib/screens/bgh_dashboard_screen.dart",
         "lib/screens/kyso_sodiem_screen.dart",
-        "lib/screens/report_builder_screen.dart"
+        "lib/screens/report_builder_screen.dart",
+        "lib/screens/hocba_sll_hub_screen.dart"
       ],
       "writers": [
         "lib/screens/home_shell_screen.dart",
@@ -775,7 +810,8 @@
         "lib/screens/lop_va_anh_screen.dart",
         "lib/screens/student_count_screen.dart",
         "lib/screens/report_builder_screen.dart",
-        "lib/screens/exam_schedule_screen.dart"
+        "lib/screens/exam_schedule_screen.dart",
+        "lib/screens/hocba_sll_hub_screen.dart"
       ],
       "writers": [
         "lib/screens/home_shell_screen.dart",

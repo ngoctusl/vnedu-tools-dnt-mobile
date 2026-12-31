@@ -679,6 +679,59 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
                       icon: const Icon(Icons.workspace_premium_outlined, size: 17),
                       label: const Text('Xét TN THCS'),
                     ),
+                    FilledButton.tonalIcon(
+                      onPressed: () async {
+                        final callName = AppSharedDataStore.instance.capHoc == 1
+                            ? 'app.sochunhiemTH.serv.exportExcelTH.exportExcelTH'
+                            : 'app.sochunhiem.serv.exportExcelSoChuNhiem.exportExcel';
+                        final r = await VnEduV2ApiService.triggerVnEduExport(
+                          widget.getWebController(),
+                          callName: callName,
+                          extraParams: {'lop_id': _activeLopId, 'hoc_ky': _hocKy},
+                        );
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              r['ok'] == true
+                                  ? 'Đang tải Excel Sổ chủ nhiệm từ vnEdu...'
+                                  : 'Chưa xuất được Excel — hãy mở tab vnEdu trước.',
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.table_view_rounded, size: 17),
+                      label: const Text('Xuất Excel Sổ CN'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => widget.onOpenVnEduModule(
+                        VnEduV2ApiService.kModLyDoNghi,
+                        'Thống kê lý do nghỉ học',
+                      ),
+                      icon: const Icon(Icons.fact_check_outlined, size: 17),
+                      label: const Text('Lý do nghỉ học'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () async {
+                        final r = await VnEduV2ApiService.triggerVnEduExport(
+                          widget.getWebController(),
+                          callName: 'app.diemdanh.ly_so_nghi_excel',
+                          extraParams: {'lop_id': _activeLopId},
+                        );
+                        if (!mounted) return;
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          SnackBar(
+                            content: Text(
+                              r['ok'] == true
+                                  ? 'Đang tải Excel Lý do nghỉ học từ vnEdu...'
+                                  : 'Chưa xuất được Excel — hãy mở tab vnEdu trước.',
+                            ),
+                          ),
+                        );
+                      },
+                      icon: const Icon(Icons.download_rounded, size: 17),
+                      label: const Text('Excel Lý do nghỉ'),
+                    ),
                   ],
                 ),
               ],

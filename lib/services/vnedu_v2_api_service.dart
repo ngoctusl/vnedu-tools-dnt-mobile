@@ -72,6 +72,17 @@ class VnEduV2ApiService {
   static const String kModCauHinhCotDiem = 'MyDesktop.Edu.cau_hinh_cot_diem.Cau_hinh_cot_diem';
   static const String kModCopyLop = 'MyDesktop.Edu.Copy_Lop.List';
   static const String kModUyQuyenSms = 'MyDesktop.Edu.GuiSMS.Uy_Quyen';
+  static const String kModSoToChuyenMon = 'app.sotochuyenmon.main';
+  static const String kModThongKeAppVnEdu = 'app.thongkeappvnedu.main';
+  static const String kModLyDoNghi = 'app.diemdanh.ly_so_nghi';
+  static const String kModBaoCaoSll = 'app.solienlac.js.report_thanh_toan_truong';
+  static const String kModDashboardHocBa = 'app.kyso.hocba.js.dashboard_sodiemtonghop';
+  static const String kModDashboardGcntn = 'app.kyso.hocba.js.dashboard_gcntn';
+  static const String kModKetChuyenHocBa = 'app.kyso.hocba.js.ket_chuyen_file';
+  static const String kModSoHoaHocBa = 'app.sohoa_hocba.js.main';
+  static const String kModBaoLucHocDuong = 'app.baoluchocduong.main';
+  static const String kModCoSoVatChat = 'app.cosovatchat.quanlycosovatchat.main';
+  static const String kModTaiSanThietBi = 'app.taisanthietbi.main';
 
   static const String _coreBootstrapJs = r'''
 if (window.__v2CoreVer !== 6) {
@@ -974,6 +985,294 @@ const res = await window.__v2Call('app.csdl.service.queue_push_request_to_moet.p
 return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' };
 ''',
       args: {'moduleType': moduleType},
+    );
+  }
+
+  /// Tự nhận diện Điểm trường (hỗ trợ trường nhiều điểm trường lẻ như vùng cao)
+  static Future<Map<String, dynamic>> fetchDiemTruong(
+    InAppWebViewController? controller, {
+    bool force = false,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const res = await window.__v2Call('app.diemtruong.service.schoolconfig.getDiemTruongByTruongId', {}, 'GET', 7000, { force: !!force, ttlMs: 300000 });
+if (res.sessionExpired) return { ok: false, sessionExpired: true, error: res.error };
+return { ok: res.ok, items: window.__v2ExtractList(res), error: res.error || '' };
+''',
+      args: {'force': force},
+    );
+  }
+
+  /// Kích hoạt tải file Excel trực tiếp từ phiên vnEdu (Sổ CN, GAĐT, Lý do nghỉ học)
+  static Future<Map<String, dynamic>> triggerVnEduExport(
+    InAppWebViewController? controller, {
+    required String callName,
+    Map<String, dynamic> extraParams = const {},
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const ctx = window.__v2Context();
+const q = new URLSearchParams();
+q.set('call', callName);
+if (ctx.namHoc) q.set('app_nam_hoc', ctx.namHoc);
+if (ctx.truongId) q.set('truong_id', ctx.truongId);
+if (extraParams && typeof extraParams === 'object') {
+  for (const [k, v] of Object.entries(extraParams)) {
+    if (v !== null && v !== undefined && String(v).trim() !== '') {
+      q.set(k, String(v));
+    }
+  }
+}
+const url = `${ctx.origin}/v5/?${q.toString()}`;
+const a = document.createElement('a');
+a.href = url;
+a.target = '_blank';
+a.rel = 'noopener';
+document.body.appendChild(a);
+a.click();
+setTimeout(() => { try { a.remove(); } catch (_) {} }, 1500);
+return { ok: true, url };
+''',
+      args: {'callName': callName, 'extraParams': extraParams},
+    );
+  }
+
+  /// Học bạ số & Kết chuyển: danh sách ký môn phụ + kiểm tra trạng thái kết chuyển
+  static Future<Map<String, dynamic>> fetchHocBaSoStatus(
+    InAppWebViewController? controller, {
+    required int hocKy,
+    required int capHoc,
+    String lopId = '',
+    bool force = false,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const params = { hoc_ky: hocKy, cap_hoc: capHoc };
+if (lopId) params.lop_id = lopId;
+const [monPhuRes, kcRes] = await Promise.all([
+  window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', params, 'GET', 9000, { force: !!force, ttlMs: 45000 }),
+  window.__v2Call('app.kyso.serv.file.checkKetChuyen', params, 'GET', 9000, { force: !!force, ttlMs: 45000 }),
+]);
+if (monPhuRes.sessionExpired || kcRes.sessionExpired) {
+  return { ok: false, sessionExpired: true, error: monPhuRes.error || kcRes.error };
+}
+return {
+  ok: monPhuRes.ok || kcRes.ok,
+  monPhu: window.__v2ExtractList(monPhuRes),
+  ketChuyen: kcRes.data || null,
+  error: (!monPhuRes.ok && !kcRes.ok) ? (monPhuRes.error || kcRes.error || '') : '',
+};
+''',
+      args: {'hocKy': hocKy, 'capHoc': capHoc, 'lopId': lopId, 'force': force},
+    );
+  }
+
+  /// Kiểm tra chứng thư số & bản quyền ký số SmartCA / VNPT trước khi ký hàng loạt
+  static Future<Map<String, dynamic>> checkKySoCredentials(
+    InAppWebViewController? controller, {
+    bool force = false,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const [credRes, licRes] = await Promise.all([
+  window.__v2Call('app.kyso.serv.base.checkCredentials', {}, 'GET', 8000, { force: !!force, ttlMs: 60000 }),
+  window.__v2Call('app.kyso.serv.vnptplugin.getLicense', {}, 'GET', 8000, { force: !!force, ttlMs: 60000 }),
+]);
+return {
+  ok: credRes.ok || licRes.ok,
+  credentials: credRes.data || null,
+  license: licRes.data || null,
+  error: (!credRes.ok && !licRes.ok) ? (credRes.error || licRes.error || '') : '',
+};
+''',
+      args: {'force': force},
+    );
+  }
+
+  /// Mở trực tiếp trình xem file PDF/Office đã ký trong phiên vnEdu
+  static Future<Map<String, dynamic>> openSignedFileViewer(
+    InAppWebViewController? controller, {
+    required String fileId,
+    bool isHocBa = false,
+  }) {
+    final callName = isHocBa ? 'app.kyso.hocba.js.view_file' : 'app.kyso.js.view_file';
+    return triggerVnEduExport(
+      controller,
+      callName: callName,
+      extraParams: {'id': fileId, 'file_id': fileId},
+    );
+  }
+
+  /// Tổ trưởng CM / BGH: Duyệt nhanh Giáo án (GAĐT) hoặc Kế hoạch cá nhân (KHCN)
+  static Future<Map<String, dynamic>> reviewGadtOrKhcn(
+    InAppWebViewController? controller, {
+    required String kind, // 'gadt' | 'khcn'
+    required String id,
+    required bool approve,
+    String comment = '',
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const callName = kind === 'khcn' ? 'edu.khcn.doReview' : 'edu.gadt.doReview';
+const payload = {
+  id: id,
+  status: approve ? 1 : 2,
+  trang_thai: approve ? 1 : 2,
+  nhan_xet: comment || '',
+  y_kien: comment || '',
+};
+const res = await window.__v2Call(callName, payload, 'POST', 10000, { mutation: true });
+return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
+''',
+      args: {'kind': kind, 'id': id, 'approve': approve, 'comment': comment},
+    );
+  }
+
+  /// BGH: Ghi nhanh ý kiến nhận xét Lịch báo giảng (LBG)
+  static Future<Map<String, dynamic>> saveLbgBghComment(
+    InAppWebViewController? controller, {
+    required String id,
+    required String comment,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const res = await window.__v2Call('edu.lich_bao_giang.saveYkienBGH', {
+  id: id,
+  y_kien: comment,
+  nhan_xet: comment,
+}, 'POST', 10000, { mutation: true });
+return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' };
+''',
+      args: {'id': id, 'comment': comment},
+    );
+  }
+
+  /// GVCN: Xem log điểm danh thẻ từ / vân tay
+  static Future<Map<String, dynamic>> fetchAttendanceCardLogs(
+    InAppWebViewController? controller, {
+    String lopId = '',
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const params = {};
+if (lopId) params.lop_id = lopId;
+const res = await window.__v2Call('app.edu.diem_danh.diem_danh_van_tay.getDiemDanhThe', params, 'GET', 9000, { force: true });
+return { ok: res.ok, items: window.__v2ExtractList(res), error: res.error || '' };
+''',
+      args: {'lopId': lopId},
+    );
+  }
+
+  /// GVBM / GVCN: Gửi tin nhắn Sổ liên lạc (SLL) thông minh (cả lớp hoặc theo danh sách HS)
+  static Future<Map<String, dynamic>> sendSllQuickSms(
+    InAppWebViewController? controller, {
+    required String scope, // 'gvcn' | 'gvbm'
+    required List<String> studentIds,
+    required String content,
+    String lopId = '',
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const callName = scope === 'gvbm' ? 'phpviet_truong.sll_gvbm_dot_xuat' : 'phpviet_truong.sll_gvcn_gui_sms';
+const payload = {
+  lop_id: lopId || '',
+  noi_dung: content,
+  message: content,
+  hoc_sinh_ids: Array.isArray(studentIds) ? studentIds.join(',') : '',
+};
+const res = await window.__v2Call(callName, payload, 'POST', 10000, { mutation: true });
+return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
+''',
+      args: {'scope': scope, 'studentIds': studentIds, 'content': content, 'lopId': lopId},
+    );
+  }
+
+  /// GVBM: Kiểm tra trạng thái khóa từng cột điểm trong Sổ điểm
+  static Future<Map<String, dynamic>> fetchGradebookColumnLocks(
+    InAppWebViewController? controller, {
+    required int hocKy,
+    String lopId = '',
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const params = { hoc_ky: hocKy };
+if (lopId) params.lop_id = lopId;
+const res = await window.__v2Call('edu.khoa_so_diem.getKhoaTheoCot', params, 'GET', 8000, { force: true });
+return { ok: res.ok, items: window.__v2ExtractList(res), data: res.data || null, error: res.error || '' };
+''',
+      args: {'hocKy': hocKy, 'lopId': lopId},
+    );
+  }
+
+  /// GVCN: Ghi nhận nhanh Nề nếp / Khen thưởng / Kỷ luật di động
+  static Future<Map<String, dynamic>> saveQuickDisciplineOrAward(
+    InAppWebViewController? controller, {
+    required String kind, // 'ne_nep' | 'khen_thuong' | 'ky_luat'
+    required String lopId,
+    required String hocSinhId,
+    required String content,
+    int? diem,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+let callName = 'edu.ne_nep.save';
+if (kind === 'khen_thuong') callName = 'edu.khen_thuong.save';
+else if (kind === 'ky_luat') callName = 'edu.ky_luat.save';
+const payload = {
+  lop_id: lopId || '',
+  hoc_sinh_id: hocSinhId || '',
+  noi_dung: content,
+  ly_do: content,
+  ngay: new Date().toISOString().slice(0, 10),
+};
+if (diem !== null && diem !== undefined) payload.diem = diem;
+const res = await window.__v2Call(callName, payload, 'POST', 10000, { mutation: true });
+return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
+''',
+      args: {
+        'kind': kind,
+        'lopId': lopId,
+        'hocSinhId': hocSinhId,
+        'content': content,
+        'diem': diem,
+      },
+    );
+  }
+
+  /// GVCN / BGH: Xuất gói Báo ăn Bán trú (ZIP) từ vnEdu
+  static Future<Map<String, dynamic>> exportBanTruPackage(
+    InAppWebViewController? controller, {
+    String thang = '',
+  }) {
+    return triggerVnEduExport(
+      controller,
+      callName: 'app.edu.backup.xuat_bao_an.download',
+      extraParams: thang.isNotEmpty ? {'thang': thang} : const {},
+    );
+  }
+
+  /// BGH: Đồng bộ đẩy phân công giảng dạy (PCGD) lên vnEdu
+  static Future<Map<String, dynamic>> pushPcgdAssignment(
+    InAppWebViewController? controller, {
+    required Map<String, dynamic> payload,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const res = await window.__v2Call('edu.pcgd.save', payload || {}, 'POST', 10000, { mutation: true });
+return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' };
+''',
+      args: {'payload': payload},
     );
   }
 }

@@ -582,6 +582,8 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                   ),
                 if (_store.soKetMissingCount > 0)
                   _infoRow('Sơ kết GVCN', 'Còn thiếu ${_store.soKetMissingCount} tuần chưa chốt', cs),
+                if (_store.diemTruongList.isNotEmpty)
+                  _infoRow('Điểm trường', '${_store.diemTruongList.length} điểm trường đã nhận diện', cs),
               ],
             ),
           ),
