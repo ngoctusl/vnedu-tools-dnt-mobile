@@ -4,6 +4,7 @@ import '../models/report_builder_models.dart';
 import 'legal_standards_service.dart';
 import '../models/timetable_builder_models.dart';
 import 'account_vault_service.dart';
+import 'app_shared_data_store.dart';
 import 'extension_storage_service.dart';
 import 'offline_cache_service.dart';
 import 'timetable_solver_service.dart';
@@ -921,8 +922,15 @@ class ReportDataAggregator {
       }
     } catch (_) {}
 
-    // 4. Tên GV fallback từ AccountVaultService
-    String teacherName = dashboard.teacherName.trim();
+    // 4. Đồng bộ ưu tiên từ Kho dữ liệu chung (AppSharedDataStore)
+    await AppSharedDataStore.instance.loadPrefs();
+    final sharedStore = AppSharedDataStore.instance;
+    if (sharedStore.effectiveSchoolName.isNotEmpty) {
+      schoolName = sharedStore.effectiveSchoolName;
+    }
+    String teacherName = sharedStore.effectiveTeacherName.isNotEmpty
+        ? sharedStore.effectiveTeacherName
+        : dashboard.teacherName.trim();
     if (teacherName.isEmpty) {
       try {
         final accs = await AccountVaultService().loadAccounts();
@@ -936,19 +944,24 @@ class ReportDataAggregator {
     final defaultYear = now.month >= 8
         ? '${now.year} - ${now.year + 1}'
         : '${now.year - 1} - ${now.year}';
-    final schoolYear = dashboard.schoolYear.trim().isNotEmpty
-        ? dashboard.schoolYear.trim()
-        : defaultYear;
-    final hocKy = dashboard.hocKy == '2' ? 'Học kỳ II' : 'Học kỳ I';
+    final schoolYear = sharedStore.namHoc.trim().isNotEmpty
+        ? sharedStore.namHoc.trim()
+        : (dashboard.schoolYear.trim().isNotEmpty ? dashboard.schoolYear.trim() : defaultYear);
+    final hocKy = sharedStore.hocKyLabel;
 
     final rawSchool = schoolName;
     final cleanSchool = _cleanSchoolName(rawSchool);
-    final detectedPlace = _extractPlaceFromSchoolName(rawSchool);
-    final teacherDepartment = _resolveTeacherDepartment(
+    final detectedPlace = sharedStore.placeName.trim().isNotEmpty
+        ? sharedStore.placeName.trim()
+        : _extractPlaceFromSchoolName(rawSchool);
+    final resolvedDept = _resolveTeacherDepartment(
       teacherName: teacherName,
       salaryStaff: salaryStaff,
       latestTkb: latestTkb,
     );
+    final teacherDepartment = sharedStore.effectiveDepartment.isNotEmpty
+        ? sharedStore.effectiveDepartment
+        : resolvedDept;
 
     return ReportAppSnapshot(
       schoolName: cleanSchool,

@@ -8,6 +8,7 @@ import 'widgets/utility_layouts_v3.dart';
 import 'services/account_vault_service.dart';
 import 'services/auto_activity_log_service.dart';
 import 'services/hidden_reminders_service.dart';
+import 'services/app_shared_data_store.dart';
 
 final InAppLocalhostServer localExtensionServer = InAppLocalhostServer(
   port: 8765,
@@ -283,6 +284,7 @@ Future<void> main() async {
       appUtilityLayoutNotifier.value = savedLayout;
     }
     await HiddenRemindersService.instance.load();
+    await AppSharedDataStore.instance.loadPrefs();
   } catch (_) {}
 
   SystemChrome.setSystemUIOverlayStyle(

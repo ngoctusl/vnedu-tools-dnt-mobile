@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../services/vnedu_v2_api_service.dart';
+import '../services/app_shared_data_store.dart';
 
 /// Trợ lý GVCN 2.1 (Gói GVCN — 100% API xác thực + mở nhanh phân hệ vnEdu):
 /// - Tab 1: Chốt Rèn luyện / Hạnh kiểm & Nhận xét Học bạ chuẩn TT 22 (gom nhận xét GVBM)
@@ -64,10 +65,24 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     'Tuần này em thực hiện tốt nề nếp và tích cực phát biểu xây dựng bài. Gia đình tiếp tục động viên em.',
   ];
 
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_hocKy != st.hocKy) {
+      setState(() => _hocKy = st.hocKy);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 4, vsync: this);
+    _hocKy = AppSharedDataStore.instance.hocKy;
+    if (AppSharedDataStore.instance.activeHomeroomLopId.isNotEmpty) {
+      _activeLopId = AppSharedDataStore.instance.activeHomeroomLopId;
+      _activeLopName = AppSharedDataStore.instance.activeHomeroomLopName;
+    }
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
   }
 
   @override
@@ -82,6 +97,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _tabCtrl.dispose();
     _sllCtrl.dispose();
     super.dispose();
@@ -124,6 +140,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
       _banTru = _asMaps(res['banTru']);
       _sucKhoe = _asMaps(res['sucKhoe']);
     });
+    AppSharedDataStore.instance.ingestGvcnHomeroom(res);
   }
 
   Future<void> _copyMealReport() async {
@@ -350,6 +367,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
                       onChanged: (v) {
                         if (v != null) {
                           setState(() => _hocKy = v);
+                          AppSharedDataStore.instance.setHocKy(v);
                           _loadHomeroom(force: true);
                         }
                       },
@@ -374,6 +392,9 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
                     onChanged: (v) {
                       if (v != null && v != _activeLopId) {
                         setState(() => _activeLopId = v);
+                        final matched = _lopCnList.where((l) => (l['lop_id'] ?? l['id'] ?? '').toString() == v).toList();
+                        final lname = matched.isNotEmpty ? (matched.first['ten_lop'] ?? matched.first['name'] ?? '').toString() : '';
+                        AppSharedDataStore.instance.setActiveHomeroomClass(v, lname);
                         _loadHomeroom(force: true, lopId: v);
                       }
                     },

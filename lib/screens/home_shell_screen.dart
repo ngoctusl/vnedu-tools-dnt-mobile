@@ -43,6 +43,7 @@ import 'bgh_dashboard_screen.dart';
 import 'school_info_hub_screen.dart';
 import '../services/vip_feature_gate.dart';
 import '../services/vnedu_v2_api_service.dart';
+import '../services/app_shared_data_store.dart';
 import 'giao_an_screen.dart';
 import 'khdh_lbg_screen.dart';
 import '../services/daily_reminder_service.dart';
@@ -501,11 +502,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': '__native_school_info',
       'tier': 'free',
-      'icon': Icons.calendar_month_rounded,
+      'icon': Icons.hub_rounded,
       'color': Color(0xFF10B981),
-      'title': 'Lịch tuần & Văn bản',
-      'navLabel': 'Lịch tuần',
-      'sub': 'Lịch công tác tuần, công văn, bảng tin & hồ sơ',
+      'title': 'Kho dữ liệu & Hồ sơ',
+      'navLabel': 'Kho chung',
+      'sub': 'Ngữ cảnh chung toàn app, hồ sơ GV, lịch tuần & công văn',
     },
   ];
 
@@ -3023,6 +3024,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       );
       if (res['ok'] == true) {
         _hasAutoDetectedRolesThisSession = true;
+        AppSharedDataStore.instance.ingestRoleDetection(res);
+        OfflineCacheService().loadDashboard().then((d) => AppSharedDataStore.instance.ingestOfflineDashboard(d)).catchError((_) {});
         if (mounted) {
           setState(() => _detectedVnEduRoles = res);
         } else {

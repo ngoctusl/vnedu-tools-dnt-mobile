@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../services/vnedu_v2_api_service.dart';
+import '../services/app_shared_data_store.dart';
 
 /// Trung tâm Điều hành BGH & Tổ CM 2.1 (Gói BGH — gộp Tổ trưởng/Tổ phó + BGH + Admin trường):
 /// - 100% API xác thực nguyên văn trên vnEdu v5 + cầu mở nhanh 1 chạm các phân hệ ExtJS
@@ -55,10 +56,24 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   final TextEditingController _logSearchCtrl = TextEditingController();
   final TextEditingController _restoreHsIdCtrl = TextEditingController();
 
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_hocKy != st.hocKy || _capHoc != st.capHoc) {
+      setState(() {
+        _hocKy = st.hocKy;
+        _capHoc = st.capHoc;
+      });
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 5, vsync: this);
+    _hocKy = AppSharedDataStore.instance.hocKy;
+    _capHoc = AppSharedDataStore.instance.capHoc;
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
   }
 
   @override
@@ -73,6 +88,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _tabCtrl.dispose();
     _logSearchCtrl.dispose();
     _restoreHsIdCtrl.dispose();
@@ -89,10 +105,13 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       _loading = true;
       _error = null;
     });
+    final st = AppSharedDataStore.instance;
     final res = await VnEduV2ApiService.fetchBghSchoolDashboard(
       widget.getWebController(),
       hocKy: _hocKy,
       capHoc: _capHoc,
+      tuTuan: st.tuTuan,
+      denTuan: st.denTuan,
       force: force,
     );
     if (!mounted) return;
@@ -117,6 +136,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       _tt25 = res['tt25'];
       _ketChuyen = res['ketChuyen'];
     });
+    AppSharedDataStore.instance.ingestBghDashboard(res);
   }
 
   Future<void> _copyListZalo(String header, List<Map<String, dynamic>> rows) async {
@@ -359,6 +379,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                       onChanged: (v) {
                         if (v != null) {
                           setState(() => _capHoc = v);
+                          AppSharedDataStore.instance.setCapHoc(v);
                           _loadDashboard(force: true);
                         }
                       },
@@ -374,6 +395,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                       onChanged: (v) {
                         if (v != null) {
                           setState(() => _hocKy = v);
+                          AppSharedDataStore.instance.setHocKy(v);
                           _loadDashboard(force: true);
                         }
                       },

@@ -681,6 +681,7 @@ return {
   static Future<Map<String, dynamic>> fetchGvbmGradeAudit(
     InAppWebViewController? controller, {
     int hocKy = 1,
+    int? capHoc,
     bool force = false,
   }) {
     return _runJs(
@@ -689,12 +690,12 @@ return {
 const ctx = window.__v2Context();
 const gvId = await window.__v2EnsureGvId(ctx);
 const opts = { force: !!force, ttlMs: 60000 };
-const capHoc = ctx.capHoc || '2';
+const ch = String(capHoc || ctx.capHoc || '2');
 const [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes] = await window.__v2Pool([
-  () => window.__v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: capHoc }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: capHoc, start: 0, limit: 100 }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: capHoc, start: 0, limit: 100 }, 'GET', 7000, opts),
-  () => window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: capHoc, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
   () => window.__v2Call('edu.khcn.checkRole', { gv_id: gvId }, 'GET', 5000, opts),
 ], 4);
 const expired = [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes].find(r => r && r.sessionExpired);
@@ -710,7 +711,7 @@ return {
   khcnRole: khcnRoleRes.data,
 };
 ''',
-      args: {'hocKy': hocKy, 'force': force},
+      args: {'hocKy': hocKy, 'capHoc': capHoc ?? 0, 'force': force},
     );
   }
 
@@ -834,6 +835,8 @@ return { ok: hkRes.ok || nxRes.ok, hkOk: hkRes.ok, nxOk: nxRes.ok, hbOk: hbRes ?
     InAppWebViewController? controller, {
     int hocKy = 1,
     int capHoc = 2,
+    int? tuTuan,
+    int? denTuan,
     bool force = false,
   }) {
     return _runJs(
@@ -842,8 +845,8 @@ return { ok: hkRes.ok || nxRes.ok, hkOk: hkRes.ok, nxOk: nxRes.ok, hbOk: hbRes ?
 const ctx = window.__v2Context();
 const gvId = await window.__v2EnsureGvId(ctx);
 const ch = String(capHoc || ctx.capHoc || '2');
-const tuTuan = hocKy === 2 ? 19 : 1;
-const denTuan = hocKy === 2 ? 35 : 18;
+const fromW = (tuTuan && tuTuan > 0) ? tuTuan : (hocKy === 2 ? 19 : 1);
+const toW = (denTuan && denTuan >= fromW) ? denTuan : (hocKy === 2 ? 35 : 18);
 const opts = { force: !!force, ttlMs: 60000 };
 const [
   tkDiemRes, gsGvRes, gaHtRes, gaTtRes, dsGvTbmRes,
@@ -851,8 +854,8 @@ const [
 ] = await window.__v2Pool([
   () => window.__v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
   () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.gadt.tongquanht', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, tu_tuan: tuTuan, den_tuan: denTuan }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, tu_tuan: tuTuan, den_tuan: denTuan, gv_id: gvId }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.gadt.tongquanht', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, tu_tuan: fromW, den_tuan: toW }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, tu_tuan: fromW, den_tuan: toW, gv_id: gvId }, 'GET', 7000, opts),
   () => window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, cap_hoc: ch, gv_id: gvId, start: 0, limit: 100 }, 'GET', 7000, opts),
   () => window.__v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: gvId, cap_hoc: ch }, 'GET', 7000, opts),
   () => window.__v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 60 }, 'GET', 7000, opts),
@@ -876,7 +879,7 @@ return {
   ketChuyen: kcRes.data,
 };
 ''',
-      args: {'hocKy': hocKy, 'capHoc': capHoc, 'force': force},
+      args: {'hocKy': hocKy, 'capHoc': capHoc, 'tuTuan': tuTuan ?? 0, 'denTuan': denTuan ?? 0, 'force': force},
     );
   }
 

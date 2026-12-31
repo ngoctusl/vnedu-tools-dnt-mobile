@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../services/vnedu_v2_api_service.dart';
+import '../services/app_shared_data_store.dart';
 
 /// Trung tâm GVBM 2.1 (Gói GVBM — 100% API xác thực + mở nhanh phân hệ vnEdu):
 /// - Tab 1: Quét thiếu điểm, Lớp/Môn giảng dạy & Giám sát điểm GV
@@ -50,10 +51,20 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     'Em cần tập trung nghe giảng hơn trong giờ học và ghi chép bài đầy đủ.',
   ];
 
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final st = AppSharedDataStore.instance;
+    if (_hocKy != st.hocKy) {
+      setState(() => _hocKy = st.hocKy);
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 3, vsync: this);
+    _hocKy = AppSharedDataStore.instance.hocKy;
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
   }
 
   @override
@@ -68,6 +79,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
 
   @override
   void dispose() {
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _tabCtrl.dispose();
     _sllCtrl.dispose();
     super.dispose();
@@ -86,6 +98,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     final res = await VnEduV2ApiService.fetchGvbmGradeAudit(
       widget.getWebController(),
       hocKy: _hocKy,
+      capHoc: AppSharedDataStore.instance.capHoc,
       force: force,
     );
     if (!mounted) return;
@@ -109,6 +122,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
         _selectedLopId = (lops.first['lop_id'] ?? lops.first['id'] ?? '').toString();
       }
     });
+    AppSharedDataStore.instance.ingestGvbmAudit(res);
   }
 
   Future<void> _copyMissingGrades() async {
@@ -242,6 +256,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                       onChanged: (v) {
                         if (v != null) {
                           setState(() => _hocKy = v);
+                          AppSharedDataStore.instance.setHocKy(v);
                           _loadGradeAudit(force: true);
                         }
                       },
