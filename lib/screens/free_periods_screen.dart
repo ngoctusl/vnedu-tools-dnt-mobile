@@ -1104,6 +1104,8 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
                 if (m.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   _buildSessionSection(
+                    className: name,
+                    sessionLabel: 'Buổi sáng',
                     title: 'Buổi sáng (${m.length})',
                     icon: Icons.wb_sunny_rounded,
                     accent: const Color(0xFFF59E0B),
@@ -1114,6 +1116,8 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
                 if (a.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   _buildSessionSection(
+                    className: name,
+                    sessionLabel: 'Buổi chiều',
                     title: 'Buổi chiều (${a.length})',
                     icon: Icons.nights_stay_rounded,
                     accent: const Color(0xFF818CF8),
@@ -1130,19 +1134,34 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
   }
 
   Widget _buildSessionSection({
+    required String className,
+    required String sessionLabel,
     required String title,
     required IconData icon,
     required Color accent,
     required List<Map<String, dynamic>> slots,
     required bool isDark,
   }) {
-    // Group by thu
-    final byThu = <int, List<Map<String, dynamic>>>{};
+    final slotMap = <String, Map<String, dynamic>>{};
+    int maxTiet = 5;
     for (final s in slots) {
       final thu = (s['thu'] as num?)?.toInt() ?? 0;
-      byThu.putIfAbsent(thu, () => []).add(s);
+      final tiet = (s['tiet'] as num?)?.toInt() ?? 0;
+      if (thu >= 2 && thu <= 7 && tiet >= 1) {
+        slotMap['$thu-$tiet'] = s;
+        if (tiet > maxTiet) maxTiet = tiet;
+      }
     }
-    final sortedDays = byThu.keys.toList()..sort();
+    final days = _selectedThu > 0 ? [_selectedThu] : const [2, 3, 4, 5, 6, 7];
+    final gridBorder = isDark
+        ? Colors.white.withValues(alpha: 0.10)
+        : Colors.black.withValues(alpha: 0.10);
+    final headerBg = isDark
+        ? Colors.white.withValues(alpha: 0.05)
+        : Colors.black.withValues(alpha: 0.035);
+    final mutedText = isDark
+        ? const Color(0xFF64748B)
+        : const Color(0xFF94A3B8);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1161,47 +1180,177 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
             ),
           ],
         ),
-        const SizedBox(height: 5),
-        Wrap(
-          spacing: 6,
-          runSpacing: 6,
-          children: [
-            for (final d in sortedDays)
-              for (final s in byThu[d]!) _buildSlotPill(d, s, isDark),
-          ],
+        const SizedBox(height: 6),
+        Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(10),
+            border: Border.all(color: gridBorder),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: Column(
+            children: [
+              // Hàng tiêu đề Thứ (T2 -> T7)
+              Container(
+                color: headerBg,
+                padding: const EdgeInsets.symmetric(vertical: 5),
+                child: Row(
+                  children: [
+                    SizedBox(
+                      width: 36,
+                      child: Text(
+                        'Tiết',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: mutedText,
+                        ),
+                      ),
+                    ),
+                    for (final d in days)
+                      Expanded(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              'T$d',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: isDark
+                                    ? const Color(0xFFE2E8F0)
+                                    : const Color(0xFF1E293B),
+                              ),
+                            ),
+                            if ((_dayDates['$d'] ?? '').isNotEmpty)
+                              Text(
+                                _dayDates['$d']!.length >= 5
+                                    ? _dayDates['$d']!.substring(0, 5)
+                                    : _dayDates['$d']!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 9,
+                                  color: mutedText,
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              // 5 hàng Tiết (Tiết 1 -> Tiết 5) xếp đủ ô theo tuần
+              for (int t = 1; t <= maxTiet; t++)
+                Container(
+                  decoration: BoxDecoration(
+                    border: Border(
+                      top: BorderSide(color: gridBorder),
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      SizedBox(
+                        width: 36,
+                        child: Text(
+                          'T$t',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.w700,
+                            color: mutedText,
+                          ),
+                        ),
+                      ),
+                      for (final d in days)
+                        Expanded(
+                          child: _buildWeekGridCell(
+                            className: className,
+                            sessionLabel: sessionLabel,
+                            thu: d,
+                            tiet: t,
+                            slot: slotMap['$d-$t'],
+                            isDark: isDark,
+                            gridBorder: gridBorder,
+                            mutedText: mutedText,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
         ),
       ],
     );
   }
 
-  Widget _buildSlotPill(int thu, Map<String, dynamic> s, bool isDark) {
-    final tiet = (s['tiet'] as num?)?.toInt() ?? 0;
-    final isNghi = s['status'] == 'nghi';
-    final mon = '${s['mon'] ?? ''}'.trim();
-    final reason = '${s['reason'] ?? ''}'.trim();
-    final color = isNghi ? const Color(0xFFEF4444) : const Color(0xFF0EA5E9);
-
-    final label = isNghi
-        ? (mon.isNotEmpty ? 'T$thu • Tiết $tiet (Nghỉ: $mon)' : 'T$thu • Tiết $tiet (Nghỉ)')
-        : 'T$thu • Tiết $tiet';
-
-    return Tooltip(
-      message: reason.isNotEmpty ? reason : (isNghi ? 'LBG trạng thái nghỉ' : 'Chưa có GV lên LBG'),
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+  Widget _buildWeekGridCell({
+    required String className,
+    required String sessionLabel,
+    required int thu,
+    required int tiet,
+    required Map<String, dynamic>? slot,
+    required bool isDark,
+    required Color gridBorder,
+    required Color mutedText,
+  }) {
+    if (slot == null) {
+      return Container(
+        height: 30,
+        alignment: Alignment.center,
         decoration: BoxDecoration(
-          color: color.withValues(alpha: isDark ? 0.18 : 0.1),
-          borderRadius: BorderRadius.circular(8),
-          border: Border.all(color: color.withValues(alpha: 0.45)),
+          border: Border(left: BorderSide(color: gridBorder)),
         ),
         child: Text(
-          label,
+          '·',
           style: TextStyle(
-            fontSize: 11.5,
-            fontWeight: FontWeight.w600,
-            color: isNghi
-                ? (isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C))
-                : (isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1)),
+            fontSize: 14,
+            fontWeight: FontWeight.w700,
+            color: mutedText.withValues(alpha: 0.55),
+          ),
+        ),
+      );
+    }
+
+    final isNghi = slot['status'] == 'nghi';
+    final mon = '${slot['mon'] ?? ''}'.trim();
+    final reason = '${slot['reason'] ?? ''}'.trim();
+    final color = isNghi ? const Color(0xFFEF4444) : const Color(0xFF0EA5E9);
+    final detail = isNghi
+        ? 'Lớp $className • $sessionLabel • T$thu - Tiết $tiet: GV nghỉ${mon.isNotEmpty ? " ($mon)" : ""}${reason.isNotEmpty ? " — $reason" : ""}'
+        : 'Lớp $className • $sessionLabel • T$thu - Tiết $tiet: Chưa lên LBG';
+
+    return Container(
+      height: 30,
+      padding: const EdgeInsets.all(2.5),
+      decoration: BoxDecoration(
+        border: Border(left: BorderSide(color: gridBorder)),
+      ),
+      child: Tooltip(
+        message: detail,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(6),
+          onTap: () => _showSnack(detail),
+          child: Container(
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: isDark ? 0.22 : 0.13),
+              borderRadius: BorderRadius.circular(6),
+              border: Border.all(color: color.withValues(alpha: 0.55)),
+            ),
+            child: Text(
+              isNghi ? 'Nghỉ' : 'Trống',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: isNghi
+                    ? (isDark ? const Color(0xFFFCA5A5) : const Color(0xFFB91C1C))
+                    : (isDark ? const Color(0xFF7DD3FC) : const Color(0xFF0369A1)),
+              ),
+            ),
           ),
         ),
       ),
