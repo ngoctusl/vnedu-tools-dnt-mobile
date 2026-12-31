@@ -10,12 +10,14 @@ class KySoSoDiemScreen extends StatefulWidget {
     Map<String, dynamic> payload,
   ) onBridgeCall;
   final VoidCallback onOpenVnEduWeb;
+  final VoidCallback? onOpenSdbStats;
   final int openTrigger;
 
   const KySoSoDiemScreen({
     super.key,
     required this.onBridgeCall,
     required this.onOpenVnEduWeb,
+    this.onOpenSdbStats,
     this.openTrigger = 0,
   });
 
@@ -1075,6 +1077,23 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                       label: const Text('Làm mới', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
                     ),
                   ),
+                  if (widget.onOpenSdbStats != null) ...[
+                    const SizedBox(width: 8),
+                    Tooltip(
+                      message: 'Thống kê SĐB & thừa giờ',
+                      child: OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                          minimumSize: const Size(42, 38),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                        onPressed: widget.onOpenSdbStats,
+                        child: const Icon(Icons.bar_chart_rounded, size: 19),
+                      ),
+                    ),
+                  ],
                 ],
               ),
               const SizedBox(height: 8),

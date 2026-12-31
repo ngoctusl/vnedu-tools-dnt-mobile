@@ -41,7 +41,7 @@ class VipFeatureGate {
         'Tự động đăng nhập vnEdu WebView & lưu nhiều tài khoản',
         'Xem Thời khóa biểu cá nhân, chuông nhắc tiết & nhắc việc',
         'Tra cứu nhanh học sinh, SĐT phụ huynh & thông báo mới',
-        'Nhật ký tác vụ tự động & thông tin phiên hệ thống',
+        'Lương & Chế độ (hạng bậc, thâm niên), Kho dữ liệu & Nhật ký tự động',
       ],
     ),
     VipTierOverview(
@@ -69,7 +69,7 @@ class VipFeatureGate {
       icon: Icons.school_rounded,
       highlights: [
         'Trợ lý GVCN 2.0: Chốt Rèn luyện & Nhận xét Học bạ 1 chạm (TT 22)',
-        'Sổ Nề nếp – Khen thưởng – Kỷ luật & gửi SLL báo vắng 1 chạm',
+        'Học bạ số & Kết chuyển, SLL thông minh, Nề nếp/KT-KL & Tạo báo cáo NĐ 30',
         'Điểm danh lớp nhanh, Đếm học sinh AI & Sơ kết GVCN tuần',
         'Quản lý Lớp, cập nhật hồ sơ & ghép ảnh thẻ học sinh AI',
       ],
@@ -86,7 +86,7 @@ class VipFeatureGate {
         'Dashboard Giám sát tiến độ nhập điểm & duyệt giáo án toàn trường',
         'Phê duyệt nhanh Sổ chủ nhiệm, Giáo án tổ/trường, KHCN & Đổi tên HS',
         'Công tắc Khóa/Mở sổ điểm – điểm danh – hạnh kiểm & Nhật ký cứu hộ',
-        'Xếp TKB thông minh (đồng bộ PCGD), Coi thi, Báo cáo NĐ 30 & Lương',
+        'Xếp TKB thông minh (đồng bộ PCGD), Xếp lịch coi thi & Tiết trống/Dạy thay',
       ],
     ),
   ];

@@ -257,6 +257,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': '__tab_vnedu',
       'tier': 'free',
+      'hideInGrid': true,
       'icon': Icons.public_rounded,
       'color': Color(0xFF0068B7),
       'title': 'vnEdu Web',
@@ -266,6 +267,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': '__tab_tkb',
       'tier': 'free',
+      'hideInGrid': true,
       'icon': Icons.calendar_view_day_rounded,
       'color': Color(0xFF0284C7),
       'title': 'Thời khóa biểu',
@@ -275,6 +277,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': '__tab_alerts',
       'tier': 'free',
+      'hideInGrid': true,
       'icon': Icons.notifications_active_rounded,
       'color': Color(0xFFF37021),
       'title': 'Thông báo',
@@ -284,6 +287,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': '__tab_search',
       'tier': 'free',
+      'hideInGrid': true,
       'icon': Icons.person_search_rounded,
       'color': Color(0xFF0D9488),
       'title': 'Tra cứu học sinh',
@@ -293,6 +297,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': '__tab_settings',
       'tier': 'free',
+      'hideInGrid': true,
       'icon': Icons.settings_rounded,
       'color': Color(0xFF64748B),
       'title': 'Cài đặt',
@@ -304,13 +309,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'tier': 'vip1',
       'icon': Icons.verified_rounded,
       'color': Color(0xFF059669),
-      'title': 'Sổ đầu bài',
+      'title': 'Sổ đầu bài & Ký số',
       'navLabel': 'SĐB',
-      'sub': 'Ký số SmartCA & ghi tiết',
+      'sub': 'Ký số SmartCA, ghi tiết & thống kê SĐB',
     },
     {
       'id': 'lbg',
       'tier': 'vip1',
+      'hideInGrid': true,
       'icon': Icons.event_note_rounded,
       'color': Color(0xFFF37021),
       'title': 'Xuất Lịch báo giảng',
@@ -360,7 +366,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_report_builder',
-      'tier': 'vip3',
+      'tier': 'vip2',
       'icon': Icons.description_rounded,
       'color': Color(0xFFD97706),
       'title': 'Tạo báo cáo',
@@ -392,7 +398,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'color': Color(0xFFEA580C),
       'title': 'Trợ lý GVCN 2.0',
       'navLabel': 'GVCN 2.0',
-      'sub': 'Hạnh kiểm & Học bạ, Nề nếp, SLL, Bán trú & Y tế',
+      'sub': 'Hạnh kiểm & Học bạ TT22, Bán trú, Y tế & Sổ CN Excel',
     },
     {
       'id': '__native_hocba_sll_hub',
@@ -401,7 +407,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'color': Color(0xFF0D9488),
       'title': 'Học bạ số & SLL',
       'navLabel': 'Học bạ–SLL',
-      'sub': 'Học bạ số, Kết chuyển, SLL thông minh & Nề nếp',
+      'sub': 'Học bạ số & Kết chuyển, SLL thông minh, Nề nếp & Báo ăn',
     },
     {
       'id': '__native_bgh_dashboard',
@@ -434,11 +440,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'icon': Icons.edit_calendar_rounded,
       'color': Color(0xFF0068B7),
       'title': 'Lịch báo giảng',
-      'sub': 'Tạo tuần mới & sửa LBG',
+      'sub': 'Tạo tuần mới, sửa, ký số & xuất LBG',
     },
     {
       'id': 'sdb',
       'tier': 'vip1',
+      'hideInGrid': true,
       'icon': Icons.library_books_rounded,
       'color': Color(0xFF0284C7),
       'title': 'Thống kê SĐB',
@@ -454,7 +461,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_salary_allowance',
-      'tier': 'vip3',
+      'tier': 'free',
       'icon': Icons.account_balance_wallet_rounded,
       'color': Color(0xFF059669),
       'title': 'Lương & Chế độ',
@@ -464,6 +471,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': 'daythay',
       'tier': 'vip3',
+      'hideInGrid': true,
       'icon': Icons.swap_horiz_rounded,
       'color': Color(0xFFEA580C),
       'title': 'Tìm GV dạy thay',
@@ -474,8 +482,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'tier': 'vip3',
       'icon': Icons.event_available_rounded,
       'color': Color(0xFF0D9488),
-      'title': 'Tìm tiết trống',
-      'sub': 'Trống LBG & GV nghỉ',
+      'title': 'Tiết trống & Dạy thay',
+      'navLabel': 'Tiết trống',
+      'sub': 'Tìm GV trống tiết theo LBG & dạy thay',
     },
     {
       'id': '__native_daily_reminder',
@@ -504,6 +513,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     {
       'id': 'info',
       'tier': 'free',
+      'hideInGrid': true,
       'icon': Icons.info_rounded,
       'color': Color(0xFF0EA5E9),
       'title': 'Thông tin hệ thống',
@@ -636,7 +646,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   }
 
   Future<void> _openCustomizeUtilitiesSheet({int? onlyMode}) async {
-    final ordered = _orderedAppFeatures();
+    final ordered = _orderedAppFeatures()
+        .where((f) =>
+            f['hideInGrid'] != true ||
+            (f['id'] as String).startsWith('__tab_'))
+        .toList();
     final localOrder = ordered.map((f) => f['id'] as String).toList();
     final localFavs = List<String>.from(_favFeatureIds);
     final localHidden = Set<String>.from(_hiddenFeatureIds);
@@ -4712,7 +4726,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       children: [
         ...(() {
-          final ordered = _orderedAppFeatures();
+          final ordered = _orderedAppFeatures()
+              .where((f) => f['hideInGrid'] != true)
+              .toList();
           final visible = ordered
               .where((f) => !_hiddenFeatureIds.contains(f['id'] as String))
               .toList();
@@ -7043,6 +7059,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               openTrigger: _kySoOpenTrigger,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
+              onOpenSdbStats: () => _openAppFeature('sdb', 'Thống kê SĐB'),
             ),
 
             // 9: Nhắc nhở hàng ngày (Chuẩn bị đi trường & GVCN)

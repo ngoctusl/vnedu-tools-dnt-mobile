@@ -626,6 +626,7 @@ if (finalTtcm) {
 if (finalGvcn) {
   addSug('__native_diem_danh');
   addSug('__native_gvcn_hub');
+  addSug('__native_hocba_sll_hub');
   addSug('__native_lop_va_anh');
   addSug('__native_student_count');
 }
