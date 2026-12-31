@@ -4169,7 +4169,7 @@ details.section,
 
 /* Single-row Auto Mode Dropdown + Time Input */
 #tab-autosign .sdb-automode-row {
-  display: flex !important;
+  display: flex;
   align-items: center !important;
   gap: 8px !important;
   margin-bottom: 10px !important;
@@ -4205,7 +4205,7 @@ details.section,
 
 /* Single-row Compact Action Buttons (Ký SĐB + Xem trước + conditional Dừng) */
 #tab-autosign .sdb-action-inline-row {
-  display: flex !important;
+  display: flex;
   align-items: center !important;
   gap: 8px !important;
 }

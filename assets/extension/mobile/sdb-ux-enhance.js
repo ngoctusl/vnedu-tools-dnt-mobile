@@ -74,8 +74,22 @@
       if (timeInput) {
         timeInput.style.display = isAfterLesson ? 'none' : 'inline-flex';
       }
+      const manualRow = tab.querySelector('.sdb-action-inline-row');
+      const pvBox = $('sdbPreviewBox');
       if (modeRow) {
-        modeRow.classList.toggle('is-dimmed', !isAutoOn);
+        modeRow.style.display = isAutoOn ? 'flex' : 'none';
+        modeRow.classList.remove('is-dimmed');
+      }
+      if (manualRow) {
+        manualRow.style.display = isAutoOn ? 'none' : 'flex';
+      }
+      if (isAutoOn && pvBox) {
+        pvBox.style.display = 'none';
+      }
+      const signBtnNow = $('runApiSignBtn');
+      if (signBtnNow && !isAutoOn && !signBtnNow.textContent.includes('Đang ký')) {
+        signBtnNow.disabled = false;
+        signBtnNow.style.opacity = '1';
       }
       if (masterSub) {
         if (!isAutoOn) {

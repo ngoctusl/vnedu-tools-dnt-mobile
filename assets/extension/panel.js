@@ -384,7 +384,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     function updateAutoSignUIState(isRunning) {
         const autoSignOn = Boolean(autoSignOnLoadChk && autoSignOnLoadChk.checked);
-        if (runApiSignBtn) { runApiSignBtn.disabled = Boolean(isRunning) || autoSignOn; runApiSignBtn.style.opacity = (Boolean(isRunning) || autoSignOn) ? '0.55' : '1'; runApiSignBtn.textContent = isRunning ? '⏳ Đang ký...' : '⚡ Ký SĐB'; }
+        if (runApiSignBtn) { runApiSignBtn.disabled = Boolean(isRunning); runApiSignBtn.style.opacity = Boolean(isRunning) ? '0.55' : '1'; runApiSignBtn.textContent = isRunning ? '⏳ Đang ký...' : '⚡ Ký SĐB'; }
         if (runningDot) runningDot.classList.toggle('visible', isRunning);
         [runBtn, statsBtn].forEach(btn => {
             if (btn) btn.disabled = isRunning;
