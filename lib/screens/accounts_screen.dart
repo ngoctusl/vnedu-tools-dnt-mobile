@@ -781,6 +781,9 @@ class _AccountsScreenState extends State<AccountsScreen>
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
       children: [
+        // 0. NỔI BẬT TRÊN CÙNG: GÓI VIP & VAI TRÒ VNEDU
+        _buildVipRolesAndMatrixCard(cs),
+        const SizedBox(height: 12),
         // 1. TÀI KHOẢN & ĐĂNG NHẬP VNEDU
         Card(
           clipBehavior: Clip.antiAlias,
@@ -3405,7 +3408,6 @@ class _AccountsScreenState extends State<AccountsScreen>
             ),
           ),
         ),
-        _buildVipRolesAndMatrixCard(cs),
         _buildAdminApiScannerCard(cs),
         const SizedBox(height: 12),
         Center(
@@ -3501,7 +3503,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v3.1.006)',
+                'Bảng quyền lợi 4 gói VIP (v3.1.007)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),
@@ -3595,6 +3597,7 @@ class _AccountsScreenState extends State<AccountsScreen>
   }
 
   Widget _buildVipRolesAndMatrixCard(ColorScheme cs) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
     final res = _detectedRolesResult;
     final rawRoleList = (res?['shortRoles'] is List && (res!['shortRoles'] as List).isNotEmpty)
         ? (res['shortRoles'] as List)
@@ -3603,54 +3606,121 @@ class _AccountsScreenState extends State<AccountsScreen>
     final recTier = (res?['recommendedTier'] ?? '').toString().toUpperCase();
     final err = (res?['ok'] == false) ? (res?['error'] ?? '').toString() : '';
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        const SizedBox(height: 12),
-        Card(
-          elevation: 0,
-          shape: RoundedRectangleBorder(
-            borderRadius: BorderRadius.circular(16),
-            side: BorderSide(color: cs.primary.withValues(alpha: 0.35)),
+    return ValueListenableBuilder<String>(
+      valueListenable: appVipThemeNotifier,
+      builder: (context, activeTier, _) {
+        final activeBadge = VipFeatureGate.badgeForUtilityTier(activeTier);
+        final activeLabel = (activeBadge == 'ADMIN' || activeBadge == 'FREE')
+            ? activeBadge
+            : 'VIP $activeBadge';
+        return Container(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: isDark
+                  ? [
+                      cs.primary.withValues(alpha: 0.28),
+                      cs.secondary.withValues(alpha: 0.14),
+                      const Color(0xFF0F172A),
+                    ]
+                  : [
+                      cs.primary.withValues(alpha: 0.16),
+                      cs.secondary.withValues(alpha: 0.08),
+                      Colors.white,
+                    ],
+            ),
+            borderRadius: BorderRadius.circular(18),
+            border: Border.all(
+              color: cs.primary.withValues(alpha: isDark ? 0.65 : 0.45),
+              width: 1.5,
+            ),
+            boxShadow: [
+              BoxShadow(
+                color: cs.primary.withValues(alpha: isDark ? 0.22 : 0.12),
+                blurRadius: 16,
+                offset: const Offset(0, 5),
+              ),
+            ],
           ),
           child: Padding(
-            padding: const EdgeInsets.all(14),
+            padding: const EdgeInsets.all(15),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 Row(
                   children: [
-                    Icon(Icons.workspace_premium_rounded, color: cs.primary),
-                    const SizedBox(width: 8),
+                    Container(
+                      width: 38,
+                      height: 38,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [cs.primary, cs.secondary],
+                        ),
+                        borderRadius: BorderRadius.circular(12),
+                        boxShadow: [
+                          BoxShadow(
+                            color: cs.primary.withValues(alpha: 0.35),
+                            blurRadius: 8,
+                            offset: const Offset(0, 2),
+                          ),
+                        ],
+                      ),
+                      child: const Icon(
+                        Icons.workspace_premium_rounded,
+                        color: Colors.white,
+                        size: 21,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
                     const Expanded(
                       child: Text(
-                        'Gói VIP & Vai trò vnEdu (v2.0)',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                        'Gói VIP & Vai trò vnEdu',
+                        style: TextStyle(fontWeight: FontWeight.w900, fontSize: 15.5),
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                      decoration: BoxDecoration(
+                        color: cs.primary,
+                        borderRadius: BorderRadius.circular(999),
+                      ),
+                      child: Text(
+                        activeLabel,
+                        style: const TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w900,
+                          color: Colors.white,
+                          letterSpacing: 0.3,
+                        ),
                       ),
                     ),
                   ],
                 ),
-                const SizedBox(height: 6),
+                const SizedBox(height: 8),
                 Text(
                   'Tự kiểm tra vai trò thực trên vnEdu (GVBM / GVCN / Tổ trưởng / BGH / Admin) và so sánh quyền lợi 4 gói VIP.',
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                  style: TextStyle(fontSize: 12.2, color: cs.onSurfaceVariant),
                 ),
-                const SizedBox(height: 10),
+                const SizedBox(height: 12),
                 Row(
                   children: [
                     Expanded(
-                      child: FilledButton.tonalIcon(
+                      child: FilledButton.icon(
                         onPressed: _detectingRoles ? null : _runDetectVnEduRoles,
                         icon: _detectingRoles
                             ? const SizedBox(
                                 width: 15,
                                 height: 15,
-                                child: CircularProgressIndicator(strokeWidth: 2),
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                               )
                             : const Icon(Icons.verified_user_rounded, size: 17),
                         label: Text(
                           _detectingRoles ? 'Đang kiểm tra...' : 'Kiểm tra vai trò',
-                          style: const TextStyle(fontSize: 12.5),
+                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
@@ -3658,10 +3728,13 @@ class _AccountsScreenState extends State<AccountsScreen>
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: _showVipMatrixSheet,
+                        style: OutlinedButton.styleFrom(
+                          side: BorderSide(color: cs.primary.withValues(alpha: 0.55)),
+                        ),
                         icon: const Icon(Icons.view_list_rounded, size: 17),
                         label: const Text(
                           'Quyền lợi 4 gói',
-                          style: TextStyle(fontSize: 12.5),
+                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
                         ),
                       ),
                     ),
@@ -3674,23 +3747,43 @@ class _AccountsScreenState extends State<AccountsScreen>
                     runSpacing: 6,
                     children: roles
                         .map(
-                          (r) => Chip(
-                            label: Text(r, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
-                            visualDensity: VisualDensity.compact,
+                          (r) => Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: cs.primary.withValues(alpha: isDark ? 0.22 : 0.12),
+                              borderRadius: BorderRadius.circular(999),
+                              border: Border.all(color: cs.primary.withValues(alpha: 0.45)),
+                            ),
+                            child: Text(
+                              r,
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                fontWeight: FontWeight.w800,
+                                color: isDark ? Colors.white : cs.primary,
+                              ),
+                            ),
                           ),
                         )
                         .toList(),
                   ),
                   if (recTier.isNotEmpty)
                     Padding(
-                      padding: const EdgeInsets.only(top: 4),
-                      child: Text(
-                        'Gói đề xuất phù hợp nhất: $recTier',
-                        style: TextStyle(
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                          color: cs.primary,
-                        ),
+                      padding: const EdgeInsets.only(top: 8),
+                      child: Row(
+                        children: [
+                          Icon(Icons.auto_awesome_rounded, size: 15, color: cs.primary),
+                          const SizedBox(width: 5),
+                          Expanded(
+                            child: Text(
+                              'Gói đề xuất phù hợp nhất: $recTier',
+                              style: TextStyle(
+                                fontSize: 12.3,
+                                fontWeight: FontWeight.w800,
+                                color: cs.primary,
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
                 ],
@@ -3701,8 +3794,8 @@ class _AccountsScreenState extends State<AccountsScreen>
               ],
             ),
           ),
-        ),
-      ],
+        );
+      },
     );
   }
 

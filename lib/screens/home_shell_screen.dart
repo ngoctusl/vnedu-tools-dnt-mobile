@@ -1132,8 +1132,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     final accent = f['color'] as Color;
     final tileTier = f['tier'] as String? ?? 'free';
     final isLocked = !VipFeatureGate.isUnlocked(tileTier);
-    return Material(
-      color: isDark ? const Color(0xFF1E293B) : Colors.white,
+    final Widget tileCard = Material(
+      color: isLocked
+          ? (isDark ? const Color(0xFF111827) : const Color(0xFFF1F5F9))
+          : (isDark ? const Color(0xFF1E293B) : Colors.white),
       borderRadius: BorderRadius.circular(18),
       child: InkWell(
         borderRadius: BorderRadius.circular(18),
@@ -1144,17 +1146,19 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           decoration: BoxDecoration(
             borderRadius: BorderRadius.circular(18),
             border: Border.all(
-              color: isFav
-                  ? Colors.amber.withValues(alpha: isDark ? 0.55 : 0.65)
-                  : (isDark
-                      ? const Color(0xFF334155)
-                      : const Color(0xFFE2E8F0)),
-              width: isFav ? 1.25 : 1,
+              color: isLocked
+                  ? (isDark
+                      ? const Color(0xFF283344)
+                      : const Color(0xFFCBD5E1))
+                  : (isFav
+                      ? Colors.amber.withValues(alpha: isDark ? 0.55 : 0.65)
+                      : (isDark
+                          ? const Color(0xFF334155)
+                          : const Color(0xFFE2E8F0))),
+              width: (isFav && !isLocked) ? 1.25 : 1,
             ),
           ),
-          child: Opacity(
-            opacity: isLocked ? 0.68 : 1.0,
-            child: Row(
+          child: Row(
             children: [
               Builder(
                 builder: (_) {
@@ -1296,8 +1300,20 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               ),
             ],
           ),
-          ),
         ),
+      ),
+    );
+    if (!isLocked) return tileCard;
+    return Opacity(
+      opacity: 0.42,
+      child: ColorFiltered(
+        colorFilter: const ColorFilter.matrix(<double>[
+          0.38, 0.50, 0.12, 0, 0,
+          0.28, 0.60, 0.12, 0, 0,
+          0.28, 0.50, 0.22, 0, 0,
+          0,    0,    0,    1, 0,
+        ]),
+        child: tileCard,
       ),
     );
   }
@@ -5062,14 +5078,19 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 final tTitle = tier['title'] as String;
                 final tSub = tier['sub'] as String;
                 final tIcon = tier['icon'] as IconData;
+                final tLocked = !VipFeatureGate.isUnlocked(tId);
 
-                final borderColor = tIsCrown
-                    ? const Color(0xFFFACC15)
-                        .withValues(alpha: isDark ? 0.85 : 0.78)
-                    : (tIsVip
-                        ? tBorderAccent
-                            .withValues(alpha: isDark ? 0.68 : 0.56)
-                        : tColor.withValues(alpha: isDark ? 0.38 : 0.30));
+                final borderColor = tLocked
+                    ? (isDark
+                        ? const Color(0xFF334155)
+                        : const Color(0xFFCBD5E1))
+                    : (tIsCrown
+                        ? const Color(0xFFFACC15)
+                            .withValues(alpha: isDark ? 0.85 : 0.78)
+                        : (tIsVip
+                            ? tBorderAccent
+                                .withValues(alpha: isDark ? 0.68 : 0.56)
+                            : tColor.withValues(alpha: isDark ? 0.38 : 0.30)));
 
                 final headerGradColors = tIsCrown
                     ? const [
@@ -5105,23 +5126,36 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                         color: borderColor,
                         width: tIsCrown ? 1.65 : (tIsVip ? 1.35 : 1.05),
                       ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: tBorderAccent.withValues(
-                              alpha: tIsCrown
-                                  ? (isDark ? 0.18 : 0.14)
-                                  : (tIsVip ? 0.12 : 0.05)),
-                          blurRadius: tIsCrown ? 16 : 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
+                      boxShadow: tLocked
+                          ? const []
+                          : [
+                              BoxShadow(
+                                color: tBorderAccent.withValues(
+                                    alpha: tIsCrown
+                                        ? (isDark ? 0.18 : 0.14)
+                                        : (tIsVip ? 0.12 : 0.05)),
+                                blurRadius: tIsCrown ? 16 : 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
                     ),
                     clipBehavior: Clip.antiAlias,
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         // Dải tiêu đề phân tầng có vệt ánh kim chéo cho các gói VIP
-                        Stack(
+                        Opacity(
+                          opacity: tLocked ? 0.52 : 1.0,
+                          child: ColorFiltered(
+                            colorFilter: tLocked
+                                ? const ColorFilter.matrix(<double>[
+                                    0.42, 0.46, 0.12, 0, 0,
+                                    0.32, 0.56, 0.12, 0, 0,
+                                    0.32, 0.46, 0.22, 0, 0,
+                                    0,    0,    0,    1, 0,
+                                  ])
+                                : const ColorFilter.mode(Colors.transparent, BlendMode.dst),
+                            child: Stack(
                           children: [
                             Positioned.fill(
                               child: DecoratedBox(
@@ -5328,12 +5362,17 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                                     child: Row(
                                       mainAxisSize: MainAxisSize.min,
                                       children: [
-                                        _buildTierGlyph(
-                                          tier,
-                                          size: 13,
-                                          color: tBadgeText,
-                                        ),
-                                        const SizedBox(width: 4),
+                                        if (tLocked) ...[
+                                          Icon(Icons.lock_rounded, size: 12, color: tBadgeText),
+                                          const SizedBox(width: 3),
+                                        ] else ...[
+                                          _buildTierGlyph(
+                                            tier,
+                                            size: 13,
+                                            color: tBadgeText,
+                                          ),
+                                          const SizedBox(width: 4),
+                                        ],
                                         Text(
                                           tBadge,
                                           style: TextStyle(
@@ -5350,6 +5389,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                               ),
                             ),
                           ],
+                        ),
+                          ),
                         ),
                         // Lưới tiện ích bên trong
                         Padding(
