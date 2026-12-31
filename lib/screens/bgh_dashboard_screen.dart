@@ -274,8 +274,8 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       }
     }
     if (_gsDiemGv.isNotEmpty) {
-      buf.writeln('
-Danh sách GV cần đôn đốc tiến độ điểm:');
+      buf.writeln();
+      buf.writeln('Danh sách GV cần đôn đốc tiến độ điểm:');
       for (final row in _gsDiemGv.take(15)) {
         final name = (row['ho_ten'] ?? row['ten_gv'] ?? 'GV').toString();
         final lop = (row['ten_lop'] ?? '').toString();

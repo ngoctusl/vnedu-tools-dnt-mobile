@@ -788,15 +788,15 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
       buf.writeln('- Môn nhận xét: Đạt ${an.commentDat} • Chưa đạt ${an.commentCd}');
     }
     if (an.weakStudents.isNotEmpty) {
-      buf.writeln('
-HS cần kèm ngay (${an.weakStudents.length} HS):');
+      buf.writeln();
+      buf.writeln('HS cần kèm ngay (${an.weakStudents.length} HS):');
       for (final w in an.weakStudents.take(20)) {
         buf.writeln('- ${w.name} (${w.className} • ${w.subjectName}): ${w.scoreLabel} [${w.detail}]');
       }
     }
     if (an.dropStudents.isNotEmpty) {
-      buf.writeln('
-Cảnh báo tụt điểm sớm ≥1.5đ (${an.dropStudents.length} HS):');
+      buf.writeln();
+      buf.writeln('Cảnh báo tụt điểm sớm ≥1.5đ (${an.dropStudents.length} HS):');
       for (final d in an.dropStudents.take(15)) {
         buf.writeln('- ${d.name} (${d.className} • ${d.subjectName}): ${d.detail}');
       }
