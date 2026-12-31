@@ -3519,7 +3519,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                '100% chỉ-đọc (GET file JS & cây menu) • Không sửa dữ liệu vnEdu • Tự ẩn token/cookie',
+                                'Quét sâu 2 tầng chỉ-đọc (start_menu_data + RBAC + JS phân hệ) • Không sửa dữ liệu vnEdu',
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: cs.onSurfaceVariant,
@@ -3590,8 +3590,8 @@ class _AccountsScreenState extends State<AccountsScreen>
                           : const Icon(Icons.search_rounded, size: 18),
                       label: Text(
                         _runningAdminScan
-                            ? 'Đang quét mã nguồn JS & menu vnEdu...'
-                            : 'Quét API & Phân quyền ngay (Chỉ đọc)',
+                            ? 'Đang quét sâu 2 tầng (chỉ-đọc, 5–15 giây)...'
+                            : 'Quét sâu API & Phân quyền (Chỉ đọc)',
                       ),
                     ),
                     if (_adminScanError != null) ...[
@@ -3659,6 +3659,12 @@ class _AccountsScreenState extends State<AccountsScreen>
                             'File JS quét',
                             '${summary['scannedJsFiles'] ?? 0}',
                             Colors.blueGrey,
+                          ),
+                          _buildAdminStatChip(
+                            cs,
+                            'Phân hệ tầng 2',
+                            '${summary['scannedHop2Files'] ?? 0}',
+                            Colors.deepPurple,
                           ),
                         ],
                       ),
