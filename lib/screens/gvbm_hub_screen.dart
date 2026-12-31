@@ -30,6 +30,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   late final TabController _tabCtrl;
   int _hocKy = 1;
   bool _loadingAudit = false;
+  bool _hasLoaded = false;
   bool _sendingSll = false;
   String? _auditError;
 
@@ -77,7 +78,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
-  Future<void> _loadGradeAudit() async {
+  Future<void> _loadGradeAudit({bool force = false}) async {
     setState(() {
       _loadingAudit = true;
       _auditError = null;
@@ -85,6 +86,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     final res = await VnEduV2ApiService.fetchGvbmGradeAudit(
       widget.getWebController(),
       hocKy: _hocKy,
+      force: force,
     );
     if (!mounted) return;
     if (res['ok'] != true) {
@@ -97,6 +99,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     final lops = _asMaps(res['lopMon']);
     setState(() {
       _loadingAudit = false;
+      _hasLoaded = true;
       _lopMon = lops;
       _thieuDiem = _asMaps(res['thieuDiemHs']);
       _gsDiemGv = _asMaps(res['gsDiemGv']);
@@ -214,7 +217,6 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -240,7 +242,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                       onChanged: (v) {
                         if (v != null) {
                           setState(() => _hocKy = v);
-                          _loadGradeAudit();
+                          _loadGradeAudit(force: true);
                         }
                       },
                     ),
@@ -251,7 +253,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: _loadingAudit ? null : _loadGradeAudit,
+                        onPressed: _loadingAudit ? null : () => _loadGradeAudit(force: true),
                         style: FilledButton.styleFrom(backgroundColor: accent),
                         icon: _loadingAudit
                             ? const SizedBox(
@@ -314,7 +316,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
         const Text('Cảnh báo học sinh thiếu cột điểm', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
         const SizedBox(height: 6),
         if (_thieuDiem.isEmpty && !_loadingAudit)
-          _emptyHint(cs, 'Chưa có cảnh báo thiếu điểm (bấm "Quét dữ liệu GVBM" sau khi đăng nhập vnEdu).')
+          _emptyHint(cs, _hasLoaded ? 'Đã quét HK $_hocKy — không có học sinh nào thiếu cột điểm.' : 'Chưa có cảnh báo thiếu điểm (bấm "Quét dữ liệu GVBM" sau khi đăng nhập vnEdu).')
         else
           ..._thieuDiem.map((item) {
             final title = (item['ho_ten'] ?? item['ten_hs'] ?? item['ten_lop'] ?? 'Bản ghi thiếu điểm').toString();
@@ -331,7 +333,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                   child: Icon(Icons.warning_amber_rounded, color: Colors.orange),
                 ),
                 title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: Text(sub.isEmpty ? item.toString() : sub, maxLines: 2),
+                subtitle: Text(sub.isEmpty ? VnEduV2ApiService.cleanApiText(item, maxLen: 120) : sub, maxLines: 2),
               ),
             );
           }),
@@ -344,7 +346,6 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -431,12 +432,12 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   }
 
   Widget _buildHocBaKhcnTab(ColorScheme cs, bool isDark, Color accent) {
-    final khcnText = _khcnRole == null ? 'Chưa kiểm tra' : _khcnRole.toString();
+    final khcnClean = VnEduV2ApiService.cleanApiText(_khcnRole, maxLen: 120);
+    final khcnText = _khcnRole == null ? 'Chưa kiểm tra' : (khcnClean.isEmpty ? 'Đã kích hoạt trên phiên vnEdu' : khcnClean);
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -456,7 +457,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                 ),
                 const SizedBox(height: 8),
                 Text(
-                  'Quyền KHCN (edu.khcn.checkRole): ${khcnText.length > 90 ? '${khcnText.substring(0, 90)}…' : khcnText}',
+                  'Trạng thái quyền KHCN: $khcnText',
                   style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                 ),
                 const SizedBox(height: 10),

@@ -28,6 +28,7 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
   bool _loadingProfile = false;
+  bool _hasLoadedProfile = false;
   String? _error;
   Map<String, dynamic> _hoSoGv = {};
 
@@ -98,12 +99,12 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
     super.dispose();
   }
 
-  Future<void> _loadProfile() async {
+  Future<void> _loadProfile({bool force = false}) async {
     setState(() {
       _loadingProfile = true;
       _error = null;
     });
-    final res = await VnEduV2ApiService.fetchTeacherProfile(widget.getWebController());
+    final res = await VnEduV2ApiService.fetchTeacherProfile(widget.getWebController(), force: force);
     if (!mounted) return;
     if (res['ok'] != true) {
       setState(() {
@@ -114,6 +115,7 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
     }
     setState(() {
       _loadingProfile = false;
+      _hasLoadedProfile = true;
       _hoSoGv = (res['hoSoGv'] is Map)
           ? Map<String, dynamic>.from(res['hoSoGv'] as Map)
           : {};
@@ -131,15 +133,54 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
     );
   }
 
-  List<MapEntry<String, dynamic>> _profileEntries() {
-    return _hoSoGv.entries
-        .where((e) =>
-            e.value != null &&
-            e.value.toString().trim().isNotEmpty &&
-            e.value is! Map &&
-            e.value is! List)
-        .take(35)
-        .toList();
+  static const Map<String, String> _profileFieldLabels = {
+    'ho_ten': 'Họ và tên',
+    'full_name': 'Họ và tên',
+    'ten_gv': 'Họ và tên',
+    'ngay_sinh': 'Ngày sinh',
+    'gioi_tinh': 'Giới tính',
+    'dan_toc': 'Dân tộc',
+    'ton_giao': 'Tôn giáo',
+    'dien_thoai': 'Số điện thoại',
+    'sdt': 'Số điện thoại',
+    'so_dien_thoai': 'Số điện thoại',
+    'email': 'Email',
+    'chuc_vu': 'Chức vụ',
+    'to_bo_mon': 'Tổ chuyên môn',
+    'ten_to': 'Tổ chuyên môn',
+    'trinh_do': 'Trình độ chuyên môn',
+    'chuyen_nganh': 'Chuyên ngành',
+    'dia_chi': 'Địa chỉ',
+    'que_quan': 'Quê quán',
+    'so_cmnd': 'CCCD / CMND',
+    'cccd': 'CCCD / CMND',
+    'ma_gv': 'Mã giáo viên',
+    'ma_can_bo': 'Mã cán bộ',
+    'ten_truong': 'Đơn vị công tác',
+    'ngay_vao_nganh': 'Ngày vào ngành',
+    'ngay_vao_dang': 'Ngày vào Đảng',
+    'ngach_luong': 'Ngạch / Hạng',
+    'bac_luong': 'Bậc lương',
+    'he_so_luong': 'Hệ số lương',
+  };
+
+  static const Set<String> _hiddenProfileKeys = {
+    'success', 'ok', 'status', 'code', 'msg', 'message', 'token', 'password', 'salt', 'avatar_url',
+  };
+
+  List<MapEntry<String, String>> _profileEntries() {
+    final out = <MapEntry<String, String>>[];
+    for (final e in _hoSoGv.entries) {
+      final k = e.key.toLowerCase();
+      if (_hiddenProfileKeys.contains(k)) continue;
+      if (e.value == null || e.value is Map || e.value is List) continue;
+      final cleanVal = VnEduV2ApiService.cleanApiText(e.value, maxLen: 160);
+      if (cleanVal.isEmpty || cleanVal == 'null') continue;
+      final label = _profileFieldLabels[k] ?? e.key;
+      out.add(MapEntry(label, cleanVal));
+      if (out.length >= 35) break;
+    }
+    return out;
   }
 
   @override
@@ -182,7 +223,6 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Row(
@@ -221,7 +261,6 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
           final tag = m['tag'] as String;
           return Card(
             margin: const EdgeInsets.only(bottom: 9),
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             child: ListTile(
               contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               leading: Container(
@@ -270,14 +309,13 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Hồ sơ nhân sự cá nhân (vnedu.giaovien.api.getHoSoGV)',
+                  'Hồ sơ nhân sự cá nhân',
                   style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
                 ),
                 const SizedBox(height: 10),
@@ -285,7 +323,7 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: _loadingProfile ? null : _loadProfile,
+                        onPressed: _loadingProfile ? null : () => _loadProfile(force: true),
                         style: FilledButton.styleFrom(backgroundColor: accent),
                         icon: _loadingProfile
                             ? const SizedBox(
@@ -317,14 +355,13 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
           Padding(
             padding: const EdgeInsets.all(24),
             child: Text(
-              'Bấm "Tải hồ sơ từ vnEdu" sau khi đăng nhập để xem nhanh thông tin hồ sơ viên chức / giáo viên.',
+              _hasLoadedProfile ? 'Không tìm thấy trường hồ sơ công khai nào từ tài khoản hiện tại.' : 'Bấm "Tải hồ sơ từ vnEdu" sau khi đăng nhập để xem nhanh thông tin hồ sơ viên chức / giáo viên.',
               textAlign: TextAlign.center,
               style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13),
             ),
           )
         else
           Card(
-            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
             child: Column(
               children: entries
                   .map(

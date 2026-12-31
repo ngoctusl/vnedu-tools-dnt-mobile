@@ -31,7 +31,9 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
   late final TabController _tabCtrl;
   int _hocKy = 1;
   bool _loading = false;
+  bool _hasLoaded = false;
   bool _saving = false;
+  List<Map<String, dynamic>> _lopCnList = [];
   String? _error;
 
   String _activeLopId = '';
@@ -90,7 +92,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
-  Future<void> _loadHomeroom() async {
+  Future<void> _loadHomeroom({bool force = false, String? lopId}) async {
     setState(() {
       _loading = true;
       _error = null;
@@ -98,6 +100,8 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     final res = await VnEduV2ApiService.fetchGvcnHomeroomData(
       widget.getWebController(),
       hocKy: _hocKy,
+      selectedLopId: lopId ?? (_activeLopId.isNotEmpty ? _activeLopId : null),
+      force: force,
     );
     if (!mounted) return;
     if (res['ok'] != true) {
@@ -109,6 +113,8 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     }
     setState(() {
       _loading = false;
+      _hasLoaded = true;
+      _lopCnList = _asMaps(res['lopCnList']);
       _activeLopId = (res['activeLopId'] ?? '').toString();
       _activeLopName = (res['activeLopName'] ?? '').toString();
       _students = _asMaps(res['students']);
@@ -145,7 +151,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
         .where((n) => (n['hoc_sinh_id'] ?? n['id'] ?? '').toString() == hsId)
         .toList();
     final gvbmPreview = gvbmMatch.isNotEmpty
-        ? (gvbmMatch.first['nhan_xet'] ?? gvbmMatch.first['nx'] ?? '').toString()
+        ? VnEduV2ApiService.cleanApiText(gvbmMatch.first['nhan_xet'] ?? gvbmMatch.first['nx'] ?? '')
         : '';
 
     final ok = await showDialog<bool>(
@@ -317,7 +323,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -345,18 +350,41 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
                       onChanged: (v) {
                         if (v != null) {
                           setState(() => _hocKy = v);
-                          _loadHomeroom();
+                          _loadHomeroom(force: true);
                         }
                       },
                     ),
                   ],
                 ),
+                if (_lopCnList.length > 1) ...[
+                  const SizedBox(height: 8),
+                  DropdownButtonFormField<String>(
+                    value: _lopCnList.any((l) => (l['id'] ?? l['lop_id'] ?? l['lop_hoc_id'] ?? '').toString() == _activeLopId)
+                        ? _activeLopId
+                        : (_lopCnList.first['id'] ?? _lopCnList.first['lop_id'] ?? _lopCnList.first['lop_hoc_id'] ?? '').toString(),
+                    decoration: const InputDecoration(
+                      labelText: 'Chọn lớp chủ nhiệm',
+                      isDense: true,
+                    ),
+                    items: _lopCnList.map((l) {
+                      final id = (l['id'] ?? l['lop_id'] ?? l['lop_hoc_id'] ?? '').toString();
+                      final name = (l['ten'] ?? l['ten_lop'] ?? l['name'] ?? 'Lớp $id').toString();
+                      return DropdownMenuItem(value: id, child: Text(name));
+                    }).toList(),
+                    onChanged: (v) {
+                      if (v != null && v != _activeLopId) {
+                        setState(() => _activeLopId = v);
+                        _loadHomeroom(force: true, lopId: v);
+                      }
+                    },
+                  ),
+                ],
                 const SizedBox(height: 10),
                 Row(
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: _loading ? null : _loadHomeroom,
+                        onPressed: _loading ? null : () => _loadHomeroom(force: true),
                         style: FilledButton.styleFrom(backgroundColor: accent),
                         icon: _loading
                             ? const SizedBox(
@@ -382,7 +410,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
         ),
         const SizedBox(height: 10),
         if (_students.isEmpty && !_loading)
-          _emptyHint(cs, 'Chưa tải danh sách học sinh lớp chủ nhiệm. Bấm "Tải lớp chủ nhiệm" sau khi đăng nhập vnEdu.')
+          _emptyHint(cs, _hasLoaded ? 'Tài khoản hiện tại chưa được phân công chủ nhiệm lớp nào trong năm học này.' : 'Chưa tải danh sách học sinh lớp chủ nhiệm. Bấm "Tải lớp chủ nhiệm" sau khi đăng nhập vnEdu.')
         else
           ..._students.asMap().entries.map((entry) {
             final idx = entry.key + 1;
@@ -422,7 +450,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
         ),
         const SizedBox(height: 10),
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           child: ListTile(
             leading: Icon(Icons.fact_check_rounded, color: accent),
             title: const Text('Mở Sổ Nề nếp trên vnEdu', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -470,7 +497,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -548,7 +574,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
         ),
         const SizedBox(height: 10),
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(

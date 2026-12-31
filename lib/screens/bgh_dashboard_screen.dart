@@ -34,7 +34,9 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
   int _hocKy = 1;
+  int _capHoc = 2; // 1: Tiểu học, 2: THCS, 3: THPT
   bool _loading = false;
+  bool _hasLoaded = false;
   bool _busyAction = false;
   String? _error;
 
@@ -82,7 +84,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
-  Future<void> _loadDashboard() async {
+  Future<void> _loadDashboard({bool force = false}) async {
     setState(() {
       _loading = true;
       _error = null;
@@ -90,6 +92,8 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     final res = await VnEduV2ApiService.fetchBghSchoolDashboard(
       widget.getWebController(),
       hocKy: _hocKy,
+      capHoc: _capHoc,
+      force: force,
     );
     if (!mounted) return;
     if (res['ok'] != true) {
@@ -101,6 +105,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     }
     setState(() {
       _loading = false;
+      _hasLoaded = true;
       _tkNhapDiem = _asMaps(res['tkNhapDiem']);
       _gsDiemGv = _asMaps(res['gsDiemGv']);
       _gadtHt = res['gadtHt'];
@@ -328,7 +333,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -345,6 +349,22 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                       ),
                     ),
                     DropdownButton<int>(
+                      value: _capHoc,
+                      underline: const SizedBox.shrink(),
+                      items: const [
+                        DropdownMenuItem(value: 1, child: Text('Tiểu học')),
+                        DropdownMenuItem(value: 2, child: Text('THCS')),
+                        DropdownMenuItem(value: 3, child: Text('THPT')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) {
+                          setState(() => _capHoc = v);
+                          _loadDashboard(force: true);
+                        }
+                      },
+                    ),
+                    const SizedBox(width: 6),
+                    DropdownButton<int>(
                       value: _hocKy,
                       underline: const SizedBox.shrink(),
                       items: const [
@@ -354,7 +374,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                       onChanged: (v) {
                         if (v != null) {
                           setState(() => _hocKy = v);
-                          _loadDashboard();
+                          _loadDashboard(force: true);
                         }
                       },
                     ),
@@ -365,7 +385,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                   children: [
                     Expanded(
                       child: FilledButton.icon(
-                        onPressed: _loading ? null : _loadDashboard,
+                        onPressed: _loading ? null : () => _loadDashboard(force: true),
                         style: FilledButton.styleFrom(backgroundColor: accent),
                         icon: _loading
                             ? const SizedBox(
@@ -406,7 +426,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
         ),
         const SizedBox(height: 12),
         if (_gsDiemGv.isEmpty && _tkNhapDiem.isEmpty && !_loading)
-          _emptyHint(cs, 'Bấm "Tải dữ liệu BGH & Tổ CM" sau khi đăng nhập vnEdu để xem tiến độ toàn trường.')
+          _emptyHint(cs, _hasLoaded ? 'Đã tải dữ liệu HK $_hocKy — không có mục cảnh báo thiếu điểm ở cấp học đã chọn.' : 'Bấm "Tải dữ liệu BGH & Tổ CM" sau khi đăng nhập vnEdu để xem tiến độ toàn trường.')
         else ...[
           if (_tkNhapDiem.isNotEmpty) ...[
             const Text('Thống kê tình hình nhập điểm', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
@@ -471,7 +491,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
         ),
         const SizedBox(height: 10),
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Wrap(
@@ -481,7 +500,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                 FilledButton.tonalIcon(
                   onPressed: _tongQuanTt.isNotEmpty
                       ? () => _copyListZalo('TIẾN ĐỘ GIÁO ÁN TỔ CHUYÊN MÔN', _tongQuanTt)
-                      : _loadDashboard,
+                      : () => _loadDashboard(force: true),
                   icon: const Icon(Icons.copy_rounded, size: 17),
                   label: Text(_tongQuanTt.isNotEmpty ? 'Copy tiến độ GA tổ' : 'Tải dữ liệu Tổ CM'),
                 ),
@@ -497,19 +516,20 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             ),
           ),
         ),
-        if (_gadtHt != null && _gadtHt.toString().trim().isNotEmpty) ...[
-          const SizedBox(height: 8),
-          Card(
-            child: ListTile(
-              leading: Icon(Icons.summarize_rounded, color: accent),
-              title: const Text('Tổng quan Giáo án điện tử toàn trường', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
-              subtitle: Text(
-                _gadtHt.toString().length > 180 ? '${_gadtHt.toString().substring(0, 180)}…' : _gadtHt.toString(),
-                style: const TextStyle(fontSize: 12),
+        ...(() {
+          final cleanGa = VnEduV2ApiService.cleanApiText(_gadtHt, maxLen: 220);
+          if (cleanGa.isEmpty) return const <Widget>[];
+          return <Widget>[
+            const SizedBox(height: 8),
+            Card(
+              child: ListTile(
+                leading: Icon(Icons.summarize_rounded, color: accent),
+                title: const Text('Tổng quan Giáo án điện tử toàn trường', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5)),
+                subtitle: Text(cleanGa, style: const TextStyle(fontSize: 12)),
               ),
             ),
-          ),
-        ],
+          ];
+        })(),
         const SizedBox(height: 8),
         if (_tongQuanTt.isEmpty && _dsGvTbm.isEmpty)
           _emptyHint(cs, 'Chưa có dữ liệu Tổ chuyên môn. Bấm "Tải dữ liệu BGH & Tổ CM" ở Tab 1.')
@@ -535,6 +555,34 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
               );
             }),
           ],
+          if (_dsGvTbm.isNotEmpty) ...[
+            const SizedBox(height: 8),
+            Text('Danh sách Giáo viên Tổ bộ môn (${_dsGvTbm.length})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
+            const SizedBox(height: 6),
+            ..._dsGvTbm.take(50).map((r) {
+              final name = VnEduV2ApiService.cleanApiText(
+                r['ho_ten'] ?? r['ten_gv'] ?? r['full_name'] ?? r['ten'] ?? r['name'] ?? 'Giáo viên',
+              );
+              final sub = [
+                if (r['ten_to'] != null && r['ten_to'].toString().trim().isNotEmpty) 'Tổ: ${r['ten_to']}',
+                if (r['ten_mon'] != null && r['ten_mon'].toString().trim().isNotEmpty) 'Môn: ${r['ten_mon']}',
+                if (r['chuc_vu'] != null && r['chuc_vu'].toString().trim().isNotEmpty) '${r['chuc_vu']}',
+              ].join(' • ');
+              return Card(
+                margin: const EdgeInsets.only(bottom: 6),
+                child: ListTile(
+                  dense: true,
+                  leading: CircleAvatar(
+                    radius: 16,
+                    backgroundColor: Colors.indigo.withValues(alpha: 0.14),
+                    child: const Icon(Icons.person_rounded, size: 17, color: Colors.indigo),
+                  ),
+                  title: Text(name.isEmpty ? 'Giáo viên' : name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.2)),
+                  subtitle: sub.isEmpty ? null : Text(sub, style: const TextStyle(fontSize: 11.5)),
+                ),
+              );
+            }),
+          ],
           if (_lbgUyQuyenTo.isNotEmpty) ...[
             const SizedBox(height: 8),
             const Text('Lịch báo giảng ủy quyền theo Tổ', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
@@ -544,7 +592,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                   child: ListTile(
                     dense: true,
                     leading: const Icon(Icons.calendar_today_rounded, color: Colors.teal),
-                    title: Text((r['ho_ten'] ?? r['ten_gv'] ?? r['ten'] ?? 'Giáo viên').toString()),
+                    title: Text(VnEduV2ApiService.cleanApiText(r['ho_ten'] ?? r['ten_gv'] ?? r['ten'] ?? 'Giáo viên')),
                   ),
                 )),
           ],
@@ -558,7 +606,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
           child: Padding(
             padding: const EdgeInsets.all(12),
             child: Column(
@@ -626,7 +673,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -721,11 +767,39 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
           children: [
             _statPill('Phân công GD', '${_pcgd.length}', accent, isDark),
             const SizedBox(width: 8),
-            _statPill('TT25', _tt25 != null ? 'Đã tải' : '—', Colors.teal, isDark),
+            _statPill('TT25', VnEduV2ApiService.cleanApiText(_tt25).isNotEmpty ? 'Có dữ liệu' : '—', Colors.teal, isDark),
             const SizedBox(width: 8),
-            _statPill('Kết chuyển', _ketChuyen != null ? 'Đã kiểm' : '—', Colors.indigo, isDark),
+            _statPill('Kết chuyển', VnEduV2ApiService.cleanApiText(_ketChuyen).isNotEmpty ? 'Đã kiểm' : '—', Colors.indigo, isDark),
           ],
         ),
+        ...(() {
+          final tt25Txt = VnEduV2ApiService.cleanApiText(_tt25, maxLen: 220);
+          final kcTxt = VnEduV2ApiService.cleanApiText(_ketChuyen, maxLen: 220);
+          return <Widget>[
+            if (tt25Txt.isNotEmpty) ...[
+              const SizedBox(height: 8),
+              Card(
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.bar_chart_rounded, color: Colors.teal),
+                  title: const Text('Số liệu Thông tư 25', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  subtitle: Text(tt25Txt, style: const TextStyle(fontSize: 11.8)),
+                ),
+              ),
+            ],
+            if (kcTxt.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Card(
+                child: ListTile(
+                  dense: true,
+                  leading: const Icon(Icons.sync_alt_rounded, color: Colors.indigo),
+                  title: const Text('Trạng thái kết chuyển', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
+                  subtitle: Text(kcTxt, style: const TextStyle(fontSize: 11.8)),
+                ),
+              ),
+            ],
+          ];
+        })(),
         if (_pcgd.isNotEmpty) ...[
           const SizedBox(height: 10),
           const Text('Danh sách Phân công giảng dạy (PCGD)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
@@ -757,7 +831,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       padding: const EdgeInsets.all(14),
       children: [
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -777,7 +850,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
         ),
         const SizedBox(height: 10),
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(
@@ -812,7 +884,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
         ),
         const SizedBox(height: 10),
         Card(
-          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
           child: Padding(
             padding: const EdgeInsets.all(14),
             child: Column(

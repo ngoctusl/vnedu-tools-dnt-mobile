@@ -2,12 +2,53 @@ import 'dart:convert';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 /// Dịch vụ gọi API vnEdu v5 thế hệ 3.0 (Tối ưu tối đa tốc độ & độ ổn định):
-/// - Nạp lõi JS 1 lần duy nhất mỗi phiên trang (`window.__v2CoreVer = 5`), không biên dịch lại.
+/// - Nạp lõi JS 1 lần duy nhất mỗi phiên trang (`window.__v2CoreVer = 6`), không biên dịch lại.
 /// - RAM TTL Cache 60 giây (0 byte ghi ổ đĩa), tự bỏ qua khi `force: true` & tự xóa khi có thao tác ghi.
 /// - Chống gọi trùng in-flight (`__v2Inflight`), giới hạn luồng song song tối đa 4 (`__v2Pool`) tránh nghẽn 4G.
 /// - Tự động thử lại 1 lần (300ms) cho lỗi mạng/5xx tạm thời ở lệnh đọc GET; phát hiện phiên hết hạn tức thì.
 class VnEduV2ApiService {
   VnEduV2ApiService._();
+
+  /// Loại bỏ hoàn toàn thẻ HTML (`<h2>`, `<br>`, `&nbsp;`...) và chuỗi JSON rác trước khi hiển thị lên giao diện Flutter
+  static String cleanApiText(dynamic raw, {int maxLen = 240}) {
+    if (raw == null) return '';
+    String txt;
+    if (raw is Map) {
+      if (raw['msg'] != null && raw['msg'].toString().trim().isNotEmpty) {
+        txt = raw['msg'].toString();
+      } else if (raw['message'] != null && raw['message'].toString().trim().isNotEmpty) {
+        txt = raw['message'].toString();
+      } else {
+        final parts = <String>[];
+        raw.forEach((k, v) {
+          final ks = k.toString();
+          if (v == null || v is Map || v is List) return;
+          if (ks == 'success' || ks == 'ok' || ks == 'status' || ks == 'code') return;
+          final vs = v.toString().trim();
+          if (vs.isNotEmpty) parts.add('$ks: $vs');
+        });
+        txt = parts.join(' • ');
+      }
+    } else if (raw is List) {
+      txt = raw.isEmpty ? '' : '${raw.length} mục dữ liệu';
+    } else {
+      txt = raw.toString();
+    }
+    txt = txt
+        .replaceAll(RegExp(r'<br\s*/?>', caseSensitive: false), ' • ')
+        .replaceAll(RegExp(r'<[^>]+>'), ' ')
+        .replaceAll('&nbsp;', ' ')
+        .replaceAll('&amp;', '&')
+        .replaceAll('&lt;', '<')
+        .replaceAll('&gt;', '>')
+        .replaceAll('&quot;', '"')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (txt.length > maxLen) {
+      return '${txt.substring(0, maxLen)}…';
+    }
+    return txt;
+  }
 
   // Verified ExtJS open_class constants from flatMenuCatalog
   static const String kModLichCongTac = 'Module.Edu.Lich_Cong_Tac_Tuan.Lich_Cong_Tac_User';
@@ -33,8 +74,8 @@ class VnEduV2ApiService {
   static const String kModUyQuyenSms = 'MyDesktop.Edu.GuiSMS.Uy_Quyen';
 
   static const String _coreBootstrapJs = r'''
-if (window.__v2CoreVer !== 5) {
-  window.__v2CoreVer = 5;
+if (window.__v2CoreVer !== 6) {
+  window.__v2CoreVer = 6;
   window.__v2Inflight = window.__v2Inflight || {};
   window.__v2RamCache = window.__v2RamCache || new Map();
 
@@ -94,7 +135,15 @@ if (window.__v2CoreVer !== 5) {
         }
       }
     } catch (_) {}
-    return { origin, namHoc, myToken, userId, gvId, truongId, isAdmin, isAdminPhanHieu, defaultHeaders };
+    const capHoc = String(
+      window.phpviet_cap_hoc ||
+      window.app_cap_hoc ||
+      window.cap_hoc_id ||
+      window.__autoCapHoc ||
+      urlParams.get('cap_hoc') ||
+      '2'
+    ).trim();
+    return { origin, namHoc, myToken, userId, gvId, truongId, capHoc, isAdmin, isAdminPhanHieu, defaultHeaders };
   };
 
   window.__v2Pool = async function (taskFns, concurrency) {
@@ -299,7 +348,7 @@ if (window.__v2CoreVer !== 5) {
       }
       // Nạp lõi 1 lần mỗi phiên trang WebView; các lần gọi sau chỉ chạy đoạn bodyJs siêu nhẹ
       final coreReady = await controller.evaluateJavascript(
-        source: 'window.__v2CoreVer === 5',
+        source: 'window.__v2CoreVer === 6',
       );
       if (coreReady != true && coreReady?.toString() != 'true') {
         await controller.evaluateJavascript(source: _coreBootstrapJs);
@@ -603,9 +652,24 @@ const ctx = window.__v2Context();
 const gvId = await window.__v2EnsureGvId(ctx);
 const hsRes = await window.__v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: gvId, user_id: ctx.userId }, 'GET', 9000, { force: !!force, ttlMs: 120000 });
 if (hsRes.sessionExpired) return { ok: false, sessionExpired: true, error: hsRes.error };
+let profileObj = {};
+const rawD = hsRes && hsRes.data;
+if (rawD && typeof rawD === 'object') {
+  if (Array.isArray(rawD.aRoot) && rawD.aRoot[0] && typeof rawD.aRoot[0] === 'object') {
+    profileObj = rawD.aRoot[0];
+  } else if (rawD.data && typeof rawD.data === 'object' && !Array.isArray(rawD.data)) {
+    profileObj = rawD.data;
+  } else if (Array.isArray(rawD.data) && rawD.data[0] && typeof rawD.data[0] === 'object') {
+    profileObj = rawD.data[0];
+  } else if (Array.isArray(rawD) && rawD[0] && typeof rawD[0] === 'object') {
+    profileObj = rawD[0];
+  } else {
+    profileObj = rawD;
+  }
+}
 return {
   ok: hsRes.ok,
-  hoSoGv: (hsRes && hsRes.data && typeof hsRes.data === 'object') ? hsRes.data : {},
+  hoSoGv: profileObj,
   error: hsRes.error || '',
 };
 ''',
@@ -625,12 +689,13 @@ return {
 const ctx = window.__v2Context();
 const gvId = await window.__v2EnsureGvId(ctx);
 const opts = { force: !!force, ttlMs: 60000 };
+const capHoc = ctx.capHoc || '2';
 const [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes] = await window.__v2Pool([
-  () => window.__v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId, hoc_ky: hocKy }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: gvId, hoc_ky: hocKy }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: gvId, hoc_ky: hocKy }, 'GET', 9000, opts),
-  () => window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: gvId, hoc_ky: hocKy }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.khcn.checkRole', { gv_id: gvId }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: capHoc }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: capHoc, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: capHoc, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: capHoc, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.khcn.checkRole', { gv_id: gvId }, 'GET', 5000, opts),
 ], 4);
 const expired = [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes].find(r => r && r.sessionExpired);
 if (expired) return { ok: false, sessionExpired: true, error: expired.error };
@@ -768,6 +833,7 @@ return { ok: hkRes.ok || nxRes.ok, hkOk: hkRes.ok, nxOk: nxRes.ok, hbOk: hbRes ?
   static Future<Map<String, dynamic>> fetchBghSchoolDashboard(
     InAppWebViewController? controller, {
     int hocKy = 1,
+    int capHoc = 2,
     bool force = false,
   }) {
     return _runJs(
@@ -775,21 +841,24 @@ return { ok: hkRes.ok || nxRes.ok, hkOk: hkRes.ok, nxOk: nxRes.ok, hbOk: hbRes ?
       r'''
 const ctx = window.__v2Context();
 const gvId = await window.__v2EnsureGvId(ctx);
+const ch = String(capHoc || ctx.capHoc || '2');
+const tuTuan = hocKy === 2 ? 19 : 1;
+const denTuan = hocKy === 2 ? 35 : 18;
 const opts = { force: !!force, ttlMs: 60000 };
 const [
   tkDiemRes, gsGvRes, gaHtRes, gaTtRes, dsGvTbmRes,
   lbgToRes, scnRes, pcgdRes, tt25Res, kcRes
 ] = await window.__v2Pool([
-  () => window.__v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { hoc_ky: hocKy }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.gadt.tongquanht', { hoc_ky: hocKy }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, gv_id: gvId }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, gv_id: gvId }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: gvId }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy }, 'GET', 9000, opts),
-  () => window.__v2Call('edu.pcgd.getList', { start: 0, limit: 50 }, 'GET', 9000, opts),
-  () => window.__v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', {}, 'GET', 9000, opts),
-  () => window.__v2Call('app.kyso.serv.file.checkKetChuyen', { hoc_ky: hocKy }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.gadt.tongquanht', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, tu_tuan: tuTuan, den_tuan: denTuan }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, tu_tuan: tuTuan, den_tuan: denTuan, gv_id: gvId }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, cap_hoc: ch, gv_id: gvId, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: gvId, cap_hoc: ch }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 60 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.pcgd.getList', { cap_hoc: ch, start: 0, limit: 60 }, 'GET', 7000, opts),
+  () => window.__v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', { cap_hoc: ch }, 'GET', 7000, opts),
+  () => window.__v2Call('app.kyso.serv.file.checkKetChuyen', { hoc_ky: hocKy, cap_hoc: ch }, 'GET', 7000, opts),
 ], 4);
 const expired = [tkDiemRes, gsGvRes, gaHtRes, gaTtRes, dsGvTbmRes, lbgToRes, scnRes, pcgdRes, tt25Res, kcRes].find(r => r && r.sessionExpired);
 if (expired) return { ok: false, sessionExpired: true, error: expired.error };
@@ -807,7 +876,7 @@ return {
   ketChuyen: kcRes.data,
 };
 ''',
-      args: {'hocKy': hocKy, 'force': force},
+      args: {'hocKy': hocKy, 'capHoc': capHoc, 'force': force},
     );
   }
 
