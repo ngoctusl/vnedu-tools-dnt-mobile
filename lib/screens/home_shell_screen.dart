@@ -366,12 +366,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     },
     {
       'id': '__native_report_builder',
-      'tier': 'vip2',
+      'tier': 'vip1',
       'icon': Icons.description_rounded,
       'color': Color(0xFFD97706),
-      'title': 'Tạo báo cáo',
+      'title': 'Báo cáo & Gửi số liệu',
       'navLabel': 'Báo cáo',
-      'sub': 'Chuẩn NĐ 30, 36 mẫu BGH/TCM/GV & thư viện văn',
+      'sub': 'Tổng hợp, gửi số liệu theo vai trò & 36 mẫu NĐ 30',
     },
     {
       'id': '__native_exam_schedule',
@@ -7175,9 +7175,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
 
-            // 20: Tạo báo cáo chuẩn hành chính NĐ 30/2020 (BGH, Tổ CM, GVCN, GVBM)
+            // 20: Báo cáo & Gửi số liệu thông minh (BGH, Tổ CM, GVCN, GVBM + 36 mẫu NĐ 30)
             ReportBuilderScreen(
               openTrigger: _reportBuilderOpenTrigger,
+              getWebController: () => _bridge.pageController,
             ),
 
             // 21: Xếp lịch coi thi thông minh cho Ban Giám hiệu

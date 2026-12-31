@@ -1,5 +1,5 @@
 {
-  "version": "3.1.015+507",
+  "version": "3.1.016+508",
   "totalScreens": 27,
   "features": [
     {
@@ -419,7 +419,7 @@
       "title": "Trình tạo Báo cáo chuẩn NĐ 30/2020 (.docx)",
       "screen": "lib/screens/report_builder_screen.dart",
       "tabIndex": 17,
-      "vipTier": "GVCN",
+      "vipTier": "GVBM",
       "syncTier": "manual",
       "reads": [
         "context",
@@ -439,7 +439,8 @@
         "report_docx_export_service.dart",
         "report_phrase_library.dart",
         "app_shared_data_store.dart"
-      ]
+      ],
+      "name": "Báo cáo & Gửi số liệu thông minh (NĐ 30 + Tổng hợp đa nguồn)"
     },
     {
       "id": "free_periods",

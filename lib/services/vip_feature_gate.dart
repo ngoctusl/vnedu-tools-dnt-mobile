@@ -56,7 +56,7 @@ class VipFeatureGate {
         'Sổ điểm GV nâng cao: cảnh báo thiếu cột điểm & trạng thái khóa sổ',
         'Trung tâm GVBM 2.0: Kế hoạch cá nhân (KHCN) & SLL đột xuất',
         'Sổ đầu bài, Lịch báo giảng, Giáo án & Ký số SmartCA tự động',
-        'Scan chữ viết tay OCR & thống kê tiết đã ký/thừa giờ cá nhân',
+        'Báo cáo & Gửi số liệu theo vai trò (Zalo/Word/Excel) & Scan chữ viết tay',
       ],
     ),
     VipTierOverview(

@@ -1,15 +1,24 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../models/report_builder_models.dart';
+import '../services/app_shared_data_store.dart';
 import '../services/report_data_aggregator.dart';
 import '../services/report_docx_export_service.dart';
 import '../services/report_phrase_library.dart';
+import '../services/report_quick_dispatch_service.dart';
 import '../services/legal_standards_service.dart';
+import '../services/vnedu_v2_api_service.dart';
 
 class ReportBuilderScreen extends StatefulWidget {
   final int openTrigger;
+  final InAppWebViewController? Function()? getWebController;
 
-  const ReportBuilderScreen({super.key, this.openTrigger = 0});
+  const ReportBuilderScreen({
+    super.key,
+    this.openTrigger = 0,
+    this.getWebController,
+  });
 
   @override
   State<ReportBuilderScreen> createState() => _ReportBuilderScreenState();
@@ -24,11 +33,14 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
   List<SavedReportDraft> _savedDrafts = [];
   String _searchQuery = '';
   bool _syncingLaws = false;
+  bool _syncingVnEdu = false;
+  final Set<String> _selectedBlockIds = <String>{};
+  ReportRoleGroup? _dispatchRoleFilter; // null = theo đúng thẩm quyền vai trò của tôi
 
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 5, vsync: this);
+    _tabCtrl = TabController(length: 6, vsync: this);
     _loadAll();
   }
 
@@ -202,7 +214,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
                           ),
                         ),
                         Text(
-                          '${ReportDataAggregator.templates.length} mẫu BGH / Tổ CM / GVCN / GVBM • Tự điền số liệu & xuất Word A4',
+                          'Gửi nhanh số liệu theo vai trò • ${ReportDataAggregator.templates.length} mẫu NĐ 30 (Word/Excel/Zalo)',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: cs.onSurfaceVariant,
@@ -364,6 +376,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
           labelStyle:
               const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
           tabs: [
+            const Tab(text: '⚡ Gửi số liệu'),
             Tab(
               text:
                   'BGH (${ReportDataAggregator.templates.where((t) => t.roleGroup == ReportRoleGroup.bgh).length})',
@@ -388,6 +401,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
           child: TabBarView(
             controller: _tabCtrl,
             children: [
+              _buildQuickDispatchTab(),
               _buildTemplateList(ReportRoleGroup.bgh),
               _buildTemplateList(ReportRoleGroup.tcm),
               _buildTemplateList(ReportRoleGroup.gvcn),
@@ -398,6 +412,736 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
         ),
       ],
     );
+  }
+
+  Future<void> _syncFreshVnEduForReport() async {
+    if (_syncingVnEdu) return;
+    setState(() => _syncingVnEdu = true);
+    try {
+      final ctrl = widget.getWebController?.call();
+      final msg = await ReportQuickDispatchService.syncFreshRoleData(ctrl);
+      await _loadAll();
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(msg)),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Lỗi cập nhật dữ liệu vnEdu: $e')),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _syncingVnEdu = false);
+    }
+  }
+
+  Widget _buildQuickDispatchTab() {
+    final cs = Theme.of(context).colorScheme;
+    final store = AppSharedDataStore.instance;
+    final snap = _snap;
+    if (snap == null) {
+      return const Center(child: CircularProgressIndicator());
+    }
+
+    final authRoles = ReportQuickDispatchService.detectAuthorizedRoles(store);
+    final allBlocks = ReportQuickDispatchService.buildAllBlocks(snap, store);
+    final q = _searchQuery.trim().toLowerCase();
+
+    final visibleBlocks = allBlocks.where((b) {
+      final roleOk = _dispatchRoleFilter == null
+          ? b.allowedRoles.any(authRoles.contains)
+          : b.allowedRoles.contains(_dispatchRoleFilter);
+      if (!roleOk) return false;
+      if (q.isEmpty) return true;
+      return b.title.toLowerCase().contains(q) ||
+          b.subtitle.toLowerCase().contains(q) ||
+          b.category.toLowerCase().contains(q);
+    }).toList();
+
+    final visiblePresets = ReportQuickDispatchService.presets
+        .where((p) => authRoles.contains(p.primaryRole))
+        .toList();
+
+    final selectedBlocks = allBlocks
+        .where((b) => _selectedBlockIds.contains(b.id))
+        .toList();
+
+    final activeRole = _dispatchRoleFilter ??
+        (authRoles.contains(ReportRoleGroup.bgh)
+            ? ReportRoleGroup.bgh
+            : (authRoles.contains(ReportRoleGroup.tcm)
+                ? ReportRoleGroup.tcm
+                : (authRoles.contains(ReportRoleGroup.gvcn)
+                    ? ReportRoleGroup.gvcn
+                    : ReportRoleGroup.gvbm)));
+
+    return Column(
+      children: [
+        Expanded(
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 20),
+            children: [
+              // Thanh thẩm quyền vai trò + Đồng bộ vnEdu 1 chạm
+              Container(
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: cs.surfaceContainerHighest.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(12),
+                  border: Border.all(
+                    color: cs.outlineVariant.withValues(alpha: 0.55),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.verified_user_rounded,
+                            size: 16, color: cs.primary),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Thẩm quyền: ${store.shortRoles.isNotEmpty ? store.shortRoles.join(' • ') : authRoles.map((r) => r.shortLabel).join(' • ')}',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w800,
+                            ),
+                          ),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: _syncingVnEdu
+                              ? null
+                              : _syncFreshVnEduForReport,
+                          style: FilledButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 10, vertical: 5),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          icon: _syncingVnEdu
+                              ? SizedBox(
+                                  width: 13,
+                                  height: 13,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: cs.primary,
+                                  ),
+                                )
+                              : const Icon(Icons.cloud_sync_rounded, size: 15),
+                          label: const Text(
+                            'Cập nhật vnEdu',
+                            style: TextStyle(
+                                fontSize: 11.5, fontWeight: FontWeight.w700),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          ChoiceChip(
+                            label: const Text('Quyền của tôi',
+                                style: TextStyle(fontSize: 11.5)),
+                            selected: _dispatchRoleFilter == null,
+                            onSelected: (_) =>
+                                setState(() => _dispatchRoleFilter = null),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          for (final r in ReportRoleGroup.values) ...[
+                            const SizedBox(width: 6),
+                            ChoiceChip(
+                              label: Text(r.shortLabel,
+                                  style: const TextStyle(fontSize: 11.5)),
+                              selected: _dispatchRoleFilter == r,
+                              onSelected: (_) =>
+                                  setState(() => _dispatchRoleFilter = r),
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 10),
+
+              // Gói tổng hợp nhanh 1 chạm theo vai trò
+              if (visiblePresets.isNotEmpty) ...[
+                Text(
+                  'Gói tổng hợp nhanh 1 chạm',
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w800,
+                    color: cs.onSurface,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                SizedBox(
+                  height: 84,
+                  child: ListView.separated(
+                    scrollDirection: Axis.horizontal,
+                    itemCount: visiblePresets.length,
+                    separatorBuilder: (_, __) => const SizedBox(width: 8),
+                    itemBuilder: (_, idx) {
+                      final p = visiblePresets[idx];
+                      return InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () {
+                          final picked = allBlocks
+                              .where((b) => p.blockIds.contains(b.id))
+                              .toList();
+                          if (picked.isEmpty) return;
+                          setState(() {
+                            _selectedBlockIds
+                              ..clear()
+                              ..addAll(picked.map((e) => e.id));
+                          });
+                          _openDispatchSheet(
+                            picked,
+                            activeRole: p.primaryRole,
+                            presetTitle: p.title,
+                          );
+                        },
+                        child: Container(
+                          width: 220,
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(12),
+                            color: cs.primary.withValues(alpha: 0.09),
+                            border: Border.all(
+                              color: cs.primary.withValues(alpha: 0.30),
+                            ),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Icon(Icons.bolt_rounded,
+                                      size: 16, color: cs.primary),
+                                  const SizedBox(width: 4),
+                                  Expanded(
+                                    child: Text(
+                                      p.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 12.5,
+                                        color: cs.primary,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                p.subtitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              // Danh sách mảng số liệu thực tế để chọn gửi lẻ hoặc gộp nhiều mảng
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Chọn 1 hoặc nhiều mảng số liệu để gộp gửi (${visibleBlocks.length})',
+                      style: const TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w800,
+                      ),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      setState(() {
+                        if (_selectedBlockIds.length >= visibleBlocks.length &&
+                            visibleBlocks.isNotEmpty) {
+                          _selectedBlockIds.clear();
+                        } else {
+                          _selectedBlockIds
+                              .addAll(visibleBlocks.map((e) => e.id));
+                        }
+                      });
+                    },
+                    style: TextButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 8, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    child: Text(
+                      _selectedBlockIds.length >= visibleBlocks.length &&
+                              visibleBlocks.isNotEmpty
+                          ? 'Bỏ chọn hết'
+                          : 'Chọn tất cả',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              for (final b in visibleBlocks)
+                Card(
+                  margin: const EdgeInsets.only(bottom: 8),
+                  child: InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () {
+                      setState(() {
+                        if (_selectedBlockIds.contains(b.id)) {
+                          _selectedBlockIds.remove(b.id);
+                        } else {
+                          _selectedBlockIds.add(b.id);
+                        }
+                      });
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(6, 8, 8, 8),
+                      child: Row(
+                        children: [
+                          Checkbox(
+                            value: _selectedBlockIds.contains(b.id),
+                            onChanged: (v) {
+                              setState(() {
+                                if (v == true) {
+                                  _selectedBlockIds.add(b.id);
+                                } else {
+                                  _selectedBlockIds.remove(b.id);
+                                }
+                              });
+                            },
+                          ),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  b.title,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 13,
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  b.subtitle,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    color: cs.onSurfaceVariant,
+                                  ),
+                                ),
+                                const SizedBox(height: 5),
+                                Wrap(
+                                  spacing: 6,
+                                  runSpacing: 4,
+                                  children: [
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color: b.hasData
+                                            ? const Color(0xFF059669)
+                                                .withValues(alpha: 0.14)
+                                            : cs.surfaceContainerHighest,
+                                        borderRadius:
+                                            BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        b.hasData
+                                            ? '✓ ${b.kpiBadge}'
+                                            : b.kpiBadge,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          fontWeight: FontWeight.w700,
+                                          color: b.hasData
+                                              ? const Color(0xFF059669)
+                                              : cs.onSurfaceVariant,
+                                        ),
+                                      ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 7, vertical: 2),
+                                      decoration: BoxDecoration(
+                                        color:
+                                            cs.primary.withValues(alpha: 0.10),
+                                        borderRadius:
+                                            BorderRadius.circular(10),
+                                      ),
+                                      child: Text(
+                                        b.allowedRoles
+                                            .map((r) => r.shortLabel)
+                                            .join('/'),
+                                        style: TextStyle(
+                                          fontSize: 10,
+                                          fontWeight: FontWeight.w700,
+                                          color: cs.primary,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ],
+                            ),
+                          ),
+                          IconButton(
+                            tooltip: 'Xem & gửi nhanh mục này',
+                            icon: Icon(Icons.send_rounded,
+                                size: 20, color: cs.primary),
+                            onPressed: () => _openDispatchSheet(
+                              [b],
+                              activeRole: activeRole,
+                              presetTitle: b.title,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+
+        // Thanh hành động nổi khi đã chọn >= 1 mảng số liệu
+        if (selectedBlocks.isNotEmpty)
+          Container(
+            padding: const EdgeInsets.fromLTRB(12, 8, 12, 10),
+            decoration: BoxDecoration(
+              color: cs.surface,
+              border: Border(
+                top: BorderSide(color: cs.outlineVariant.withValues(alpha: 0.6)),
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.06),
+                  blurRadius: 8,
+                  offset: const Offset(0, -2),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        'Đã chọn ${selectedBlocks.length} mảng số liệu',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.w800,
+                          fontSize: 13,
+                        ),
+                      ),
+                      Text(
+                        'Gộp thành 1 báo cáo: Zalo • Word NĐ 30 • Excel',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                FilledButton.icon(
+                  onPressed: () => _openDispatchSheet(
+                    selectedBlocks,
+                    activeRole: activeRole,
+                  ),
+                  icon: const Icon(Icons.auto_awesome_rounded, size: 17),
+                  label: const Text(
+                    'Tổng hợp & Gửi',
+                    style: TextStyle(fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Future<void> _openDispatchSheet(
+    List<ReportDispatchBlock> selected, {
+    required ReportRoleGroup activeRole,
+    String presetTitle = '',
+  }) async {
+    final store = AppSharedDataStore.instance;
+    final titleCtrl = TextEditingController(
+      text: presetTitle.isNotEmpty
+          ? presetTitle
+          : (selected.length == 1
+              ? selected.first.title
+              : 'Báo cáo tổng hợp số liệu (${selected.length} nội dung)'),
+    );
+    bool busy = false;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) {
+        final cs = Theme.of(ctx).colorScheme;
+        return StatefulBuilder(
+          builder: (ctx, setModalState) {
+            final previewText = ReportQuickDispatchService.buildZaloSummaryText(
+              selected,
+              store: store,
+              customTitle: titleCtrl.text,
+            );
+            final canSendSll = (store.isGvcn || store.isGvbm) &&
+                store.activeHomeroomLopId.isNotEmpty &&
+                widget.getWebController?.call() != null;
+
+            return DraggableScrollableSheet(
+              initialChildSize: 0.85,
+              minChildSize: 0.55,
+              maxChildSize: 0.95,
+              expand: false,
+              builder: (_, scrollCtrl) => Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 40,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: cs.outlineVariant,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        Icon(Icons.send_and_archive_rounded,
+                            color: cs.primary, size: 22),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Tổng hợp & Gửi báo cáo (${selected.length} mảng)',
+                            style: const TextStyle(
+                              fontWeight: FontWeight.w800,
+                              fontSize: 15,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          icon: const Icon(Icons.close_rounded),
+                          onPressed: () => Navigator.pop(ctx),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: titleCtrl,
+                      onChanged: (_) => setModalState(() {}),
+                      decoration: const InputDecoration(
+                        labelText: 'Tiêu đề báo cáo / bản tin gửi',
+                        isDense: true,
+                        border: OutlineInputBorder(),
+                      ),
+                    ),
+                    const SizedBox(height: 10),
+                    Expanded(
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.all(12),
+                        decoration: BoxDecoration(
+                          color: cs.surfaceContainerHighest
+                              .withValues(alpha: 0.45),
+                          borderRadius: BorderRadius.circular(12),
+                          border: Border.all(
+                            color: cs.outlineVariant.withValues(alpha: 0.6),
+                          ),
+                        ),
+                        child: SingleChildScrollView(
+                          controller: scrollCtrl,
+                          child: SelectableText(
+                            previewText,
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              height: 1.45,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (busy) const LinearProgressIndicator(minHeight: 2),
+                    const SizedBox(height: 6),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: [
+                        FilledButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  await ReportQuickDispatchService
+                                      .shareZaloSummary(
+                                    previewText,
+                                    subject: titleCtrl.text.trim(),
+                                  );
+                                },
+                          icon: const Icon(Icons.share_rounded, size: 17),
+                          label: const Text('Gửi Zalo / Chia sẻ'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  setModalState(() => busy = true);
+                                  try {
+                                    await ReportQuickDispatchService
+                                        .exportBlocksDocx(
+                                      selected,
+                                      baseHeader: _defaultHeader,
+                                      store: store,
+                                      activeRole: activeRole,
+                                      customTitle: titleCtrl.text.trim(),
+                                    );
+                                  } finally {
+                                    if (ctx.mounted) {
+                                      setModalState(() => busy = false);
+                                    }
+                                  }
+                                },
+                          icon: const Icon(Icons.description_rounded, size: 17),
+                          label: const Text('Xuất Word NĐ 30'),
+                        ),
+                        FilledButton.tonalIcon(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  setModalState(() => busy = true);
+                                  try {
+                                    await ReportQuickDispatchService
+                                        .exportBlocksCsv(
+                                      selected,
+                                      store: store,
+                                      customTitle: titleCtrl.text.trim(),
+                                    );
+                                  } finally {
+                                    if (ctx.mounted) {
+                                      setModalState(() => busy = false);
+                                    }
+                                  }
+                                },
+                          icon: const Icon(Icons.table_chart_rounded, size: 17),
+                          label: const Text('Xuất Excel (.csv)'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  await Clipboard.setData(
+                                      ClipboardData(text: previewText));
+                                  if (mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                            'Đã sao chép bản tin báo cáo vào bộ nhớ tạm!'),
+                                      ),
+                                    );
+                                  }
+                                },
+                          icon: const Icon(Icons.copy_rounded, size: 17),
+                          label: const Text('Sao chép'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed: busy
+                              ? null
+                              : () async {
+                                  final draft = ReportQuickDispatchService
+                                      .buildCombinedDecree30Draft(
+                                    selected,
+                                    baseHeader: _defaultHeader,
+                                    store: store,
+                                    activeRole: activeRole,
+                                    customTitle: titleCtrl.text.trim(),
+                                  );
+                                  Navigator.pop(ctx);
+                                  await _openSavedDraft(draft);
+                                },
+                          icon: const Icon(Icons.edit_document, size: 17),
+                          label: const Text('Soạn thảo NĐ 30'),
+                        ),
+                        if (canSendSll)
+                          OutlinedButton.icon(
+                            onPressed: busy
+                                ? null
+                                : () async {
+                                    setModalState(() => busy = true);
+                                    try {
+                                      final res = await VnEduV2ApiService
+                                          .sendQuickSll(
+                                        widget.getWebController!.call(),
+                                        mode: store.isGvcn ? 'gvcn' : 'gvbm',
+                                        lopId: store.activeHomeroomLopId,
+                                        content: previewText.length > 480
+                                            ? '${previewText.substring(0, 477)}...'
+                                            : previewText,
+                                      );
+                                      if (mounted) {
+                                        ScaffoldMessenger.of(context)
+                                            .showSnackBar(
+                                          SnackBar(
+                                            content: Text(
+                                              res['ok'] == true
+                                                  ? 'Đã gửi bản tin lên SLL vnEdu lớp ${store.activeHomeroomLopName}!'
+                                                  : 'Gửi SLL chưa thành công: ${res['error'] ?? res['status']}',
+                                            ),
+                                          ),
+                                        );
+                                      }
+                                    } finally {
+                                      if (ctx.mounted) {
+                                        setModalState(() => busy = false);
+                                      }
+                                    }
+                                  },
+                            icon: const Icon(Icons.sms_rounded, size: 17),
+                            label: Text('Gửi SLL ${store.activeHomeroomLopName}'),
+                          ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
+    );
+    titleCtrl.dispose();
   }
 
   Widget _buildTemplateList(ReportRoleGroup group) {
