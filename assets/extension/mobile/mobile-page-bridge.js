@@ -6030,6 +6030,8 @@
 
       const morningFree = [];
       const afternoonFree = [];
+      const morningOccupied = {};
+      const afternoonOccupied = {};
       const slotSeen = new Set();
       let maxMorningTiet = 5;
       let maxAfternoonTiet = 5;
@@ -6080,6 +6082,10 @@
           const entry = { thu, tiet, status: 'nghi', mon: monText, reason: reason.slice(0, 120) };
           if (buoi === 1) morningFree.push(entry);
           else afternoonFree.push(entry);
+        } else {
+          const occ = { gv: '', mon: monText };
+          if (buoi === 1) morningOccupied[`${thu}-${tiet}`] = occ;
+          else afternoonOccupied[`${thu}-${tiet}`] = occ;
         }
       });
 
@@ -6094,6 +6100,8 @@
         maxAfternoonTiet,
         morningFree,
         afternoonFree,
+        morningOccupied,
+        afternoonOccupied,
       };
     };
 
@@ -6420,6 +6428,8 @@
 
         const morningFree = [];
         const afternoonFree = [];
+        const morningOccupied = {};
+        const afternoonOccupied = {};
         for (let thu = 2; thu <= 7; thu++) {
           for (let tiet = 1; tiet <= maxMorningTiet; tiet++) {
             const infoSlot = slotMap.get(`${thu}_1_${tiet}`);
@@ -6437,8 +6447,14 @@
                 tiet,
                 status: 'nghi',
                 mon: infoSlot.mon || infoSlot.gv,
+                gv: infoSlot.gv || '',
                 reason: String(infoSlot.reason || 'GV báo nghỉ').slice(0, 120),
               });
+            } else {
+              morningOccupied[`${thu}-${tiet}`] = {
+                gv: infoSlot.gv || '',
+                mon: infoSlot.mon || '',
+              };
             }
           }
           if (clsHasAfternoon) {
@@ -6458,8 +6474,14 @@
                   tiet,
                   status: 'nghi',
                   mon: infoSlot.mon || infoSlot.gv,
+                  gv: infoSlot.gv || '',
                   reason: String(infoSlot.reason || 'GV báo nghỉ').slice(0, 120),
                 });
+              } else {
+                afternoonOccupied[`${thu}-${tiet}`] = {
+                  gv: infoSlot.gv || '',
+                  mon: infoSlot.mon || '',
+                };
               }
             }
           }
@@ -6479,6 +6501,8 @@
           maxAfternoonTiet: clsHasAfternoon ? maxAfternoonTiet : 0,
           morningFree,
           afternoonFree,
+          morningOccupied,
+          afternoonOccupied,
         });
         scannedCount++;
       }
@@ -6525,6 +6549,8 @@
               maxAfternoonTiet: parsed.maxAfternoonTiet,
               morningFree: parsed.morningFree,
               afternoonFree: parsed.afternoonFree,
+              morningOccupied: parsed.morningOccupied || {},
+              afternoonOccupied: parsed.afternoonOccupied || {},
             });
             scannedCount++;
           } catch (_) {

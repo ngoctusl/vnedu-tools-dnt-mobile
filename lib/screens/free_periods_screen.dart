@@ -1110,6 +1110,7 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
                     icon: Icons.wb_sunny_rounded,
                     accent: const Color(0xFFF59E0B),
                     slots: m,
+                    occupiedRaw: c['morningOccupied'],
                     isDark: isDark,
                   ),
                 ],
@@ -1122,6 +1123,7 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
                     icon: Icons.nights_stay_rounded,
                     accent: const Color(0xFF818CF8),
                     slots: a,
+                    occupiedRaw: c['afternoonOccupied'],
                     isDark: isDark,
                   ),
                 ],
@@ -1133,6 +1135,23 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
     );
   }
 
+  String _shortTeacherLabel(String fullName, String mon) {
+    final name = fullName.trim();
+    if (name.isNotEmpty) {
+      final parts = name.split(RegExp(r'\s+')).where((e) => e.isNotEmpty).toList();
+      if (parts.length == 1) return parts.first;
+      final lastTwo = '${parts[parts.length - 2]} ${parts.last}';
+      if (lastTwo.length <= 9) return lastTwo;
+      final initial = parts[parts.length - 2].substring(0, 1).toUpperCase();
+      return '$initial.${parts.last}';
+    }
+    final m = mon.trim();
+    if (m.isNotEmpty) {
+      return m.length <= 8 ? m : m.substring(0, 8);
+    }
+    return '';
+  }
+
   Widget _buildSessionSection({
     required String className,
     required String sessionLabel,
@@ -1140,9 +1159,11 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
     required IconData icon,
     required Color accent,
     required List<Map<String, dynamic>> slots,
+    dynamic occupiedRaw,
     required bool isDark,
   }) {
     final slotMap = <String, Map<String, dynamic>>{};
+    final occupiedMap = <String, Map<String, dynamic>>{};
     int maxTiet = 5;
     for (final s in slots) {
       final thu = (s['thu'] as num?)?.toInt() ?? 0;
@@ -1151,6 +1172,13 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
         slotMap['$thu-$tiet'] = s;
         if (tiet > maxTiet) maxTiet = tiet;
       }
+    }
+    if (occupiedRaw is Map) {
+      occupiedRaw.forEach((k, v) {
+        if (v is Map) {
+          occupiedMap[k.toString()] = Map<String, dynamic>.from(v);
+        }
+      });
     }
     final days = _selectedThu > 0 ? [_selectedThu] : const [2, 3, 4, 5, 6, 7];
     final gridBorder = isDark
@@ -1270,6 +1298,7 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
                             thu: d,
                             tiet: t,
                             slot: slotMap['$d-$t'],
+                            occupied: occupiedMap['$d-$t'],
                             isDark: isDark,
                             gridBorder: gridBorder,
                             mutedText: mutedText,
@@ -1291,23 +1320,67 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
     required int thu,
     required int tiet,
     required Map<String, dynamic>? slot,
+    Map<String, dynamic>? occupied,
     required bool isDark,
     required Color gridBorder,
     required Color mutedText,
   }) {
     if (slot == null) {
+      final gv = '${occupied?['gv'] ?? ''}'.trim();
+      final mon = '${occupied?['mon'] ?? ''}'.trim();
+      final shortLbl = _shortTeacherLabel(gv, mon);
+      if (shortLbl.isEmpty) {
+        return Container(
+          height: 32,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            border: Border(left: BorderSide(color: gridBorder)),
+          ),
+          child: Text(
+            '·',
+            style: TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: mutedText.withValues(alpha: 0.55),
+            ),
+          ),
+        );
+      }
+      final occDetail =
+          'Lớp $className • $sessionLabel • T$thu - Tiết $tiet: ${gv.isNotEmpty ? gv : "Đã lên LBG"}${mon.isNotEmpty ? " ($mon)" : ""}';
       return Container(
-        height: 30,
-        alignment: Alignment.center,
+        height: 32,
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 2),
         decoration: BoxDecoration(
           border: Border(left: BorderSide(color: gridBorder)),
         ),
-        child: Text(
-          '·',
-          style: TextStyle(
-            fontSize: 14,
-            fontWeight: FontWeight.w700,
-            color: mutedText.withValues(alpha: 0.55),
+        child: Tooltip(
+          message: occDetail,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(5),
+            onTap: () => _showSnack(occDetail),
+            child: Container(
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: isDark
+                    ? Colors.white.withValues(alpha: 0.04)
+                    : Colors.black.withValues(alpha: 0.03),
+                borderRadius: BorderRadius.circular(5),
+              ),
+              child: Text(
+                shortLbl,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
+                  color: isDark
+                      ? const Color(0xFF94A3B8)
+                      : const Color(0xFF475569),
+                ),
+              ),
+            ),
           ),
         ),
       );
@@ -1322,7 +1395,7 @@ class _FreePeriodsScreenState extends State<FreePeriodsScreen> {
         : 'Lớp $className • $sessionLabel • T$thu - Tiết $tiet: Chưa lên LBG';
 
     return Container(
-      height: 30,
+      height: 32,
       padding: const EdgeInsets.all(2.5),
       decoration: BoxDecoration(
         border: Border(left: BorderSide(color: gridBorder)),
