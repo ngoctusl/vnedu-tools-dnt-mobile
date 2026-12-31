@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../main.dart';
+import '../services/vip_feature_gate.dart';
 import '../app_version.dart';
 import '../services/app_update_service.dart';
 import '../models/account_model.dart';
@@ -28,6 +29,7 @@ class AccountsScreen extends StatefulWidget {
   final Future<Map<String, dynamic>> Function()? onRunAdminApiScan;
   final Future<void> Function(String filePath, String fileName)?
       onShareAdminScanFile;
+  final Future<Map<String, dynamic>> Function()? onDetectVnEduRoles;
 
   const AccountsScreen({
     super.key,
@@ -44,6 +46,7 @@ class AccountsScreen extends StatefulWidget {
     required this.onLoginNow,
     this.onRunAdminApiScan,
     this.onShareAdminScanFile,
+    this.onDetectVnEduRoles,
   });
 
   @override
@@ -58,6 +61,8 @@ class _AccountsScreenState extends State<AccountsScreen>
   TeachingAssignmentConfig _gradebookTeaching = const TeachingAssignmentConfig();
   String _activeTeachingSubject = '';
   bool _runningAdminScan = false;
+  bool _detectingRoles = false;
+  Map<String, dynamic>? _detectedRolesResult;
   Map<String, dynamic>? _adminScanResult;
   String? _adminScanError;
 
@@ -3400,6 +3405,7 @@ class _AccountsScreenState extends State<AccountsScreen>
             ),
           ),
         ),
+        _buildVipRolesAndMatrixCard(cs),
         _buildAdminApiScannerCard(cs),
         const SizedBox(height: 12),
         Center(
@@ -3442,6 +3448,260 @@ class _AccountsScreenState extends State<AccountsScreen>
           ),
         ],
       ),
+    );
+  }
+
+  Future<void> _runDetectVnEduRoles() async {
+    if (_detectingRoles || widget.onDetectVnEduRoles == null) return;
+    setState(() => _detectingRoles = true);
+    try {
+      final res = await widget.onDetectVnEduRoles!.call();
+      if (!mounted) return;
+      setState(() {
+        _detectingRoles = false;
+        _detectedRolesResult = res;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() {
+        _detectingRoles = false;
+        _detectedRolesResult = {'ok': false, 'error': e.toString()};
+      });
+    }
+  }
+
+  void _showVipMatrixSheet() {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) => DraggableScrollableSheet(
+        initialChildSize: 0.82,
+        minChildSize: 0.5,
+        maxChildSize: 0.94,
+        builder: (ctx, scrollCtrl) => Container(
+          decoration: BoxDecoration(
+            color: isDark ? const Color(0xFF0F172A) : Colors.white,
+            borderRadius: const BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: ListView(
+            controller: scrollCtrl,
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 28),
+            children: [
+              Center(
+                child: Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: isDark ? Colors.white24 : Colors.black12,
+                    borderRadius: BorderRadius.circular(4),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              const Text(
+                'Bảng quyền lợi 4 gói VIP (v2.0.001)',
+                style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
+              ),
+              const SizedBox(height: 4),
+              Text(
+                'Mỗi gói cao hơn tự động kế thừa toàn bộ tính năng của các gói bên dưới.',
+                style: TextStyle(
+                  fontSize: 12.5,
+                  color: isDark ? Colors.white70 : Colors.black54,
+                ),
+              ),
+              const SizedBox(height: 14),
+              for (final tier in VipFeatureGate.tierOverviews)
+                Container(
+                  margin: const EdgeInsets.only(bottom: 12),
+                  padding: const EdgeInsets.all(14),
+                  decoration: BoxDecoration(
+                    color: tier.accent.withValues(alpha: isDark ? 0.12 : 0.06),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(
+                      color: tier.accent.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Icon(tier.icon, color: tier.accent, size: 20),
+                          const SizedBox(width: 8),
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 7,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: tier.accent,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              tier.badge,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w900,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              tier.title,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w800,
+                                fontSize: 14,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        tier.tagline,
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: isDark ? Colors.white70 : Colors.black54,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      for (final h in tier.highlights)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Icon(Icons.check_rounded, size: 15, color: tier.accent),
+                              const SizedBox(width: 6),
+                              Expanded(
+                                child: Text(h, style: const TextStyle(fontSize: 12.5)),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVipRolesAndMatrixCard(ColorScheme cs) {
+    final res = _detectedRolesResult;
+    final roles = (res?['roles'] is List)
+        ? (res!['roles'] as List).map((e) => e.toString()).toList()
+        : <String>[];
+    final recTier = (res?['recommendedTier'] ?? '').toString().toUpperCase();
+    final err = (res?['ok'] == false) ? (res?['error'] ?? '').toString() : '';
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 12),
+        Card(
+          elevation: 0,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: BorderSide(color: cs.primary.withValues(alpha: 0.35)),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.workspace_premium_rounded, color: cs.primary),
+                    const SizedBox(width: 8),
+                    const Expanded(
+                      child: Text(
+                        'Gói VIP & Vai trò vnEdu (v2.0)',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Tự kiểm tra vai trò thực trên vnEdu (GVBM / GVCN / Tổ trưởng / BGH / Admin) và so sánh quyền lợi 4 gói VIP.',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.tonalIcon(
+                        onPressed: _detectingRoles ? null : _runDetectVnEduRoles,
+                        icon: _detectingRoles
+                            ? const SizedBox(
+                                width: 15,
+                                height: 15,
+                                child: CircularProgressIndicator(strokeWidth: 2),
+                              )
+                            : const Icon(Icons.verified_user_rounded, size: 17),
+                        label: Text(
+                          _detectingRoles ? 'Đang kiểm tra...' : 'Kiểm tra vai trò',
+                          style: const TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: _showVipMatrixSheet,
+                        icon: const Icon(Icons.view_list_rounded, size: 17),
+                        label: const Text(
+                          'Quyền lợi 4 gói',
+                          style: TextStyle(fontSize: 12.5),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (roles.isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: roles
+                        .map(
+                          (r) => Chip(
+                            label: Text(r, style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700)),
+                            visualDensity: VisualDensity.compact,
+                          ),
+                        )
+                        .toList(),
+                  ),
+                  if (recTier.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(
+                        'Gói đề xuất phù hợp nhất: $recTier',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: cs.primary,
+                        ),
+                      ),
+                    ),
+                ],
+                if (err.isNotEmpty) ...[
+                  const SizedBox(height: 8),
+                  Text(err, style: TextStyle(fontSize: 12, color: cs.error)),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 
