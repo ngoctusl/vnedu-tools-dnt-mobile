@@ -1374,86 +1374,178 @@ for (const callName of directCalls) {
   } catch (_) {}
 }
 
-// ── LỚP 2: ĐỌC TRỰC TIẾP TỪ EXTJS GRID / IFRAME TABLE TRÊN WEBVIEW NỀN (KHÔNG CHUYỂN TAB) ──
-const readGridFromWindow = (win) => {
-  if (!win || typeof win.query !== 'function') return null;
-  const grids = win.query('gridpanel') || [];
+// ── LỚP 2: BẮT XHR/FETCH + KÍCH HOẠT NGẦM EXTJS (menuitem / Ext.require) + HIDDEN IFRAME CHO app.* ──
+const readGridFromContainer = (rootWin, extRef) => {
+  const allRows = [];
   let foundGrid = false;
   let anyLoading = false;
-  const allRows = [];
-  for (const g of grids) {
-    foundGrid = true;
-    const store = g.getStore ? g.getStore() : g.store;
-    if (store && typeof store.isLoading === 'function' && store.isLoading()) {
-      anyLoading = true;
-    }
-    const cols = [];
-    const rawCols = (g.columnManager && g.columnManager.getColumns)
-      ? g.columnManager.getColumns()
-      : (g.columns || []);
-    for (const c of rawCols) {
-      if (!c || c.hidden) continue;
-      const di = String(c.dataIndex || '').trim();
-      const tx = stripHtml(c.text || c.header || di);
-      if (di && tx) cols.push({ di, tx });
-    }
-    const recs = (store && typeof store.getRange === 'function')
-      ? store.getRange(0, 119)
-      : [];
-    for (const r of recs) {
-      const raw = r && r.data ? r.data : {};
-      const item = {};
-      if (cols.length > 0) {
-        for (const c of cols) {
-          const val = raw[c.di];
-          if (val != null && typeof val !== 'object') {
-            const sv = stripHtml(val);
-            if (sv) item[c.tx] = sv;
-          }
-        }
+
+  const extractFromExtGrids = (grids) => {
+    for (const g of (grids || [])) {
+      if (!g) continue;
+      foundGrid = true;
+      const store = g.getStore ? g.getStore() : g.store;
+      if (store && typeof store.isLoading === 'function' && store.isLoading()) {
+        anyLoading = true;
       }
-      if (Object.keys(item).length === 0) {
-        for (const [k, v] of Object.entries(raw)) {
-          if (v != null && typeof v !== 'object' && !k.endsWith('_id')) {
-            const sv = stripHtml(v);
-            if (sv) item[k] = sv;
-          }
-        }
+      const cols = [];
+      const rawCols = (g.columnManager && g.columnManager.getColumns)
+        ? g.columnManager.getColumns()
+        : (g.columns || []);
+      for (const c of rawCols) {
+        if (!c || c.hidden) continue;
+        const di = String(c.dataIndex || '').trim();
+        const tx = stripHtml(c.text || c.header || di);
+        if (di && tx) cols.push({ di, tx });
       }
-      if (Object.keys(item).length > 0) allRows.push(item);
-    }
-  }
-  // Kiểm tra thêm bảng HTML bên trong iframe của cửa sổ ExtJS (nếu có)
-  if (allRows.length === 0 && win.el && win.el.dom) {
-    const iframes = win.el.dom.querySelectorAll('iframe');
-    for (const ifr of iframes) {
-      try {
-        const doc = ifr.contentDocument || (ifr.contentWindow && ifr.contentWindow.document);
-        if (!doc) continue;
-        const tables = doc.querySelectorAll('table');
-        for (const tb of tables) {
-          const ths = Array.from(tb.querySelectorAll('thead th, tr:first-child th')).map(th => stripHtml(th.textContent));
-          const trs = Array.from(tb.querySelectorAll('tbody tr'));
-          for (const tr of trs.slice(0, 100)) {
-            const tds = Array.from(tr.querySelectorAll('td')).map(td => stripHtml(td.textContent));
-            if (tds.length === 0 || tds.every(x => !x)) continue;
-            const obj = {};
-            for (let j = 0; j < tds.length; j++) {
-              const key = (ths[j] && ths[j].length > 0) ? ths[j] : ('Cột ' + (j + 1));
-              if (tds[j]) obj[key] = tds[j];
+      const recs = (store && typeof store.getRange === 'function')
+        ? store.getRange(0, 119)
+        : [];
+      for (const r of recs) {
+        const raw = r && r.data ? r.data : {};
+        const item = {};
+        if (cols.length > 0) {
+          for (const c of cols) {
+            const val = raw[c.di];
+            if (val != null && typeof val !== 'object') {
+              const sv = stripHtml(val);
+              if (sv) item[c.tx] = sv;
             }
-            if (Object.keys(obj).length > 0) allRows.push(obj);
           }
-          if (allRows.length > 0) { foundGrid = true; break; }
         }
-      } catch (_) {}
+        if (Object.keys(item).length === 0) {
+          for (const [k, v] of Object.entries(raw)) {
+            if (v != null && typeof v !== 'object' && !k.endsWith('_id')) {
+              const sv = stripHtml(v);
+              if (sv) item[k] = sv;
+            }
+          }
+        }
+        if (Object.keys(item).length > 0) allRows.push(item);
+      }
     }
-  }
+  };
+
+  const extractFromDocTables = (doc) => {
+    if (!doc) return;
+    const tables = doc.querySelectorAll('table');
+    for (const tb of tables) {
+      const ths = Array.from(tb.querySelectorAll('thead th, tr:first-child th')).map(th => stripHtml(th.textContent));
+      const trs = Array.from(tb.querySelectorAll('tbody tr, tr')).filter(tr => tr.querySelectorAll('td').length >= 2);
+      for (const tr of trs.slice(0, 120)) {
+        const tds = Array.from(tr.querySelectorAll('td')).map(td => stripHtml(td.textContent));
+        if (tds.length === 0 || tds.every(x => !x)) continue;
+        const obj = {};
+        for (let j = 0; j < tds.length; j++) {
+          const key = (ths[j] && ths[j].length > 0) ? ths[j] : ('Cột ' + (j + 1));
+          if (tds[j]) obj[key] = tds[j];
+        }
+        if (Object.keys(obj).length > 0) allRows.push(obj);
+      }
+      if (allRows.length > 0) { foundGrid = true; break; }
+    }
+  };
+
+  try {
+    if (rootWin && typeof rootWin.query === 'function') {
+      extractFromExtGrids(rootWin.query('gridpanel'));
+    } else if (extRef && extRef.ComponentQuery && typeof extRef.ComponentQuery.query === 'function') {
+      extractFromExtGrids(extRef.ComponentQuery.query('gridpanel'));
+    }
+    if (allRows.length === 0 && rootWin && rootWin.el && rootWin.el.dom) {
+      const iframes = rootWin.el.dom.querySelectorAll('iframe');
+      for (const ifr of iframes) {
+        try {
+          const iWin = ifr.contentWindow;
+          const iDoc = ifr.contentDocument || (iWin && iWin.document);
+          if (iWin && iWin.Ext && iWin.Ext.ComponentQuery) {
+            extractFromExtGrids(iWin.Ext.ComponentQuery.query('gridpanel'));
+          }
+          if (allRows.length === 0 && iDoc) {
+            extractFromDocTables(iDoc);
+          }
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
   return { foundGrid, anyLoading, rows: allRows };
 };
 
+// Bộ nghe XHR/Fetch tạm thời để bắt dữ liệu JSON thật do chính phân hệ vnEdu tự gọi
+const capturedRows = [];
+const installSniffer = (targetWin) => {
+  if (!targetWin || targetWin.__dntSniffInstalled) return () => {};
+  targetWin.__dntSniffInstalled = true;
+  const origOpen = targetWin.XMLHttpRequest && targetWin.XMLHttpRequest.prototype.open;
+  const origSend = targetWin.XMLHttpRequest && targetWin.XMLHttpRequest.prototype.send;
+  const origFetch = targetWin.fetch;
+  const ingestText = (txt) => {
+    try {
+      if (!txt || txt.length < 4) return;
+      const t = txt.trim();
+      if (t[0] !== '{' && t[0] !== '[') return;
+      const j = JSON.parse(t);
+      const arr = extractArr(j);
+      if (arr.length > 0 && typeof arr[0] === 'object' && arr[0] !== null) {
+        // Bỏ qua các danh mục tĩnh nhỏ kiểu menu/năm học
+        const keys = Object.keys(arr[0]);
+        if (keys.length >= 2) {
+          capturedRows.push(...arr.slice(0, 120));
+        }
+      }
+    } catch (_) {}
+  };
+  if (origOpen && origSend) {
+    targetWin.XMLHttpRequest.prototype.open = function(...a) {
+      return origOpen.apply(this, a);
+    };
+    targetWin.XMLHttpRequest.prototype.send = function(...a) {
+      try {
+        this.addEventListener('load', () => {
+          try { ingestText(this.responseText); } catch (_) {}
+        });
+      } catch (_) {}
+      return origSend.apply(this, a);
+    };
+  }
+  if (typeof origFetch === 'function') {
+    targetWin.fetch = async function(...a) {
+      const resp = await origFetch.apply(this, a);
+      try {
+        const clone = resp.clone();
+        clone.text().then(ingestText).catch(() => {});
+      } catch (_) {}
+      return resp;
+    };
+  }
+  return () => {
+    try {
+      if (origOpen && origSend) {
+        targetWin.XMLHttpRequest.prototype.open = origOpen;
+        targetWin.XMLHttpRequest.prototype.send = origSend;
+      }
+      if (origFetch) targetWin.fetch = origFetch;
+      delete targetWin.__dntSniffInstalled;
+    } catch (_) {}
+  };
+};
+
+let cleanupMainSniffer = () => {};
+let cleanupIframeSniffer = () => {};
+let hiddenIframe = null;
+let openedExtWin = null;
+
 try {
+  cleanupMainSniffer = installSniffer(window);
+
+  // Ghi nhận các gridpanel đã có sẵn trước khi mở để phân biệt grid mới
+  const prevWinIds = new Set();
+  if (window.Ext && window.Ext.WindowManager && typeof window.Ext.WindowManager.each === 'function') {
+    window.Ext.WindowManager.each((w) => { if (w && w.id) prevWinIds.add(w.id); });
+  }
+
   let triggered = false;
+  // Cách 2A: Tìm menuitem trong ExtJS
   if (window.Ext && window.Ext.ComponentQuery && typeof window.Ext.ComponentQuery.query === 'function') {
     const items = window.Ext.ComponentQuery.query('menuitem') || [];
     for (const it of items) {
@@ -1473,30 +1565,158 @@ try {
     }
   }
 
-  if (triggered && window.Ext && window.Ext.WindowManager) {
-    let lastGridSeen = false;
-    for (let attempt = 0; attempt < 9; attempt++) {
-      await new Promise(r => setTimeout(r, 380));
-      const activeWin = window.Ext.WindowManager.getActive();
-      const parsed = readGridFromWindow(activeWin);
-      if (parsed) {
-        if (parsed.foundGrid) lastGridSeen = true;
-        if (parsed.rows.length > 0) {
-          return {
-            ok: true,
-            items: parsed.rows.slice(0, 120),
-            summary: { tong: parsed.rows.length },
-            source: 'vnEdu trực tiếp (ExtJS)',
-          };
+  // Cách 2B: Nếu chưa có menuitem, dùng Ext.require / myDesktopApp.getModule / Ext.create (giống openVnEduModule)
+  if (!triggered && window.Ext && !openClass.startsWith('app.')) {
+    const tryInst = () => {
+      try {
+        const appRef = window.myDesktopApp || (window.MyDesktop && window.MyDesktop.app) || null;
+        if (appRef && typeof appRef.getModule === 'function') {
+          const mod = appRef.getModule(openClass);
+          if (mod && typeof mod.createWindow === 'function') {
+            const w = mod.createWindow();
+            if (w && typeof w.show === 'function') w.show();
+            openedExtWin = w;
+            return true;
+          }
         }
-        if (parsed.foundGrid && !parsed.anyLoading && attempt >= 4) {
-          return {
-            ok: true,
-            items: [],
-            summary: { tong: 0 },
-            source: 'vnEdu trực tiếp (ExtJS)',
-            emptyReason: 'Đã kết nối trực tiếp phân hệ trên vnEdu — hiện có 0 bản ghi trong kỳ/thời điểm này (nếu phân hệ cần chọn thêm bộ lọc, hãy bấm 🌐 ở góc trên).',
-          };
+        const inst = window.Ext.create(openClass, appRef ? { app: appRef } : {});
+        if (inst) {
+          if (typeof inst.createWindow === 'function') {
+            const w = inst.createWindow();
+            if (w && typeof w.show === 'function') w.show();
+            openedExtWin = w;
+            return true;
+          }
+          if (typeof inst.show === 'function') {
+            inst.show();
+            openedExtWin = inst;
+            return true;
+          }
+        }
+      } catch (_) {}
+      return false;
+    };
+    if (window.Ext.ClassManager && window.Ext.ClassManager.get(openClass)) {
+      triggered = tryInst();
+    } else if (typeof window.Ext.require === 'function') {
+      triggered = await new Promise((resolve) => {
+        let done = false;
+        const fin = (v) => { if (!done) { done = true; resolve(v); } };
+        const tm = setTimeout(() => fin(tryInst()), 2800);
+        try {
+          window.Ext.require(openClass, () => { clearTimeout(tm); fin(tryInst()); });
+        } catch (_) { clearTimeout(tm); fin(false); }
+      });
+    }
+  }
+
+  // Cách 2C: Với phân hệ app.* chưa mở qua menuitem, tải ngầm qua hidden off-screen iframe (KHÔNG đổi URL trang chính)
+  if (!triggered && openClass.startsWith('app.')) {
+    const qs = new URLSearchParams({ call: openClass, app_nam_hoc: ctx.namHoc || '' });
+    if (ctx.myToken) qs.set('my_token', ctx.myToken);
+    hiddenIframe = document.createElement('iframe');
+    hiddenIframe.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:1024px;height:768px;opacity:0;pointer-events:none;border:0;';
+    hiddenIframe.src = `${ctx.origin}/v5/?${qs.toString()}`;
+    document.body.appendChild(hiddenIframe);
+    triggered = true;
+    await new Promise((resolve) => {
+      let done = false;
+      const fin = () => { if (!done) { done = true; resolve(); } };
+      hiddenIframe.onload = () => {
+        try {
+          if (hiddenIframe.contentWindow) {
+            cleanupIframeSniffer = installSniffer(hiddenIframe.contentWindow);
+          }
+        } catch (_) {}
+        fin();
+      };
+      setTimeout(fin, 2600);
+    });
+  }
+
+  if (triggered) {
+    let lastGridSeen = false;
+    for (let attempt = 0; attempt < 11; attempt++) {
+      await new Promise(r => setTimeout(r, 380));
+
+      // Ưu tiên 1: Dữ liệu JSON thật bắt được từ XHR/Fetch của chính phân hệ
+      if (capturedRows.length > 0) {
+        return {
+          ok: true,
+          items: capturedRows.slice(0, 120),
+          summary: { tong: capturedRows.length },
+          source: 'vnEdu trực tiếp (API nền)',
+        };
+      }
+
+      // Ưu tiên 2: Đọc từ hidden iframe (nếu là phân hệ app.*)
+      if (hiddenIframe) {
+        try {
+          const iWin = hiddenIframe.contentWindow;
+          const iDoc = hiddenIframe.contentDocument || (iWin && iWin.document);
+          const parsed = readGridFromContainer(null, iWin && iWin.Ext);
+          if (parsed && parsed.foundGrid) lastGridSeen = true;
+          if (parsed && parsed.rows.length > 0) {
+            return {
+              ok: true,
+              items: parsed.rows.slice(0, 120),
+              summary: { tong: parsed.rows.length },
+              source: 'vnEdu trực tiếp (app)',
+            };
+          }
+          if (iDoc) {
+            const tables = iDoc.querySelectorAll('table');
+            const tblRows = [];
+            for (const tb of tables) {
+              const ths = Array.from(tb.querySelectorAll('thead th, tr:first-child th')).map(th => stripHtml(th.textContent));
+              const trs = Array.from(tb.querySelectorAll('tbody tr, tr')).filter(tr => tr.querySelectorAll('td').length >= 2);
+              for (const tr of trs.slice(0, 100)) {
+                const tds = Array.from(tr.querySelectorAll('td')).map(td => stripHtml(td.textContent));
+                if (tds.length === 0 || tds.every(x => !x)) continue;
+                const obj = {};
+                for (let j = 0; j < tds.length; j++) {
+                  const key = (ths[j] && ths[j].length > 0) ? ths[j] : ('Cột ' + (j + 1));
+                  if (tds[j]) obj[key] = tds[j];
+                }
+                if (Object.keys(obj).length > 0) tblRows.push(obj);
+              }
+              if (tblRows.length > 0) break;
+            }
+            if (tblRows.length > 0) {
+              return {
+                ok: true,
+                items: tblRows.slice(0, 120),
+                summary: { tong: tblRows.length },
+                source: 'vnEdu trực tiếp (bảng)',
+              };
+            }
+          }
+        } catch (_) {}
+      }
+
+      // Ưu tiên 3: Đọc từ cửa sổ ExtJS vừa mở trên desktop nền
+      if (window.Ext && window.Ext.WindowManager) {
+        const activeWin = openedExtWin || window.Ext.WindowManager.getActive();
+        const parsed = readGridFromContainer(activeWin, window.Ext);
+        if (parsed) {
+          if (parsed.foundGrid) lastGridSeen = true;
+          if (parsed.rows.length > 0) {
+            return {
+              ok: true,
+              items: parsed.rows.slice(0, 120),
+              summary: { tong: parsed.rows.length },
+              source: 'vnEdu trực tiếp (ExtJS)',
+            };
+          }
+          if (parsed.foundGrid && !parsed.anyLoading && attempt >= 5) {
+            return {
+              ok: true,
+              items: [],
+              summary: { tong: 0 },
+              source: 'vnEdu trực tiếp (ExtJS)',
+              emptyReason: 'Đã kết nối trực tiếp phân hệ trên vnEdu — hiện có 0 bản ghi trong kỳ này.',
+            };
+          }
         }
       }
     }
@@ -1505,19 +1725,23 @@ try {
         ok: true,
         items: [],
         summary: { tong: 0 },
-        source: 'vnEdu trực tiếp (ExtJS)',
-        emptyReason: 'Phân hệ đã mở thành công trên nền nhưng hiện chưa có dữ liệu hiển thị (có thể cần chọn lớp/kỳ trên biểu mẫu gốc 🌐).',
+        source: 'vnEdu trực tiếp',
+        emptyReason: 'Đã kết nối trực tiếp phân hệ — hiện chưa có bản ghi nào hiển thị (có thể cần chọn thêm bộ lọc trên biểu mẫu gốc).',
       };
     }
   }
-} catch (_) {}
+} catch (_) {} finally {
+  cleanupIframeSniffer();
+  cleanupMainSniffer();
+  try { if (hiddenIframe && hiddenIframe.parentNode) hiddenIframe.parentNode.removeChild(hiddenIframe); } catch (_) {}
+}
 
 return {
   ok: false,
   items: [],
   summary: {},
   source: '',
-  error: 'Phân hệ này là biểu mẫu tương tác chuyên sâu hoặc chưa có dữ liệu ở kỳ hiện tại. Bạn có thể bấm 🌐 ở góc trên để thao tác trực tiếp trên bản web gốc.',
+  error: 'Phân hệ này cần chọn bộ lọc/tham số trực tiếp trước khi hiển thị dữ liệu. Chạm nút "Mở bản đầy đủ vnEdu" bên dưới để thao tác ngay.',
 };
 """,
       args: {
