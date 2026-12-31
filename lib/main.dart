@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'screens/home_shell_screen.dart';
 import 'services/account_vault_service.dart';
 import 'services/auto_activity_log_service.dart';
@@ -23,6 +24,19 @@ final ValueNotifier<String> appVipThemeNotifier =
 
 final ValueNotifier<double> appDisplayBrightnessNotifier =
     ValueNotifier<double>(1.0);
+
+const String kUtilityLayoutPrefKey = 'dnt_utility_layout_v3';
+
+final ValueNotifier<String> appUtilityLayoutNotifier =
+    ValueNotifier<String>('layout_1');
+
+Future<void> setAppUtilityLayout(String layoutId) async {
+  appUtilityLayoutNotifier.value = layoutId;
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(kUtilityLayoutPrefKey, layoutId);
+  } catch (_) {}
+}
 
 class AppVipThemeSpec {
   final String id;
@@ -262,6 +276,11 @@ Future<void> main() async {
     appFontScaleNotifier.value = settings.fontScale;
     appVipThemeNotifier.value = settings.vipThemeTier;
     appDisplayBrightnessNotifier.value = settings.displayBrightness;
+    final prefs = await SharedPreferences.getInstance();
+    final savedLayout = prefs.getString(kUtilityLayoutPrefKey);
+    if (savedLayout != null && savedLayout.isNotEmpty) {
+      appUtilityLayoutNotifier.value = savedLayout;
+    }
     await HiddenRemindersService.instance.load();
   } catch (_) {}
 

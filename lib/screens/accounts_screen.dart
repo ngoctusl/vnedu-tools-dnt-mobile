@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../main.dart';
+import '../widgets/utility_layouts_v3.dart';
 import '../services/vip_feature_gate.dart';
 import '../app_version.dart';
 import '../services/app_update_service.dart';
@@ -1212,6 +1213,170 @@ class _AccountsScreenState extends State<AccountsScreen>
                         })(),
                       ],
                     ],
+                  ),
+                  const SizedBox(height: 16),
+                  const Text(
+                    'Bố cục Tab Tiện ích (10 mẫu chọn thử)',
+                    style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
+                  ),
+                  const SizedBox(height: 3),
+                  Text(
+                    'Chạm chọn trực tiếp để đổi kiểu hiển thị Tab Tiện ích ngay lập tức và trải nghiệm thực tế',
+                    style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
+                  ),
+                  const SizedBox(height: 8),
+                  ValueListenableBuilder<String>(
+                    valueListenable: appUtilityLayoutNotifier,
+                    builder: (context, activeLayoutId, _) {
+                      final isDark =
+                          Theme.of(context).brightness == Brightness.dark;
+                      return Column(
+                        children: [
+                          for (final spec in kUtilityLayoutSpecs) ...[
+                            (() {
+                              final selected = activeLayoutId == spec.id;
+                              return Padding(
+                                padding: const EdgeInsets.only(bottom: 7),
+                                child: InkWell(
+                                  borderRadius: BorderRadius.circular(14),
+                                  onTap: () async {
+                                    await setAppUtilityLayout(spec.id);
+                                    if (!context.mounted) return;
+                                    ScaffoldMessenger.of(context)
+                                      ..hideCurrentSnackBar()
+                                      ..showSnackBar(
+                                        SnackBar(
+                                          content: Text(
+                                            'Đã đổi sang Mẫu ${spec.number}: ${spec.name}',
+                                          ),
+                                          duration: const Duration(seconds: 2),
+                                        ),
+                                      );
+                                  },
+                                  child: AnimatedContainer(
+                                    duration: const Duration(milliseconds: 160),
+                                    padding: const EdgeInsets.symmetric(
+                                        horizontal: 10, vertical: 9),
+                                    decoration: BoxDecoration(
+                                      color: selected
+                                          ? spec.accent.withValues(
+                                              alpha: isDark ? 0.24 : 0.12)
+                                          : (isDark
+                                              ? Colors.white
+                                                  .withValues(alpha: 0.04)
+                                              : const Color(0xFFF8FAFC)),
+                                      borderRadius: BorderRadius.circular(14),
+                                      border: Border.all(
+                                        color: selected
+                                            ? spec.accent
+                                            : cs.outlineVariant
+                                                .withValues(alpha: 0.6),
+                                        width: selected ? 1.6 : 1,
+                                      ),
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Container(
+                                          width: 34,
+                                          height: 34,
+                                          alignment: Alignment.center,
+                                          decoration: BoxDecoration(
+                                            color: spec.accent
+                                                .withValues(alpha: 0.16),
+                                            borderRadius:
+                                                BorderRadius.circular(10),
+                                          ),
+                                          child: Icon(
+                                            spec.icon,
+                                            size: 18,
+                                            color: spec.accent,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              Row(
+                                                children: [
+                                                  Flexible(
+                                                    child: Text(
+                                                      'Mẫu ${spec.number}: ${spec.name}',
+                                                      maxLines: 1,
+                                                      overflow:
+                                                          TextOverflow.ellipsis,
+                                                      style: TextStyle(
+                                                        fontSize: 12.8,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        color: selected
+                                                            ? spec.accent
+                                                            : cs.onSurface,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 6),
+                                                  Container(
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                        horizontal: 6,
+                                                        vertical: 1.5),
+                                                    decoration: BoxDecoration(
+                                                      color: spec.accent
+                                                          .withValues(
+                                                              alpha: 0.14),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              999),
+                                                    ),
+                                                    child: Text(
+                                                      spec.shortTag,
+                                                      style: TextStyle(
+                                                        fontSize: 9.2,
+                                                        fontWeight:
+                                                            FontWeight.w800,
+                                                        color: spec.accent,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
+                                              const SizedBox(height: 1.5),
+                                              Text(
+                                                spec.description,
+                                                maxLines: 2,
+                                                overflow: TextOverflow.ellipsis,
+                                                style: TextStyle(
+                                                  fontSize: 11,
+                                                  color: cs.onSurfaceVariant,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                        const SizedBox(width: 6),
+                                        Icon(
+                                          selected
+                                              ? Icons.check_circle_rounded
+                                              : Icons
+                                                  .radio_button_unchecked_rounded,
+                                          size: 20,
+                                          color: selected
+                                              ? spec.accent
+                                              : cs.onSurfaceVariant
+                                                  .withValues(alpha: 0.45),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              );
+                            })(),
+                          ],
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 14),
                   Row(
@@ -3501,7 +3666,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v2.2.003)',
+                'Bảng quyền lợi 4 gói VIP (v3.0.001)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),

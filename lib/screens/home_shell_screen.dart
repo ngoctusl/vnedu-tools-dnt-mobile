@@ -10,6 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import '../app_version.dart';
 import '../main.dart';
+import '../widgets/utility_layouts_v3.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 import '../services/app_update_service.dart';
@@ -88,7 +89,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   int _bghDashboardOpenTrigger = 0;
   int _schoolInfoHubOpenTrigger = 0;
   Map<String, dynamic>? _detectedVnEduRoles;
-  String _selectedUtilityTierFilter = 'all';
+  final TextEditingController _utilitySearchCtrl = TextEditingController();
+  String _utilitySearchQuery = '';
   bool _roleDetectRunning = false;
   bool _hasAutoDetectedRolesThisSession = false;
   PendingLawUpdate? _pendingLawUpdate;
@@ -1494,6 +1496,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
   @override
   void dispose() {
+    _utilitySearchCtrl.dispose();
     HiddenRemindersService.instance.hiddenKeysNotifier
         .removeListener(_onHiddenRemindersChanged);
     _postWorkVerifyTimer?.cancel();
@@ -4652,731 +4655,79 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   }
 
   Widget _buildUtilitiesScreen(bool isDark) {
-    final cs = Theme.of(context).colorScheme;
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(14, 14, 14, 24),
-      children: [
-        ...(() {
-          final ordered = _orderedAppFeatures();
-          final visible = ordered
-              .where((f) => !_hiddenFeatureIds.contains(f['id'] as String))
-              .toList();
-          final favList = visible
-              .where((f) => _favFeatureIds.contains(f['id'] as String))
-              .toList()
-            ..sort((a, b) => _favFeatureIds
-                .indexOf(a['id'] as String)
-                .compareTo(_favFeatureIds.indexOf(b['id'] as String)));
-          final otherList = visible;
-          final hiddenCount = ordered.length - visible.length;
+    final ordered = _orderedAppFeatures();
+    final visible = ordered
+        .where((f) => !_hiddenFeatureIds.contains(f['id'] as String))
+        .toList();
+    final favList = visible
+        .where((f) => _favFeatureIds.contains(f['id'] as String))
+        .toList()
+      ..sort((a, b) => _favFeatureIds
+          .indexOf(a['id'] as String)
+          .compareTo(_favFeatureIds.indexOf(b['id'] as String)));
+    final hiddenCount = ordered.length - visible.length;
 
-          final shortRoles = (_detectedVnEduRoles?['shortRoles'] is List)
-              ? (_detectedVnEduRoles!['shortRoles'] as List)
-                  .map((e) => e.toString())
-                  .toList()
-              : <String>[];
-          final sugIds = (_detectedVnEduRoles?['suggestedFeatureIds'] is List)
-              ? (_detectedVnEduRoles!['suggestedFeatureIds'] as List)
-                  .map((e) => e.toString())
-                  .toList()
-              : <String>[];
-          final sugFeatures = sugIds
-              .map((sid) => visible.where((f) => f['id'] == sid).toList())
-              .where((m) => m.isNotEmpty)
-              .map((m) => m.first)
-              .toList();
+    final shortRoles = (_detectedVnEduRoles?['shortRoles'] is List)
+        ? (_detectedVnEduRoles!['shortRoles'] as List).map((e) => e.toString()).toList()
+        : <String>[];
+    final sugIds = (_detectedVnEduRoles?['suggestedFeatureIds'] is List)
+        ? (_detectedVnEduRoles!['suggestedFeatureIds'] as List).map((e) => e.toString()).toList()
+        : <String>[];
+    final sugFeatures = sugIds
+        .map((sid) => visible.where((f) => f['id'] == sid).toList())
+        .where((m) => m.isNotEmpty)
+        .map((m) => m.first)
+        .toList();
 
-          final activeVipBadge = VipFeatureGate.badgeForUtilityTier(appVipThemeNotifier.value);
-          final lopCnNames = (_detectedVnEduRoles?['lopCnNames'] is List)
-              ? (_detectedVnEduRoles!['lopCnNames'] as List).map((e) => e.toString()).toList()
-              : <String>[];
-          final lopMonCount = (_detectedVnEduRoles?['lopMonCount'] is num)
-              ? (_detectedVnEduRoles!['lopMonCount'] as num).toInt()
-              : 0;
-          final heroSubParts = <String>[
-            if (lopCnNames.isNotEmpty) 'CN: ${lopCnNames.join(', ')}',
-            if (lopMonCount > 0) '$lopMonCount lớp/môn dạy',
-          ];
+    final activeVipBadge = VipFeatureGate.badgeForUtilityTier(appVipThemeNotifier.value);
+    final vipPillLabel = (activeVipBadge == 'ADMIN' || activeVipBadge == 'FREE')
+        ? activeVipBadge
+        : 'VIP $activeVipBadge';
+    final lopCnNames = (_detectedVnEduRoles?['lopCnNames'] is List)
+        ? (_detectedVnEduRoles!['lopCnNames'] as List).map((e) => e.toString()).toList()
+        : <String>[];
+    final lopMonCount = (_detectedVnEduRoles?['lopMonCount'] is num)
+        ? (_detectedVnEduRoles!['lopMonCount'] as num).toInt()
+        : 0;
+    final heroSubParts = <String>[
+      if (lopCnNames.isNotEmpty) 'CN: ${lopCnNames.join(', ')}',
+      if (lopMonCount > 0) '$lopMonCount lớp/môn dạy',
+    ];
 
-          return <Widget>[
-            // Role Hero Card 2.1 (Chức vị viết tắt + gói VIP đang bật + lối tắt gợi ý)
-            Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [
-                    cs.primary.withValues(alpha: isDark ? 0.22 : 0.11),
-                    cs.primary.withValues(alpha: isDark ? 0.08 : 0.04),
-                  ],
-                ),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(
-                  color: cs.primary.withValues(alpha: isDark ? 0.40 : 0.26),
-                ),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                        decoration: BoxDecoration(
-                          color: cs.primary,
-                          borderRadius: BorderRadius.circular(8),
-                        ),
-                        child: Text(
-                          (activeVipBadge == 'ADMIN' || activeVipBadge == 'FREE')
-                              ? activeVipBadge
-                              : 'VIP $activeVipBadge',
-                          style: const TextStyle(
-                            fontSize: 10.5,
-                            fontWeight: FontWeight.w900,
-                            color: Colors.white,
-                            letterSpacing: 0.3,
-                          ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        child: Text(
-                          _roleDetectRunning
-                              ? 'Đang nhận diện chức vị từ vnEdu...'
-                              : (shortRoles.isNotEmpty
-                                  ? shortRoles.join(' • ')
-                                  : 'Chạm làm mới để nhận diện chức vị'),
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w800,
-                            color: cs.primary,
-                          ),
-                        ),
-                      ),
-                      InkWell(
-                        borderRadius: BorderRadius.circular(8),
-                        onTap: _roleDetectRunning
-                            ? null
-                            : () => _detectAndSyncVnEduRoles(force: true, showFeedback: true),
-                        child: Padding(
-                          padding: const EdgeInsets.all(4),
-                          child: _roleDetectRunning
-                              ? SizedBox(
-                                  width: 15,
-                                  height: 15,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: cs.primary,
-                                  ),
-                                )
-                              : Icon(Icons.refresh_rounded, size: 16, color: cs.primary),
-                        ),
-                      ),
-                    ],
-                  ),
-                  if (heroSubParts.isNotEmpty) ...[
-                    const SizedBox(height: 4),
-                    Text(
-                      heroSubParts.join(' • '),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
-                    ),
-                  ],
-                  const SizedBox(height: 10),
-                  // 4 Trung tâm Hub 1 chạm (Trường học / GVBM / GVCN / BGH)
-                  Row(
-                    children: [
-                      ('__native_school_info', 'Trường học', Icons.campaign_rounded, 'free', const Color(0xFF10B981)),
-                      ('__native_gvbm_hub', 'GVBM', Icons.auto_stories_rounded, 'vip1', const Color(0xFF0284C7)),
-                      ('__native_gvcn_hub', 'GVCN', Icons.school_rounded, 'vip2', const Color(0xFFEA580C)),
-                      ('__native_bgh_dashboard', 'BGH', Icons.workspace_premium_rounded, 'vip3', const Color(0xFFD97706)),
-                    ].map((hub) {
-                      final hId = hub.$1;
-                      final hLabel = hub.$2;
-                      final hIcon = hub.$3;
-                      final hTier = hub.$4;
-                      final hColor = hub.$5;
-                      final unlocked = VipFeatureGate.isUnlocked(hTier);
-                      return Expanded(
-                        child: Padding(
-                          padding: EdgeInsets.only(right: hTier == 'vip3' ? 0 : 6),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(12),
-                            onTap: () => _openAppFeature(hId, hLabel),
-                            child: Container(
-                              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
-                              decoration: BoxDecoration(
-                                color: isDark
-                                    ? const Color(0xFF0F172A).withValues(alpha: 0.72)
-                                    : Colors.white.withValues(alpha: 0.90),
-                                borderRadius: BorderRadius.circular(12),
-                                border: Border.all(
-                                  color: hColor.withValues(alpha: unlocked ? 0.45 : 0.22),
-                                ),
-                              ),
-                              child: Column(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Stack(
-                                    clipBehavior: Clip.none,
-                                    children: [
-                                      Icon(hIcon, size: 19, color: unlocked ? hColor : cs.onSurfaceVariant),
-                                      if (!unlocked)
-                                        Positioned(
-                                          right: -6,
-                                          top: -4,
-                                          child: Icon(Icons.lock_rounded, size: 10, color: cs.onSurfaceVariant),
-                                        ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    hLabel,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 10.5,
-                                      fontWeight: FontWeight.w800,
-                                      color: unlocked ? hColor : cs.onSurfaceVariant,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      );
-                    }).toList(),
-                  ),
-                  if (sugFeatures.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    SizedBox(
-                      height: 34,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        itemCount: sugFeatures.length,
-                        separatorBuilder: (_, __) => const SizedBox(width: 6),
-                        itemBuilder: (_, idx) {
-                          final sf = sugFeatures[idx];
-                          final sfColor = sf['color'] as Color;
-                          return ActionChip(
-                            avatar: Icon(sf['icon'] as IconData, size: 15, color: sfColor),
-                            label: Text(
-                              (sf['navLabel'] as String?) ?? (sf['title'] as String),
-                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
-                            ),
-                            visualDensity: VisualDensity.compact,
-                            onPressed: () => _openAppFeature(
-                              sf['id'] as String,
-                              sf['title'] as String,
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ],
-              ),
-            ),
-            // 4-Tier VIP Filter Bar 2.2 (kèm số lượng tính năng từng gói)
-            SizedBox(
-              height: 38,
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                children: [
-                  ('all', 'Tất cả (${otherList.length})'),
-                  ('free', 'FREE (${otherList.where((f) => (f['tier'] ?? 'free') == 'free').length})'),
-                  ('vip1', 'GVBM (${otherList.where((f) => f['tier'] == 'vip1').length})'),
-                  ('vip2', 'GVCN (${otherList.where((f) => f['tier'] == 'vip2').length})'),
-                  ('vip3', 'BGH (${otherList.where((f) => f['tier'] == 'vip3').length})'),
-                ].map((pair) {
-                  final key = pair.$1;
-                  final label = pair.$2;
-                  final selected = _selectedUtilityTierFilter == key;
-                  return Padding(
-                    padding: const EdgeInsets.only(right: 7),
-                    child: ChoiceChip(
-                      label: Text(
-                        label,
-                        style: TextStyle(
-                          fontSize: 11.5,
-                          fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
-                        ),
-                      ),
-                      selected: selected,
-                      visualDensity: VisualDensity.compact,
-                      onSelected: (_) => setState(() => _selectedUtilityTierFilter = key),
-                    ),
-                  );
-                }).toList(),
-              ),
-            ),
-            const SizedBox(height: 10),
-            if (_selectedUtilityTierFilter == 'all') ...[
-            Padding(
-              padding: const EdgeInsets.only(left: 2, bottom: 8),
-              child: Row(
-                children: [
-                  InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _openCustomizeUtilitiesSheet(onlyMode: 1),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.star_rounded,
-                              size: 18, color: Colors.amber),
-                          const SizedBox(width: 5),
-                          Text(
-                            'Yêu thích (${favList.length})',
-                            style: TextStyle(
-                              fontSize: 14,
-                              fontWeight: FontWeight.w800,
-                              color: isDark
-                                  ? const Color(0xFFFDE68A)
-                                  : const Color(0xFFB45309),
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.tune_rounded,
-                            size: 14,
-                            color: isDark
-                                ? const Color(0xFFFDE68A).withValues(alpha: 0.8)
-                                : const Color(0xFFB45309).withValues(alpha: 0.8),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const Spacer(),
-                  IconButton.filledTonal(
-                    onPressed: _openSyncCenterSheet,
-                    tooltip: 'Trung tâm đồng bộ dữ liệu',
-                    style: IconButton.styleFrom(
-                      minimumSize: const Size(32, 32),
-                      padding: const EdgeInsets.all(6),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    icon: Icon(
-                      _fullSdbRescanRunning
-                          ? Icons.autorenew_rounded
-                          : Icons.sync_rounded,
-                      size: 17,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            if (favList.isNotEmpty) ...[
-              GridView.count(
-                crossAxisCount: 2,
-                shrinkWrap: true,
-                physics: const NeverScrollableScrollPhysics(),
-                mainAxisSpacing: 10,
-                crossAxisSpacing: 10,
-                childAspectRatio: 2.15,
-                children: favList
-                    .map((f) => _buildFeatureTile(f,
-                        isDark: isDark, cs: cs, isFav: true))
-                    .toList(),
-              ),
-              if (otherList.isNotEmpty) ...[
-                const SizedBox(height: 14),
-                Padding(
-                  padding: const EdgeInsets.only(left: 2, bottom: 8),
-                  child: InkWell(
-                    borderRadius: BorderRadius.circular(10),
-                    onTap: () => _openCustomizeUtilitiesSheet(onlyMode: 1),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            'Tất cả tiện ích',
-                            style: TextStyle(
-                              fontSize: 13.5,
-                              fontWeight: FontWeight.w800,
-                              color: cs.onSurfaceVariant,
-                            ),
-                          ),
-                          const SizedBox(width: 4),
-                          Icon(
-                            Icons.swap_vert_rounded,
-                            size: 15,
-                            color: cs.onSurfaceVariant,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ],
-            ],
-            if (otherList.isNotEmpty) ...[
-              for (final tier in _utilityTiers) ...(() {
-                final tId = tier['id'] as String;
-                if (_selectedUtilityTierFilter != 'all' && _selectedUtilityTierFilter != tId) {
-                  return <Widget>[];
-                }
-                final tItems = otherList
-                    .where((f) => (f['tier'] as String? ?? 'free') == tId)
-                    .toList();
-                if (tItems.isEmpty) return <Widget>[];
-                final tColor = tier['color'] as Color;
-                final tColorMid = tier['colorMid'] as Color;
-                final tColorEnd = tier['colorEnd'] as Color;
-                final tBorderAccent = tier['borderAccent'] as Color;
-                final tBadgeText = tier['badgeText'] as Color;
-                final tBadge = tier['badge'] as String;
-                final tIsVip = tier['isVip'] == true;
-                final tIsCrown = tier['isCrown'] == true;
-                final tTitle = tier['title'] as String;
-                final tSub = tier['sub'] as String;
-                final tIcon = tier['icon'] as IconData;
-
-                final borderColor = tIsCrown
-                    ? const Color(0xFFFACC15)
-                        .withValues(alpha: isDark ? 0.85 : 0.78)
-                    : (tIsVip
-                        ? tBorderAccent
-                            .withValues(alpha: isDark ? 0.68 : 0.56)
-                        : tColor.withValues(alpha: isDark ? 0.38 : 0.30));
-
-                final headerGradColors = tIsCrown
-                    ? const [
-                        Color(0xFFFEF08A),
-                        Color(0xFFFACC15),
-                        Color(0xFFF59E0B),
-                      ]
-                    : (tIsVip
-                        ? [tColor, tColorMid, tColorEnd]
-                        : (isDark
-                            ? [
-                                tColor.withValues(alpha: 0.20),
-                                tColorEnd.withValues(alpha: 0.06),
-                              ]
-                            : [
-                                tColor.withValues(alpha: 0.14),
-                                tColorEnd.withValues(alpha: 0.04),
-                              ]));
-
-                return <Widget>[
-                  Container(
-                    margin: const EdgeInsets.only(bottom: 14),
-                    decoration: BoxDecoration(
-                      color: tIsCrown
-                          ? (isDark
-                              ? const Color(0xFF14110B)
-                              : const Color(0xFFFFFBEB))
-                          : (isDark
-                              ? const Color(0xFF0F172A)
-                              : const Color(0xFFF8FAFC)),
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(
-                        color: borderColor,
-                        width: tIsCrown ? 1.65 : (tIsVip ? 1.35 : 1.05),
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: tBorderAccent.withValues(
-                              alpha: tIsCrown
-                                  ? (isDark ? 0.18 : 0.14)
-                                  : (tIsVip ? 0.12 : 0.05)),
-                          blurRadius: tIsCrown ? 16 : 12,
-                          offset: const Offset(0, 4),
-                        ),
-                      ],
-                    ),
-                    clipBehavior: Clip.antiAlias,
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        // Dải tiêu đề phân tầng có vệt ánh kim chéo cho các gói VIP
-                        Stack(
-                          children: [
-                            Positioned.fill(
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  gradient: LinearGradient(
-                                    begin: Alignment.centerLeft,
-                                    end: Alignment.centerRight,
-                                    colors: headerGradColors,
-                                  ),
-                                ),
-                              ),
-                            ),
-                            if (tIsVip)
-                              Positioned.fill(
-                                child: CustomPaint(
-                                  painter: _HeaderSheenPainter(
-                                    opacity: tIsCrown ? 0.30 : 0.13,
-                                  ),
-                                ),
-                              ),
-                            Container(
-                              padding:
-                                  const EdgeInsets.fromLTRB(12, 10.5, 12, 10.5),
-                              decoration: BoxDecoration(
-                                border: Border(
-                                  bottom: BorderSide(
-                                    color: borderColor.withValues(alpha: 0.45),
-                                  ),
-                                ),
-                              ),
-                              child: Row(
-                                children: [
-                                  Container(
-                                    width: 35,
-                                    height: 35,
-                                    alignment: Alignment.center,
-                                    decoration: BoxDecoration(
-                                      gradient: tIsCrown
-                                          ? const LinearGradient(
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                              colors: [
-                                                Color(0xFF292524),
-                                                Color(0xFF1C1917),
-                                              ],
-                                            )
-                                          : (tIsVip
-                                              ? null
-                                              : LinearGradient(
-                                                  begin: Alignment.topLeft,
-                                                  end: Alignment.bottomRight,
-                                                  colors: [tColor, tColorEnd],
-                                                )),
-                                      color: (tIsVip && !tIsCrown)
-                                          ? Colors.white.withValues(alpha: 0.22)
-                                          : null,
-                                      borderRadius: BorderRadius.circular(11),
-                                      border: tIsCrown
-                                          ? Border.all(
-                                              color: const Color(0xFFFEF08A)
-                                                  .withValues(alpha: 0.75),
-                                            )
-                                          : (tIsVip
-                                              ? Border.all(
-                                                  color: Colors.white
-                                                      .withValues(alpha: 0.38),
-                                                )
-                                              : null),
-                                    ),
-                                    child: tIsCrown
-                                        ? const _VipCrownIcon(
-                                            size: 19,
-                                            color: Color(0xFFFDE047),
-                                          )
-                                        : Icon(tIcon,
-                                            size: 18, color: Colors.white),
-                                  ),
-                                  const SizedBox(width: 10),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                tTitle,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  fontSize: 13.5,
-                                                  fontWeight: tIsCrown
-                                                      ? FontWeight.w900
-                                                      : FontWeight.w800,
-                                                  color: tIsCrown
-                                                      ? const Color(0xFF291502)
-                                                      : (tIsVip
-                                                          ? Colors.white
-                                                          : (isDark
-                                                              ? const Color(
-                                                                  0xFFF8FAFC)
-                                                              : const Color(
-                                                                  0xFF0F172A))),
-                                                ),
-                                              ),
-                                            ),
-                                            const SizedBox(width: 6),
-                                            Container(
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                      horizontal: 6,
-                                                      vertical: 1.5),
-                                              decoration: BoxDecoration(
-                                                color: tIsCrown
-                                                    ? const Color(0xFF291502)
-                                                        .withValues(alpha: 0.14)
-                                                    : (tIsVip
-                                                        ? Colors.white
-                                                            .withValues(
-                                                                alpha: 0.22)
-                                                        : tColor.withValues(
-                                                            alpha: 0.15)),
-                                                borderRadius:
-                                                    BorderRadius.circular(999),
-                                              ),
-                                              child: Text(
-                                                '${tItems.length}',
-                                                style: TextStyle(
-                                                  fontSize: 10.5,
-                                                  fontWeight: FontWeight.w800,
-                                                  color: tIsCrown
-                                                      ? const Color(0xFF291502)
-                                                      : (tIsVip
-                                                          ? Colors.white
-                                                          : tColor),
-                                                ),
-                                              ),
-                                            ),
-                                          ],
-                                        ),
-                                        const SizedBox(height: 1),
-                                        Text(
-                                          tSub,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: TextStyle(
-                                            fontSize: 10.8,
-                                            fontWeight: tIsCrown
-                                                ? FontWeight.w600
-                                                : FontWeight.w400,
-                                            color: tIsCrown
-                                                ? const Color(0xFF451A03)
-                                                    .withValues(alpha: 0.85)
-                                                : (tIsVip
-                                                    ? Colors.white
-                                                        .withValues(alpha: 0.88)
-                                                    : cs.onSurfaceVariant),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(
-                                        horizontal: 9, vertical: 4.5),
-                                    decoration: BoxDecoration(
-                                      gradient: tIsCrown
-                                          ? const LinearGradient(
-                                              begin: Alignment.topLeft,
-                                              end: Alignment.bottomRight,
-                                              colors: [
-                                                Color(0xFF292524),
-                                                Color(0xFF1C1917),
-                                              ],
-                                            )
-                                          : (tIsVip
-                                              ? null
-                                              : LinearGradient(
-                                                  begin: Alignment.topLeft,
-                                                  end: Alignment.bottomRight,
-                                                  colors: [tColor, tColorEnd],
-                                                )),
-                                      color: (tIsVip && !tIsCrown)
-                                          ? Colors.white
-                                          : null,
-                                      borderRadius: BorderRadius.circular(999),
-                                      border: tIsCrown
-                                          ? Border.all(
-                                              color: const Color(0xFFFEF08A)
-                                                  .withValues(alpha: 0.70),
-                                            )
-                                          : null,
-                                      boxShadow: [
-                                        BoxShadow(
-                                          color: Colors.black
-                                              .withValues(alpha: 0.16),
-                                          blurRadius: 5,
-                                          offset: const Offset(0, 2),
-                                        ),
-                                      ],
-                                    ),
-                                    child: Row(
-                                      mainAxisSize: MainAxisSize.min,
-                                      children: [
-                                        _buildTierGlyph(
-                                          tier,
-                                          size: 13,
-                                          color: tBadgeText,
-                                        ),
-                                        const SizedBox(width: 4),
-                                        Text(
-                                          tBadge,
-                                          style: TextStyle(
-                                            fontSize: 10.5,
-                                            fontWeight: FontWeight.w900,
-                                            letterSpacing: 0.4,
-                                            color: tBadgeText,
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        // Lưới tiện ích bên trong
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(10, 10, 10, 10),
-                          child: GridView.count(
-                            crossAxisCount: 2,
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            mainAxisSpacing: 8,
-                            crossAxisSpacing: 8,
-                            childAspectRatio: 2.18,
-                            children: tItems
-                                .map((f) => _buildFeatureTile(
-                                      f,
-                                      isDark: isDark,
-                                      cs: cs,
-                                      isFav: _favFeatureIds
-                                          .contains(f['id'] as String),
-                                    ))
-                                .toList(),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ];
-              })(),
-            ],
-            if (hiddenCount > 0)
-              Padding(
-                padding: const EdgeInsets.only(top: 12),
-                child: Center(
-                  child: TextButton.icon(
-                    onPressed: _openCustomizeUtilitiesSheet,
-                    icon: const Icon(Icons.visibility_outlined, size: 16),
-                    label: Text(
-                      'Đang ẩn $hiddenCount tiện ích • Bấm để hiện lại',
-                      style: const TextStyle(fontSize: 12),
-                    ),
-                  ),
-                ),
-              ),
-          ];
-        })(),
-      ],
+    return ValueListenableBuilder<String>(
+      valueListenable: appUtilityLayoutNotifier,
+      builder: (_, activeLayoutId, __) {
+        return UtilityLayoutsV3(
+          layoutId: activeLayoutId,
+          isDark: isDark,
+          visibleFeatures: visible,
+          favFeatures: favList,
+          suggestedFeatures: sugFeatures,
+          favIds: _favFeatureIds,
+          hiddenCount: hiddenCount,
+          shortRoles: shortRoles,
+          heroSubParts: heroSubParts,
+          vipPillLabel: vipPillLabel,
+          roleDetectRunning: _roleDetectRunning,
+          fullSdbRescanRunning: _fullSdbRescanRunning,
+          searchController: _utilitySearchCtrl,
+          searchQuery: _utilitySearchQuery,
+          onSearchChanged: (v) => setState(() => _utilitySearchQuery = v),
+          onClearSearch: () {
+            _utilitySearchCtrl.clear();
+            setState(() => _utilitySearchQuery = '');
+          },
+          onOpenSyncCenter: _openSyncCenterSheet,
+          onOpenCustomize: () => _openCustomizeUtilitiesSheet(onlyMode: 1),
+          onRefreshRoles: () => _detectAndSyncVnEduRoles(force: true, showFeedback: true),
+          onOpenFeature: _openAppFeature,
+          onToggleFav: (id) {
+            final match = visible.where((f) => f['id'] == id).toList();
+            final title = match.isNotEmpty ? (match.first['title'] as String? ?? '') : '';
+            _toggleFavoriteFeature(id, title);
+          },
+        );
+      },
     );
   }
 
