@@ -43,7 +43,6 @@ import 'hocba_sll_hub_screen.dart';
 import 'school_info_hub_screen.dart';
 import '../services/vip_feature_gate.dart';
 import '../services/vnedu_v2_api_service.dart';
-import '../widgets/vnedu_native_module_sheet.dart';
 import '../services/app_shared_data_store.dart';
 import 'giao_an_screen.dart';
 import 'khdh_lbg_screen.dart';
@@ -5660,16 +5659,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     _dismissAppWebOverlays();
   }
 
-  /// Hiển thị NATIVE ưu tiên cho mọi phân hệ vnEdu (hạn chế tối đa chuyển sang tab WebView)
+  /// Mở thẳng phân hệ gốc trên tab vnEdu Web (không dùng popup ghép dữ liệu chung)
   Future<void> _openVnEduExtModule(String openClass, String title) async {
     if (!mounted) return;
-    await VnEduNativeModuleSheet.show(
-      context,
-      openClass: openClass,
-      title: title,
-      getWebController: () => _bridge.pageController,
-      onFallbackOpenWeb: () => _openVnEduExtModuleInWeb(openClass, title),
-    );
+    await _openVnEduExtModuleInWeb(openClass, title);
   }
 
   /// Chỉ mở trên tab WebView vnEdu khi người dùng chủ động bấm nút 🌐 "Mở web gốc"

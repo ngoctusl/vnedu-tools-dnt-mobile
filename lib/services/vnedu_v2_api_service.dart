@@ -781,20 +781,16 @@ const activeLop = (targetId
 const lopId = String(activeLop.id || activeLop.lop_id || activeLop.lop_hoc_id || '');
 let students = [], nxGvbm = [], khenThuong = [], kyLuat = [], banTru = [], sucKhoe = [];
 if (lopId) {
-  const [hsRes, nxRes, ktRes, klRes, btRes, skRes] = await window.__v2Pool([
+  const [hsRes, nxRes, btRes, skRes] = await window.__v2Pool([
     () => window.__v2Call('edu.hoc_sinh.getHocSinh', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy, limit: 80 }, 'GET', 9000, opts),
     () => window.__v2Call('edu.so_hoc_ba.getNxGvTbm', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }, 'GET', 9000, opts),
-    () => window.__v2Call('edu.khen_thuong.getLopHocTheoQuyen', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }, 'GET', 9000, opts),
-    () => window.__v2Call('edu.ky_luat.getLopHocTheoQuyen', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }, 'GET', 9000, opts),
     () => window.__v2Call('edu.hoc_sinh.getListHocBanTru', { lop_id: lopId, lop_hoc_id: lopId }, 'GET', 9000, opts),
     () => window.__v2Call('edu.hoc_sinh.getLatestSucKhoe', { lop_id: lopId, lop_hoc_id: lopId }, 'GET', 9000, opts),
   ], 4);
-  const expired = [hsRes, nxRes, ktRes, klRes, btRes, skRes].find(r => r && r.sessionExpired);
+  const expired = [hsRes, nxRes, btRes, skRes].find(r => r && r.sessionExpired);
   if (expired) return { ok: false, sessionExpired: true, error: expired.error };
   students = window.__v2ExtractList(hsRes).slice(0, 80);
   nxGvbm = window.__v2ExtractList(nxRes).slice(0, 80);
-  khenThuong = window.__v2ExtractList(ktRes).slice(0, 50);
-  kyLuat = window.__v2ExtractList(klRes).slice(0, 50);
   banTru = window.__v2ExtractList(btRes).slice(0, 80);
   sucKhoe = window.__v2ExtractList(skRes).slice(0, 80);
 }

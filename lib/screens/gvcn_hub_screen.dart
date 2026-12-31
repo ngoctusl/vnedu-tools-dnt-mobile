@@ -50,8 +50,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
   String _activeLopName = '';
   List<Map<String, dynamic>> _students = [];
   List<Map<String, dynamic>> _nxGvbm = [];
-  List<Map<String, dynamic>> _khenThuong = [];
-  List<Map<String, dynamic>> _kyLuat = [];
   List<Map<String, dynamic>> _banTru = [];
   List<Map<String, dynamic>> _sucKhoe = [];
 
@@ -83,8 +81,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     _activeLopName = (res['activeLopName'] ?? _activeLopName).toString();
     _students = _asMaps(res['students']);
     _nxGvbm = _asMaps(res['nxGvbm']);
-    _khenThuong = _asMaps(res['khenThuong']);
-    _kyLuat = _asMaps(res['kyLuat']);
     _banTru = _asMaps(res['banTru']);
     _sucKhoe = _asMaps(res['sucKhoe']);
   }
@@ -107,7 +103,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 4, vsync: this);
+    _tabCtrl = TabController(length: 3, vsync: this);
     final st = AppSharedDataStore.instance;
     _hocKy = st.hocKy;
     if (st.activeHomeroomLopId.isNotEmpty) {
@@ -171,8 +167,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
       _activeLopName = (res['activeLopName'] ?? '').toString();
       _students = _asMaps(res['students']);
       _nxGvbm = _asMaps(res['nxGvbm']);
-      _khenThuong = _asMaps(res['khenThuong']);
-      _kyLuat = _asMaps(res['kyLuat']);
       _banTru = _asMaps(res['banTru']);
       _sucKhoe = _asMaps(res['sucKhoe']);
     });
@@ -359,7 +353,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
             labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
             tabs: const [
               Tab(icon: Icon(Icons.menu_book_rounded, size: 17), text: 'Hạnh kiểm & HB'),
-              Tab(icon: Icon(Icons.military_tech_rounded, size: 17), text: 'KT – Kỷ luật'),
               Tab(icon: Icon(Icons.mark_chat_unread_rounded, size: 17), text: 'SLL & SMS'),
               Tab(icon: Icon(Icons.restaurant_rounded, size: 17), text: 'Bán trú & Y tế'),
             ],
@@ -370,7 +363,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
             controller: _tabCtrl,
             children: [
               _buildConductTab(cs, accent),
-              _buildDisciplineTab(cs, isDark, accent),
               _buildSllTab(cs, accent),
               _buildBoardingHealthTab(cs, isDark, accent),
             ],
@@ -503,60 +495,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     );
   }
 
-  Widget _buildDisciplineTab(ColorScheme cs, bool isDark, Color accent) {
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        Row(
-          children: [
-            _statPill('Khen thưởng', '${_khenThuong.length}', Colors.green, isDark),
-            const SizedBox(width: 8),
-            _statPill('Kỷ luật', '${_kyLuat.length}', Colors.redAccent, isDark),
-          ],
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: ListTile(
-            leading: Icon(Icons.fact_check_rounded, color: accent),
-            title: const Text('Mở Sổ Nề nếp trên vnEdu', style: TextStyle(fontWeight: FontWeight.w700)),
-            subtitle: const Text('Cập nhật điểm thi đua, vi phạm nề nếp trực tiếp'),
-            trailing: Icon(Icons.open_in_new_rounded, color: accent),
-            onTap: () => widget.onOpenVnEduModule(VnEduV2ApiService.kModNeNep, 'Sổ Nề nếp'),
-          ),
-        ),
-        const SizedBox(height: 10),
-        if (_khenThuong.isEmpty && _kyLuat.isEmpty)
-          _emptyHint(cs, 'Chưa có bản ghi Khen thưởng / Kỷ luật (bấm "Tải lớp chủ nhiệm" ở Tab 1).')
-        else ...[
-          if (_khenThuong.isNotEmpty) ...[
-            const Text('Khen thưởng', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-            const SizedBox(height: 6),
-            ..._khenThuong.map((it) => Card(
-                  margin: const EdgeInsets.only(bottom: 7),
-                  child: ListTile(
-                    leading: const Icon(Icons.emoji_events_rounded, color: Colors.green),
-                    title: Text((it['ho_ten'] ?? it['ten_lop'] ?? it['ten'] ?? 'Khen thưởng').toString()),
-                    subtitle: Text((it['noi_dung'] ?? it['ly_do'] ?? '').toString()),
-                  ),
-                )),
-          ],
-          if (_kyLuat.isNotEmpty) ...[
-            const SizedBox(height: 8),
-            const Text('Kỷ luật / Nhắc nhở', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-            const SizedBox(height: 6),
-            ..._kyLuat.map((it) => Card(
-                  margin: const EdgeInsets.only(bottom: 7),
-                  child: ListTile(
-                    leading: const Icon(Icons.report_problem_rounded, color: Colors.redAccent),
-                    title: Text((it['ho_ten'] ?? it['ten_lop'] ?? it['ten'] ?? 'Kỷ luật').toString()),
-                    subtitle: Text((it['noi_dung'] ?? it['ly_do'] ?? '').toString()),
-                  ),
-                )),
-          ],
-        ],
-      ],
-    );
-  }
 
   Widget _buildSllTab(ColorScheme cs, Color accent) {
     return ListView(
@@ -674,6 +612,14 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
                       ),
                       icon: const Icon(Icons.medical_services_outlined, size: 17),
                       label: const Text('Y tế'),
+                    ),
+                    FilledButton.tonalIcon(
+                      onPressed: () => widget.onOpenVnEduModule(
+                        VnEduV2ApiService.kModNeNep,
+                        'Sổ Nề nếp',
+                      ),
+                      icon: const Icon(Icons.fact_check_rounded, size: 17),
+                      label: const Text('Sổ Nề nếp'),
                     ),
                     FilledButton.tonalIcon(
                       onPressed: () async {

@@ -1077,7 +1077,7 @@ class ReportQuickDispatchService {
     final kt = (gvcn['khenThuong'] is List) ? (gvcn['khenThuong'] as List) : const [];
     final kl = (gvcn['kyLuat'] is List) ? (gvcn['kyLuat'] as List) : const [];
     final lopName = store.activeHomeroomLopName.isNotEmpty ? store.activeHomeroomLopName : 'Lớp CN';
-    final hasData = gvcn.isNotEmpty;
+    final hasData = kt.isNotEmpty || kl.isNotEmpty;
     final totalEvents = kt.length + kl.length;
 
     final rows = <List<String>>[
@@ -1093,7 +1093,7 @@ class ReportQuickDispatchService {
         ..writeln(
             '• Lượt kỷ luật / vi phạm nề nếp: ${kl.length}${kl.isEmpty ? " (100% ổn định nề nếp)" : (totalEvents > 0 ? " (${_fmtPct(kl.length, totalEvents)})" : "")}');
     } else {
-      sb.writeln('• Chưa tải dữ liệu Khen thưởng – Kỷ luật lớp $lopName từ vnEdu (chạm "Cập nhật vnEdu").');
+      sb.writeln('• Chưa có bản ghi Khen thưởng – Kỷ luật tổng hợp theo lớp $lopName (xem chi tiết từng HS trong mục Tra cứu học sinh hoặc Sổ Nề nếp trên vnEdu).');
     }
 
     return ReportDispatchBlock(
