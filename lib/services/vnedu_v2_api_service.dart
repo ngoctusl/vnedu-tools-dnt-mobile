@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'vnedu_api_endpoints.dart';
 
 /// Dịch vụ gọi API vnEdu v5 thế hệ 3.0 (Tối ưu tối đa tốc độ & độ ổn định):
 /// - Nạp lõi JS 1 lần duy nhất mỗi phiên trang (`window.__v2CoreVer = 6`), không biên dịch lại.
@@ -56,10 +57,10 @@ class VnEduV2ApiService {
   static const String kModVanBanSearch = 'MyDesktop.Edu.Vb_Search.List';
   static const String kModVanBanPublish = 'MyDesktop.Edu.Vb_Publish.List';
   static const String kModBangTin = 'MyDesktop.Edu.Thong_Bao.List';
-  static const String kModHoSoNhanSu = 'Module.Edu.Teacher.Info';
-  static const String kModKhcn = 'module.edu.khcn.Main';
+  static const String kModHoSoNhanSu = VnEduApiEndpoints.modHoSoNhanSu;
+  static const String kModKhcn = VnEduApiEndpoints.modKhcn;
   static const String kModMienGiamHs = 'MyDesktop.Edu.Mien_Giam.List_MienGiam_ByHs';
-  static const String kModHocBaSo = 'app.kyso.hocba.js.hoc_ba_dien_tu';
+  static const String kModHocBaSo = VnEduApiEndpoints.modHocBaSo;
   static const String kModNeNep = 'app.nenep.main';
   static const String kModBaoAnBanTru = 'app.qlbuaan.main';
   static const String kModYTe = 'app.yte.main';

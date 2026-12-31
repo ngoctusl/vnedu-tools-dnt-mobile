@@ -944,19 +944,37 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                             ),
                           ),
                           Expanded(
-                            child: ReorderableListView.builder(
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 10, vertical: 6),
-                              itemCount: localOrder.length,
-                              onReorder: (oldIndex, newIndex) {
-                                setModalState(() {
-                                  if (newIndex > oldIndex) newIndex -= 1;
-                                  final item = localOrder.removeAt(oldIndex);
-                                  localOrder.insert(newIndex, item);
-                                });
-                              },
-                              itemBuilder: (_, idx) {
-                                final id = localOrder[idx];
+                            child: Builder(
+                              builder: (_) {
+                                final gridOrder = localOrder
+                                    .where((id) =>
+                                        _featureMetaById(id)?['hideInGrid'] !=
+                                        true)
+                                    .toList();
+                                return ReorderableListView.builder(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 6),
+                                  itemCount: gridOrder.length,
+                                  onReorder: (oldIndex, newIndex) {
+                                    setModalState(() {
+                                      if (newIndex > oldIndex) newIndex -= 1;
+                                      final movedId =
+                                          gridOrder.removeAt(oldIndex);
+                                      gridOrder.insert(newIndex, movedId);
+                                      final nonGrid = localOrder
+                                          .where((id) =>
+                                              _featureMetaById(
+                                                  id)?['hideInGrid'] ==
+                                              true)
+                                          .toList();
+                                      localOrder
+                                        ..clear()
+                                        ..addAll(nonGrid)
+                                        ..addAll(gridOrder);
+                                    });
+                                  },
+                                  itemBuilder: (_, idx) {
+                                    final id = gridOrder[idx];
                                 final f = _featureMetaById(id)!;
                                 final accent = f['color'] as Color;
                                 final isFav = localFavs.contains(id);
@@ -1073,6 +1091,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                                     ],
                                   ),
                                 );
+                                  },
+                                );
                               },
                             ),
                           ),
@@ -1093,6 +1113,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                               localOrder
                                 ..clear()
                                 ..addAll(_appFeatures
+                                    .where((f) =>
+                                        f['hideInGrid'] != true ||
+                                        (f['id'] as String)
+                                            .startsWith('__tab_'))
                                     .map((f) => f['id'] as String));
                               localFavs.clear();
                               localHidden.clear();
@@ -7175,6 +7199,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
               onOpenVnEduModule: _openVnEduExtModule,
+              onOpenHocBaSllHub: () => _openAppFeature(
+                  '__native_hocba_sll_hub', 'Học bạ số & SLL'),
             ),
 
             // 24: Điều hành BGH & Tổ CM 2.1 (Giám sát, Tổ CM, Phê duyệt, PCGD/MOET & Khóa sổ)

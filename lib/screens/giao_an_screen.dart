@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../services/app_shared_data_store.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -1089,6 +1090,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
       }
 
       if (res['ok'] == true) {
+        AppSharedDataStore.instance.markDirty(SharedDataDomain.giaoAn);
+        AppSharedDataStore.instance.markDirty(SharedDataDomain.bgh);
         final signedCount = (res['signedCount'] as num?)?.toInt() ?? ids.length;
         await AutoActivityLogService.log(
           category: 'giaoan',

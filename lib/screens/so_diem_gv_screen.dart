@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import '../services/app_shared_data_store.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -2249,6 +2250,8 @@ class _SoDiemGvScreenState extends State<SoDiemGvScreen> {
       _lastBatchUndoSemester = _selectedSemester;
     });
 
+    AppSharedDataStore.instance.markDirty(SharedDataDomain.gvbm);
+    AppSharedDataStore.instance.markDirty(SharedDataDomain.bgh);
     final colName = _colLabel(targetCol);
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(

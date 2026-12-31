@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/app_shared_data_store.dart';
 import '../services/student_avatar_cache.dart';
 import 'package:flutter/services.dart';
 import '../services/attendance_schedule_service.dart';
@@ -1024,6 +1025,8 @@ class _DiemDanhScreenState extends State<DiemDanhScreen> {
       });
       if (!mounted) return;
       if (res['ok'] == true) {
+        AppSharedDataStore.instance.markDirty(SharedDataDomain.gvcn);
+        AppSharedDataStore.instance.markDirty(SharedDataDomain.students);
         final lopName = _currentLop?.ten ?? _selectedLopId;
         final monthLabel = _currentMonth?.label ?? _selectedMonthId;
         await AutoActivityLogService.log(

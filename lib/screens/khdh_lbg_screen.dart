@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../services/app_shared_data_store.dart';
 import 'package:flutter/services.dart';
 import '../services/auto_activity_log_service.dart';
 import '../services/offline_cache_service.dart';
@@ -1377,6 +1378,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                         if (ctx.mounted) Navigator.pop(ctx);
                                         setState(() =>
                                             _selectedWeek = '$targetWeekNum');
+                                        AppSharedDataStore.instance.markDirty(SharedDataDomain.lbg);
                                         _snack(
                                             'Đã lưu LBG Tuần $targetWeekNum (${previewLessons.length} tiết) vào app!');
                                       },

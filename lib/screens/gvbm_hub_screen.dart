@@ -31,6 +31,13 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   late final TabController _tabCtrl;
   int _hocKy = 1;
   bool _loadingAudit = false;
+  int _seenDomainVer = -1;
+  int _currentDomainVer() {
+    final s = AppSharedDataStore.instance;
+    return s.domainVersion(SharedDataDomain.gvbm) +
+        s.domainVersion(SharedDataDomain.sdb) +
+        s.domainVersion(SharedDataDomain.kySo);
+  }
   bool _hasLoaded = false;
   bool _sendingSll = false;
   String? _auditError;
@@ -95,7 +102,10 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   void didUpdateWidget(covariant GvbmHubScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
-      if (_lopMon.isEmpty && !_loadingAudit) {
+      final ver = _currentDomainVer();
+      final dirty = _seenDomainVer >= 0 && ver != _seenDomainVer;
+      if ((_lopMon.isEmpty || dirty) && !_loadingAudit) {
+        _seenDomainVer = ver;
         _loadGradeAudit();
       }
     }

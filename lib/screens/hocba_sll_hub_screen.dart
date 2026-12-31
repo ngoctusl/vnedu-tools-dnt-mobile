@@ -32,6 +32,12 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
   final AppSharedDataStore _store = AppSharedDataStore.instance;
 
   bool _loading = false;
+  int _seenDomainVer = -1;
+  int _currentDomainVer() {
+    return _store.domainVersion(SharedDataDomain.gvcn) +
+        _store.domainVersion(SharedDataDomain.kySo) +
+        _store.domainVersion(SharedDataDomain.gvbm);
+  }
   bool _busy = false;
   String? _error;
 
@@ -81,8 +87,11 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
   void didUpdateWidget(covariant HocBaSllHubScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
-      if (_monPhuList.isEmpty && _certInfo.isEmpty && !_loading) {
-        _loadHocBaAndCert(force: false);
+      final ver = _currentDomainVer();
+      final dirty = _seenDomainVer >= 0 && ver != _seenDomainVer;
+      if (((_monPhuList.isEmpty && _certInfo.isEmpty) || dirty) && !_loading) {
+        _seenDomainVer = ver;
+        _loadHocBaAndCert(force: dirty);
       }
     }
   }

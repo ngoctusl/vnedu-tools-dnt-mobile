@@ -37,6 +37,15 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   int _hocKy = 1;
   int _capHoc = 2; // 1: Tiểu học, 2: THCS, 3: THPT
   bool _loading = false;
+  int _seenDomainVer = -1;
+  int _currentDomainVer() {
+    final s = AppSharedDataStore.instance;
+    return s.domainVersion(SharedDataDomain.bgh) +
+        s.domainVersion(SharedDataDomain.giaoAn) +
+        s.domainVersion(SharedDataDomain.lbg) +
+        s.domainVersion(SharedDataDomain.gvbm) +
+        s.domainVersion(SharedDataDomain.gvcn);
+  }
   bool _hasLoaded = false;
   bool _busyAction = false;
   String? _error;
@@ -103,7 +112,10 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   void didUpdateWidget(covariant BghDashboardScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
-      if (_tkNhapDiem.isEmpty && !_loading) {
+      final ver = _currentDomainVer();
+      final dirty = _seenDomainVer >= 0 && ver != _seenDomainVer;
+      if ((_tkNhapDiem.isEmpty || dirty) && !_loading) {
+        _seenDomainVer = ver;
         _loadDashboard();
       }
     }

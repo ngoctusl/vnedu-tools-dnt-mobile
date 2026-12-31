@@ -14,6 +14,7 @@ class GvcnHubScreen extends StatefulWidget {
   final InAppWebViewController? Function() getWebController;
   final VoidCallback onOpenVnEduWeb;
   final Future<void> Function(String openClass, String title) onOpenVnEduModule;
+  final VoidCallback? onOpenHocBaSllHub;
 
   const GvcnHubScreen({
     super.key,
@@ -21,6 +22,7 @@ class GvcnHubScreen extends StatefulWidget {
     required this.getWebController,
     required this.onOpenVnEduWeb,
     required this.onOpenVnEduModule,
+    this.onOpenHocBaSllHub,
   });
 
   @override
@@ -31,6 +33,13 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
   int _hocKy = 1;
+  int _seenDomainVer = -1;
+  int _currentDomainVer() {
+    final s = AppSharedDataStore.instance;
+    return s.domainVersion(SharedDataDomain.gvcn) +
+        s.domainVersion(SharedDataDomain.students) +
+        s.domainVersion(SharedDataDomain.soKet);
+  }
   bool _loading = false;
   bool _hasLoaded = false;
   bool _saving = false;
@@ -113,7 +122,10 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
   void didUpdateWidget(covariant GvcnHubScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.openTrigger != oldWidget.openTrigger && widget.openTrigger > 0) {
-      if (_students.isEmpty && !_loading) {
+      final ver = _currentDomainVer();
+      final dirty = _seenDomainVer >= 0 && ver != _seenDomainVer;
+      if ((_students.isEmpty || dirty) && !_loading) {
+        _seenDomainVer = ver;
         _loadHomeroom();
       }
     }
@@ -266,6 +278,11 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     );
     if (!mounted) return;
     setState(() => _saving = false);
+    if (res['ok'] == true) {
+      AppSharedDataStore.instance.markDirty(SharedDataDomain.gvcn);
+      AppSharedDataStore.instance.markDirty(SharedDataDomain.bgh);
+      _seenDomainVer = _currentDomainVer();
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -307,6 +324,10 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     );
     if (!mounted) return;
     setState(() => _saving = false);
+    if (res['ok'] == true) {
+      AppSharedDataStore.instance.markDirty(SharedDataDomain.gvcn);
+      _seenDomainVer = _currentDomainVer();
+    }
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -589,12 +610,15 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton.icon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModUyQuyenSms,
-                        'Ủy quyền / Quản lý SMS',
-                      ),
-                      icon: const Icon(Icons.sms_failed_outlined, size: 18),
-                      label: const Text('Quản lý SMS'),
+                      onPressed: widget.onOpenHocBaSllHub ??
+                          () => widget.onOpenVnEduModule(
+                                VnEduV2ApiService.kModUyQuyenSms,
+                                'Ủy quyền / Quản lý SMS',
+                              ),
+                      icon: const Icon(Icons.verified_user_rounded, size: 18),
+                      label: Text(widget.onOpenHocBaSllHub != null
+                          ? 'Mở Học bạ–SLL'
+                          : 'Quản lý SMS'),
                     ),
                   ],
                 ),

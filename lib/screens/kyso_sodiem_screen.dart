@@ -898,6 +898,10 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
         _signProgressText = '';
       });
 
+      if (_signError == null && signedIds.isNotEmpty) {
+        AppSharedDataStore.instance.markDirty(SharedDataDomain.kySo);
+        AppSharedDataStore.instance.markDirty(SharedDataDomain.sdb);
+      }
       if (_signError == null) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
