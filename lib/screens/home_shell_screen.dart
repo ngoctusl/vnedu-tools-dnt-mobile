@@ -88,6 +88,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   int _bghDashboardOpenTrigger = 0;
   int _schoolInfoHubOpenTrigger = 0;
   Map<String, dynamic>? _detectedVnEduRoles;
+  String _selectedUtilityTierFilter = 'all';
   bool _roleDetectRunning = false;
   bool _hasAutoDetectedRolesThisSession = false;
   PendingLawUpdate? _pendingLawUpdate;
@@ -1128,6 +1129,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     final id = f['id'] as String;
     final title = f['title'] as String;
     final accent = f['color'] as Color;
+    final tileTier = f['tier'] as String? ?? 'free';
+    final isLocked = !VipFeatureGate.isUnlocked(tileTier);
     return Material(
       color: isDark ? const Color(0xFF1E293B) : Colors.white,
       borderRadius: BorderRadius.circular(18),
@@ -1148,7 +1151,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               width: isFav ? 1.25 : 1,
             ),
           ),
-          child: Row(
+          child: Opacity(
+            opacity: isLocked ? 0.68 : 1.0,
+            child: Row(
             children: [
               Builder(
                 builder: (_) {
@@ -1216,6 +1221,29 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                             ),
                           ),
                         ),
+                      if (isLocked)
+                        Positioned(
+                          right: -3,
+                          bottom: -3,
+                          child: Container(
+                            width: 15,
+                            height: 15,
+                            alignment: Alignment.center,
+                            decoration: BoxDecoration(
+                              color: isDark ? const Color(0xFF0F172A) : Colors.white,
+                              shape: BoxShape.circle,
+                              border: Border.all(
+                                color: isDark ? const Color(0xFF475569) : const Color(0xFFCBD5E1),
+                                width: 1.1,
+                              ),
+                            ),
+                            child: Icon(
+                              Icons.lock_rounded,
+                              size: 9.5,
+                              color: isDark ? const Color(0xFF94A3B8) : const Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
                     ],
                   );
                 },
@@ -1266,6 +1294,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 ),
               ),
             ],
+          ),
           ),
         ),
       ),
@@ -4633,50 +4662,96 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               .map((m) => m.first)
               .toList();
 
+          final activeVipBadge = VipFeatureGate.badgeForUtilityTier(appVipThemeNotifier.value);
+          final lopCnNames = (_detectedVnEduRoles?['lopCnNames'] is List)
+              ? (_detectedVnEduRoles!['lopCnNames'] as List).map((e) => e.toString()).toList()
+              : <String>[];
+          final lopMonCount = (_detectedVnEduRoles?['lopMonCount'] is num)
+              ? (_detectedVnEduRoles!['lopMonCount'] as num).toInt()
+              : 0;
+          final heroSubParts = <String>[
+            if (lopCnNames.isNotEmpty) 'CN: ${lopCnNames.join(', ')}',
+            if (lopMonCount > 0) '$lopMonCount lớp/môn dạy',
+          ];
+
           return <Widget>[
-            if (shortRoles.isNotEmpty && sugFeatures.isNotEmpty) ...[
-              Container(
-                margin: const EdgeInsets.only(bottom: 12),
-                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
-                decoration: BoxDecoration(
-                  color: cs.primary.withValues(alpha: isDark ? 0.14 : 0.07),
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(
-                    color: cs.primary.withValues(alpha: isDark ? 0.35 : 0.25),
-                  ),
+            // Role Hero Card 2.1 (Chức vị viết tắt + gói VIP đang bật + lối tắt gợi ý)
+            Container(
+              margin: const EdgeInsets.only(bottom: 12),
+              padding: const EdgeInsets.fromLTRB(13, 11, 13, 11),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [
+                    cs.primary.withValues(alpha: isDark ? 0.22 : 0.11),
+                    cs.primary.withValues(alpha: isDark ? 0.08 : 0.04),
+                  ],
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        Icon(Icons.auto_awesome_rounded, size: 16, color: cs.primary),
-                        const SizedBox(width: 6),
-                        Expanded(
-                          child: Text(
-                            'Gợi ý (${shortRoles.join(' • ')})',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w800,
-                              color: cs.primary,
-                            ),
-                          ),
-                        ),
-                        InkWell(
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(
+                  color: cs.primary.withValues(alpha: isDark ? 0.40 : 0.26),
+                ),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                        decoration: BoxDecoration(
+                          color: cs.primary,
                           borderRadius: BorderRadius.circular(8),
-                          onTap: () => _detectAndSyncVnEduRoles(force: true),
-                          child: Padding(
-                            padding: const EdgeInsets.all(4),
-                            child: Icon(Icons.refresh_rounded, size: 15, color: cs.primary),
+                        ),
+                        child: Text(
+                          'VIP $activeVipBadge',
+                          style: const TextStyle(
+                            fontSize: 10.5,
+                            fontWeight: FontWeight.w900,
+                            color: Colors.white,
+                            letterSpacing: 0.3,
                           ),
                         ),
-                      ],
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          shortRoles.isNotEmpty
+                              ? shortRoles.join(' • ')
+                              : 'Chạm làm mới để nhận diện chức vị',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w800,
+                            color: cs.primary,
+                          ),
+                        ),
+                      ),
+                      InkWell(
+                        borderRadius: BorderRadius.circular(8),
+                        onTap: () => _detectAndSyncVnEduRoles(force: true),
+                        child: Padding(
+                          padding: const EdgeInsets.all(4),
+                          child: Icon(Icons.refresh_rounded, size: 16, color: cs.primary),
+                        ),
+                      ),
+                    ],
+                  ),
+                  if (heroSubParts.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      heroSubParts.join(' • '),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
                     ),
+                  ],
+                  if (sugFeatures.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     SizedBox(
-                      height: 36,
+                      height: 35,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: sugFeatures.length,
@@ -4700,9 +4775,43 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                       ),
                     ),
                   ],
-                ),
+                ],
               ),
-            ],
+            ),
+            // 4-Tier VIP Filter Bar 2.1 (Tất cả | FREE | GVBM | GVCN | BGH)
+            SizedBox(
+              height: 38,
+              child: ListView(
+                scrollDirection: Axis.horizontal,
+                children: const [
+                  ('all', 'Tất cả'),
+                  ('free', 'FREE'),
+                  ('vip1', 'GVBM'),
+                  ('vip2', 'GVCN'),
+                  ('vip3', 'BGH'),
+                ].map((pair) {
+                  final key = pair.$1;
+                  final label = pair.$2;
+                  final selected = _selectedUtilityTierFilter == key;
+                  return Padding(
+                    padding: const EdgeInsets.only(right: 7),
+                    child: ChoiceChip(
+                      label: Text(
+                        label,
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: selected ? FontWeight.w800 : FontWeight.w600,
+                        ),
+                      ),
+                      selected: selected,
+                      visualDensity: VisualDensity.compact,
+                      onSelected: (_) => setState(() => _selectedUtilityTierFilter = key),
+                    ),
+                  );
+                }).toList(),
+              ),
+            ),
+            const SizedBox(height: 10),
             Padding(
               padding: const EdgeInsets.only(left: 2, bottom: 8),
               child: Row(
@@ -4810,6 +4919,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             if (otherList.isNotEmpty) ...[
               for (final tier in _utilityTiers) ...(() {
                 final tId = tier['id'] as String;
+                if (_selectedUtilityTierFilter != 'all' && _selectedUtilityTierFilter != tId) {
+                  return <Widget>[];
+                }
                 final tItems = otherList
                     .where((f) => (f['tier'] as String? ?? 'free') == tId)
                     .toList();
@@ -5318,6 +5430,32 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       setState(() => _currentTab = 0);
     }
     _dismissAppWebOverlays();
+  }
+
+  Future<void> _openVnEduExtModule(String openClass, String title) async {
+    _switchBackToVnEduTab();
+    final res = await VnEduV2ApiService.openVnEduModule(
+      _bridge.pageController,
+      openClass: openClass,
+      fallbackTitle: title,
+    );
+    if (!mounted) return;
+    if (res['ok'] == true) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Đã mở "$title" trên vnEdu.'),
+          duration: const Duration(seconds: 2),
+        ),
+      );
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            (res['error'] ?? 'Không mở được "$title". Hãy đăng nhập vnEdu trước.').toString(),
+          ),
+        ),
+      );
+    }
   }
 
   Future<void> _handleDownloadRequest(DownloadStartRequest req) async {
@@ -6814,33 +6952,37 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               openTrigger: _examScheduleOpenTrigger,
             ),
 
-            // 22: Trung tâm GVBM 2.0 (Thiếu điểm, KHCN & SLL đột xuất)
+            // 22: Trung tâm GVBM 2.1 (Thiếu điểm, SLL & Học bạ môn)
             GvbmHubScreen(
               openTrigger: _gvbmHubOpenTrigger,
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
+              onOpenVnEduModule: _openVnEduExtModule,
             ),
 
-            // 23: Trợ lý GVCN 2.0 (Hạnh kiểm & Học bạ 1 chạm, Nề nếp & SLL)
+            // 23: Trợ lý GVCN 2.1 (Hạnh kiểm & Học bạ, KT-KL, SLL & Bán trú/Y tế)
             GvcnHubScreen(
               openTrigger: _gvcnHubOpenTrigger,
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
+              onOpenVnEduModule: _openVnEduExtModule,
             ),
 
-            // 24: Điều hành BGH & Tổ CM 2.0 (Giám sát, Tổ CM, Phê duyệt, Nghỉ phép-Thi, MOET & Khóa sổ)
+            // 24: Điều hành BGH & Tổ CM 2.1 (Giám sát, Tổ CM, Phê duyệt, PCGD/MOET & Khóa sổ)
             BghDashboardScreen(
               openTrigger: _bghDashboardOpenTrigger,
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
               onOpenSubstituteSearch: () => _openAppFeature('daythay', 'Tìm GV dạy thay'),
+              onOpenVnEduModule: _openVnEduExtModule,
             ),
 
-            // 25: Lịch công tác tuần, Công văn/Bảng tin & Hồ sơ nhân sự (FREE)
+            // 25: Trung tâm Thông tin nhà trường 2.1 (Cổng nhanh ExtJS & Hồ sơ GV - FREE)
             SchoolInfoHubScreen(
               openTrigger: _schoolInfoHubOpenTrigger,
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
+              onOpenVnEduModule: _openVnEduExtModule,
             ),
           ],
         ),

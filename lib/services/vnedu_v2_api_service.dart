@@ -1,11 +1,34 @@
 import 'dart:convert';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
-/// Dịch vụ gọi API vnEdu v5 thế hệ 2.0 chạy trực tiếp trên phiên WebView đang đăng nhập.
-/// - Tất cả lệnh đọc (detectRoles, giám sát, kiểm tra thiếu điểm, xem KHCN, nề nếp, nhật ký) là 100% chỉ-đọc.
-/// - Tự lấy `app_nam_hoc`, `my_token`, `Ext.Ajax.defaultHeaders`, `phpviet_user_id`, `phpviet_gv_id` từ phiên hiện hành.
+/// Dịch vụ gọi API vnEdu v5 thế hệ 2.1 (100% endpoint đã xác thực từ bản quét thật + cầu mở nhanh ExtJS `open_class`).
+/// - Tầng 1 (Native API): chỉ gọi các endpoint đã đối chiếu nguyên văn trên vnEdu v5.
+/// - Tầng 2 (`openVnEduModule`): mở thẳng cửa sổ phân hệ ExtJS (`open_class` đã xác thực từ `start_menu_data`) chỉ với 1 chạm.
 class VnEduV2ApiService {
   VnEduV2ApiService._();
+
+  // Verified ExtJS open_class constants from flatMenuCatalog
+  static const String kModLichCongTac = 'Module.Edu.Lich_Cong_Tac_Tuan.Lich_Cong_Tac_User';
+  static const String kModLichCongTacBgh = 'Module.Edu.Lich_Cong_Tac_Tuan.Lich_Cong_Tac';
+  static const String kModVanBanSearch = 'MyDesktop.Edu.Vb_Search.List';
+  static const String kModVanBanPublish = 'MyDesktop.Edu.Vb_Publish.List';
+  static const String kModBangTin = 'MyDesktop.Edu.Thong_Bao.List';
+  static const String kModHoSoNhanSu = 'Module.Edu.Teacher.Info';
+  static const String kModKhcn = 'module.edu.khcn.Main';
+  static const String kModMienGiamHs = 'MyDesktop.Edu.Mien_Giam.List_MienGiam_ByHs';
+  static const String kModHocBaSo = 'app.kyso.hocba.js.hoc_ba_dien_tu';
+  static const String kModNeNep = 'app.nenep.main';
+  static const String kModBaoAnBanTru = 'app.qlbuaan.main';
+  static const String kModYTe = 'app.yte.main';
+  static const String kModChuyenLop = 'MyDesktop.Edu.Chuyen_Lop.List';
+  static const String kModNghiHoc = 'MyDesktop.Edu.Nghi_Hoc.List';
+  static const String kModXetTnThcs = 'MyDesktop.Edu.XetTotNghiep.THCS.TsList';
+  static const String kModNghiPhepNs = 'app.nghiphepgv.thongkenhansu';
+  static const String kModKyThi = 'MyDesktop.Exam.Examinations.List';
+  static const String kModThiLai = 'MyDesktop.Edu.Report.Hs_thi_lai';
+  static const String kModCauHinhCotDiem = 'MyDesktop.Edu.cau_hinh_cot_diem.Cau_hinh_cot_diem';
+  static const String kModCopyLop = 'MyDesktop.Edu.Copy_Lop.List';
+  static const String kModUyQuyenSms = 'MyDesktop.Edu.GuiSMS.Uy_Quyen';
 
   static const String _helperJs = r'''
 function __v2Context() {
@@ -62,13 +85,8 @@ async function __v2Call(callName, params, method) {
     if (ctx.myToken && !bodyParams.has('my_token')) bodyParams.set('my_token', ctx.myToken);
   }
   const url = `${ctx.origin}/v5/?${q.toString()}`;
-  const headers = Object.assign(
-    { 'X-Requested-With': 'XMLHttpRequest' },
-    ctx.defaultHeaders
-  );
-  if (usePost) {
-    headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
-  }
+  const headers = Object.assign({ 'X-Requested-With': 'XMLHttpRequest' }, ctx.defaultHeaders);
+  if (usePost) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
   try {
     const resp = await fetch(url, {
       method: usePost ? 'POST' : 'GET',
@@ -78,11 +96,7 @@ async function __v2Call(callName, params, method) {
     });
     const text = await resp.text();
     let parsed = null;
-    try {
-      parsed = JSON.parse(text);
-    } catch (_) {
-      parsed = text.slice(0, 600);
-    }
+    try { parsed = JSON.parse(text); } catch (_) { parsed = text.slice(0, 600); }
     return { ok: resp.ok, status: resp.status, call: callName, data: parsed };
   } catch (err) {
     return { ok: false, call: callName, error: String(err && err.message ? err.message : err) };
@@ -133,9 +147,7 @@ function __v2ExtractList(resp) {
       }
       final val = res.value;
       if (val is Map) {
-        return Map<String, dynamic>.from(
-          jsonDecode(jsonEncode(val)) as Map,
-        );
+        return Map<String, dynamic>.from(jsonDecode(jsonEncode(val)) as Map);
       }
       if (val is String && val.trim().startsWith('{')) {
         return Map<String, dynamic>.from(jsonDecode(val) as Map);
@@ -146,10 +158,53 @@ function __v2ExtractList(resp) {
     }
   }
 
-  /// 100% chỉ-đọc: Tự động nhận diện kép 5 chức vị thực trên vnEdu
-  /// (GVBM, GVCN, Tổ trưởng/Tổ phó, BGH, Admin trường/phân hệ)
-  /// Trả về cả tên đầy đủ (`roles` — cho Thông tin hệ thống), tên viết tắt (`shortRoles` — cho chỗ khác)
-  /// và danh sách tính năng gợi ý (`suggestedFeatureIds`). Gói VIP vẫn gộp TTCM chung với BGH.
+  /// Tầng 2: Mở thẳng 1 chạm cửa sổ phân hệ vnEdu theo `open_class` đã xác thực từ `start_menu_data`
+  static Future<Map<String, dynamic>> openVnEduModule(
+    InAppWebViewController? controller, {
+    required String openClass,
+    String fallbackTitle = '',
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const target = String(openClass || '').trim();
+if (!target) return { ok: false, error: 'Thiếu mã phân hệ vnEdu.' };
+try {
+  // Cách 1: Gọi trực tiếp hàm mở module của vnEdu Desktop (nếu có)
+  if (window.myDesktopApp && typeof window.myDesktopApp.createWindow === 'function') {
+    window.myDesktopApp.createWindow(target);
+    return { ok: true, method: 'myDesktopApp.createWindow', openClass: target };
+  }
+  if (window.MyDesktop && window.MyDesktop.App && typeof window.MyDesktop.App.createWindow === 'function') {
+    window.MyDesktop.App.createWindow(target);
+    return { ok: true, method: 'MyDesktop.App.createWindow', openClass: target };
+  }
+  // Cách 2: Tìm trong cây start_menu_data và kích hoạt handler / open_class
+  if (window.Ext && typeof Ext.create === 'function') {
+    try {
+      const win = Ext.create(target);
+      if (win && typeof win.show === 'function') {
+        win.show();
+        return { ok: true, method: 'Ext.create.show', openClass: target };
+      }
+    } catch (_) {}
+  }
+  // Cách 3: Nếu là phân hệ dạng app.* thì mở thẳng URL ?call=
+  if (target.startsWith('app.')) {
+    const ctx = __v2Context();
+    window.open(`${ctx.origin}/v5/?call=${encodeURIComponent(target)}&app_nam_hoc=${encodeURIComponent(ctx.namHoc)}`, '_self');
+    return { ok: true, method: 'url_call', openClass: target };
+  }
+  return { ok: false, error: `Không tự bật được "${fallbackTitle || target}". Bạn hãy mở từ menu Start của vnEdu.` };
+} catch (e) {
+  return { ok: false, error: String(e && e.message ? e.message : e) };
+}
+''',
+      args: {'openClass': openClass, 'fallbackTitle': fallbackTitle},
+    );
+  }
+
+  /// 100% chỉ-đọc: Tự động nhận diện kép 5 chức vị thực trên vnEdu (20 API xác thực)
   static Future<Map<String, dynamic>> detectVnEduRoles(
     InAppWebViewController? controller,
   ) {
@@ -168,7 +223,6 @@ function truthyFlag(resp, keys) {
   return false;
 }
 
-// Bước 1: Bổ sung gvId nếu window chưa gắn sẵn
 let gvId = ctx.gvId;
 if (!gvId) {
   const gvIdRes = await __v2Call('edu.giao_vien.getGVId', { user_id: ctx.userId });
@@ -180,28 +234,12 @@ if (!gvId) {
   }
 }
 
-// Bước 2: Gọi song song toàn bộ bộ API nhận diện kép (100% chỉ-đọc)
 const [
-  lopMonRes,
-  lopMon2Res,
-  checkGvbmRes,
-  lopCnRes,
-  isCnRes,
-  checkCnA4Res,
-  scnQuyenRes,
-  toBmRes,
-  toPhoRes,
-  gadtRoleRes,
-  khcnRoleRes,
-  lbgTbmRes,
-  bghCheckRes,
-  bghListRes,
-  htRes,
-  lbgBghRes,
-  adminLopRes,
-  adminGvRes,
-  adminSchoolRes,
-  permRes
+  lopMonRes, lopMon2Res, checkGvbmRes,
+  lopCnRes, isCnRes, checkCnA4Res, scnQuyenRes,
+  toBmRes, toPhoRes, gadtRoleRes, khcnRoleRes, lbgTbmRes,
+  bghCheckRes, bghListRes, htRes, lbgBghRes,
+  adminLopRes, adminGvRes, adminSchoolRes, permRes
 ] = await Promise.all([
   __v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId }),
   __v2Call('edu.giao_vien.getLopMonDay2', { gv_id: gvId }),
@@ -225,9 +263,7 @@ const [
   __v2Call('edu.user.getListPermission', { user_id: ctx.userId, nam_hoc: ctx.namHoc }),
 ]);
 
-const lopMon = __v2ExtractList(lopMonRes).length > 0
-  ? __v2ExtractList(lopMonRes)
-  : __v2ExtractList(lopMon2Res);
+const lopMon = __v2ExtractList(lopMonRes).length > 0 ? __v2ExtractList(lopMonRes) : __v2ExtractList(lopMon2Res);
 const lopCn = __v2ExtractList(lopCnRes);
 const toBm = __v2ExtractList(toBmRes);
 const toPho = __v2ExtractList(toPhoRes);
@@ -237,10 +273,7 @@ const lbgBgh = __v2ExtractList(lbgBghRes);
 const adminList = __v2ExtractList(adminSchoolRes);
 const perms = __v2ExtractList(permRes);
 
-const hasId = (list, keys, target) => {
-  if (!target) return false;
-  return list.some(it => keys.some(k => String((it && it[k]) || '') === String(target)));
-};
+const hasId = (list, keys, target) => !!target && list.some(it => keys.some(k => String((it && it[k]) || '') === String(target)));
 
 const isGvbm = lopMon.length > 0 || truthyFlag(checkGvbmRes) || !!gvId;
 const isGvcn = lopCn.length > 0 || truthyFlag(isCnRes) || truthyFlag(checkCnA4Res) || truthyFlag(scnQuyenRes, ['is_gvcn', 'quyen_gvcn']);
@@ -263,10 +296,8 @@ const isBgh =
   /hieu_truong|hieu_pho|bgh/.test(gadtRoleTxt);
 
 const isAdmin =
-  ctx.isAdmin ||
-  ctx.isAdminPhanHieu ||
-  truthyFlag(adminLopRes) ||
-  truthyFlag(adminGvRes) ||
+  ctx.isAdmin || ctx.isAdminPhanHieu ||
+  truthyFlag(adminLopRes) || truthyFlag(adminGvRes) ||
   hasId(adminList, ['user_id', 'id', 'gv_id'], ctx.userId || gvId);
 
 const roles = [];
@@ -277,13 +308,11 @@ if (isTtcm) { roles.push('Tổ trưởng / Tổ phó chuyên môn'); shortRoles.
 if (isBgh) { roles.push('Ban Giám hiệu'); shortRoles.push('BGH'); }
 if (isAdmin) { roles.push('Admin trường'); shortRoles.push('Admin'); }
 
-// Gói VIP vẫn giữ 4 bậc (gộp Tổ trưởng/Tổ phó & Admin trường chung gói BGH)
 let recommendedTier = 'free';
 if (isAdmin || isBgh || isTtcm) recommendedTier = 'bgh';
 else if (isGvcn) recommendedTier = 'gvcn';
 else if (isGvbm) recommendedTier = 'gvbm';
 
-// Gợi ý tính năng theo chức vị thực tế
 const suggested = [];
 const addSug = (id) => { if (!suggested.includes(id)) suggested.push(id); };
 if (isBgh || isAdmin) {
@@ -303,45 +332,44 @@ if (isGvcn) {
   addSug('__native_gvcn_hub');
   addSug('__native_lop_va_anh');
   addSug('__native_student_count');
-  addSug('soket');
 }
 if (isGvbm) {
   addSug('__native_so_diem_gv');
   addSug('__native_gvbm_hub');
   addSug('__native_kyso_sdth');
   addSug('__native_khdh');
-  addSug('__native_giao_an');
 }
+addSug('__native_school_info');
 
-const lopCnNames = lopCn
-  .map(l => String(l.ten || l.ten_lop || l.name || '').trim())
-  .filter(Boolean)
-  .slice(0, 5);
+const lopCnNames = lopCn.map(l => String(l.ten || l.ten_lop || l.name || '').trim()).filter(Boolean).slice(0, 5);
 
 return {
-  ok: true,
-  namHoc: ctx.namHoc,
-  userId: ctx.userId,
-  gvId,
-  truongId: ctx.truongId,
-  isAdmin,
-  isBgh,
-  isTtcm,
-  isGvcn,
-  isGvbm,
-  roles,
-  shortRoles,
-  recommendedTier,
+  ok: true, namHoc: ctx.namHoc, userId: ctx.userId, gvId, truongId: ctx.truongId,
+  isAdmin, isBgh, isTtcm, isGvcn, isGvbm,
+  roles, shortRoles, recommendedTier,
   suggestedFeatureIds: suggested.slice(0, 8),
-  lopMonCount: lopMon.length,
-  lopCnCount: lopCn.length,
-  lopCnNames,
+  lopMonCount: lopMon.length, lopCnCount: lopCn.length, lopCnNames,
   permissionsCount: perms.length,
 };
 ''');
   }
 
-  /// GVBM: Cảnh báo thiếu điểm & trạng thái khóa sổ điểm (100% chỉ-đọc)
+  /// FREE: Hồ sơ nhân sự cá nhân xác thực (100% chỉ-đọc)
+  static Future<Map<String, dynamic>> fetchTeacherProfile(
+    InAppWebViewController? controller,
+  ) {
+    return _runJs(controller, r'''
+const ctx = __v2Context();
+const hsRes = await __v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: ctx.gvId, user_id: ctx.userId });
+return {
+  ok: hsRes.ok,
+  hoSoGv: (hsRes && hsRes.data && typeof hsRes.data === 'object') ? hsRes.data : {},
+  error: hsRes.error || '',
+};
+''');
+  }
+
+  /// GVBM: Cảnh báo thiếu điểm, Lớp/Môn dạy, Học bạ môn phụ & Quyền KHCN (100% chỉ-đọc, 100% API xác thực)
   static Future<Map<String, dynamic>> fetchGvbmGradeAudit(
     InAppWebViewController? controller, {
     int hocKy = 1,
@@ -350,11 +378,12 @@ return {
       controller,
       r'''
 const ctx = __v2Context();
-const [lopMonRes, thieuHsRes, gsGvRes, lockRes] = await Promise.all([
+const [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes] = await Promise.all([
   __v2Call('edu.giao_vien.getLopMonDay', { gv_id: ctx.gvId, hoc_ky: hocKy }),
   __v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: ctx.gvId, hoc_ky: hocKy }),
   __v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: ctx.gvId, hoc_ky: hocKy }),
-  __v2Call('edu.khoa_so_diem.getList', { hoc_ky: hocKy }),
+  __v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: ctx.gvId, hoc_ky: hocKy }),
+  __v2Call('edu.khcn.checkRole', { gv_id: ctx.gvId }),
 ]);
 return {
   ok: true,
@@ -363,34 +392,15 @@ return {
   lopMon: __v2ExtractList(lopMonRes).slice(0, 40),
   thieuDiemHs: __v2ExtractList(thieuHsRes).slice(0, 60),
   gsDiemGv: __v2ExtractList(gsGvRes).slice(0, 40),
-  khoaSo: __v2ExtractList(lockRes).slice(0, 20),
+  hocBaMonPhu: __v2ExtractList(hbMonRes).slice(0, 50),
+  khcnRole: khcnRoleRes.data,
 };
 ''',
       args: {'hocKy': hocKy},
     );
   }
 
-  /// GVBM: Lấy danh sách Kế hoạch cá nhân (KHCN - edu.khcn.*)
-  static Future<Map<String, dynamic>> fetchKhcnList(
-    InAppWebViewController? controller,
-  ) {
-    return _runJs(controller, r'''
-const ctx = __v2Context();
-const [roleRes, listRes] = await Promise.all([
-  __v2Call('edu.khcn.checkRole', { gv_id: ctx.gvId }),
-  __v2Call('edu.khcn.getList', { gv_id: ctx.gvId, start: 0, limit: 50 }),
-]);
-const items = __v2ExtractList(listRes);
-return {
-  ok: true,
-  role: roleRes.data,
-  items: items.slice(0, 50),
-  rawOk: listRes.ok,
-};
-''');
-  }
-
-  /// GVBM: Gửi Sổ Liên Lạc đột xuất GVBM (chỉ gọi khi người dùng xác nhận)
+  /// GVBM/GVCN: Gửi Sổ Liên Lạc đột xuất (chỉ gọi khi người dùng xác nhận)
   static Future<Map<String, dynamic>> sendQuickSll(
     InAppWebViewController? controller, {
     required String mode, // 'gvbm' | 'gvcn'
@@ -410,24 +420,13 @@ const res = await __v2Call(callName, {
   noi_dung: content,
   content: content,
 }, 'POST');
-return {
-  ok: res.ok,
-  call: callName,
-  status: res.status,
-  data: res.data,
-  error: res.error || '',
-};
+return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
 ''',
-      args: {
-        'mode': mode,
-        'lopId': lopId,
-        'content': content,
-        'hocSinhIds': hocSinhIds,
-      },
+      args: {'mode': mode, 'lopId': lopId, 'content': content, 'hocSinhIds': hocSinhIds},
     );
   }
 
-  /// GVCN: Tải lớp chủ nhiệm, danh sách HS & gom nhận xét GVBM từ học bạ (100% chỉ-đọc)
+  /// GVCN: Tải lớp chủ nhiệm, danh sách HS, gom NX GVBM, Khen thưởng/Kỷ luật, Bán trú & Sức khỏe (100% API xác thực)
   static Future<Map<String, dynamic>> fetchGvcnHomeroomData(
     InAppWebViewController? controller, {
     int hocKy = 1,
@@ -440,36 +439,28 @@ const lopCnRes = await __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: ctx.gvI
 const lopCnList = __v2ExtractList(lopCnRes);
 const firstLop = lopCnList[0] || {};
 const lopId = String(firstLop.id || firstLop.lop_id || firstLop.lop_hoc_id || '');
-let students = [];
-let nxGvbm = [];
-let neNep = [];
-let khenThuong = [];
-let kyLuat = [];
+let students = [], nxGvbm = [], khenThuong = [], kyLuat = [], banTru = [], sucKhoe = [];
 if (lopId) {
-  const [hsRes, nxRes, nnRes, ktRes, klRes] = await Promise.all([
+  const [hsRes, nxRes, ktRes, klRes, btRes, skRes] = await Promise.all([
     __v2Call('edu.hoc_sinh.getHocSinh', { lop_id: lopId, hoc_ky: hocKy, limit: 80 }),
     __v2Call('edu.so_hoc_ba.getNxGvTbm', { lop_id: lopId, hoc_ky: hocKy }),
-    __v2Call('edu.ne_nep.getList', { lop_id: lopId, hoc_ky: hocKy, limit: 50 }),
     __v2Call('edu.khen_thuong.getLopHocTheoQuyen', { lop_id: lopId, hoc_ky: hocKy }),
     __v2Call('edu.ky_luat.getLopHocTheoQuyen', { lop_id: lopId, hoc_ky: hocKy }),
+    __v2Call('edu.hoc_sinh.getListHocBanTru', { lop_id: lopId }),
+    __v2Call('edu.hoc_sinh.getLatestSucKhoe', { lop_id: lopId }),
   ]);
   students = __v2ExtractList(hsRes).slice(0, 80);
   nxGvbm = __v2ExtractList(nxRes).slice(0, 80);
-  neNep = __v2ExtractList(nnRes).slice(0, 50);
   khenThuong = __v2ExtractList(ktRes).slice(0, 50);
   kyLuat = __v2ExtractList(klRes).slice(0, 50);
+  banTru = __v2ExtractList(btRes).slice(0, 80);
+  sucKhoe = __v2ExtractList(skRes).slice(0, 80);
 }
 return {
-  ok: true,
-  hocKy,
-  lopCnList: lopCnList.slice(0, 10),
+  ok: true, hocKy, lopCnList: lopCnList.slice(0, 10),
   activeLopId: lopId,
   activeLopName: String(firstLop.ten || firstLop.ten_lop || firstLop.name || ''),
-  students,
-  nxGvbm,
-  neNep,
-  khenThuong,
-  kyLuat,
+  students, nxGvbm, khenThuong, kyLuat, banTru, sucKhoe,
 };
 ''',
       args: {'hocKy': hocKy},
@@ -490,48 +481,27 @@ return {
       controller,
       r'''
 const hkRes = await __v2Call('edu.so_hanh_kiem.save', {
-  lop_id: lopId,
-  hoc_sinh_id: hocSinhId,
-  hoc_ky: hocKy,
-  hanh_kiem: hanhKiem,
-  ren_luyen: hanhKiem,
+  lop_id: lopId, hoc_sinh_id: hocSinhId, hoc_ky: hocKy, hanh_kiem: hanhKiem, ren_luyen: hanhKiem,
 }, 'POST');
 const nxRes = await __v2Call('edu.gvcn_nhan_xet.save', {
-  lop_id: lopId,
-  hoc_sinh_id: hocSinhId,
-  hoc_ky: hocKy,
-  nhan_xet: nhanXet,
+  lop_id: lopId, hoc_sinh_id: hocSinhId, hoc_ky: hocKy, nhan_xet: nhanXet,
 }, 'POST');
 let hbRes = null;
 if (ghiHocBa) {
   hbRes = await __v2Call('edu.so_hoc_ba.saveVNEN_GHIHB', {
-    lop_id: lopId,
-    hoc_sinh_id: hocSinhId,
-    hoc_ky: hocKy,
-    nhan_xet: nhanXet,
+    lop_id: lopId, hoc_sinh_id: hocSinhId, hoc_ky: hocKy, nhan_xet: nhanXet,
   }, 'POST');
 }
-return {
-  ok: hkRes.ok || nxRes.ok,
-  hkOk: hkRes.ok,
-  nxOk: nxRes.ok,
-  hbOk: hbRes ? hbRes.ok : null,
-  hkData: hkRes.data,
-  nxData: nxRes.data,
-};
+return { ok: hkRes.ok || nxRes.ok, hkOk: hkRes.ok, nxOk: nxRes.ok, hbOk: hbRes ? hbRes.ok : null };
 ''',
       args: {
-        'lopId': lopId,
-        'hocSinhId': hocSinhId,
-        'hocKy': hocKy,
-        'hanhKiem': hanhKiem,
-        'nhanXet': nhanXet,
-        'ghiHocBa': ghiHocBa,
+        'lopId': lopId, 'hocSinhId': hocSinhId, 'hocKy': hocKy,
+        'hanhKiem': hanhKiem, 'nhanXet': nhanXet, 'ghiHocBa': ghiHocBa,
       },
     );
   }
 
-  /// BGH: Dashboard Giám sát toàn trường (100% chỉ-đọc)
+  /// BGH & Tổ CM: Toàn bộ dữ liệu giám sát trường, tổ CM, phê duyệt SCN, PCGD & TT25 (100% API xác thực)
   static Future<Map<String, dynamic>> fetchBghSchoolDashboard(
     InAppWebViewController? controller, {
     int hocKy = 1,
@@ -539,30 +509,41 @@ return {
     return _runJs(
       controller,
       r'''
-const [tkDiemRes, gsGvRes, gaHtRes, gaTtRes, scnRes, doiTenRes] = await Promise.all([
+const ctx = __v2Context();
+const [
+  tkDiemRes, gsGvRes, gaHtRes, gaTtRes, dsGvTbmRes,
+  lbgToRes, scnRes, pcgdRes, tt25Res, kcRes
+] = await Promise.all([
   __v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy }),
   __v2Call('edu.so_diem_report.getGSDiemGV', { hoc_ky: hocKy }),
   __v2Call('edu.gadt.tongquanht', { hoc_ky: hocKy }),
-  __v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy }),
+  __v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, gv_id: ctx.gvId }),
+  __v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, gv_id: ctx.gvId }),
+  __v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: ctx.gvId }),
   __v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy }),
-  __v2Call('edu.doi_ten_hoc_sinh.getList', { start: 0, limit: 30 }),
+  __v2Call('edu.pcgd.getList', { start: 0, limit: 50 }),
+  __v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', {}),
+  __v2Call('app.kyso.serv.file.checkKetChuyen', { hoc_ky: hocKy }),
 ]);
 return {
-  ok: true,
-  hocKy,
+  ok: true, hocKy,
   tkNhapDiem: __v2ExtractList(tkDiemRes).slice(0, 60),
   gsDiemGv: __v2ExtractList(gsGvRes).slice(0, 60),
   gadtHt: gaHtRes.data,
-  gadtTt: gaTtRes.data,
+  tongQuanTt: __v2ExtractList(gaTtRes).slice(0, 50),
+  dsGvTbm: __v2ExtractList(dsGvTbmRes).slice(0, 50),
+  lbgUyQuyenTo: __v2ExtractList(lbgToRes).slice(0, 40),
   pheDuyetScn: __v2ExtractList(scnRes).slice(0, 40),
-  doiTenHs: __v2ExtractList(doiTenRes).slice(0, 30),
+  pcgd: __v2ExtractList(pcgdRes).slice(0, 50),
+  tt25: tt25Res.data,
+  ketChuyen: kcRes.data,
 };
 ''',
       args: {'hocKy': hocKy},
     );
   }
 
-  /// BGH: Phê duyệt nhanh (Sổ chủ nhiệm / Đổi tên HS / Giáo án / KHCN)
+  /// BGH/Tổ CM: Phê duyệt nhanh (Sổ chủ nhiệm / Đổi tên HS / Giáo án / KHCN)
   static Future<Map<String, dynamic>> approveBghRecord(
     InAppWebViewController? controller, {
     required String type, // 'scn' | 'doi_ten' | 'gadt' | 'khcn'
@@ -578,13 +559,7 @@ if (type === 'doi_ten') callName = 'edu.doi_ten_hoc_sinh.saveTrangthaiDoitenHs';
 else if (type === 'gadt') callName = 'edu.gadt.doReview';
 else if (type === 'khcn') callName = 'edu.khcn.doReview';
 const res = await __v2Call(callName, payload, 'POST');
-return {
-  ok: res.ok,
-  call: callName,
-  status: res.status,
-  data: res.data,
-  error: res.error || '',
-};
+return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
 ''',
       args: {'type': type, 'id': id, 'note': note},
     );
@@ -604,19 +579,12 @@ let callName = lock ? 'edu.khoa_so_diem.lock' : 'edu.khoa_so_diem.unLock';
 const payload = { hoc_ky: hocKy, khoa: lock ? 1 : 0, is_lock: lock ? 1 : 0 };
 if (target === 'diem_danh') {
   callName = 'edu.so_diem_danh.khoaSoDiemDanhTheoNgay';
-  const today = new Date().toISOString().slice(0, 10);
-  payload.ngay = today;
+  payload.ngay = new Date().toISOString().slice(0, 10);
 } else if (target === 'hanh_kiem') {
   callName = 'edu.khoa_so_hanh_kiem.saveKhoa';
 }
 const res = await __v2Call(callName, payload, 'POST');
-return {
-  ok: res.ok,
-  call: callName,
-  status: res.status,
-  data: res.data,
-  error: res.error || '',
-};
+return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
 ''',
       args: {'target': target, 'lock': lock, 'hocKy': hocKy},
     );
@@ -630,16 +598,8 @@ return {
     return _runJs(
       controller,
       r'''
-const res = await __v2Call('edu.activity_log.searchResult', {
-  keyword,
-  start: 0,
-  limit: 40,
-});
-return {
-  ok: res.ok,
-  logs: __v2ExtractList(res).slice(0, 40),
-  error: res.error || '',
-};
+const res = await __v2Call('edu.activity_log.searchResult', { keyword, start: 0, limit: 40 });
+return { ok: res.ok, logs: __v2ExtractList(res).slice(0, 40), error: res.error || '' };
 ''',
       args: {'keyword': keyword},
     );
@@ -653,185 +613,22 @@ return {
     return _runJs(
       controller,
       r'''
-const res = await __v2Call('edu.support.restoreHSDeletedOfSchool', {
-  hoc_sinh_id: hocSinhId,
-  id: hocSinhId,
-}, 'POST');
-return {
-  ok: res.ok,
-  status: res.status,
-  data: res.data,
-  error: res.error || '',
-};
-''',
-      args: {'hocSinhId': hocSinhId},
-    );
-  }
-
-  /// FREE: Lịch công tác tuần, Công văn/Văn bản, Bảng tin & Hồ sơ nhân sự cá nhân (100% chỉ-đọc)
-  static Future<Map<String, dynamic>> fetchSchoolInfoFeed(
-    InAppWebViewController? controller,
-  ) {
-    return _runJs(controller, r'''
-const ctx = __v2Context();
-const [lichRes, vbRes, tbRes, hsRes] = await Promise.all([
-  __v2Call('edu.lich_cong_tac_tuan.getList', { start: 0, limit: 30 }),
-  __v2Call('edu.vb_search.getList', { start: 0, limit: 30 }),
-  __v2Call('edu.thong_bao.getList', { start: 0, limit: 30 }),
-  __v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: ctx.gvId, user_id: ctx.userId }),
-]);
-return {
-  ok: true,
-  lichTuan: __v2ExtractList(lichRes).slice(0, 30),
-  vanBan: __v2ExtractList(vbRes).slice(0, 30),
-  bangTin: __v2ExtractList(tbRes).slice(0, 30),
-  hoSoGv: (hsRes && hsRes.data && typeof hsRes.data === 'object') ? hsRes.data : {},
-};
-''');
-  }
-
-  /// GVBM mở rộng: Học bạ số môn phụ, Phổ điểm & Miễn giảm môn học (100% chỉ-đọc)
-  static Future<Map<String, dynamic>> fetchGvbmExtended(
-    InAppWebViewController? controller, {
-    int hocKy = 1,
-  }) {
-    return _runJs(
-      controller,
-      r'''
-const ctx = __v2Context();
-const [hbMonRes, mgRes, tkRes] = await Promise.all([
-  __v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: ctx.gvId, hoc_ky: hocKy }),
-  __v2Call('edu.mien_giam.getList', { gv_id: ctx.gvId, hoc_ky: hocKy, limit: 40 }),
-  __v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: ctx.gvId, hoc_ky: hocKy }),
-]);
-return {
-  ok: true,
-  hocBaMonPhu: __v2ExtractList(hbMonRes).slice(0, 50),
-  mienGiam: __v2ExtractList(mgRes).slice(0, 40),
-  phoDiem: __v2ExtractList(tkRes).slice(0, 40),
-};
-''',
-      args: {'hocKy': hocKy},
-    );
-  }
-
-  /// GVCN mở rộng: Bán trú, Sức khỏe HS, Biến động lớp, Lịch sử SMS & Xét TN/Phân luồng (100% chỉ-đọc)
-  static Future<Map<String, dynamic>> fetchGvcnExtended(
-    InAppWebViewController? controller, {
-    required String lopId,
-    int hocKy = 1,
-  }) {
-    return _runJs(
-      controller,
-      r'''
-const [banTruRes, skRes, chuyenLopRes, nghiHocRes, smsRes, xetTnRes] = await Promise.all([
-  __v2Call('edu.hoc_sinh.getListHocBanTru', { lop_id: lopId }),
-  __v2Call('edu.hoc_sinh.getLatestSucKhoe', { lop_id: lopId }),
-  __v2Call('edu.chuyen_lop.getList', { lop_id: lopId, limit: 30 }),
-  __v2Call('edu.nghi_hoc.getList', { lop_id: lopId, limit: 30 }),
-  __v2Call('edu.sll_gui_sms.getList', { lop_id: lopId, hoc_ky: hocKy, limit: 40 }),
-  __v2Call('edu.xet_tot_nghiep.getList', { lop_id: lopId }),
-]);
-return {
-  ok: true,
-  banTru: __v2ExtractList(banTruRes).slice(0, 80),
-  sucKhoe: __v2ExtractList(skRes).slice(0, 80),
-  chuyenLop: __v2ExtractList(chuyenLopRes).slice(0, 30),
-  nghiHoc: __v2ExtractList(nghiHocRes).slice(0, 30),
-  smsHistory: __v2ExtractList(smsRes).slice(0, 40),
-  xetTotNghiep: __v2ExtractList(xetTnRes).slice(0, 60),
-};
-''',
-      args: {'lopId': lopId, 'hocKy': hocKy},
-    );
-  }
-
-  /// GVCN: Gửi lại tin nhắn SLL/SMS thất bại
-  static Future<Map<String, dynamic>> retryFailedSms(
-    InAppWebViewController? controller, {
-    required String lopId,
-  }) {
-    return _runJs(
-      controller,
-      r'''
-const res = await __v2Call('edu.sll_gui_sms.guiLaiTinThatBai', { lop_id: lopId }, 'POST');
+const res = await __v2Call('edu.support.restoreHSDeletedOfSchool', { hoc_sinh_id: hocSinhId, id: hocSinhId }, 'POST');
 return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' };
 ''',
-      args: {'lopId': lopId},
-    );
-  }
-
-  /// Tổ trưởng / Tổ phó (TTCM - gộp trong gói BGH): Tiến độ duyệt GA tổ, KHCN tổ, LBG tổ & HSG (100% chỉ-đọc)
-  static Future<Map<String, dynamic>> fetchTtcmOverview(
-    InAppWebViewController? controller, {
-    int hocKy = 1,
-  }) {
-    return _runJs(
-      controller,
-      r'''
-const ctx = __v2Context();
-const [tongQuanTtRes, dsGvTbmRes, khcnRes, lbgToRes, hsgRes] = await Promise.all([
-  __v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, gv_id: ctx.gvId }),
-  __v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, gv_id: ctx.gvId }),
-  __v2Call('edu.khcn.getList', { hoc_ky: hocKy, start: 0, limit: 40 }),
-  __v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: ctx.gvId }),
-  __v2Call('app.outsource.tgg.module.exam.hocsinhgioi.getList', { start: 0, limit: 40 }),
-]);
-return {
-  ok: true,
-  tongQuanTt: __v2ExtractList(tongQuanTtRes).slice(0, 50),
-  dsGvTbm: __v2ExtractList(dsGvTbmRes).slice(0, 50),
-  khcnTo: __v2ExtractList(khcnRes).slice(0, 40),
-  lbgUyQuyenTo: __v2ExtractList(lbgToRes).slice(0, 40),
-  hsgList: __v2ExtractList(hsgRes).slice(0, 40),
-};
-''',
-      args: {'hocKy': hocKy},
-    );
-  }
-
-  /// BGH mở rộng: Nghỉ phép nhân sự, Kỳ thi & Thi lại, Đồng bộ CSDL ngành / TT25, PCGD (100% chỉ-đọc)
-  static Future<Map<String, dynamic>> fetchBghExtended(
-    InAppWebViewController? controller, {
-    int hocKy = 1,
-  }) {
-    return _runJs(
-      controller,
-      r'''
-const [nghiPhepRes, kyThiRes, thiLaiRes, tt25Res, ketChuyenRes, pcgdRes] = await Promise.all([
-  __v2Call('app.nghiphepgv.thongkenhansu', { hoc_ky: hocKy }),
-  __v2Call('exam.examinations.getList', { start: 0, limit: 30 }),
-  __v2Call('edu.report.hs_thi_lai', { hoc_ky: hocKy }),
-  __v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', {}),
-  __v2Call('app.kyso.serv.file.checkKetChuyen', { hoc_ky: hocKy }),
-  __v2Call('edu.pcgd.getList', { start: 0, limit: 50 }),
-]);
-return {
-  ok: true,
-  nghiPhep: __v2ExtractList(nghiPhepRes).slice(0, 50),
-  kyThi: __v2ExtractList(kyThiRes).slice(0, 30),
-  thiLai: __v2ExtractList(thiLaiRes).slice(0, 50),
-  tt25: tt25Res.data,
-  ketChuyen: ketChuyenRes.data,
-  pcgd: __v2ExtractList(pcgdRes).slice(0, 50),
-};
-''',
-      args: {'hocKy': hocKy},
+      args: {'hocSinhId': hocSinhId},
     );
   }
 
   /// BGH/Admin trường: Đẩy đồng bộ CSDL ngành (MOET)
   static Future<Map<String, dynamic>> pushMoetSync(
     InAppWebViewController? controller, {
-    required String moduleType, // 'hoc_sinh' | 'diem_danh' | 'tt25' | 'eqms'
+    required String moduleType,
   }) {
     return _runJs(
       controller,
       r'''
-const res = await __v2Call('app.csdl.service.queue_push_request_to_moet.push', {
-  type: moduleType,
-  module: moduleType,
-}, 'POST');
+const res = await __v2Call('app.csdl.service.queue_push_request_to_moet.push', { type: moduleType, module: moduleType }, 'POST');
 return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' };
 ''',
       args: {'moduleType': moduleType},
