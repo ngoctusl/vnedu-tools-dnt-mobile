@@ -4748,10 +4748,76 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                       style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant, fontWeight: FontWeight.w600),
                     ),
                   ],
+                  const SizedBox(height: 10),
+                  // 4 Trung tâm Hub 1 chạm (Trường học / GVBM / GVCN / BGH)
+                  Row(
+                    children: [
+                      ('__native_school_info', 'Trường học', Icons.campaign_rounded, 'free', const Color(0xFF10B981)),
+                      ('__native_gvbm_hub', 'GVBM', Icons.auto_stories_rounded, 'vip1', const Color(0xFF0284C7)),
+                      ('__native_gvcn_hub', 'GVCN', Icons.school_rounded, 'vip2', const Color(0xFFEA580C)),
+                      ('__native_bgh_dashboard', 'BGH', Icons.workspace_premium_rounded, 'vip3', const Color(0xFFD97706)),
+                    ].map((hub) {
+                      final hId = hub.$1;
+                      final hLabel = hub.$2;
+                      final hIcon = hub.$3;
+                      final hTier = hub.$4;
+                      final hColor = hub.$5;
+                      final unlocked = VipFeatureGate.isUnlocked(hTier);
+                      return Expanded(
+                        child: Padding(
+                          padding: EdgeInsets.only(right: hTier == 'vip3' ? 0 : 6),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(12),
+                            onTap: () => _openAppFeature(hId, hLabel),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 4),
+                              decoration: BoxDecoration(
+                                color: isDark
+                                    ? const Color(0xFF0F172A).withValues(alpha: 0.72)
+                                    : Colors.white.withValues(alpha: 0.90),
+                                borderRadius: BorderRadius.circular(12),
+                                border: Border.all(
+                                  color: hColor.withValues(alpha: unlocked ? 0.45 : 0.22),
+                                ),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Stack(
+                                    clipBehavior: Clip.none,
+                                    children: [
+                                      Icon(hIcon, size: 19, color: unlocked ? hColor : cs.onSurfaceVariant),
+                                      if (!unlocked)
+                                        Positioned(
+                                          right: -6,
+                                          top: -4,
+                                          child: Icon(Icons.lock_rounded, size: 10, color: cs.onSurfaceVariant),
+                                        ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    hLabel,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 10.5,
+                                      fontWeight: FontWeight.w800,
+                                      color: unlocked ? hColor : cs.onSurfaceVariant,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      );
+                    }).toList(),
+                  ),
                   if (sugFeatures.isNotEmpty) ...[
                     const SizedBox(height: 8),
                     SizedBox(
-                      height: 35,
+                      height: 34,
                       child: ListView.separated(
                         scrollDirection: Axis.horizontal,
                         itemCount: sugFeatures.length,
@@ -4778,17 +4844,17 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 ],
               ),
             ),
-            // 4-Tier VIP Filter Bar 2.1 (Tất cả | FREE | GVBM | GVCN | BGH)
+            // 4-Tier VIP Filter Bar 2.2 (kèm số lượng tính năng từng gói)
             SizedBox(
               height: 38,
               child: ListView(
                 scrollDirection: Axis.horizontal,
-                children: const [
-                  ('all', 'Tất cả'),
-                  ('free', 'FREE'),
-                  ('vip1', 'GVBM'),
-                  ('vip2', 'GVCN'),
-                  ('vip3', 'BGH'),
+                children: [
+                  ('all', 'Tất cả (${otherList.length})'),
+                  ('free', 'FREE (${otherList.where((f) => (f['tier'] ?? 'free') == 'free').length})'),
+                  ('vip1', 'GVBM (${otherList.where((f) => f['tier'] == 'vip1').length})'),
+                  ('vip2', 'GVCN (${otherList.where((f) => f['tier'] == 'vip2').length})'),
+                  ('vip3', 'BGH (${otherList.where((f) => f['tier'] == 'vip3').length})'),
                 ].map((pair) {
                   final key = pair.$1;
                   final label = pair.$2;
@@ -4812,6 +4878,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               ),
             ),
             const SizedBox(height: 10),
+            if (_selectedUtilityTierFilter == 'all') ...[
             Padding(
               padding: const EdgeInsets.only(left: 2, bottom: 8),
               child: Row(
@@ -4915,6 +4982,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                   ),
                 ),
               ],
+            ],
             ],
             if (otherList.isNotEmpty) ...[
               for (final tier in _utilityTiers) ...(() {
@@ -6844,7 +6912,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             ),
 
             // 7: Tiện ích (gom toàn bộ chức năng mở rộng)
-            _buildUtilitiesScreen(isDark),
+            ValueListenableBuilder<String>(
+              valueListenable: appVipThemeNotifier,
+              builder: (_, __, ___) => _buildUtilitiesScreen(isDark),
+            ),
 
             // 8: Ký số Sổ điểm tổng hợp (SmartCA)
             KySoSoDiemScreen(

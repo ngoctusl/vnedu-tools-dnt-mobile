@@ -31,23 +31,47 @@ class VnEduV2ApiService {
   static const String kModUyQuyenSms = 'MyDesktop.Edu.GuiSMS.Uy_Quyen';
 
   static const String _helperJs = r'''
+function __v2GetCookie(name) {
+  try {
+    const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+    return m ? decodeURIComponent(m[1]) : '';
+  } catch (_) { return ''; }
+}
+
 function __v2Context() {
-  const origin = window.location.origin || '';
+  const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+    ? window.location.origin
+    : 'https://vnedu.vn';
+  const urlParams = new URLSearchParams((window.location && window.location.search) || '');
   const namHoc = String(
     window.app_nam_hoc ||
     window.__autoNamHoc ||
+    urlParams.get('app_nam_hoc') ||
     (window.Ext && Ext.Ajax && Ext.Ajax.extraParams && Ext.Ajax.extraParams.app_nam_hoc) ||
     new Date().getFullYear()
-  );
+  ).trim();
   const myToken = String(
     window.__autoMyToken ||
     window.my_token ||
+    urlParams.get('my_token') ||
+    __v2GetCookie('vnedu_csrf_token') ||
     (window.Ext && Ext.Ajax && Ext.Ajax.extraParams && Ext.Ajax.extraParams.my_token) ||
     ''
-  );
-  const userId = String(window.phpviet_user_id || window.__autoUserId || '');
-  const gvId = String(window.phpviet_gv_id || '');
-  const truongId = String(window.truong_id || window.phpviet_truong_id || '');
+  ).trim();
+  const userId = String(
+    window.__autoUserId ||
+    window.my_user_id ||
+    window.phpviet_user_id ||
+    urlParams.get('my_user_id') ||
+    ''
+  ).trim();
+  const gvId = String(window.phpviet_gv_id || window.__autoGvId || '').trim();
+  const truongId = String(
+    window.phpviet_site_id ||
+    window.truong_id ||
+    window.phpviet_truong_id ||
+    ''
+  ).trim();
   const isAdmin = Number(window.phpviet_user_is_admin || 0) === 1;
   const isAdminPhanHieu = Number(window.phpviet_user_is_admin_phan_hieu || 0) === 1;
   const defaultHeaders = {};
@@ -108,8 +132,17 @@ function __v2ExtractList(resp) {
   const d = resp.data;
   if (Array.isArray(d)) return d;
   if (typeof d === 'object') {
-    for (const k of ['data', 'rows', 'items', 'list', 'result', 'records', 'ds']) {
+    const keys = ['aRoot', 'data', 'rows', 'items', 'list', 'result', 'records', 'ds'];
+    for (const k of keys) {
       if (Array.isArray(d[k])) return d[k];
+    }
+    for (const containerKey of ['data', 'result']) {
+      const sub = d[containerKey];
+      if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
+        for (const k of keys) {
+          if (Array.isArray(sub[k])) return sub[k];
+        }
+      }
     }
   }
   return [];
@@ -169,33 +202,82 @@ function __v2ExtractList(resp) {
       r'''
 const target = String(openClass || '').trim();
 if (!target) return { ok: false, error: 'Thiếu mã phân hệ vnEdu.' };
-try {
-  // Cách 1: Gọi trực tiếp hàm mở module của vnEdu Desktop (nếu có)
-  if (window.myDesktopApp && typeof window.myDesktopApp.createWindow === 'function') {
-    window.myDesktopApp.createWindow(target);
-    return { ok: true, method: 'myDesktopApp.createWindow', openClass: target };
-  }
-  if (window.MyDesktop && window.MyDesktop.App && typeof window.MyDesktop.App.createWindow === 'function') {
-    window.MyDesktop.App.createWindow(target);
-    return { ok: true, method: 'MyDesktop.App.createWindow', openClass: target };
-  }
-  // Cách 2: Tìm trong cây start_menu_data và kích hoạt handler / open_class
-  if (window.Ext && typeof Ext.create === 'function') {
+const maximizeActive = () => {
+  setTimeout(() => {
     try {
-      const win = Ext.create(target);
-      if (win && typeof win.show === 'function') {
-        win.show();
-        return { ok: true, method: 'Ext.create.show', openClass: target };
+      if (window.Ext && window.Ext.WindowManager) {
+        const w = window.Ext.WindowManager.getActive();
+        if (w) {
+          if (typeof w.maximize === 'function') w.maximize();
+          if (typeof w.toFront === 'function') w.toFront();
+        }
       }
     } catch (_) {}
-  }
-  // Cách 3: Nếu là phân hệ dạng app.* thì mở thẳng URL ?call=
+  }, 350);
+};
+try {
+  // Cách 1: Nếu là phân hệ web app.* (Nề nếp, Báo ăn, Y tế, Nghỉ phép, Học bạ số...)
   if (target.startsWith('app.')) {
     const ctx = __v2Context();
-    window.open(`${ctx.origin}/v5/?call=${encodeURIComponent(target)}&app_nam_hoc=${encodeURIComponent(ctx.namHoc)}`, '_self');
-    return { ok: true, method: 'url_call', openClass: target };
+    const qs = new URLSearchParams({ call: target, app_nam_hoc: ctx.namHoc });
+    if (ctx.myToken) qs.set('my_token', ctx.myToken);
+    window.location.href = `${ctx.origin}/v5/?${qs.toString()}`;
+    return { ok: true, method: 'app_url_nav', openClass: target };
   }
-  return { ok: false, error: `Không tự bật được "${fallbackTitle || target}". Bạn hãy mở từ menu Start của vnEdu.` };
+  // Cách 2: Mở qua ExtJS Desktop (tự nạp lười bằng Ext.require nếu class chưa có, sau đó gọi createWindow/show)
+  if (window.Ext) {
+    const tryInstantiate = () => {
+      try {
+        if (window.myDesktopApp && typeof window.myDesktopApp.getModule === 'function') {
+          const mod = window.myDesktopApp.getModule(target);
+          if (mod && typeof mod.createWindow === 'function') {
+            const w = mod.createWindow();
+            if (w && typeof w.show === 'function') w.show();
+            maximizeActive();
+            return { ok: true, method: 'myDesktopApp.getModule', openClass: target };
+          }
+        }
+        const inst = window.Ext.create(target);
+        if (inst && typeof inst.createWindow === 'function') {
+          const w = inst.createWindow({ title: fallbackTitle || target });
+          if (w && typeof w.show === 'function') w.show();
+          maximizeActive();
+          return { ok: true, method: 'Ext.create.createWindow', openClass: target };
+        }
+        if (inst && typeof inst.show === 'function') {
+          inst.show();
+          maximizeActive();
+          return { ok: true, method: 'Ext.create.show', openClass: target };
+        }
+      } catch (err) {
+        return { ok: false, error: String(err && err.message ? err.message : err) };
+      }
+      return { ok: false, error: `Không tìm thấy hàm mở cửa sổ cho "${fallbackTitle || target}".` };
+    };
+
+    const existing = window.Ext.ClassManager && window.Ext.ClassManager.get(target);
+    if (existing) {
+      return tryInstantiate();
+    }
+    if (typeof window.Ext.require === 'function') {
+      return await new Promise((resolve) => {
+        let done = false;
+        const finish = (r) => { if (!done) { done = true; resolve(r); } };
+        const timer = setTimeout(() => finish(tryInstantiate()), 4500);
+        try {
+          window.Ext.require(target, () => {
+            clearTimeout(timer);
+            finish(tryInstantiate());
+          });
+        } catch (e) {
+          clearTimeout(timer);
+          finish({ ok: false, error: String(e && e.message ? e.message : e) });
+        }
+      });
+    }
+    return tryInstantiate();
+  }
+  return { ok: false, error: `Trang vnEdu Desktop chưa tải xong để mở "${fallbackTitle || target}".` };
 } catch (e) {
   return { ok: false, error: String(e && e.message ? e.message : e) };
 }
