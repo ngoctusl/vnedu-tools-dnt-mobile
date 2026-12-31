@@ -24,6 +24,9 @@ class AccountsScreen extends StatefulWidget {
   final Future<void> Function(LessonBellSettings next) onBellSettingsChanged;
   final VoidCallback? onOpenCustomizeBottomBar;
   final Future<void> Function(bool clearCookies) onLoginNow;
+  final Future<Map<String, dynamic>> Function()? onRunAdminApiScan;
+  final Future<void> Function(String filePath, String fileName)?
+      onShareAdminScanFile;
 
   const AccountsScreen({
     super.key,
@@ -38,6 +41,8 @@ class AccountsScreen extends StatefulWidget {
     required this.onBellSettingsChanged,
     this.onOpenCustomizeBottomBar,
     required this.onLoginNow,
+    this.onRunAdminApiScan,
+    this.onShareAdminScanFile,
   });
 
   @override
@@ -51,6 +56,9 @@ class _AccountsScreenState extends State<AccountsScreen>
   bool _checkingPerms = false;
   TeachingAssignmentConfig _gradebookTeaching = const TeachingAssignmentConfig();
   String _activeTeachingSubject = '';
+  bool _runningAdminScan = false;
+  Map<String, dynamic>? _adminScanResult;
+  String? _adminScanError;
 
   @override
   void initState() {
@@ -3386,6 +3394,7 @@ class _AccountsScreenState extends State<AccountsScreen>
             ),
           ),
         ),
+        _buildAdminApiScannerCard(cs),
         const SizedBox(height: 12),
         Center(
           child: Text(
@@ -3395,6 +3404,291 @@ class _AccountsScreenState extends State<AccountsScreen>
           ),
         ),
       ],
+    );
+  }
+
+  Widget _buildAdminStatChip(ColorScheme cs, String label, String value, Color accent) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: accent.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: accent.withOpacity(0.28)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w800,
+              color: accent,
+            ),
+          ),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 11,
+              color: cs.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAdminApiScannerCard(ColorScheme cs) {
+    return ValueListenableBuilder<String>(
+      valueListenable: appVipThemeNotifier,
+      builder: (context, vipTier, _) {
+        if (vipTier != 'admin') return const SizedBox.shrink();
+        final summary = (_adminScanResult?['summary'] is Map)
+            ? Map<String, dynamic>.from(_adminScanResult!['summary'] as Map)
+            : const <String, dynamic>{};
+        final filePath = (_adminScanResult?['filePath'] ?? '').toString();
+        final fileName = (_adminScanResult?['fileName'] ?? '').toString();
+
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            const SizedBox(height: 12),
+            Card(
+              elevation: 0,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+                side: BorderSide(color: Colors.deepOrange.withOpacity(0.45)),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          width: 36,
+                          height: 36,
+                          decoration: BoxDecoration(
+                            color: Colors.deepOrange.withOpacity(0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: const Icon(
+                            Icons.radar_rounded,
+                            color: Colors.deepOrange,
+                            size: 20,
+                          ),
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  const Flexible(
+                                    child: Text(
+                                      'Quét API & Phân quyền vnEdu',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w800,
+                                        fontSize: 14.5,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.deepOrange,
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Text(
+                                      'ADMIN',
+                                      style: TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 9.5,
+                                        fontWeight: FontWeight.w800,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                '100% chỉ-đọc (GET file JS & cây menu) • Không sửa dữ liệu vnEdu • Tự ẩn token/cookie',
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    FilledButton.icon(
+                      onPressed: (_runningAdminScan ||
+                              widget.onRunAdminApiScan == null)
+                          ? null
+                          : () async {
+                              setState(() {
+                                _runningAdminScan = true;
+                                _adminScanError = null;
+                              });
+                              try {
+                                final res =
+                                    await widget.onRunAdminApiScan!.call();
+                                if (!mounted) return;
+                                if (res['ok'] == true) {
+                                  setState(() {
+                                    _adminScanResult = res;
+                                    _adminScanError = null;
+                                  });
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text(
+                                        'Đã quét xong! Sẵn sàng xuất file ${res['fileName'] ?? ''}',
+                                      ),
+                                    ),
+                                  );
+                                } else {
+                                  setState(() {
+                                    _adminScanError = (res['error'] ??
+                                            'Không thể quét API vnEdu.')
+                                        .toString();
+                                  });
+                                }
+                              } catch (e) {
+                                if (!mounted) return;
+                                setState(() {
+                                  _adminScanError = 'Lỗi quét: $e';
+                                });
+                              } finally {
+                                if (mounted) {
+                                  setState(() => _runningAdminScan = false);
+                                }
+                              }
+                            },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: Colors.deepOrange,
+                        foregroundColor: Colors.white,
+                      ),
+                      icon: _runningAdminScan
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: Colors.white,
+                              ),
+                            )
+                          : const Icon(Icons.search_rounded, size: 18),
+                      label: Text(
+                        _runningAdminScan
+                            ? 'Đang quét mã nguồn JS & menu vnEdu...'
+                            : 'Quét API & Phân quyền ngay (Chỉ đọc)',
+                      ),
+                    ),
+                    if (_adminScanError != null) ...[
+                      const SizedBox(height: 10),
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: cs.errorContainer.withOpacity(0.55),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text(
+                          _adminScanError!,
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: cs.onErrorContainer,
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (_adminScanResult != null &&
+                        _adminScanResult!['ok'] == true) ...[
+                      const SizedBox(height: 12),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _buildAdminStatChip(
+                            cs,
+                            'Modules',
+                            '${summary['modulesCount'] ?? 0}',
+                            Colors.indigo,
+                          ),
+                          _buildAdminStatChip(
+                            cs,
+                            'Tổng API',
+                            '${summary['totalEndpoints'] ?? 0}',
+                            Colors.deepOrange,
+                          ),
+                          _buildAdminStatChip(
+                            cs,
+                            'API Đọc',
+                            '${summary['readEndpoints'] ?? 0}',
+                            Colors.teal,
+                          ),
+                          _buildAdminStatChip(
+                            cs,
+                            'API Ghi',
+                            '${summary['writeEndpoints'] ?? 0}',
+                            Colors.amber.shade800,
+                          ),
+                          _buildAdminStatChip(
+                            cs,
+                            'Mục Menu',
+                            '${summary['menuItemsCount'] ?? 0}',
+                            Colors.blue,
+                          ),
+                          _buildAdminStatChip(
+                            cs,
+                            'Khóa Quyền',
+                            '${summary['permissionKeysCount'] ?? 0}',
+                            Colors.purple,
+                          ),
+                          _buildAdminStatChip(
+                            cs,
+                            'File JS quét',
+                            '${summary['scannedJsFiles'] ?? 0}',
+                            Colors.blueGrey,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        'File JSON: $fileName',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w600,
+                          color: cs.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      OutlinedButton.icon(
+                        onPressed: (filePath.isEmpty ||
+                                widget.onShareAdminScanFile == null)
+                            ? null
+                            : () => widget.onShareAdminScanFile!
+                                .call(filePath, fileName),
+                        icon: const Icon(Icons.share_rounded, size: 18),
+                        label: const Text('Xuất & Chia sẻ file JSON'),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

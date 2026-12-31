@@ -13,6 +13,7 @@ import '../main.dart';
 import '../models/account_model.dart';
 import '../services/account_vault_service.dart';
 import '../services/app_update_service.dart';
+import '../services/admin_vnedu_scanner_service.dart';
 import '../services/background_bridge_service.dart';
 import '../services/lesson_alarm_service.dart';
 import '../services/hidden_reminders_service.dart';
@@ -2902,6 +2903,51 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     if (grant == true) {
       await BackgroundPermissionService.instance.requestAllPermissions();
     }
+  }
+
+  Future<Map<String, dynamic>> _runAdminVnEduApiScan() async {
+    final ctrl = _bridge.pageController;
+    if (ctrl == null) {
+      return {
+        'ok': false,
+        'error':
+            'Trang vnEdu chưa sẵn sàng. Hãy mở tab vnEdu và đăng nhập trước khi quét.',
+      };
+    }
+    final currentUrl = (await ctrl.getUrl())?.toString() ?? '';
+    if (!currentUrl.toLowerCase().contains('vnedu.vn')) {
+      return {
+        'ok': false,
+        'error':
+            'Bạn chưa ở trong hệ thống vnEdu (URL hiện tại: ${currentUrl.isEmpty ? 'trống' : currentUrl}). Hãy mở tab vnEdu và đăng nhập trước.',
+      };
+    }
+    final acc = _activeAccount;
+    final accLabel = acc == null
+        ? ''
+        : (acc.label.trim().isNotEmpty ? acc.label.trim() : acc.username.trim());
+    return AdminVnEduScannerService.runReadOnlyScan(
+      controller: ctrl,
+      accountLabel: accLabel,
+    );
+  }
+
+  Future<void> _shareAdminScanFile(String filePath, String fileName) async {
+    final f = File(filePath);
+    if (!await f.exists()) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Không tìm thấy file JSON. Hãy bấm Quét lại.'),
+          ),
+        );
+      }
+      return;
+    }
+    await Share.shareXFiles(
+      [XFile(f.path)],
+      text: 'Dữ liệu quét API & Phân quyền vnEdu (chỉ đọc): $fileName',
+    );
   }
 
   Future<void> _openSsoLogin({bool clearCookiesFirst = false}) async {
@@ -6339,6 +6385,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 }
                 return _openSsoLogin(clearCookiesFirst: clearCookies);
               },
+              onRunAdminApiScan: _runAdminVnEduApiScan,
+              onShareAdminScanFile: _shareAdminScanFile,
             ),
 
             // 5: Chức năng mở rộng tích hợp
