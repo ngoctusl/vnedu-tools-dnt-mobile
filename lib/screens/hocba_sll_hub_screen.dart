@@ -45,7 +45,6 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
   Map<String, dynamic> _certInfo = const {};
   List<Map<String, dynamic>> _monPhuList = const [];
   dynamic _ketChuyenStatus;
-  final TextEditingController _viewFileIdCtrl = TextEditingController();
 
   // Tab 2: SLL thông minh
   final TextEditingController _sllCtrl = TextEditingController(
@@ -100,7 +99,6 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
   void dispose() {
     _store.removeListener(_onStoreChanged);
     _tabCtrl.dispose();
-    _viewFileIdCtrl.dispose();
     _sllCtrl.dispose();
     _recordContentCtrl.dispose();
     _recordPointCtrl.dispose();
@@ -367,57 +365,6 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
                       icon: const Icon(Icons.menu_book_rounded, size: 17),
                       label: const Text('Học bạ điện tử'),
                     ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(VnEduV2ApiService.kModDashboardHocBa, 'Dashboard Sổ điểm TH'),
-                      icon: const Icon(Icons.dashboard_rounded, size: 17),
-                      label: const Text('Dashboard SĐTH'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(VnEduV2ApiService.kModKetChuyenHocBa, 'Kết chuyển Học bạ'),
-                      icon: const Icon(Icons.move_up_rounded, size: 17),
-                      label: const Text('Kết chuyển file'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(VnEduV2ApiService.kModSoHoaHocBa, 'Số hóa Học bạ'),
-                      icon: const Icon(Icons.document_scanner_rounded, size: 17),
-                      label: const Text('Số hóa HB'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(VnEduV2ApiService.kModDashboardGcntn, 'GCN Tốt nghiệp'),
-                      icon: const Icon(Icons.workspace_premium_rounded, size: 17),
-                      label: const Text('GCN Tốt nghiệp'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _viewFileIdCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'ID tệp ký số / Học bạ cần xem PDF',
-                          isDense: true,
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton.icon(
-                      onPressed: () async {
-                        final fid = _viewFileIdCtrl.text.trim();
-                        if (fid.isEmpty) return;
-                        await VnEduV2ApiService.openSignedFileViewer(
-                          widget.getWebController(),
-                          fileId: fid,
-                          isHocBa: true,
-                        );
-                        if (!mounted) return;
-                        widget.onOpenVnEduWeb();
-                      },
-                      icon: const Icon(Icons.picture_as_pdf_rounded, size: 17),
-                      label: const Text('Xem file'),
-                    ),
                   ],
                 ),
               ],
@@ -657,7 +604,7 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Bán trú, Quẹt thẻ & Phòng chống bạo lực học đường',
+                const Text('Bán trú, Quẹt thẻ & Nề nếp',
                     style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
                 const SizedBox(height: 10),
                 Wrap(
@@ -690,14 +637,6 @@ class _HocBaSllHubScreenState extends State<HocBaSllHubScreen>
                       onPressed: () => widget.onOpenVnEduModule(VnEduV2ApiService.kModNeNep, 'Quản lý Nề nếp'),
                       icon: const Icon(Icons.rule_rounded, size: 17),
                       label: const Text('Mở Nề nếp'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModBaoLucHocDuong,
-                        'Phòng chống bạo lực học đường',
-                      ),
-                      icon: const Icon(Icons.shield_outlined, size: 17),
-                      label: const Text('An toàn trường học'),
                     ),
                   ],
                 ),

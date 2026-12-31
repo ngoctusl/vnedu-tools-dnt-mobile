@@ -63,7 +63,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   dynamic _ketChuyen;
 
   final TextEditingController _logSearchCtrl = TextEditingController();
-  final TextEditingController _restoreHsIdCtrl = TextEditingController();
 
   void _hydrateFromStore(AppSharedDataStore st) {
     final res = st.bghDashboardData;
@@ -126,7 +125,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _tabCtrl.dispose();
     _logSearchCtrl.dispose();
-    _restoreHsIdCtrl.dispose();
     super.dispose();
   }
 
@@ -220,91 +218,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     );
   }
 
-  Future<void> _openQuickReviewDialog() async {
-    String kind = 'gadt'; // gadt | khcn | lbg
-    final idCtrl = TextEditingController();
-    final commentCtrl = TextEditingController(text: 'Đã kiểm tra, thống nhất duyệt.');
-    bool approve = true;
-
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setD) => AlertDialog(
-          title: const Text('Duyệt nhanh Tổ CM / BGH', style: TextStyle(fontSize: 15.5)),
-          content: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                DropdownButtonFormField<String>(
-                  value: kind,
-                  decoration: const InputDecoration(labelText: 'Loại hồ sơ', isDense: true, border: OutlineInputBorder()),
-                  items: const [
-                    DropdownMenuItem(value: 'gadt', child: Text('Giáo án điện tử (GAĐT)')),
-                    DropdownMenuItem(value: 'khcn', child: Text('Kế hoạch cá nhân (KHCN)')),
-                    DropdownMenuItem(value: 'lbg', child: Text('Ý kiến BGH trên LBG')),
-                  ],
-                  onChanged: (v) => setD(() => kind = v ?? 'gadt'),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: idCtrl,
-                  decoration: const InputDecoration(labelText: 'Mã / ID hồ sơ cần duyệt', isDense: true, border: OutlineInputBorder()),
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  controller: commentCtrl,
-                  maxLines: 2,
-                  decoration: const InputDecoration(labelText: 'Nhận xét / Ý kiến', isDense: true, border: OutlineInputBorder()),
-                ),
-                if (kind != 'lbg')
-                  SwitchListTile(
-                    value: approve,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(approve ? 'Phê duyệt' : 'Trả lại / Từ chối', style: const TextStyle(fontSize: 13)),
-                    onChanged: (v) => setD(() => approve = v),
-                  ),
-              ],
-            ),
-          ),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Gửi lên vnEdu')),
-          ],
-        ),
-      ),
-    );
-    if (ok != true || !mounted) return;
-    final id = idCtrl.text.trim();
-    if (id.isEmpty) return;
-    setState(() => _busyAction = true);
-    final res = kind == 'lbg'
-        ? await VnEduV2ApiService.saveLbgBghComment(
-            widget.getWebController(),
-            id: id,
-            comment: commentCtrl.text.trim(),
-          )
-        : await VnEduV2ApiService.reviewGadtOrKhcn(
-            widget.getWebController(),
-            kind: kind,
-            id: id,
-            approve: approve,
-            comment: commentCtrl.text.trim(),
-          );
-    if (!mounted) return;
-    setState(() => _busyAction = false);
-    if (res['ok'] == true) {
-      AppSharedDataStore.instance.markDirty(SharedDataDomain.bgh);
-    }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          res['ok'] == true
-              ? 'Đã gửi kết quả duyệt lên vnEdu thành công!'
-              : 'Chưa gửi được: ${res['error'] ?? res['status']}',
-        ),
-      ),
-    );
-  }
 
   Future<void> _confirmPushMoet(String modType, String label) async {
     final ok = await showDialog<bool>(
@@ -388,43 +301,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     });
   }
 
-  Future<void> _restoreStudent() async {
-    final id = _restoreHsIdCtrl.text.trim();
-    if (id.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Nhập mã/ID học sinh cần khôi phục.')),
-      );
-      return;
-    }
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Khôi phục học sinh đã xóa'),
-        content: Text('Gửi lệnh khôi phục học sinh ID "$id" trên vnEdu?'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Khôi phục')),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    setState(() => _busyAction = true);
-    final res = await VnEduV2ApiService.restoreDeletedStudent(
-      widget.getWebController(),
-      hocSinhId: id,
-    );
-    if (!mounted) return;
-    setState(() => _busyAction = false);
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Text(
-          res['ok'] == true
-              ? 'Đã gửi lệnh khôi phục học sinh ID $id.'
-              : 'Khôi phục chưa thành công: ${res['error'] ?? res['status']}',
-        ),
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -748,41 +624,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(12),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Cổng mở nhanh điều hành BGH', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5)),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModLichCongTacBgh,
-                        'Lịch công tác tuần (BGH)',
-                      ),
-                      icon: const Icon(Icons.edit_calendar_rounded, size: 17),
-                      label: const Text('Lịch công tác tuần'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModVanBanPublish,
-                        'Phát hành Công văn',
-                      ),
-                      icon: const Icon(Icons.publish_rounded, size: 17),
-                      label: const Text('Phát hành văn bản'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
+
         Text('Danh sách Sổ chủ nhiệm chờ phê duyệt (${_pheDuyetScn.length})',
             style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
         const SizedBox(height: 6),
@@ -821,7 +663,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text('Nhân sự, Kỳ thi & Đồng bộ CSDL ngành (MOET)',
+                const Text('Điều hành Chuyên môn & Đồng bộ CSDL ngành (MOET)',
                     style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
                 const SizedBox(height: 10),
                 Wrap(
@@ -837,88 +679,11 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                       ),
                     FilledButton.tonalIcon(
                       onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModNghiPhepNs,
-                        'Thống kê nghỉ phép nhân sự',
-                      ),
-                      icon: const Icon(Icons.event_busy_rounded, size: 17),
-                      label: const Text('Nghỉ phép NS'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModKyThi,
-                        'Quản lý Kỳ thi',
-                      ),
-                      icon: const Icon(Icons.quiz_rounded, size: 17),
-                      label: const Text('Kỳ thi'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModThiLai,
-                        'Danh sách HS thi lại',
-                      ),
-                      icon: const Icon(Icons.replay_circle_filled_rounded, size: 17),
-                      label: const Text('HS thi lại'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModCauHinhCotDiem,
-                        'Cấu hình cột điểm',
-                      ),
-                      icon: const Icon(Icons.tune_rounded, size: 17),
-                      label: const Text('Cấu hình điểm'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModCopyLop,
-                        'Lên lớp / Copy lớp',
-                      ),
-                      icon: const Icon(Icons.copy_all_rounded, size: 17),
-                      label: const Text('Copy lớp'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
                         VnEduV2ApiService.kModSoToChuyenMon,
                         'Sổ Tổ chuyên môn',
                       ),
                       icon: const Icon(Icons.menu_book_rounded, size: 17),
                       label: const Text('Sổ Tổ CM'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModThongKeAppVnEdu,
-                        'Thống kê App vnEdu',
-                      ),
-                      icon: const Icon(Icons.analytics_outlined, size: 17),
-                      label: const Text('TK App vnEdu'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModBaoCaoSll,
-                        'Báo cáo Sổ liên lạc trường',
-                      ),
-                      icon: const Icon(Icons.sms_outlined, size: 17),
-                      label: const Text('BC Sổ liên lạc'),
-                    ),
-                    FilledButton.icon(
-                      onPressed: _busyAction ? null : _openQuickReviewDialog,
-                      icon: const Icon(Icons.task_alt_rounded, size: 17),
-                      label: const Text('Duyệt nhanh GA/KHCN/LBG'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModCoSoVatChat,
-                        'Quản lý Cơ sở vật chất',
-                      ),
-                      icon: const Icon(Icons.domain_rounded, size: 17),
-                      label: const Text('Cơ sở vật chất'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModTaiSanThietBi,
-                        'Tài sản & Thiết bị dạy học',
-                      ),
-                      icon: const Icon(Icons.inventory_2_outlined, size: 17),
-                      label: const Text('Thiết bị'),
                     ),
                     FilledButton.tonalIcon(
                       onPressed: () async {
@@ -1053,40 +818,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                 _lockRow('Sổ điểm danh hôm nay', 'diem_danh'),
                 const SizedBox(height: 8),
                 _lockRow('Sổ hạnh kiểm', 'hanh_kiem'),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Khôi phục học sinh lỡ xóa (Admin trường)',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                const SizedBox(height: 8),
-                Row(
-                  children: [
-                    Expanded(
-                      child: TextField(
-                        controller: _restoreHsIdCtrl,
-                        decoration: const InputDecoration(
-                          labelText: 'Nhập ID học sinh',
-                          border: OutlineInputBorder(),
-                          isDense: true,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    FilledButton(
-                      onPressed: _busyAction ? null : _restoreStudent,
-                      style: FilledButton.styleFrom(backgroundColor: accent),
-                      child: const Text('Khôi phục'),
-                    ),
-                  ],
-                ),
               ],
             ),
           ),

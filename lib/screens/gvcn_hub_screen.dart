@@ -608,18 +608,14 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
                         label: const Text('Gửi SLL lớp'),
                       ),
                     ),
-                    const SizedBox(width: 8),
-                    OutlinedButton.icon(
-                      onPressed: widget.onOpenHocBaSllHub ??
-                          () => widget.onOpenVnEduModule(
-                                VnEduV2ApiService.kModUyQuyenSms,
-                                'Ủy quyền / Quản lý SMS',
-                              ),
-                      icon: const Icon(Icons.verified_user_rounded, size: 18),
-                      label: Text(widget.onOpenHocBaSllHub != null
-                          ? 'Mở Học bạ–SLL'
-                          : 'Quản lý SMS'),
-                    ),
+                    if (widget.onOpenHocBaSllHub != null) ...[
+                      const SizedBox(width: 8),
+                      OutlinedButton.icon(
+                        onPressed: widget.onOpenHocBaSllHub,
+                        icon: const Icon(Icons.verified_user_rounded, size: 18),
+                        label: const Text('Mở Học bạ–SLL'),
+                      ),
+                    ],
                   ],
                 ),
               ],
@@ -649,7 +645,7 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'Tác vụ nhanh GVCN (Bán trú, Y tế, Biến động, Tốt nghiệp)',
+                  'Tác vụ nhanh GVCN (Bán trú, Y tế & Xuất Excel)',
                   style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
                 ),
                 const SizedBox(height: 10),
@@ -680,30 +676,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
                       label: const Text('Y tế'),
                     ),
                     FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModChuyenLop,
-                        'Chuyển lớp',
-                      ),
-                      icon: const Icon(Icons.swap_horiz_rounded, size: 17),
-                      label: const Text('Chuyển lớp'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModNghiHoc,
-                        'Học sinh nghỉ học',
-                      ),
-                      icon: const Icon(Icons.person_off_outlined, size: 17),
-                      label: const Text('Nghỉ học'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModXetTnThcs,
-                        'Xét tốt nghiệp THCS',
-                      ),
-                      icon: const Icon(Icons.workspace_premium_outlined, size: 17),
-                      label: const Text('Xét TN THCS'),
-                    ),
-                    FilledButton.tonalIcon(
                       onPressed: () async {
                         final callName = AppSharedDataStore.instance.capHoc == 1
                             ? 'app.sochunhiemTH.serv.exportExcelTH.exportExcelTH'
@@ -726,14 +698,6 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
                       },
                       icon: const Icon(Icons.table_view_rounded, size: 17),
                       label: const Text('Xuất Excel Sổ CN'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModLyDoNghi,
-                        'Thống kê lý do nghỉ học',
-                      ),
-                      icon: const Icon(Icons.fact_check_outlined, size: 17),
-                      label: const Text('Lý do nghỉ học'),
                     ),
                     FilledButton.tonalIcon(
                       onPressed: () async {

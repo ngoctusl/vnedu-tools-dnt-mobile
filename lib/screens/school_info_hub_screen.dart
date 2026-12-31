@@ -7,8 +7,7 @@ import '../services/vnedu_v2_api_service.dart';
 /// Trung tâm Kho Dữ Liệu Chung & Thông tin Nhà trường (Gói FREE):
 /// - Tab 1: Kho dữ liệu chung toàn app (Đồng bộ 1 chạm, chọn Cấp học / Học kỳ / Tuần dùng chung,
 ///          chỉnh thông tin hành chính cho Báo cáo & xem trạng thái dữ liệu RAM)
-/// - Tab 2: Cổng mở nhanh 1 chạm các phân hệ ExtJS trên vnEdu (Lịch tuần, Công văn, Bảng tin, Hồ sơ)
-/// - Tab 3: Hồ sơ nhân sự cá nhân chi tiết (đồng bộ từ Kho chung / `vnedu.giaovien.api.getHoSoGV`)
+/// - Tab 2: Hồ sơ nhân sự cá nhân chi tiết (đồng bộ từ Kho chung / `vnedu.giaovien.api.getHoSoGV`)
 class SchoolInfoHubScreen extends StatefulWidget {
   final int openTrigger;
   final InAppWebViewController? Function() getWebController;
@@ -45,55 +44,11 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
   final TextEditingController _deptHeadCtrl = TextEditingController();
   bool _adminFormInitialized = false;
 
-  static const List<Map<String, dynamic>> _quickModules = [
-    {
-      'title': 'Lịch công tác tuần (Giáo viên)',
-      'subtitle': 'Xem lịch công tác tuần nhà trường trực tiếp trên cửa sổ vnEdu',
-      'icon': Icons.calendar_month_rounded,
-      'openClass': VnEduV2ApiService.kModLichCongTac,
-      'tag': 'FREE',
-    },
-    {
-      'title': 'Tra cứu Công văn – Văn bản',
-      'subtitle': 'Tìm kiếm công văn đến/đi, thông báo và tài liệu hành chính',
-      'icon': Icons.article_rounded,
-      'openClass': VnEduV2ApiService.kModVanBanSearch,
-      'tag': 'FREE',
-    },
-    {
-      'title': 'Bảng tin & Thông báo trường',
-      'subtitle': 'Xem danh sách thông báo nội bộ mới nhất từ Ban Giám hiệu',
-      'icon': Icons.campaign_rounded,
-      'openClass': VnEduV2ApiService.kModBangTin,
-      'tag': 'FREE',
-    },
-    {
-      'title': 'Hồ sơ nhân sự đầy đủ',
-      'subtitle': 'Mở giao diện hồ sơ viên chức, quá trình công tác trên vnEdu',
-      'icon': Icons.badge_rounded,
-      'openClass': VnEduV2ApiService.kModHoSoNhanSu,
-      'tag': 'FREE',
-    },
-    {
-      'title': 'Lịch công tác tuần (Quản trị BGH)',
-      'subtitle': 'Cập nhật và duyệt lịch công tác tuần (dành cho tài khoản có quyền)',
-      'icon': Icons.edit_calendar_rounded,
-      'openClass': VnEduV2ApiService.kModLichCongTacBgh,
-      'tag': 'BGH',
-    },
-    {
-      'title': 'Phát hành Văn bản / Công văn',
-      'subtitle': 'Đăng tải, chuyển tiếp văn bản tới tổ chuyên môn & giáo viên',
-      'icon': Icons.publish_rounded,
-      'openClass': VnEduV2ApiService.kModVanBanPublish,
-      'tag': 'BGH',
-    },
-  ];
 
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 2, vsync: this);
     _store.addListener(_onStoreChanged);
     _syncControllersFromStore();
   }
@@ -292,7 +247,6 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
             labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
             tabs: const [
               Tab(icon: Icon(Icons.hub_rounded, size: 18), text: 'Kho chung'),
-              Tab(icon: Icon(Icons.apps_rounded, size: 18), text: 'Cổng nhanh'),
               Tab(icon: Icon(Icons.badge_outlined, size: 18), text: 'Hồ sơ GV'),
             ],
           ),
@@ -302,7 +256,6 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
             controller: _tabCtrl,
             children: [
               _buildSharedDataHubTab(cs, accent),
-              _buildQuickPortalTab(cs, accent),
               _buildHoSoTab(cs, accent),
             ],
           ),
@@ -797,92 +750,6 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
     );
   }
 
-  Widget _buildQuickPortalTab(ColorScheme cs, Color accent) {
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Row(
-              children: [
-                CircleAvatar(
-                  backgroundColor: accent.withOpacity(0.14),
-                  child: Icon(Icons.campaign_rounded, color: accent),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        'Mở nhanh phân hệ nhà trường',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                      ),
-                      const SizedBox(height: 2),
-                      Text(
-                        'Chạm 1 lần để bật thẳng cửa sổ tương ứng trên vnEdu Desktop (cần đăng nhập vnEdu trước).',
-                        style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 12),
-        for (final m in _quickModules)
-          Card(
-            margin: const EdgeInsets.only(bottom: 10),
-            child: ListTile(
-              contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              leading: CircleAvatar(
-                backgroundColor: accent.withOpacity(0.12),
-                child: Icon(m['icon'] as IconData, color: accent, size: 22),
-              ),
-              title: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      m['title'] as String,
-                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13.5),
-                    ),
-                  ),
-                  Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(
-                      color: (m['tag'] == 'BGH' ? Colors.deepOrange : Colors.teal).withOpacity(0.14),
-                      borderRadius: BorderRadius.circular(8),
-                    ),
-                    child: Text(
-                      m['tag'] as String,
-                      style: TextStyle(
-                        fontSize: 10,
-                        fontWeight: FontWeight.w800,
-                        color: m['tag'] == 'BGH' ? Colors.deepOrange : Colors.teal,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  m['subtitle'] as String,
-                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
-                ),
-              ),
-              trailing: const Icon(Icons.chevron_right_rounded, size: 22),
-              onTap: () => widget.onOpenVnEduModule(
-                m['openClass'] as String,
-                m['title'] as String,
-              ),
-            ),
-          ),
-      ],
-    );
-  }
 
   Widget _buildHoSoTab(ColorScheme cs, Color accent) {
     final entries = _profileEntries();
@@ -912,6 +779,15 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                 icon: const Icon(Icons.copy_rounded, size: 19),
               ),
             ],
+            const SizedBox(width: 8),
+            IconButton.filledTonal(
+              tooltip: 'Mở Hồ sơ nhân sự (vnEdu)',
+              onPressed: () => widget.onOpenVnEduModule(
+                VnEduV2ApiService.kModHoSoNhanSu,
+                'Hồ sơ nhân sự cá nhân',
+              ),
+              icon: const Icon(Icons.open_in_new_rounded, size: 19),
+            ),
           ],
         ),
         const SizedBox(height: 12),
@@ -947,7 +823,7 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                   const SizedBox(height: 8),
                   Text(
                     _hasLoadedProfile
-                        ? 'vnEdu chưa trả về trường hồ sơ cá nhân cho tài khoản này. Bạn có thể mở giao diện Hồ sơ nhân sự ở tab Cổng nhanh.'
+                        ? 'vnEdu chưa trả về trường hồ sơ cá nhân cho tài khoản này. Bạn có thể bấm nút mở Hồ sơ nhân sự ở góc trên.'
                         : 'Bấm "Tải Hồ sơ GV từ vnEdu" hoặc "Đồng bộ từ vnEdu" ở tab Kho chung.',
                     textAlign: TextAlign.center,
                     style: TextStyle(fontSize: 13, color: cs.onSurfaceVariant),

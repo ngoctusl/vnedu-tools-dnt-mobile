@@ -573,14 +573,6 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                       icon: const Icon(Icons.assignment_rounded, size: 17),
                       label: const Text('Mở KHCN'),
                     ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModMienGiamHs,
-                        'Miễn giảm môn học',
-                      ),
-                      icon: const Icon(Icons.rule_rounded, size: 17),
-                      label: const Text('Miễn giảm HS'),
-                    ),
                   ],
                 ),
               ],

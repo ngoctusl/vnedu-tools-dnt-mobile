@@ -1487,9 +1487,11 @@ const installSniffer = (targetWin) => {
       const j = JSON.parse(t);
       const arr = extractArr(j);
       if (arr.length > 0 && typeof arr[0] === 'object' && arr[0] !== null) {
-        // Bỏ qua các danh mục tĩnh nhỏ kiểu menu/năm học
-        const keys = Object.keys(arr[0]);
-        if (keys.length >= 2) {
+        // Loại bỏ triệt để node cây menu ExtJS (leaf/expanded/class_name/children) để không hiện dữ liệu rác
+        const first = arr[0];
+        const keys = Object.keys(first);
+        const isTreeMenuNode = ('leaf' in first) || ('expanded' in first) || ('class_name' in first) || ('cls' in first && 'text' in first);
+        if (!isTreeMenuNode && keys.length >= 2) {
           capturedRows.push(...arr.slice(0, 120));
         }
       }

@@ -408,7 +408,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'color': Color(0xFF0D9488),
       'title': 'Học bạ số & SLL',
       'navLabel': 'Học bạ–SLL',
-      'sub': 'Học bạ số & Kết chuyển, SLL thông minh, Nề nếp & Báo ăn',
+      'sub': 'Học bạ số, SLL thông minh, Nề nếp & Báo ăn',
     },
     {
       'id': '__native_bgh_dashboard',
@@ -417,7 +417,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'color': Color(0xFFD97706),
       'title': 'Điều hành BGH 2.0',
       'navLabel': 'BGH 2.0',
-      'sub': 'Giám sát, Tổ CM, Phê duyệt, Nghỉ phép–Thi, MOET & Khóa sổ',
+      'sub': 'Giám sát, Tổ CM, Phê duyệt, MOET & Khóa sổ',
     },
     {
       'id': 'soket',
@@ -527,7 +527,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       'color': Color(0xFF10B981),
       'title': 'Kho dữ liệu & Hồ sơ',
       'navLabel': 'Kho chung',
-      'sub': 'Ngữ cảnh chung toàn app, hồ sơ GV, lịch tuần & công văn',
+      'sub': 'Ngữ cảnh chung toàn app & Hồ sơ nhân sự GV',
     },
   ];
 
