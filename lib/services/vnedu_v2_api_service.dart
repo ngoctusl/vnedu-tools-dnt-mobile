@@ -1653,6 +1653,101 @@ return {
     );
   }
 
+  /// BGH (Bản C): Tải toàn bộ ma trận Phân công chuyên môn (PCGD), Danh sách lớp,
+  /// Danh sách Giáo viên toàn trường & Tổ bộ môn theo cấp học
+  static Future<Map<String, dynamic>> fetchBghPcgdMatrix(
+    InAppWebViewController? controller, {
+    int hocKy = 1,
+    int capHoc = 2,
+    bool force = false,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const ctx = window.__v2Context();
+const ch = capHoc || 2;
+const opts = { force: !!force, ttlMs: 90000 };
+const [pcgdRes, lopRes, gvRes, nsRes, toBmRes] = await window.__v2Batch([
+  () => window.__v2Call('edu.pcgd.getList', { cap_hoc: ch, hoc_ky: hocKy, start: 0, limit: 1000 }, 'GET', 10000, opts),
+  () => window.__v2Call('edu.lop_hoc.getList', { cap_hoc: ch, start: 0, limit: 250 }, 'GET', 8000, opts),
+  () => window.__v2Call('edu.giao_vien.getList', { cap_hoc: ch, start: 0, limit: 300 }, 'GET', 8000, opts),
+  () => window.__v2Call('app.edu.giao_vien.service.nhan_su.getDanhSach', { truong_id: ctx.truongId || '', start: 0, limit: 300, page: 1 }, 'GET', 8000, opts),
+  () => window.__v2Call('edu.giao_vien.listToBoMonByTruong', { cap_hoc: ch }, 'GET', 6000, opts),
+], 3);
+const expired = [pcgdRes, lopRes, gvRes].find(r => r && r.sessionExpired);
+if (expired) {
+  return { ok: false, sessionExpired: true, error: 'Phiên đăng nhập vnEdu đã hết hạn.' };
+}
+const gvPrimary = window.__v2ExtractList(gvRes);
+const gvFallback = window.__v2ExtractList(nsRes);
+return {
+  ok: true,
+  context: ctx,
+  capHoc: ch,
+  pcgd: window.__v2ExtractList(pcgdRes).slice(0, 1000),
+  classes: window.__v2ExtractList(lopRes).slice(0, 250),
+  teachers: (gvPrimary.length > 0 ? gvPrimary : gvFallback).slice(0, 300),
+  teachersExtra: gvPrimary.length > 0 ? gvFallback.slice(0, 300) : [],
+  toBoMon: window.__v2ExtractList(toBmRes).slice(0, 80),
+};
+''',
+      args: {'hocKy': hocKy, 'capHoc': capHoc, 'force': force},
+    );
+  }
+
+  /// BGH (Bản C): Lưu thay đổi phân công chuyên môn cho 1 bản ghi Lớp–Môn (hỗ trợ đổi đơn lẻ & bàn giao hàng loạt)
+  static Future<Map<String, dynamic>> savePcgdSingleAssignment(
+    InAppWebViewController? controller, {
+    required String pcgdId,
+    required String lopId,
+    required String monId,
+    required String newGvId,
+    required int hocKy,
+    required int capHoc,
+    int? soTiet,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const payload = {
+  id: pcgdId || '',
+  pcgd_id: pcgdId || '',
+  lop_id: lopId || '',
+  lop_hoc_id: lopId || '',
+  mon_id: monId || '',
+  mon_hoc_id: monId || '',
+  gv_id: newGvId || '',
+  giao_vien_id: newGvId || '',
+  hoc_ky: hocKy || 1,
+  cap_hoc: capHoc || 2,
+};
+if (soTiet && soTiet > 0) {
+  payload.so_tiet = soTiet;
+  payload.so_tiet_tuan = soTiet;
+}
+let res = await window.__v2Call('edu.pcgd.save', payload, 'POST', 10000, { mutation: true });
+if (!res.ok && (res.status === 404 || res.status === 405)) {
+  res = await window.__v2Call('edu.giao_vien.save_pc_giaovien', payload, 'POST', 10000, { mutation: true });
+}
+return {
+  ok: !!res.ok,
+  status: res.status || 0,
+  data: res.data || null,
+  error: res.error || '',
+};
+''',
+      args: {
+        'pcgdId': pcgdId,
+        'lopId': lopId,
+        'monId': monId,
+        'newGvId': newGvId,
+        'hocKy': hocKy,
+        'capHoc': capHoc,
+        'soTiet': soTiet ?? 0,
+      },
+    );
+  }
+
   /// BGH: Đồng bộ đẩy phân công giảng dạy (PCGD) lên vnEdu
   static Future<Map<String, dynamic>> pushPcgdAssignment(
     InAppWebViewController? controller, {

@@ -159,8 +159,8 @@ class _BghBatchTransferSignTabState extends State<BghBatchTransferSignTab>
     _hocKy = widget.hocKy;
     _selectedCapHoc = widget.defaultCapHoc > 0 ? widget.defaultCapHoc : 2;
     final st = AppSharedDataStore.instance;
-    if (st.toWeek > 0) {
-      _selectedTuan = st.toWeek;
+    if (st.denTuan > 0) {
+      _selectedTuan = st.denTuan;
     }
   }
 

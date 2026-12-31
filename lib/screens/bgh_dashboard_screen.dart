@@ -5,6 +5,7 @@ import '../services/vnedu_v2_api_service.dart';
 import '../services/app_shared_data_store.dart';
 import '../widgets/bgh_education_stats_tab.dart';
 import '../widgets/bgh_batch_transfer_sign_tab.dart';
+import '../widgets/bgh_pcgd_manager_tab.dart';
 
 /// Trung tâm Điều hành BGH & Tổ CM 2.1 (Gói BGH — gộp Tổ trưởng/Tổ phó + BGH + Admin trường):
 /// - 100% API xác thực nguyên văn trên vnEdu v5 + cầu mở nhanh 1 chạm các phân hệ ExtJS
@@ -620,7 +621,18 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                 onOpenKySoSmartCa: widget.onOpenKySoSmartCa,
                 onOpenVnEduModule: widget.onOpenVnEduModule,
               ),
-              _buildPcgdMoetTab(cs, isDark, accent),
+              BghPcgdManagerTab(
+                getWebController: widget.getWebController,
+                hocKy: _hocKy,
+                defaultCapHoc: _capHoc,
+                busyParentAction: _busyAction,
+                tt25: _tt25,
+                ketChuyen: _ketChuyen,
+                onOpenVnEduWeb: widget.onOpenVnEduWeb,
+                onOpenSubstituteSearch: widget.onOpenSubstituteSearch,
+                onOpenVnEduModule: widget.onOpenVnEduModule,
+                onPushMoet: _confirmPushMoet,
+              ),
               _buildAdminControlTab(cs, accent),
             ],
           ),
@@ -901,153 +913,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                   ),
                 )),
           ],
-        ],
-      ],
-    );
-  }
-
-  Widget _buildPcgdMoetTab(ColorScheme cs, bool isDark, Color accent) {
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-        Card(
-          child: Padding(
-            padding: const EdgeInsets.all(14),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('Điều hành Chuyên môn & Đồng bộ CSDL ngành (MOET)',
-                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    if (widget.onOpenSubstituteSearch != null)
-                      FilledButton.icon(
-                        onPressed: widget.onOpenSubstituteSearch,
-                        style: FilledButton.styleFrom(backgroundColor: accent),
-                        icon: const Icon(Icons.person_search_rounded, size: 17),
-                        label: const Text('Tìm GV dạy thay'),
-                      ),
-                    FilledButton.tonalIcon(
-                      onPressed: () => widget.onOpenVnEduModule(
-                        VnEduV2ApiService.kModSoToChuyenMon,
-                        'Sổ Tổ chuyên môn',
-                      ),
-                      icon: const Icon(Icons.menu_book_rounded, size: 17),
-                      label: const Text('Sổ Tổ CM'),
-                    ),
-                    FilledButton.tonalIcon(
-                      onPressed: () async {
-                        final r = await VnEduV2ApiService.triggerVnEduExport(
-                          widget.getWebController(),
-                          callName: 'app.moet.gadt.exportToExcel',
-                          extraParams: {'hoc_ky': _hocKy},
-                        );
-                        if (!mounted) return;
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          SnackBar(
-                            content: Text(
-                              r['ok'] == true
-                                  ? 'Đang tải Excel Thống kê Giáo án từ vnEdu...'
-                                  : 'Chưa xuất được Excel — hãy mở tab vnEdu trước.',
-                            ),
-                          ),
-                        );
-                      },
-                      icon: const Icon(Icons.table_view_rounded, size: 17),
-                      label: const Text('Xuất Excel GAĐT'),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                const Text('Đẩy hàng đợi đồng bộ MOET:', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 12.5)),
-                const SizedBox(height: 6),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    OutlinedButton.icon(
-                      onPressed: _busyAction ? null : () => _confirmPushMoet('hoc_sinh', 'Học sinh'),
-                      icon: const Icon(Icons.cloud_upload_outlined, size: 17),
-                      label: const Text('Đẩy HS'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _busyAction ? null : () => _confirmPushMoet('giao_vien', 'Giáo viên'),
-                      icon: const Icon(Icons.cloud_upload_outlined, size: 17),
-                      label: const Text('Đẩy GV'),
-                    ),
-                    OutlinedButton.icon(
-                      onPressed: _busyAction ? null : () => _confirmPushMoet('ket_qua', 'Kết quả học tập'),
-                      icon: const Icon(Icons.cloud_upload_outlined, size: 17),
-                      label: const Text('Đẩy KQ học tập'),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-        ),
-        const SizedBox(height: 10),
-        Row(
-          children: [
-            _statPill('Phân công GD', '${_pcgd.length}', accent, isDark),
-            const SizedBox(width: 8),
-            _statPill('TT25', VnEduV2ApiService.cleanApiText(_tt25).isNotEmpty ? 'Có dữ liệu' : '—', Colors.teal, isDark),
-            const SizedBox(width: 8),
-            _statPill('Kết chuyển', VnEduV2ApiService.cleanApiText(_ketChuyen).isNotEmpty ? 'Đã kiểm' : '—', Colors.indigo, isDark),
-          ],
-        ),
-        ...(() {
-          final tt25Txt = VnEduV2ApiService.cleanApiText(_tt25, maxLen: 220);
-          final kcTxt = VnEduV2ApiService.cleanApiText(_ketChuyen, maxLen: 220);
-          return <Widget>[
-            if (tt25Txt.isNotEmpty) ...[
-              const SizedBox(height: 8),
-              Card(
-                child: ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.bar_chart_rounded, color: Colors.teal),
-                  title: const Text('Số liệu Thông tư 25', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  subtitle: Text(tt25Txt, style: const TextStyle(fontSize: 11.8)),
-                ),
-              ),
-            ],
-            if (kcTxt.isNotEmpty) ...[
-              const SizedBox(height: 6),
-              Card(
-                child: ListTile(
-                  dense: true,
-                  leading: const Icon(Icons.sync_alt_rounded, color: Colors.indigo),
-                  title: const Text('Trạng thái kết chuyển', style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13)),
-                  subtitle: Text(kcTxt, style: const TextStyle(fontSize: 11.8)),
-                ),
-              ),
-            ],
-          ];
-        })(),
-        if (_pcgd.isNotEmpty) ...[
-          const SizedBox(height: 10),
-          const Text('Danh sách Phân công giảng dạy (PCGD)', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-          const SizedBox(height: 6),
-          ..._pcgd.take(25).map((r) {
-            final title = (r['ho_ten'] ?? r['ten_gv'] ?? r['ten_lop'] ?? 'PCGD').toString();
-            final sub = [
-              if (r['ten_lop'] != null) 'Lớp ${r['ten_lop']}',
-              if (r['ten_mon'] != null) 'Môn ${r['ten_mon']}',
-              if (r['so_tiet'] != null) '${r['so_tiet']} tiết',
-            ].join(' • ');
-            return Card(
-              margin: const EdgeInsets.only(bottom: 6),
-              child: ListTile(
-                dense: true,
-                leading: Icon(Icons.assignment_ind_outlined, color: accent),
-                title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: sub.isEmpty ? null : Text(sub),
-              ),
-            );
-          }),
         ],
       ],
     );
