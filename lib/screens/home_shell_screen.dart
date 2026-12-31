@@ -43,6 +43,7 @@ import 'hocba_sll_hub_screen.dart';
 import 'school_info_hub_screen.dart';
 import '../services/vip_feature_gate.dart';
 import '../services/vnedu_v2_api_service.dart';
+import '../widgets/vnedu_native_module_sheet.dart';
 import '../services/app_shared_data_store.dart';
 import 'giao_an_screen.dart';
 import 'khdh_lbg_screen.dart';
@@ -5659,7 +5660,20 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     _dismissAppWebOverlays();
   }
 
+  /// Hiển thị NATIVE ưu tiên cho mọi phân hệ vnEdu (hạn chế tối đa chuyển sang tab WebView)
   Future<void> _openVnEduExtModule(String openClass, String title) async {
+    if (!mounted) return;
+    await VnEduNativeModuleSheet.show(
+      context,
+      openClass: openClass,
+      title: title,
+      getWebController: () => _bridge.pageController,
+      onFallbackOpenWeb: () => _openVnEduExtModuleInWeb(openClass, title),
+    );
+  }
+
+  /// Chỉ mở trên tab WebView vnEdu khi người dùng chủ động bấm nút 🌐 "Mở web gốc"
+  Future<void> _openVnEduExtModuleInWeb(String openClass, String title) async {
     _switchBackToVnEduTab();
     final res = await VnEduV2ApiService.openVnEduModule(
       _bridge.pageController,
@@ -5670,7 +5684,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     if (res['ok'] == true) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text('Đã mở "$title" trên vnEdu.'),
+          content: Text('Đã mở "$title" trên vnEdu Web.'),
           duration: const Duration(seconds: 2),
         ),
       );

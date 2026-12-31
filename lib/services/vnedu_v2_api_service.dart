@@ -1277,4 +1277,96 @@ return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' 
       args: {'payload': payload},
     );
   }
+
+  /// Tải dữ liệu JSON sống cho bất kỳ phân hệ vnEdu nào ngay trong nền (không chuyển sang tab WebView)
+  static Future<Map<String, dynamic>> fetchNativeModuleData(
+    InAppWebViewController? controller, {
+    required String openClass,
+    int hocKy = 1,
+    int capHoc = 2,
+    String lopId = '',
+    bool force = false,
+  }) {
+    return _runJs(
+      controller,
+      r"""
+const ctx = window.__v2Context();
+const baseP = {
+  nam_hoc: ctx.namHoc || '',
+  hoc_ky: hocKy || 1,
+  cap_hoc: capHoc || 2,
+  truong_id: ctx.truongId || '',
+  lop_id: lopId || '',
+  start: 0,
+  limit: 100,
+  page: 1,
+};
+
+// Bản đồ các API JSON đọc dữ liệu tương ứng từng phân hệ ExtJS
+const routeMap = {
+  'Module.Edu.Lich_Cong_Tac_Tuan.Lich_Cong_Tac_User': ['edu.lichcongtac.getList', 'app.lichcongtac.get_list'],
+  'Module.Edu.Lich_Cong_Tac_Tuan.Lich_Cong_Tac': ['edu.lichcongtac.getList', 'app.lichcongtac.get_list'],
+  'MyDesktop.Edu.Vb_Search.List': ['edu.vanban.getList', 'app.vanban.get_list'],
+  'MyDesktop.Edu.Vb_Publish.List': ['edu.vanban.getList', 'app.vanban.get_list'],
+  'MyDesktop.Edu.Thong_Bao.List': ['app.thongbao.get_list', 'edu.thongbao.getList'],
+  'module.edu.khcn.Main': ['edu.khcn.getList', 'edu.gadt.getList'],
+  'app.kyso.hocba.js.hoc_ba_dien_tu': ['app.kyso.serv.get_list_hocba', 'app.kyso.serv.get_list'],
+  'app.kyso.hocba.js.dashboard_sodiemtonghop': ['app.kyso.serv.get_list', 'app.kyso.serv.get_list_hocba'],
+  'app.kyso.hocba.js.ket_chuyen_hoc_ba': ['app.kyso.serv.get_list_hocba'],
+  'app.kyso.hocba.js.so_hoa_hoc_ba': ['app.kyso.serv.get_list_hocba'],
+  'app.kyso.hocba.js.dashboard_gcntn': ['app.kyso.serv.get_list_hocba'],
+  'app.nenep.main': ['app.nenep.serv.get_list', 'edu.khenthuong.getList'],
+  'app.qlbuaan.main': ['app.qlbuaan.serv.get_list', 'edu.bantru.getList'],
+  'app.yte.main': ['app.yte.serv.suckhoe.get_list', 'edu.yte.getList'],
+  'app.nghiphepgv.thongkenhansu': ['app.nghiphep.serv.get_list', 'app.nghiphepgv.get_list'],
+  'app.taisanthietbi.main': ['app.taisanthietbi.serv.get_list'],
+  'app.csvc.main': ['app.csvc.serv.get_list'],
+  'app.sotochuyenmon.main': ['edu.tochuyenmon.getList', 'vnedu.giaovien.api.getDsGvTbm'],
+  'MyDesktop.Edu.Mien_Giam.List_MienGiam_ByHs': ['edu.miengiam.getList'],
+  'MyDesktop.Edu.Report.Hs_thi_lai': ['edu.thilai.getList'],
+  'MyDesktop.Edu.cau_hinh_cot_diem.Cau_hinh_cot_diem': ['edu.cotdiem.getList'],
+};
+
+const candidates = routeMap[openClass] || [];
+const opts = force ? { force: true } : {};
+
+for (const callName of candidates) {
+  try {
+    const res = await window.__v2Call(callName, baseP, 'GET', 7000, opts);
+    if (res && res.ok && res.data) {
+      const d = res.data;
+      const arr = Array.isArray(d) ? d
+        : (Array.isArray(d.data) ? d.data
+        : (Array.isArray(d.rows) ? d.rows
+        : (Array.isArray(d.items) ? d.items
+        : (Array.isArray(d.list) ? d.list : []))));
+      if (arr.length > 0) {
+        return {
+          ok: true,
+          items: arr.slice(0, 120),
+          summary: { tong: d.total || arr.length },
+          source: 'vnEdu trực tiếp',
+        };
+      }
+    }
+  } catch (_) {}
+}
+
+return {
+  ok: false,
+  items: [],
+  summary: {},
+  source: '',
+  error: 'Chưa có dữ liệu trực tuyến từ phân hệ này. Bạn có thể bấm biểu tượng 🌐 ở góc trên để mở bản web gốc nếu cần thao tác nâng cao.',
+};
+""",
+      args: {
+        'openClass': openClass,
+        'hocKy': hocKy,
+        'capHoc': capHoc,
+        'lopId': lopId,
+        'force': force,
+      },
+    );
+  }
 }

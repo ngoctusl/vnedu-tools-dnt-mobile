@@ -873,7 +873,7 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                   style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
                 ),
               ),
-              trailing: const Icon(Icons.open_in_new_rounded, size: 19),
+              trailing: const Icon(Icons.chevron_right_rounded, size: 22),
               onTap: () => widget.onOpenVnEduModule(
                 m['openClass'] as String,
                 m['title'] as String,
