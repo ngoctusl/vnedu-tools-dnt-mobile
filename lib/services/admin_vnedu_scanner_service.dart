@@ -3,15 +3,18 @@ import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Công cụ Admin (100% chỉ-đọc, quét sâu 2 tầng) quét toàn bộ:
-/// 1) Cây `window.start_menu_data` + ExtJS menu/tree đầy đủ cấu trúc
-/// 2) Hệ thống phân quyền RBAC (`app.core.phprbac.*`, `phpviet_user_is_*`, khóa quyền trong JS)
-/// 3) Tầng 1: Toàn bộ file JS đã nạp trên trang Desktop (`/v5/static/.../desktop*.js`, v.v.)
-/// 4) Tầng 2 (Deep Scan chỉ-đọc): Tự động GET các file JS/view của từng phân hệ
-///    (`?call=app.*.js.*`, `?call=app.*.view.*`, `/v5/app/.../*.js`) để thu đủ API thật
-///    (`app.*.serv.*`, `/v5/...`, `/api/...`) mà KHÔNG bấm mở cửa sổ, KHÔNG ghi sửa dữ liệu.
+/// Công cụ Admin (100% chỉ-đọc, quét đệ quy đa tầng tới tận cùng + tự lưu cộng dồn):
+/// - Tự động chạy vòng lặp BFS qua nhiều tầng (Wave 1 -> Wave N, tối đa 10 tầng / 600 file JS)
+///   cho tới khi KHÔNG còn file JS/view phân hệ mới nào nữa.
+/// - Giải mã cả đường dẫn ExtJS (`Ext.Loader.getPath`), `window.start_menu_data`,
+///   `?call=app.*.js.*`, `?call=app.*.view.*`, `/v5/app/.../*.js`.
+/// - Tự động lưu và cộng dồn kết quả vào `vnedu_admin_api_catalog.json` qua nhiều lần quét
+///   (kể cả khi đổi tài khoản Admin / BGH / GVCN / GVBM để đối chiếu quyền).
+/// - Tuyệt đối chỉ dùng GET mã nguồn tĩnh/view, chặn mọi lệnh ghi, tự ẩn token/cookie.
 class AdminVnEduScannerService {
   AdminVnEduScannerService._();
+
+  static const String _catalogFileName = 'vnedu_admin_api_catalog.json';
 
   static const String _scannerJs = r'''
 return (async function () {
@@ -19,7 +22,7 @@ return (async function () {
   const origin = window.location.origin || '';
   const href = window.location.href || '';
 
-  const VENDOR_SKIP = /(jquery|ext-all|ext-base|bootstrap|moment|lodash|underscore|chart\.min|xlsx|pdf\.min|pdf\.worker|tinymce|ckeditor|codemirror|select2|sweetalert|fontawesome|popper|vue\.min|react\.production|angular\.min|d3\.min|highcharts|amcharts|polyfill|core-js)/i;
+  const VENDOR_SKIP = /(jquery|ext-all|ext-base|bootstrap|moment|lodash|underscore|chart\.min|xlsx|pdf\.min|pdf\.worker|tinymce|ckeditor|codemirror|select2|sweetalert|fontawesome|popper|vue\.min|react\.production|angular\.min|d3\.min|highcharts|amcharts|polyfill|core-js|font-awesome|ace\.js|monaco)/i;
   const WRITE_RE = /(save|add|create|insert|edit|update|delete|del_|remove|rm_|approve|reject|sign|ky_so|send|submit|import|upload|reset|copy|move|lock|unlock|transfer|ket_chuyen|sync|post_|set_|write|put_|patch_|xoa|them|sua|luu|gui_|duyet)/i;
   const READ_RE = /(get|list|load|fetch|search|find|view|tree|info|detail|report|thong_ke|thongke|stat|check|export|print|download|preview|read|count|menu|role|perm|quyen|auth|config|init|ds_|danh_sach|tra_cuu|lay_)/i;
   const SENSITIVE_KEY_RE = /(token|pass|cookie|secret|session_id|phpsessid|totp|otp_code|private_key|signature)/i;
@@ -55,11 +58,11 @@ return (async function () {
       return `{Object(${Object.keys(val).length})}`;
     }
     if (Array.isArray(val)) {
-      return val.slice(0, maxItems || 120).map((it) => sanitizeObj(it, depth - 1, maxItems));
+      return val.slice(0, maxItems || 160).map((it) => sanitizeObj(it, depth - 1, maxItems));
     }
     if (t === 'object') {
       const out = {};
-      const keys = Object.keys(val).slice(0, 45);
+      const keys = Object.keys(val).slice(0, 50);
       for (const k of keys) {
         if (SENSITIVE_KEY_RE.test(k)) continue;
         try {
@@ -127,7 +130,7 @@ return (async function () {
     try {
       const keys = Object.keys(w).filter((k) => GLOBAL_HINT.test(k) && !SENSITIVE_KEY_RE.test(k));
       for (const k of keys.slice(0, 80)) {
-        if (k === 'start_menu_data') continue; // dumped separately in full
+        if (k === 'start_menu_data') continue;
         try {
           const val = w[k];
           if (val === null || val === undefined || typeof val === 'function') continue;
@@ -137,34 +140,41 @@ return (async function () {
     } catch (_) {}
   }
 
-  // 2b. Dump window.start_menu_data in full (depth 5) — goldmine of vnEdu menu/module/permission mapping
+  // 2b. Dump window.start_menu_data in full (depth 5)
   let startMenuTree = [];
   const startMenuStrs = [];
   try {
     if (typeof window.start_menu_data !== 'undefined' && window.start_menu_data) {
-      startMenuTree = sanitizeObj(window.start_menu_data, 5, 200);
+      startMenuTree = sanitizeObj(window.start_menu_data, 5, 250);
       try {
         startMenuStrs.push(JSON.stringify(startMenuTree));
       } catch (_) {}
     }
   } catch (_) {}
 
-  // 2c. Inspect ExtJS ClassManager & StoreManager (read-only in-memory)
+  // 2c. Inspect ExtJS ClassManager, Loader paths & StoreManager (read-only)
   const extDesktopClasses = [];
   const extRbacStores = [];
+  const extClassPaths = [];
   try {
     if (window.Ext && window.Ext.ClassManager && window.Ext.ClassManager.classes) {
       const clsNames = Object.keys(window.Ext.ClassManager.classes);
       for (const cn of clsNames) {
         if (/^(MyDesktop|App\.|VnEdu|Edu\.|Rbac)/i.test(cn)) {
           extDesktopClasses.push(cn);
+          if (window.Ext.Loader && typeof window.Ext.Loader.getPath === 'function') {
+            try {
+              const p = window.Ext.Loader.getPath(cn);
+              if (p && /\.js(\?|$)/i.test(p)) extClassPaths.push(String(p));
+            } catch (_) {}
+          }
         }
       }
     }
   } catch (_) {}
   try {
     if (window.Ext && window.Ext.data && window.Ext.data.StoreManager && window.Ext.data.StoreManager.items) {
-      for (const st of window.Ext.data.StoreManager.items.slice(0, 80)) {
+      for (const st of window.Ext.data.StoreManager.items.slice(0, 100)) {
         try {
           const sid = String(st.storeId || st.id || '');
           const proxyUrl = st.proxy && (st.proxy.url || (st.proxy.api && JSON.stringify(st.proxy.api))) || '';
@@ -248,9 +258,61 @@ return (async function () {
     } catch (_) {}
   }
 
-  // 4. Collect Hop-1 loaded JS URLs & inline scripts
-  const hop1JsSet = new Set();
+  // 4. Exhaustive Multi-Wave BFS Queue (strict GET only, auto-stops when 0 new JS/view URLs remain)
+  const MAX_FILES = 500;
+  const MAX_WAVES = 10;
+  const visitedUrls = new Set();
+  const queuedUrls = new Set();
+  let nextWavePriority = [];
+  let nextWaveNormal = [];
   const inlineChunks = [];
+
+  function normalizeSameOriginUrl(rawUrl) {
+    if (!rawUrl) return '';
+    let s = String(rawUrl).trim();
+    if (!s) return '';
+    if (s.startsWith('http://') || s.startsWith('https://')) {
+      return s.startsWith(origin) ? s : '';
+    }
+    if (s.startsWith('/')) return origin + s;
+    if (s.startsWith('?call=')) return `${origin}/v5/${s}`;
+    if (s.startsWith('v5/')) return `${origin}/${s}`;
+    if (s.startsWith('app/') || s.startsWith('static/') || s.startsWith('js/')) {
+      return `${origin}/v5/${s}`;
+    }
+    return '';
+  }
+
+  function isSafeReadOnlyLoaderUrl(fullUrl) {
+    if (!fullUrl || !fullUrl.startsWith(origin)) return false;
+    if (VENDOR_SKIP.test(fullUrl)) return false;
+    if (/\.(png|jpg|jpeg|gif|svg|css|woff|woff2|ttf|eot|ico|pdf|xlsx|xls|docx|doc|zip|rar|mp3|mp4)$/i.test(fullUrl)) {
+      return false;
+    }
+    // Allow static .js files directly
+    if (/\.js(\?|$)/i.test(fullUrl)) return true;
+    // Allow ?call=app.*.js.* / ?call=app.*.view.* / ?call=app.*.*.main (frontend JS/view loaders ONLY)
+    const callM = /[?&]call=([a-zA-Z0-9_.]+)/.exec(fullUrl);
+    if (callM) {
+      const ep = callM[1];
+      if (WRITE_RE.test(ep)) return false; // NEVER touch any write-like endpoint
+      if (/\.(?:js|view)\.[a-zA-Z0-9_]+$/.test(ep) || /^app\.[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+\.main$/.test(ep)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function enqueueUrl(rawUrl, isHighPriority) {
+    const full = normalizeSameOriginUrl(rawUrl);
+    if (!full || visitedUrls.has(full) || queuedUrls.has(full)) return;
+    if (!isSafeReadOnlyLoaderUrl(full)) return;
+    queuedUrls.add(full);
+    if (isHighPriority) nextWavePriority.push(full);
+    else nextWaveNormal.push(full);
+  }
+
+  // Seed Wave 1 from loaded resources, <script> tags, Ext.Loader class paths
   for (const w of wins) {
     try {
       const perf = w.performance && w.performance.getEntriesByType
@@ -259,45 +321,23 @@ return (async function () {
       for (const r of perf) {
         const name = String(r.name || '');
         if (name.startsWith(origin) && (/\.js(\?|$)/i.test(name) || r.initiatorType === 'script')) {
-          if (!VENDOR_SKIP.test(name)) hop1JsSet.add(name);
+          enqueueUrl(name, true);
         }
       }
       const scripts = w.document ? w.document.querySelectorAll('script') : [];
       for (const sc of scripts) {
         if (sc.src) {
-          if (sc.src.startsWith(origin) && !VENDOR_SKIP.test(sc.src)) {
-            hop1JsSet.add(sc.src);
-          }
+          enqueueUrl(sc.src, true);
         } else if (sc.textContent && sc.textContent.length > 20) {
           inlineChunks.push({ src: (w === window ? 'inline-top' : 'inline-iframe'), text: sc.textContent });
         }
       }
     } catch (_) {}
   }
+  for (const p of extClassPaths) enqueueUrl(p, false);
 
   const endpointMap = new Map();
   const permKeyMap = new Map();
-  const hop2UrlSet = new Set();
-  const hop2Priority = [];
-
-  function queueHop2Url(rawUrl, isHighPriority) {
-    let full = '';
-    if (!rawUrl) return;
-    if (rawUrl.startsWith('http://') || rawUrl.startsWith('https://')) {
-      if (!rawUrl.startsWith(origin)) return;
-      full = rawUrl;
-    } else if (rawUrl.startsWith('/')) {
-      full = origin + rawUrl;
-    } else if (rawUrl.startsWith('?call=')) {
-      full = `${origin}/v5/${rawUrl}`;
-    } else {
-      return;
-    }
-    if (VENDOR_SKIP.test(full) || hop1JsSet.has(full) || hop2UrlSet.has(full)) return;
-    if (/\.(png|jpg|jpeg|gif|svg|css|woff|ttf|ico|pdf|xlsx|docx|zip)$/i.test(full)) return;
-    hop2UrlSet.add(full);
-    if (isHighPriority) hop2Priority.push(full);
-  }
 
   function recordEndpoint(ep, srcName, contextSnippet) {
     const clean = String(ep || '').trim().replace(/[)'"`,;\s]+$/, '');
@@ -320,13 +360,13 @@ return (async function () {
       }
     }
 
-    // If this endpoint is a frontend JS/view loader (e.g. app.core.phprbac.js.list_roles_of_site,
-    // app.edu.xxx.js.yyy, app.edu.xxx.view.yyy, app.kyso.xxx.js.yyy), queue it for Hop-2 read-only GET!
-    if (/^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*\.(?:js|view)\.[a-zA-Z0-9_]+$/.test(clean) ||
-        /^app\.[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+\.main$/.test(clean)) {
+    // Queue frontend JS/view loaders for the next BFS wave!
+    if (!WRITE_RE.test(clean) &&
+        (/^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*\.(?:js|view)\.[a-zA-Z0-9_]+$/.test(clean) ||
+         /^app\.[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+\.main$/.test(clean))) {
       const q = namHoc ? `?call=${clean}&app_nam_hoc=${encodeURIComponent(namHoc)}` : `?call=${clean}`;
       const isHi = /(phprbac|rbac|quyen|perm|role|so_dau_bai|sodiem|so_diem|diem_danh|hoc_sinh|giao_vien|tkb|lich_bao_giang|kyso|hocba|day_thay|chu_nhiem|phan_cong)/i.test(clean);
-      queueHop2Url(q, isHi);
+      enqueueUrl(q, isHi);
     }
   }
 
@@ -349,7 +389,7 @@ return (async function () {
     }
   }
 
-  function scanSourceText(text, srcName, allowQueueHop2) {
+  function scanSourceText(text, srcName) {
     if (!text || text.length < 15) return;
 
     // Pattern A: app.xxx.yyy.zzz (with or without call=)
@@ -366,24 +406,33 @@ return (async function () {
       const raw = safeRedact(m[1]);
       if (/\.(png|jpg|jpeg|gif|svg|css|woff|ttf|ico)$/i.test(raw)) continue;
       recordEndpoint(raw, srcName, '');
-      if (allowQueueHop2 && /\.js(\?|$)/i.test(raw)) {
+      if (/\.js(\?|$)/i.test(raw)) {
         const isHi = /(phprbac|rbac|quyen|perm|role|edu|sdb|diem|hocsinh|giaovien|tkb|kyso|hocba)/i.test(raw);
-        queueHop2Url(raw, isHi);
+        enqueueUrl(raw, isHi);
       }
     }
 
-    // Pattern C: Relative JS files referenced in Ext.Loader / script loaders (e.g. 'app/edu/.../xxx.js')
-    if (allowQueueHop2) {
-      const reRelJs = /['"`]((?:\/v5\/|v5\/)?(?:app|static|js)\/[a-zA-Z0-9_/-]+\.js(?:\?[^'"`\s]{0,40})?)['"`]/g;
-      while ((m = reRelJs.exec(text)) !== null) {
-        let p = m[1];
-        if (!p.startsWith('/')) p = p.startsWith('v5/') ? '/' + p : '/v5/' + p;
-        const isHi = /(phprbac|rbac|quyen|perm|role|edu|sdb|diem|hocsinh|giaovien|tkb|kyso|hocba)/i.test(p);
-        queueHop2Url(p, isHi);
+    // Pattern C: Relative JS files referenced in Ext.Loader / script loaders
+    const reRelJs = /['"`]((?:\/v5\/|v5\/)?(?:app|static|js)\/[a-zA-Z0-9_/-]+\.js(?:\?[^'"`\s]{0,40})?)['"`]/g;
+    while ((m = reRelJs.exec(text)) !== null) {
+      const isHi = /(phprbac|rbac|quyen|perm|role|edu|sdb|diem|hocsinh|giaovien|tkb|kyso|hocba)/i.test(m[1]);
+      enqueueUrl(m[1], isHi);
+    }
+
+    // Pattern D: ExtJS class names referenced in Ext.require / Ext.create -> resolve via Ext.Loader.getPath
+    if (window.Ext && window.Ext.Loader && typeof window.Ext.Loader.getPath === 'function') {
+      const reExtCls = /['"`]((?:MyDesktop|App)\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,5})['"`]/g;
+      while ((m = reExtCls.exec(text)) !== null) {
+        try {
+          const p = window.Ext.Loader.getPath(m[1]);
+          if (p && /\.js(\?|$)/i.test(p)) {
+            enqueueUrl(String(p), /(Rbac|Quyen|Perm|Edu|Sdb|Diem|HocSinh|GiaoVien|Tkb|KySo|HocBa)/i.test(m[1]));
+          }
+        } catch (_) {}
       }
     }
 
-    // Pattern D: Expanded RBAC & Permission checks (vnEdu uses phprbac, phpviet_user_is_*, check_quyen, role_id, etc.)
+    // Pattern E: Expanded RBAC & Permission checks
     const rePermCall = /(?:checkPermission|hasPermission|check_permission|checkQuyen|check_quyen|isRole|hasRole|phprbac|checkRole|canAccess)\s*\(\s*['"`]([^'"`]{2,80})['"`]/gi;
     while ((m = rePermCall.exec(text)) !== null) {
       const ctx = text.slice(Math.max(0, m.index - 20), Math.min(text.length, m.index + m[0].length + 70));
@@ -397,31 +446,41 @@ return (async function () {
     }
   }
 
-  // Scan inline scripts & start_menu_data strings first
-  for (const ch of inlineChunks) {
-    scanSourceText(ch.text, ch.src, true);
-  }
-  for (const s of startMenuStrs) {
-    scanSourceText(s, 'window.start_menu_data', true);
-  }
+  // Scan inline scripts, start_menu_data & ExtJS store URLs before Wave 1
+  for (const ch of inlineChunks) scanSourceText(ch.text, ch.src);
+  for (const s of startMenuStrs) scanSourceText(s, 'window.start_menu_data');
   for (const st of extRbacStores) {
-    if (st.proxyUrl) scanSourceText(st.proxyUrl, `ExtStore:${st.storeId}`, true);
+    if (st.proxyUrl) scanSourceText(st.proxyUrl, `ExtStore:${st.storeId}`);
   }
 
-  // Hop 1: Fetch & scan already-loaded same-origin JS files (strict GET only, up to 80 files)
-  const hop1Urls = Array.from(hop1JsSet).slice(0, 80);
-  let scannedHop1 = 0;
-  let scannedHop2 = 0;
+  let scannedJsCount = 0;
   let failedJsCount = 0;
+  let wavesCompleted = 0;
+  let exhausted = false;
 
-  async function fetchAndScanBatch(urls, allowQueueNext, isHop2) {
-    const CONCURRENCY = 8;
-    for (let i = 0; i < urls.length; i += CONCURRENCY) {
-      const batch = urls.slice(i, i + CONCURRENCY);
+  for (let wave = 1; wave <= MAX_WAVES; wave++) {
+    const waveQueue = [...nextWavePriority, ...nextWaveNormal];
+    nextWavePriority = [];
+    nextWaveNormal = [];
+    if (waveQueue.length === 0) {
+      exhausted = true;
+      break;
+    }
+
+    const remainingBudget = MAX_FILES - visitedUrls.size;
+    if (remainingBudget <= 0) break;
+
+    const toFetch = waveQueue.slice(0, remainingBudget);
+    for (const u of toFetch) visitedUrls.add(u);
+    wavesCompleted = wave;
+
+    const CONCURRENCY = 10;
+    for (let i = 0; i < toFetch.length; i += CONCURRENCY) {
+      const batch = toFetch.slice(i, i + CONCURRENCY);
       await Promise.all(batch.map(async (u) => {
         try {
           const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const timer = ctrl ? setTimeout(() => ctrl.abort(), 7000) : null;
+          const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
           const res = await fetch(u, {
             method: 'GET',
             credentials: 'same-origin',
@@ -434,22 +493,19 @@ return (async function () {
           const txt = await res.text();
           if (!txt || txt.length > 2.5 * 1024 * 1024) return;
           const shortName = safeRedact(u.replace(origin, ''));
-          scanSourceText(txt, shortName, allowQueueNext);
-          if (isHop2) scannedHop2++;
-          else scannedHop1++;
+          scanSourceText(txt, shortName);
+          scannedJsCount++;
         } catch (_) {
           failedJsCount++;
         }
       }));
     }
+
+    if (nextWavePriority.length === 0 && nextWaveNormal.length === 0) {
+      exhausted = true;
+      break;
+    }
   }
-
-  await fetchAndScanBatch(hop1Urls, true, false);
-
-  // Hop 2: Prioritize high-value modules (RBAC + core school modules), then remaining discovered JS/view loaders (cap 140)
-  const hop2Rest = Array.from(hop2UrlSet).filter((u) => !hop2Priority.includes(u));
-  const hop2Final = [...hop2Priority, ...hop2Rest].slice(0, 140);
-  await fetchAndScanBatch(hop2Final, false, true);
 
   // 5. Build clean grouped catalog
   const endpoints = Array.from(endpointMap.values())
@@ -477,12 +533,12 @@ return (async function () {
 
   const permissions = Array.from(permKeyMap.values())
     .sort((a, b) => a.key.localeCompare(b.key))
-    .slice(0, 400);
+    .slice(0, 600);
 
   return {
     ok: true,
     readOnlyVerified: true,
-    scannerVersion: 2,
+    scannerVersion: 3,
     startedAt,
     finishedAt: new Date().toISOString(),
     summary: {
@@ -493,23 +549,248 @@ return (async function () {
       otherEndpoints: endpoints.filter((e) => e.kind === 'OTHER').length,
       menuItemsCount: menuItems.length,
       permissionKeysCount: permissions.length,
-      scannedJsFiles: scannedHop1 + scannedHop2,
-      scannedHop1Files: scannedHop1,
-      scannedHop2Files: scannedHop2,
-      discoveredHop2Candidates: hop2UrlSet.size,
+      scannedJsFiles: scannedJsCount,
       failedJsFiles: failedJsCount,
+      wavesCompleted,
+      exhausted,
       extDesktopClassesCount: extDesktopClasses.length,
     },
     sessionInfo,
     startMenuTree,
-    extDesktopClasses: extDesktopClasses.slice(0, 400),
+    extDesktopClasses: extDesktopClasses.slice(0, 600),
     extRbacStores,
-    menuItems: menuItems.slice(0, 500),
+    menuItems: menuItems.slice(0, 600),
     permissions,
     byModule,
   };
 })();
 ''';
+
+  static Future<File> _catalogFile() async {
+    final dir = await getApplicationDocumentsDirectory();
+    return File('${dir.path}/$_catalogFileName');
+  }
+
+  static Future<Map<String, dynamic>?> loadSavedSummary() async {
+    try {
+      final f = await _catalogFile();
+      if (!await f.exists()) return null;
+      final decoded = jsonDecode(await f.readAsString());
+      if (decoded is! Map) return null;
+      final map = Map<String, dynamic>.from(decoded);
+      return {
+        'ok': true,
+        'filePath': f.path,
+        'fileName': _catalogFileName,
+        'summary': map['summary'] is Map
+            ? Map<String, dynamic>.from(map['summary'] as Map)
+            : const <String, dynamic>{},
+        'runCount': map['runCount'] ?? 1,
+        'newlyAddedEndpoints': 0,
+        'newlyAddedPermissions': 0,
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> clearSavedCatalog() async {
+    try {
+      final f = await _catalogFile();
+      if (await f.exists()) await f.delete();
+    } catch (_) {}
+  }
+
+  static Map<String, dynamic> _mergeCatalog(
+    Map<String, dynamic>? existing,
+    Map<String, dynamic> fresh,
+    String accountLabel,
+  ) {
+    final endpointByName = <String, Map<String, dynamic>>{};
+    final permByKey = <String, Map<String, dynamic>>{};
+    final menuByKey = <String, Map<String, dynamic>>{};
+    final extClasses = <String>{};
+    final scannedAccounts = <String>{};
+
+    void ingest(Map<String, dynamic> src) {
+      if (src['byModule'] is Map) {
+        final bm = src['byModule'] as Map;
+        for (final modVal in bm.values) {
+          if (modVal is Map && modVal['endpoints'] is List) {
+            for (final item in modVal['endpoints'] as List) {
+              if (item is! Map) continue;
+              final m = Map<String, dynamic>.from(item);
+              final ep = (m['endpoint'] ?? '').toString();
+              if (ep.isEmpty) continue;
+              if (!endpointByName.containsKey(ep)) {
+                endpointByName[ep] = {
+                  'endpoint': ep,
+                  'module': (m['module'] ?? 'other').toString(),
+                  'kind': (m['kind'] ?? 'OTHER').toString(),
+                  'paramsHint': List<String>.from(
+                    (m['paramsHint'] as List? ?? const []).map((e) => e.toString()),
+                  ),
+                  'sources': List<String>.from(
+                    (m['sources'] as List? ?? const []).map((e) => e.toString()),
+                  ),
+                };
+              } else {
+                final cur = endpointByName[ep]!;
+                final params = <String>{
+                  ...List<String>.from(cur['paramsHint'] as List),
+                  ...(m['paramsHint'] as List? ?? const []).map((e) => e.toString()),
+                }.toList()
+                  ..sort();
+                final srcs = <String>{
+                  ...List<String>.from(cur['sources'] as List),
+                  ...(m['sources'] as List? ?? const []).map((e) => e.toString()),
+                }.take(5).toList();
+                cur['paramsHint'] = params;
+                cur['sources'] = srcs;
+              }
+            }
+          }
+        }
+      }
+      if (src['permissions'] is List) {
+        for (final item in src['permissions'] as List) {
+          if (item is! Map) continue;
+          final m = Map<String, dynamic>.from(item);
+          final k = (m['key'] ?? '').toString();
+          if (k.isEmpty) continue;
+          if (!permByKey.containsKey(k)) {
+            permByKey[k] = {
+              'key': k,
+              'sources': List<String>.from(
+                (m['sources'] as List? ?? const []).map((e) => e.toString()),
+              ),
+              'samples': List<String>.from(
+                (m['samples'] as List? ?? const []).map((e) => e.toString()),
+              ),
+            };
+          } else {
+            final cur = permByKey[k]!;
+            cur['sources'] = <String>{
+              ...List<String>.from(cur['sources'] as List),
+              ...(m['sources'] as List? ?? const []).map((e) => e.toString()),
+            }.take(5).toList();
+            cur['samples'] = <String>{
+              ...List<String>.from(cur['samples'] as List),
+              ...(m['samples'] as List? ?? const []).map((e) => e.toString()),
+            }.take(3).toList();
+          }
+        }
+      }
+      if (src['menuItems'] is List) {
+        for (final item in src['menuItems'] as List) {
+          if (item is! Map) continue;
+          final m = Map<String, dynamic>.from(item);
+          final mk = '${m['source']}|${m['title']}|${m['target']}';
+          menuByKey[mk] = m;
+        }
+      }
+      if (src['extDesktopClasses'] is List) {
+        for (final c in src['extDesktopClasses'] as List) {
+          extClasses.add(c.toString());
+        }
+      }
+      if (src['scannedAccounts'] is List) {
+        for (final a in src['scannedAccounts'] as List) {
+          if (a.toString().trim().isNotEmpty) scannedAccounts.add(a.toString().trim());
+        }
+      }
+    }
+
+    int prevEpCount = 0;
+    int prevPermCount = 0;
+    int prevRuns = 0;
+    if (existing != null) {
+      ingest(existing);
+      prevEpCount = endpointByName.length;
+      prevPermCount = permByKey.length;
+      prevRuns = (existing['runCount'] is int) ? existing['runCount'] as int : 1;
+    }
+
+    ingest(fresh);
+    if (accountLabel.trim().isNotEmpty) {
+      scannedAccounts.add(accountLabel.trim());
+    }
+
+    final sortedEps = endpointByName.values.toList()
+      ..sort((a, b) {
+        final cmp = (a['module'] as String).compareTo(b['module'] as String);
+        return cmp != 0
+            ? cmp
+            : (a['endpoint'] as String).compareTo(b['endpoint'] as String);
+      });
+
+    final byModule = <String, Map<String, dynamic>>{};
+    int readCount = 0, writeCount = 0, otherCount = 0;
+    for (final ep in sortedEps) {
+      final mod = ep['module'] as String;
+      final kind = ep['kind'] as String;
+      final g = byModule.putIfAbsent(
+        mod,
+        () => {'total': 0, 'read': 0, 'write': 0, 'other': 0, 'endpoints': <Map<String, dynamic>>[]},
+      );
+      g['total'] = (g['total'] as int) + 1;
+      if (kind == 'READ') {
+        g['read'] = (g['read'] as int) + 1;
+        readCount++;
+      } else if (kind == 'WRITE') {
+        g['write'] = (g['write'] as int) + 1;
+        writeCount++;
+      } else {
+        g['other'] = (g['other'] as int) + 1;
+        otherCount++;
+      }
+      (g['endpoints'] as List).add(ep);
+    }
+
+    final sortedPerms = permByKey.values.toList()
+      ..sort((a, b) => (a['key'] as String).compareTo(b['key'] as String));
+
+    final freshSummary = (fresh['summary'] is Map)
+        ? Map<String, dynamic>.from(fresh['summary'] as Map)
+        : <String, dynamic>{};
+
+    final mergedSummary = <String, dynamic>{
+      'modulesCount': byModule.length,
+      'totalEndpoints': sortedEps.length,
+      'readEndpoints': readCount,
+      'writeEndpoints': writeCount,
+      'otherEndpoints': otherCount,
+      'menuItemsCount': menuByKey.length,
+      'permissionKeysCount': sortedPerms.length,
+      'scannedJsFiles': freshSummary['scannedJsFiles'] ?? 0,
+      'failedJsFiles': freshSummary['failedJsFiles'] ?? 0,
+      'wavesCompleted': freshSummary['wavesCompleted'] ?? 1,
+      'exhausted': freshSummary['exhausted'] ?? false,
+      'extDesktopClassesCount': extClasses.length,
+      'newlyAddedEndpoints': sortedEps.length - prevEpCount,
+      'newlyAddedPermissions': sortedPerms.length - prevPermCount,
+    };
+
+    return {
+      'ok': true,
+      'readOnlyVerified': true,
+      'scannerVersion': 3,
+      'runCount': prevRuns + 1,
+      'lastUpdatedAt': DateTime.now().toIso8601String(),
+      'scannedAccounts': scannedAccounts.toList()..sort(),
+      'summary': mergedSummary,
+      'sessionInfo': fresh['sessionInfo'],
+      'startMenuTree': (fresh['startMenuTree'] is List &&
+              (fresh['startMenuTree'] as List).isNotEmpty)
+          ? fresh['startMenuTree']
+          : (existing?['startMenuTree'] ?? const []),
+      'extDesktopClasses': extClasses.toList()..sort(),
+      'extRbacStores': fresh['extRbacStores'] ?? existing?['extRbacStores'] ?? const [],
+      'menuItems': menuByKey.values.toList(),
+      'permissions': sortedPerms,
+      'byModule': byModule,
+    };
+  }
 
   static Future<Map<String, dynamic>> runReadOnlyScan({
     required InAppWebViewController controller,
@@ -527,27 +808,36 @@ return (async function () {
       };
     }
 
-    final map = Map<String, dynamic>.from(raw);
-    if (accountLabel.trim().isNotEmpty) {
-      map['scannedAccount'] = accountLabel.trim();
-    }
+    final fresh = Map<String, dynamic>.from(raw);
+    final catalogFile = await _catalogFile();
+    Map<String, dynamic>? existing;
+    try {
+      if (await catalogFile.exists()) {
+        final dec = jsonDecode(await catalogFile.readAsString());
+        if (dec is Map) existing = Map<String, dynamic>.from(dec);
+      }
+    } catch (_) {}
+
+    final merged = _mergeCatalog(existing, fresh, accountLabel);
+    const encoder = JsonEncoder.withIndent('  ');
+    final jsonStr = encoder.convert(merged);
+    await catalogFile.writeAsString(jsonStr, flush: true);
 
     final dir = await getTemporaryDirectory();
     final now = DateTime.now();
     final stamp =
         '${now.year}${now.month.toString().padLeft(2, '0')}${now.day.toString().padLeft(2, '0')}_${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}';
-    final fileName = 'vnedu_api_permissions_$stamp.json';
-    final file = File('${dir.path}/$fileName');
-    const encoder = JsonEncoder.withIndent('  ');
-    await file.writeAsString(encoder.convert(map), flush: true);
+    final exportName = 'vnedu_api_permissions_$stamp.json';
+    final exportFile = File('${dir.path}/$exportName');
+    await exportFile.writeAsString(jsonStr, flush: true);
 
+    final summary = Map<String, dynamic>.from(merged['summary'] as Map);
     return {
       'ok': true,
-      'filePath': file.path,
-      'fileName': fileName,
-      'summary': map['summary'] is Map
-          ? Map<String, dynamic>.from(map['summary'] as Map)
-          : const <String, dynamic>{},
+      'filePath': exportFile.path,
+      'fileName': exportName,
+      'runCount': merged['runCount'],
+      'summary': summary,
     };
   }
 }

@@ -11,6 +11,7 @@ import '../services/background_permission_service.dart';
 import '../services/config_backup_service.dart';
 import '../services/offline_cache_service.dart';
 import '../services/teacher_gradebook_service.dart';
+import '../services/admin_vnedu_scanner_service.dart';
 
 class AccountsScreen extends StatefulWidget {
   final AccountVaultService vault;
@@ -68,6 +69,11 @@ class _AccountsScreenState extends State<AccountsScreen>
     _refreshBgPermissions();
     AppUpdateService.instance.isAutoDownloadEnabled().then((v) {
       if (mounted) setState(() => _autoDownloadUpdate = v);
+    });
+    AdminVnEduScannerService.loadSavedSummary().then((saved) {
+      if (mounted && saved != null) {
+        setState(() => _adminScanResult = saved);
+      }
     });
     TeacherGradebookService.instance.loadTeachingConfig().then((cfg) {
       if (mounted) {
@@ -3519,7 +3525,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                'Quét sâu 2 tầng chỉ-đọc (start_menu_data + RBAC + JS phân hệ) • Không sửa dữ liệu vnEdu',
+                                'Tự động quét đệ quy đa tầng tới khi hết nhánh mới & lưu cộng dồn • 100% chỉ-đọc, ẩn token',
                                 style: TextStyle(
                                   fontSize: 11.5,
                                   color: cs.onSurfaceVariant,
@@ -3590,8 +3596,8 @@ class _AccountsScreenState extends State<AccountsScreen>
                           : const Icon(Icons.search_rounded, size: 18),
                       label: Text(
                         _runningAdminScan
-                            ? 'Đang quét sâu 2 tầng (chỉ-đọc, 5–15 giây)...'
-                            : 'Quét sâu API & Phân quyền (Chỉ đọc)',
+                            ? 'Đang quét đệ quy đa tầng tới tận cùng...'
+                            : 'Quét sâu tới tận cùng & Cộng dồn (Chỉ đọc)',
                       ),
                     ),
                     if (_adminScanError != null) ...[
@@ -3662,15 +3668,19 @@ class _AccountsScreenState extends State<AccountsScreen>
                           ),
                           _buildAdminStatChip(
                             cs,
-                            'Phân hệ tầng 2',
-                            '${summary['scannedHop2Files'] ?? 0}',
+                            summary['exhausted'] == true
+                                ? 'Đã vét cạn'
+                                : 'Tầng quét',
+                            '${summary['wavesCompleted'] ?? 1} tầng',
                             Colors.deepPurple,
                           ),
                         ],
                       ),
                       const SizedBox(height: 10),
                       Text(
-                        'File JSON: $fileName',
+                        'Tích lũy lần #${_adminScanResult?['runCount'] ?? 1}'
+                        '${(summary['newlyAddedEndpoints'] ?? 0) > 0 ? ' • +${summary['newlyAddedEndpoints']} API mới' : ''}'
+                        ' • $fileName',
                         style: TextStyle(
                           fontSize: 11.5,
                           fontWeight: FontWeight.w600,
@@ -3678,14 +3688,46 @@ class _AccountsScreenState extends State<AccountsScreen>
                         ),
                       ),
                       const SizedBox(height: 8),
-                      OutlinedButton.icon(
-                        onPressed: (filePath.isEmpty ||
-                                widget.onShareAdminScanFile == null)
-                            ? null
-                            : () => widget.onShareAdminScanFile!
-                                .call(filePath, fileName),
-                        icon: const Icon(Icons.share_rounded, size: 18),
-                        label: const Text('Xuất & Chia sẻ file JSON'),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: (filePath.isEmpty ||
+                                      widget.onShareAdminScanFile == null)
+                                  ? null
+                                  : () => widget.onShareAdminScanFile!
+                                      .call(filePath, fileName),
+                              icon: const Icon(Icons.share_rounded, size: 18),
+                              label: const Text('Xuất & Chia sẻ JSON'),
+                            ),
+                          ),
+                          const SizedBox(width: 8),
+                          IconButton(
+                            tooltip: 'Xóa bộ nhớ quét cộng dồn',
+                            onPressed: _runningAdminScan
+                                ? null
+                                : () async {
+                                    await AdminVnEduScannerService
+                                        .clearSavedCatalog();
+                                    if (!mounted) return;
+                                    setState(() {
+                                      _adminScanResult = null;
+                                      _adminScanError = null;
+                                    });
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(
+                                        content: Text(
+                                          'Đã xóa bộ nhớ quét API cộng dồn.',
+                                        ),
+                                      ),
+                                    );
+                                  },
+                            icon: Icon(
+                              Icons.delete_outline_rounded,
+                              color: cs.error,
+                            ),
+                          ),
+                        ],
                       ),
                     ],
                   ],
