@@ -2,7 +2,7 @@ import 'dart:convert';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
 /// Dịch vụ gọi API vnEdu v5 thế hệ 3.0 (Tối ưu tối đa tốc độ & độ ổn định):
-/// - Nạp lõi JS 1 lần duy nhất mỗi phiên trang (`window.__v2CoreVer = 4`), không biên dịch lại.
+/// - Nạp lõi JS 1 lần duy nhất mỗi phiên trang (`window.__v2CoreVer = 5`), không biên dịch lại.
 /// - RAM TTL Cache 60 giây (0 byte ghi ổ đĩa), tự bỏ qua khi `force: true` & tự xóa khi có thao tác ghi.
 /// - Chống gọi trùng in-flight (`__v2Inflight`), giới hạn luồng song song tối đa 4 (`__v2Pool`) tránh nghẽn 4G.
 /// - Tự động thử lại 1 lần (300ms) cho lỗi mạng/5xx tạm thời ở lệnh đọc GET; phát hiện phiên hết hạn tức thì.
@@ -33,8 +33,8 @@ class VnEduV2ApiService {
   static const String kModUyQuyenSms = 'MyDesktop.Edu.GuiSMS.Uy_Quyen';
 
   static const String _coreBootstrapJs = r'''
-if (window.__v2CoreVer !== 4) {
-  window.__v2CoreVer = 4;
+if (window.__v2CoreVer !== 5) {
+  window.__v2CoreVer = 5;
   window.__v2Inflight = window.__v2Inflight || {};
   window.__v2RamCache = window.__v2RamCache || new Map();
 
@@ -204,7 +204,7 @@ if (window.__v2CoreVer !== 4) {
         return {
           ok: false,
           call: callName,
-          transient: true,
+          transient: !isAbort,
           error: isAbort ? `Quá thời gian phản hồi (${callName})` : String(err && err.message ? err.message : err),
         };
       } finally {
@@ -216,7 +216,7 @@ if (window.__v2CoreVer !== 4) {
       try {
         let out = await executeOnce();
         // Thử lại 1 lần duy nhất cho lỗi mạng/5xx tạm thời ở lệnh đọc không thay đổi dữ liệu
-        if (!out.ok && out.transient && !out.sessionExpired && !isMutation) {
+        if (!out.ok && out.transient && !out.sessionExpired && !isMutation && !options.noRetry) {
           await new Promise(r => setTimeout(r, 300));
           out = await executeOnce();
         }
@@ -240,7 +240,7 @@ if (window.__v2CoreVer !== 4) {
   window.__v2EnsureGvId = async function (ctx) {
     if (ctx.gvId) return ctx.gvId;
     try {
-      const res = await window.__v2Call('edu.giao_vien.getGVId', { user_id: ctx.userId }, 'GET', 6000, { ttlMs: 300000 });
+      const res = await window.__v2Call('edu.giao_vien.getGVId', { user_id: ctx.userId }, 'GET', 2500, { ttlMs: 300000, noRetry: true });
       if (res && res.ok && res.data) {
         const raw = typeof res.data === 'object'
           ? (res.data.gv_id || res.data.id || res.data.data || '')
@@ -299,7 +299,7 @@ if (window.__v2CoreVer !== 4) {
       }
       // Nạp lõi 1 lần mỗi phiên trang WebView; các lần gọi sau chỉ chạy đoạn bodyJs siêu nhẹ
       final coreReady = await controller.evaluateJavascript(
-        source: 'window.__v2CoreVer === 4',
+        source: 'window.__v2CoreVer === 5',
       );
       if (coreReady != true && coreReady?.toString() != 'true') {
         await controller.evaluateJavascript(source: _coreBootstrapJs);
@@ -483,51 +483,7 @@ function truthyFlag(resp, keys) {
   return false;
 }
 
-const gvId = await window.__v2EnsureGvId(ctx);
-const opts = { force: !!force, ttlMs: 90000, cacheable: true };
-
-const [
-  lopMonRes, lopCnRes,
-  toBmRes, toPhoRes,
-  bghCheckRes, bghListRes,
-  adminSchoolRes,
-] = await window.__v2Pool([
-  () => window.__v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'POST', 7000, opts),
-  () => window.__v2Call('edu.giao_vien.listToBoMonByTruong', {}, 'GET', 7000, opts),
-  () => window.__v2Call('edu.giao_vien.getToPhoToBoMon', {}, 'GET', 7000, opts),
-  () => window.__v2Call('edu.giao_vien.checkHieuPhoHieuTruong', { gv_id: gvId }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.giao_vien.getBanGiamHieu', {}, 'GET', 7000, opts),
-  () => window.__v2Call('core.admin.getlistAdminSchool', {}, 'GET', 7000, opts),
-], 4);
-
-const allRes = [lopMonRes, lopCnRes, toBmRes, toPhoRes, bghCheckRes, bghListRes, adminSchoolRes];
-const expired = allRes.find(r => r && r.sessionExpired);
-if (expired) {
-  return { ok: false, sessionExpired: true, error: expired.error };
-}
-
-const lopMon = window.__v2ExtractList(lopMonRes);
-const lopCn = window.__v2ExtractList(lopCnRes);
-const toBm = window.__v2ExtractList(toBmRes);
-const toPho = window.__v2ExtractList(toPhoRes);
-const bghList = window.__v2ExtractList(bghListRes);
-const adminList = window.__v2ExtractList(adminSchoolRes);
-
-const hasId = (list, keys, target) => !!target && list.some(it => keys.some(k => String((it && it[k]) || '') === String(target)));
-
-const isGvbm = lopMon.length > 0 || !!gvId;
-const isGvcn = lopCn.length > 0;
-const isTtcm =
-  hasId(toBm, ['to_truong_id', 'gv_to_truong_id', 'to_pho_id', 'gv_to_pho_id'], gvId) ||
-  hasId(toPho, ['gv_id', 'id', 'to_pho_id', 'user_id'], gvId || ctx.userId);
-const isBgh =
-  truthyFlag(bghCheckRes) ||
-  hasId(bghList, ['gv_id', 'id', 'user_id'], gvId || ctx.userId);
-const isAdmin =
-  ctx.isAdmin || ctx.isAdminPhanHieu ||
-  hasId(adminList, ['user_id', 'id', 'gv_id'], ctx.userId || gvId);
-
+// 1) Đọc ngay tín hiệu có sẵn trên trang vnEdu (0ms, không tốn mạng)
 let menuHasBgh = false, menuHasAdmin = false, menuHasGvcn = false, menuHasGvbm = false;
 try {
   const smTxt = window.start_menu_data ? JSON.stringify(window.start_menu_data) : '';
@@ -538,6 +494,37 @@ try {
     if (smTxt.includes('so_diem') || smTxt.includes('lich_bao_giang')) menuHasGvbm = true;
   }
 } catch (_) {}
+
+const gvId = ctx.gvId || await window.__v2EnsureGvId(ctx);
+const opts = { force: !!force, ttlMs: 120000, cacheable: true, noRetry: true };
+
+// 2) Chỉ gọi đúng 1 đợt song song tối đa 4 API siêu nhẹ (khóa trần 3.2 giây, không retry gây chậm)
+const [lopMonRes, lopCnRes, toBmRes, bghCheckRes] = await Promise.all([
+  window.__v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId }, 'GET', 3200, opts),
+  window.__v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'POST', 3200, opts),
+  window.__v2Call('edu.giao_vien.listToBoMonByTruong', {}, 'GET', 3200, opts),
+  (ctx.isAdmin || menuHasBgh)
+    ? Promise.resolve({ ok: true, data: menuHasBgh })
+    : window.__v2Call('edu.giao_vien.checkHieuPhoHieuTruong', { gv_id: gvId }, 'GET', 3200, opts),
+]);
+
+const allRes = [lopMonRes, lopCnRes, toBmRes, bghCheckRes];
+const expired = allRes.find(r => r && r.sessionExpired);
+if (expired) {
+  return { ok: false, sessionExpired: true, error: expired.error };
+}
+
+const lopMon = window.__v2ExtractList(lopMonRes);
+const lopCn = window.__v2ExtractList(lopCnRes);
+const toBm = window.__v2ExtractList(toBmRes);
+
+const hasId = (list, keys, target) => !!target && list.some(it => keys.some(k => String((it && it[k]) || '') === String(target)));
+
+const isGvbm = lopMon.length > 0 || !!gvId;
+const isGvcn = lopCn.length > 0;
+const isTtcm = hasId(toBm, ['to_truong_id', 'gv_to_truong_id', 'to_pho_id', 'gv_to_pho_id'], gvId);
+const isBgh = truthyFlag(bghCheckRes);
+const isAdmin = ctx.isAdmin || ctx.isAdminPhanHieu;
 
 const finalGvbm = isGvbm || menuHasGvbm;
 const finalGvcn = isGvcn || (menuHasGvcn && lopCn.length > 0);

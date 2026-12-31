@@ -3011,7 +3011,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       _roleDetectRunning = true;
     }
     try {
-      final res = await VnEduV2ApiService.detectVnEduRoles(_bridge.pageController, force: force);
+      final res = await VnEduV2ApiService.detectVnEduRoles(
+        _bridge.pageController,
+        force: force,
+      ).timeout(
+        const Duration(seconds: 6),
+        onTimeout: () => {
+          'ok': false,
+          'error': 'Máy chủ vnEdu phản hồi chậm. Hãy chạm lại để thử nhanh.',
+        },
+      );
       if (res['ok'] == true) {
         _hasAutoDetectedRolesThisSession = true;
         if (mounted) {
