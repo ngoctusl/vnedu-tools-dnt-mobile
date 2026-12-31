@@ -100,8 +100,8 @@ return (async function () {
 
   let namHoc = '';
   try {
-    const u = new URL(href);
-    namHoc = u.searchParams.get('app_nam_hoc') || '';
+    const mh = /[?&]app_nam_hoc=([^&#]+)/.exec(href);
+    if (mh) namHoc = decodeURIComponent(mh[1]);
   } catch (_) {}
   if (!namHoc && typeof window.phpviet_nam_hoc !== 'undefined') {
     namHoc = String(window.phpviet_nam_hoc || '');
@@ -303,7 +303,7 @@ return (async function () {
   }
 
   // 4. Exhaustive Multi-Wave BFS Queue (strict GET only, auto-stops when 0 new JS/view URLs remain)
-  const MAX_FILES = 600;
+  const MAX_FILES = 800;
   const MAX_WAVES = 10;
   const visitedUrls = new Set();
   const queuedUrls = new Set();
@@ -311,17 +311,42 @@ return (async function () {
   let nextWaveNormal = [];
   const inlineChunks = [];
   const fetchSamples = [];
+  const _linkResolver = typeof document !== 'undefined' ? document.createElement('a') : null;
 
   function normalizeSameOriginUrl(rawUrl, baseUrl) {
     if (!rawUrl) return '';
     let s = String(rawUrl).trim();
-    if (!s || s.startsWith('data:') || s.startsWith('javascript:') || s.startsWith('mailto:')) return '';
-    try {
-      const resolved = new URL(s, baseUrl || href).href;
-      return resolved.startsWith(origin) ? resolved : '';
-    } catch (_) {
-      return '';
+    if (!s || s.startsWith('data:') || s.startsWith('javascript:') || s.startsWith('mailto:') || s.startsWith('#')) return '';
+    if (s.startsWith('//')) {
+      s = (window.location.protocol || 'https:') + s;
+    } else if (!/^https?:\/\//i.test(s)) {
+      if (s.startsWith('/')) {
+        s = origin + s;
+      } else {
+        let base = String(baseUrl || href || (origin + '/v5/')).split('#')[0].split('?')[0];
+        if (!base.endsWith('/')) {
+          const idx = base.lastIndexOf('/');
+          base = idx >= 0 ? base.slice(0, idx + 1) : (origin + '/v5/');
+        }
+        while (s.startsWith('./')) s = s.slice(2);
+        while (s.startsWith('../')) {
+          s = s.slice(3);
+          const trimmed = base.replace(/\/$/, '');
+          const idx = trimmed.lastIndexOf('/');
+          if (idx > origin.length) base = trimmed.slice(0, idx + 1);
+          else base = origin + '/';
+        }
+        s = base + s;
+      }
     }
+    try {
+      if (_linkResolver) {
+        _linkResolver.href = s;
+        const resolved = _linkResolver.href || s;
+        return resolved.startsWith(origin) ? resolved : '';
+      }
+    } catch (_) {}
+    return s.startsWith(origin) ? s : '';
   }
 
   function isSafeReadOnlyLoaderUrl(fullUrl) {
@@ -375,21 +400,32 @@ return (async function () {
     } catch (_) {}
   }
 
+  let extLoaderPathsTotal = 0;
+  try {
+    if (window.Ext && window.Ext.Loader && window.Ext.Loader.config && window.Ext.Loader.config.paths) {
+      const rawPaths = window.Ext.Loader.config.paths;
+      const entries = Object.entries(rawPaths);
+      extLoaderPathsTotal = entries.length;
+      for (const [clsKey, pathVal] of entries) {
+        const pv = String(pathVal || '').trim();
+        if (!pv || !/\.js(\?|$)/i.test(pv)) continue;
+        const isHi = /(Permission|Rbac|Admin|Role|Quyen|So_Diem|SoDauBai|Diem_Danh|Hoc_Sinh|Giao_Vien|Lich|Tkb|So_Chu_Nhiem|So_Hoc_Ba|Phan_Cong|Sll|Sms|Config|Khoa|Gadt)/i.test(clsKey + ' ' + pv);
+        enqueueUrl(pv, isHi, href);
+      }
+    }
+  } catch (_) {}
+
   for (const oc of openClasses) {
-    const isHi = /(Permission|Rbac|Quyen|So_Diem|SoDauBai|sodaubai|Diem_Danh|diemdanh|Hoc_Sinh|Giao_Vien|Tkb|Lich|KySo|HocBa|DayThay|daythay|SoChuNhiem|sochunhiem|Phan_Cong|PhanCong|Gadt)/i.test(oc);
+    const isHi = /(Permission|Rbac|Quyen|So_Diem|SoDauBai|sodaubai|Diem_Danh|diemdanh|Hoc_Sinh|Giao_Vien|Tkb|Lich|KySo|HocBa|DayThay|daythay|SoChuNhiem|sochunhiem|Phan_Cong|PhanCong|Gadt|Admin|Config)/i.test(oc);
     if (/^app\./i.test(oc)) {
       const q = namHoc ? `/v5/?call=${oc}&app_nam_hoc=${encodeURIComponent(namHoc)}` : `/v5/?call=${oc}`;
       enqueueUrl(q, isHi, href);
     } else if (/^(MyDesktop|Module|module)\./i.test(oc)) {
       const resolvedPath = resolveExtClassPath(oc);
       if (resolvedPath) enqueueUrl(resolvedPath, isHi, href);
-      // Also try standard vnEdu ExtJS path conventions for MyDesktop.* / Module.*
-      const normalized = oc.replace(/\./g, '/') + '.js';
-      enqueueUrl(`/v5/${normalized}`, isHi, href);
-      enqueueUrl(`/v5/app/${normalized}`, isHi, href);
-      enqueueUrl(`/v5/js/${normalized}`, isHi, href);
     }
   }
+  const seededQueueCount = nextWavePriority.length + nextWaveNormal.length;
 
   const endpointMap = new Map();
   const permKeyMap = new Map();
@@ -537,13 +573,13 @@ return (async function () {
     for (const u of toFetch) visitedUrls.add(u);
     wavesCompleted = wave;
 
-    const CONCURRENCY = 10;
+    const CONCURRENCY = 12;
     for (let i = 0; i < toFetch.length; i += CONCURRENCY) {
       const batch = toFetch.slice(i, i + CONCURRENCY);
       await Promise.all(batch.map(async (u) => {
         try {
           const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const timer = ctrl ? setTimeout(() => ctrl.abort(), 6000) : null;
+          const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
           const res = await fetch(u, {
             method: 'GET',
             credentials: 'same-origin',
@@ -556,7 +592,7 @@ return (async function () {
           const txt = await res.text();
           if (!txt || txt.length > 2.5 * 1024 * 1024) return;
           const shortName = safeRedact(u.replace(origin, ''));
-          if (wave >= 2 && fetchSamples.length < 12) {
+          if (fetchSamples.length < 12 && (wave >= 2 || /\?call=app\./i.test(shortName))) {
             fetchSamples.push({
               wave,
               url: shortName,
@@ -610,7 +646,7 @@ return (async function () {
   return {
     ok: true,
     readOnlyVerified: true,
-    scannerVersion: 4,
+    scannerVersion: 5,
     startedAt,
     finishedAt: new Date().toISOString(),
     summary: {
@@ -627,6 +663,11 @@ return (async function () {
       exhausted,
       extDesktopClassesCount: extDesktopClasses.length,
       openClassesCount: openClasses.size,
+    },
+    debugStats: {
+      windowUrlType: typeof window.URL,
+      extLoaderPathsTotal,
+      seededQueueCount,
     },
     sessionInfo,
     extLoaderPaths,
@@ -859,11 +900,12 @@ return (async function () {
     return {
       'ok': true,
       'readOnlyVerified': true,
-      'scannerVersion': 4,
+      'scannerVersion': 5,
       'runCount': prevRuns + 1,
       'lastUpdatedAt': DateTime.now().toIso8601String(),
       'scannedAccounts': scannedAccounts.toList()..sort(),
       'summary': mergedSummary,
+      'debugStats': fresh['debugStats'] ?? const {},
       'sessionInfo': fresh['sessionInfo'],
       'extLoaderPaths': fresh['extLoaderPaths'] ?? existing?['extLoaderPaths'] ?? const {},
       'fetchSamples': fresh['fetchSamples'] ?? const [],
