@@ -1371,6 +1371,52 @@ return { ok: res.ok, call: callName, status: res.status, data: res.data, error: 
     );
   }
 
+  /// BGH: Tải dữ liệu Thống kê giáo dục toàn diện (Học sinh mọi trạng thái, Chế độ, Bán trú, Khu vực, TT25, PCGD)
+  static Future<Map<String, dynamic>> fetchBghEducationStatistics(
+    InAppWebViewController? controller, {
+    int hocKy = 1,
+    int capHoc = 2,
+    bool force = false,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const ctx = window.__v2Context();
+const ch = capHoc || 2;
+const opts = { force: !!force, ttlMs: 120000 };
+const [hsRes, btRes, kvRes, tt25Res, tkDiemRes, pcgdRes] = await window.__v2Batch([
+  () => window.__v2Call('edu.hoc_sinh.search', { cap_hoc: ch, hoc_ky: hocKy, trang_thai: -1, start: 0, limit: 2000 }, 'GET', 11000, opts),
+  () => window.__v2Call('edu.hoc_sinh.getListHocBanTru', { cap_hoc: ch, hoc_ky: hocKy, start: 0, limit: 1500 }, 'GET', 8000, opts),
+  () => window.__v2Call('edu.hoc_sinh.getListKhuVuc', {}, 'GET', 6000, opts),
+  () => window.__v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', { cap_hoc: ch, hoc_ky: hocKy }, 'GET', 8000, opts),
+  () => window.__v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 200 }, 'GET', 8000, opts),
+  () => window.__v2Call('edu.pcgd.getList', { cap_hoc: ch, start: 0, limit: 300 }, 'GET', 8000, opts),
+], 3);
+const expired = [hsRes, btRes, tt25Res, tkDiemRes, pcgdRes].find(r => r && r.sessionExpired);
+if (expired) {
+  return { ok: false, sessionExpired: true, error: 'Phiên đăng nhập vnEdu đã hết hạn.' };
+}
+const students = window.__v2ExtractList(hsRes);
+const banTru = window.__v2ExtractList(btRes);
+const khuVuc = window.__v2ExtractList(kvRes);
+const tkDiem = window.__v2ExtractList(tkDiemRes);
+const pcgd = window.__v2ExtractList(pcgdRes);
+return {
+  ok: true,
+  context: ctx,
+  students: students.slice(0, 2000),
+  banTru: banTru.slice(0, 1500),
+  khuVuc: khuVuc.slice(0, 100),
+  tt25: tt25Res.data || null,
+  tkDiem: tkDiem.slice(0, 200),
+  pcgd: pcgd.slice(0, 300),
+  totalStudents: students.length,
+};
+''',
+      args: {'hocKy': hocKy, 'capHoc': capHoc, 'force': force},
+    );
+  }
+
   /// BGH: Đồng bộ đẩy phân công giảng dạy (PCGD) lên vnEdu
   static Future<Map<String, dynamic>> pushPcgdAssignment(
     InAppWebViewController? controller, {

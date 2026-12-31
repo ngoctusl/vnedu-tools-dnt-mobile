@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../services/vnedu_v2_api_service.dart';
 import '../services/app_shared_data_store.dart';
+import '../widgets/bgh_education_stats_tab.dart';
 
 /// Trung tâm Điều hành BGH & Tổ CM 2.1 (Gói BGH — gộp Tổ trưởng/Tổ phó + BGH + Admin trường):
 /// - 100% API xác thực nguyên văn trên vnEdu v5 + cầu mở nhanh 1 chạm các phân hệ ExtJS
@@ -99,7 +100,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 5, vsync: this);
+    _tabCtrl = TabController(length: 6, vsync: this);
     final st = AppSharedDataStore.instance;
     _hocKy = st.hocKy;
     _capHoc = st.capHoc;
@@ -211,7 +212,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
         'count': st.giaoAnTotalPending,
         'detail': parts.join(' • '),
         'level': st.giaoAnRejected > 0 ? 'red' : 'orange',
-        'tabIndex': 1,
+        'tabIndex': 2,
       });
     }
     if (_pheDuyetScn.isNotEmpty) {
@@ -220,7 +221,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
         'count': _pheDuyetScn.length,
         'detail': '${_pheDuyetScn.length} hồ sơ cần BGH duyệt',
         'level': 'red',
-        'tabIndex': 2,
+        'tabIndex': 3,
       });
     }
     if (_gsDiemGv.isNotEmpty) {
@@ -248,7 +249,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
         'count': lag,
         'detail': 'BGH mới duyệt đến Tuần ${st.lbgMaxApprovedWeek} (chậm $lag tuần)',
         'level': 'orange',
-        'tabIndex': 1,
+        'tabIndex': 2,
       });
     }
     return items;
@@ -585,6 +586,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
             tabs: const [
               Tab(icon: Icon(Icons.dashboard_rounded, size: 17), text: 'Giám sát'),
+              Tab(icon: Icon(Icons.pie_chart_rounded, size: 17), text: 'Thống kê GD'),
               Tab(icon: Icon(Icons.groups_2_rounded, size: 17), text: 'Tổ CM'),
               Tab(icon: Icon(Icons.verified_rounded, size: 17), text: 'Phê duyệt'),
               Tab(icon: Icon(Icons.hub_rounded, size: 17), text: 'PCGD & MOET'),
@@ -597,6 +599,12 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             controller: _tabCtrl,
             children: [
               _buildMonitorTab(cs, isDark, accent),
+              BghEducationStatsTab(
+                getWebController: widget.getWebController,
+                hocKy: _hocKy,
+                defaultCapHoc: _capHoc,
+                onOpenVnEduWeb: widget.onOpenVnEduWeb,
+              ),
               _buildTtcmTab(cs, isDark, accent),
               _buildApprovalTab(cs, accent),
               _buildPcgdMoetTab(cs, isDark, accent),
