@@ -4,13 +4,12 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
 
 /// Công cụ Admin (100% chỉ-đọc, quét đệ quy đa tầng tới tận cùng + tự lưu cộng dồn):
-/// - Tự động chạy vòng lặp BFS qua nhiều tầng (Wave 1 -> Wave N, tối đa 10 tầng / 600 file JS)
-///   cho tới khi KHÔNG còn file JS/view phân hệ mới nào nữa.
-/// - Giải mã cả đường dẫn ExtJS (`Ext.Loader.getPath`), `window.start_menu_data`,
-///   `?call=app.*.js.*`, `?call=app.*.view.*`, `/v5/app/.../*.js`.
-/// - Tự động lưu và cộng dồn kết quả vào `vnedu_admin_api_catalog.json` qua nhiều lần quét
-///   (kể cả khi đổi tài khoản Admin / BGH / GVCN / GVBM để đối chiếu quyền).
-/// - Tuyệt đối chỉ dùng GET mã nguồn tĩnh/view, chặn mọi lệnh ghi, tự ẩn token/cookie.
+/// - Xuất trọn vẹn cây `window.start_menu_data` (độ sâu 10, không cắt menu con) và trích xuất toàn bộ
+///   `open_class` (`app.*`, `MyDesktop.*`, `Module.*`) + `role_name` / `role_type`.
+/// - Giải mã đường dẫn JS thực qua `Ext.Loader.getPath(...)` và tự bóc tách thẻ `<script src>` /
+///   chunk JS tương đối bên trong HTML trả về của các phân hệ (`?call=app.*.main`, `*.view.*`, `*.js.*`).
+/// - Chạy vòng lặp BFS tới khi hết nhánh mới (tối đa 10 tầng / 600 file), tự gộp cộng dồn vào
+///   `vnedu_admin_api_catalog.json`, tuyệt đối chỉ GET đọc mã nguồn tĩnh/view và ẩn token/cookie.
 class AdminVnEduScannerService {
   AdminVnEduScannerService._();
 
@@ -22,7 +21,7 @@ return (async function () {
   const origin = window.location.origin || '';
   const href = window.location.href || '';
 
-  const VENDOR_SKIP = /(jquery|ext-all|ext-base|bootstrap|moment|lodash|underscore|chart\.min|xlsx|pdf\.min|pdf\.worker|tinymce|ckeditor|codemirror|select2|sweetalert|fontawesome|popper|vue\.min|react\.production|angular\.min|d3\.min|highcharts|amcharts|polyfill|core-js|font-awesome|ace\.js|monaco)/i;
+  const VENDOR_SKIP = /(jquery|ext-all|ext-base|bootstrap|moment|lodash|underscore|chart\.min|xlsx|pdf\.min|pdf\.worker|tinymce|ckeditor|codemirror|select2|sweetalert|fontawesome|popper|vue\.min|react\.production|angular\.min|d3\.min|highcharts|amcharts|polyfill|core-js|font-awesome|ace\.js|monaco|echarts|chunk-vendors)/i;
   const WRITE_RE = /(save|add|create|insert|edit|update|delete|del_|remove|rm_|approve|reject|sign|ky_so|send|submit|import|upload|reset|copy|move|lock|unlock|transfer|ket_chuyen|sync|post_|set_|write|put_|patch_|xoa|them|sua|luu|gui_|duyet)/i;
   const READ_RE = /(get|list|load|fetch|search|find|view|tree|info|detail|report|thong_ke|thongke|stat|check|export|print|download|preview|read|count|menu|role|perm|quyen|auth|config|init|ds_|danh_sach|tra_cuu|lay_)/i;
   const SENSITIVE_KEY_RE = /(token|pass|cookie|secret|session_id|phpsessid|totp|otp_code|private_key|signature)/i;
@@ -58,7 +57,7 @@ return (async function () {
       return `{Object(${Object.keys(val).length})}`;
     }
     if (Array.isArray(val)) {
-      return val.slice(0, maxItems || 160).map((it) => sanitizeObj(it, depth - 1, maxItems));
+      return val.slice(0, maxItems || 250).map((it) => sanitizeObj(it, depth - 1, maxItems));
     }
     if (t === 'object') {
       const out = {};
@@ -140,34 +139,80 @@ return (async function () {
     } catch (_) {}
   }
 
-  // 2b. Dump window.start_menu_data in full (depth 5)
+  // 2b. Dump window.start_menu_data in FULL (depth 10) & flatten every menu node's open_class + role_name
   let startMenuTree = [];
-  const startMenuStrs = [];
+  const flatMenuCatalog = [];
+  const openClasses = new Set();
+
+  function walkStartMenu(node, parentPath) {
+    if (!node) return;
+    if (Array.isArray(node)) {
+      for (const item of node) walkStartMenu(item, parentPath);
+      return;
+    }
+    if (typeof node !== 'object') return;
+    const txt = String(node.text || node.title || '').trim();
+    const oc = String(node.open_class || '').trim();
+    const curPath = txt ? (parentPath ? `${parentPath} > ${txt}` : txt) : parentPath;
+    if (oc && oc !== 'MyDesktop.Core.Product.Test_Editor' && oc !== 'MyDesktop.Edu.StartMenu') {
+      openClasses.add(oc);
+    }
+    if (txt || oc) {
+      flatMenuCatalog.push({
+        id: String(node.id || ''),
+        path: curPath,
+        text: txt,
+        url: String(node.url || ''),
+        open_class: oc,
+        role_name: node.role_name === null || node.role_name === undefined ? '' : String(node.role_name),
+        role_type: String(node.role_type || ''),
+        cap2: String(node.cap2 || ''),
+        hidden: Boolean(node.hidden),
+        disabled: Boolean(node.disabled),
+      });
+    }
+    if (node.menu && node.menu.items) {
+      walkStartMenu(node.menu.items, curPath);
+    }
+    if (Array.isArray(node.items)) {
+      walkStartMenu(node.items, curPath);
+    }
+  }
+
   try {
     if (typeof window.start_menu_data !== 'undefined' && window.start_menu_data) {
-      startMenuTree = sanitizeObj(window.start_menu_data, 5, 250);
-      try {
-        startMenuStrs.push(JSON.stringify(startMenuTree));
-      } catch (_) {}
+      startMenuTree = sanitizeObj(window.start_menu_data, 10, 300);
+      walkStartMenu(window.start_menu_data, '');
     }
   } catch (_) {}
 
-  // 2c. Inspect ExtJS ClassManager, Loader paths & StoreManager (read-only)
+  // 2c. Inspect ExtJS Loader paths, ClassManager & StoreManager (read-only)
   const extDesktopClasses = [];
   const extRbacStores = [];
-  const extClassPaths = [];
+  let extLoaderPaths = {};
+  try {
+    if (window.Ext && window.Ext.Loader && window.Ext.Loader.config && window.Ext.Loader.config.paths) {
+      extLoaderPaths = sanitizeObj(window.Ext.Loader.config.paths, 2, 50) || {};
+    }
+  } catch (_) {}
+
+  function resolveExtClassPath(clsName) {
+    if (!clsName) return '';
+    try {
+      if (window.Ext && window.Ext.Loader && typeof window.Ext.Loader.getPath === 'function') {
+        const p = window.Ext.Loader.getPath(clsName);
+        if (p && /\.js(\?|$)/i.test(p)) return String(p);
+      }
+    } catch (_) {}
+    return '';
+  }
+
   try {
     if (window.Ext && window.Ext.ClassManager && window.Ext.ClassManager.classes) {
       const clsNames = Object.keys(window.Ext.ClassManager.classes);
       for (const cn of clsNames) {
-        if (/^(MyDesktop|App\.|VnEdu|Edu\.|Rbac)/i.test(cn)) {
+        if (/^(MyDesktop|Module|App\.|VnEdu|Edu\.|Rbac)/i.test(cn)) {
           extDesktopClasses.push(cn);
-          if (window.Ext.Loader && typeof window.Ext.Loader.getPath === 'function') {
-            try {
-              const p = window.Ext.Loader.getPath(cn);
-              if (p && /\.js(\?|$)/i.test(p)) extClassPaths.push(String(p));
-            } catch (_) {}
-          }
         }
       }
     }
@@ -235,7 +280,6 @@ return (async function () {
           });
         }
       }
-
       if (w.Ext && w.Ext.ComponentQuery && typeof w.Ext.ComponentQuery.query === 'function') {
         try {
           const comps = w.Ext.ComponentQuery.query('menuitem, treepanel, button');
@@ -259,52 +303,48 @@ return (async function () {
   }
 
   // 4. Exhaustive Multi-Wave BFS Queue (strict GET only, auto-stops when 0 new JS/view URLs remain)
-  const MAX_FILES = 500;
+  const MAX_FILES = 600;
   const MAX_WAVES = 10;
   const visitedUrls = new Set();
   const queuedUrls = new Set();
   let nextWavePriority = [];
   let nextWaveNormal = [];
   const inlineChunks = [];
+  const fetchSamples = [];
 
-  function normalizeSameOriginUrl(rawUrl) {
+  function normalizeSameOriginUrl(rawUrl, baseUrl) {
     if (!rawUrl) return '';
     let s = String(rawUrl).trim();
-    if (!s) return '';
-    if (s.startsWith('http://') || s.startsWith('https://')) {
-      return s.startsWith(origin) ? s : '';
+    if (!s || s.startsWith('data:') || s.startsWith('javascript:') || s.startsWith('mailto:')) return '';
+    try {
+      const resolved = new URL(s, baseUrl || href).href;
+      return resolved.startsWith(origin) ? resolved : '';
+    } catch (_) {
+      return '';
     }
-    if (s.startsWith('/')) return origin + s;
-    if (s.startsWith('?call=')) return `${origin}/v5/${s}`;
-    if (s.startsWith('v5/')) return `${origin}/${s}`;
-    if (s.startsWith('app/') || s.startsWith('static/') || s.startsWith('js/')) {
-      return `${origin}/v5/${s}`;
-    }
-    return '';
   }
 
   function isSafeReadOnlyLoaderUrl(fullUrl) {
     if (!fullUrl || !fullUrl.startsWith(origin)) return false;
     if (VENDOR_SKIP.test(fullUrl)) return false;
-    if (/\.(png|jpg|jpeg|gif|svg|css|woff|woff2|ttf|eot|ico|pdf|xlsx|xls|docx|doc|zip|rar|mp3|mp4)$/i.test(fullUrl)) {
+    if (/\.(png|jpg|jpeg|gif|svg|css|woff|woff2|ttf|eot|ico|pdf|xlsx|xls|docx|doc|zip|rar|mp3|mp4|map)$/i.test(fullUrl)) {
       return false;
     }
-    // Allow static .js files directly
     if (/\.js(\?|$)/i.test(fullUrl)) return true;
-    // Allow ?call=app.*.js.* / ?call=app.*.view.* / ?call=app.*.*.main (frontend JS/view loaders ONLY)
     const callM = /[?&]call=([a-zA-Z0-9_.]+)/.exec(fullUrl);
     if (callM) {
       const ep = callM[1];
-      if (WRITE_RE.test(ep)) return false; // NEVER touch any write-like endpoint
-      if (/\.(?:js|view)\.[a-zA-Z0-9_]+$/.test(ep) || /^app\.[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+\.main$/.test(ep)) {
+      if (WRITE_RE.test(ep)) return false;
+      if (/\.(?:js|view)\.[a-zA-Z0-9_]+$/.test(ep) ||
+          /^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)?\.(?:main|main_site|main_gv|index|album_anh|suc_khoe|nhac_thuoc|connect_module|thongkenhansu|teacher|kqht)$/.test(ep)) {
         return true;
       }
     }
     return false;
   }
 
-  function enqueueUrl(rawUrl, isHighPriority) {
-    const full = normalizeSameOriginUrl(rawUrl);
+  function enqueueUrl(rawUrl, isHighPriority, baseUrl) {
+    const full = normalizeSameOriginUrl(rawUrl, baseUrl);
     if (!full || visitedUrls.has(full) || queuedUrls.has(full)) return;
     if (!isSafeReadOnlyLoaderUrl(full)) return;
     queuedUrls.add(full);
@@ -312,7 +352,7 @@ return (async function () {
     else nextWaveNormal.push(full);
   }
 
-  // Seed Wave 1 from loaded resources, <script> tags, Ext.Loader class paths
+  // Seed Wave 1 from loaded resources, <script> tags, Ext.Loader class paths & all open_class from startMenuTree
   for (const w of wins) {
     try {
       const perf = w.performance && w.performance.getEntriesByType
@@ -321,20 +361,35 @@ return (async function () {
       for (const r of perf) {
         const name = String(r.name || '');
         if (name.startsWith(origin) && (/\.js(\?|$)/i.test(name) || r.initiatorType === 'script')) {
-          enqueueUrl(name, true);
+          enqueueUrl(name, true, href);
         }
       }
       const scripts = w.document ? w.document.querySelectorAll('script') : [];
       for (const sc of scripts) {
         if (sc.src) {
-          enqueueUrl(sc.src, true);
+          enqueueUrl(sc.src, true, href);
         } else if (sc.textContent && sc.textContent.length > 20) {
           inlineChunks.push({ src: (w === window ? 'inline-top' : 'inline-iframe'), text: sc.textContent });
         }
       }
     } catch (_) {}
   }
-  for (const p of extClassPaths) enqueueUrl(p, false);
+
+  for (const oc of openClasses) {
+    const isHi = /(Permission|Rbac|Quyen|So_Diem|SoDauBai|sodaubai|Diem_Danh|diemdanh|Hoc_Sinh|Giao_Vien|Tkb|Lich|KySo|HocBa|DayThay|daythay|SoChuNhiem|sochunhiem|Phan_Cong|PhanCong|Gadt)/i.test(oc);
+    if (/^app\./i.test(oc)) {
+      const q = namHoc ? `/v5/?call=${oc}&app_nam_hoc=${encodeURIComponent(namHoc)}` : `/v5/?call=${oc}`;
+      enqueueUrl(q, isHi, href);
+    } else if (/^(MyDesktop|Module|module)\./i.test(oc)) {
+      const resolvedPath = resolveExtClassPath(oc);
+      if (resolvedPath) enqueueUrl(resolvedPath, isHi, href);
+      // Also try standard vnEdu ExtJS path conventions for MyDesktop.* / Module.*
+      const normalized = oc.replace(/\./g, '/') + '.js';
+      enqueueUrl(`/v5/${normalized}`, isHi, href);
+      enqueueUrl(`/v5/app/${normalized}`, isHi, href);
+      enqueueUrl(`/v5/js/${normalized}`, isHi, href);
+    }
+  }
 
   const endpointMap = new Map();
   const permKeyMap = new Map();
@@ -360,13 +415,12 @@ return (async function () {
       }
     }
 
-    // Queue frontend JS/view loaders for the next BFS wave!
     if (!WRITE_RE.test(clean) &&
         (/^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*\.(?:js|view)\.[a-zA-Z0-9_]+$/.test(clean) ||
-         /^app\.[a-zA-Z0-9_]+\.[a-zA-Z0-9_]+\.main$/.test(clean))) {
-      const q = namHoc ? `?call=${clean}&app_nam_hoc=${encodeURIComponent(namHoc)}` : `?call=${clean}`;
-      const isHi = /(phprbac|rbac|quyen|perm|role|so_dau_bai|sodiem|so_diem|diem_danh|hoc_sinh|giao_vien|tkb|lich_bao_giang|kyso|hocba|day_thay|chu_nhiem|phan_cong)/i.test(clean);
-      enqueueUrl(q, isHi);
+         /^app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)?\.main$/.test(clean))) {
+      const q = namHoc ? `/v5/?call=${clean}&app_nam_hoc=${encodeURIComponent(namHoc)}` : `/v5/?call=${clean}`;
+      const isHi = /(phprbac|rbac|quyen|perm|role|so_dau_bai|sodaubai|sodiem|so_diem|diem_danh|hoc_sinh|giao_vien|tkb|lich_bao_giang|kyso|hocba|day_thay|daythay|chu_nhiem|phan_cong)/i.test(clean);
+      enqueueUrl(q, isHi, href);
     }
   }
 
@@ -389,50 +443,56 @@ return (async function () {
     }
   }
 
-  function scanSourceText(text, srcName) {
+  function scanSourceText(text, srcName, responseUrl) {
     if (!text || text.length < 15) return;
+    const base = responseUrl || href;
 
-    // Pattern A: app.xxx.yyy.zzz (with or without call=)
-    const reCall = /(?:call=)?(app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){2,7})/g;
+    // Pattern A: app.xxx.yyy (2 to 7 dots, e.g. app.sodaubai.main, app.edu.so_diem.serv.get)
+    const reCall = /(?:call=)?(app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,7})/g;
     let m;
     while ((m = reCall.exec(text)) !== null) {
+      const ep = m[1];
+      if (/^app\.(js|css|min|png|jpg|svg|html)$/i.test(ep)) continue;
       const ctx = text.slice(Math.max(0, m.index - 40), Math.min(text.length, m.index + m[0].length + 140));
-      recordEndpoint(m[1], srcName, ctx);
+      recordEndpoint(ep, srcName, ctx);
     }
 
-    // Pattern B: /v5/... or /api/... or /app/... paths
-    const rePath = /['"`](\/(?:v5|api|ajax|service|module|app)\/[a-zA-Z0-9_/?=&.-]{3,140})['"`]/g;
+    // Pattern B: /v5/... or /api/... or /app/... or /service/... paths
+    const rePath = /['"`](\/(?:v5|api|ajax|service|module|app)\/[a-zA-Z0-9_/?=&.-]{3,160})['"`]/g;
     while ((m = rePath.exec(text)) !== null) {
       const raw = safeRedact(m[1]);
       if (/\.(png|jpg|jpeg|gif|svg|css|woff|ttf|ico)$/i.test(raw)) continue;
       recordEndpoint(raw, srcName, '');
       if (/\.js(\?|$)/i.test(raw)) {
-        const isHi = /(phprbac|rbac|quyen|perm|role|edu|sdb|diem|hocsinh|giaovien|tkb|kyso|hocba)/i.test(raw);
-        enqueueUrl(raw, isHi);
+        enqueueUrl(raw, /(phprbac|rbac|quyen|perm|role|edu|sdb|diem|hocsinh|giaovien|tkb|kyso|hocba)/i.test(raw), base);
       }
     }
 
-    // Pattern C: Relative JS files referenced in Ext.Loader / script loaders
-    const reRelJs = /['"`]((?:\/v5\/|v5\/)?(?:app|static|js)\/[a-zA-Z0-9_/-]+\.js(?:\?[^'"`\s]{0,40})?)['"`]/g;
+    // Pattern C: <script src="..."> or <iframe src="..."> inside HTML module wrappers
+    const reHtmlSrc = /<(?:script|iframe)[^>]+src\s*=\s*['"]([^'"]{3,220})['"]/gi;
+    while ((m = reHtmlSrc.exec(text)) !== null) {
+      const rawSrc = m[1];
+      if (/\.js(\?|$)/i.test(rawSrc) || /[?&]call=app\./i.test(rawSrc)) {
+        enqueueUrl(rawSrc, true, base);
+      }
+    }
+
+    // Pattern D: Relative JS files (e.g. 'app/edu/.../xxx.js', './assets/index-xxx.js', 'static/...js')
+    const reRelJs = /['"`]((?:\.\/|\/v5\/|v5\/|\/)?(?:app|static|js|assets|dist|modules?)\/[a-zA-Z0-9_./-]+\.js(?:\?[^'"`\s]{0,50})?)['"`]/g;
     while ((m = reRelJs.exec(text)) !== null) {
-      const isHi = /(phprbac|rbac|quyen|perm|role|edu|sdb|diem|hocsinh|giaovien|tkb|kyso|hocba)/i.test(m[1]);
-      enqueueUrl(m[1], isHi);
+      enqueueUrl(m[1], /(phprbac|rbac|quyen|perm|role|edu|sdb|diem|hocsinh|giaovien|tkb|kyso|hocba)/i.test(m[1]), base);
     }
 
-    // Pattern D: ExtJS class names referenced in Ext.require / Ext.create -> resolve via Ext.Loader.getPath
-    if (window.Ext && window.Ext.Loader && typeof window.Ext.Loader.getPath === 'function') {
-      const reExtCls = /['"`]((?:MyDesktop|App)\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,5})['"`]/g;
-      while ((m = reExtCls.exec(text)) !== null) {
-        try {
-          const p = window.Ext.Loader.getPath(m[1]);
-          if (p && /\.js(\?|$)/i.test(p)) {
-            enqueueUrl(String(p), /(Rbac|Quyen|Perm|Edu|Sdb|Diem|HocSinh|GiaoVien|Tkb|KySo|HocBa)/i.test(m[1]));
-          }
-        } catch (_) {}
+    // Pattern E: ExtJS class names referenced in Ext.require / Ext.create -> resolve via Ext.Loader.getPath
+    const reExtCls = /['"`]((?:MyDesktop|Module|App)\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,5})['"`]/g;
+    while ((m = reExtCls.exec(text)) !== null) {
+      const p = resolveExtClassPath(m[1]);
+      if (p) {
+        enqueueUrl(p, /(Rbac|Quyen|Perm|Edu|Sdb|Diem|HocSinh|GiaoVien|Tkb|KySo|HocBa)/i.test(m[1]), base);
       }
     }
 
-    // Pattern E: Expanded RBAC & Permission checks
+    // Pattern F: Expanded RBAC & Permission checks
     const rePermCall = /(?:checkPermission|hasPermission|check_permission|checkQuyen|check_quyen|isRole|hasRole|phprbac|checkRole|canAccess)\s*\(\s*['"`]([^'"`]{2,80})['"`]/gi;
     while ((m = rePermCall.exec(text)) !== null) {
       const ctx = text.slice(Math.max(0, m.index - 20), Math.min(text.length, m.index + m[0].length + 70));
@@ -446,11 +506,14 @@ return (async function () {
     }
   }
 
-  // Scan inline scripts, start_menu_data & ExtJS store URLs before Wave 1
-  for (const ch of inlineChunks) scanSourceText(ch.text, ch.src);
-  for (const s of startMenuStrs) scanSourceText(s, 'window.start_menu_data');
+  for (const ch of inlineChunks) scanSourceText(ch.text, ch.src, href);
   for (const st of extRbacStores) {
-    if (st.proxyUrl) scanSourceText(st.proxyUrl, `ExtStore:${st.storeId}`);
+    if (st.proxyUrl) scanSourceText(st.proxyUrl, `ExtStore:${st.storeId}`, href);
+  }
+  for (const item of flatMenuCatalog) {
+    if (item.open_class && /^app\./i.test(item.open_class)) {
+      recordEndpoint(item.open_class, 'window.start_menu_data', '');
+    }
   }
 
   let scannedJsCount = 0;
@@ -493,7 +556,16 @@ return (async function () {
           const txt = await res.text();
           if (!txt || txt.length > 2.5 * 1024 * 1024) return;
           const shortName = safeRedact(u.replace(origin, ''));
-          scanSourceText(txt, shortName);
+          if (wave >= 2 && fetchSamples.length < 12) {
+            fetchSamples.push({
+              wave,
+              url: shortName,
+              ct: ct.slice(0, 40),
+              len: txt.length,
+              head: safeRedact(txt.slice(0, 140).replace(/\s+/g, ' ')),
+            });
+          }
+          scanSourceText(txt, shortName, res.url || u);
           scannedJsCount++;
         } catch (_) {
           failedJsCount++;
@@ -533,12 +605,12 @@ return (async function () {
 
   const permissions = Array.from(permKeyMap.values())
     .sort((a, b) => a.key.localeCompare(b.key))
-    .slice(0, 600);
+    .slice(0, 800);
 
   return {
     ok: true,
     readOnlyVerified: true,
-    scannerVersion: 3,
+    scannerVersion: 4,
     startedAt,
     finishedAt: new Date().toISOString(),
     summary: {
@@ -547,16 +619,19 @@ return (async function () {
       readEndpoints: endpoints.filter((e) => e.kind === 'READ').length,
       writeEndpoints: endpoints.filter((e) => e.kind === 'WRITE').length,
       otherEndpoints: endpoints.filter((e) => e.kind === 'OTHER').length,
-      menuItemsCount: menuItems.length,
+      menuItemsCount: flatMenuCatalog.length || menuItems.length,
       permissionKeysCount: permissions.length,
       scannedJsFiles: scannedJsCount,
       failedJsFiles: failedJsCount,
       wavesCompleted,
       exhausted,
       extDesktopClassesCount: extDesktopClasses.length,
+      openClassesCount: openClasses.size,
     },
     sessionInfo,
-    startMenuTree,
+    extLoaderPaths,
+    fetchSamples,
+    flatMenuCatalog,
     extDesktopClasses: extDesktopClasses.slice(0, 600),
     extRbacStores,
     menuItems: menuItems.slice(0, 600),
@@ -609,6 +684,7 @@ return (async function () {
     final endpointByName = <String, Map<String, dynamic>>{};
     final permByKey = <String, Map<String, dynamic>>{};
     final menuByKey = <String, Map<String, dynamic>>{};
+    final flatMenuById = <String, Map<String, dynamic>>{};
     final extClasses = <String>{};
     final scannedAccounts = <String>{};
 
@@ -689,6 +765,14 @@ return (async function () {
           menuByKey[mk] = m;
         }
       }
+      if (src['flatMenuCatalog'] is List) {
+        for (final item in src['flatMenuCatalog'] as List) {
+          if (item is! Map) continue;
+          final m = Map<String, dynamic>.from(item);
+          final fk = '${m['id']}|${m['path']}|${m['open_class']}';
+          flatMenuById[fk] = m;
+        }
+      }
       if (src['extDesktopClasses'] is List) {
         for (final c in src['extDesktopClasses'] as List) {
           extClasses.add(c.toString());
@@ -760,13 +844,14 @@ return (async function () {
       'readEndpoints': readCount,
       'writeEndpoints': writeCount,
       'otherEndpoints': otherCount,
-      'menuItemsCount': menuByKey.length,
+      'menuItemsCount': flatMenuById.isNotEmpty ? flatMenuById.length : menuByKey.length,
       'permissionKeysCount': sortedPerms.length,
       'scannedJsFiles': freshSummary['scannedJsFiles'] ?? 0,
       'failedJsFiles': freshSummary['failedJsFiles'] ?? 0,
       'wavesCompleted': freshSummary['wavesCompleted'] ?? 1,
       'exhausted': freshSummary['exhausted'] ?? false,
       'extDesktopClassesCount': extClasses.length,
+      'openClassesCount': freshSummary['openClassesCount'] ?? 0,
       'newlyAddedEndpoints': sortedEps.length - prevEpCount,
       'newlyAddedPermissions': sortedPerms.length - prevPermCount,
     };
@@ -774,16 +859,15 @@ return (async function () {
     return {
       'ok': true,
       'readOnlyVerified': true,
-      'scannerVersion': 3,
+      'scannerVersion': 4,
       'runCount': prevRuns + 1,
       'lastUpdatedAt': DateTime.now().toIso8601String(),
       'scannedAccounts': scannedAccounts.toList()..sort(),
       'summary': mergedSummary,
       'sessionInfo': fresh['sessionInfo'],
-      'startMenuTree': (fresh['startMenuTree'] is List &&
-              (fresh['startMenuTree'] as List).isNotEmpty)
-          ? fresh['startMenuTree']
-          : (existing?['startMenuTree'] ?? const []),
+      'extLoaderPaths': fresh['extLoaderPaths'] ?? existing?['extLoaderPaths'] ?? const {},
+      'fetchSamples': fresh['fetchSamples'] ?? const [],
+      'flatMenuCatalog': flatMenuById.values.toList(),
       'extDesktopClasses': extClasses.toList()..sort(),
       'extRbacStores': fresh['extRbacStores'] ?? existing?['extRbacStores'] ?? const [],
       'menuItems': menuByKey.values.toList(),
