@@ -8271,3 +8271,34 @@ document.addEventListener('DOMContentLoaded', () => {
     })();
 
 });
+
+
+/* === VnEdu Tools v2.0.002: Hiển thị vai trò đầy đủ trong Thông tin hệ thống === */
+window.dntUpdateDetectedRoles = function (payload) {
+  try {
+    const el = document.getElementById('infoVnEduRoles');
+    const hint = document.getElementById('infoRoleTierHint');
+    if (!el) return;
+    if (!payload || payload.ok === false) {
+      el.value = 'Chưa nhận diện được (hãy đăng nhập vnEdu)';
+      return;
+    }
+    const roles = Array.isArray(payload.roles) ? payload.roles : [];
+    const lopCn = Array.isArray(payload.lopCnNames) && payload.lopCnNames.length > 0
+      ? ' • CN: ' + payload.lopCnNames.join(', ')
+      : '';
+    el.value = (roles.length > 0 ? roles.join(' • ') : 'Chưa xác định') + lopCn;
+    if (hint && payload.recommendedTier) {
+      hint.textContent = 'Gói gợi ý: ' + String(payload.recommendedTier).toUpperCase();
+    }
+  } catch (_) {}
+};
+try {
+  if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
+    chrome.storage.local.get(['detectedVnEduRoles'], function (res) {
+      if (res && res.detectedVnEduRoles) {
+        window.dntUpdateDetectedRoles(res.detectedVnEduRoles);
+      }
+    });
+  }
+} catch (_) {}

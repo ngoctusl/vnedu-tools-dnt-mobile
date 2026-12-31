@@ -146,62 +146,196 @@ function __v2ExtractList(resp) {
     }
   }
 
-  /// 100% chỉ-đọc: Tự động nhận diện 5 vai trò thực trên vnEdu (GVBM, GVCN, TTCM, BGH, Admin trường)
+  /// 100% chỉ-đọc: Tự động nhận diện kép 5 chức vị thực trên vnEdu
+  /// (GVBM, GVCN, Tổ trưởng/Tổ phó, BGH, Admin trường/phân hệ)
+  /// Trả về cả tên đầy đủ (`roles` — cho Thông tin hệ thống), tên viết tắt (`shortRoles` — cho chỗ khác)
+  /// và danh sách tính năng gợi ý (`suggestedFeatureIds`). Gói VIP vẫn gộp TTCM chung với BGH.
   static Future<Map<String, dynamic>> detectVnEduRoles(
     InAppWebViewController? controller,
   ) {
     return _runJs(controller, r'''
 const ctx = __v2Context();
+function truthyFlag(resp, keys) {
+  if (!resp || !resp.ok || resp.data === null || resp.data === undefined) return false;
+  const d = resp.data;
+  if (d === true || d === 1 || d === '1' || d === 'true') return true;
+  if (typeof d === 'object') {
+    for (const k of (keys || ['is_gvcn', 'is_bgh', 'is_admin', 'isAdmin', 'data', 'result', 'value', 'status'])) {
+      const v = d[k];
+      if (v === true || v === 1 || v === '1' || v === 'true') return true;
+    }
+  }
+  return false;
+}
+
+// Bước 1: Bổ sung gvId nếu window chưa gắn sẵn
+let gvId = ctx.gvId;
+if (!gvId) {
+  const gvIdRes = await __v2Call('edu.giao_vien.getGVId', { user_id: ctx.userId });
+  if (gvIdRes && gvIdRes.ok && gvIdRes.data) {
+    const raw = typeof gvIdRes.data === 'object'
+      ? (gvIdRes.data.gv_id || gvIdRes.data.id || gvIdRes.data.data || '')
+      : gvIdRes.data;
+    gvId = String(raw || '').trim();
+  }
+}
+
+// Bước 2: Gọi song song toàn bộ bộ API nhận diện kép (100% chỉ-đọc)
 const [
   lopMonRes,
+  lopMon2Res,
+  checkGvbmRes,
   lopCnRes,
   isCnRes,
+  checkCnA4Res,
+  scnQuyenRes,
   toBmRes,
-  bghRes,
+  toPhoRes,
+  gadtRoleRes,
+  khcnRoleRes,
+  lbgTbmRes,
+  bghCheckRes,
+  bghListRes,
+  htRes,
+  lbgBghRes,
+  adminLopRes,
+  adminGvRes,
+  adminSchoolRes,
   permRes
 ] = await Promise.all([
-  __v2Call('edu.giao_vien.getLopMonDay', { gv_id: ctx.gvId }),
-  __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: ctx.gvId }),
+  __v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId }),
+  __v2Call('edu.giao_vien.getLopMonDay2', { gv_id: gvId }),
+  __v2Call('edu.so_diem_export.checkMonhocbyGvbm', { gv_id: gvId }),
+  __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }),
   __v2Call('edu.lop_hoc.isGVChuNhiemByUser', { user_id: ctx.userId }),
+  __v2Call('edu.sodiem_tonghop_A4.checkChuNhiem', { gv_id: gvId }),
+  __v2Call('app.sochunhiem.serv.base.checkQuyen', { user_id: ctx.userId }),
   __v2Call('edu.giao_vien.listToBoMonByTruong', {}),
-  __v2Call('edu.giao_vien.checkHieuPhoHieuTruong', { gv_id: ctx.gvId }),
+  __v2Call('edu.giao_vien.getToPhoToBoMon', {}),
+  __v2Call('edu.gadt.listRoleGv', { gv_id: gvId }),
+  __v2Call('edu.khcn.checkRole', { gv_id: gvId }),
+  __v2Call('edu.lich_bao_giang.getListPerGvTbmDuyetKhdh', { gv_id: gvId }),
+  __v2Call('edu.giao_vien.checkHieuPhoHieuTruong', { gv_id: gvId }),
+  __v2Call('edu.giao_vien.getBanGiamHieu', {}),
+  __v2Call('app.sodangbo.serv.khoihoc.getHieuTruong', {}),
+  __v2Call('edu.lich_bao_giang.getListGiaoVienUyQuyenBGH', { gv_id: gvId }),
+  __v2Call('edu.lop_hoc.isAdminModuleLopHoc', { user_id: ctx.userId }),
+  __v2Call('vnedu.giaovien.api.isAdminModuleGiaoVienJson', { user_id: ctx.userId }),
+  __v2Call('core.admin.getlistAdminSchool', {}),
   __v2Call('edu.user.getListPermission', { user_id: ctx.userId, nam_hoc: ctx.namHoc }),
 ]);
 
-const lopMon = __v2ExtractList(lopMonRes);
+const lopMon = __v2ExtractList(lopMonRes).length > 0
+  ? __v2ExtractList(lopMonRes)
+  : __v2ExtractList(lopMon2Res);
 const lopCn = __v2ExtractList(lopCnRes);
 const toBm = __v2ExtractList(toBmRes);
+const toPho = __v2ExtractList(toPhoRes);
+const bghList = __v2ExtractList(bghListRes);
+const lbgTbm = __v2ExtractList(lbgTbmRes);
+const lbgBgh = __v2ExtractList(lbgBghRes);
+const adminList = __v2ExtractList(adminSchoolRes);
 const perms = __v2ExtractList(permRes);
 
-const isGvcn = lopCn.length > 0 || (isCnRes.data === true || isCnRes.data === 1 || (isCnRes.data && isCnRes.data.is_gvcn == 1));
-const isBgh = (bghRes.data === true || bghRes.data === 1 || (bghRes.data && (bghRes.data.is_bgh == 1 || bghRes.data.success === true && bghRes.data.data == 1)));
-const isTtcm = toBm.some(t => String(t.to_truong_id || t.gv_to_truong_id || '') === ctx.gvId || String(t.to_pho_id || '') === ctx.gvId);
-const isGvbm = lopMon.length > 0 || !!ctx.gvId;
+const hasId = (list, keys, target) => {
+  if (!target) return false;
+  return list.some(it => keys.some(k => String((it && it[k]) || '') === String(target)));
+};
+
+const isGvbm = lopMon.length > 0 || truthyFlag(checkGvbmRes) || !!gvId;
+const isGvcn = lopCn.length > 0 || truthyFlag(isCnRes) || truthyFlag(checkCnA4Res) || truthyFlag(scnQuyenRes, ['is_gvcn', 'quyen_gvcn']);
+
+const gadtRoleTxt = JSON.stringify(gadtRoleRes && gadtRoleRes.data ? gadtRoleRes.data : '').toLowerCase();
+const khcnRoleTxt = JSON.stringify(khcnRoleRes && khcnRoleRes.data ? khcnRoleRes.data : '').toLowerCase();
+const isTtcm =
+  hasId(toBm, ['to_truong_id', 'gv_to_truong_id', 'to_pho_id', 'gv_to_pho_id'], gvId) ||
+  hasId(toPho, ['gv_id', 'id', 'to_pho_id', 'user_id'], gvId || ctx.userId) ||
+  hasId(lbgTbm, ['gv_id', 'id', 'user_id'], gvId || ctx.userId) ||
+  /to_truong|to_pho|ttcm|duyet_to/.test(gadtRoleTxt) ||
+  /to_truong|to_pho|ttcm|duyet_to/.test(khcnRoleTxt);
+
+const htTxt = JSON.stringify(htRes && htRes.data ? htRes.data : '');
+const isBgh =
+  truthyFlag(bghCheckRes) ||
+  hasId(bghList, ['gv_id', 'id', 'user_id'], gvId || ctx.userId) ||
+  hasId(lbgBgh, ['gv_id', 'id', 'user_id'], gvId || ctx.userId) ||
+  (gvId && htTxt.includes(gvId)) ||
+  /hieu_truong|hieu_pho|bgh/.test(gadtRoleTxt);
+
+const isAdmin =
+  ctx.isAdmin ||
+  ctx.isAdminPhanHieu ||
+  truthyFlag(adminLopRes) ||
+  truthyFlag(adminGvRes) ||
+  hasId(adminList, ['user_id', 'id', 'gv_id'], ctx.userId || gvId);
 
 const roles = [];
-if (isGvbm) roles.push('GVBM');
-if (isGvcn) roles.push('GVCN');
-if (isTtcm) roles.push('Tổ trưởng/Tổ phó');
-if (isBgh) roles.push('BGH');
-if (ctx.isAdmin || ctx.isAdminPhanHieu) roles.push('Admin trường');
+const shortRoles = [];
+if (isGvbm) { roles.push('Giáo viên bộ môn'); shortRoles.push('GVBM'); }
+if (isGvcn) { roles.push('Giáo viên chủ nhiệm'); shortRoles.push('GVCN'); }
+if (isTtcm) { roles.push('Tổ trưởng / Tổ phó chuyên môn'); shortRoles.push('TTCM'); }
+if (isBgh) { roles.push('Ban Giám hiệu'); shortRoles.push('BGH'); }
+if (isAdmin) { roles.push('Admin trường'); shortRoles.push('Admin'); }
 
+// Gói VIP vẫn giữ 4 bậc (gộp Tổ trưởng/Tổ phó & Admin trường chung gói BGH)
 let recommendedTier = 'free';
-if (ctx.isAdmin || isBgh || isTtcm) recommendedTier = 'bgh';
+if (isAdmin || isBgh || isTtcm) recommendedTier = 'bgh';
 else if (isGvcn) recommendedTier = 'gvcn';
 else if (isGvbm) recommendedTier = 'gvbm';
+
+// Gợi ý tính năng theo chức vị thực tế
+const suggested = [];
+const addSug = (id) => { if (!suggested.includes(id)) suggested.push(id); };
+if (isBgh || isAdmin) {
+  addSug('__native_bgh_dashboard');
+  addSug('__native_tkb_builder');
+  addSug('__native_exam_schedule');
+  addSug('__native_report_builder');
+  addSug('__native_free_periods');
+}
+if (isTtcm) {
+  addSug('__native_giao_an');
+  addSug('__native_bgh_dashboard');
+  addSug('__native_report_builder');
+}
+if (isGvcn) {
+  addSug('__native_diem_danh');
+  addSug('__native_gvcn_hub');
+  addSug('__native_lop_va_anh');
+  addSug('__native_student_count');
+  addSug('soket');
+}
+if (isGvbm) {
+  addSug('__native_so_diem_gv');
+  addSug('__native_gvbm_hub');
+  addSug('__native_kyso_sdth');
+  addSug('__native_khdh');
+  addSug('__native_giao_an');
+}
+
+const lopCnNames = lopCn
+  .map(l => String(l.ten || l.ten_lop || l.name || '').trim())
+  .filter(Boolean)
+  .slice(0, 5);
 
 return {
   ok: true,
   namHoc: ctx.namHoc,
   userId: ctx.userId,
-  gvId: ctx.gvId,
+  gvId,
   truongId: ctx.truongId,
-  isAdmin: ctx.isAdmin,
+  isAdmin,
+  isBgh,
+  isTtcm,
+  isGvcn,
+  isGvbm,
   roles,
+  shortRoles,
   recommendedTier,
+  suggestedFeatureIds: suggested.slice(0, 8),
   lopMonCount: lopMon.length,
   lopCnCount: lopCn.length,
-  lopCn: lopCn.slice(0, 10),
+  lopCnNames,
   permissionsCount: perms.length,
 };
 ''');

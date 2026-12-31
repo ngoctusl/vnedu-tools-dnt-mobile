@@ -3501,7 +3501,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v2.0.001)',
+                'Bảng quyền lợi 4 gói VIP (v2.0.002)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),
@@ -3596,9 +3596,10 @@ class _AccountsScreenState extends State<AccountsScreen>
 
   Widget _buildVipRolesAndMatrixCard(ColorScheme cs) {
     final res = _detectedRolesResult;
-    final roles = (res?['roles'] is List)
-        ? (res!['roles'] as List).map((e) => e.toString()).toList()
-        : <String>[];
+    final rawRoleList = (res?['shortRoles'] is List && (res!['shortRoles'] as List).isNotEmpty)
+        ? (res['shortRoles'] as List)
+        : ((res?['roles'] is List) ? (res!['roles'] as List) : const []);
+    final roles = rawRoleList.map((e) => e.toString()).toList();
     final recTier = (res?['recommendedTier'] ?? '').toString().toUpperCase();
     final err = (res?['ok'] == false) ? (res?['error'] ?? '').toString() : '';
 

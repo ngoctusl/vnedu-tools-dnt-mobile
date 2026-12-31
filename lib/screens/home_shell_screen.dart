@@ -85,6 +85,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   int _gvbmHubOpenTrigger = 0;
   int _gvcnHubOpenTrigger = 0;
   int _bghDashboardOpenTrigger = 0;
+  Map<String, dynamic>? _detectedVnEduRoles;
+  bool _roleDetectRunning = false;
+  bool _hasAutoDetectedRolesThisSession = false;
   PendingLawUpdate? _pendingLawUpdate;
   AppliedLawConfig _appliedLawConfig = const AppliedLawConfig();
   int _lastLawCheckMs = 0;
@@ -1896,6 +1899,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         !_hasAutoSyncedThisSession &&
         (lower.contains('/v5') || lower.contains('giao-vien') || lower.contains('app.'))) {
       _hasAutoSyncedThisSession = true;
+      Future.delayed(const Duration(milliseconds: 900), () {
+        if (mounted) _detectAndSyncVnEduRoles();
+      });
       Future.delayed(const Duration(seconds: 5), () {
         if (mounted) _checkAndRunDueAttendanceSchedules();
       });
@@ -2940,6 +2946,39 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
   }
 
+  Future<Map<String, dynamic>> _detectAndSyncVnEduRoles({bool force = false}) async {
+    if (_roleDetectRunning) {
+      return _detectedVnEduRoles ?? {'ok': false, 'error': 'Đang kiểm tra vai trò...'};
+    }
+    if (!force && _hasAutoDetectedRolesThisSession && _detectedVnEduRoles != null) {
+      return _detectedVnEduRoles!;
+    }
+    _roleDetectRunning = true;
+    try {
+      final res = await VnEduV2ApiService.detectVnEduRoles(_bridge.pageController);
+      if (res['ok'] == true) {
+        _hasAutoDetectedRolesThisSession = true;
+        if (mounted) {
+          setState(() => _detectedVnEduRoles = res);
+        } else {
+          _detectedVnEduRoles = res;
+        }
+        try {
+          await _bridge.storage.setItems({'detectedVnEduRoles': res});
+        } catch (_) {}
+        try {
+          final encoded = jsonEncode(res);
+          await _bridge.panelController?.evaluateJavascript(
+            source: 'window.dntUpdateDetectedRoles && window.dntUpdateDetectedRoles($encoded);',
+          );
+        } catch (_) {}
+      }
+      return res;
+    } finally {
+      _roleDetectRunning = false;
+    }
+  }
+
   Future<Map<String, dynamic>> _runAdminVnEduApiScan() async {
     final ctrl = _bridge.pageController;
     if (ctrl == null) {
@@ -2988,6 +3027,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   Future<void> _openSsoLogin({bool clearCookiesFirst = false}) async {
     if (clearCookiesFirst) {
       _hasAutoSyncedThisSession = false;
+      _hasAutoDetectedRolesThisSession = false;
       await CookieManager.instance().deleteAllCookies();
       try {
         await _bridge.storage.setItems({'loginInfo': <String, dynamic>{}});
@@ -4555,7 +4595,92 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           final otherList = visible;
           final hiddenCount = ordered.length - visible.length;
 
+          final shortRoles = (_detectedVnEduRoles?['shortRoles'] is List)
+              ? (_detectedVnEduRoles!['shortRoles'] as List)
+                  .map((e) => e.toString())
+                  .toList()
+              : <String>[];
+          final sugIds = (_detectedVnEduRoles?['suggestedFeatureIds'] is List)
+              ? (_detectedVnEduRoles!['suggestedFeatureIds'] as List)
+                  .map((e) => e.toString())
+                  .toList()
+              : <String>[];
+          final sugFeatures = sugIds
+              .map((sid) => visible.where((f) => f['id'] == sid).toList())
+              .where((m) => m.isNotEmpty)
+              .map((m) => m.first)
+              .toList();
+
           return <Widget>[
+            if (shortRoles.isNotEmpty && sugFeatures.isNotEmpty) ...[
+              Container(
+                margin: const EdgeInsets.only(bottom: 12),
+                padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+                decoration: BoxDecoration(
+                  color: cs.primary.withValues(alpha: isDark ? 0.14 : 0.07),
+                  borderRadius: BorderRadius.circular(16),
+                  border: Border.all(
+                    color: cs.primary.withValues(alpha: isDark ? 0.35 : 0.25),
+                  ),
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(Icons.auto_awesome_rounded, size: 16, color: cs.primary),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            'Gợi ý (${shortRoles.join(' • ')})',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w800,
+                              color: cs.primary,
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          borderRadius: BorderRadius.circular(8),
+                          onTap: () => _detectAndSyncVnEduRoles(force: true),
+                          child: Padding(
+                            padding: const EdgeInsets.all(4),
+                            child: Icon(Icons.refresh_rounded, size: 15, color: cs.primary),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    SizedBox(
+                      height: 36,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        itemCount: sugFeatures.length,
+                        separatorBuilder: (_, __) => const SizedBox(width: 6),
+                        itemBuilder: (_, idx) {
+                          final sf = sugFeatures[idx];
+                          final sfColor = sf['color'] as Color;
+                          return ActionChip(
+                            avatar: Icon(sf['icon'] as IconData, size: 15, color: sfColor),
+                            label: Text(
+                              (sf['navLabel'] as String?) ?? (sf['title'] as String),
+                              style: const TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700),
+                            ),
+                            visualDensity: VisualDensity.compact,
+                            onPressed: () => _openAppFeature(
+                              sf['id'] as String,
+                              sf['title'] as String,
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             Padding(
               padding: const EdgeInsets.only(left: 2, bottom: 8),
               child: Row(
@@ -6480,8 +6605,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               },
               onRunAdminApiScan: _runAdminVnEduApiScan,
               onShareAdminScanFile: _shareAdminScanFile,
-              onDetectVnEduRoles: () =>
-                  VnEduV2ApiService.detectVnEduRoles(_bridge.pageController),
+              onDetectVnEduRoles: () => _detectAndSyncVnEduRoles(force: true),
             ),
 
             // 5: Chức năng mở rộng tích hợp
@@ -6511,6 +6635,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 if (mounted) {
                   await _syncPanelTheme(
                       Theme.of(context).brightness == Brightness.dark);
+                  if (_detectedVnEduRoles != null) {
+                    try {
+                      final encoded = jsonEncode(_detectedVnEduRoles);
+                      await controller.evaluateJavascript(
+                        source: 'window.dntUpdateDetectedRoles && window.dntUpdateDetectedRoles($encoded);',
+                      );
+                    } catch (_) {}
+                  }
                 }
               },
             ),
