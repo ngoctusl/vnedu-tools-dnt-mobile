@@ -211,6 +211,7 @@ if (window.__v2CoreVer !== 6) {
     await Promise.all(workers);
     return results;
   };
+  window.__v2Batch = window.__v2Pool;
 
   window.__v2Call = async function (callName, params, method, timeoutMs, opts) {
     const ctx = window.__v2Context();
@@ -1384,7 +1385,7 @@ return { ok: res.ok, call: callName, status: res.status, data: res.data, error: 
 const ctx = window.__v2Context();
 const ch = capHoc || 2;
 const opts = { force: !!force, ttlMs: 120000 };
-const [hsRes, btRes, kvRes, tt25Res, tkDiemRes, pcgdRes] = await window.__v2Batch([
+const [hsRes, btRes, kvRes, tt25Res, tkDiemRes, pcgdRes] = await window.__v2Pool([
   () => window.__v2Call('edu.hoc_sinh.search', { cap_hoc: ch, hoc_ky: hocKy, trang_thai: -1, start: 0, limit: 2000 }, 'GET', 11000, opts),
   () => window.__v2Call('edu.hoc_sinh.getListHocBanTru', { cap_hoc: ch, hoc_ky: hocKy, start: 0, limit: 1500 }, 'GET', 8000, opts),
   () => window.__v2Call('edu.hoc_sinh.getListKhuVuc', {}, 'GET', 6000, opts),
@@ -1449,7 +1450,7 @@ const [
   fileKySoRes,
   monPhuRes,
   credRes,
-] = await window.__v2Batch([
+] = await window.__v2Pool([
   () => window.__v2Call('edu.lop_hoc.getList', { cap_hoc: ch, start: 0, limit: 250 }, 'GET', 8000, opts),
   () => window.__v2Call('edu.pcgd.getList', { cap_hoc: ch, start: 0, limit: 400 }, 'GET', 8000, opts),
   () => window.__v2Call('edu.lich_bao_giang.getGiaoVien', lbgParams, 'GET', 8000, opts),
@@ -1560,7 +1561,7 @@ const calls = [
 if (docType === 'hoc_ba') {
   calls.push(() => window.__v2Call('app.kyso.hocba.serv.ket_chuyen_file.getPcgdByLop', { lop_id: lopId, hoc_ky: hocKy, cap_hoc: capHoc }, 'GET', 9000, { force: true }));
 }
-const results = await window.__v2Batch(calls, 2);
+const results = await window.__v2Pool(calls, 2);
 const kcRes = results[0] || {};
 const pcgdRes = results[1] || null;
 const raw = kcRes.data || {};
@@ -1667,7 +1668,7 @@ return {
 const ctx = window.__v2Context();
 const ch = capHoc || 2;
 const opts = { force: !!force, ttlMs: 90000 };
-const [pcgdRes, lopRes, gvRes, nsRes, toBmRes] = await window.__v2Batch([
+const [pcgdRes, lopRes, gvRes, nsRes, toBmRes] = await window.__v2Pool([
   () => window.__v2Call('edu.pcgd.getList', { cap_hoc: ch, hoc_ky: hocKy, start: 0, limit: 1000 }, 'GET', 10000, opts),
   () => window.__v2Call('edu.lop_hoc.getList', { cap_hoc: ch, start: 0, limit: 250 }, 'GET', 8000, opts),
   () => window.__v2Call('edu.giao_vien.getList', { cap_hoc: ch, start: 0, limit: 300 }, 'GET', 8000, opts),

@@ -99,6 +99,8 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   int _lastLawCheckMs = 0;
   bool _checkingLaw = false;
   int _previousNavTab = 0;
+  int? _lastUtilityTab;
+  bool _isUtilitySubTab(int tab) => tab == 5 || tab == 6 || (tab >= 8 && tab <= 26);
   int? _jumpWeekNum;
   int? _jumpThuNum;
   int _tkbResetTick = 0;
@@ -3691,6 +3693,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__tab_tkb') {
       setState(() {
+        if (_isUtilitySubTab(_currentTab)) {
+          _lastUtilityTab = _currentTab;
+        }
         _jumpWeekNum = null;
         _jumpThuNum = null;
         _tkbResetTick++;
@@ -3699,19 +3704,41 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       return;
     }
     if (tabId == '__tab_alerts') {
-      setState(() => _currentTab = 2);
+      setState(() {
+        if (_isUtilitySubTab(_currentTab)) {
+          _lastUtilityTab = _currentTab;
+        }
+        _currentTab = 2;
+      });
       return;
     }
     if (tabId == '__tab_search') {
-      setState(() => _currentTab = 3);
+      setState(() {
+        if (_isUtilitySubTab(_currentTab)) {
+          _lastUtilityTab = _currentTab;
+        }
+        _currentTab = 3;
+      });
       return;
     }
     if (tabId == '__tab_settings') {
-      setState(() => _currentTab = 4);
+      setState(() {
+        if (_isUtilitySubTab(_currentTab)) {
+          _lastUtilityTab = _currentTab;
+        }
+        _currentTab = 4;
+      });
       return;
     }
     if (tabId == '__tab_utilities') {
-      setState(() => _currentTab = 7);
+      setState(() {
+        if (!_isUtilitySubTab(_currentTab) && _currentTab != 7 && _lastUtilityTab != null) {
+          _currentTab = _lastUtilityTab!;
+        } else {
+          _lastUtilityTab = null;
+          _currentTab = 7;
+        }
+      });
       if (_detectedVnEduRoles == null && !_roleDetectRunning) {
         _detectAndSyncVnEduRoles();
       }
@@ -5654,7 +5681,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
   void _switchBackToVnEduTab() {
     if (mounted) {
-      setState(() => _currentTab = 0);
+      setState(() {
+        if (_isUtilitySubTab(_currentTab)) {
+          _lastUtilityTab = _currentTab;
+        }
+        _currentTab = 0;
+      });
     }
     _dismissAppWebOverlays();
   }
@@ -6434,8 +6466,10 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14 || _currentTab == 15 || _currentTab == 16 || _currentTab == 17 || _currentTab == 18 || _currentTab == 19 || _currentTab == 20 || _currentTab == 21 || _currentTab == 22 || _currentTab == 23 || _currentTab == 24 || _currentTab == 25 || _currentTab == 26)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
-                  onPressed: () =>
-                      setState(() => _currentTab = _previousNavTab),
+                  onPressed: () => setState(() {
+                    _lastUtilityTab = null;
+                    _currentTab = _previousNavTab;
+                  }),
                 )
               : null,
           title: Row(
