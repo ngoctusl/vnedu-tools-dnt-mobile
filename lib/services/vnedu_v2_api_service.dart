@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 
-/// Dịch vụ gọi API vnEdu v5 thế hệ 2.1 (100% endpoint đã xác thực từ bản quét thật + cầu mở nhanh ExtJS `open_class`).
-/// - Tầng 1 (Native API): chỉ gọi các endpoint đã đối chiếu nguyên văn trên vnEdu v5.
-/// - Tầng 2 (`openVnEduModule`): mở thẳng cửa sổ phân hệ ExtJS (`open_class` đã xác thực từ `start_menu_data`) chỉ với 1 chạm.
+/// Dịch vụ gọi API vnEdu v5 thế hệ 3.0 (Tối ưu tối đa tốc độ & độ ổn định):
+/// - Nạp lõi JS 1 lần duy nhất mỗi phiên trang (`window.__v2CoreVer = 4`), không biên dịch lại.
+/// - RAM TTL Cache 60 giây (0 byte ghi ổ đĩa), tự bỏ qua khi `force: true` & tự xóa khi có thao tác ghi.
+/// - Chống gọi trùng in-flight (`__v2Inflight`), giới hạn luồng song song tối đa 4 (`__v2Pool`) tránh nghẽn 4G.
+/// - Tự động thử lại 1 lần (300ms) cho lỗi mạng/5xx tạm thời ở lệnh đọc GET; phát hiện phiên hết hạn tức thì.
 class VnEduV2ApiService {
   VnEduV2ApiService._();
 
@@ -30,175 +32,249 @@ class VnEduV2ApiService {
   static const String kModCopyLop = 'MyDesktop.Edu.Copy_Lop.List';
   static const String kModUyQuyenSms = 'MyDesktop.Edu.GuiSMS.Uy_Quyen';
 
-  static const String _helperJs = r'''
-function __v2GetCookie(name) {
-  try {
-    const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
-    return m ? decodeURIComponent(m[1]) : '';
-  } catch (_) { return ''; }
-}
-
-function __v2Context() {
-  const origin = (window.location && window.location.origin && window.location.origin !== 'null')
-    ? window.location.origin
-    : 'https://vnedu.vn';
-  const urlParams = new URLSearchParams((window.location && window.location.search) || '');
-  const namHoc = String(
-    window.app_nam_hoc ||
-    window.__autoNamHoc ||
-    urlParams.get('app_nam_hoc') ||
-    (window.Ext && Ext.Ajax && Ext.Ajax.extraParams && Ext.Ajax.extraParams.app_nam_hoc) ||
-    new Date().getFullYear()
-  ).trim();
-  const myToken = String(
-    window.__autoMyToken ||
-    window.my_token ||
-    urlParams.get('my_token') ||
-    __v2GetCookie('vnedu_csrf_token') ||
-    (window.Ext && Ext.Ajax && Ext.Ajax.extraParams && Ext.Ajax.extraParams.my_token) ||
-    ''
-  ).trim();
-  const userId = String(
-    window.__autoUserId ||
-    window.my_user_id ||
-    window.phpviet_user_id ||
-    urlParams.get('my_user_id') ||
-    ''
-  ).trim();
-  const gvId = String(window.phpviet_gv_id || window.__autoGvId || '').trim();
-  const truongId = String(
-    window.phpviet_site_id ||
-    window.truong_id ||
-    window.phpviet_truong_id ||
-    ''
-  ).trim();
-  const isAdmin = Number(window.phpviet_user_is_admin || 0) === 1;
-  const isAdminPhanHieu = Number(window.phpviet_user_is_admin_phan_hieu || 0) === 1;
-  const defaultHeaders = {};
-  try {
-    if (window.Ext && Ext.Ajax && Ext.Ajax.defaultHeaders) {
-      for (const k of Object.keys(Ext.Ajax.defaultHeaders)) {
-        const v = Ext.Ajax.defaultHeaders[k];
-        if (typeof v === 'string' && v) defaultHeaders[k] = v;
-      }
-    }
-  } catch (_) {}
-  return { origin, namHoc, myToken, userId, gvId, truongId, isAdmin, isAdminPhanHieu, defaultHeaders };
-}
-
-async function __v2Call(callName, params, method, timeoutMs) {
-  const ctx = __v2Context();
-  if (!ctx.origin || !ctx.origin.includes('vnedu.vn')) {
-    return { ok: false, error: 'Chưa mở trang vnEdu.vn' };
-  }
-  const q = new URLSearchParams();
-  q.set('call', callName);
-  if (ctx.namHoc) {
-    q.set('app_nam_hoc', ctx.namHoc);
-    q.set('nam_hoc', ctx.namHoc);
-  }
-  if (ctx.myToken) q.set('my_token', ctx.myToken);
-  const usePost = (method || 'GET').toUpperCase() === 'POST';
-  const bodyParams = new URLSearchParams();
-  if (params && typeof params === 'object') {
-    for (const [k, v] of Object.entries(params)) {
-      if (v === undefined || v === null) continue;
-      if (usePost) bodyParams.set(k, String(v));
-      else q.set(k, String(v));
-    }
-  }
-  if (usePost) {
-    if (ctx.namHoc && !bodyParams.has('app_nam_hoc')) bodyParams.set('app_nam_hoc', ctx.namHoc);
-    if (ctx.namHoc && !bodyParams.has('nam_hoc')) bodyParams.set('nam_hoc', ctx.namHoc);
-    if (ctx.myToken && !bodyParams.has('my_token')) bodyParams.set('my_token', ctx.myToken);
-  }
-  const url = `${ctx.origin}/v5/?${q.toString()}`;
-  const headers = Object.assign({ 'X-Requested-With': 'XMLHttpRequest' }, ctx.defaultHeaders);
-  if (usePost) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
-  const dedupeKey = !usePost ? url : '';
+  static const String _coreBootstrapJs = r'''
+if (window.__v2CoreVer !== 4) {
+  window.__v2CoreVer = 4;
   window.__v2Inflight = window.__v2Inflight || {};
-  if (dedupeKey && window.__v2Inflight[dedupeKey]) {
-    return window.__v2Inflight[dedupeKey];
-  }
-  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
-  const timer = ac ? setTimeout(() => { try { ac.abort(); } catch (_) {} }, timeoutMs || 10000) : null;
-  const runFetch = (async () => {
-  try {
-    const resp = await fetch(url, {
-      method: usePost ? 'POST' : 'GET',
-      credentials: 'include',
-      headers,
-      body: usePost ? bodyParams.toString() : undefined,
-      signal: ac ? ac.signal : undefined,
-    });
-    const text = await resp.text();
-    const trimmed = text.trim();
-    if (/^<!doctype\s+html|^<html/i.test(trimmed) && /login|dang[\s_-]?nhap/i.test(trimmed.slice(0, 1500))) {
-      return { ok: false, status: resp.status, call: callName, sessionExpired: true, error: 'Phiên đăng nhập vnEdu đã hết hạn. Hãy mở tab vnEdu để đăng nhập lại.' };
-    }
-    let parsed = null;
-    try { parsed = JSON.parse(trimmed); } catch (_) { parsed = trimmed.slice(0, 600); }
-    const logicalFail = parsed && typeof parsed === 'object' && parsed.success === false && !Array.isArray(parsed.data) && !Array.isArray(parsed.aRoot);
-    return {
-      ok: resp.ok && !logicalFail,
-      status: resp.status,
-      call: callName,
-      data: parsed,
-      error: logicalFail ? String(parsed.msg || parsed.message || parsed.error || 'Yêu cầu bị từ chối') : '',
-    };
-  } catch (err) {
-    const isAbort = err && err.name === 'AbortError';
-    return {
-      ok: false,
-      call: callName,
-      error: isAbort ? `Quá thời gian phản hồi (${callName})` : String(err && err.message ? err.message : err),
-    };
-  } finally {
-    if (timer) clearTimeout(timer);
-    if (dedupeKey && window.__v2Inflight) delete window.__v2Inflight[dedupeKey];
-  }
-  })();
-  if (dedupeKey) window.__v2Inflight[dedupeKey] = runFetch;
-  return runFetch;
-}
+  window.__v2RamCache = window.__v2RamCache || new Map();
 
-async function __v2EnsureGvId(ctx) {
-  if (ctx.gvId) return ctx.gvId;
-  try {
-    const res = await __v2Call('edu.giao_vien.getGVId', { user_id: ctx.userId }, 'GET', 6000);
-    if (res && res.ok && res.data) {
-      const raw = typeof res.data === 'object'
-        ? (res.data.gv_id || res.data.id || res.data.data || '')
-        : res.data;
-      const clean = String(raw || '').trim();
-      if (clean && clean !== '0') {
-        window.__autoGvId = clean;
-        return clean;
+  window.__v2GetCookie = function (name) {
+    try {
+      const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'));
+      return m ? decodeURIComponent(m[1]) : '';
+    } catch (_) { return ''; }
+  };
+
+  window.__v2ClearRamCache = function () {
+    try { if (window.__v2RamCache) window.__v2RamCache.clear(); } catch (_) {}
+  };
+
+  window.__v2Context = function () {
+    const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+      ? window.location.origin
+      : 'https://vnedu.vn';
+    const urlParams = new URLSearchParams((window.location && window.location.search) || '');
+    const namHoc = String(
+      window.app_nam_hoc ||
+      window.__autoNamHoc ||
+      urlParams.get('app_nam_hoc') ||
+      (window.Ext && Ext.Ajax && Ext.Ajax.extraParams && Ext.Ajax.extraParams.app_nam_hoc) ||
+      new Date().getFullYear()
+    ).trim();
+    const myToken = String(
+      window.__autoMyToken ||
+      window.my_token ||
+      urlParams.get('my_token') ||
+      window.__v2GetCookie('vnedu_csrf_token') ||
+      (window.Ext && Ext.Ajax && Ext.Ajax.extraParams && Ext.Ajax.extraParams.my_token) ||
+      ''
+    ).trim();
+    const userId = String(
+      window.__autoUserId ||
+      window.my_user_id ||
+      window.phpviet_user_id ||
+      urlParams.get('my_user_id') ||
+      ''
+    ).trim();
+    const gvId = String(window.phpviet_gv_id || window.__autoGvId || '').trim();
+    const truongId = String(
+      window.phpviet_site_id ||
+      window.truong_id ||
+      window.phpviet_truong_id ||
+      ''
+    ).trim();
+    const isAdmin = Number(window.phpviet_user_is_admin || 0) === 1;
+    const isAdminPhanHieu = Number(window.phpviet_user_is_admin_phan_hieu || 0) === 1;
+    const defaultHeaders = {};
+    try {
+      if (window.Ext && Ext.Ajax && Ext.Ajax.defaultHeaders) {
+        for (const k of Object.keys(Ext.Ajax.defaultHeaders)) {
+          const v = Ext.Ajax.defaultHeaders[k];
+          if (typeof v === 'string' && v) defaultHeaders[k] = v;
+        }
+      }
+    } catch (_) {}
+    return { origin, namHoc, myToken, userId, gvId, truongId, isAdmin, isAdminPhanHieu, defaultHeaders };
+  };
+
+  window.__v2Pool = async function (taskFns, concurrency) {
+    const limit = Math.max(1, concurrency || 4);
+    const results = new Array(taskFns.length);
+    let idx = 0;
+    const workers = Array.from({ length: Math.min(limit, taskFns.length) }, async () => {
+      while (idx < taskFns.length) {
+        const cur = idx++;
+        try {
+          results[cur] = await taskFns[cur]();
+        } catch (err) {
+          results[cur] = { ok: false, error: String(err && err.message ? err.message : err) };
+        }
+      }
+    });
+    await Promise.all(workers);
+    return results;
+  };
+
+  window.__v2Call = async function (callName, params, method, timeoutMs, opts) {
+    const ctx = window.__v2Context();
+    if (!ctx.origin || !ctx.origin.includes('vnedu.vn')) {
+      return { ok: false, error: 'Chưa mở trang vnEdu.vn' };
+    }
+    const usePost = (method || 'GET').toUpperCase() === 'POST';
+    const options = opts || {};
+    const force = options.force === true;
+    const ttlMs = typeof options.ttlMs === 'number' ? options.ttlMs : (usePost ? 0 : 60000);
+    const isMutation = options.mutation === true || (usePost && !options.cacheable);
+
+    if (isMutation) {
+      window.__v2ClearRamCache();
+    }
+
+    const q = new URLSearchParams();
+    q.set('call', callName);
+    if (ctx.namHoc) {
+      q.set('app_nam_hoc', ctx.namHoc);
+      q.set('nam_hoc', ctx.namHoc);
+    }
+    if (ctx.myToken) q.set('my_token', ctx.myToken);
+    const bodyParams = new URLSearchParams();
+    if (params && typeof params === 'object') {
+      for (const [k, v] of Object.entries(params)) {
+        if (v === undefined || v === null) continue;
+        if (usePost) bodyParams.set(k, String(v));
+        else q.set(k, String(v));
       }
     }
-  } catch (_) {}
-  return '';
-}
-
-function __v2ExtractList(resp) {
-  if (!resp || !resp.ok || !resp.data) return [];
-  const d = resp.data;
-  if (Array.isArray(d)) return d;
-  if (typeof d === 'object') {
-    const keys = ['aRoot', 'data', 'rows', 'items', 'list', 'result', 'records', 'ds'];
-    for (const k of keys) {
-      if (Array.isArray(d[k])) return d[k];
+    if (usePost) {
+      if (ctx.namHoc && !bodyParams.has('app_nam_hoc')) bodyParams.set('app_nam_hoc', ctx.namHoc);
+      if (ctx.namHoc && !bodyParams.has('nam_hoc')) bodyParams.set('nam_hoc', ctx.namHoc);
+      if (ctx.myToken && !bodyParams.has('my_token')) bodyParams.set('my_token', ctx.myToken);
     }
-    for (const containerKey of ['data', 'result']) {
-      const sub = d[containerKey];
-      if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
-        for (const k of keys) {
-          if (Array.isArray(sub[k])) return sub[k];
+    const url = `${ctx.origin}/v5/?${q.toString()}`;
+    const cacheKey = (!isMutation && ttlMs > 0)
+      ? `${usePost ? 'P' : 'G'}:${url}:${usePost ? bodyParams.toString() : ''}`
+      : '';
+
+    if (cacheKey && !force && window.__v2RamCache.has(cacheKey)) {
+      const hit = window.__v2RamCache.get(cacheKey);
+      if (hit && (Date.now() - hit.ts) < ttlMs) {
+        return hit.val;
+      }
+      window.__v2RamCache.delete(cacheKey);
+    }
+
+    const dedupeKey = !isMutation ? (cacheKey || url) : '';
+    if (dedupeKey && window.__v2Inflight[dedupeKey]) {
+      return window.__v2Inflight[dedupeKey];
+    }
+
+    const headers = Object.assign({ 'X-Requested-With': 'XMLHttpRequest' }, ctx.defaultHeaders);
+    if (usePost) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
+
+    const executeOnce = async () => {
+      const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      const timer = ac ? setTimeout(() => { try { ac.abort(); } catch (_) {} }, timeoutMs || 9000) : null;
+      try {
+        const resp = await fetch(url, {
+          method: usePost ? 'POST' : 'GET',
+          credentials: 'include',
+          headers,
+          body: usePost ? bodyParams.toString() : undefined,
+          signal: ac ? ac.signal : undefined,
+        });
+        const text = await resp.text();
+        const trimmed = text.trim();
+        if (/^<!doctype\s+html|^<html/i.test(trimmed) && /login|dang[\s_-]?nhap/i.test(trimmed.slice(0, 1500))) {
+          window.__v2ClearRamCache();
+          return { ok: false, status: resp.status, call: callName, sessionExpired: true, error: 'Phiên đăng nhập vnEdu đã hết hạn. Hãy mở tab vnEdu để đăng nhập lại.' };
+        }
+        let parsed = null;
+        try { parsed = JSON.parse(trimmed); } catch (_) { parsed = trimmed.slice(0, 600); }
+        const logicalFail = parsed && typeof parsed === 'object' && parsed.success === false && !Array.isArray(parsed.data) && !Array.isArray(parsed.aRoot);
+        return {
+          ok: resp.ok && !logicalFail,
+          status: resp.status,
+          call: callName,
+          data: parsed,
+          transient: resp.status >= 500 || resp.status === 429,
+          error: logicalFail ? String(parsed.msg || parsed.message || parsed.error || 'Yêu cầu bị từ chối') : '',
+        };
+      } catch (err) {
+        const isAbort = err && err.name === 'AbortError';
+        return {
+          ok: false,
+          call: callName,
+          transient: true,
+          error: isAbort ? `Quá thời gian phản hồi (${callName})` : String(err && err.message ? err.message : err),
+        };
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    };
+
+    const runFetch = (async () => {
+      try {
+        let out = await executeOnce();
+        // Thử lại 1 lần duy nhất cho lỗi mạng/5xx tạm thời ở lệnh đọc không thay đổi dữ liệu
+        if (!out.ok && out.transient && !out.sessionExpired && !isMutation) {
+          await new Promise(r => setTimeout(r, 300));
+          out = await executeOnce();
+        }
+        if (out.ok && cacheKey) {
+          if (window.__v2RamCache.size >= 60) {
+            const firstKey = window.__v2RamCache.keys().next().value;
+            if (firstKey) window.__v2RamCache.delete(firstKey);
+          }
+          window.__v2RamCache.set(cacheKey, { ts: Date.now(), val: out });
+        }
+        return out;
+      } finally {
+        if (dedupeKey && window.__v2Inflight) delete window.__v2Inflight[dedupeKey];
+      }
+    })();
+
+    if (dedupeKey) window.__v2Inflight[dedupeKey] = runFetch;
+    return runFetch;
+  };
+
+  window.__v2EnsureGvId = async function (ctx) {
+    if (ctx.gvId) return ctx.gvId;
+    try {
+      const res = await window.__v2Call('edu.giao_vien.getGVId', { user_id: ctx.userId }, 'GET', 6000, { ttlMs: 300000 });
+      if (res && res.ok && res.data) {
+        const raw = typeof res.data === 'object'
+          ? (res.data.gv_id || res.data.id || res.data.data || '')
+          : res.data;
+        const clean = String(raw || '').trim();
+        if (clean && clean !== '0') {
+          window.__autoGvId = clean;
+          return clean;
+        }
+      }
+    } catch (_) {}
+    return '';
+  };
+
+  window.__v2ExtractList = function (resp) {
+    if (!resp || !resp.ok || !resp.data) return [];
+    const d = resp.data;
+    if (Array.isArray(d)) return d;
+    if (typeof d === 'object') {
+      const keys = ['aRoot', 'data', 'rows', 'items', 'list', 'result', 'records', 'ds'];
+      for (const k of keys) {
+        if (Array.isArray(d[k])) return d[k];
+      }
+      for (const containerKey of ['data', 'result']) {
+        const sub = d[containerKey];
+        if (sub && typeof sub === 'object' && !Array.isArray(sub)) {
+          for (const k of keys) {
+            if (Array.isArray(sub[k])) return sub[k];
+          }
         }
       }
     }
-  }
-  return [];
+    return [];
+  };
 }
 ''';
 
@@ -221,8 +297,15 @@ function __v2ExtractList(resp) {
           'error': 'Bạn chưa đăng nhập vào hệ thống vnEdu. Hãy mở tab vnEdu trước.',
         };
       }
+      // Nạp lõi 1 lần mỗi phiên trang WebView; các lần gọi sau chỉ chạy đoạn bodyJs siêu nhẹ
+      final coreReady = await controller.evaluateJavascript(
+        source: 'window.__v2CoreVer === 4',
+      );
+      if (coreReady != true && coreReady?.toString() != 'true') {
+        await controller.evaluateJavascript(source: _coreBootstrapJs);
+      }
       final res = await controller.callAsyncJavaScript(
-        functionBody: '$_helperJs\n$bodyJs',
+        functionBody: bodyJs,
         arguments: args,
       );
       if (res == null) {
@@ -242,6 +325,15 @@ function __v2ExtractList(resp) {
     } catch (e) {
       return {'ok': false, 'error': e.toString()};
     }
+  }
+
+  /// Xóa bộ nhớ đệm RAM (khi đổi tài khoản hoặc đăng xuất)
+  static Future<void> clearRamCache(InAppWebViewController? controller) async {
+    try {
+      await controller?.evaluateJavascript(
+        source: 'window.__v2ClearRamCache && window.__v2ClearRamCache();',
+      );
+    } catch (_) {}
   }
 
   /// Tầng 2: Mở thẳng 1 chạm cửa sổ phân hệ vnEdu theo `open_class` đã xác thực từ `start_menu_data`
@@ -269,7 +361,6 @@ const maximizeActive = () => {
   }, 350);
 };
 try {
-  // Cách 1: Ưu tiên tìm MenuItem/Shortcut gốc trên vnEdu Desktop khớp open_class (mở mượt trong cửa sổ Desktop, giữ nguyên phiên)
   if (window.Ext && window.Ext.ComponentQuery && typeof window.Ext.ComponentQuery.query === 'function') {
     try {
       const items = window.Ext.ComponentQuery.query('menuitem') || [];
@@ -290,23 +381,20 @@ try {
       }
     } catch (_) {}
   }
-  // Cách 2: Nếu là phân hệ web app.* chưa có trong Start Menu, mở thẳng URL ?call=
   if (target.startsWith('app.')) {
-    const ctx = __v2Context();
+    const ctx = window.__v2Context();
     const qs = new URLSearchParams({ call: target, app_nam_hoc: ctx.namHoc });
     if (ctx.myToken) qs.set('my_token', ctx.myToken);
     window.location.href = `${ctx.origin}/v5/?${qs.toString()}`;
     return { ok: true, method: 'app_url_nav', openClass: target };
   }
 
-  // Cách 3: Nạp script ứng dụng vnEdu + Ext.require + createWindow / myDesktopApp.createWindow(inst)
   if (window.Ext) {
     if (typeof window.Ext.loadApplicationScript === 'function') {
       try { window.Ext.loadApplicationScript(target); } catch (_) {}
     }
     const tryInstantiate = () => {
       try {
-        // 3a: Thử qua myDesktopApp / app Desktop toàn cục
         const appRef = window.myDesktopApp || (window.MyDesktop && window.MyDesktop.app) || null;
         if (appRef && typeof appRef.getModule === 'function') {
           const mod = appRef.getModule(target);
@@ -317,7 +405,6 @@ try {
             return { ok: true, method: 'appRef.getModule', openClass: target };
           }
         }
-        // 3b: Tạo instance ExtJS và mở bằng createWindow / appRef.createWindow / show
         const inst = window.Ext.create(target, appRef ? { app: appRef } : {});
         if (inst) {
           if (typeof inst.createWindow === 'function') {
@@ -374,12 +461,15 @@ try {
     );
   }
 
-  /// 100% chỉ-đọc: Tự động nhận diện kép 5 chức vị thực trên vnEdu (20 API xác thực)
+  /// 100% chỉ-đọc: Nhận diện 5 chức vị thực trên vnEdu qua 7 API lõi (pool 4 luồng + RAM cache 60s)
   static Future<Map<String, dynamic>> detectVnEduRoles(
-    InAppWebViewController? controller,
-  ) {
-    return _runJs(controller, r'''
-const ctx = __v2Context();
+    InAppWebViewController? controller, {
+    bool force = false,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const ctx = window.__v2Context();
 function truthyFlag(resp, keys) {
   if (!resp || !resp.ok || resp.data === null || resp.data === undefined) return false;
   const d = resp.data;
@@ -393,31 +483,36 @@ function truthyFlag(resp, keys) {
   return false;
 }
 
-const gvId = await __v2EnsureGvId(ctx);
+const gvId = await window.__v2EnsureGvId(ctx);
+const opts = { force: !!force, ttlMs: 90000, cacheable: true };
 
-// Tinh gọn 7 API lõi song song (thay vì 20 API dư thừa) + đọc cây start_menu_data tại chỗ — nhanh gấp 3 lần & siêu nhẹ
 const [
   lopMonRes, lopCnRes,
   toBmRes, toPhoRes,
   bghCheckRes, bghListRes,
   adminSchoolRes,
-] = await Promise.all([
-  __v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId }, 'GET', 7000),
-  __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'POST', 7000),
-  __v2Call('edu.giao_vien.listToBoMonByTruong', {}, 'GET', 7000),
-  __v2Call('edu.giao_vien.getToPhoToBoMon', {}, 'GET', 7000),
-  __v2Call('edu.giao_vien.checkHieuPhoHieuTruong', { gv_id: gvId }, 'GET', 7000),
-  __v2Call('edu.giao_vien.getBanGiamHieu', {}, 'GET', 7000),
-  __v2Call('core.admin.getlistAdminSchool', {}, 'GET', 7000),
-]);
+] = await window.__v2Pool([
+  () => window.__v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'POST', 7000, opts),
+  () => window.__v2Call('edu.giao_vien.listToBoMonByTruong', {}, 'GET', 7000, opts),
+  () => window.__v2Call('edu.giao_vien.getToPhoToBoMon', {}, 'GET', 7000, opts),
+  () => window.__v2Call('edu.giao_vien.checkHieuPhoHieuTruong', { gv_id: gvId }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.giao_vien.getBanGiamHieu', {}, 'GET', 7000, opts),
+  () => window.__v2Call('core.admin.getlistAdminSchool', {}, 'GET', 7000, opts),
+], 4);
 
-const lopMon = __v2ExtractList(lopMonRes);
-const lopCn = __v2ExtractList(lopCnRes);
-const toBm = __v2ExtractList(toBmRes);
-const toPho = __v2ExtractList(toPhoRes);
-const bghList = __v2ExtractList(bghListRes);
-const adminList = __v2ExtractList(adminSchoolRes);
-const perms = [];
+const allRes = [lopMonRes, lopCnRes, toBmRes, toPhoRes, bghCheckRes, bghListRes, adminSchoolRes];
+const expired = allRes.find(r => r && r.sessionExpired);
+if (expired) {
+  return { ok: false, sessionExpired: true, error: expired.error };
+}
+
+const lopMon = window.__v2ExtractList(lopMonRes);
+const lopCn = window.__v2ExtractList(lopCnRes);
+const toBm = window.__v2ExtractList(toBmRes);
+const toPho = window.__v2ExtractList(toPhoRes);
+const bghList = window.__v2ExtractList(bghListRes);
+const adminList = window.__v2ExtractList(adminSchoolRes);
 
 const hasId = (list, keys, target) => !!target && list.some(it => keys.some(k => String((it && it[k]) || '') === String(target)));
 
@@ -433,7 +528,6 @@ const isAdmin =
   ctx.isAdmin || ctx.isAdminPhanHieu ||
   hasId(adminList, ['user_id', 'id', 'gv_id'], ctx.userId || gvId);
 
-// Bổ sung nhận diện từ cây start_menu_data đã nạp sẵn trên vnEdu Desktop (nếu có)
 let menuHasBgh = false, menuHasAdmin = false, menuHasGvcn = false, menuHasGvbm = false;
 try {
   const smTxt = window.start_menu_data ? JSON.stringify(window.start_menu_data) : '';
@@ -464,31 +558,31 @@ if (roles.length === 0 && (ctx.userId || gvId)) {
 }
 
 let recommendedTier = 'free';
-if (isAdmin || isBgh || isTtcm) recommendedTier = 'bgh';
-else if (isGvcn) recommendedTier = 'gvcn';
-else if (isGvbm) recommendedTier = 'gvbm';
+if (finalAdmin || finalBgh || finalTtcm) recommendedTier = 'bgh';
+else if (finalGvcn) recommendedTier = 'gvcn';
+else if (finalGvbm) recommendedTier = 'gvbm';
 
 const suggested = [];
 const addSug = (id) => { if (!suggested.includes(id)) suggested.push(id); };
-if (isBgh || isAdmin) {
+if (finalBgh || finalAdmin) {
   addSug('__native_bgh_dashboard');
   addSug('__native_tkb_builder');
   addSug('__native_exam_schedule');
   addSug('__native_report_builder');
   addSug('__native_free_periods');
 }
-if (isTtcm) {
+if (finalTtcm) {
   addSug('__native_giao_an');
   addSug('__native_bgh_dashboard');
   addSug('__native_report_builder');
 }
-if (isGvcn) {
+if (finalGvcn) {
   addSug('__native_diem_danh');
   addSug('__native_gvcn_hub');
   addSug('__native_lop_va_anh');
   addSug('__native_student_count');
 }
-if (isGvbm) {
+if (finalGvbm) {
   addSug('__native_so_diem_gv');
   addSug('__native_gvbm_hub');
   addSug('__native_kyso_sdth');
@@ -500,60 +594,71 @@ const lopCnNames = lopCn.map(l => String(l.ten || l.ten_lop || l.name || '').tri
 
 return {
   ok: true, namHoc: ctx.namHoc, userId: ctx.userId, gvId, truongId: ctx.truongId,
-  isAdmin, isBgh, isTtcm, isGvcn, isGvbm,
+  isAdmin: finalAdmin, isBgh: finalBgh, isTtcm: finalTtcm, isGvcn: finalGvcn, isGvbm: finalGvbm,
   roles, shortRoles, recommendedTier,
   suggestedFeatureIds: suggested.slice(0, 8),
   lopMonCount: lopMon.length, lopCnCount: lopCn.length, lopCnNames,
-  permissionsCount: perms.length,
 };
-''');
+''',
+      args: {'force': force},
+    );
   }
 
   /// FREE: Hồ sơ nhân sự cá nhân xác thực (100% chỉ-đọc)
   static Future<Map<String, dynamic>> fetchTeacherProfile(
-    InAppWebViewController? controller,
-  ) {
-    return _runJs(controller, r'''
-const ctx = __v2Context();
-const gvId = await __v2EnsureGvId(ctx);
-const hsRes = await __v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: gvId, user_id: ctx.userId });
+    InAppWebViewController? controller, {
+    bool force = false,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const ctx = window.__v2Context();
+const gvId = await window.__v2EnsureGvId(ctx);
+const hsRes = await window.__v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: gvId, user_id: ctx.userId }, 'GET', 9000, { force: !!force, ttlMs: 120000 });
+if (hsRes.sessionExpired) return { ok: false, sessionExpired: true, error: hsRes.error };
 return {
   ok: hsRes.ok,
   hoSoGv: (hsRes && hsRes.data && typeof hsRes.data === 'object') ? hsRes.data : {},
   error: hsRes.error || '',
 };
-''');
+''',
+      args: {'force': force},
+    );
   }
 
-  /// GVBM: Cảnh báo thiếu điểm, Lớp/Môn dạy, Học bạ môn phụ & Quyền KHCN (100% chỉ-đọc, 100% API xác thực)
+  /// GVBM: Cảnh báo thiếu điểm, Lớp/Môn dạy, Học bạ môn phụ & Quyền KHCN (pool 4 luồng + RAM cache)
   static Future<Map<String, dynamic>> fetchGvbmGradeAudit(
     InAppWebViewController? controller, {
     int hocKy = 1,
+    bool force = false,
   }) {
     return _runJs(
       controller,
       r'''
-const ctx = __v2Context();
-const gvId = await __v2EnsureGvId(ctx);
-const [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes] = await Promise.all([
-  __v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId, hoc_ky: hocKy }),
-  __v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: gvId, hoc_ky: hocKy }),
-  __v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: gvId, hoc_ky: hocKy }),
-  __v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: gvId, hoc_ky: hocKy }),
-  __v2Call('edu.khcn.checkRole', { gv_id: gvId }),
-]);
+const ctx = window.__v2Context();
+const gvId = await window.__v2EnsureGvId(ctx);
+const opts = { force: !!force, ttlMs: 60000 };
+const [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes] = await window.__v2Pool([
+  () => window.__v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId, hoc_ky: hocKy }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: gvId, hoc_ky: hocKy }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: gvId, hoc_ky: hocKy }, 'GET', 9000, opts),
+  () => window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: gvId, hoc_ky: hocKy }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.khcn.checkRole', { gv_id: gvId }, 'GET', 7000, opts),
+], 4);
+const expired = [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes].find(r => r && r.sessionExpired);
+if (expired) return { ok: false, sessionExpired: true, error: expired.error };
 return {
   ok: true,
   hocKy,
   namHoc: ctx.namHoc,
-  lopMon: __v2ExtractList(lopMonRes).slice(0, 40),
-  thieuDiemHs: __v2ExtractList(thieuHsRes).slice(0, 60),
-  gsDiemGv: __v2ExtractList(gsGvRes).slice(0, 40),
-  hocBaMonPhu: __v2ExtractList(hbMonRes).slice(0, 50),
+  lopMon: window.__v2ExtractList(lopMonRes).slice(0, 40),
+  thieuDiemHs: window.__v2ExtractList(thieuHsRes).slice(0, 60),
+  gsDiemGv: window.__v2ExtractList(gsGvRes).slice(0, 40),
+  hocBaMonPhu: window.__v2ExtractList(hbMonRes).slice(0, 50),
   khcnRole: khcnRoleRes.data,
 };
 ''',
-      args: {'hocKy': hocKy},
+      args: {'hocKy': hocKy, 'force': force},
     );
   }
 
@@ -571,61 +676,70 @@ return {
 const callName = mode === 'gvcn'
   ? 'phpviet_truong.sll_gvcn_dot_xuat'
   : 'phpviet_truong.sll_gvbm_dot_xuat';
-const res = await __v2Call(callName, {
+const res = await window.__v2Call(callName, {
   lop_id: lopId,
   hoc_sinh_ids: hocSinhIds,
   noi_dung: content,
   content: content,
-}, 'POST');
+}, 'POST', 10000, { mutation: true });
 return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
 ''',
       args: {'mode': mode, 'lopId': lopId, 'content': content, 'hocSinhIds': hocSinhIds},
     );
   }
 
-  /// GVCN: Tải lớp chủ nhiệm, danh sách HS, gom NX GVBM, Khen thưởng/Kỷ luật, Bán trú & Sức khỏe (100% API xác thực)
+  /// GVCN: Tải lớp chủ nhiệm, danh sách HS, gom NX GVBM, Khen thưởng/Kỷ luật, Bán trú & Sức khỏe
   static Future<Map<String, dynamic>> fetchGvcnHomeroomData(
     InAppWebViewController? controller, {
     int hocKy = 1,
+    String? selectedLopId,
+    bool force = false,
   }) {
     return _runJs(
       controller,
       r'''
-const ctx = __v2Context();
-const gvId = await __v2EnsureGvId(ctx);
-let lopCnRes = await __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'POST');
-let lopCnList = __v2ExtractList(lopCnRes);
+const ctx = window.__v2Context();
+const gvId = await window.__v2EnsureGvId(ctx);
+const opts = { force: !!force, ttlMs: 60000, cacheable: true };
+let lopCnRes = await window.__v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'POST', 8000, opts);
+if (lopCnRes && lopCnRes.sessionExpired) return { ok: false, sessionExpired: true, error: lopCnRes.error };
+let lopCnList = window.__v2ExtractList(lopCnRes);
 if (lopCnList.length === 0) {
-  lopCnRes = await __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'GET');
-  lopCnList = __v2ExtractList(lopCnRes);
+  lopCnRes = await window.__v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'GET', 8000, opts);
+  lopCnList = window.__v2ExtractList(lopCnRes);
 }
-const firstLop = lopCnList[0] || {};
-const lopId = String(firstLop.id || firstLop.lop_id || firstLop.lop_hoc_id || '');
+const targetId = String(selectedLopId || '').trim();
+const activeLop = (targetId
+  ? lopCnList.find(l => String(l.id || l.lop_id || l.lop_hoc_id || '') === targetId)
+  : null) || lopCnList[0] || {};
+const lopId = String(activeLop.id || activeLop.lop_id || activeLop.lop_hoc_id || '');
 let students = [], nxGvbm = [], khenThuong = [], kyLuat = [], banTru = [], sucKhoe = [];
 if (lopId) {
-  const [hsRes, nxRes, ktRes, klRes, btRes, skRes] = await Promise.all([
-    __v2Call('edu.hoc_sinh.getHocSinh', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy, limit: 80 }),
-    __v2Call('edu.so_hoc_ba.getNxGvTbm', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }),
-    __v2Call('edu.khen_thuong.getLopHocTheoQuyen', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }),
-    __v2Call('edu.ky_luat.getLopHocTheoQuyen', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }),
-    __v2Call('edu.hoc_sinh.getListHocBanTru', { lop_id: lopId, lop_hoc_id: lopId }),
-    __v2Call('edu.hoc_sinh.getLatestSucKhoe', { lop_id: lopId, lop_hoc_id: lopId }),
-  ]);
-  students = __v2ExtractList(hsRes).slice(0, 80);
-  nxGvbm = __v2ExtractList(nxRes).slice(0, 80);
-  khenThuong = __v2ExtractList(ktRes).slice(0, 50);
-  kyLuat = __v2ExtractList(klRes).slice(0, 50);
-  banTru = __v2ExtractList(btRes).slice(0, 80);
-  sucKhoe = __v2ExtractList(skRes).slice(0, 80);
+  const [hsRes, nxRes, ktRes, klRes, btRes, skRes] = await window.__v2Pool([
+    () => window.__v2Call('edu.hoc_sinh.getHocSinh', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy, limit: 80 }, 'GET', 9000, opts),
+    () => window.__v2Call('edu.so_hoc_ba.getNxGvTbm', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }, 'GET', 9000, opts),
+    () => window.__v2Call('edu.khen_thuong.getLopHocTheoQuyen', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }, 'GET', 9000, opts),
+    () => window.__v2Call('edu.ky_luat.getLopHocTheoQuyen', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }, 'GET', 9000, opts),
+    () => window.__v2Call('edu.hoc_sinh.getListHocBanTru', { lop_id: lopId, lop_hoc_id: lopId }, 'GET', 9000, opts),
+    () => window.__v2Call('edu.hoc_sinh.getLatestSucKhoe', { lop_id: lopId, lop_hoc_id: lopId }, 'GET', 9000, opts),
+  ], 4);
+  const expired = [hsRes, nxRes, ktRes, klRes, btRes, skRes].find(r => r && r.sessionExpired);
+  if (expired) return { ok: false, sessionExpired: true, error: expired.error };
+  students = window.__v2ExtractList(hsRes).slice(0, 80);
+  nxGvbm = window.__v2ExtractList(nxRes).slice(0, 80);
+  khenThuong = window.__v2ExtractList(ktRes).slice(0, 50);
+  kyLuat = window.__v2ExtractList(klRes).slice(0, 50);
+  banTru = window.__v2ExtractList(btRes).slice(0, 80);
+  sucKhoe = window.__v2ExtractList(skRes).slice(0, 80);
 }
 return {
   ok: true, hocKy, lopCnList: lopCnList.slice(0, 10),
   activeLopId: lopId,
-  activeLopName: String(firstLop.ten || firstLop.ten_lop || firstLop.name || ''),
+  activeLopName: String(activeLop.ten || activeLop.ten_lop || activeLop.name || ''),
   students, nxGvbm, khenThuong, kyLuat, banTru, sucKhoe,
 };
 ''',
-      args: {'hocKy': hocKy},
+      args: {'hocKy': hocKy, 'selectedLopId': selectedLopId ?? '', 'force': force},
     );
   }
 
@@ -642,17 +756,17 @@ return {
     return _runJs(
       controller,
       r'''
-const hkRes = await __v2Call('edu.so_hanh_kiem.save', {
+const hkRes = await window.__v2Call('edu.so_hanh_kiem.save', {
   lop_id: lopId, hoc_sinh_id: hocSinhId, hoc_ky: hocKy, hanh_kiem: hanhKiem, ren_luyen: hanhKiem,
-}, 'POST');
-const nxRes = await __v2Call('edu.gvcn_nhan_xet.save', {
+}, 'POST', 10000, { mutation: true });
+const nxRes = await window.__v2Call('edu.gvcn_nhan_xet.save', {
   lop_id: lopId, hoc_sinh_id: hocSinhId, hoc_ky: hocKy, nhan_xet: nhanXet,
-}, 'POST');
+}, 'POST', 10000, { mutation: true });
 let hbRes = null;
 if (ghiHocBa) {
-  hbRes = await __v2Call('edu.so_hoc_ba.saveVNEN_GHIHB', {
+  hbRes = await window.__v2Call('edu.so_hoc_ba.saveVNEN_GHIHB', {
     lop_id: lopId, hoc_sinh_id: hocSinhId, hoc_ky: hocKy, nhan_xet: nhanXet,
-  }, 'POST');
+  }, 'POST', 10000, { mutation: true });
 }
 return { ok: hkRes.ok || nxRes.ok, hkOk: hkRes.ok, nxOk: nxRes.ok, hbOk: hbRes ? hbRes.ok : null };
 ''',
@@ -663,46 +777,50 @@ return { ok: hkRes.ok || nxRes.ok, hkOk: hkRes.ok, nxOk: nxRes.ok, hbOk: hbRes ?
     );
   }
 
-  /// BGH & Tổ CM: Toàn bộ dữ liệu giám sát trường, tổ CM, phê duyệt SCN, PCGD & TT25 (100% API xác thực)
+  /// BGH & Tổ CM: Giám sát trường, tổ CM, phê duyệt SCN, PCGD & TT25 (pool 4 luồng chống nghẽn + RAM cache)
   static Future<Map<String, dynamic>> fetchBghSchoolDashboard(
     InAppWebViewController? controller, {
     int hocKy = 1,
+    bool force = false,
   }) {
     return _runJs(
       controller,
       r'''
-const ctx = __v2Context();
-const gvId = await __v2EnsureGvId(ctx);
+const ctx = window.__v2Context();
+const gvId = await window.__v2EnsureGvId(ctx);
+const opts = { force: !!force, ttlMs: 60000 };
 const [
   tkDiemRes, gsGvRes, gaHtRes, gaTtRes, dsGvTbmRes,
   lbgToRes, scnRes, pcgdRes, tt25Res, kcRes
-] = await Promise.all([
-  __v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy }),
-  __v2Call('edu.so_diem_report.getGSDiemGV', { hoc_ky: hocKy }),
-  __v2Call('edu.gadt.tongquanht', { hoc_ky: hocKy }),
-  __v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, gv_id: gvId }),
-  __v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, gv_id: gvId }),
-  __v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: gvId }),
-  __v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy }),
-  __v2Call('edu.pcgd.getList', { start: 0, limit: 50 }),
-  __v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', {}),
-  __v2Call('app.kyso.serv.file.checkKetChuyen', { hoc_ky: hocKy }),
-]);
+] = await window.__v2Pool([
+  () => window.__v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { hoc_ky: hocKy }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.gadt.tongquanht', { hoc_ky: hocKy }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, gv_id: gvId }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, gv_id: gvId }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: gvId }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy }, 'GET', 9000, opts),
+  () => window.__v2Call('edu.pcgd.getList', { start: 0, limit: 50 }, 'GET', 9000, opts),
+  () => window.__v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', {}, 'GET', 9000, opts),
+  () => window.__v2Call('app.kyso.serv.file.checkKetChuyen', { hoc_ky: hocKy }, 'GET', 9000, opts),
+], 4);
+const expired = [tkDiemRes, gsGvRes, gaHtRes, gaTtRes, dsGvTbmRes, lbgToRes, scnRes, pcgdRes, tt25Res, kcRes].find(r => r && r.sessionExpired);
+if (expired) return { ok: false, sessionExpired: true, error: expired.error };
 return {
   ok: true, hocKy,
-  tkNhapDiem: __v2ExtractList(tkDiemRes).slice(0, 60),
-  gsDiemGv: __v2ExtractList(gsGvRes).slice(0, 60),
+  tkNhapDiem: window.__v2ExtractList(tkDiemRes).slice(0, 60),
+  gsDiemGv: window.__v2ExtractList(gsGvRes).slice(0, 60),
   gadtHt: gaHtRes.data,
-  tongQuanTt: __v2ExtractList(gaTtRes).slice(0, 50),
-  dsGvTbm: __v2ExtractList(dsGvTbmRes).slice(0, 50),
-  lbgUyQuyenTo: __v2ExtractList(lbgToRes).slice(0, 40),
-  pheDuyetScn: __v2ExtractList(scnRes).slice(0, 40),
-  pcgd: __v2ExtractList(pcgdRes).slice(0, 50),
+  tongQuanTt: window.__v2ExtractList(gaTtRes).slice(0, 50),
+  dsGvTbm: window.__v2ExtractList(dsGvTbmRes).slice(0, 50),
+  lbgUyQuyenTo: window.__v2ExtractList(lbgToRes).slice(0, 40),
+  pheDuyetScn: window.__v2ExtractList(scnRes).slice(0, 40),
+  pcgd: window.__v2ExtractList(pcgdRes).slice(0, 50),
   tt25: tt25Res.data,
   ketChuyen: kcRes.data,
 };
 ''',
-      args: {'hocKy': hocKy},
+      args: {'hocKy': hocKy, 'force': force},
     );
   }
 
@@ -721,7 +839,7 @@ const payload = { id, ghi_chu: note, y_kien: note, trang_thai: 1, status: 1 };
 if (type === 'doi_ten') callName = 'edu.doi_ten_hoc_sinh.saveTrangthaiDoitenHs';
 else if (type === 'gadt') callName = 'edu.gadt.doReview';
 else if (type === 'khcn') callName = 'edu.khcn.doReview';
-const res = await __v2Call(callName, payload, 'POST');
+const res = await window.__v2Call(callName, payload, 'POST', 10000, { mutation: true });
 return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
 ''',
       args: {'type': type, 'id': id, 'note': note},
@@ -746,7 +864,7 @@ if (target === 'diem_danh') {
 } else if (target === 'hanh_kiem') {
   callName = 'edu.khoa_so_hanh_kiem.saveKhoa';
 }
-const res = await __v2Call(callName, payload, 'POST');
+const res = await window.__v2Call(callName, payload, 'POST', 10000, { mutation: true });
 return { ok: res.ok, call: callName, status: res.status, data: res.data, error: res.error || '' };
 ''',
       args: {'target': target, 'lock': lock, 'hocKy': hocKy},
@@ -757,14 +875,16 @@ return { ok: res.ok, call: callName, status: res.status, data: res.data, error: 
   static Future<Map<String, dynamic>> fetchActivityLogs(
     InAppWebViewController? controller, {
     String keyword = '',
+    bool force = false,
   }) {
     return _runJs(
       controller,
       r'''
-const res = await __v2Call('edu.activity_log.searchResult', { keyword, start: 0, limit: 40 });
-return { ok: res.ok, logs: __v2ExtractList(res).slice(0, 40), error: res.error || '' };
+const res = await window.__v2Call('edu.activity_log.searchResult', { keyword, start: 0, limit: 40 }, 'GET', 9000, { force: !!force, ttlMs: 30000 });
+if (res.sessionExpired) return { ok: false, sessionExpired: true, error: res.error };
+return { ok: res.ok, logs: window.__v2ExtractList(res).slice(0, 40), error: res.error || '' };
 ''',
-      args: {'keyword': keyword},
+      args: {'keyword': keyword, 'force': force},
     );
   }
 
@@ -776,7 +896,7 @@ return { ok: res.ok, logs: __v2ExtractList(res).slice(0, 40), error: res.error |
     return _runJs(
       controller,
       r'''
-const res = await __v2Call('edu.support.restoreHSDeletedOfSchool', { hoc_sinh_id: hocSinhId, id: hocSinhId }, 'POST');
+const res = await window.__v2Call('edu.support.restoreHSDeletedOfSchool', { hoc_sinh_id: hocSinhId, id: hocSinhId }, 'POST', 10000, { mutation: true });
 return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' };
 ''',
       args: {'hocSinhId': hocSinhId},
@@ -791,7 +911,7 @@ return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' 
     return _runJs(
       controller,
       r'''
-const res = await __v2Call('app.csdl.service.queue_push_request_to_moet.push', { type: moduleType, module: moduleType }, 'POST');
+const res = await window.__v2Call('app.csdl.service.queue_push_request_to_moet.push', { type: moduleType, module: moduleType }, 'POST', 10000, { mutation: true });
 return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' };
 ''',
       args: {'moduleType': moduleType},

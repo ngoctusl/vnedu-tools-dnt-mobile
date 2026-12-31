@@ -2343,18 +2343,24 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           await safeStep({'action': 'REFRESH_LOGIN_INFO'}, 12);
         }
       }
-      await Future.delayed(const Duration(milliseconds: 300));
-      await safeStep(
-          {'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 20);
-      await Future.delayed(Duration(milliseconds: silent ? 450 : 200));
-      await safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20);
-      await Future.delayed(Duration(milliseconds: silent ? 450 : 200));
-      // Nếu bật tự động ký SĐB: kiểm tra và ký ngay các tiết đã hoàn thành theo giờ dạy
-      await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 35);
-      await Future.delayed(Duration(milliseconds: silent ? 300 : 150));
-      // Kiểm tra trạng thái BGH duyệt LBG & tuần chưa kết chuyển ngay khi đồng bộ (không cần chờ mở Tiện ích)
-      await safeStep({'action': 'CHECK_LBG_APPROVAL_STATUS', 'options': {}}, 25);
-      await Future.delayed(Duration(milliseconds: silent ? 300 : 150));
+      if (silent) {
+        await Future.delayed(const Duration(milliseconds: 300));
+        await safeStep({'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 20);
+        await Future.delayed(const Duration(milliseconds: 350));
+        await safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20);
+        await Future.delayed(const Duration(milliseconds: 350));
+        await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 35);
+        await Future.delayed(const Duration(milliseconds: 250));
+        await safeStep({'action': 'CHECK_LBG_APPROVAL_STATUS', 'options': {}}, 25);
+      } else {
+        // Đồng bộ chủ động: chạy song song 3 lệnh đọc nhẹ độc lập giúp giảm ~50% thời gian chờ
+        await Future.wait([
+          safeStep({'action': 'SYNC_UPGA_FROM_LBG', 'hocKy': _dashboardData.hocKy}, 20),
+          safeStep({'action': 'REFRESH_UNSIGNED_ALERTS'}, 20),
+          safeStep({'action': 'CHECK_LBG_APPROVAL_STATUS', 'options': {}}, 25),
+        ]);
+        await safeStep({'action': 'TRIGGER_SILENT_AUTO_SIGN'}, 35);
+      }
 
       if (_bellSettings.autoSyncKySoSdbEnabled) {
         try {
@@ -3005,7 +3011,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       _roleDetectRunning = true;
     }
     try {
-      final res = await VnEduV2ApiService.detectVnEduRoles(_bridge.pageController);
+      final res = await VnEduV2ApiService.detectVnEduRoles(_bridge.pageController, force: force);
       if (res['ok'] == true) {
         _hasAutoDetectedRolesThisSession = true;
         if (mounted) {

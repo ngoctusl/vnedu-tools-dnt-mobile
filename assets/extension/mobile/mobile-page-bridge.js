@@ -2,6 +2,16 @@
   if (window.__dntMobilePageBridgeReady) return;
   window.__dntMobilePageBridgeReady = true;
 
+  const __dntNativeFetch = window.fetch.bind(window);
+  const fetch = function (input, init) {
+    if (init && init.signal) return __dntNativeFetch(input, init);
+    if (typeof AbortController === 'undefined') return __dntNativeFetch(input, init);
+    const ac = new AbortController();
+    const t = setTimeout(() => { try { ac.abort(); } catch (_) {} }, 15000);
+    const opts = Object.assign({}, init || {}, { signal: ac.signal });
+    return __dntNativeFetch(input, opts).finally(() => clearTimeout(t));
+  };
+
   function normVn(s) {
     return String(s || '')
       .normalize('NFD')
