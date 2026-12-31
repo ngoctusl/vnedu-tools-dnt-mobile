@@ -3,20 +3,24 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../services/vnedu_v2_api_service.dart';
 
-/// Trung tâm Điều hành BGH & Quản trị 2.0 (Gói BGH):
-/// - Tab 1: Giám sát tiến độ nhập điểm & duyệt giáo án toàn trường
-/// - Tab 2: Phê duyệt nhanh Sổ chủ nhiệm & Đổi tên học sinh
-/// - Tab 3: Công tắc Khóa/Mở sổ nhanh, Nhật ký hệ thống & Khôi phục HS lỡ xóa
+/// Trung tâm Điều hành BGH & Tổ CM 2.0 (Gói BGH — gộp chung Tổ trưởng/Tổ phó & BGH/Admin trường):
+/// - Tab 1: Giám sát nhập điểm toàn trường
+/// - Tab 2: Tổ CM (TT/TP): Tiến độ duyệt GA tổ, KHCN tổ, LBG tổ & HSG
+/// - Tab 3: Phê duyệt nhanh BGH (Sổ chủ nhiệm, Đổi tên HS)
+/// - Tab 4: Nghỉ phép nhân sự (nối Dạy thay), Kỳ thi/Thi lại & Đồng bộ MOET/TT25
+/// - Tab 5: Công tắc Khóa/Mở sổ nhanh, Nhật ký hệ thống & Khôi phục HS lỡ xóa
 class BghDashboardScreen extends StatefulWidget {
   final int openTrigger;
   final InAppWebViewController? Function() getWebController;
   final VoidCallback onOpenVnEduWeb;
+  final VoidCallback? onOpenSubstituteSearch;
 
   const BghDashboardScreen({
     super.key,
     required this.openTrigger,
     required this.getWebController,
     required this.onOpenVnEduWeb,
+    this.onOpenSubstituteSearch,
   });
 
   @override
@@ -28,6 +32,8 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   late final TabController _tabCtrl;
   int _hocKy = 1;
   bool _loading = false;
+  bool _loadingTtcm = false;
+  bool _loadingExt = false;
   bool _busyAction = false;
   String? _error;
 
@@ -37,13 +43,25 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   List<Map<String, dynamic>> _doiTenHs = [];
   List<Map<String, dynamic>> _activityLogs = [];
 
+  // TTCM
+  List<Map<String, dynamic>> _tongQuanTt = [];
+  List<Map<String, dynamic>> _khcnTo = [];
+  List<Map<String, dynamic>> _lbgUyQuyenTo = [];
+  List<Map<String, dynamic>> _hsgList = [];
+
+  // BGH extended
+  List<Map<String, dynamic>> _nghiPhep = [];
+  List<Map<String, dynamic>> _kyThi = [];
+  List<Map<String, dynamic>> _thiLai = [];
+  List<Map<String, dynamic>> _pcgd = [];
+
   final TextEditingController _logSearchCtrl = TextEditingController();
   final TextEditingController _restoreHsIdCtrl = TextEditingController();
 
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 5, vsync: this);
   }
 
   @override
@@ -66,10 +84,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
 
   List<Map<String, dynamic>> _asMaps(dynamic raw) {
     if (raw is! List) return [];
-    return raw
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
   Future<void> _loadDashboard() async {
@@ -98,19 +113,49 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     });
   }
 
-  Future<void> _copyMissingSummary() async {
-    final lines = <String>[
-      'BÁO CÁO GIÁM SÁT NHẬP ĐIỂM HK$_hocKy (${_gsDiemGv.length} mục):',
-    ];
-    for (final row in _gsDiemGv.take(30)) {
-      final gv = (row['ho_ten'] ?? row['ten_gv'] ?? row['ten_lop'] ?? 'GV').toString();
-      final detail = (row['ten_mon'] ?? row['ty_le'] ?? row['ghi_chu'] ?? '').toString();
-      lines.add('- $gv${detail.isNotEmpty ? ': $detail' : ''}');
+  Future<void> _loadTtcm() async {
+    setState(() => _loadingTtcm = true);
+    final res = await VnEduV2ApiService.fetchTtcmOverview(
+      widget.getWebController(),
+      hocKy: _hocKy,
+    );
+    if (!mounted) return;
+    setState(() {
+      _loadingTtcm = false;
+      _tongQuanTt = _asMaps(res['tongQuanTt']);
+      _khcnTo = _asMaps(res['khcnTo']);
+      _lbgUyQuyenTo = _asMaps(res['lbgUyQuyenTo']);
+      _hsgList = _asMaps(res['hsgList']);
+    });
+  }
+
+  Future<void> _loadBghExtended() async {
+    setState(() => _loadingExt = true);
+    final res = await VnEduV2ApiService.fetchBghExtended(
+      widget.getWebController(),
+      hocKy: _hocKy,
+    );
+    if (!mounted) return;
+    setState(() {
+      _loadingExt = false;
+      _nghiPhep = _asMaps(res['nghiPhep']);
+      _kyThi = _asMaps(res['kyThi']);
+      _thiLai = _asMaps(res['thiLai']);
+      _pcgd = _asMaps(res['pcgd']);
+    });
+  }
+
+  Future<void> _copyListZalo(String header, List<Map<String, dynamic>> rows) async {
+    final lines = <String>['$header (${rows.length} mục):'];
+    for (final row in rows.take(30)) {
+      final name = (row['ho_ten'] ?? row['ten_gv'] ?? row['ten_lop'] ?? row['ten'] ?? 'Mục').toString();
+      final detail = (row['ten_mon'] ?? row['ty_le'] ?? row['trang_thai'] ?? row['ghi_chu'] ?? '').toString();
+      lines.add('- $name${detail.isNotEmpty ? ': $detail' : ''}');
     }
     await Clipboard.setData(ClipboardData(text: lines.join('\n')));
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Đã copy danh sách nhắc nhập điểm để dán vào Zalo!')),
+      const SnackBar(content: Text('Đã copy danh sách để dán vào nhóm Zalo!')),
     );
   }
 
@@ -118,7 +163,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Xác nhận phê duyệt BGH'),
+        title: const Text('Xác nhận phê duyệt'),
         content: Text('Phê duyệt "$label" trên hệ thống vnEdu?'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
@@ -146,21 +191,48 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     );
   }
 
+  Future<void> _confirmPushMoet(String modType, String label) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Đồng bộ CSDL ngành ($label)'),
+        content: Text('Đẩy dữ liệu $label lên hàng đợi đồng bộ CSDL ngành (MOET)?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Đẩy ngay')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() => _busyAction = true);
+    final res = await VnEduV2ApiService.pushMoetSync(
+      widget.getWebController(),
+      moduleType: modType,
+    );
+    if (!mounted) return;
+    setState(() => _busyAction = false);
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          res['ok'] == true
+              ? 'Đã đưa yêu cầu đồng bộ $label vào hàng đợi MOET.'
+              : 'Đồng bộ chưa thành công: ${res['error'] ?? res['status']}',
+        ),
+      ),
+    );
+  }
+
   Future<void> _confirmToggleLock(String target, String label, bool lock) async {
     final actionText = lock ? 'KHÓA' : 'MỞ KHÓA';
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text('Xác nhận $actionText $label'),
-        content: Text(
-          'Bạn chắc chắn muốn $actionText $label (HK $_hocKy) cho toàn trường trên vnEdu?',
-        ),
+        content: Text('Bạn chắc chắn muốn $actionText $label (HK $_hocKy) cho toàn trường trên vnEdu?'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
           FilledButton(
-            style: FilledButton.styleFrom(
-              backgroundColor: lock ? Colors.red : Colors.green,
-            ),
+            style: FilledButton.styleFrom(backgroundColor: lock ? Colors.red : Colors.green),
             onPressed: () => Navigator.pop(ctx, true),
             child: Text(actionText),
           ),
@@ -168,7 +240,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
       ),
     );
     if (ok != true || !mounted) return;
-
     setState(() => _busyAction = true);
     final res = await VnEduV2ApiService.toggleSchoolLock(
       widget.getWebController(),
@@ -252,13 +323,17 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
           color: isDark ? const Color(0xFF1F1A10) : Colors.white,
           child: TabBar(
             controller: _tabCtrl,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             labelColor: accent,
             indicatorColor: accent,
-            labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
             tabs: const [
-              Tab(icon: Icon(Icons.dashboard_rounded, size: 18), text: 'Giám sát'),
-              Tab(icon: Icon(Icons.verified_rounded, size: 18), text: 'Phê duyệt'),
-              Tab(icon: Icon(Icons.admin_panel_settings_rounded, size: 18), text: 'Khóa sổ & Log'),
+              Tab(icon: Icon(Icons.dashboard_rounded, size: 17), text: 'Giám sát'),
+              Tab(icon: Icon(Icons.groups_2_rounded, size: 17), text: 'Tổ CM'),
+              Tab(icon: Icon(Icons.verified_rounded, size: 17), text: 'Phê duyệt'),
+              Tab(icon: Icon(Icons.event_busy_rounded, size: 17), text: 'Nhân sự & Thi'),
+              Tab(icon: Icon(Icons.admin_panel_settings_rounded, size: 17), text: 'Khóa sổ'),
             ],
           ),
         ),
@@ -267,7 +342,9 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             controller: _tabCtrl,
             children: [
               _buildMonitorTab(cs, isDark, accent),
+              _buildTtcmTab(cs, isDark, accent),
               _buildApprovalTab(cs, isDark, accent),
+              _buildHrExamMoetTab(cs, isDark, accent),
               _buildAdminControlTab(cs, isDark, accent),
             ],
           ),
@@ -292,10 +369,8 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                     Icon(Icons.workspace_premium_rounded, color: accent),
                     const SizedBox(width: 8),
                     const Expanded(
-                      child: Text(
-                        'Giám sát toàn trường (Chỉ đọc)',
-                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                      ),
+                      child: Text('Giám sát toàn trường (Chỉ đọc)',
+                          style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
                     ),
                     DropdownButton<int>(
                       value: _hocKy,
@@ -324,10 +399,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                               )
                             : const Icon(Icons.sync_rounded, size: 18),
                         label: Text(_loading ? 'Đang tổng hợp...' : 'Tải báo cáo trường'),
@@ -335,11 +407,10 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                     ),
                     const SizedBox(width: 8),
                     OutlinedButton.icon(
-                      onPressed: _gsDiemGv.isEmpty ? widget.onOpenVnEduWeb : _copyMissingSummary,
-                      icon: Icon(
-                        _gsDiemGv.isEmpty ? Icons.public_rounded : Icons.copy_rounded,
-                        size: 16,
-                      ),
+                      onPressed: _gsDiemGv.isEmpty
+                          ? widget.onOpenVnEduWeb
+                          : () => _copyListZalo('BÁO CÁO NHẬP ĐIỂM HK$_hocKy', _gsDiemGv),
+                      icon: Icon(_gsDiemGv.isEmpty ? Icons.public_rounded : Icons.copy_rounded, size: 16),
                       label: Text(_gsDiemGv.isEmpty ? 'vnEdu' : 'Copy Zalo'),
                     ),
                   ],
@@ -367,7 +438,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
           const Padding(
             padding: EdgeInsets.all(24),
             child: Text(
-              'Bấm "Tải báo cáo trường" khi đăng nhập bằng tài khoản BGH / Admin trường để xem tiến độ nhập điểm toàn trường.',
+              'Bấm "Tải báo cáo trường" để xem tiến độ nhập điểm toàn trường.',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.grey, fontSize: 13),
             ),
@@ -389,6 +460,87 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     );
   }
 
+  Widget _buildTtcmTab(ColorScheme cs, bool isDark, Color accent) {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Tổ trưởng / Tổ phó CM (GA, KHCN, LBG tổ & HSG)',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _loadingTtcm ? null : _loadTtcm,
+                        style: FilledButton.styleFrom(backgroundColor: accent),
+                        icon: const Icon(Icons.sync_rounded, size: 17),
+                        label: Text(_loadingTtcm ? 'Đang tải tổ...' : 'Tải dữ liệu Tổ CM'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    OutlinedButton.icon(
+                      onPressed: _tongQuanTt.isEmpty
+                          ? null
+                          : () => _copyListZalo('TIẾN ĐỘ DUYỆT GIÁO ÁN TỔ', _tongQuanTt),
+                      icon: const Icon(Icons.copy_rounded, size: 16),
+                      label: const Text('Nhắc tổ'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            _pill('GA tổ', '${_tongQuanTt.length}', accent, isDark),
+            const SizedBox(width: 6),
+            _pill('KHCN', '${_khcnTo.length}', Colors.teal, isDark),
+            const SizedBox(width: 6),
+            _pill('LBG tổ', '${_lbgUyQuyenTo.length}', Colors.indigo, isDark),
+            const SizedBox(width: 6),
+            _pill('HSG', '${_hsgList.length}', Colors.purple, isDark),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_tongQuanTt.isEmpty && _khcnTo.isEmpty && !_loadingTtcm)
+          const Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'Bấm "Tải dữ liệu Tổ CM" để xem tiến độ duyệt Giáo án tổ, duyệt KHCN tổ, LBG ủy quyền và đội tuyển HSG.',
+              textAlign: TextAlign.center,
+              style: TextStyle(color: Colors.grey, fontSize: 13),
+            ),
+          )
+        else ...[
+          for (final kh in _khcnTo.take(20))
+            Card(
+              margin: const EdgeInsets.only(bottom: 7),
+              child: ListTile(
+                leading: const Icon(Icons.assignment_turned_in_rounded, color: Colors.teal),
+                title: Text((kh['ten'] ?? kh['ho_ten'] ?? 'KHCN tổ').toString()),
+                subtitle: Text((kh['trang_thai_text'] ?? kh['trang_thai'] ?? 'Chờ duyệt tổ').toString()),
+                trailing: FilledButton.tonal(
+                  onPressed: _busyAction
+                      ? null
+                      : () => _approveItem('khcn', (kh['id'] ?? '').toString(), (kh['ten'] ?? 'KHCN').toString()),
+                  child: const Text('Duyệt'),
+                ),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
   Widget _buildApprovalTab(ColorScheme cs, bool isDark, Color accent) {
     return ListView(
       padding: const EdgeInsets.all(14),
@@ -397,7 +549,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
           const Padding(
             padding: EdgeInsets.all(24),
             child: Text(
-              'Không có Sổ chủ nhiệm hoặc yêu cầu đổi tên HS nào đang chờ duyệt (bấm "Tải báo cáo trường" ở Tab 1 để làm mới).',
+              'Không có Sổ chủ nhiệm hoặc yêu cầu đổi tên HS nào đang chờ duyệt (bấm "Tải báo cáo trường" ở Tab 1).',
               textAlign: TextAlign.center,
               style: TextStyle(color: Colors.grey, fontSize: 13),
             ),
@@ -412,11 +564,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
               trailing: FilledButton.tonal(
                 onPressed: _busyAction
                     ? null
-                    : () => _approveItem(
-                          'scn',
-                          (scn['id'] ?? '').toString(),
-                          (scn['ten_lop'] ?? 'Sổ chủ nhiệm').toString(),
-                        ),
+                    : () => _approveItem('scn', (scn['id'] ?? '').toString(), (scn['ten_lop'] ?? 'Sổ chủ nhiệm').toString()),
                 child: const Text('Duyệt'),
               ),
             ),
@@ -431,13 +579,100 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
               trailing: FilledButton.tonal(
                 onPressed: _busyAction
                     ? null
-                    : () => _approveItem(
-                          'doi_ten',
-                          (dt['id'] ?? '').toString(),
-                          (dt['ho_ten_moi'] ?? 'Đổi tên HS').toString(),
-                        ),
+                    : () => _approveItem('doi_ten', (dt['id'] ?? '').toString(), (dt['ho_ten_moi'] ?? 'Đổi tên HS').toString()),
                 child: const Text('Duyệt'),
               ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildHrExamMoetTab(ColorScheme cs, bool isDark, Color accent) {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Nghỉ phép nhân sự, Kỳ thi & Đồng bộ CSDL ngành',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
+                const SizedBox(height: 10),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _loadingExt ? null : _loadBghExtended,
+                        style: FilledButton.styleFrom(backgroundColor: accent),
+                        icon: const Icon(Icons.sync_rounded, size: 17),
+                        label: Text(_loadingExt ? 'Đang tải...' : 'Tải nhân sự & kỳ thi'),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    if (widget.onOpenSubstituteSearch != null)
+                      OutlinedButton.icon(
+                        onPressed: widget.onOpenSubstituteSearch,
+                        icon: const Icon(Icons.swap_horiz_rounded, size: 16),
+                        label: const Text('Dạy thay'),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    ActionChip(
+                      avatar: const Icon(Icons.cloud_upload_outlined, size: 16),
+                      label: const Text('Đẩy MOET: Học sinh'),
+                      onPressed: _busyAction ? null : () => _confirmPushMoet('hoc_sinh', 'Học sinh'),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.cloud_upload_outlined, size: 16),
+                      label: const Text('Đẩy MOET: Điểm danh'),
+                      onPressed: _busyAction ? null : () => _confirmPushMoet('diem_danh', 'Điểm danh'),
+                    ),
+                    ActionChip(
+                      avatar: const Icon(Icons.cloud_upload_outlined, size: 16),
+                      label: const Text('Đẩy MOET: TT25'),
+                      onPressed: _busyAction ? null : () => _confirmPushMoet('tt25', 'Báo cáo TT25'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            _pill('Nghỉ phép', '${_nghiPhep.length}', Colors.redAccent, isDark),
+            const SizedBox(width: 6),
+            _pill('Kỳ thi', '${_kyThi.length}', Colors.indigo, isDark),
+            const SizedBox(width: 6),
+            _pill('Thi lại', '${_thiLai.length}', Colors.orange, isDark),
+            const SizedBox(width: 6),
+            _pill('PCGD', '${_pcgd.length}', Colors.teal, isDark),
+          ],
+        ),
+        const SizedBox(height: 10),
+        for (final np in _nghiPhep.take(15))
+          Card(
+            margin: const EdgeInsets.only(bottom: 7),
+            child: ListTile(
+              leading: const Icon(Icons.event_busy_rounded, color: Colors.redAccent),
+              title: Text((np['ho_ten'] ?? np['ten_gv'] ?? 'Giáo viên nghỉ phép').toString()),
+              subtitle: Text((np['ly_do'] ?? np['tu_ngay'] ?? '').toString()),
+              trailing: widget.onOpenSubstituteSearch == null
+                  ? null
+                  : TextButton(
+                      onPressed: widget.onOpenSubstituteSearch,
+                      child: const Text('Tìm thay'),
+                    ),
             ),
           ),
       ],
@@ -455,10 +690,8 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Công tắc Khóa / Mở sổ nhanh (Admin / BGH)',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                ),
+                const Text('Công tắc Khóa / Mở sổ nhanh (Admin / BGH)',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
                 const SizedBox(height: 10),
                 _lockRow('Sổ điểm (HK $_hocKy)', 'so_diem'),
                 const SizedBox(height: 8),
@@ -477,10 +710,8 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const Text(
-                  'Nhật ký thao tác & Khôi phục HS lỡ xóa',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
-                ),
+                const Text('Nhật ký thao tác & Khôi phục HS lỡ xóa',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5)),
                 const SizedBox(height: 10),
                 Row(
                   children: [
@@ -551,9 +782,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   Widget _lockRow(String title, String target) {
     return Row(
       children: [
-        Expanded(
-          child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
-        ),
+        Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
         OutlinedButton(
           onPressed: _busyAction ? null : () => _confirmToggleLock(target, title, false),
           child: const Text('Mở khóa'),
@@ -571,7 +800,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   Widget _pill(String label, String val, Color color, bool isDark) {
     return Expanded(
       child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
+        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 6),
         decoration: BoxDecoration(
           color: color.withValues(alpha: isDark ? 0.16 : 0.1),
           borderRadius: BorderRadius.circular(14),
@@ -579,8 +808,8 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
         ),
         child: Column(
           children: [
-            Text(val, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color)),
-            Text(label, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+            Text(val, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900, color: color)),
+            Text(label, style: const TextStyle(fontSize: 10.5, fontWeight: FontWeight.w600)),
           ],
         ),
       ),

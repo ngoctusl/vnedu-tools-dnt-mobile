@@ -667,4 +667,174 @@ return {
       args: {'hocSinhId': hocSinhId},
     );
   }
+
+  /// FREE: Lịch công tác tuần, Công văn/Văn bản, Bảng tin & Hồ sơ nhân sự cá nhân (100% chỉ-đọc)
+  static Future<Map<String, dynamic>> fetchSchoolInfoFeed(
+    InAppWebViewController? controller,
+  ) {
+    return _runJs(controller, r'''
+const ctx = __v2Context();
+const [lichRes, vbRes, tbRes, hsRes] = await Promise.all([
+  __v2Call('edu.lich_cong_tac_tuan.getList', { start: 0, limit: 30 }),
+  __v2Call('edu.vb_search.getList', { start: 0, limit: 30 }),
+  __v2Call('edu.thong_bao.getList', { start: 0, limit: 30 }),
+  __v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: ctx.gvId, user_id: ctx.userId }),
+]);
+return {
+  ok: true,
+  lichTuan: __v2ExtractList(lichRes).slice(0, 30),
+  vanBan: __v2ExtractList(vbRes).slice(0, 30),
+  bangTin: __v2ExtractList(tbRes).slice(0, 30),
+  hoSoGv: (hsRes && hsRes.data && typeof hsRes.data === 'object') ? hsRes.data : {},
+};
+''');
+  }
+
+  /// GVBM mở rộng: Học bạ số môn phụ, Phổ điểm & Miễn giảm môn học (100% chỉ-đọc)
+  static Future<Map<String, dynamic>> fetchGvbmExtended(
+    InAppWebViewController? controller, {
+    int hocKy = 1,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const ctx = __v2Context();
+const [hbMonRes, mgRes, tkRes] = await Promise.all([
+  __v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: ctx.gvId, hoc_ky: hocKy }),
+  __v2Call('edu.mien_giam.getList', { gv_id: ctx.gvId, hoc_ky: hocKy, limit: 40 }),
+  __v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: ctx.gvId, hoc_ky: hocKy }),
+]);
+return {
+  ok: true,
+  hocBaMonPhu: __v2ExtractList(hbMonRes).slice(0, 50),
+  mienGiam: __v2ExtractList(mgRes).slice(0, 40),
+  phoDiem: __v2ExtractList(tkRes).slice(0, 40),
+};
+''',
+      args: {'hocKy': hocKy},
+    );
+  }
+
+  /// GVCN mở rộng: Bán trú, Sức khỏe HS, Biến động lớp, Lịch sử SMS & Xét TN/Phân luồng (100% chỉ-đọc)
+  static Future<Map<String, dynamic>> fetchGvcnExtended(
+    InAppWebViewController? controller, {
+    required String lopId,
+    int hocKy = 1,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const [banTruRes, skRes, chuyenLopRes, nghiHocRes, smsRes, xetTnRes] = await Promise.all([
+  __v2Call('edu.hoc_sinh.getListHocBanTru', { lop_id: lopId }),
+  __v2Call('edu.hoc_sinh.getLatestSucKhoe', { lop_id: lopId }),
+  __v2Call('edu.chuyen_lop.getList', { lop_id: lopId, limit: 30 }),
+  __v2Call('edu.nghi_hoc.getList', { lop_id: lopId, limit: 30 }),
+  __v2Call('edu.sll_gui_sms.getList', { lop_id: lopId, hoc_ky: hocKy, limit: 40 }),
+  __v2Call('edu.xet_tot_nghiep.getList', { lop_id: lopId }),
+]);
+return {
+  ok: true,
+  banTru: __v2ExtractList(banTruRes).slice(0, 80),
+  sucKhoe: __v2ExtractList(skRes).slice(0, 80),
+  chuyenLop: __v2ExtractList(chuyenLopRes).slice(0, 30),
+  nghiHoc: __v2ExtractList(nghiHocRes).slice(0, 30),
+  smsHistory: __v2ExtractList(smsRes).slice(0, 40),
+  xetTotNghiep: __v2ExtractList(xetTnRes).slice(0, 60),
+};
+''',
+      args: {'lopId': lopId, 'hocKy': hocKy},
+    );
+  }
+
+  /// GVCN: Gửi lại tin nhắn SLL/SMS thất bại
+  static Future<Map<String, dynamic>> retryFailedSms(
+    InAppWebViewController? controller, {
+    required String lopId,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const res = await __v2Call('edu.sll_gui_sms.guiLaiTinThatBai', { lop_id: lopId }, 'POST');
+return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' };
+''',
+      args: {'lopId': lopId},
+    );
+  }
+
+  /// Tổ trưởng / Tổ phó (TTCM - gộp trong gói BGH): Tiến độ duyệt GA tổ, KHCN tổ, LBG tổ & HSG (100% chỉ-đọc)
+  static Future<Map<String, dynamic>> fetchTtcmOverview(
+    InAppWebViewController? controller, {
+    int hocKy = 1,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const ctx = __v2Context();
+const [tongQuanTtRes, dsGvTbmRes, khcnRes, lbgToRes, hsgRes] = await Promise.all([
+  __v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, gv_id: ctx.gvId }),
+  __v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, gv_id: ctx.gvId }),
+  __v2Call('edu.khcn.getList', { hoc_ky: hocKy, start: 0, limit: 40 }),
+  __v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: ctx.gvId }),
+  __v2Call('app.outsource.tgg.module.exam.hocsinhgioi.getList', { start: 0, limit: 40 }),
+]);
+return {
+  ok: true,
+  tongQuanTt: __v2ExtractList(tongQuanTtRes).slice(0, 50),
+  dsGvTbm: __v2ExtractList(dsGvTbmRes).slice(0, 50),
+  khcnTo: __v2ExtractList(khcnRes).slice(0, 40),
+  lbgUyQuyenTo: __v2ExtractList(lbgToRes).slice(0, 40),
+  hsgList: __v2ExtractList(hsgRes).slice(0, 40),
+};
+''',
+      args: {'hocKy': hocKy},
+    );
+  }
+
+  /// BGH mở rộng: Nghỉ phép nhân sự, Kỳ thi & Thi lại, Đồng bộ CSDL ngành / TT25, PCGD (100% chỉ-đọc)
+  static Future<Map<String, dynamic>> fetchBghExtended(
+    InAppWebViewController? controller, {
+    int hocKy = 1,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const [nghiPhepRes, kyThiRes, thiLaiRes, tt25Res, ketChuyenRes, pcgdRes] = await Promise.all([
+  __v2Call('app.nghiphepgv.thongkenhansu', { hoc_ky: hocKy }),
+  __v2Call('exam.examinations.getList', { start: 0, limit: 30 }),
+  __v2Call('edu.report.hs_thi_lai', { hoc_ky: hocKy }),
+  __v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', {}),
+  __v2Call('app.kyso.serv.file.checkKetChuyen', { hoc_ky: hocKy }),
+  __v2Call('edu.pcgd.getList', { start: 0, limit: 50 }),
+]);
+return {
+  ok: true,
+  nghiPhep: __v2ExtractList(nghiPhepRes).slice(0, 50),
+  kyThi: __v2ExtractList(kyThiRes).slice(0, 30),
+  thiLai: __v2ExtractList(thiLaiRes).slice(0, 50),
+  tt25: tt25Res.data,
+  ketChuyen: ketChuyenRes.data,
+  pcgd: __v2ExtractList(pcgdRes).slice(0, 50),
+};
+''',
+      args: {'hocKy': hocKy},
+    );
+  }
+
+  /// BGH/Admin trường: Đẩy đồng bộ CSDL ngành (MOET)
+  static Future<Map<String, dynamic>> pushMoetSync(
+    InAppWebViewController? controller, {
+    required String moduleType, // 'hoc_sinh' | 'diem_danh' | 'tt25' | 'eqms'
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const res = await __v2Call('app.csdl.service.queue_push_request_to_moet.push', {
+  type: moduleType,
+  module: moduleType,
+}, 'POST');
+return { ok: res.ok, status: res.status, data: res.data, error: res.error || '' };
+''',
+      args: {'moduleType': moduleType},
+    );
+  }
 }

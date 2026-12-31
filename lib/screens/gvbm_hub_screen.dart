@@ -6,6 +6,7 @@ import '../services/vnedu_v2_api_service.dart';
 /// - Tab 1: Cảnh báo thiếu điểm & trạng thái khóa sổ theo học kỳ
 /// - Tab 2: Kế hoạch cá nhân (KHCN - edu.khcn.*)
 /// - Tab 3: Sổ Liên Lạc đột xuất GVBM (phpviet_truong.sll_gvbm_dot_xuat)
+/// - Tab 4: Ký số Học bạ môn dạy, Phổ điểm & Miễn giảm môn học
 class GvbmHubScreen extends StatefulWidget {
   final int openTrigger;
   final InAppWebViewController? Function() getWebController;
@@ -28,6 +29,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   int _hocKy = 1;
   bool _loadingAudit = false;
   bool _loadingKhcn = false;
+  bool _loadingExt = false;
   bool _sendingSll = false;
   String? _auditError;
   String? _khcnError;
@@ -36,6 +38,9 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   List<Map<String, dynamic>> _thieuDiem = [];
   List<Map<String, dynamic>> _khoaSo = [];
   List<Map<String, dynamic>> _khcnItems = [];
+  List<Map<String, dynamic>> _hocBaMon = [];
+  List<Map<String, dynamic>> _mienGiam = [];
+  List<Map<String, dynamic>> _phoDiem = [];
 
   String _selectedLopId = '';
   final TextEditingController _sllCtrl = TextEditingController();
@@ -50,7 +55,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 4, vsync: this);
   }
 
   @override
@@ -72,10 +77,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
 
   List<Map<String, dynamic>> _asMaps(dynamic raw) {
     if (raw is! List) return [];
-    return raw
-        .whereType<Map>()
-        .map((e) => Map<String, dynamic>.from(e))
-        .toList();
+    return raw.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
   }
 
   Future<void> _loadGradeAudit() async {
@@ -102,8 +104,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
       _thieuDiem = _asMaps(res['thieuDiemHs']);
       _khoaSo = _asMaps(res['khoaSo']);
       if (_selectedLopId.isEmpty && lops.isNotEmpty) {
-        _selectedLopId =
-            (lops.first['lop_id'] ?? lops.first['id'] ?? '').toString();
+        _selectedLopId = (lops.first['lop_id'] ?? lops.first['id'] ?? '').toString();
       }
     });
   }
@@ -128,6 +129,21 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     });
   }
 
+  Future<void> _loadExtended() async {
+    setState(() => _loadingExt = true);
+    final res = await VnEduV2ApiService.fetchGvbmExtended(
+      widget.getWebController(),
+      hocKy: _hocKy,
+    );
+    if (!mounted) return;
+    setState(() {
+      _loadingExt = false;
+      _hocBaMon = _asMaps(res['hocBaMonPhu']);
+      _mienGiam = _asMaps(res['mienGiam']);
+      _phoDiem = _asMaps(res['phoDiem']);
+    });
+  }
+
   Future<void> _sendSll() async {
     final content = _sllCtrl.text.trim();
     if (content.isEmpty) {
@@ -138,9 +154,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     }
     if (_selectedLopId.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Chưa có lớp giảng dạy. Hãy tải dữ liệu ở Tab 1 trước.'),
-        ),
+        const SnackBar(content: Text('Chưa có lớp giảng dạy. Hãy tải dữ liệu ở Tab 1 trước.')),
       );
       return;
     }
@@ -150,14 +164,8 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
         title: const Text('Xác nhận gửi SLL GVBM'),
         content: Text('Gửi nội dung sau lên vnEdu cho lớp đã chọn?\n\n"$content"'),
         actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx, false),
-            child: const Text('Hủy'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(ctx, true),
-            child: const Text('Gửi ngay'),
-          ),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Hủy')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Gửi ngay')),
         ],
       ),
     );
@@ -195,13 +203,16 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
           color: isDark ? const Color(0xFF0F172A) : Colors.white,
           child: TabBar(
             controller: _tabCtrl,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             labelColor: accent,
             indicatorColor: accent,
-            labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
             tabs: const [
-              Tab(icon: Icon(Icons.fact_check_rounded, size: 18), text: 'Thiếu điểm'),
-              Tab(icon: Icon(Icons.assignment_rounded, size: 18), text: 'KH cá nhân'),
-              Tab(icon: Icon(Icons.sms_rounded, size: 18), text: 'SLL GVBM'),
+              Tab(icon: Icon(Icons.fact_check_rounded, size: 17), text: 'Thiếu điểm'),
+              Tab(icon: Icon(Icons.assignment_rounded, size: 17), text: 'KH cá nhân'),
+              Tab(icon: Icon(Icons.sms_rounded, size: 17), text: 'SLL GVBM'),
+              Tab(icon: Icon(Icons.bar_chart_rounded, size: 17), text: 'HB & Phổ điểm'),
             ],
           ),
         ),
@@ -212,6 +223,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
               _buildAuditTab(cs, isDark, accent),
               _buildKhcnTab(cs, isDark, accent),
               _buildSllTab(cs, isDark, accent),
+              _buildExtendedTab(cs, isDark, accent),
             ],
           ),
         ),
@@ -267,30 +279,19 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                             ? const SizedBox(
                                 width: 16,
                                 height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                  color: Colors.white,
-                                ),
+                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                               )
                             : const Icon(Icons.sync_rounded, size: 18),
-                        label: Text(
-                          _loadingAudit ? 'Đang quét sổ điểm...' : 'Quét thiếu điểm ngay',
-                        ),
+                        label: Text(_loadingAudit ? 'Đang quét...' : 'Quét thiếu điểm ngay'),
                       ),
                     ),
                     const SizedBox(width: 8),
-                    OutlinedButton(
-                      onPressed: widget.onOpenVnEduWeb,
-                      child: const Text('Mở vnEdu'),
-                    ),
+                    OutlinedButton(onPressed: widget.onOpenVnEduWeb, child: const Text('Mở vnEdu')),
                   ],
                 ),
                 if (_auditError != null) ...[
                   const SizedBox(height: 10),
-                  Text(
-                    _auditError!,
-                    style: TextStyle(color: cs.error, fontSize: 12.5),
-                  ),
+                  Text(_auditError!, style: TextStyle(color: cs.error, fontSize: 12.5)),
                 ],
               ],
             ),
@@ -308,17 +309,10 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
         ),
         const SizedBox(height: 12),
         if (_thieuDiem.isEmpty && !_loadingAudit)
-          _emptyHint(
-            'Chưa có cảnh báo thiếu điểm nào (hoặc bấm "Quét thiếu điểm ngay" sau khi đăng nhập vnEdu).',
-          )
+          _emptyHint('Chưa có cảnh báo thiếu điểm (bấm "Quét thiếu điểm ngay" sau khi đăng nhập vnEdu).')
         else
           ..._thieuDiem.map((item) {
-            final title = (item['ho_ten'] ??
-                    item['ten_hs'] ??
-                    item['ten_lop'] ??
-                    item['ten_mon'] ??
-                    'Bản ghi thiếu điểm')
-                .toString();
+            final title = (item['ho_ten'] ?? item['ten_hs'] ?? item['ten_lop'] ?? 'Bản ghi thiếu điểm').toString();
             final sub = [
               if (item['ten_lop'] != null) 'Lớp ${item['ten_lop']}',
               if (item['ten_mon'] != null) 'Môn ${item['ten_mon']}',
@@ -368,10 +362,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                       ? const SizedBox(
                           width: 16,
                           height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            color: Colors.white,
-                          ),
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
                         )
                       : const Icon(Icons.refresh_rounded, size: 18),
                   label: Text(_loadingKhcn ? 'Đang tải KHCN...' : 'Tải danh sách KHCN'),
@@ -484,6 +475,75 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     );
   }
 
+  Widget _buildExtendedTab(ColorScheme cs, bool isDark, Color accent) {
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Ký số Học bạ môn dạy, Phổ điểm & Miễn giảm',
+                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14.5),
+                ),
+                const SizedBox(height: 10),
+                FilledButton.icon(
+                  onPressed: _loadingExt ? null : _loadExtended,
+                  style: FilledButton.styleFrom(backgroundColor: accent),
+                  icon: _loadingExt
+                      ? const SizedBox(
+                          width: 16,
+                          height: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                        )
+                      : const Icon(Icons.sync_rounded, size: 18),
+                  label: Text(_loadingExt ? 'Đang tải...' : 'Tải Học bạ số & Phổ điểm'),
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 10),
+        Row(
+          children: [
+            _statPill('HB chờ ký', '${_hocBaMon.length}', accent, isDark),
+            const SizedBox(width: 8),
+            _statPill('Phổ điểm', '${_phoDiem.length}', Colors.teal, isDark),
+            const SizedBox(width: 8),
+            _statPill('Miễn giảm', '${_mienGiam.length}', Colors.deepPurple, isDark),
+          ],
+        ),
+        const SizedBox(height: 10),
+        if (_hocBaMon.isEmpty && _mienGiam.isEmpty && _phoDiem.isEmpty && !_loadingExt)
+          _emptyHint('Bấm "Tải Học bạ số & Phổ điểm" để xem danh sách ký Học bạ môn phụ, miễn giảm môn học và phổ điểm.')
+        else ...[
+          for (final hb in _hocBaMon.take(25))
+            Card(
+              margin: const EdgeInsets.only(bottom: 7),
+              child: ListTile(
+                leading: Icon(Icons.verified_outlined, color: accent),
+                title: Text((hb['ten_lop'] ?? hb['ho_ten'] ?? 'Học bạ môn dạy').toString()),
+                subtitle: Text((hb['ten_mon'] ?? hb['trang_thai'] ?? 'Chờ ký số SmartCA').toString()),
+              ),
+            ),
+          for (final mg in _mienGiam.take(15))
+            Card(
+              margin: const EdgeInsets.only(bottom: 7),
+              child: ListTile(
+                leading: const Icon(Icons.rule_rounded, color: Colors.deepPurple),
+                title: Text((mg['ho_ten'] ?? mg['ten_hs'] ?? 'HS miễn giảm môn').toString()),
+                subtitle: Text((mg['ten_mon'] ?? mg['ly_do'] ?? '').toString()),
+              ),
+            ),
+        ],
+      ],
+    );
+  }
+
   Widget _statPill(String label, String value, Color color, bool isDark) {
     return Expanded(
       child: Container(
@@ -495,16 +555,9 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
         ),
         child: Column(
           children: [
-            Text(
-              value,
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color),
-            ),
+            Text(value, style: TextStyle(fontSize: 18, fontWeight: FontWeight.w900, color: color)),
             const SizedBox(height: 2),
-            Text(
-              label,
-              textAlign: TextAlign.center,
-              style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
-            ),
+            Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
           ],
         ),
       ),
@@ -514,11 +567,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   Widget _emptyHint(String text) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 28, horizontal: 16),
-      child: Text(
-        text,
-        textAlign: TextAlign.center,
-        style: const TextStyle(fontSize: 13, color: Colors.grey),
-      ),
+      child: Text(text, textAlign: TextAlign.center, style: const TextStyle(fontSize: 13, color: Colors.grey)),
     );
   }
 }
