@@ -3548,8 +3548,11 @@ body.dnt-dark-mode .soket-month-pill.is-active {
 }
 
 /* ==================== KÝ SỔ ĐẦU BÀI (#tab-autosign) MATERIAL 3 ==================== */
-#tab-autosign {
-  display: flex;
+#tab-autosign:not(.active) {
+  display: none !important;
+}
+#tab-autosign.active {
+  display: flex !important;
   flex-direction: column;
   gap: 12px !important;
   padding: 12px 14px 36px 14px !important;
