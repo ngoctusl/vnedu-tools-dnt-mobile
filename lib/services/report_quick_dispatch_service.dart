@@ -153,6 +153,7 @@ class ReportQuickDispatchService {
         VnEduV2ApiService.fetchBghSchoolDashboard(
           controller,
           hocKy: store.hocKy,
+          capHoc: store.capHoc,
           force: true,
         ).timeout(const Duration(seconds: 10), onTimeout: () => {'ok': false}).then((res) {
           if (res['ok'] == true) store.ingestBghDashboard(res);
@@ -164,7 +165,9 @@ class ReportQuickDispatchService {
         VnEduV2ApiService.fetchGvcnHomeroomData(
           controller,
           hocKy: store.hocKy,
-          lopId: store.activeHomeroomLopId,
+          selectedLopId: store.activeHomeroomLopId.isNotEmpty
+              ? store.activeHomeroomLopId
+              : null,
           force: true,
         ).timeout(const Duration(seconds: 10), onTimeout: () => {'ok': false}).then((res) {
           if (res['ok'] == true) store.ingestGvcnHomeroom(res);
@@ -176,6 +179,7 @@ class ReportQuickDispatchService {
         VnEduV2ApiService.fetchGvbmGradeAudit(
           controller,
           hocKy: store.hocKy,
+          capHoc: store.capHoc,
           force: true,
         ).timeout(const Duration(seconds: 10), onTimeout: () => {'ok': false}).then((res) {
           if (res['ok'] == true) store.ingestGvbmAudit(res);
