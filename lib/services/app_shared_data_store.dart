@@ -31,11 +31,16 @@ class AppSharedDataStore extends ChangeNotifier {
   static const String _kPrefDeptHeadName = 'dnt_shared_dept_head_name';
   static const String _kPrefPlaceName = 'dnt_shared_place_name';
   static const String _kPrefGoverningBody = 'dnt_shared_governing_body';
+  static const String _kPrefMorningSyncDate = 'dnt_shared_morning_sync_date';
 
   bool _prefsLoaded = false;
   bool _syncing = false;
+  bool _morningSyncing = false;
   String? _lastSyncError;
   DateTime? _lastSyncAt;
+  DateTime? _lastLightSyncAt;
+  DateTime? _lastMorningSyncAt;
+  String lastMorningSyncDate = '';
 
   // ── 1. Ngữ cảnh Trường & Năm học (RAM + tùy chọn cố định) ──
   String truongId = '';
@@ -85,6 +90,9 @@ class AppSharedDataStore extends ChangeNotifier {
   List<Map<String, dynamic>> homeroomStudents = const [];
   List<Map<String, dynamic>> lopMonDay = const [];
   List<Map<String, dynamic>> dsGvTbm = const [];
+  Map<String, dynamic> gvbmAuditData = const {};
+  Map<String, dynamic> gvcnHomeroomData = const {};
+  Map<String, dynamic> bghDashboardData = const {};
   int cachedStudentTotal = 0;
   int cachedClassTotal = 0;
 
@@ -99,8 +107,18 @@ class AppSharedDataStore extends ChangeNotifier {
 
   // ── Getters tiện lợi dùng chung toàn app ──
   bool get isSyncing => _syncing;
+  bool get isMorningSyncing => _morningSyncing;
   String? get lastSyncError => _lastSyncError;
   DateTime? get lastSyncAt => _lastSyncAt;
+  DateTime? get lastLightSyncAt => _lastLightSyncAt;
+  DateTime? get lastMorningSyncAt => _lastMorningSyncAt;
+
+  String get _todayKey {
+    final n = DateTime.now();
+    return '${n.year}-${n.month.toString().padLeft(2, '0')}-${n.day.toString().padLeft(2, '0')}';
+  }
+
+  bool get hasMorningSyncedToday => lastMorningSyncDate == _todayKey;
 
   int get hocKy => _hocKy;
   int get capHoc => _capHoc;
@@ -166,6 +184,7 @@ class AppSharedDataStore extends ChangeNotifier {
       departmentHeadName = prefs.getString(_kPrefDeptHeadName) ?? '';
       placeName = prefs.getString(_kPrefPlaceName) ?? '';
       governingBody = prefs.getString(_kPrefGoverningBody) ?? '';
+      lastMorningSyncDate = prefs.getString(_kPrefMorningSyncDate) ?? '';
     } catch (_) {}
 
     // Nạp nhanh ngữ cảnh nền có sẵn từ OfflineCacheService (nếu có)
@@ -389,8 +408,9 @@ class AppSharedDataStore extends ChangeNotifier {
   }
 
   /// Tiếp nhận danh sách lớp/môn dạy từ GVBM Hub
-  void ingestGvbmAudit(Map<String, dynamic> res) {
+  void ingestGvbmAudit(Map<String, dynamic> res, {bool silent = false}) {
     if (res['ok'] != true) return;
+    gvbmAuditData = Map<String, dynamic>.from(res);
     if (res['lopMon'] is List) {
       lopMonDay = (res['lopMon'] as List)
           .whereType<Map>()
@@ -400,12 +420,13 @@ class AppSharedDataStore extends ChangeNotifier {
     final nh = (res['namHoc'] ?? '').toString().trim();
     if (nh.isNotEmpty) namHoc = nh;
     _lastSyncAt = DateTime.now();
-    notifyListeners();
+    if (!silent) notifyListeners();
   }
 
   /// Tiếp nhận lớp chủ nhiệm & danh sách HS từ GVCN Hub
-  void ingestGvcnHomeroom(Map<String, dynamic> res) {
+  void ingestGvcnHomeroom(Map<String, dynamic> res, {bool silent = false}) {
     if (res['ok'] != true) return;
+    gvcnHomeroomData = Map<String, dynamic>.from(res);
     if (res['lopCnList'] is List) {
       lopCnList = (res['lopCnList'] as List)
           .whereType<Map>()
@@ -423,12 +444,13 @@ class AppSharedDataStore extends ChangeNotifier {
           .toList();
     }
     _lastSyncAt = DateTime.now();
-    notifyListeners();
+    if (!silent) notifyListeners();
   }
 
   /// Tiếp nhận danh sách GV Tổ bộ môn từ BGH Hub
-  void ingestBghDashboard(Map<String, dynamic> res) {
+  void ingestBghDashboard(Map<String, dynamic> res, {bool silent = false}) {
     if (res['ok'] != true) return;
+    bghDashboardData = Map<String, dynamic>.from(res);
     if (res['dsGvTbm'] is List) {
       dsGvTbm = (res['dsGvTbm'] as List)
           .whereType<Map>()
@@ -436,7 +458,106 @@ class AppSharedDataStore extends ChangeNotifier {
           .toList();
     }
     _lastSyncAt = DateTime.now();
+    if (!silent) notifyListeners();
+  }
+
+  /// TẦNG 1 (Nhẹ & nhanh — tự động chạy mỗi khi mở app / vào vnEdu):
+  /// Nạp vai trò, Hồ sơ giáo viên & ngữ cảnh nền vào RAM.
+  Future<bool> runStartupLightSync(
+    InAppWebViewController? controller, {
+    bool force = false,
+  }) async {
+    if (_syncing || controller == null) return false;
+    if (!force && _lastLightSyncAt != null && DateTime.now().difference(_lastLightSyncAt!) < const Duration(minutes: 2)) {
+      return true;
+    }
+    final ok = await syncAllFromVnEdu(controller, force: force);
+    if (ok) {
+      _lastLightSyncAt = DateTime.now();
+      notifyListeners();
+    }
+    return ok;
+  }
+
+  /// TẦNG 2 (Nặng hơn — tự động chạy 1 lần/ngày vào sáng sớm hoặc lần mở app đầu tiên trong ngày):
+  /// Tải sẵn dữ liệu GVBM, GVCN, BGH theo đúng vai trò thực tế lên RAM.
+  Future<bool> runDailyMorningHeavySync(
+    InAppWebViewController? controller, {
+    bool force = false,
+  }) async {
+    if (_morningSyncing || controller == null) return false;
+    await loadPrefs();
+    if (!force && hasMorningSyncedToday) return true;
+
+    _morningSyncing = true;
     notifyListeners();
+    try {
+      final tasks = <Future<void>>[];
+      final runAll = shortRoles.isEmpty;
+      final needGvbm = runAll || isGvbm || isGvcn || isBgh || isAdmin || isToTruong;
+      final needGvcn = runAll || isGvcn || isBgh || isAdmin;
+      final needBgh = isBgh || isToTruong || isAdmin;
+
+      if (needGvbm) {
+        tasks.add(() async {
+          try {
+            final r = await VnEduV2ApiService.fetchGvbmGradeAudit(
+              controller,
+              hocKy: _hocKy,
+              capHoc: _capHoc,
+              force: force,
+            ).timeout(const Duration(seconds: 12), onTimeout: () => {'ok': false});
+            if (r['ok'] == true) ingestGvbmAudit(r, silent: true);
+          } catch (_) {}
+        }());
+      }
+      if (needGvcn) {
+        tasks.add(() async {
+          try {
+            final r = await VnEduV2ApiService.fetchGvcnHomeroomData(
+              controller,
+              hocKy: _hocKy,
+              selectedLopId: activeHomeroomLopId.isNotEmpty ? activeHomeroomLopId : null,
+              force: force,
+            ).timeout(const Duration(seconds: 14), onTimeout: () => {'ok': false});
+            if (r['ok'] == true) ingestGvcnHomeroom(r, silent: true);
+          } catch (_) {}
+        }());
+      }
+      if (needBgh) {
+        tasks.add(() async {
+          try {
+            final r = await VnEduV2ApiService.fetchBghSchoolDashboard(
+              controller,
+              hocKy: _hocKy,
+              capHoc: _capHoc,
+              tuTuan: _tuTuan,
+              denTuan: _denTuan,
+              force: force,
+            ).timeout(const Duration(seconds: 16), onTimeout: () => {'ok': false});
+            if (r['ok'] == true) ingestBghDashboard(r, silent: true);
+          } catch (_) {}
+        }());
+      }
+
+      if (tasks.isNotEmpty) {
+        await Future.wait(tasks);
+      }
+
+      final anyPreloaded = gvbmAuditData.isNotEmpty || gvcnHomeroomData.isNotEmpty || bghDashboardData.isNotEmpty;
+      if (anyPreloaded) {
+        lastMorningSyncDate = _todayKey;
+        _lastMorningSyncAt = DateTime.now();
+        try {
+          final prefs = await SharedPreferences.getInstance();
+          await prefs.setString(_kPrefMorningSyncDate, lastMorningSyncDate);
+        } catch (_) {}
+      }
+      return anyPreloaded;
+    } finally {
+      _morningSyncing = false;
+      notifyListeners();
+    }
   }
 
   /// Đồng bộ 1 chạm toàn bộ Kho dữ liệu chung từ vnEdu (chạy song song, chỉ giữ trên RAM)
@@ -489,7 +610,12 @@ class AppSharedDataStore extends ChangeNotifier {
     homeroomStudents = const [];
     lopMonDay = const [];
     dsGvTbm = const [];
+    gvbmAuditData = const {};
+    gvcnHomeroomData = const {};
+    bghDashboardData = const {};
     _lastSyncAt = null;
+    _lastLightSyncAt = null;
+    _lastMorningSyncAt = null;
     _lastSyncError = null;
     notifyListeners();
   }

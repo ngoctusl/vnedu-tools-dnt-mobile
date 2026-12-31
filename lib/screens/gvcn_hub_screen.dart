@@ -65,24 +65,48 @@ class _GvcnHubScreenState extends State<GvcnHubScreen>
     'Tuần này em thực hiện tốt nề nếp và tích cực phát biểu xây dựng bài. Gia đình tiếp tục động viên em.',
   ];
 
+  void _hydrateFromStore(AppSharedDataStore st) {
+    final res = st.gvcnHomeroomData;
+    if (res.isEmpty || res['ok'] != true) return;
+    _hasLoaded = true;
+    _lopCnList = _asMaps(res['lopCnList']);
+    _activeLopId = (res['activeLopId'] ?? _activeLopId).toString();
+    _activeLopName = (res['activeLopName'] ?? _activeLopName).toString();
+    _students = _asMaps(res['students']);
+    _nxGvbm = _asMaps(res['nxGvbm']);
+    _khenThuong = _asMaps(res['khenThuong']);
+    _kyLuat = _asMaps(res['kyLuat']);
+    _banTru = _asMaps(res['banTru']);
+    _sucKhoe = _asMaps(res['sucKhoe']);
+  }
+
   void _onSharedStoreChanged() {
     if (!mounted) return;
     final st = AppSharedDataStore.instance;
+    bool changed = false;
     if (_hocKy != st.hocKy) {
-      setState(() => _hocKy = st.hocKy);
+      _hocKy = st.hocKy;
+      changed = true;
     }
+    if (!_hasLoaded && st.gvcnHomeroomData.isNotEmpty) {
+      _hydrateFromStore(st);
+      changed = true;
+    }
+    if (changed) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 4, vsync: this);
-    _hocKy = AppSharedDataStore.instance.hocKy;
-    if (AppSharedDataStore.instance.activeHomeroomLopId.isNotEmpty) {
-      _activeLopId = AppSharedDataStore.instance.activeHomeroomLopId;
-      _activeLopName = AppSharedDataStore.instance.activeHomeroomLopName;
+    final st = AppSharedDataStore.instance;
+    _hocKy = st.hocKy;
+    if (st.activeHomeroomLopId.isNotEmpty) {
+      _activeLopId = st.activeHomeroomLopId;
+      _activeLopName = st.activeHomeroomLopName;
     }
-    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
+    _hydrateFromStore(st);
+    st.addListener(_onSharedStoreChanged);
   }
 
   @override

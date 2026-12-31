@@ -1956,15 +1956,25 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
         !_hasAutoSyncedThisSession &&
         (lower.contains('/v5') || lower.contains('giao-vien') || lower.contains('app.'))) {
       _hasAutoSyncedThisSession = true;
-      Future.delayed(const Duration(milliseconds: 900), () {
-        if (mounted) _detectAndSyncVnEduRoles();
-      });
-      Future.delayed(const Duration(seconds: 5), () {
-        if (mounted) _checkAndRunDueAttendanceSchedules();
+      // Tầng 1 (Nhẹ & nhanh): Tự động nạp vai trò + hồ sơ GV + ngữ cảnh chung ngay khi vào vnEdu
+      Future.delayed(const Duration(milliseconds: 900), () async {
+        if (!mounted) return;
+        await _detectAndSyncVnEduRoles();
+        if (!mounted) return;
+        await AppSharedDataStore.instance.runStartupLightSync(_bridge.pageController);
       });
       Future.delayed(const Duration(seconds: 3), () {
         if (mounted && !_isSyncing) {
           _syncAllOfflineData(silent: true);
+        }
+      });
+      Future.delayed(const Duration(seconds: 5), () {
+        if (mounted) _checkAndRunDueAttendanceSchedules();
+      });
+      // Tầng 2 (Nặng hơn): Tự động tải sẵn dữ liệu GVBM / GVCN / BGH mỗi ngày 1 lần vào sáng sớm (hoặc lần mở app đầu tiên trong ngày)
+      Future.delayed(const Duration(seconds: 7), () {
+        if (mounted) {
+          AppSharedDataStore.instance.runDailyMorningHeavySync(_bridge.pageController);
         }
       });
     }

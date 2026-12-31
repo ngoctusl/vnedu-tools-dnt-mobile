@@ -143,6 +143,9 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
 
   Future<void> _syncSharedStore({bool force = true}) async {
     final ok = await _store.syncAllFromVnEdu(widget.getWebController(), force: force);
+    if (ok && force) {
+      await _store.runDailyMorningHeavySync(widget.getWebController(), force: true);
+    }
     if (!mounted) return;
     setState(() {
       _hasLoadedProfile = true;
@@ -349,8 +352,45 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                 ),
                 const SizedBox(height: 10),
                 Text(
-                  'Mọi thay đổi Cấp học, Học kỳ, Lớp CN hay thông tin hành chính ở đây sẽ tự động đồng bộ sang BGH, GVBM, GVCN và Trình tạo báo cáo. Dữ liệu sống chỉ giữ trên RAM.',
+                  'Tầng 1 (Vai trò, Hồ sơ GV, ngữ cảnh trường) tự động nạp khi mở app. Tầng 2 (GVBM, GVCN, BGH theo đúng vai trò) tự động nạp sẵn mỗi ngày 1 lần vào sáng sớm trên RAM.',
                   style: TextStyle(fontSize: 12.2, color: cs.onSurfaceVariant),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    Chip(
+                      avatar: Icon(
+                        _store.lastLightSyncAt != null ? Icons.check_circle_rounded : Icons.schedule_rounded,
+                        size: 15,
+                        color: _store.lastLightSyncAt != null ? Colors.teal : cs.onSurfaceVariant,
+                      ),
+                      label: Text(
+                        _store.lastLightSyncAt != null ? 'Tầng 1: Đã tự nạp' : 'Tầng 1: Chờ mở vnEdu',
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                    Chip(
+                      avatar: Icon(
+                        _store.isMorningSyncing
+                            ? Icons.autorenew_rounded
+                            : (_store.hasMorningSyncedToday ? Icons.wb_sunny_rounded : Icons.schedule_rounded),
+                        size: 15,
+                        color: _store.hasMorningSyncedToday ? Colors.amber.shade700 : cs.onSurfaceVariant,
+                      ),
+                      label: Text(
+                        _store.isMorningSyncing
+                            ? 'Tầng 2: Đang nạp...'
+                            : (_store.hasMorningSyncedToday
+                                ? 'Sáng sớm: ${_store.lastMorningSyncDate}'
+                                : 'Sáng sớm: Chờ nạp'),
+                        style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w700),
+                      ),
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
                 ),
                 const SizedBox(height: 12),
                 Row(

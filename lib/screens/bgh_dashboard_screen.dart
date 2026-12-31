@@ -56,24 +56,47 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
   final TextEditingController _logSearchCtrl = TextEditingController();
   final TextEditingController _restoreHsIdCtrl = TextEditingController();
 
+  void _hydrateFromStore(AppSharedDataStore st) {
+    final res = st.bghDashboardData;
+    if (res.isEmpty || res['ok'] != true) return;
+    _hasLoaded = true;
+    _tkNhapDiem = _asMaps(res['tkNhapDiem']);
+    _gsDiemGv = _asMaps(res['gsDiemGv']);
+    _gadtHt = res['gadtHt'];
+    _tongQuanTt = _asMaps(res['tongQuanTt']);
+    _dsGvTbm = _asMaps(res['dsGvTbm']);
+    _lbgUyQuyenTo = _asMaps(res['lbgUyQuyenTo']);
+    _pheDuyetScn = _asMaps(res['pheDuyetScn']);
+    _pcgd = _asMaps(res['pcgd']);
+    _tt25 = res['tt25'];
+    _ketChuyen = res['ketChuyen'];
+  }
+
   void _onSharedStoreChanged() {
     if (!mounted) return;
     final st = AppSharedDataStore.instance;
+    bool changed = false;
     if (_hocKy != st.hocKy || _capHoc != st.capHoc) {
-      setState(() {
-        _hocKy = st.hocKy;
-        _capHoc = st.capHoc;
-      });
+      _hocKy = st.hocKy;
+      _capHoc = st.capHoc;
+      changed = true;
     }
+    if (!_hasLoaded && st.bghDashboardData.isNotEmpty) {
+      _hydrateFromStore(st);
+      changed = true;
+    }
+    if (changed) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 5, vsync: this);
-    _hocKy = AppSharedDataStore.instance.hocKy;
-    _capHoc = AppSharedDataStore.instance.capHoc;
-    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
+    final st = AppSharedDataStore.instance;
+    _hocKy = st.hocKy;
+    _capHoc = st.capHoc;
+    _hydrateFromStore(st);
+    st.addListener(_onSharedStoreChanged);
   }
 
   @override

@@ -51,20 +51,44 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     'Em cần tập trung nghe giảng hơn trong giờ học và ghi chép bài đầy đủ.',
   ];
 
+  void _hydrateFromStore(AppSharedDataStore st) {
+    final res = st.gvbmAuditData;
+    if (res.isEmpty || res['ok'] != true) return;
+    final lops = _asMaps(res['lopMon']);
+    _hasLoaded = true;
+    _lopMon = lops;
+    _thieuDiem = _asMaps(res['thieuDiemHs']);
+    _gsDiemGv = _asMaps(res['gsDiemGv']);
+    _hocBaMon = _asMaps(res['hocBaMonPhu']);
+    _khcnRole = res['khcnRole'];
+    if (_selectedLopId.isEmpty && lops.isNotEmpty) {
+      _selectedLopId = (lops.first['lop_id'] ?? lops.first['id'] ?? '').toString();
+    }
+  }
+
   void _onSharedStoreChanged() {
     if (!mounted) return;
     final st = AppSharedDataStore.instance;
+    bool changed = false;
     if (_hocKy != st.hocKy) {
-      setState(() => _hocKy = st.hocKy);
+      _hocKy = st.hocKy;
+      changed = true;
     }
+    if (!_hasLoaded && st.gvbmAuditData.isNotEmpty) {
+      _hydrateFromStore(st);
+      changed = true;
+    }
+    if (changed) setState(() {});
   }
 
   @override
   void initState() {
     super.initState();
     _tabCtrl = TabController(length: 3, vsync: this);
-    _hocKy = AppSharedDataStore.instance.hocKy;
-    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
+    final st = AppSharedDataStore.instance;
+    _hocKy = st.hocKy;
+    _hydrateFromStore(st);
+    st.addListener(_onSharedStoreChanged);
   }
 
   @override
