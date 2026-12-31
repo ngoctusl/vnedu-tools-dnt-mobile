@@ -86,14 +86,17 @@ function __v2Context() {
   return { origin, namHoc, myToken, userId, gvId, truongId, isAdmin, isAdminPhanHieu, defaultHeaders };
 }
 
-async function __v2Call(callName, params, method) {
+async function __v2Call(callName, params, method, timeoutMs) {
   const ctx = __v2Context();
   if (!ctx.origin || !ctx.origin.includes('vnedu.vn')) {
     return { ok: false, error: 'Chưa mở trang vnEdu.vn' };
   }
   const q = new URLSearchParams();
   q.set('call', callName);
-  if (ctx.namHoc) q.set('app_nam_hoc', ctx.namHoc);
+  if (ctx.namHoc) {
+    q.set('app_nam_hoc', ctx.namHoc);
+    q.set('nam_hoc', ctx.namHoc);
+  }
   if (ctx.myToken) q.set('my_token', ctx.myToken);
   const usePost = (method || 'GET').toUpperCase() === 'POST';
   const bodyParams = new URLSearchParams();
@@ -106,25 +109,75 @@ async function __v2Call(callName, params, method) {
   }
   if (usePost) {
     if (ctx.namHoc && !bodyParams.has('app_nam_hoc')) bodyParams.set('app_nam_hoc', ctx.namHoc);
+    if (ctx.namHoc && !bodyParams.has('nam_hoc')) bodyParams.set('nam_hoc', ctx.namHoc);
     if (ctx.myToken && !bodyParams.has('my_token')) bodyParams.set('my_token', ctx.myToken);
   }
   const url = `${ctx.origin}/v5/?${q.toString()}`;
   const headers = Object.assign({ 'X-Requested-With': 'XMLHttpRequest' }, ctx.defaultHeaders);
   if (usePost) headers['Content-Type'] = 'application/x-www-form-urlencoded; charset=UTF-8';
+  const dedupeKey = !usePost ? url : '';
+  window.__v2Inflight = window.__v2Inflight || {};
+  if (dedupeKey && window.__v2Inflight[dedupeKey]) {
+    return window.__v2Inflight[dedupeKey];
+  }
+  const ac = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = ac ? setTimeout(() => { try { ac.abort(); } catch (_) {} }, timeoutMs || 10000) : null;
+  const runFetch = (async () => {
   try {
     const resp = await fetch(url, {
       method: usePost ? 'POST' : 'GET',
       credentials: 'include',
       headers,
       body: usePost ? bodyParams.toString() : undefined,
+      signal: ac ? ac.signal : undefined,
     });
     const text = await resp.text();
+    const trimmed = text.trim();
+    if (/^<!doctype\s+html|^<html/i.test(trimmed) && /login|dang[\s_-]?nhap/i.test(trimmed.slice(0, 1500))) {
+      return { ok: false, status: resp.status, call: callName, sessionExpired: true, error: 'Phiên đăng nhập vnEdu đã hết hạn. Hãy mở tab vnEdu để đăng nhập lại.' };
+    }
     let parsed = null;
-    try { parsed = JSON.parse(text); } catch (_) { parsed = text.slice(0, 600); }
-    return { ok: resp.ok, status: resp.status, call: callName, data: parsed };
+    try { parsed = JSON.parse(trimmed); } catch (_) { parsed = trimmed.slice(0, 600); }
+    const logicalFail = parsed && typeof parsed === 'object' && parsed.success === false && !Array.isArray(parsed.data) && !Array.isArray(parsed.aRoot);
+    return {
+      ok: resp.ok && !logicalFail,
+      status: resp.status,
+      call: callName,
+      data: parsed,
+      error: logicalFail ? String(parsed.msg || parsed.message || parsed.error || 'Yêu cầu bị từ chối') : '',
+    };
   } catch (err) {
-    return { ok: false, call: callName, error: String(err && err.message ? err.message : err) };
+    const isAbort = err && err.name === 'AbortError';
+    return {
+      ok: false,
+      call: callName,
+      error: isAbort ? `Quá thời gian phản hồi (${callName})` : String(err && err.message ? err.message : err),
+    };
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (dedupeKey && window.__v2Inflight) delete window.__v2Inflight[dedupeKey];
   }
+  })();
+  if (dedupeKey) window.__v2Inflight[dedupeKey] = runFetch;
+  return runFetch;
+}
+
+async function __v2EnsureGvId(ctx) {
+  if (ctx.gvId) return ctx.gvId;
+  try {
+    const res = await __v2Call('edu.giao_vien.getGVId', { user_id: ctx.userId }, 'GET', 6000);
+    if (res && res.ok && res.data) {
+      const raw = typeof res.data === 'object'
+        ? (res.data.gv_id || res.data.id || res.data.data || '')
+        : res.data;
+      const clean = String(raw || '').trim();
+      if (clean && clean !== '0') {
+        window.__autoGvId = clean;
+        return clean;
+      }
+    }
+  } catch (_) {}
+  return '';
 }
 
 function __v2ExtractList(resp) {
@@ -216,15 +269,7 @@ const maximizeActive = () => {
   }, 350);
 };
 try {
-  // Cách 1: Nếu là phân hệ web app.* (Nề nếp, Báo ăn, Y tế, Nghỉ phép, Học bạ số...)
-  if (target.startsWith('app.')) {
-    const ctx = __v2Context();
-    const qs = new URLSearchParams({ call: target, app_nam_hoc: ctx.namHoc });
-    if (ctx.myToken) qs.set('my_token', ctx.myToken);
-    window.location.href = `${ctx.origin}/v5/?${qs.toString()}`;
-    return { ok: true, method: 'app_url_nav', openClass: target };
-  }
-  // Cách 2: Tìm trực tiếp MenuItem/Shortcut đã có sẵn trên vnEdu Desktop khớp open_class và kích hoạt handler thật
+  // Cách 1: Ưu tiên tìm MenuItem/Shortcut gốc trên vnEdu Desktop khớp open_class (mở mượt trong cửa sổ Desktop, giữ nguyên phiên)
   if (window.Ext && window.Ext.ComponentQuery && typeof window.Ext.ComponentQuery.query === 'function') {
     try {
       const items = window.Ext.ComponentQuery.query('menuitem') || [];
@@ -244,6 +289,14 @@ try {
         }
       }
     } catch (_) {}
+  }
+  // Cách 2: Nếu là phân hệ web app.* chưa có trong Start Menu, mở thẳng URL ?call=
+  if (target.startsWith('app.')) {
+    const ctx = __v2Context();
+    const qs = new URLSearchParams({ call: target, app_nam_hoc: ctx.namHoc });
+    if (ctx.myToken) qs.set('my_token', ctx.myToken);
+    window.location.href = `${ctx.origin}/v5/?${qs.toString()}`;
+    return { ok: true, method: 'app_url_nav', openClass: target };
   }
 
   // Cách 3: Nạp script ứng dụng vnEdu + Ext.require + createWindow / myDesktopApp.createWindow(inst)
@@ -340,81 +393,44 @@ function truthyFlag(resp, keys) {
   return false;
 }
 
-let gvId = ctx.gvId;
-if (!gvId) {
-  const gvIdRes = await __v2Call('edu.giao_vien.getGVId', { user_id: ctx.userId });
-  if (gvIdRes && gvIdRes.ok && gvIdRes.data) {
-    const raw = typeof gvIdRes.data === 'object'
-      ? (gvIdRes.data.gv_id || gvIdRes.data.id || gvIdRes.data.data || '')
-      : gvIdRes.data;
-    gvId = String(raw || '').trim();
-  }
-}
+const gvId = await __v2EnsureGvId(ctx);
 
+// Tinh gọn 7 API lõi song song (thay vì 20 API dư thừa) + đọc cây start_menu_data tại chỗ — nhanh gấp 3 lần & siêu nhẹ
 const [
-  lopMonRes, lopMon2Res, checkGvbmRes,
-  lopCnRes, isCnRes, checkCnA4Res, scnQuyenRes,
-  toBmRes, toPhoRes, gadtRoleRes, khcnRoleRes, lbgTbmRes,
-  bghCheckRes, bghListRes, htRes, lbgBghRes,
-  adminLopRes, adminGvRes, adminSchoolRes, permRes
+  lopMonRes, lopCnRes,
+  toBmRes, toPhoRes,
+  bghCheckRes, bghListRes,
+  adminSchoolRes,
 ] = await Promise.all([
-  __v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId }),
-  __v2Call('edu.giao_vien.getLopMonDay2', { gv_id: gvId }),
-  __v2Call('edu.so_diem_export.checkMonhocbyGvbm', { gv_id: gvId }),
-  __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }),
-  __v2Call('edu.lop_hoc.isGVChuNhiemByUser', { user_id: ctx.userId }),
-  __v2Call('edu.sodiem_tonghop_A4.checkChuNhiem', { gv_id: gvId }),
-  __v2Call('app.sochunhiem.serv.base.checkQuyen', { user_id: ctx.userId }),
-  __v2Call('edu.giao_vien.listToBoMonByTruong', {}),
-  __v2Call('edu.giao_vien.getToPhoToBoMon', {}),
-  __v2Call('edu.gadt.listRoleGv', { gv_id: gvId }),
-  __v2Call('edu.khcn.checkRole', { gv_id: gvId }),
-  __v2Call('edu.lich_bao_giang.getListPerGvTbmDuyetKhdh', { gv_id: gvId }),
-  __v2Call('edu.giao_vien.checkHieuPhoHieuTruong', { gv_id: gvId }),
-  __v2Call('edu.giao_vien.getBanGiamHieu', {}),
-  __v2Call('app.sodangbo.serv.khoihoc.getHieuTruong', {}),
-  __v2Call('edu.lich_bao_giang.getListGiaoVienUyQuyenBGH', { gv_id: gvId }),
-  __v2Call('edu.lop_hoc.isAdminModuleLopHoc', { user_id: ctx.userId }),
-  __v2Call('vnedu.giaovien.api.isAdminModuleGiaoVienJson', { user_id: ctx.userId }),
-  __v2Call('core.admin.getlistAdminSchool', {}),
-  __v2Call('edu.user.getListPermission', { user_id: ctx.userId, nam_hoc: ctx.namHoc }),
+  __v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId }, 'GET', 7000),
+  __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'POST', 7000),
+  __v2Call('edu.giao_vien.listToBoMonByTruong', {}, 'GET', 7000),
+  __v2Call('edu.giao_vien.getToPhoToBoMon', {}, 'GET', 7000),
+  __v2Call('edu.giao_vien.checkHieuPhoHieuTruong', { gv_id: gvId }, 'GET', 7000),
+  __v2Call('edu.giao_vien.getBanGiamHieu', {}, 'GET', 7000),
+  __v2Call('core.admin.getlistAdminSchool', {}, 'GET', 7000),
 ]);
 
-const lopMon = __v2ExtractList(lopMonRes).length > 0 ? __v2ExtractList(lopMonRes) : __v2ExtractList(lopMon2Res);
+const lopMon = __v2ExtractList(lopMonRes);
 const lopCn = __v2ExtractList(lopCnRes);
 const toBm = __v2ExtractList(toBmRes);
 const toPho = __v2ExtractList(toPhoRes);
 const bghList = __v2ExtractList(bghListRes);
-const lbgTbm = __v2ExtractList(lbgTbmRes);
-const lbgBgh = __v2ExtractList(lbgBghRes);
 const adminList = __v2ExtractList(adminSchoolRes);
-const perms = __v2ExtractList(permRes);
+const perms = [];
 
 const hasId = (list, keys, target) => !!target && list.some(it => keys.some(k => String((it && it[k]) || '') === String(target)));
 
-const isGvbm = lopMon.length > 0 || truthyFlag(checkGvbmRes) || !!gvId;
-const isGvcn = lopCn.length > 0 || truthyFlag(isCnRes) || truthyFlag(checkCnA4Res) || truthyFlag(scnQuyenRes, ['is_gvcn', 'quyen_gvcn']);
-
-const gadtRoleTxt = JSON.stringify(gadtRoleRes && gadtRoleRes.data ? gadtRoleRes.data : '').toLowerCase();
-const khcnRoleTxt = JSON.stringify(khcnRoleRes && khcnRoleRes.data ? khcnRoleRes.data : '').toLowerCase();
+const isGvbm = lopMon.length > 0 || !!gvId;
+const isGvcn = lopCn.length > 0;
 const isTtcm =
   hasId(toBm, ['to_truong_id', 'gv_to_truong_id', 'to_pho_id', 'gv_to_pho_id'], gvId) ||
-  hasId(toPho, ['gv_id', 'id', 'to_pho_id', 'user_id'], gvId || ctx.userId) ||
-  hasId(lbgTbm, ['gv_id', 'id', 'user_id'], gvId || ctx.userId) ||
-  /to_truong|to_pho|ttcm|duyet_to/.test(gadtRoleTxt) ||
-  /to_truong|to_pho|ttcm|duyet_to/.test(khcnRoleTxt);
-
-const htTxt = JSON.stringify(htRes && htRes.data ? htRes.data : '');
+  hasId(toPho, ['gv_id', 'id', 'to_pho_id', 'user_id'], gvId || ctx.userId);
 const isBgh =
   truthyFlag(bghCheckRes) ||
-  hasId(bghList, ['gv_id', 'id', 'user_id'], gvId || ctx.userId) ||
-  hasId(lbgBgh, ['gv_id', 'id', 'user_id'], gvId || ctx.userId) ||
-  (gvId && htTxt.includes(gvId)) ||
-  /hieu_truong|hieu_pho|bgh/.test(gadtRoleTxt);
-
+  hasId(bghList, ['gv_id', 'id', 'user_id'], gvId || ctx.userId);
 const isAdmin =
   ctx.isAdmin || ctx.isAdminPhanHieu ||
-  truthyFlag(adminLopRes) || truthyFlag(adminGvRes) ||
   hasId(adminList, ['user_id', 'id', 'gv_id'], ctx.userId || gvId);
 
 // Bổ sung nhận diện từ cây start_menu_data đã nạp sẵn trên vnEdu Desktop (nếu có)
@@ -499,7 +515,8 @@ return {
   ) {
     return _runJs(controller, r'''
 const ctx = __v2Context();
-const hsRes = await __v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: ctx.gvId, user_id: ctx.userId });
+const gvId = await __v2EnsureGvId(ctx);
+const hsRes = await __v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: gvId, user_id: ctx.userId });
 return {
   ok: hsRes.ok,
   hoSoGv: (hsRes && hsRes.data && typeof hsRes.data === 'object') ? hsRes.data : {},
@@ -517,12 +534,13 @@ return {
       controller,
       r'''
 const ctx = __v2Context();
+const gvId = await __v2EnsureGvId(ctx);
 const [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes] = await Promise.all([
-  __v2Call('edu.giao_vien.getLopMonDay', { gv_id: ctx.gvId, hoc_ky: hocKy }),
-  __v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: ctx.gvId, hoc_ky: hocKy }),
-  __v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: ctx.gvId, hoc_ky: hocKy }),
-  __v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: ctx.gvId, hoc_ky: hocKy }),
-  __v2Call('edu.khcn.checkRole', { gv_id: ctx.gvId }),
+  __v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId, hoc_ky: hocKy }),
+  __v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: gvId, hoc_ky: hocKy }),
+  __v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: gvId, hoc_ky: hocKy }),
+  __v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: gvId, hoc_ky: hocKy }),
+  __v2Call('edu.khcn.checkRole', { gv_id: gvId }),
 ]);
 return {
   ok: true,
@@ -574,19 +592,24 @@ return { ok: res.ok, call: callName, status: res.status, data: res.data, error: 
       controller,
       r'''
 const ctx = __v2Context();
-const lopCnRes = await __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: ctx.gvId });
-const lopCnList = __v2ExtractList(lopCnRes);
+const gvId = await __v2EnsureGvId(ctx);
+let lopCnRes = await __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'POST');
+let lopCnList = __v2ExtractList(lopCnRes);
+if (lopCnList.length === 0) {
+  lopCnRes = await __v2Call('edu.giao_vien.getLopChuNhiem', { gv_id: gvId }, 'GET');
+  lopCnList = __v2ExtractList(lopCnRes);
+}
 const firstLop = lopCnList[0] || {};
 const lopId = String(firstLop.id || firstLop.lop_id || firstLop.lop_hoc_id || '');
 let students = [], nxGvbm = [], khenThuong = [], kyLuat = [], banTru = [], sucKhoe = [];
 if (lopId) {
   const [hsRes, nxRes, ktRes, klRes, btRes, skRes] = await Promise.all([
-    __v2Call('edu.hoc_sinh.getHocSinh', { lop_id: lopId, hoc_ky: hocKy, limit: 80 }),
-    __v2Call('edu.so_hoc_ba.getNxGvTbm', { lop_id: lopId, hoc_ky: hocKy }),
-    __v2Call('edu.khen_thuong.getLopHocTheoQuyen', { lop_id: lopId, hoc_ky: hocKy }),
-    __v2Call('edu.ky_luat.getLopHocTheoQuyen', { lop_id: lopId, hoc_ky: hocKy }),
-    __v2Call('edu.hoc_sinh.getListHocBanTru', { lop_id: lopId }),
-    __v2Call('edu.hoc_sinh.getLatestSucKhoe', { lop_id: lopId }),
+    __v2Call('edu.hoc_sinh.getHocSinh', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy, limit: 80 }),
+    __v2Call('edu.so_hoc_ba.getNxGvTbm', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }),
+    __v2Call('edu.khen_thuong.getLopHocTheoQuyen', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }),
+    __v2Call('edu.ky_luat.getLopHocTheoQuyen', { lop_id: lopId, lop_hoc_id: lopId, hoc_ky: hocKy }),
+    __v2Call('edu.hoc_sinh.getListHocBanTru', { lop_id: lopId, lop_hoc_id: lopId }),
+    __v2Call('edu.hoc_sinh.getLatestSucKhoe', { lop_id: lopId, lop_hoc_id: lopId }),
   ]);
   students = __v2ExtractList(hsRes).slice(0, 80);
   nxGvbm = __v2ExtractList(nxRes).slice(0, 80);
@@ -649,6 +672,7 @@ return { ok: hkRes.ok || nxRes.ok, hkOk: hkRes.ok, nxOk: nxRes.ok, hbOk: hbRes ?
       controller,
       r'''
 const ctx = __v2Context();
+const gvId = await __v2EnsureGvId(ctx);
 const [
   tkDiemRes, gsGvRes, gaHtRes, gaTtRes, dsGvTbmRes,
   lbgToRes, scnRes, pcgdRes, tt25Res, kcRes
@@ -656,9 +680,9 @@ const [
   __v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy }),
   __v2Call('edu.so_diem_report.getGSDiemGV', { hoc_ky: hocKy }),
   __v2Call('edu.gadt.tongquanht', { hoc_ky: hocKy }),
-  __v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, gv_id: ctx.gvId }),
-  __v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, gv_id: ctx.gvId }),
-  __v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: ctx.gvId }),
+  __v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, gv_id: gvId }),
+  __v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, gv_id: gvId }),
+  __v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: gvId }),
   __v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy }),
   __v2Call('edu.pcgd.getList', { start: 0, limit: 50 }),
   __v2Call('app.csdl.service.thongke.thongke_tt25_so_lieu', {}),

@@ -3011,9 +3011,6 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           _detectedVnEduRoles = res;
         }
         try {
-          await _bridge.storage.setItems({'detectedVnEduRoles': res});
-        } catch (_) {}
-        try {
           final encoded = jsonEncode(res);
           await _bridge.panelController?.evaluateJavascript(
             source: 'window.dntUpdateDetectedRoles && window.dntUpdateDetectedRoles($encoded);',
