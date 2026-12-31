@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'extension_storage_service.dart';
 import 'offline_cache_service.dart';
 import 'vnedu_v2_api_service.dart';
 
@@ -168,7 +169,7 @@ class AppSharedDataStore extends ChangeNotifier {
 
     // Nạp nhanh ngữ cảnh nền có sẵn từ OfflineCacheService (nếu có)
     try {
-      final dash = await OfflineCacheService().loadDashboard();
+      final dash = await OfflineCacheService(ExtensionStorageService()).loadDashboardData();
       ingestOfflineDashboard(dash, silent: true);
     } catch (_) {}
     notifyListeners();
@@ -292,21 +293,20 @@ class AppSharedDataStore extends ChangeNotifier {
     if (!silent) notifyListeners();
   }
 
+  void _inferCapHocFromSchoolName(String name) {
+    if (_capHocUserLocked || name.trim().isEmpty) return;
+    final low = name.toLowerCase();
+    if (low.contains('tiểu học') || low.contains('tieu hoc')) {
+      _capHoc = 1;
+    } else if (low.contains('thpt') || low.contains('trung học phổ thông')) {
+      _capHoc = 3;
+    } else if (low.contains('thcs') || low.contains('trung học cơ sở')) {
+      _capHoc = 2;
+    }
+  }
+
   /// Tiếp nhận dữ liệu nền từ OfflineCacheService (TKB, HS, Lớp, Trường)
   void ingestOfflineDashboard(OfflineDashboardData dash, {bool silent = false}) {
-    if (dash.schoolName.trim().isNotEmpty) {
-      detectedSchoolName = dash.schoolName.trim();
-      if (!_capHocUserLocked) {
-        final low = detectedSchoolName.toLowerCase();
-        if (low.contains('tiểu học') || low.contains('tieu hoc')) {
-          _capHoc = 1;
-        } else if (low.contains('thpt') || low.contains('trung học phổ thông')) {
-          _capHoc = 3;
-        } else if (low.contains('thcs') || low.contains('trung học cơ sở')) {
-          _capHoc = 2;
-        }
-      }
-    }
     if (dash.teacherName.trim().isNotEmpty && detectedTeacherName.isEmpty) {
       detectedTeacherName = dash.teacherName.trim();
     }
@@ -352,7 +352,10 @@ class AppSharedDataStore extends ChangeNotifier {
     final school = pick(['ten_truong', 'truong', 'don_vi']);
     final dept = pick(['to_bo_mon', 'ten_to', 'to_chuyen_mon']);
     if (name.isNotEmpty) detectedTeacherName = name;
-    if (school.isNotEmpty) detectedSchoolName = school;
+    if (school.isNotEmpty) {
+      detectedSchoolName = school;
+      _inferCapHocFromSchoolName(school);
+    }
     if (dept.isNotEmpty) detectedDepartment = dept;
 
     maGv = pick(['ma_gv', 'ma_can_bo']);
@@ -441,7 +444,7 @@ class AppSharedDataStore extends ChangeNotifier {
             .timeout(const Duration(seconds: 6), onTimeout: () => {'ok': false, 'error': 'Hết thời gian chờ nhận diện vai trò.'}),
         VnEduV2ApiService.fetchTeacherProfile(controller, force: force)
             .timeout(const Duration(seconds: 7), onTimeout: () => {'ok': false, 'error': 'Hết thời gian chờ tải hồ sơ GV.'}),
-        OfflineCacheService().loadDashboard(),
+        OfflineCacheService(ExtensionStorageService()).loadDashboardData(),
       ]);
 
       final roleRes = results[0] as Map<String, dynamic>;

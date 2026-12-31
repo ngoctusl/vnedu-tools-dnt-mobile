@@ -3022,7 +3022,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       if (res['ok'] == true) {
         _hasAutoDetectedRolesThisSession = true;
         AppSharedDataStore.instance.ingestRoleDetection(res);
-        OfflineCacheService().loadDashboard().then((d) => AppSharedDataStore.instance.ingestOfflineDashboard(d)).catchError((_) {});
+        _offlineCache.loadDashboardData().then((d) => AppSharedDataStore.instance.ingestOfflineDashboard(d)).catchError((_) {});
         if (mounted) {
           setState(() => _detectedVnEduRoles = res);
         } else {
