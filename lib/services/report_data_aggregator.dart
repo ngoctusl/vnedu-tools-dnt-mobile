@@ -905,6 +905,7 @@ class ReportDataAggregator {
               final total = (item['expected'] as num?)?.toInt() ??
                   (item['total'] as num?)?.toInt() ??
                   0;
+              if (total <= 0) continue;
               final present = (item['present'] as num?)?.toInt() ??
                   (item['detected'] as num?)?.toInt() ??
                   0;

@@ -913,6 +913,9 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
               selected,
               store: store,
               customTitle: titleCtrl.text,
+              fallbackSchoolName: (_snap?.schoolName.isNotEmpty == true)
+                  ? _snap!.schoolName
+                  : _defaultHeader.issuingOrg,
             );
             final canSendSll = (store.isGvcn || store.isGvbm) &&
                 store.activeHomeroomLopId.isNotEmpty &&

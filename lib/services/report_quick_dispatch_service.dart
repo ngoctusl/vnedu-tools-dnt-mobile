@@ -261,6 +261,7 @@ class ReportQuickDispatchService {
 
     // 7. GVCN: Hạnh kiểm / Rèn luyện & Nhận xét Học bạ TT22
     blocks.add(_buildGvcnConductBlock(
+      snap: snap,
       store: store,
       hocKy: hocKy,
     ));
@@ -273,6 +274,7 @@ class ReportQuickDispatchService {
 
     // 9. GVCN: Bán trú (Báo ăn) & Y tế học đường
     blocks.add(_buildGvcnBoardingHealthBlock(
+      snap: snap,
       store: store,
       dateStr: dateStr,
     ));
@@ -677,26 +679,50 @@ class ReportQuickDispatchService {
         : (store.lopCnList.isNotEmpty
             ? (store.lopCnList.first['ten'] ?? store.lopCnList.first['ten_lop'] ?? 'Lớp CN').toString()
             : 'Lớp chủ nhiệm');
-    final hsCount = store.homeroomStudents.length;
-    final att = snap.attendanceHistory;
+    final classStudents = snap.dashboard.students
+        .where((s) => s.lop.trim().toLowerCase() == lopName.trim().toLowerCase())
+        .toList();
+    final hsCount = store.homeroomStudents.isNotEmpty
+        ? store.homeroomStudents.length
+        : (classStudents.isNotEmpty
+            ? (classStudents.first.classTotal > 0
+                ? classStudents.first.classTotal
+                : classStudents.length)
+            : 0);
+    final femaleCount = classStudents.isNotEmpty && classStudents.first.classFemale > 0
+        ? classStudents.first.classFemale
+        : classStudents
+            .where((s) => s.gioiTinh.toLowerCase().contains('nữ'))
+            .length;
+    final att = snap.attendanceHistory.where((a) => a.total > 0).toList();
     final hasData = hsCount > 0 || att.isNotEmpty;
 
     final rows = <List<String>>[];
     for (int i = 0; i < att.length && i < 20; i++) {
       final a = att[i];
-      final rate = a.total > 0 ? '${((a.present * 100.0) / a.total).toStringAsFixed(1)}%' : '—';
-      rows.add([a.dateLabel, a.className, '${a.total}', '${a.present}', '${a.absent}', rate]);
+      final rate = '${((a.present * 100.0) / a.total).toStringAsFixed(1)}%';
+      rows.add([
+        a.dateLabel.trim().isNotEmpty ? a.dateLabel.trim() : dateStr,
+        a.className,
+        '${a.total}',
+        '${a.present}',
+        '${a.absent}',
+        rate,
+      ]);
     }
 
     final sb = StringBuffer()
       ..writeln('📋 BÁO CÁO SĨ SỐ & CHUYÊN CẦN — $lopName ($dateStr)')
-      ..writeln('• Sĩ số lớp hiện tại: ${hsCount > 0 ? "$hsCount học sinh" : "chưa đồng bộ"}');
+      ..writeln(
+          '• Sĩ số lớp hiện tại: ${hsCount > 0 ? "$hsCount học sinh${femaleCount > 0 ? " (Nữ: $femaleCount)" : ""}" : "chưa đồng bộ"}');
     if (att.isNotEmpty) {
       final latest = att.first;
-      final rate = latest.total > 0
-          ? ((latest.present * 100.0) / latest.total).toStringAsFixed(1)
-          : '0.0';
-      sb.writeln('• Buổi điểm danh gần nhất (${latest.dateLabel} — ${latest.className}): Có mặt ${latest.present}/${latest.total} ($rate%), Vắng ${latest.absent}.');
+      final rate = ((latest.present * 100.0) / latest.total).toStringAsFixed(1);
+      final dLbl = latest.dateLabel.trim();
+      final ctxLbl = dLbl.isNotEmpty ? '$dLbl — ${latest.className}' : latest.className;
+      sb.writeln('• Buổi điểm danh gần nhất ($ctxLbl): Có mặt ${latest.present}/${latest.total} ($rate%), Vắng ${latest.absent}.');
+    } else if (hsCount > 0) {
+      sb.writeln('• Điểm danh ngày: Chưa ghi nhận buổi điểm danh mới hôm nay.');
     }
 
     return ReportDispatchBlock(
@@ -736,14 +762,21 @@ class ReportQuickDispatchService {
   }
 
   static ReportDispatchBlock _buildGvcnConductBlock({
+    required ReportAppSnapshot snap,
     required AppSharedDataStore store,
     required String hocKy,
   }) {
     final gvcn = store.gvcnHomeroomData;
-    final students = (gvcn['students'] is List)
+    final lopName = store.activeHomeroomLopName.isNotEmpty ? store.activeHomeroomLopName : 'Lớp CN';
+    final rawStudents = (gvcn['students'] is List)
         ? (gvcn['students'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
         : store.homeroomStudents;
-    final lopName = store.activeHomeroomLopName.isNotEmpty ? store.activeHomeroomLopName : 'Lớp CN';
+    final students = rawStudents.isNotEmpty
+        ? rawStudents
+        : snap.dashboard.students
+            .where((s) => s.lop.trim().toLowerCase() == lopName.trim().toLowerCase())
+            .map((s) => <String, dynamic>{'ho_ten': s.hoTen, 'hanh_kiem': ''})
+            .toList();
 
     int tot = 0, kha = 0, dat = 0, chuaDat = 0, chuaXep = 0;
     for (final s in students) {
@@ -867,6 +900,7 @@ class ReportQuickDispatchService {
   }
 
   static ReportDispatchBlock _buildGvcnBoardingHealthBlock({
+    required ReportAppSnapshot snap,
     required AppSharedDataStore store,
     required String dateStr,
   }) {
@@ -874,16 +908,22 @@ class ReportQuickDispatchService {
     final banTru = (gvcn['banTru'] is List) ? (gvcn['banTru'] as List) : const [];
     final sucKhoe = (gvcn['sucKhoe'] is List) ? (gvcn['sucKhoe'] as List) : const [];
     final lopName = store.activeHomeroomLopName.isNotEmpty ? store.activeHomeroomLopName : 'Lớp CN';
-    final hasData = banTru.isNotEmpty || sucKhoe.isNotEmpty;
+    final classStudents = snap.dashboard.students
+        .where((s) => s.lop.trim().toLowerCase() == lopName.trim().toLowerCase())
+        .toList();
+    final boardingCount = banTru.isNotEmpty
+        ? banTru.length
+        : (classStudents.isNotEmpty ? classStudents.first.classBoarding : 0);
+    final hasData = boardingCount > 0 || sucKhoe.isNotEmpty;
 
     final rows = <List<String>>[
-      ['Học sinh đăng ký bán trú / suất ăn', '${banTru.length}'],
+      ['Học sinh đăng ký bán trú / suất ăn', '$boardingCount'],
       ['Hồ sơ theo dõi sức khỏe y tế', '${sucKhoe.length}'],
     ];
 
     final sb = StringBuffer()
       ..writeln('🍱 BÁN TRÚ (BÁO ĂN) & Y TẾ HỌC ĐƯỜNG — $lopName ($dateStr)')
-      ..writeln('• Số HS bán trú: ${banTru.length} em')
+      ..writeln('• Số HS bán trú: $boardingCount em')
       ..writeln('• Hồ sơ sức khỏe y tế: ${sucKhoe.length} hồ sơ');
 
     return ReportDispatchBlock(
@@ -893,13 +933,13 @@ class ReportQuickDispatchService {
       category: 'Học sinh & Chuyên cần',
       allowedRoles: const {ReportRoleGroup.gvcn, ReportRoleGroup.bgh},
       hasData: hasData,
-      kpiBadge: hasData ? 'Bán trú: ${banTru.length} • Y tế: ${sucKhoe.length}' : 'Chưa tải GVCN',
+      kpiBadge: hasData ? 'Bán trú: $boardingCount • Y tế: ${sucKhoe.length}' : 'Chưa tải GVCN',
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_gvcn_boarding',
         heading: 'CÔNG TÁC BÁN TRÚ VÀ Y TẾ HỌC ĐƯỜNG',
         body:
-            'Tính đến ngày $dateStr, lớp $lopName có ${banTru.length} học sinh tham gia bán trú và ${sucKhoe.length} hồ sơ theo dõi y tế học đường đã được cập nhật trên vnEdu.',
+            'Tính đến ngày $dateStr, lớp $lopName có $boardingCount học sinh tham gia bán trú và ${sucKhoe.length} hồ sơ theo dõi y tế học đường đã được cập nhật trên vnEdu.',
         tables: [
           ReportTableData(
             title: 'Số liệu Bán trú & Y tế lớp $lopName ($dateStr)',
@@ -944,8 +984,12 @@ class ReportQuickDispatchService {
           '${g.chuaDatCount}',
           '${g.passRate.toStringAsFixed(1)}%',
         ]);
-        sb.writeln(
-            '• ${g.className} (${g.subjectName}): Đạt ${g.passRate.toStringAsFixed(1)}% (T:${g.totCount}, K:${g.khaCount}, Đ:${g.datCount}, CĐ:${g.chuaDatCount})');
+        if (g.gradedCount == 0) {
+          sb.writeln('• ${g.className} (${g.subjectName}): Chưa có điểm tổng kết');
+        } else {
+          sb.writeln(
+              '• ${g.className} (${g.subjectName}): Đạt ${g.passRate.toStringAsFixed(1)}% (T:${g.totCount}, K:${g.khaCount}, Đ:${g.datCount}, CĐ:${g.chuaDatCount})');
+        }
       }
     } else if (lopMon.isNotEmpty) {
       sb.writeln('• Phụ trách giảng dạy ${lopMon.length} lớp/môn:');
@@ -1122,13 +1166,17 @@ class ReportQuickDispatchService {
     List<ReportDispatchBlock> selected, {
     required AppSharedDataStore store,
     String customTitle = '',
+    String fallbackSchoolName = '',
   }) {
     final now = DateTime.now();
     final dateStr =
         '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
-    final school = store.effectiveSchoolName.isNotEmpty
-        ? store.effectiveSchoolName.toUpperCase()
-        : 'TRƯỜNG HỌC';
+    final rawSchool = store.effectiveSchoolName.trim().isNotEmpty
+        ? store.effectiveSchoolName.trim()
+        : (fallbackSchoolName.trim().isNotEmpty
+            ? fallbackSchoolName.trim()
+            : store.detectedSchoolName.trim());
+    final school = rawSchool.isNotEmpty ? rawSchool.toUpperCase() : 'NHÀ TRƯỜNG';
     final sender = store.effectiveTeacherName.isNotEmpty
         ? store.effectiveTeacherName
         : 'Cán bộ / Giáo viên';
