@@ -40,8 +40,11 @@ return (async function () {
   }
 
   function moduleOf(ep) {
-    const m = /^app\.([a-zA-Z0-9_]+)(?:\.([a-zA-Z0-9_]+))?/.exec(ep);
-    if (m) return m[2] ? `app.${m[1]}.${m[2]}` : `app.${m[1]}`;
+    const m = /^(app|edu|core|exam|vnedu|mam_non|sms|fostering|news|album|ebooks)\.([a-zA-Z0-9_]+)(?:\.([a-zA-Z0-9_]+))?/.exec(ep);
+    if (m) {
+      if (m[1] === 'app') return m[3] ? `app.${m[2]}.${m[3]}` : `app.${m[2]}`;
+      return `${m[1]}.${m[2]}`;
+    }
     const m2 = /^\/([a-zA-Z0-9_-]+\/[a-zA-Z0-9_-]+)/.exec(ep);
     if (m2) return m2[1];
     return 'other';
@@ -303,7 +306,27 @@ return (async function () {
   }
 
   // 4. Exhaustive Multi-Wave BFS Queue (strict GET only, auto-stops when 0 new JS/view URLs remain)
-  const MAX_FILES = 800;
+  const MAX_FILES = 2200;
+  const ajaxHeaders = { 'X-Requested-With': 'XMLHttpRequest' };
+  let csrfQuerySuffix = '';
+  try {
+    if (window.Ext && window.Ext.Ajax) {
+      const dh = window.Ext.Ajax.defaultHeaders || {};
+      for (const [hk, hv] of Object.entries(dh)) {
+        if (typeof hv === 'string' && hv.length > 0 && hv.length < 256) ajaxHeaders[hk] = hv;
+      }
+      const ep = window.Ext.Ajax.extraParams || {};
+      for (const [pk, pv] of Object.entries(ep)) {
+        if (/(csrf|token)/i.test(pk) && (typeof pv === 'string' || typeof pv === 'number')) {
+          csrfQuerySuffix += `&${encodeURIComponent(pk)}=${encodeURIComponent(String(pv))}`;
+        }
+      }
+    }
+    const metaCsrf = document.querySelector && document.querySelector('meta[name*="csrf" i]');
+    if (metaCsrf && metaCsrf.getAttribute('content')) {
+      ajaxHeaders['X-CSRF-Token'] = metaCsrf.getAttribute('content');
+    }
+  } catch (_) {}
   const MAX_WAVES = 10;
   const visitedUrls = new Set();
   const queuedUrls = new Set();
@@ -483,12 +506,20 @@ return (async function () {
     if (!text || text.length < 15) return;
     const base = responseUrl || href;
 
-    // Pattern A: app.xxx.yyy (2 to 7 dots, e.g. app.sodaubai.main, app.edu.so_diem.serv.get)
-    const reCall = /(?:call=)?(app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,7})/g;
+    // Pattern A1: app.xxx.yyy (2 to 7 dots, e.g. app.sodaubai.main, app.edu.so_diem.serv.get)
+    const reAppCall = /(?:call=)?(app\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,7})/g;
     let m;
-    while ((m = reCall.exec(text)) !== null) {
+    while ((m = reAppCall.exec(text)) !== null) {
       const ep = m[1];
       if (/^app\.(js|css|min|png|jpg|svg|html)$/i.test(ep)) continue;
+      const ctx = text.slice(Math.max(0, m.index - 40), Math.min(text.length, m.index + m[0].length + 140));
+      recordEndpoint(ep, srcName, ctx);
+    }
+
+    // Pattern A2: Classic vnEdu ?call=edu.xxx.yyy / core.xxx.yyy / exam.xxx.yyy / vnedu.xxx.yyy / mam_non.xxx.yyy
+    const reClassicCall = /[?&]call=((?:edu|core|exam|vnedu|mam_non|sms|fostering|news|album|ebooks)\.[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+){1,6})/gi;
+    while ((m = reClassicCall.exec(text)) !== null) {
+      const ep = m[1];
       const ctx = text.slice(Math.max(0, m.index - 40), Math.min(text.length, m.index + m[0].length + 140));
       recordEndpoint(ep, srcName, ctx);
     }
@@ -573,16 +604,20 @@ return (async function () {
     for (const u of toFetch) visitedUrls.add(u);
     wavesCompleted = wave;
 
-    const CONCURRENCY = 12;
+    const CONCURRENCY = 16;
     for (let i = 0; i < toFetch.length; i += CONCURRENCY) {
       const batch = toFetch.slice(i, i + CONCURRENCY);
       await Promise.all(batch.map(async (u) => {
         try {
           const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
-          const timer = ctrl ? setTimeout(() => ctrl.abort(), 5000) : null;
-          const res = await fetch(u, {
+          const timer = ctrl ? setTimeout(() => ctrl.abort(), 4500) : null;
+          const reqUrl = (csrfQuerySuffix && /[?&]call=/.test(u) && !/[?&](?:csrf|token)/i.test(u))
+            ? (u + csrfQuerySuffix)
+            : u;
+          const res = await fetch(reqUrl, {
             method: 'GET',
             credentials: 'same-origin',
+            headers: /[?&]call=/.test(u) ? ajaxHeaders : undefined,
             signal: ctrl ? ctrl.signal : undefined,
           });
           if (timer) clearTimeout(timer);
@@ -646,7 +681,7 @@ return (async function () {
   return {
     ok: true,
     readOnlyVerified: true,
-    scannerVersion: 5,
+    scannerVersion: 6,
     startedAt,
     finishedAt: new Date().toISOString(),
     summary: {
@@ -900,7 +935,7 @@ return (async function () {
     return {
       'ok': true,
       'readOnlyVerified': true,
-      'scannerVersion': 5,
+      'scannerVersion': 6,
       'runCount': prevRuns + 1,
       'lastUpdatedAt': DateTime.now().toIso8601String(),
       'scannedAccounts': scannedAccounts.toList()..sort(),
