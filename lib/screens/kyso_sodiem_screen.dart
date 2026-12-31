@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../services/app_shared_data_store.dart';
 import '../services/background_permission_service.dart';
 import '../services/auto_activity_log_service.dart';
 
@@ -256,7 +257,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
           'hocKy': _hocKy,
           'giaoVienId': _giaoVienId,
           'objectType': '33',
-          'capHoc': '2',
+          'capHoc': AppSharedDataStore.instance.capHoc.toString(),
           'limit': '50',
         }),
       ),
@@ -846,7 +847,7 @@ class _KySoSoDiemScreenState extends State<KySoSoDiemScreen> with WidgetsBinding
                 'hocKy': _hocKy,
                 'giaoVienId': _giaoVienId,
                 'objectType': '33',
-                'capHoc': '2',
+                'capHoc': AppSharedDataStore.instance.capHoc.toString(),
                 'limit': '50',
               });
               if (!mounted || _cancelRequested) break;

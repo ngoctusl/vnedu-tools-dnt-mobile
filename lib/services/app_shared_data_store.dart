@@ -6,6 +6,24 @@ import 'extension_storage_service.dart';
 import 'offline_cache_service.dart';
 import 'vnedu_v2_api_service.dart';
 
+/// Miền dữ liệu dùng chung dùng cho Event Bus liên kết giữa 26 màn hình.
+/// Khi bất kỳ tiện ích nào ghi dữ liệu lên vnEdu, gọi `AppSharedDataStore.instance.markDirty(...)`
+/// để mọi màn hình phụ thuộc nhận biết ngay mà không cần nối tay rời rạc.
+enum SharedDataDomain {
+  roles,
+  profile,
+  context,
+  lbg,
+  sdb,
+  kySo,
+  giaoAn,
+  soKet,
+  students,
+  gvbm,
+  gvcn,
+  bgh,
+}
+
 /// Kho dữ liệu chung & Ngữ cảnh toàn app (Single Source of Truth):
 /// - Giữ toàn bộ thông tin sống từ vnEdu trên RAM (không ghi rác cục bộ):
 ///   Ngữ cảnh phiên (Trường, Cấp học, Năm học, Học kỳ, Tuần), Hồ sơ giáo viên,
@@ -113,6 +131,15 @@ class AppSharedDataStore extends ChangeNotifier {
 
   int get kySoTotalPending => kySoGvbmPending + kySoGvcnReady + kySoBghPending;
   int get giaoAnTotalPending => giaoAnUnsignedGv + giaoAnPendingReview + giaoAnRejected + giaoAnDraft;
+
+  // Event bus phiên bản từng miền dữ liệu (tăng mỗi khi có tiện ích ghi/cập nhật)
+  final Map<SharedDataDomain, int> _domainVersions = {};
+  int domainVersion(SharedDataDomain domain) => _domainVersions[domain] ?? 0;
+
+  void markDirty(SharedDataDomain domain, {bool notify = true}) {
+    _domainVersions[domain] = (_domainVersions[domain] ?? 0) + 1;
+    if (notify) notifyListeners();
+  }
 
   // ── 4. Thông tin hành chính bổ sung (lưu nhẹ SharedPreferences) ──
   String customSchoolName = '';

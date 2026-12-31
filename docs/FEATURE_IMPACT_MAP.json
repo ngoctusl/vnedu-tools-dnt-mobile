@@ -1,0 +1,787 @@
+{
+  "version": "3.1.011",
+  "totalScreens": 26,
+  "features": [
+    {
+      "id": "home_shell",
+      "title": "Vỏ chính, WebView vnEdu & Điều phối Đồng bộ 3 Tầng",
+      "screen": "lib/screens/home_shell_screen.dart",
+      "tabIndex": 0,
+      "vipTier": "FREE",
+      "syncTier": "T1_T2_T3_orchestrator",
+      "reads": [
+        "roles",
+        "profile",
+        "context",
+        "lbg",
+        "sdb",
+        "kySo",
+        "giaoAn",
+        "soKet",
+        "students",
+        "gvbm",
+        "gvcn",
+        "bgh"
+      ],
+      "writes": [
+        "roles",
+        "profile",
+        "lbg",
+        "sdb",
+        "kySo",
+        "giaoAn",
+        "soKet",
+        "students"
+      ],
+      "apiGroups": [
+        "01_auth_roles_rbac",
+        "02_teacher_profile_hr",
+        "03_timetable_lbg",
+        "04_sdb_kyso",
+        "06_homeroom_gvcn",
+        "07_students_attendance",
+        "08_lesson_plans_gadt"
+      ],
+      "services": [
+        "app_shared_data_store.dart",
+        "offline_cache_service.dart",
+        "background_bridge_service.dart",
+        "vnedu_v2_api_service.dart",
+        "vip_feature_gate.dart"
+      ]
+    },
+    {
+      "id": "timetable",
+      "title": "Thời khóa biểu & Ký SĐB nhanh theo tiết",
+      "screen": "lib/screens/timetable_screen.dart",
+      "tabIndex": 1,
+      "vipTier": "FREE",
+      "syncTier": "T1_startup_all_net",
+      "reads": [
+        "context",
+        "lbg",
+        "sdb"
+      ],
+      "writes": [
+        "sdb",
+        "lbg"
+      ],
+      "apiGroups": [
+        "03_timetable_lbg",
+        "04_sdb_kyso"
+      ],
+      "services": [
+        "offline_cache_service.dart",
+        "lesson_alarm_service.dart",
+        "app_shared_data_store.dart"
+      ]
+    },
+    {
+      "id": "notifications",
+      "title": "Thông báo & Cảnh báo SĐB / LBG / Ký số / Giáo án / Sơ kết",
+      "screen": "lib/screens/notifications_screen.dart",
+      "tabIndex": 2,
+      "vipTier": "FREE",
+      "syncTier": "T1_startup_all_net",
+      "reads": [
+        "lbg",
+        "sdb",
+        "kySo",
+        "giaoAn",
+        "soKet"
+      ],
+      "writes": [],
+      "apiGroups": [
+        "03_timetable_lbg",
+        "04_sdb_kyso",
+        "06_homeroom_gvcn",
+        "08_lesson_plans_gadt"
+      ],
+      "services": [
+        "offline_cache_service.dart",
+        "lesson_alarm_service.dart"
+      ]
+    },
+    {
+      "id": "students_search",
+      "title": "Tra cứu Học sinh & SĐT Phụ huynh",
+      "screen": "lib/screens/students_search_screen.dart",
+      "tabIndex": 3,
+      "vipTier": "FREE",
+      "syncTier": "T2_morning_daily",
+      "reads": [
+        "students",
+        "context"
+      ],
+      "writes": [],
+      "apiGroups": [
+        "07_students_attendance"
+      ],
+      "services": [
+        "offline_cache_service.dart",
+        "student_avatar_cache.dart"
+      ]
+    },
+    {
+      "id": "accounts_settings",
+      "title": "Cài đặt, Tài khoản & Gói VIP (Gợi ý từ Kho chung)",
+      "screen": "lib/screens/accounts_screen.dart",
+      "tabIndex": 4,
+      "vipTier": "FREE",
+      "syncTier": "T1_startup_all_net",
+      "reads": [
+        "roles",
+        "profile",
+        "context"
+      ],
+      "writes": [
+        "roles"
+      ],
+      "apiGroups": [
+        "01_auth_roles_rbac"
+      ],
+      "services": [
+        "app_shared_data_store.dart",
+        "account_vault_service.dart",
+        "vip_feature_gate.dart",
+        "app_update_service.dart",
+        "config_backup_service.dart"
+      ]
+    },
+    {
+      "id": "school_info_hub",
+      "title": "Kho Dữ Liệu Chung, Cổng nhanh & Hồ sơ GV",
+      "screen": "lib/screens/school_info_hub_screen.dart",
+      "tabIndex": 21,
+      "vipTier": "FREE",
+      "syncTier": "T1_startup_all_net",
+      "reads": [
+        "roles",
+        "profile",
+        "context",
+        "lbg",
+        "sdb",
+        "kySo",
+        "giaoAn",
+        "soKet",
+        "students",
+        "gvbm",
+        "gvcn",
+        "bgh"
+      ],
+      "writes": [
+        "context",
+        "profile",
+        "roles"
+      ],
+      "apiGroups": [
+        "01_auth_roles_rbac",
+        "02_teacher_profile_hr",
+        "10_school_info_docs"
+      ],
+      "services": [
+        "app_shared_data_store.dart",
+        "vnedu_v2_api_service.dart"
+      ]
+    },
+    {
+      "id": "gvbm_hub",
+      "title": "Trung tâm GVBM (Kiểm tra thiếu điểm & Học bạ môn phụ)",
+      "screen": "lib/screens/gvbm_hub_screen.dart",
+      "tabIndex": 22,
+      "vipTier": "GVBM",
+      "syncTier": "T2_morning_daily",
+      "reads": [
+        "context",
+        "roles",
+        "gvbm"
+      ],
+      "writes": [
+        "gvbm"
+      ],
+      "apiGroups": [
+        "05_gradebook_gvbm",
+        "04_sdb_kyso"
+      ],
+      "services": [
+        "app_shared_data_store.dart",
+        "vnedu_v2_api_service.dart"
+      ]
+    },
+    {
+      "id": "gvcn_hub",
+      "title": "Trợ lý GVCN (Lớp CN, Học sinh, Bán trú, KT-KL, Sức khỏe)",
+      "screen": "lib/screens/gvcn_hub_screen.dart",
+      "tabIndex": 23,
+      "vipTier": "GVCN",
+      "syncTier": "T2_morning_daily",
+      "reads": [
+        "context",
+        "roles",
+        "gvcn",
+        "students"
+      ],
+      "writes": [
+        "gvcn",
+        "context"
+      ],
+      "apiGroups": [
+        "06_homeroom_gvcn",
+        "07_students_attendance"
+      ],
+      "services": [
+        "app_shared_data_store.dart",
+        "vnedu_v2_api_service.dart"
+      ]
+    },
+    {
+      "id": "bgh_dashboard",
+      "title": "Giám sát BGH & Tổ trưởng CM (Điểm, GAĐT, DS GV, SCN, PCGD, TT25)",
+      "screen": "lib/screens/bgh_dashboard_screen.dart",
+      "tabIndex": 24,
+      "vipTier": "BGH",
+      "syncTier": "T2_morning_daily",
+      "reads": [
+        "context",
+        "roles",
+        "bgh"
+      ],
+      "writes": [
+        "bgh"
+      ],
+      "apiGroups": [
+        "09_bgh_monitoring_exams",
+        "08_lesson_plans_gadt",
+        "02_teacher_profile_hr"
+      ],
+      "services": [
+        "app_shared_data_store.dart",
+        "vnedu_v2_api_service.dart"
+      ]
+    },
+    {
+      "id": "kyso_sodiem",
+      "title": "Ký số Sổ đầu bài / Sổ điểm (SmartCA / VNPT)",
+      "screen": "lib/screens/kyso_sodiem_screen.dart",
+      "tabIndex": 9,
+      "vipTier": "GVBM",
+      "syncTier": "T1_startup_all_net",
+      "reads": [
+        "context",
+        "kySo",
+        "roles"
+      ],
+      "writes": [
+        "kySo"
+      ],
+      "apiGroups": [
+        "04_sdb_kyso"
+      ],
+      "services": [
+        "app_shared_data_store.dart",
+        "background_bridge_service.dart"
+      ]
+    },
+    {
+      "id": "giao_an",
+      "title": "Quản lý Giáo án điện tử (GAĐT)",
+      "screen": "lib/screens/giao_an_screen.dart",
+      "tabIndex": 11,
+      "vipTier": "GVBM",
+      "syncTier": "T1_startup_all_net",
+      "reads": [
+        "context",
+        "giaoAn",
+        "lbg"
+      ],
+      "writes": [
+        "giaoAn"
+      ],
+      "apiGroups": [
+        "08_lesson_plans_gadt"
+      ],
+      "services": [
+        "offline_cache_service.dart",
+        "background_bridge_service.dart"
+      ]
+    },
+    {
+      "id": "khdh_lbg",
+      "title": "Lịch báo giảng & Kế hoạch dạy học (Tạo tuần mới, duyệt LBG)",
+      "screen": "lib/screens/khdh_lbg_screen.dart",
+      "tabIndex": 12,
+      "vipTier": "GVBM",
+      "syncTier": "T1_startup_all_net",
+      "reads": [
+        "context",
+        "lbg"
+      ],
+      "writes": [
+        "lbg"
+      ],
+      "apiGroups": [
+        "03_timetable_lbg"
+      ],
+      "services": [
+        "offline_cache_service.dart",
+        "background_bridge_service.dart"
+      ]
+    },
+    {
+      "id": "so_diem_gv",
+      "title": "Sổ điểm giáo viên (Nhập tạm, xuất điểm)",
+      "screen": "lib/screens/so_diem_gv_screen.dart",
+      "tabIndex": 10,
+      "vipTier": "GVBM",
+      "syncTier": "manual",
+      "reads": [
+        "context",
+        "students",
+        "gvbm"
+      ],
+      "writes": [
+        "gvbm"
+      ],
+      "apiGroups": [
+        "05_gradebook_gvbm"
+      ],
+      "services": [
+        "teacher_gradebook_service.dart",
+        "gradebook_export_service.dart",
+        "offline_cache_service.dart"
+      ]
+    },
+    {
+      "id": "diem_danh",
+      "title": "Điểm danh học sinh & Hẹn lịch điểm danh tự động",
+      "screen": "lib/screens/diem_danh_screen.dart",
+      "tabIndex": 13,
+      "vipTier": "GVCN",
+      "syncTier": "manual",
+      "reads": [
+        "context",
+        "students",
+        "gvcn"
+      ],
+      "writes": [
+        "students"
+      ],
+      "apiGroups": [
+        "07_students_attendance"
+      ],
+      "services": [
+        "attendance_schedule_service.dart",
+        "face_recognition_service.dart"
+      ]
+    },
+    {
+      "id": "lop_va_anh",
+      "title": "Lớp & Ảnh học sinh (Hồ sơ lớp CN, ảnh khuôn mặt)",
+      "screen": "lib/screens/lop_va_anh_screen.dart",
+      "tabIndex": 14,
+      "vipTier": "GVCN",
+      "syncTier": "T3_wifi_only",
+      "reads": [
+        "context",
+        "students",
+        "gvcn"
+      ],
+      "writes": [
+        "students"
+      ],
+      "apiGroups": [
+        "07_students_attendance"
+      ],
+      "services": [
+        "student_avatar_cache.dart",
+        "face_recognition_service.dart"
+      ]
+    },
+    {
+      "id": "student_count",
+      "title": "Đếm học sinh bằng Camera AI",
+      "screen": "lib/screens/student_count_screen.dart",
+      "tabIndex": 16,
+      "vipTier": "GVCN",
+      "syncTier": "manual",
+      "reads": [
+        "students"
+      ],
+      "writes": [],
+      "apiGroups": [],
+      "services": [
+        "face_recognition_service.dart",
+        "offline_cache_service.dart"
+      ]
+    },
+    {
+      "id": "report_builder",
+      "title": "Trình tạo Báo cáo chuẩn NĐ 30/2020 (.docx)",
+      "screen": "lib/screens/report_builder_screen.dart",
+      "tabIndex": 17,
+      "vipTier": "GVCN",
+      "syncTier": "manual",
+      "reads": [
+        "context",
+        "profile",
+        "roles",
+        "lbg",
+        "sdb",
+        "students",
+        "gvbm",
+        "gvcn",
+        "bgh"
+      ],
+      "writes": [],
+      "apiGroups": [],
+      "services": [
+        "report_data_aggregator.dart",
+        "report_docx_export_service.dart",
+        "report_phrase_library.dart",
+        "app_shared_data_store.dart"
+      ]
+    },
+    {
+      "id": "free_periods",
+      "title": "Tra cứu Tiết trống & Phân công dạy thay",
+      "screen": "lib/screens/free_periods_screen.dart",
+      "tabIndex": 18,
+      "vipTier": "BGH",
+      "syncTier": "manual",
+      "reads": [
+        "context",
+        "lbg"
+      ],
+      "writes": [],
+      "apiGroups": [
+        "03_timetable_lbg"
+      ],
+      "services": [
+        "background_bridge_service.dart"
+      ]
+    },
+    {
+      "id": "timetable_builder",
+      "title": "Xếp Thời khóa biểu toàn trường (Solver)",
+      "screen": "lib/screens/timetable_builder_screen.dart",
+      "tabIndex": 19,
+      "vipTier": "BGH",
+      "syncTier": "manual",
+      "reads": [
+        "context",
+        "bgh"
+      ],
+      "writes": [],
+      "apiGroups": [
+        "03_timetable_lbg",
+        "09_bgh_monitoring_exams"
+      ],
+      "services": [
+        "timetable_solver_service.dart",
+        "timetable_export_service.dart"
+      ]
+    },
+    {
+      "id": "exam_schedule",
+      "title": "Xếp lịch coi thi & Chia phòng thi",
+      "screen": "lib/screens/exam_schedule_screen.dart",
+      "tabIndex": 20,
+      "vipTier": "BGH",
+      "syncTier": "manual",
+      "reads": [
+        "context",
+        "students",
+        "bgh"
+      ],
+      "writes": [],
+      "apiGroups": [
+        "09_bgh_monitoring_exams"
+      ],
+      "services": [
+        "offline_cache_service.dart"
+      ]
+    },
+    {
+      "id": "salary_allowance",
+      "title": "Tính Lương & Phụ cấp Giáo viên",
+      "screen": "lib/screens/salary_allowance_screen.dart",
+      "tabIndex": 15,
+      "vipTier": "FREE",
+      "syncTier": "manual",
+      "reads": [
+        "profile"
+      ],
+      "writes": [],
+      "apiGroups": [
+        "02_teacher_profile_hr"
+      ],
+      "services": [
+        "legal_standards_service.dart",
+        "law_update_service.dart"
+      ]
+    },
+    {
+      "id": "handwriting_scan",
+      "title": "Scan chữ viết tay & Giấy đôi 4 trang",
+      "screen": "lib/screens/handwriting_scan_screen.dart",
+      "tabIndex": 8,
+      "vipTier": "GVBM",
+      "syncTier": "manual",
+      "reads": [],
+      "writes": [],
+      "apiGroups": [],
+      "services": [
+        "handwriting_doc_service.dart"
+      ]
+    },
+    {
+      "id": "double_sheet_crop_dialog",
+      "title": "Hộp thoại cắt giấy đôi 4T (phụ trợ Scan)",
+      "screen": "lib/screens/double_sheet_crop_dialog.dart",
+      "tabIndex": -1,
+      "vipTier": "GVBM",
+      "syncTier": "manual",
+      "reads": [],
+      "writes": [],
+      "apiGroups": [],
+      "services": [
+        "handwriting_doc_service.dart"
+      ]
+    },
+    {
+      "id": "scan_filter_dialog",
+      "title": "Hộp thoại lọc ảnh tài liệu (phụ trợ Scan)",
+      "screen": "lib/screens/scan_filter_dialog.dart",
+      "tabIndex": -1,
+      "vipTier": "GVBM",
+      "syncTier": "manual",
+      "reads": [],
+      "writes": [],
+      "apiGroups": [],
+      "services": [
+        "handwriting_doc_service.dart"
+      ]
+    },
+    {
+      "id": "daily_reminder",
+      "title": "Cài đặt Nhắc việc hàng ngày & Chuông tiết học",
+      "screen": "lib/screens/daily_reminder_screen.dart",
+      "tabIndex": -1,
+      "vipTier": "FREE",
+      "syncTier": "T1_startup_all_net",
+      "reads": [
+        "lbg",
+        "sdb",
+        "kySo",
+        "giaoAn",
+        "soKet"
+      ],
+      "writes": [],
+      "apiGroups": [],
+      "services": [
+        "daily_reminder_service.dart",
+        "lesson_alarm_service.dart",
+        "hidden_reminders_service.dart"
+      ]
+    },
+    {
+      "id": "auto_log",
+      "title": "Nhật ký Tự động hóa toàn app",
+      "screen": "lib/screens/auto_log_screen.dart",
+      "tabIndex": -1,
+      "vipTier": "FREE",
+      "syncTier": "manual",
+      "reads": [],
+      "writes": [],
+      "apiGroups": [],
+      "services": [
+        "auto_activity_log_service.dart"
+      ]
+    }
+  ],
+  "impactByDomain": {
+    "bgh": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/bgh_dashboard_screen.dart",
+        "lib/screens/report_builder_screen.dart",
+        "lib/screens/timetable_builder_screen.dart",
+        "lib/screens/exam_schedule_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/bgh_dashboard_screen.dart"
+      ]
+    },
+    "context": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/timetable_screen.dart",
+        "lib/screens/students_search_screen.dart",
+        "lib/screens/accounts_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/gvbm_hub_screen.dart",
+        "lib/screens/gvcn_hub_screen.dart",
+        "lib/screens/bgh_dashboard_screen.dart",
+        "lib/screens/kyso_sodiem_screen.dart",
+        "lib/screens/giao_an_screen.dart",
+        "lib/screens/khdh_lbg_screen.dart",
+        "lib/screens/so_diem_gv_screen.dart",
+        "lib/screens/diem_danh_screen.dart",
+        "lib/screens/lop_va_anh_screen.dart",
+        "lib/screens/report_builder_screen.dart",
+        "lib/screens/free_periods_screen.dart",
+        "lib/screens/timetable_builder_screen.dart",
+        "lib/screens/exam_schedule_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/gvcn_hub_screen.dart"
+      ]
+    },
+    "giaoAn": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/notifications_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/giao_an_screen.dart",
+        "lib/screens/daily_reminder_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/giao_an_screen.dart"
+      ]
+    },
+    "gvbm": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/gvbm_hub_screen.dart",
+        "lib/screens/so_diem_gv_screen.dart",
+        "lib/screens/report_builder_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/gvbm_hub_screen.dart",
+        "lib/screens/so_diem_gv_screen.dart"
+      ]
+    },
+    "gvcn": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/gvcn_hub_screen.dart",
+        "lib/screens/diem_danh_screen.dart",
+        "lib/screens/lop_va_anh_screen.dart",
+        "lib/screens/report_builder_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/gvcn_hub_screen.dart"
+      ]
+    },
+    "kySo": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/notifications_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/kyso_sodiem_screen.dart",
+        "lib/screens/daily_reminder_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/kyso_sodiem_screen.dart"
+      ]
+    },
+    "lbg": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/timetable_screen.dart",
+        "lib/screens/notifications_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/giao_an_screen.dart",
+        "lib/screens/khdh_lbg_screen.dart",
+        "lib/screens/report_builder_screen.dart",
+        "lib/screens/free_periods_screen.dart",
+        "lib/screens/daily_reminder_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/timetable_screen.dart",
+        "lib/screens/khdh_lbg_screen.dart"
+      ]
+    },
+    "profile": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/accounts_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/report_builder_screen.dart",
+        "lib/screens/salary_allowance_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/school_info_hub_screen.dart"
+      ]
+    },
+    "roles": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/accounts_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/gvbm_hub_screen.dart",
+        "lib/screens/gvcn_hub_screen.dart",
+        "lib/screens/bgh_dashboard_screen.dart",
+        "lib/screens/kyso_sodiem_screen.dart",
+        "lib/screens/report_builder_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/accounts_screen.dart",
+        "lib/screens/school_info_hub_screen.dart"
+      ]
+    },
+    "sdb": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/timetable_screen.dart",
+        "lib/screens/notifications_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/report_builder_screen.dart",
+        "lib/screens/daily_reminder_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/timetable_screen.dart"
+      ]
+    },
+    "soKet": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/notifications_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/daily_reminder_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/home_shell_screen.dart"
+      ]
+    },
+    "students": {
+      "readers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/students_search_screen.dart",
+        "lib/screens/school_info_hub_screen.dart",
+        "lib/screens/gvcn_hub_screen.dart",
+        "lib/screens/so_diem_gv_screen.dart",
+        "lib/screens/diem_danh_screen.dart",
+        "lib/screens/lop_va_anh_screen.dart",
+        "lib/screens/student_count_screen.dart",
+        "lib/screens/report_builder_screen.dart",
+        "lib/screens/exam_schedule_screen.dart"
+      ],
+      "writers": [
+        "lib/screens/home_shell_screen.dart",
+        "lib/screens/diem_danh_screen.dart",
+        "lib/screens/lop_va_anh_screen.dart"
+      ]
+    }
+  }
+}

@@ -1,0 +1,2338 @@
+{
+  "version": "3.1.011",
+  "stats": {
+    "rawEndpointsScanned": 449,
+    "uniqueEndpoints": 260,
+    "duplicatesRemoved": 189,
+    "functionalDomains": 12
+  },
+  "domains": [
+    {
+      "id": "01_auth_roles_rbac",
+      "title": "Đăng nhập, Phân quyền & Vai trò (RBAC)",
+      "suggestedVipTier": "FREE",
+      "count": 4,
+      "readCount": 4,
+      "writeCount": 0,
+      "endpoints": [
+        {
+          "endpoint": "app.core.phprbac.js.list_roles_of_site",
+          "module": "app.core",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.core.phprbac.serv.role.getListByParentId",
+          "module": "app.core.phprbac",
+          "kind": "READ",
+          "paramsHint": [
+            "role"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.core.phprbac.serv.userroles.getListRolesByUser",
+          "module": "app.core.phprbac",
+          "kind": "READ",
+          "paramsHint": [
+            "role",
+            "user_id"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.tuyensinh10.js.thpt_permission",
+          "module": "app.edu",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "02_teacher_profile_hr",
+      "title": "Hồ sơ Giáo viên, Nhân sự & Nghỉ phép",
+      "suggestedVipTier": "FREE",
+      "count": 4,
+      "readCount": 1,
+      "writeCount": 0,
+      "endpoints": [
+        {
+          "endpoint": "app.nghiphep.main",
+          "module": "app.nghiphep.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.otp.teacher",
+          "module": "app.otp.teacher",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sotochuyenmon.main",
+          "module": "app.sotochuyenmon.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "vnedu.giaovien.api.getHoSoGV",
+          "module": "vnedu.giaovien.api",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": "Đang dùng trực tiếp trong app"
+        }
+      ]
+    },
+    {
+      "id": "03_timetable_lbg",
+      "title": "Thời khóa biểu, Lịch báo giảng & KHCN",
+      "suggestedVipTier": "GVBM",
+      "count": 3,
+      "readCount": 0,
+      "writeCount": 0,
+      "endpoints": [
+        {
+          "endpoint": "app.outsource.kha.lichbaogiang.js.lich_bao_giang_kha",
+          "module": "app.outsource.kha",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.pcgd.js.phieudieutra.main",
+          "module": "app.pcgd",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.pcgd.serv.controller",
+          "module": "app.pcgd.serv",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "04_sdb_kyso",
+      "title": "Sổ đầu bài, Ký số (SmartCA/VNPT) & Học bạ số",
+      "suggestedVipTier": "GVBM",
+      "count": 44,
+      "readCount": 14,
+      "writeCount": 13,
+      "endpoints": [
+        {
+          "endpoint": "app.ca.bc.list_truong",
+          "module": "app.ca",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.core.phprbac.serv.userroles.assignRolesUser",
+          "module": "app.core.phprbac",
+          "kind": "WRITE",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.hocba",
+          "module": "app.edu.backup",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.question_bank.js.design_struct",
+          "module": "app.edu.question_bank",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.hocba.js.dashboard_gcntn",
+          "module": "app.kyso",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.hocba.js.dashboard_sodiemtonghop",
+          "module": "app.kyso",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.hocba.js.hoc_ba_dien_tu",
+          "module": "app.kyso",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 5,
+          "note": "Đang dùng trực tiếp trong app"
+        },
+        {
+          "endpoint": "app.kyso.hocba.js.ket_chuyen_file",
+          "module": "app.kyso.hocba",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.hocba.js.ket_chuyen_file_sodiemtonghop",
+          "module": "app.kyso.hocba",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.hocba.js.view_file",
+          "module": "app.kyso.hocba",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.hocba.serv.ket_chuyen_file.getPcgdByLop",
+          "module": "app.kyso.hocba",
+          "kind": "WRITE",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.hocba.serv.ket_chuyen_file.getPcgdPresentByLop",
+          "module": "app.kyso.hocba",
+          "kind": "WRITE",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu",
+          "module": "app.kyso.hocba.serv.hoc_ba_dien_tu",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": "Đang dùng trực tiếp trong app"
+        },
+        {
+          "endpoint": "app.kyso.js.create_box",
+          "module": "app.kyso.js",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.js.software",
+          "module": "app.kyso.js",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.js.uploadChuKy",
+          "module": "app.kyso.js",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.js.view_file",
+          "module": "app.kyso.js",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.js.view_file_office",
+          "module": "app.kyso.js",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.lib.base64",
+          "module": "app.kyso.lib",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.lib.vnpt",
+          "module": "app.kyso.lib",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.main",
+          "module": "app.kyso.main",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.base.checkCredentials",
+          "module": "app.kyso.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.base.getModule",
+          "module": "app.kyso.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.file.checkFileKySo",
+          "module": "app.kyso.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.file.checkKetChuyen",
+          "module": "app.kyso.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": "Đang dùng trực tiếp trong app"
+        },
+        {
+          "endpoint": "app.kyso.serv.file.getFileKySo",
+          "module": "app.kyso.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.file.saveFileKetChuyen",
+          "module": "app.kyso.serv",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.kysoit3.login",
+          "module": "app.kyso.serv",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.mysign_base.sign",
+          "module": "app.kyso.serv",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.mysign_base.upload",
+          "module": "app.kyso.serv",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.phanquyen.checkSmp",
+          "module": "app.kyso.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.smartca.login",
+          "module": "app.kyso.serv",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kyso.serv.vnptplugin.getLicense",
+          "module": "app.kyso.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sodaubai.main",
+          "module": "app.sodaubai.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sodaubai_lop_ao.main",
+          "module": "app.sodaubai_lop_ao.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sohoa_hocba.js.main",
+          "module": "app.sohoa_hocba",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "edu.gadt.templateKySoBcy",
+          "module": "other",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "edu.gadt.templateKySoIt3",
+          "module": "other",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "edu.gadt.templateKySoMySign",
+          "module": "other",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "edu.gadt.templateKySoPluginNew",
+          "module": "other",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "edu.gadt.templateKySoSmartCA",
+          "module": "other",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "edu.gadt.templateKySoVNPTCAPlugin",
+          "module": "other",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "edu.khcn.templateKySoMySign",
+          "module": "other",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "edu.khcn.templateKySoSmartCA",
+          "module": "other",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "05_gradebook_gvbm",
+      "title": "Sổ điểm, Cột điểm & Kiểm tra thiếu điểm GVBM",
+      "suggestedVipTier": "GVBM",
+      "count": 10,
+      "readCount": 5,
+      "writeCount": 0,
+      "endpoints": [
+        {
+          "endpoint": "app.diemtruong.service.schoolconfig.getDiemTruongByTruongId",
+          "module": "app.diemtruong.service",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.diemtruong.view.school",
+          "module": "app.diemtruong.view",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.diemmonhoctoantruong",
+          "module": "app.edu.backup",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.quidoidiemvnen.download",
+          "module": "app.edu.backup",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.quidoidiemvnen.merge",
+          "module": "app.edu.backup",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.quidoidiemvnen.process",
+          "module": "app.edu.backup",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.quidoidiemvnen.zipDiemVnentoTt58",
+          "module": "app.edu.backup",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.sodiemtonghop",
+          "module": "app.edu.backup",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.report.diemtblop12THPTQG.serv.diemTrungBinhLop12ThiTHPTQG.exportDiemTB",
+          "module": "app.edu.report",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.hbh.service.sodiem_hbh_export.exportthcontroler",
+          "module": "app.outsource.hbh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "06_homeroom_gvcn",
+      "title": "Chủ nhiệm, Sơ kết, Nề nếp, Bán trú & Y tế",
+      "suggestedVipTier": "GVCN",
+      "count": 14,
+      "readCount": 8,
+      "writeCount": 1,
+      "endpoints": [
+        {
+          "endpoint": "app.sochunhiem",
+          "module": "app",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": "Đang dùng trực tiếp trong app"
+        },
+        {
+          "endpoint": "app.baoluchocduong.main",
+          "module": "app.baoluchocduong.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.nenep.main",
+          "module": "app.nenep.main",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 3,
+          "note": "Đang dùng trực tiếp trong app"
+        },
+        {
+          "endpoint": "app.qlbuaan.main",
+          "module": "app.qlbuaan.main",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": "Đang dùng trực tiếp trong app"
+        },
+        {
+          "endpoint": "app.sochunhiem.main",
+          "module": "app.sochunhiem.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiem.serv.base.checkQuyen",
+          "module": "app.sochunhiem.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiem.serv.exportExcelSoChuNhiem.exportExcel",
+          "module": "app.sochunhiem.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiem.serv.keHoach.saveKhoa",
+          "module": "app.sochunhiem.serv",
+          "kind": "WRITE",
+          "paramsHint": [
+            "khoi"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiemTH.main",
+          "module": "app.sochunhiemTH.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiemTH.serv.base.checkQuyen",
+          "module": "app.sochunhiemTH.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiemTH.serv.exportExcelTH.exportExcelTH",
+          "module": "app.sochunhiemTH.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiemlamdong.main",
+          "module": "app.sochunhiemlamdong.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.suckhoe.suc_khoe",
+          "module": "app.suckhoe.suc_khoe",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.yte.main",
+          "module": "app.yte.main",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": "Đang dùng trực tiếp trong app"
+        }
+      ]
+    },
+    {
+      "id": "07_students_attendance",
+      "title": "Học sinh, Điểm danh, Ảnh HS & Miễn giảm",
+      "suggestedVipTier": "GVCN",
+      "count": 34,
+      "readCount": 18,
+      "writeCount": 8,
+      "endpoints": [
+        {
+          "endpoint": "app.album.album_anh",
+          "module": "app.album.album_anh",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.diemdanh.ly_so_nghi",
+          "module": "app.diemdanh.ly_so_nghi",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.diemdanh.ly_so_nghi_excel",
+          "module": "app.diemdanh.ly_so_nghi_excel",
+          "kind": "OTHER",
+          "paramsHint": [
+            "khoi",
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.diemdanh.main",
+          "module": "app.diemdanh.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.hocsinh.main",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.diem_danh_van_tay.getDiemDanhThe",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.checkQuyenXuatExcel",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.deleteHocBuForMN",
+          "module": "app.edu.diem_danh",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.exportExcelBaoAnChoBe",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "khoi"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.exportExcelBaoAnChoBeDaChot",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "khoi"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.exportExcelThongKeBaoAnChoBe",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "khoi"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.exportMauExcelChuyenCan",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "lop_id",
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.exportMauExcelChuyenCanTamNghi",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "lop_id",
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.exportPDFChuyenCan",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "lop_id",
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.exportSodiemdanh",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.exportSodiemdanhMoi",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.getCauHinhHocThu7",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.getListHocBuForMN",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.getLopBaoAn",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.getThangPPCTForDiemDanh",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.getTrangThaiChuyenCham",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.saveCauHinhHocThu7",
+          "module": "app.edu.diem_danh",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.saveChuyenCham",
+          "module": "app.edu.diem_danh",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.saveHocBuForMN",
+          "module": "app.edu.diem_danh",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.saveHocSinhTamNghiHoc",
+          "module": "app.edu.diem_danh",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.xuat_pdf_chuyen_can_mam_non",
+          "module": "app.edu.diem_danh",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.xuat_pdf_mam_non",
+          "module": "app.edu.diem_danh",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.hocsinh.hoc_sinh.deleteAnhHoSo",
+          "module": "app.edu.hocsinh",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.hocsinh.hoc_sinh.uploadAnh",
+          "module": "app.edu.hocsinh",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.hocsinh.uploadAnhHoSo",
+          "module": "app.edu.hocsinh",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiem.serv.hocSinh",
+          "module": "app.sochunhiem.serv",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiem.serv.hocSinh.getThongTinphanluongTongHop_Excel",
+          "module": "app.sochunhiem.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sochunhiem.serv.hocSinh.getThongTinphanluongTungLop_Excel",
+          "module": "app.sochunhiem.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.yte.serv.suckhoe.thongKeXepLoaiTheLucHocSinh_Excel",
+          "module": "app.yte.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "08_lesson_plans_gadt",
+      "title": "Giáo án điện tử (GAĐT) & Duyệt Tổ CM",
+      "suggestedVipTier": "GVBM",
+      "count": 2,
+      "readCount": 1,
+      "writeCount": 0,
+      "endpoints": [
+        {
+          "endpoint": "app.baitap.main",
+          "module": "app.baitap.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.moet.gadt.exportToExcel",
+          "module": "app.moet.gadt",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "09_bgh_monitoring_exams",
+      "title": "Giám sát BGH, Kỳ thi, Xét TN & Thống kê",
+      "suggestedVipTier": "BGH",
+      "count": 11,
+      "readCount": 8,
+      "writeCount": 2,
+      "endpoints": [
+        {
+          "endpoint": "app.csdl.service.thongke",
+          "module": "app.csdl.service",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc",
+            "truong_id"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl.service.thongke.thongke_tt25_so_lieu",
+          "module": "app.csdl.service",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": "Đang dùng trực tiếp trong app"
+        },
+        {
+          "endpoint": "app.dashboard.js.dashboard",
+          "module": "app.dashboard",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 3,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.report.phongso.js.schoollist",
+          "module": "app.edu",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.tuyensinh10.js.thpt_report1",
+          "module": "app.edu",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.tuyensinh10.js.thpt_report2",
+          "module": "app.edu",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.nghiphepgv.thongkenhansu",
+          "module": "app.nghiphepgv.thongkenhansu",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": "Đang dùng trực tiếp trong app"
+        },
+        {
+          "endpoint": "app.solienlac.js.report_thanh_toan_truong",
+          "module": "app.solienlac",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.thongkeappvnedu.main",
+          "module": "app.thongkeappvnedu.main",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.tsdc.service.common.syncTienIchKyThi",
+          "module": "app.tsdc.service",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.tsdc.service.common.updateKqhtTienIchKyThi",
+          "module": "app.tsdc.service",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "10_school_info_docs",
+      "title": "Lịch công tác, Công văn, Bảng tin & SMS",
+      "suggestedVipTier": "FREE",
+      "count": 1,
+      "readCount": 1,
+      "writeCount": 0,
+      "endpoints": [
+        {
+          "endpoint": "app.solienlac.serv.self_service.getTruongByHuyenAndCapHoc",
+          "module": "app.solienlac.serv",
+          "kind": "READ",
+          "paramsHint": [
+            "truong_id"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        }
+      ]
+    },
+    {
+      "id": "11_system_backup_ai",
+      "title": "Hệ thống, CSDL ngành, Sao lưu & vnEdu AI",
+      "suggestedVipTier": "ADMIN",
+      "count": 75,
+      "readCount": 20,
+      "writeCount": 4,
+      "endpoints": [
+        {
+          "endpoint": "app.api.service.queue.createQueueGtel",
+          "module": "app.api.service",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.apis.main",
+          "module": "app.apis.main",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.core.cm.js.cm_version",
+          "module": "app.core",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": ""
+        },
+        {
+          "endpoint": "app.core.diagioihanhchinh.js.confirmxa",
+          "module": "app.core",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": ""
+        },
+        {
+          "endpoint": "app.core.extpath.serv.extpath.getExtensionPath",
+          "module": "app.core",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": ""
+        },
+        {
+          "endpoint": "app.core.diagioihanhchinh.serv.diagioihanhchinh.getListTinh",
+          "module": "app.core.diagioihanhchinh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.core.diagioihanhchinh.serv.diagioihanhchinh.getListXa",
+          "module": "app.core.diagioihanhchinh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.core.diagioihanhchinh.serv.diagioihanhchinh.getListXaMoi",
+          "module": "app.core.diagioihanhchinh",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.cosovatchat.quanlycosovatchat.main",
+          "module": "app.cosovatchat",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl.lib.metronic.index",
+          "module": "app.csdl",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl.service.queue_push_request_to_moet.data_standard",
+          "module": "app.csdl.service",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl.service.queue_push_request_to_moet.getKhoiHocByCap2",
+          "module": "app.csdl.service",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl.service.queue_push_request_to_moet.push",
+          "module": "app.csdl.service",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": "Đang dùng trực tiếp trong app"
+        },
+        {
+          "endpoint": "app.csdl_lakehouse.main",
+          "module": "app.csdl_lakehouse.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.daythay.main",
+          "module": "app.daythay.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.dichvunhatruong.main",
+          "module": "app.dichvunhatruong.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.donthuoc.nhac_thuoc",
+          "module": "app.donthuoc.nhac_thuoc",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.dontratre.main",
+          "module": "app.dontratre.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.kqht",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.crosssale.js.service_customer_list",
+          "module": "app.edu",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.crosssale.js.service_popup",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.crosssale.service.register.getService",
+          "module": "app.edu",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.giao_vien.view.quan_ly_nhan_su",
+          "module": "app.edu",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.hethongchitieu.main",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.hoanthanhchuongtrinh.js.hoan_thanh_chuong_trinh",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.in_giay_khen.js.main",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.in_the_giao_vien.js.main",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.in_the_hoc_sinh.js.main",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.thituyentaptrung.js.kytuyensinh_list",
+          "module": "app.edu",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.thituyentaptrung.js.kytuyensinh_truong_thcs_list",
+          "module": "app.edu",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.tuyensinh10.js.thcs",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.tuyensinh10.js.tstudo",
+          "module": "app.edu",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.xuat_bao_an.deleteFolder",
+          "module": "app.edu.backup",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.xuat_bao_an.download",
+          "module": "app.edu.backup",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.xuat_bao_an.process",
+          "module": "app.edu.backup",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.backup.xuat_bao_an.zipWithName",
+          "module": "app.edu.backup",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.giao_vien.service.nhan_su.getDanhSach",
+          "module": "app.edu.giao_vien",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.site_config.service.site_config.getConfigSiteByKey",
+          "module": "app.edu.site_config",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.tuyensinh10brvt.serv.tuyensinh10.saveTSTuDo",
+          "module": "app.edu.tuyensinh10brvt",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.gopy.main",
+          "module": "app.gopy.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.kdcl.main",
+          "module": "app.kdcl.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.nhanxet.main",
+          "module": "app.nhanxet.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.ott.connect_module",
+          "module": "app.ott.connect_module",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.kha.sotheodoitaisan.js.main",
+          "module": "app.outsource",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.phonghocngansach.main",
+          "module": "app.phonghocngansach.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.qlclb.main",
+          "module": "app.qlclb.main",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.qldd.main",
+          "module": "app.qldd.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.qlht.main",
+          "module": "app.qlht.main",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.qlkt.view.main",
+          "module": "app.qlkt",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.qlkt.css.font",
+          "module": "app.qlkt.css",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.qltp.main",
+          "module": "app.qltp.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sctd.js.main",
+          "module": "app.sctd",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.smp.view.smp_new_version_view",
+          "module": "app.smp",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sodangbo.main",
+          "module": "app.sodangbo.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sodangbo.main_gv",
+          "module": "app.sodangbo.main_gv",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.sodangbo.serv.khoihoc.getHieuTruong",
+          "module": "app.sodangbo.serv",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.taisanthietbi.main",
+          "module": "app.taisanthietbi.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.thanhtoan.main",
+          "module": "app.thanhtoan.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.thptquocgia.main",
+          "module": "app.thptquocgia.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.tieuhoc.sokhdh.main",
+          "module": "app.tieuhoc",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.tintuc.main",
+          "module": "app.tintuc.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.tsdc.view.main_site",
+          "module": "app.tsdc",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc",
+            "role"
+          ],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.tvs.main",
+          "module": "app.tvs.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.ux.ComboColumn",
+          "module": "app.ux.ComboColumn",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.video.main",
+          "module": "app.video.main",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.vneduai.js.quan_ly_tu_van_ai",
+          "module": "app.vneduai",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.vneduai.js.chon_loc_ket_qua_tu_van",
+          "module": "app.vneduai.js",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.vneduai.js.danhsach_data_finetune",
+          "module": "app.vneduai.js",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.vneduai.js.list_prompt_ai",
+          "module": "app.vneduai.js",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.vneduai.js.quan_ly_prompt_ai",
+          "module": "app.vneduai.js",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.vneduai.js.tu_van_ai",
+          "module": "app.vneduai.js",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.vneid.dong_bo_vneid_giao_vien",
+          "module": "app.vneid.dong_bo_vneid_giao_vien",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": ""
+        },
+        {
+          "endpoint": "app.vneid.thong_tin_tai_khoan",
+          "module": "app.vneid.thong_tin_tai_khoan",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "/v5/app/thongbao/js/config_ckeditor_2.js",
+          "module": "v5/app",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 3,
+          "note": ""
+        },
+        {
+          "endpoint": "vnedu.vn",
+          "module": "vnedu",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 2,
+          "note": "Đang dùng trực tiếp trong app"
+        }
+      ]
+    },
+    {
+      "id": "12_other_preschool_local",
+      "title": "Mầm non & Tiện ích đặc thù địa phương (Tách riêng)",
+      "suggestedVipTier": "OTHER",
+      "count": 58,
+      "readCount": 32,
+      "writeCount": 10,
+      "endpoints": [
+        {
+          "endpoint": "app.csdl_tphcm.edu_hcm.service.Tk_theo_khoang_diem.viewExcelNu",
+          "module": "app.csdl_tphcm.edu_hcm",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.edu_hcm.service.sll_gui_sms.export_gui_thong_bao_rieng",
+          "module": "app.csdl_tphcm.edu_hcm",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.edu_hcm.service.so_diem_hcm_export.exportSodiemTonghopWord",
+          "module": "app.csdl_tphcm.edu_hcm",
+          "kind": "READ",
+          "paramsHint": [
+            "lop_id",
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.edu_hcm.service.so_diem_hcm_export.export_tk_tong_hop",
+          "module": "app.csdl_tphcm.edu_hcm",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.edu_hcm.service.so_diem_hcm_export.export_tk_tong_hop_xlsx",
+          "module": "app.csdl_tphcm.edu_hcm",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.edu_hcm.view.export_pcgd",
+          "module": "app.csdl_tphcm.edu_hcm",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.edu_hcm.view.import_pcgd",
+          "module": "app.csdl_tphcm.edu_hcm",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.report.service.exam.candidates_room_hcm.exportPDFMauSBD",
+          "module": "app.csdl_tphcm.report",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.report.service.exam.exportCandidates",
+          "module": "app.csdl_tphcm.report",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.v3.service.chuyentruong.getMaInChuyenTruongService",
+          "module": "app.csdl_tphcm.v3",
+          "kind": "READ",
+          "paramsHint": [
+            "hoc_sinh_id"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.v3.service.connect.getMoetTruong",
+          "module": "app.csdl_tphcm.v3",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.v3.service.hoc_sinh.import",
+          "module": "app.csdl_tphcm.v3",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.v3.view.edit_candidates_room",
+          "module": "app.csdl_tphcm.v3",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.csdl_tphcm.v3.view.in_giay_ct",
+          "module": "app.csdl_tphcm.v3",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.export_diemdanh_mamnon_pdf_ca_nam",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.edu.diem_danh.mam_non.diem_danh_mam_non.getListHocSinhMamNonHocT7",
+          "module": "app.edu.diem_danh",
+          "kind": "READ",
+          "paramsHint": [
+            "khoi"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.hoanthanhmamnon.js.hoan_thanh_mam_non",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.hoatdongmn.js.main",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sobengoan.js.main",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sochatluong.chon_mau",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sochatluong.main",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sokehoach.main",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sonuoiduongchamsoc.main",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sotheodoichatluong.main",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sotonghoplophoc.main",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.theodoinhomlopmauvlg.main",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.theodoitredenlop.main",
+          "module": "app.mamnon",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 4,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sochatluong.sodaklak.js.dongbodiemdanh",
+          "module": "app.mamnon.sochatluong",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sochatluong.sodaklak.js.html.baoanchobe",
+          "module": "app.mamnon.sochatluong",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sochatluong.sodaklak.js.html.thongkebaoanchobe",
+          "module": "app.mamnon.sochatluong",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sochatluong.sodaklak.serv.theodoitre.checkQuyenDongBoToanTruong",
+          "module": "app.mamnon.sochatluong",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sochatluong.sodaklak.serv.theodoitre.chotDsHocSinhBaoAn",
+          "module": "app.mamnon.sochatluong",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.mamnon.sochatluong.sodaklak.serv.theodoitre.save",
+          "module": "app.mamnon.sochatluong",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.agg.service.so_diem_export.checkMonhocbyGvbm",
+          "module": "app.outsource.agg",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc",
+            "truong_id"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.agg.service.so_diem_export.export_th_agg_controller",
+          "module": "app.outsource.agg",
+          "kind": "READ",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.pto.service.thongke.thongke_mamnon_tt24.reportDnMamnon",
+          "module": "app.outsource.pto",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.pto.service.thongke.thongke_mamnon_tt24.reportGnMamnon",
+          "module": "app.outsource.pto",
+          "kind": "READ",
+          "paramsHint": [
+            "truong_id"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.module.exam.export.exportBangGhiTen",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.module.exam.export.exportDSThiHsgTGG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.module.exam.export.exportTienBoiDuongHSG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.module.exam.hocsinhgioi.bosungthisinh",
+          "module": "app.outsource.tgg",
+          "kind": "OTHER",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.module.exam.hocsinhgioi.editdiadiemthi",
+          "module": "app.outsource.tgg",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.module.exam.hocsinhgioi.importDSThiSinh",
+          "module": "app.outsource.tgg",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.module.exam.hocsinhgioi.intheduthibyso",
+          "module": "app.outsource.tgg",
+          "kind": "OTHER",
+          "paramsHint": [
+            "nam_hoc"
+          ],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.module.exam.hocsinhgioi.sgdDuyetPhucKhao",
+          "module": "app.outsource.tgg",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportBangGhiTGG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportDSPhucKhaoEncryptTGG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportDSPhucKhaoTGG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportDSThiHocSinhGioiMaHoaTGG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportDSThiHocSinhGioiTGG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportPhieuThuBaiTGG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportTemplateNhapDSThiSinhTHCS",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportThongKePhongThiTGG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportThongKePhucKhao",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.export.exportTongHopTGG",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.hocsinhgioi.checkStatusDuyetThiSinh",
+          "module": "app.outsource.tgg",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.hocsinhgioi.getPhongThi",
+          "module": "app.outsource.tgg",
+          "kind": "READ",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        },
+        {
+          "endpoint": "app.outsource.tgg.service.exam.hocsinhgioi.saveSbdPhongThiHsg",
+          "module": "app.outsource.tgg",
+          "kind": "WRITE",
+          "paramsHint": [],
+          "variantsCollapsed": 1,
+          "note": ""
+        }
+      ]
+    }
+  ]
+}
