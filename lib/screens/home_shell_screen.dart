@@ -7217,6 +7217,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
               onOpenSubstituteSearch: () => _openAppFeature('daythay', 'Tìm GV dạy thay'),
+              onOpenKySoSmartCa: () => _openAppFeature('__native_kyso_sdth', 'Ký số Sổ điểm & Học bạ'),
               onOpenVnEduModule: _openVnEduExtModule,
             ),
 

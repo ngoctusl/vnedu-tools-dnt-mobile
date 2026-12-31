@@ -4,6 +4,7 @@ import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../services/vnedu_v2_api_service.dart';
 import '../services/app_shared_data_store.dart';
 import '../widgets/bgh_education_stats_tab.dart';
+import '../widgets/bgh_batch_transfer_sign_tab.dart';
 
 /// Trung tâm Điều hành BGH & Tổ CM 2.1 (Gói BGH — gộp Tổ trưởng/Tổ phó + BGH + Admin trường):
 /// - 100% API xác thực nguyên văn trên vnEdu v5 + cầu mở nhanh 1 chạm các phân hệ ExtJS
@@ -17,6 +18,7 @@ class BghDashboardScreen extends StatefulWidget {
   final InAppWebViewController? Function() getWebController;
   final VoidCallback onOpenVnEduWeb;
   final VoidCallback? onOpenSubstituteSearch;
+  final VoidCallback? onOpenKySoSmartCa;
   final Future<void> Function(String openClass, String title) onOpenVnEduModule;
 
   const BghDashboardScreen({
@@ -25,6 +27,7 @@ class BghDashboardScreen extends StatefulWidget {
     required this.getWebController,
     required this.onOpenVnEduWeb,
     this.onOpenSubstituteSearch,
+    this.onOpenKySoSmartCa,
     required this.onOpenVnEduModule,
   });
 
@@ -588,7 +591,7 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
               Tab(icon: Icon(Icons.dashboard_rounded, size: 17), text: 'Giám sát'),
               Tab(icon: Icon(Icons.pie_chart_rounded, size: 17), text: 'Thống kê GD'),
               Tab(icon: Icon(Icons.groups_2_rounded, size: 17), text: 'Tổ CM'),
-              Tab(icon: Icon(Icons.verified_rounded, size: 17), text: 'Phê duyệt'),
+              Tab(icon: Icon(Icons.verified_rounded, size: 17), text: 'Duyệt & Ký số'),
               Tab(icon: Icon(Icons.hub_rounded, size: 17), text: 'PCGD & MOET'),
               Tab(icon: Icon(Icons.admin_panel_settings_rounded, size: 17), text: 'Khóa sổ'),
             ],
@@ -606,7 +609,17 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                 onOpenVnEduWeb: widget.onOpenVnEduWeb,
               ),
               _buildTtcmTab(cs, isDark, accent),
-              _buildApprovalTab(cs, accent),
+              BghBatchTransferSignTab(
+                getWebController: widget.getWebController,
+                hocKy: _hocKy,
+                defaultCapHoc: _capHoc,
+                pheDuyetScn: _pheDuyetScn,
+                busyParentAction: _busyAction,
+                onApproveScn: _approveItem,
+                onOpenVnEduWeb: widget.onOpenVnEduWeb,
+                onOpenKySoSmartCa: widget.onOpenKySoSmartCa,
+                onOpenVnEduModule: widget.onOpenVnEduModule,
+              ),
               _buildPcgdMoetTab(cs, isDark, accent),
               _buildAdminControlTab(cs, accent),
             ],
@@ -889,39 +902,6 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
                 )),
           ],
         ],
-      ],
-    );
-  }
-
-  Widget _buildApprovalTab(ColorScheme cs, Color accent) {
-    return ListView(
-      padding: const EdgeInsets.all(14),
-      children: [
-
-        Text('Danh sách Sổ chủ nhiệm chờ phê duyệt (${_pheDuyetScn.length})',
-            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13)),
-        const SizedBox(height: 6),
-        if (_pheDuyetScn.isEmpty)
-          _emptyHint(cs, 'Chưa có Sổ chủ nhiệm chờ duyệt (bấm "Tải dữ liệu BGH & Tổ CM" ở Tab 1).')
-        else
-          ..._pheDuyetScn.map((it) {
-            final id = (it['id'] ?? it['scn_id'] ?? '').toString();
-            final title = (it['ten_lop'] ?? it['ho_ten'] ?? 'Sổ chủ nhiệm #$id').toString();
-            final sub = (it['gvcn'] ?? it['trang_thai_text'] ?? '').toString();
-            return Card(
-              margin: const EdgeInsets.only(bottom: 7),
-              child: ListTile(
-                leading: Icon(Icons.verified_outlined, color: accent),
-                title: Text(title, style: const TextStyle(fontWeight: FontWeight.w700)),
-                subtitle: sub.isEmpty ? null : Text(sub),
-                trailing: FilledButton(
-                  onPressed: (_busyAction || id.isEmpty) ? null : () => _approveItem('scn', id, title),
-                  style: FilledButton.styleFrom(backgroundColor: accent),
-                  child: const Text('Duyệt', style: TextStyle(fontSize: 12)),
-                ),
-              ),
-            );
-          }),
       ],
     );
   }

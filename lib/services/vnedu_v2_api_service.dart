@@ -1417,6 +1417,242 @@ return {
     );
   }
 
+  /// BGH (Bản B): Tải dữ liệu Kết chuyển & Nhận xét / Ký số toàn trường theo cấp học
+  /// Gồm: Danh sách lớp (khối/GVCN), GV LBG + Tuần học + Tổ bộ môn, trạng thái kiểm tra kết chuyển,
+  /// danh sách tệp ký số, danh sách ký môn phụ Học bạ số và trạng thái chứng thư SmartCA.
+  static Future<Map<String, dynamic>> fetchBghBatchTransferData(
+    InAppWebViewController? controller, {
+    int hocKy = 1,
+    int capHoc = 2,
+    int? tuan,
+    bool force = false,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const ctx = window.__v2Context();
+const ch = capHoc || 2;
+const opts = { force: !!force, ttlMs: 90000 };
+const lbgParams = { cap_hoc: ch, hoc_ky: hocKy, start: 0, limit: 300 };
+if (tuan && tuan > 0) {
+  lbgParams.tuan = tuan;
+  lbgParams.tuan_hoc = tuan;
+}
+const [
+  lopRes,
+  pcgdRes,
+  gvLbgRes,
+  tuanRes,
+  uyQuyenBghRes,
+  toBmRes,
+  kcRes,
+  fileKySoRes,
+  monPhuRes,
+  credRes,
+] = await window.__v2Batch([
+  () => window.__v2Call('edu.lop_hoc.getList', { cap_hoc: ch, start: 0, limit: 250 }, 'GET', 8000, opts),
+  () => window.__v2Call('edu.pcgd.getList', { cap_hoc: ch, start: 0, limit: 400 }, 'GET', 8000, opts),
+  () => window.__v2Call('edu.lich_bao_giang.getGiaoVien', lbgParams, 'GET', 8000, opts),
+  () => window.__v2Call('edu.lich_bao_giang.getTuanHoc', { cap_hoc: ch, hoc_ky: hocKy }, 'GET', 6000, opts),
+  () => window.__v2Call('edu.lich_bao_giang.getListGiaoVienUyQuyenBGH', { cap_hoc: ch, start: 0, limit: 300 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.giao_vien.listToBoMonByTruong', { cap_hoc: ch }, 'GET', 6000, opts),
+  () => window.__v2Call('app.kyso.serv.file.checkKetChuyen', { hoc_ky: hocKy, cap_hoc: ch }, 'GET', 8000, opts),
+  () => window.__v2Call('app.kyso.serv.file.getFileKySo', { hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 300 }, 'GET', 8000, opts),
+  () => window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 300 }, 'GET', 8000, opts),
+  () => window.__v2Call('app.kyso.serv.base.checkCredentials', {}, 'GET', 6000, opts),
+], 3);
+const expired = [lopRes, gvLbgRes, kcRes, fileKySoRes].find(r => r && r.sessionExpired);
+if (expired) {
+  return { ok: false, sessionExpired: true, error: 'Phiên đăng nhập vnEdu đã hết hạn.' };
+}
+return {
+  ok: true,
+  context: ctx,
+  capHoc: ch,
+  classes: window.__v2ExtractList(lopRes).slice(0, 250),
+  pcgd: window.__v2ExtractList(pcgdRes).slice(0, 400),
+  lbgTeachers: window.__v2ExtractList(gvLbgRes).slice(0, 300),
+  lbgWeeks: window.__v2ExtractList(tuanRes).slice(0, 50),
+  lbgUyQuyenBgh: window.__v2ExtractList(uyQuyenBghRes).slice(0, 300),
+  toBoMon: window.__v2ExtractList(toBmRes).slice(0, 60),
+  ketChuyenRaw: kcRes.data || null,
+  ketChuyenList: window.__v2ExtractList(kcRes).slice(0, 250),
+  kySoFiles: window.__v2ExtractList(fileKySoRes).slice(0, 300),
+  hocBaMonPhu: window.__v2ExtractList(monPhuRes).slice(0, 300),
+  credentials: credRes.data || null,
+  credentialsOk: !!credRes.ok,
+};
+''',
+      args: {
+        'hocKy': hocKy,
+        'capHoc': capHoc,
+        'tuan': tuan ?? 0,
+        'force': force,
+      },
+    );
+  }
+
+  /// BGH (Bản B): Ghi nhận xét & duyệt nhanh Lịch báo giảng (LBG) hàng loạt theo GV và Tuần
+  static Future<Map<String, dynamic>> saveBghLbgBatchComment(
+    InAppWebViewController? controller, {
+    required String gvId,
+    String lbgId = '',
+    required int tuan,
+    required int hocKy,
+    required int capHoc,
+    required String comment,
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const payload = {
+  id: lbgId || gvId || '',
+  gv_id: gvId || '',
+  giao_vien_id: gvId || '',
+  tuan: tuan || 1,
+  tuan_hoc: tuan || 1,
+  hoc_ky: hocKy || 1,
+  cap_hoc: capHoc || 2,
+  y_kien: comment || '',
+  nhan_xet: comment || '',
+  trang_thai: 1,
+};
+const res = await window.__v2Call('edu.lich_bao_giang.saveYkienBGH', payload, 'POST', 10000, { mutation: true });
+return {
+  ok: !!res.ok,
+  status: res.status || 0,
+  data: res.data || null,
+  error: res.error || '',
+};
+''',
+      args: {
+        'gvId': gvId,
+        'lbgId': lbgId,
+        'tuan': tuan,
+        'hocKy': hocKy,
+        'capHoc': capHoc,
+        'comment': comment,
+      },
+    );
+  }
+
+  /// BGH (Bản B): Kiểm tra điều kiện kết chuyển (Dry-run) cho từng lớp (SĐB / Sổ điểm / Học bạ)
+  static Future<Map<String, dynamic>> checkClassTransferEligibility(
+    InAppWebViewController? controller, {
+    required String lopId,
+    required int hocKy,
+    required int capHoc,
+    required String docType, // 'sdb' | 'hoc_ba'
+  }) {
+    return _runJs(
+      controller,
+      r'''
+const params = {
+  lop_id: lopId || '',
+  lop_hoc_id: lopId || '',
+  hoc_ky: hocKy || 1,
+  cap_hoc: capHoc || 2,
+  loai_so: docType || 'sdb',
+};
+const calls = [
+  () => window.__v2Call('app.kyso.serv.file.checkKetChuyen', params, 'GET', 9000, { force: true }),
+];
+if (docType === 'hoc_ba') {
+  calls.push(() => window.__v2Call('app.kyso.hocba.serv.ket_chuyen_file.getPcgdByLop', { lop_id: lopId, hoc_ky: hocKy, cap_hoc: capHoc }, 'GET', 9000, { force: true }));
+}
+const results = await window.__v2Batch(calls, 2);
+const kcRes = results[0] || {};
+const pcgdRes = results[1] || null;
+const raw = kcRes.data || {};
+const rawStr = typeof raw === 'string' ? raw : JSON.stringify(raw || {});
+const lower = rawStr.toLowerCase();
+const hasBlocker =
+  !kcRes.ok ||
+  raw.success === false ||
+  raw.ok === false ||
+  raw.status === 0 ||
+  lower.includes('chưa đủ') ||
+  lower.includes('thiếu') ||
+  lower.includes('lỗi') ||
+  lower.includes('không hợp lệ') ||
+  lower.includes('chưa khóa');
+const msg = (raw && typeof raw === 'object')
+  ? (raw.message || raw.msg || raw.thong_bao || raw.error || '')
+  : (typeof raw === 'string' ? raw : '');
+return {
+  ok: !!kcRes.ok,
+  ready: !!kcRes.ok && !hasBlocker,
+  message: String(msg || ''),
+  data: raw,
+  pcgdCount: pcgdRes ? window.__v2ExtractList(pcgdRes).length : 0,
+  error: kcRes.error || '',
+};
+''',
+      args: {
+        'lopId': lopId,
+        'hocKy': hocKy,
+        'capHoc': capHoc,
+        'docType': docType,
+      },
+    );
+  }
+
+  /// BGH (Bản B): Ghi nhận xét BGH (nếu có) & Thực thi Kết chuyển hồ sơ cho từng lớp (SĐB / Học bạ)
+  static Future<Map<String, dynamic>> executeClassBatchTransfer(
+    InAppWebViewController? controller, {
+    required String lopId,
+    required int hocKy,
+    required int capHoc,
+    required String docType, // 'sdb' | 'hoc_ba'
+    String bghComment = '',
+  }) {
+    return _runJs(
+      controller,
+      r'''
+let commentOk = true;
+let commentError = '';
+if (bghComment && bghComment.trim().length > 0 && docType !== 'hoc_ba') {
+  const nxRes = await window.__v2Call('edu.sodiem_tonghop_pdf.saveNhanXetBgh', {
+    lop_id: lopId || '',
+    lop_hoc_id: lopId || '',
+    hoc_ky: hocKy || 1,
+    cap_hoc: capHoc || 2,
+    nhan_xet: bghComment.trim(),
+    y_kien: bghComment.trim(),
+  }, 'POST', 10000, { mutation: true });
+  commentOk = !!nxRes.ok;
+  commentError = nxRes.error || '';
+}
+const payload = {
+  lop_id: lopId || '',
+  lop_hoc_id: lopId || '',
+  hoc_ky: hocKy || 1,
+  cap_hoc: capHoc || 2,
+  loai_so: docType || 'sdb',
+  loai_file: docType === 'hoc_ba' ? 'hoc_ba' : 'so_dau_bai',
+  nhan_xet: (bghComment || '').trim(),
+  y_kien: (bghComment || '').trim(),
+};
+const kcRes = await window.__v2Call('app.kyso.serv.file.saveFileKetChuyen', payload, 'POST', 12000, { mutation: true });
+return {
+  ok: !!kcRes.ok,
+  commentOk: commentOk,
+  commentError: commentError,
+  status: kcRes.status || 0,
+  data: kcRes.data || null,
+  error: kcRes.error || '',
+};
+''',
+      args: {
+        'lopId': lopId,
+        'hocKy': hocKy,
+        'capHoc': capHoc,
+        'docType': docType,
+        'bghComment': bghComment,
+      },
+    );
+  }
+
   /// BGH: Đồng bộ đẩy phân công giảng dạy (PCGD) lên vnEdu
   static Future<Map<String, dynamic>> pushPcgdAssignment(
     InAppWebViewController? controller, {
