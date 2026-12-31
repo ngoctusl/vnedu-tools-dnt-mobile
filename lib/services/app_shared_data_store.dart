@@ -114,6 +114,7 @@ class AppSharedDataStore extends ChangeNotifier {
   Map<String, dynamic> bghDashboardData = const {};
   int cachedStudentTotal = 0;
   int cachedClassTotal = 0;
+  int detectedTeachingClassCount = 0;
 
   // Tóm tắt sống các tiện ích lõi từ OfflineCacheService (LBG, SĐB, Ký số, Giáo án, Sơ kết)
   int lessonsCount = 0;
@@ -341,6 +342,34 @@ class AppSharedDataStore extends ChangeNotifier {
     if (gid.isNotEmpty) gvId = gid;
     if (tid.isNotEmpty) truongId = tid;
     if (nh.isNotEmpty) namHoc = nh;
+    final sn = (res['schoolName'] ?? '').toString().trim();
+    if (sn.isNotEmpty) {
+      detectedSchoolName = sn;
+      _inferCapHocFromSchoolName(sn);
+    }
+    final tn = (res['teacherName'] ?? '').toString().trim();
+    if (tn.isNotEmpty && detectedTeacherName.isEmpty) {
+      detectedTeacherName = tn;
+    }
+    final dn = (res['department'] ?? '').toString().trim();
+    if (dn.isNotEmpty) detectedDepartment = dn;
+
+    if (res['lopMon'] is List && lopMonDay.isEmpty) {
+      lopMonDay = (res['lopMon'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    if (res['lopCn'] is List && lopCnList.isEmpty) {
+      lopCnList = (res['lopCn'] as List)
+          .whereType<Map>()
+          .map((e) => Map<String, dynamic>.from(e))
+          .toList();
+    }
+    if (res['lopCnNames'] is List && activeHomeroomLopName.isEmpty) {
+      final names = (res['lopCnNames'] as List).map((e) => e.toString().trim()).where((e) => e.isNotEmpty).toList();
+      if (names.isNotEmpty) activeHomeroomLopName = names.first;
+    }
 
     if (res['roles'] is List) {
       fullRoles = (res['roles'] as List).map((e) => e.toString()).where((e) => e.isNotEmpty).toList();
@@ -405,6 +434,11 @@ class AppSharedDataStore extends ChangeNotifier {
     }
     cachedClassTotal = classSet.length;
     lessonsCount = dash.lessons.length;
+    final taughtClasses = <String>{};
+    for (final l in dash.lessons) {
+      if (l.lop.trim().isNotEmpty) taughtClasses.add(l.lop.trim());
+    }
+    if (taughtClasses.isNotEmpty) detectedTeachingClassCount = taughtClasses.length;
     unsignedSdbCount = dash.unsignedAlerts.length;
     kySoGvbmPending = dash.kySoGvbmPendingCount;
     kySoGvcnReady = dash.kySoGvcnReadyCount;
@@ -529,6 +563,28 @@ class AppSharedDataStore extends ChangeNotifier {
           .whereType<Map>()
           .map((e) => Map<String, dynamic>.from(e))
           .toList();
+      // Tự rút tên Tổ chuyên môn & trường cho GV đang đăng nhập từ danh sách Tổ BM
+      if (detectedDepartment.isEmpty || hoSoGv.isEmpty) {
+        final targetName = detectedTeacherName.trim().toLowerCase();
+        for (final r in dsGvTbm) {
+          final rId = (r['gv_id'] ?? r['giao_vien_id'] ?? r['id'] ?? '').toString().trim();
+          final rName = (r['ho_ten'] ?? r['ten_gv'] ?? r['full_name'] ?? r['ten'] ?? '').toString().trim().toLowerCase();
+          final isMe = (gvId.isNotEmpty && rId == gvId) || (targetName.isNotEmpty && rName == targetName);
+          if (isMe) {
+            final to = (r['ten_to'] ?? r['to_bo_mon'] ?? r['to_chuyen_mon'] ?? '').toString().trim();
+            if (to.isNotEmpty && detectedDepartment.isEmpty) detectedDepartment = to;
+            final tr = (r['ten_truong'] ?? r['truong'] ?? '').toString().trim();
+            if (tr.isNotEmpty && detectedSchoolName.isEmpty) {
+              detectedSchoolName = tr;
+              _inferCapHocFromSchoolName(tr);
+            }
+            if (hoSoGv.isEmpty) {
+              hoSoGv = Map<String, dynamic>.from(r);
+            }
+            break;
+          }
+        }
+      }
     }
     _lastSyncAt = DateTime.now();
     if (!silent) notifyListeners();

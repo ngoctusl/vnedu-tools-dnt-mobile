@@ -402,9 +402,12 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
                   children: [
                     Icon(Icons.tune_rounded, size: 18, color: accent),
                     const SizedBox(width: 8),
-                    const Text(
-                      'Ngữ cảnh dùng chung (BGH • GVBM • GVCN • Báo cáo)',
-                      style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                    const Expanded(
+                      child: Text(
+                        'Ngữ cảnh dùng chung (BGH • GVBM • GVCN • Báo cáo)',
+                        style: TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                        maxLines: 2,
+                      ),
                     ),
                   ],
                 ),
@@ -559,9 +562,17 @@ class _SchoolInfoHubScreenState extends State<SchoolInfoHubScreen>
         const SizedBox(height: 8),
         Row(
           children: [
-            _statPill('Lớp CN', '${_store.lopCnList.length}', Colors.teal),
+            _statPill(
+              'Lớp CN',
+              '${_store.lopCnList.isNotEmpty ? _store.lopCnList.length : (_store.activeHomeroomLopName.isNotEmpty ? 1 : 0)}',
+              Colors.teal,
+            ),
             const SizedBox(width: 8),
-            _statPill('Lớp dạy', '${_store.lopMonDay.length}', Colors.indigo),
+            _statPill(
+              'Lớp dạy',
+              '${_store.lopMonDay.isNotEmpty ? _store.lopMonDay.length : _store.detectedTeachingClassCount}',
+              Colors.indigo,
+            ),
             const SizedBox(width: 8),
             _statPill('GV Tổ CM', '${_store.dsGvTbm.length}', Colors.deepOrange),
             const SizedBox(width: 8),

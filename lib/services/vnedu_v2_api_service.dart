@@ -155,7 +155,43 @@ if (window.__v2CoreVer !== 6) {
       urlParams.get('cap_hoc') ||
       '2'
     ).trim();
-    return { origin, namHoc, myToken, userId, gvId, truongId, capHoc, isAdmin, isAdminPhanHieu, defaultHeaders };
+    let schoolName = String(
+      window.phpviet_site_name ||
+      window.ten_truong ||
+      window.school_name ||
+      window.TEN_TRUONG ||
+      ''
+    ).trim();
+    if (!schoolName) {
+      try {
+        const selectors = ['.x-toolbar-text', '#ux-taskbar-start', '.school-name', '.ten-truong', '.header-title', 'title'];
+        for (const sel of selectors) {
+          const els = document.querySelectorAll(sel);
+          for (const el of els) {
+            const t = String(el.textContent || '').replace(/\s+/g, ' ').trim();
+            const m = t.match(/((?:Trường|TRƯỜNG)\s+[^|\-–•\n]{3,80})/);
+            if (m && m[1]) {
+              schoolName = m[1].trim();
+              break;
+            }
+          }
+          if (schoolName) break;
+        }
+        if (!schoolName && document.title) {
+          const dt = String(document.title).replace(/\s*[-–|]\s*vnEdu.*$/i, '').trim();
+          if (dt && !/^vnedu/i.test(dt) && dt.length >= 4 && dt.length <= 90) {
+            schoolName = dt;
+          }
+        }
+      } catch (_) {}
+    }
+    const userFullName = String(
+      window.phpviet_user_fullname ||
+      window.phpviet_full_name ||
+      window.full_name ||
+      ''
+    ).trim();
+    return { origin, namHoc, myToken, userId, gvId, truongId, capHoc, schoolName, userFullName, isAdmin, isAdminPhanHieu, defaultHeaders };
   };
 
   window.__v2Pool = async function (taskFns, concurrency) {
@@ -641,8 +677,25 @@ addSug('__native_school_info');
 
 const lopCnNames = lopCn.map(l => String(l.ten || l.ten_lop || l.name || '').trim()).filter(Boolean).slice(0, 5);
 
+let deptName = '';
+try {
+  for (const tb of toBm) {
+    if (!tb || typeof tb !== 'object') continue;
+    const isMember = [tb.to_truong_id, tb.gv_to_truong_id, tb.to_pho_id, tb.gv_to_pho_id, tb.gv_id]
+      .some(v => v != null && String(v) === String(gvId));
+    if (isMember) {
+      deptName = String(tb.ten || tb.ten_to || tb.name || '').trim();
+      if (deptName) break;
+    }
+  }
+} catch (_) {}
 return {
   ok: true, namHoc: ctx.namHoc, userId: ctx.userId, gvId, truongId: ctx.truongId,
+  schoolName: ctx.schoolName || '',
+  teacherName: ctx.userFullName || '',
+  department: deptName,
+  lopMon: lopMon.slice(0, 60),
+  lopCn: lopCn.slice(0, 15),
   isAdmin: finalAdmin, isBgh: finalBgh, isTtcm: finalTtcm, isGvcn: finalGvcn, isGvbm: finalGvbm,
   roles, shortRoles, recommendedTier,
   suggestedFeatureIds: suggested.slice(0, 8),
@@ -663,27 +716,86 @@ return {
       r'''
 const ctx = window.__v2Context();
 const gvId = await window.__v2EnsureGvId(ctx);
-const hsRes = await window.__v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: gvId, user_id: ctx.userId }, 'GET', 9000, { force: !!force, ttlMs: 120000 });
-if (hsRes.sessionExpired) return { ok: false, sessionExpired: true, error: hsRes.error };
-let profileObj = {};
-const rawD = hsRes && hsRes.data;
-if (rawD && typeof rawD === 'object') {
-  if (Array.isArray(rawD.aRoot) && rawD.aRoot[0] && typeof rawD.aRoot[0] === 'object') {
-    profileObj = rawD.aRoot[0];
-  } else if (rawD.data && typeof rawD.data === 'object' && !Array.isArray(rawD.data)) {
-    profileObj = rawD.data;
-  } else if (Array.isArray(rawD.data) && rawD.data[0] && typeof rawD.data[0] === 'object') {
-    profileObj = rawD.data[0];
-  } else if (Array.isArray(rawD) && rawD[0] && typeof rawD[0] === 'object') {
-    profileObj = rawD[0];
-  } else {
-    profileObj = rawD;
+const callOpts = { force: !!force, ttlMs: 120000 };
+
+const extractProfileObj = (res) => {
+  const rawD = res && res.data;
+  if (!rawD || typeof rawD !== 'object') return {};
+  if (Array.isArray(rawD.aRoot) && rawD.aRoot[0] && typeof rawD.aRoot[0] === 'object') return rawD.aRoot[0];
+  if (rawD.data && typeof rawD.data === 'object' && !Array.isArray(rawD.data)) return rawD.data;
+  if (Array.isArray(rawD.data) && rawD.data[0] && typeof rawD.data[0] === 'object') return rawD.data[0];
+  if (Array.isArray(rawD) && rawD[0] && typeof rawD[0] === 'object') return rawD[0];
+  return rawD;
+};
+
+const hasRealProfileFields = (obj) => {
+  if (!obj || typeof obj !== 'object') return false;
+  const ignore = new Set(['success', 'status', 'code', 'msg', 'message', 'error', 'total', 'totalCount', 'data', 'rows', 'items']);
+  for (const [k, v] of Object.entries(obj)) {
+    if (ignore.has(k)) continue;
+    if (v != null && typeof v !== 'object' && String(v).trim() !== '' && String(v).trim() !== 'null') {
+      return true;
+    }
   }
+  return false;
+};
+
+const matchTeacherInList = (list) => {
+  if (!Array.isArray(list) || list.length === 0) return null;
+  const norm = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim();
+  const targetName = norm(ctx.userFullName);
+  for (const r of list) {
+    if (!r || typeof r !== 'object') continue;
+    const ids = [r.gv_id, r.giao_vien_id, r.id, r.user_id, r.nhan_su_id].map(x => String(x || '').trim());
+    if ((gvId && ids.includes(String(gvId))) || (ctx.userId && ids.includes(String(ctx.userId)))) {
+      return r;
+    }
+  }
+  if (targetName) {
+    for (const r of list) {
+      if (!r || typeof r !== 'object') continue;
+      const rn = norm(r.ho_ten || r.ten_gv || r.full_name || r.ten || r.name || '');
+      if (rn && rn === targetName) return r;
+    }
+  }
+  return null;
+};
+
+// 1) Thử API hồ sơ cá nhân chuẩn
+let hsRes = await window.__v2Call('vnedu.giaovien.api.getHoSoGV', { gv_id: gvId, giao_vien_id: gvId, id: gvId, user_id: ctx.userId }, 'GET', 9000, callOpts);
+if (hsRes.sessionExpired) return { ok: false, sessionExpired: true, error: hsRes.error };
+let profileObj = extractProfileObj(hsRes);
+
+// 2) Fallback sang danh sách Nhân sự trường (app.edu.giao_vien.service.nhan_su.getDanhSach)
+if (!hasRealProfileFields(profileObj)) {
+  try {
+    const nsRes = await window.__v2Call('app.edu.giao_vien.service.nhan_su.getDanhSach', { truong_id: ctx.truongId, start: 0, limit: 200, page: 1 }, 'GET', 9000, callOpts);
+    const matched = matchTeacherInList(window.__v2ExtractList(nsRes));
+    if (matched) profileObj = matched;
+  } catch (_) {}
 }
+
+// 3) Fallback sang danh sách GV Tổ bộ môn (edu.gadt.dsGiaoVienTbm)
+if (!hasRealProfileFields(profileObj)) {
+  try {
+    const tbmRes = await window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: 1, cap_hoc: ctx.capHoc || 2, gv_id: gvId, start: 0, limit: 200 }, 'GET', 9000, callOpts);
+    const matched = matchTeacherInList(window.__v2ExtractList(tbmRes));
+    if (matched) profileObj = matched;
+  } catch (_) {}
+}
+
+// Bổ sung tên trường & họ tên từ ngữ cảnh vnEdu nếu hồ sơ chưa có
+if (profileObj && typeof profileObj === 'object') {
+  profileObj = Object.assign({}, profileObj);
+  if (!profileObj.ten_truong && ctx.schoolName) profileObj.ten_truong = ctx.schoolName;
+  if (!profileObj.ho_ten && ctx.userFullName) profileObj.ho_ten = ctx.userFullName;
+}
+
 return {
-  ok: hsRes.ok,
+  ok: hsRes.ok || hasRealProfileFields(profileObj),
   hoSoGv: profileObj,
-  error: hsRes.error || '',
+  schoolName: ctx.schoolName || '',
+  error: hasRealProfileFields(profileObj) ? '' : (hsRes.error || ''),
 };
 ''',
       args: {'force': force},
