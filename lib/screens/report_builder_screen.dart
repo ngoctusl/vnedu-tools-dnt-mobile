@@ -889,14 +889,17 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
     String presetTitle = '',
   }) async {
     final store = AppSharedDataStore.instance;
+    final selectedIds = selected.map((e) => e.id).toSet();
+    var currentBlocks = List<ReportDispatchBlock>.from(selected);
     final titleCtrl = TextEditingController(
       text: presetTitle.isNotEmpty
           ? presetTitle
-          : (selected.length == 1
-              ? selected.first.title
-              : 'Báo cáo tổng hợp số liệu (${selected.length} nội dung)'),
+          : (currentBlocks.length == 1
+              ? currentBlocks.first.title
+              : 'Báo cáo tổng hợp số liệu (${currentBlocks.length} nội dung)'),
     );
     bool busy = false;
+    bool syncingMissing = false;
 
     await showModalBottomSheet<void>(
       context: context,
@@ -909,8 +912,11 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
         final cs = Theme.of(ctx).colorScheme;
         return StatefulBuilder(
           builder: (ctx, setModalState) {
+            final missingBlocks =
+                currentBlocks.where((b) => !b.hasData).toList();
+            final hasWebCtrl = widget.getWebController?.call() != null;
             final previewText = ReportQuickDispatchService.buildZaloSummaryText(
-              selected,
+              currentBlocks,
               store: store,
               customTitle: titleCtrl.text,
               fallbackSchoolName: (_snap?.schoolName.isNotEmpty == true)
@@ -919,7 +925,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
             );
             final canSendSll = (store.isGvcn || store.isGvbm) &&
                 store.activeHomeroomLopId.isNotEmpty &&
-                widget.getWebController?.call() != null;
+                hasWebCtrl;
 
             return DraggableScrollableSheet(
               initialChildSize: 0.85,
@@ -949,7 +955,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
                         const SizedBox(width: 8),
                         Expanded(
                           child: Text(
-                            'Tổng hợp & Gửi báo cáo (${selected.length} mảng)',
+                            'Tổng hợp & Gửi báo cáo (${currentBlocks.length} mảng)',
                             style: const TextStyle(
                               fontWeight: FontWeight.w800,
                               fontSize: 15,
@@ -972,6 +978,99 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
                         border: OutlineInputBorder(),
                       ),
                     ),
+                    if (missingBlocks.isNotEmpty) ...[
+                      const SizedBox(height: 8),
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: Colors.amber.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(
+                            color: Colors.amber.withValues(alpha: 0.50),
+                          ),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.info_outline_rounded,
+                                size: 17, color: Colors.amber),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Còn ${missingBlocks.length}/${currentBlocks.length} mảng chưa có số liệu từ vnEdu.',
+                                style: const TextStyle(
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            if (hasWebCtrl)
+                              FilledButton.tonalIcon(
+                                onPressed: (busy || syncingMissing)
+                                    ? null
+                                    : () async {
+                                        setModalState(
+                                            () => syncingMissing = true);
+                                        try {
+                                          await ReportQuickDispatchService
+                                              .syncFreshRoleData(
+                                            widget.getWebController?.call(),
+                                          );
+                                          final freshSnap =
+                                              await ReportDataAggregator
+                                                  .collectAppSnapshot();
+                                          if (mounted) {
+                                            setState(() => _snap = freshSnap);
+                                          }
+                                          final rebuilt =
+                                              ReportQuickDispatchService
+                                                  .buildAllBlocks(
+                                            freshSnap,
+                                            store,
+                                          )
+                                                  .where((b) =>
+                                                      selectedIds.contains(b.id))
+                                                  .toList();
+                                          if (ctx.mounted &&
+                                              rebuilt.isNotEmpty) {
+                                            setModalState(() {
+                                              currentBlocks = rebuilt;
+                                            });
+                                          }
+                                        } finally {
+                                          if (ctx.mounted) {
+                                            setModalState(
+                                                () => syncingMissing = false);
+                                          }
+                                        }
+                                      },
+                                style: FilledButton.styleFrom(
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 10, vertical: 5),
+                                  minimumSize: Size.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                ),
+                                icon: syncingMissing
+                                    ? const SizedBox(
+                                        width: 13,
+                                        height: 13,
+                                        child: CircularProgressIndicator(
+                                            strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.cloud_sync_rounded,
+                                        size: 14),
+                                label: const Text(
+                                  'Tải ngay',
+                                  style: TextStyle(
+                                      fontSize: 11.5,
+                                      fontWeight: FontWeight.w700),
+                                ),
+                              ),
+                          ],
+                        ),
+                      ),
+                    ],
                     const SizedBox(height: 10),
                     Expanded(
                       child: Container(
@@ -1025,7 +1124,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
                                   try {
                                     await ReportQuickDispatchService
                                         .exportBlocksDocx(
-                                      selected,
+                                      currentBlocks,
                                       baseHeader: _defaultHeader,
                                       store: store,
                                       activeRole: activeRole,
@@ -1048,7 +1147,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
                                   try {
                                     await ReportQuickDispatchService
                                         .exportBlocksCsv(
-                                      selected,
+                                      currentBlocks,
                                       store: store,
                                       customTitle: titleCtrl.text.trim(),
                                     );
@@ -1085,7 +1184,7 @@ class _ReportBuilderScreenState extends State<ReportBuilderScreen>
                               : () async {
                                   final draft = ReportQuickDispatchService
                                       .buildCombinedDecree30Draft(
-                                    selected,
+                                    currentBlocks,
                                     baseHeader: _defaultHeader,
                                     store: store,
                                     activeRole: activeRole,

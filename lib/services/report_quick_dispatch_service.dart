@@ -56,10 +56,25 @@ class ReportDispatchPreset {
 /// Động cơ tổng hợp & gửi nhanh dữ liệu báo cáo theo vai trò (BGH, Tổ CM, GVCN, GVBM).
 /// Đọc 100% dữ liệu thật từ `AppSharedDataStore` + `ReportAppSnapshot`, hỗ trợ:
 /// - Gửi nhanh 1 mảng có sẵn hoặc tick chọn nhiều mảng gộp thành 1 báo cáo tổng hợp
+/// - Tự động tính tổng, bình quân, tỷ lệ % chính xác và phân biệt rõ "Chưa đồng bộ" vs "0 thật"
 /// - Chia sẻ tin nhắn Zalo / Email, Xuất Word (.docx chuẩn NĐ 30), Xuất Excel (.csv UTF-8 BOM)
 /// - Đồng bộ số liệu sống trực tiếp từ vnEdu 1 chạm theo đúng quyền vai trò
 class ReportQuickDispatchService {
   ReportQuickDispatchService._();
+
+  static String _fmtPct(num part, num total) {
+    if (total <= 0) return '—';
+    return '${((part * 100.0) / total).toStringAsFixed(1)}%';
+  }
+
+  static int? _parseInt(dynamic v) {
+    if (v == null) return null;
+    if (v is int) return v;
+    if (v is num) return v.round();
+    final s = v.toString().trim().replaceAll(RegExp(r'[^0-9\-]'), '');
+    if (s.isEmpty) return null;
+    return int.tryParse(s);
+  }
 
   static const List<ReportDispatchPreset> presets = [
     ReportDispatchPreset(
@@ -130,7 +145,6 @@ class ReportQuickDispatchService {
       roles.add(ReportRoleGroup.gvbm);
     }
     if (roles.isEmpty) {
-      // Nếu chưa nhận diện vai trò từ vnEdu, cho xem mặc định GVBM & GVCN
       roles.add(ReportRoleGroup.gvbm);
       roles.add(ReportRoleGroup.gvcn);
     }
@@ -211,97 +225,72 @@ class ReportQuickDispatchService {
         : snap.schoolYear;
     final hocKy = store.hocKyLabel;
 
-    final blocks = <ReportDispatchBlock>[];
-
-    // 1. Cơ cấu Trường, Điểm trường & Nhân sự
-    blocks.add(_buildSchoolOverviewBlock(
-      snap: snap,
-      store: store,
-      school: school,
-      namHoc: namHoc,
-      hocKy: hocKy,
-      dateStr: dateStr,
-    ));
-
-    // 2. BGH/TCM: Tiến độ nhập điểm toàn trường
-    blocks.add(_buildBghGradeProgressBlock(
-      store: store,
-      school: school,
-      hocKy: hocKy,
-      dateStr: dateStr,
-    ));
-
-    // 3. BGH/TCM: Tiến độ phê duyệt Giáo án, LBG, Sổ CN & KHCN
-    blocks.add(_buildBghApprovalsBlock(
-      store: store,
-      school: school,
-      dateStr: dateStr,
-    ));
-
-    // 4. BGH/TCM: Nhân sự & Lương / Thâm niên
-    blocks.add(_buildStaffSalaryBlock(
-      snap: snap,
-      store: store,
-      school: school,
-    ));
-
-    // 5. BGH: Trạng thái Khóa sổ & Quản trị hệ thống
-    blocks.add(_buildBghLocksBlock(
-      store: store,
-      school: school,
-      dateStr: dateStr,
-    ));
-
-    // 6. GVCN: Sĩ số lớp chủ nhiệm & Điểm danh / Chuyên cần
-    blocks.add(_buildGvcnAttendanceBlock(
-      snap: snap,
-      store: store,
-      dateStr: dateStr,
-    ));
-
-    // 7. GVCN: Hạnh kiểm / Rèn luyện & Nhận xét Học bạ TT22
-    blocks.add(_buildGvcnConductBlock(
-      snap: snap,
-      store: store,
-      hocKy: hocKy,
-    ));
-
-    // 8. GVCN: Nề nếp – Khen thưởng – Kỷ luật
-    blocks.add(_buildGvcnDisciplineBlock(
-      store: store,
-      hocKy: hocKy,
-    ));
-
-    // 9. GVCN: Bán trú (Báo ăn) & Y tế học đường
-    blocks.add(_buildGvcnBoardingHealthBlock(
-      snap: snap,
-      store: store,
-      dateStr: dateStr,
-    ));
-
-    // 10. GVBM: Tiến độ nhập điểm, Phổ điểm & Thiếu cột điểm
-    blocks.add(_buildGvbmGradeBlock(
-      snap: snap,
-      store: store,
-      teacher: teacher,
-      hocKy: hocKy,
-    ));
-
-    // 11. GVBM: Sổ đầu bài, Ký số SmartCA & Thống kê tiết dạy
-    blocks.add(_buildGvbmSdbKySoBlock(
-      snap: snap,
-      store: store,
-      teacher: teacher,
-    ));
-
-    // 12. GVBM: Lịch báo giảng (LBG), TKB & Giáo án điện tử
-    blocks.add(_buildGvbmLbgGiaoAnBlock(
-      snap: snap,
-      store: store,
-      teacher: teacher,
-    ));
-
-    return blocks;
+    return <ReportDispatchBlock>[
+      _buildSchoolOverviewBlock(
+        snap: snap,
+        store: store,
+        school: school,
+        namHoc: namHoc,
+        hocKy: hocKy,
+        dateStr: dateStr,
+      ),
+      _buildBghGradeProgressBlock(
+        store: store,
+        school: school,
+        hocKy: hocKy,
+        dateStr: dateStr,
+      ),
+      _buildBghApprovalsBlock(
+        store: store,
+        school: school,
+        dateStr: dateStr,
+      ),
+      _buildStaffSalaryBlock(
+        snap: snap,
+        store: store,
+        school: school,
+      ),
+      _buildBghLocksBlock(
+        store: store,
+        school: school,
+        dateStr: dateStr,
+      ),
+      _buildGvcnAttendanceBlock(
+        snap: snap,
+        store: store,
+        dateStr: dateStr,
+      ),
+      _buildGvcnConductBlock(
+        snap: snap,
+        store: store,
+        hocKy: hocKy,
+      ),
+      _buildGvcnDisciplineBlock(
+        store: store,
+        hocKy: hocKy,
+      ),
+      _buildGvcnBoardingHealthBlock(
+        snap: snap,
+        store: store,
+        dateStr: dateStr,
+      ),
+      _buildGvbmGradeBlock(
+        snap: snap,
+        store: store,
+        teacher: teacher,
+        hocKy: hocKy,
+      ),
+      _buildGvbmSdbKySoBlock(
+        snap: snap,
+        store: store,
+        teacher: teacher,
+      ),
+      _buildGvbmLbgGiaoAnBlock(
+        snap: snap,
+        store: store,
+        teacher: teacher,
+      ),
+    ];
   }
 
   static ReportDispatchBlock _buildSchoolOverviewBlock({
@@ -326,35 +315,91 @@ class ReportQuickDispatchService {
         ? store.dsGvTbm.length
         : snap.salaryStaff.length;
     final campuses = store.diemTruongList;
-    final hasData = totalStudents > 0 || totalClasses > 0 || totalStaff > 0 || campuses.isNotEmpty;
+    final hasData =
+        totalStudents > 0 || totalClasses > 0 || totalStaff > 0 || campuses.isNotEmpty;
+
+    // Tính Nữ & Bán trú toàn trường từ danh sách học sinh đã đồng bộ (gom theo lớp để không đếm trùng)
+    int schoolFemale = 0;
+    int schoolBoarding = 0;
+    if (snap.dashboard.students.isNotEmpty) {
+      final byClass = <String, List<dynamic>>{};
+      for (final s in snap.dashboard.students) {
+        final key = s.lop.trim().isNotEmpty ? s.lop.trim() : '_';
+        byClass.putIfAbsent(key, () => []).add(s);
+      }
+      for (final list in byClass.values) {
+        final first = list.first;
+        final int cf = first.classFemale as int;
+        final int cb = first.classBoarding as int;
+        schoolFemale += cf > 0
+            ? cf
+            : list.where((e) => (e.gioiTinh as String).toLowerCase().contains('nữ')).length;
+        schoolBoarding += cb > 0
+            ? cb
+            : list.where((e) => e.isBoarding == true).length;
+      }
+    }
+
+    final avgPerClass = (totalStudents > 0 && totalClasses > 0)
+        ? (totalStudents / totalClasses).toStringAsFixed(1)
+        : '';
 
     final sb = StringBuffer()
       ..writeln('🏫 TỔNG QUAN QUY MÔ TRƯỜNG ($dateStr)')
-      ..writeln('• Đơn vị: $school (${store.capHocLabel}) — Năm học $namHoc ($hocKy)')
-      ..writeln('• Quy mô: ${totalClasses > 0 ? "$totalClasses lớp" : "chưa đồng bộ"} • ${totalStudents > 0 ? "$totalStudents học sinh" : "chưa đồng bộ HS"}')
-      ..writeln('• Đội ngũ CBGV: ${totalStaff > 0 ? "$totalStaff giáo viên/nhân sự" : "chưa đồng bộ"}');
-    if (campuses.isNotEmpty) {
-      final names = campuses
-          .map((c) => (c['ten'] ?? c['ten_diem_truong'] ?? c['name'] ?? '').toString().trim())
-          .where((e) => e.isNotEmpty)
-          .take(6)
-          .join(', ');
-      sb.writeln('• Điểm trường (${campuses.length}): ${names.isNotEmpty ? names : "${campuses.length} điểm"}');
+      ..writeln('• Đơn vị: $school (${store.capHocLabel}) — Năm học $namHoc ($hocKy)');
+    if (hasData) {
+      final scaleParts = <String>[];
+      if (totalClasses > 0) scaleParts.add('$totalClasses lớp');
+      if (totalStudents > 0) scaleParts.add('$totalStudents HS');
+      if (avgPerClass.isNotEmpty) scaleParts.add('TB $avgPerClass HS/lớp');
+      sb.writeln('• Quy mô: ${scaleParts.isNotEmpty ? scaleParts.join(' • ') : "chưa đồng bộ"}');
+      if (totalStudents > 0 && (schoolFemale > 0 || schoolBoarding > 0)) {
+        final subParts = <String>[];
+        if (schoolFemale > 0) {
+          subParts.add('Nữ: $schoolFemale (${_fmtPct(schoolFemale, totalStudents)})');
+        }
+        if (schoolBoarding > 0) {
+          subParts.add('Bán trú: $schoolBoarding (${_fmtPct(schoolBoarding, totalStudents)})');
+        }
+        sb.writeln('• Cơ cấu HS: ${subParts.join(' • ')}');
+      }
+      sb.writeln(
+          '• Đội ngũ CBGV: ${totalStaff > 0 ? "$totalStaff giáo viên/nhân sự" : "chưa đồng bộ"}');
+      if (campuses.isNotEmpty) {
+        final names = campuses
+            .map((c) => (c['ten'] ?? c['ten_diem_truong'] ?? c['name'] ?? '').toString().trim())
+            .where((e) => e.isNotEmpty)
+            .take(6)
+            .join(', ');
+        sb.writeln(
+            '• Điểm trường (${campuses.length}): ${names.isNotEmpty ? names : "${campuses.length} điểm"}');
+      }
+    } else {
+      sb.writeln('• Chưa đồng bộ dữ liệu quy mô trường (chạm "Cập nhật vnEdu" để tải).');
     }
 
     final rows = <List<String>>[
       ['Đơn vị', school],
       ['Cấp học / Năm học', '${store.capHocLabel} • $namHoc ($hocKy)'],
-      ['Tổng số lớp', totalClasses > 0 ? '$totalClasses' : '—'],
-      ['Tổng số học sinh', totalStudents > 0 ? '$totalStudents' : '—'],
-      ['Tổng số CBGV', totalStaff > 0 ? '$totalStaff' : '—'],
+      ['Tổng số lớp', totalClasses > 0 ? '$totalClasses' : 'Chưa đồng bộ'],
+      [
+        'Tổng số học sinh',
+        totalStudents > 0
+            ? '$totalStudents${avgPerClass.isNotEmpty ? " (TB $avgPerClass HS/lớp)" : ""}'
+            : 'Chưa đồng bộ',
+      ],
+      if (totalStudents > 0 && schoolFemale > 0)
+        ['Học sinh nữ', '$schoolFemale (${_fmtPct(schoolFemale, totalStudents)})'],
+      if (totalStudents > 0 && schoolBoarding > 0)
+        ['Học sinh bán trú', '$schoolBoarding (${_fmtPct(schoolBoarding, totalStudents)})'],
+      ['Tổng số CBGV', totalStaff > 0 ? '$totalStaff' : 'Chưa đồng bộ'],
       ['Số điểm trường', campuses.isNotEmpty ? '${campuses.length}' : '—'],
     ];
 
     return ReportDispatchBlock(
       id: 'school_overview',
       title: 'Cơ cấu Trường, Điểm trường & Nhân sự',
-      subtitle: 'Quy mô lớp, tổng học sinh, đội ngũ CBGV và danh sách điểm trường',
+      subtitle: 'Quy mô lớp, tổng HS, bình quân/lớp, tỷ lệ Nữ/Bán trú & đội ngũ CBGV',
       category: 'Quản trị & Toàn trường',
       allowedRoles: const {
         ReportRoleGroup.bgh,
@@ -370,16 +415,19 @@ class ReportQuickDispatchService {
       section: ReportSectionDraft(
         id: 'sec_school_overview',
         heading: 'QUY MÔ TRƯỜNG, LỚP, HỌC SINH VÀ ĐỘI NGŨ',
-        body:
-            'Tính đến ngày $dateStr ($hocKy, năm học $namHoc), $school (${store.capHocLabel}) duy trì ổn định quy mô trường lớp, đội ngũ cán bộ giáo viên và các điểm trường trực thuộc theo bảng tổng hợp sau:',
-        tables: [
-          ReportTableData(
-            title: 'Bảng tổng hợp quy mô $school ($namHoc)',
-            headers: const ['Chỉ tiêu thống kê', 'Số liệu thực tế'],
-            rows: rows,
-            colWeights: const [45, 55],
-          ),
-        ],
+        body: hasData
+            ? 'Tính đến ngày $dateStr ($hocKy, năm học $namHoc), $school (${store.capHocLabel}) duy trì quy mô ${totalClasses > 0 ? "$totalClasses lớp" : "ổn định"} với ${totalStudents > 0 ? "$totalStudents học sinh${avgPerClass.isNotEmpty ? " (bình quân $avgPerClass HS/lớp)" : ""}" : "học sinh theo phân bổ"} và ${totalStaff > 0 ? "$totalStaff cán bộ, giáo viên" : "đội ngũ cán bộ, giáo viên"}:'
+            : 'Chưa đồng bộ dữ liệu quy mô trường lớp từ hệ thống vnEdu.',
+        tables: hasData
+            ? [
+                ReportTableData(
+                  title: 'Bảng tổng hợp quy mô $school ($namHoc)',
+                  headers: const ['Chỉ tiêu thống kê', 'Số liệu thực tế'],
+                  rows: rows,
+                  colWeights: const [45, 55],
+                ),
+              ]
+            : const [],
         phraseCategoryKey: 'mo_dau_can_cu',
       ),
       csvRows: [
@@ -404,64 +452,108 @@ class ReportQuickDispatchService {
     final hasData = items.isNotEmpty;
 
     final rows = <List<String>>[];
+    int sumDaNhap = 0;
+    int sumTong = 0;
+    int sumThieu = 0;
+
     final sb = StringBuffer()
       ..writeln('📊 TIẾN ĐỘ NHẬP ĐIỂM TOÀN TRƯỜNG — $hocKy ($dateStr)')
       ..writeln('• Đơn vị: $school');
 
     if (hasData) {
-      sb.writeln('• Tổng số mục thống kê: ${items.length}');
-      for (int i = 0; i < items.length && i < 25; i++) {
+      final previewLines = <String>[];
+      for (int i = 0; i < items.length; i++) {
         final it = items[i];
-        final ten = (it['ten_lop'] ?? it['ten_mon'] ?? it['ten_gv'] ?? it['ten'] ?? it['name'] ?? 'Mục ${i + 1}')
+        final ten = (it['ten_lop'] ??
+                it['ten_mon'] ??
+                it['ten_gv'] ??
+                it['ten'] ??
+                it['name'] ??
+                'Mục ${i + 1}')
             .toString()
             .trim();
-        final daNhap = (it['da_nhap'] ?? it['so_da_nhap'] ?? it['completed'] ?? it['ty_le'] ?? '—')
-            .toString()
-            .trim();
-        final tong = (it['tong'] ?? it['tong_so'] ?? it['total'] ?? '—').toString().trim();
-        final thieu = (it['chua_nhap'] ?? it['con_thieu'] ?? it['missing'] ?? '—').toString().trim();
-        rows.add(['${i + 1}', ten, daNhap, tong, thieu]);
-        if (i < 10) {
-          sb.writeln('  ${i + 1}. $ten: Đã nhập $daNhap / $tong (Thiếu: $thieu)');
+        final dnNum = _parseInt(it['da_nhap'] ?? it['so_da_nhap'] ?? it['completed']);
+        final tongNum = _parseInt(it['tong'] ?? it['tong_so'] ?? it['total']);
+        final thieuRaw = _parseInt(it['chua_nhap'] ?? it['con_thieu'] ?? it['missing']);
+        final thieuNum = thieuRaw ??
+            ((tongNum != null && dnNum != null) ? (tongNum - dnNum).clamp(0, tongNum) : null);
+
+        if (dnNum != null) sumDaNhap += dnNum;
+        if (tongNum != null) sumTong += tongNum;
+        if (thieuNum != null) sumThieu += thieuNum;
+
+        final pctStr = (dnNum != null && tongNum != null && tongNum > 0)
+            ? _fmtPct(dnNum, tongNum)
+            : (it['ty_le'] != null && it['ty_le'].toString().trim().isNotEmpty
+                ? it['ty_le'].toString().trim()
+                : '—');
+        final dnStr = dnNum != null ? '$dnNum' : '—';
+        final tongStr = tongNum != null ? '$tongNum' : '—';
+        final thieuStr = thieuNum != null ? '$thieuNum' : '—';
+
+        if (i < 30) {
+          rows.add(['${i + 1}', ten, dnStr, tongStr, thieuStr, pctStr]);
         }
+        if (i < 10) {
+          previewLines.add(
+              '  ${i + 1}. $ten: $dnStr/$tongStr ($pctStr)${thieuNum != null && thieuNum > 0 ? " • Thiếu $thieuNum" : ""}');
+        }
+      }
+
+      if (sumTong > 0) {
+        final overallPct = _fmtPct(sumDaNhap, sumTong);
+        sb.writeln(
+            '• Tổng tiến độ (${items.length} mục): Đã nhập $sumDaNhap/$sumTong ($overallPct) • Còn thiếu: $sumThieu');
+        rows.add(['', 'TỔNG CỘNG (${items.length} mục)', '$sumDaNhap', '$sumTong', '$sumThieu', overallPct]);
+      } else {
+        sb.writeln('• Tổng số mục thống kê: ${items.length}');
+      }
+      for (final line in previewLines) {
+        sb.writeln(line);
       }
       if (items.length > 10) {
         sb.writeln('  ... và ${items.length - 10} mục khác (xem đầy đủ trong file Word/Excel).');
       }
     } else {
-      sb.writeln('• Chưa tải dữ liệu Giám sát BGH. Hãy chạm "Cập nhật từ vnEdu" ở trên.');
+      sb.writeln('• Chưa tải dữ liệu Giám sát BGH từ vnEdu (chạm "Cập nhật vnEdu" để tải).');
     }
+
+    final overallBadge = sumTong > 0
+        ? '${items.length} mục • ${_fmtPct(sumDaNhap, sumTong)}'
+        : '${items.length} mục nhập điểm';
 
     return ReportDispatchBlock(
       id: 'bgh_grade_progress',
       title: 'Tiến độ nhập điểm toàn trường',
-      subtitle: 'Tổng hợp số cột đã nhập, còn thiếu theo lớp/môn/GV toàn trường',
+      subtitle: 'Tỷ lệ % hoàn thành nhập điểm, tổng đã nhập & còn thiếu toàn trường',
       category: 'Quản trị & Toàn trường',
       allowedRoles: const {ReportRoleGroup.bgh, ReportRoleGroup.tcm},
       hasData: hasData,
-      kpiBadge: hasData ? '${items.length} mục nhập điểm' : 'Chưa tải BGH',
+      kpiBadge: hasData ? overallBadge : 'Chưa tải BGH',
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_bgh_grade',
         heading: 'TIẾN ĐỘ NHẬP ĐIỂM TOÀN TRƯỜNG ($hocKy)',
         body: hasData
-            ? 'Qua kiểm tra trực tiếp trên hệ thống vnEdu ngày $dateStr, tình hình cập nhật điểm số của các lớp/bộ môn tại $school được tổng hợp như sau:'
+            ? (sumTong > 0
+                ? 'Qua kiểm tra trực tiếp trên hệ thống vnEdu ngày $dateStr, toàn trường $school đã nhập $sumDaNhap/$sumTong cột điểm (đạt ${_fmtPct(sumDaNhap, sumTong)}, còn thiếu $sumThieu) theo bảng chi tiết sau:'
+                : 'Qua kiểm tra trực tiếp trên hệ thống vnEdu ngày $dateStr, tình hình cập nhật điểm số của các lớp/bộ môn tại $school được tổng hợp như sau:')
             : 'Chưa đồng bộ dữ liệu tiến độ nhập điểm toàn trường từ vnEdu.',
         tables: hasData
             ? [
                 ReportTableData(
                   title: 'Thống kê tiến độ nhập điểm toàn trường ($hocKy)',
-                  headers: const ['STT', 'Lớp / Môn / GV', 'Đã nhập', 'Tổng', 'Còn thiếu'],
+                  headers: const ['STT', 'Lớp / Môn / GV', 'Đã nhập', 'Tổng', 'Thiếu', 'Tỷ lệ'],
                   rows: rows,
-                  colWeights: const [8, 44, 16, 16, 16],
-                  numericCols: const {0, 2, 3, 4},
+                  colWeights: const [7, 37, 14, 14, 13, 15],
+                  numericCols: const {0, 2, 3, 4, 5},
                 ),
               ]
             : const [],
         phraseCategoryKey: 'ket_qua_giang_day',
       ),
       csvRows: [
-        const ['STT', 'Lớp / Môn / GV', 'Đã nhập', 'Tổng', 'Còn thiếu'],
+        const ['STT', 'Lớp / Môn / GV', 'Đã nhập', 'Tổng', 'Còn thiếu', 'Tỷ lệ hoàn thành'],
         ...rows,
       ],
     );
@@ -473,57 +565,77 @@ class ReportQuickDispatchService {
     required String dateStr,
   }) {
     final bgh = store.bghDashboardData;
-    final pendingGa = (bgh['giaoAnChoDuyet'] is List) ? (bgh['giaoAnChoDuyet'] as List).length : store.giaoAnPendingReview;
+    final hasBghSync = bgh.isNotEmpty;
+    final pendingGa = (bgh['giaoAnChoDuyet'] is List)
+        ? (bgh['giaoAnChoDuyet'] as List).length
+        : store.giaoAnPendingReview;
     final pendingLbg = (bgh['lbgChoDuyet'] is List) ? (bgh['lbgChoDuyet'] as List).length : 0;
     final pendingScn = (bgh['soCnChoDuyet'] is List) ? (bgh['soCnChoDuyet'] as List).length : 0;
     final kySoBgh = store.kySoBghPending;
-    final hasData = bgh.isNotEmpty || store.giaoAnPendingReview > 0 || kySoBgh > 0;
+    final totalPending = pendingGa + pendingLbg + pendingScn + kySoBgh;
+    final hasData = hasBghSync || store.giaoAnPendingReview > 0 || kySoBgh > 0;
 
     final rows = <List<String>>[
-      ['Giáo án điện tử chờ duyệt', '$pendingGa'],
-      ['Lịch báo giảng chờ kiểm tra/duyệt', '$pendingLbg'],
-      ['Sổ chủ nhiệm chờ phê duyệt', '$pendingScn'],
-      ['Sổ đầu bài / Học bạ chờ BGH ký số', '$kySoBgh'],
+      ['Giáo án điện tử chờ duyệt', '$pendingGa', totalPending > 0 ? _fmtPct(pendingGa, totalPending) : '0.0%'],
+      ['Lịch báo giảng chờ kiểm tra/duyệt', '$pendingLbg', totalPending > 0 ? _fmtPct(pendingLbg, totalPending) : '0.0%'],
+      ['Sổ chủ nhiệm chờ phê duyệt', '$pendingScn', totalPending > 0 ? _fmtPct(pendingScn, totalPending) : '0.0%'],
+      ['Sổ đầu bài / Học bạ chờ BGH ký số', '$kySoBgh', totalPending > 0 ? _fmtPct(kySoBgh, totalPending) : '0.0%'],
+      ['TỔNG CỘNG HỒ SƠ CHỜ XỬ LÝ', '$totalPending', totalPending > 0 ? '100.0%' : 'Hoàn thành'],
     ];
 
     final sb = StringBuffer()
       ..writeln('✅ TIẾN ĐỘ PHÊ DUYỆT & KÝ SỐ HỒ SƠ CHUYÊN MÔN ($dateStr)')
-      ..writeln('• Đơn vị: $school')
-      ..writeln('• Giáo án chờ duyệt: $pendingGa')
-      ..writeln('• Lịch báo giảng chờ duyệt: $pendingLbg')
-      ..writeln('• Sổ chủ nhiệm chờ duyệt: $pendingScn')
-      ..writeln('• Sổ chờ BGH ký số SmartCA: $kySoBgh');
+      ..writeln('• Đơn vị: $school');
+    if (hasData) {
+      if (totalPending == 0) {
+        sb.writeln('• Trạng thái: Đã phê duyệt & ký số đầy đủ 100% (0 hồ sơ tồn đọng).');
+      } else {
+        sb
+          ..writeln('• Tổng hồ sơ đang chờ xử lý: $totalPending hồ sơ')
+          ..writeln('• Giáo án chờ duyệt: $pendingGa (${_fmtPct(pendingGa, totalPending)})')
+          ..writeln('• Lịch báo giảng chờ duyệt: $pendingLbg (${_fmtPct(pendingLbg, totalPending)})')
+          ..writeln('• Sổ chủ nhiệm chờ duyệt: $pendingScn (${_fmtPct(pendingScn, totalPending)})')
+          ..writeln('• Sổ chờ BGH ký số SmartCA: $kySoBgh (${_fmtPct(kySoBgh, totalPending)})');
+      }
+    } else {
+      sb.writeln('• Chưa tải dữ liệu Giám sát BGH từ vnEdu (chạm "Cập nhật vnEdu" để tải).');
+    }
 
     return ReportDispatchBlock(
       id: 'bgh_approvals',
       title: 'Phê duyệt Giáo án, LBG & Sổ chuyên môn',
-      subtitle: 'Thống kê hồ sơ chờ duyệt và ký số thuộc thẩm quyền BGH / Tổ CM',
+      subtitle: 'Tổng hồ sơ tồn đọng chờ duyệt & tỷ trọng ký số thuộc thẩm quyền BGH/Tổ CM',
       category: 'Quản trị & Toàn trường',
       allowedRoles: const {ReportRoleGroup.bgh, ReportRoleGroup.tcm},
       hasData: hasData,
       kpiBadge: hasData
-          ? 'GA:$pendingGa • LBG:$pendingLbg • Ký:$kySoBgh'
+          ? (totalPending == 0 ? 'Sạch hồ sơ (0 tồn)' : 'Chờ xử lý: $totalPending')
           : 'Chưa tải BGH',
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_bgh_approvals',
         heading: 'CÔNG TÁC KIỂM TRA, PHÊ DUYỆT VÀ KÝ SỐ HỒ SƠ',
-        body:
-            'Tính đến ngày $dateStr, tình hình tiếp nhận, phê duyệt giáo án điện tử, lịch báo giảng, sổ chủ nhiệm và ký số hồ sơ điện tử của Ban Giám hiệu / Tổ chuyên môn như sau:',
-        tables: [
-          ReportTableData(
-            title: 'Tổng hợp hồ sơ chờ phê duyệt & ký số ($dateStr)',
-            headers: const ['Loại hồ sơ chuyên môn', 'Số lượng đang chờ'],
-            rows: rows,
-            colWeights: const [70, 30],
-            numericCols: const {1},
-          ),
-        ],
+        body: hasData
+            ? (totalPending == 0
+                ? 'Tính đến ngày $dateStr, Ban Giám hiệu và các Tổ chuyên môn đã hoàn thành phê duyệt, ký số 100% hồ sơ điện tử phát sinh trên hệ thống vnEdu (không có hồ sơ tồn đọng).'
+                : 'Tính đến ngày $dateStr, toàn trường hiện còn tổng cộng $totalPending hồ sơ chuyên môn đang chờ Ban Giám hiệu / Tổ chuyên môn phê duyệt và ký số trên vnEdu:')
+            : 'Chưa đồng bộ dữ liệu phê duyệt hồ sơ từ phân hệ Giám sát BGH trên vnEdu.',
+        tables: hasData
+            ? [
+                ReportTableData(
+                  title: 'Tổng hợp hồ sơ chờ phê duyệt & ký số ($dateStr)',
+                  headers: const ['Loại hồ sơ chuyên môn', 'Số lượng', 'Tỷ trọng'],
+                  rows: rows,
+                  colWeights: const [60, 20, 20],
+                  numericCols: const {1, 2},
+                ),
+              ]
+            : const [],
         phraseCategoryKey: 'ket_qua_giang_day',
       ),
       csvRows: [
-        const ['Loại hồ sơ', 'Số lượng chờ duyệt/ký'],
-        ...rows,
+        const ['Loại hồ sơ', 'Số lượng chờ duyệt/ký', 'Tỷ trọng'],
+        if (hasData) ...rows,
       ],
     );
   }
@@ -535,21 +647,28 @@ class ReportQuickDispatchService {
   }) {
     final staff = snap.salaryStaff;
     final dueSoon = staff.where((s) => s.isDueSoon).toList();
-    final hasData = staff.isNotEmpty || store.dsGvTbm.isNotEmpty;
+    final hasSalaryDetail = staff.isNotEmpty;
+    final hasData = hasSalaryDetail || store.dsGvTbm.isNotEmpty;
 
     final rows = <List<String>>[];
-    if (staff.isNotEmpty) {
-      for (int i = 0; i < staff.length && i < 40; i++) {
+    double sumCoef = 0;
+    int sumSeniority = 0;
+    if (hasSalaryDetail) {
+      for (int i = 0; i < staff.length; i++) {
         final s = staff[i];
-        rows.add([
-          '${i + 1}',
-          s.name,
-          s.department.isNotEmpty ? s.department : s.position,
-          s.rankCode,
-          s.coefficient.toStringAsFixed(2),
-          '${s.seniorityPct}%',
-          s.isDueSoon ? 'Sắp đến hạn' : 'Ổn định',
-        ]);
+        sumCoef += s.coefficient;
+        sumSeniority += s.seniorityPct;
+        if (i < 40) {
+          rows.add([
+            '${i + 1}',
+            s.name,
+            s.department.isNotEmpty ? s.department : s.position,
+            s.rankCode,
+            s.coefficient.toStringAsFixed(2),
+            '${s.seniorityPct}%',
+            s.isDueSoon ? 'Sắp đến hạn' : 'Ổn định',
+          ]);
+        }
       }
     } else if (store.dsGvTbm.isNotEmpty) {
       for (int i = 0; i < store.dsGvTbm.length && i < 40; i++) {
@@ -566,30 +685,49 @@ class ReportQuickDispatchService {
       }
     }
 
-    final sb = StringBuffer()
-      ..writeln('👥 THỐNG KÊ NHÂN SỰ & CHẾ ĐỘ LƯƠNG — $school')
-      ..writeln('• Tổng số CBGV ghi nhận: ${rows.length}')
-      ..writeln('• Sắp đến hạn nâng bậc/thâm niên: ${dueSoon.length} đồng chí');
-    if (dueSoon.isNotEmpty) {
-      sb.writeln('• Danh sách cần lưu ý: ${dueSoon.take(8).map((e) => e.name).join(', ')}');
+    final totalStaff = hasSalaryDetail ? staff.length : store.dsGvTbm.length;
+    final avgCoef = hasSalaryDetail ? (sumCoef / staff.length) : 0.0;
+    final avgSeniority = hasSalaryDetail ? (sumSeniority / staff.length) : 0.0;
+
+    final sb = StringBuffer()..writeln('👥 THỐNG KÊ NHÂN SỰ & CHẾ ĐỘ LƯƠNG — $school');
+    if (hasSalaryDetail) {
+      sb
+        ..writeln('• Tổng số CBGVNV: $totalStaff đồng chí')
+        ..writeln(
+            '• Hệ số lương bình quân: ${avgCoef.toStringAsFixed(2)} • Thâm niên bình quân: ${avgSeniority.toStringAsFixed(1)}%')
+        ..writeln(
+            '• Sắp đến hạn nâng bậc/thâm niên: ${dueSoon.length}/$totalStaff (${_fmtPct(dueSoon.length, totalStaff)})');
+      if (dueSoon.isNotEmpty) {
+        sb.writeln('• Danh sách cần lưu ý: ${dueSoon.take(8).map((e) => e.name).join(', ')}');
+      }
+    } else if (store.dsGvTbm.isNotEmpty) {
+      sb
+        ..writeln('• Tổng số CBGV đồng bộ từ TBM: $totalStaff đồng chí')
+        ..writeln(
+            '• Hồ sơ hệ số lương/thâm niên: Chưa đồng bộ chi tiết (mở mục Lương & Chế độ để cập nhật).');
+    } else {
+      sb.writeln('• Chưa đồng bộ danh sách CBGV từ vnEdu (chạm "Cập nhật vnEdu" để tải).');
     }
 
     return ReportDispatchBlock(
       id: 'bgh_staff_salary',
       title: 'Nhân sự, Hạng bậc & Nâng lương/Thâm niên',
-      subtitle: 'Danh sách CBGV, tổ chuyên môn, hệ số và cảnh báo đến hạn nâng lương',
+      subtitle: 'Tổng CBGV, hệ số lương/thâm niên bình quân & tỷ lệ sắp đến hạn nâng bậc',
       category: 'Quản trị & Toàn trường',
       allowedRoles: const {ReportRoleGroup.bgh, ReportRoleGroup.tcm},
       hasData: hasData,
-      kpiBadge: hasData
-          ? '${rows.length} CBGV${dueSoon.isNotEmpty ? " • ${dueSoon.length} đến hạn" : ""}'
-          : 'Chưa đồng bộ',
+      kpiBadge: hasSalaryDetail
+          ? '$totalStaff CBGV • Đến hạn: ${dueSoon.length} (${_fmtPct(dueSoon.length, totalStaff)})'
+          : (hasData ? '$totalStaff CBGV' : 'Chưa đồng bộ'),
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_staff_salary',
         heading: 'TÌNH HÌNH ĐỘI NGŨ CÁN BỘ, GIÁO VIÊN VÀ CHẾ ĐỘ CHÍNH SÁCH',
-        body:
-            'Đội ngũ cán bộ, giáo viên hiện có ${rows.length} đồng chí; trong đó có ${dueSoon.length} đồng chí sắp đến hạn xét nâng bậc lương/phụ cấp thâm niên nhà giáo.',
+        body: hasSalaryDetail
+            ? 'Đội ngũ cán bộ, giáo viên hiện có $totalStaff đồng chí (hệ số lương bình quân ${avgCoef.toStringAsFixed(2)}, thâm niên bình quân ${avgSeniority.toStringAsFixed(1)}%); trong đó có ${dueSoon.length} đồng chí (${_fmtPct(dueSoon.length, totalStaff)}) sắp đến hạn xét nâng bậc lương/phụ cấp thâm niên nhà giáo.'
+            : (hasData
+                ? 'Đội ngũ cán bộ, giáo viên đã đồng bộ danh sách gồm $totalStaff đồng chí.'
+                : 'Chưa đồng bộ dữ liệu nhân sự và chế độ lương từ hệ thống vnEdu.'),
         tables: rows.isNotEmpty
             ? [
                 ReportTableData(
@@ -616,26 +754,50 @@ class ReportQuickDispatchService {
     required String dateStr,
   }) {
     final bgh = store.bghDashboardData;
-    final locks = (bgh['locks'] is Map) ? Map<String, dynamic>.from(bgh['locks'] as Map) : const <String, dynamic>{};
-    final hasData = locks.isNotEmpty || bgh.isNotEmpty;
+    final locks = (bgh['locks'] is Map)
+        ? Map<String, dynamic>.from(bgh['locks'] as Map)
+        : const <String, dynamic>{};
+    final hasData = locks.isNotEmpty;
 
-    String lockLabel(dynamic v) {
-      if (v == null) return 'Chưa rõ';
-      if (v == true || v == 1 || v == '1') return '🔒 Đang khóa';
-      return '🔓 Đang mở';
+    bool? parseLock(dynamic v) {
+      if (v == null) return null;
+      if (v == true || v == 1 || v == '1') return true;
+      if (v == false || v == 0 || v == '0') return false;
+      return null;
     }
 
+    String lockLabel(bool? state) {
+      if (state == null) return 'Chưa có thông tin';
+      return state ? '🔒 Đang khóa' : '🔓 Đang mở';
+    }
+
+    final states = [
+      parseLock(locks['so_diem'] ?? locks['diem']),
+      parseLock(locks['diem_danh']),
+      parseLock(locks['hanh_kiem']),
+    ];
+    final lockedCount = states.where((e) => e == true).length;
+    final knownCount = states.where((e) => e != null).length;
+
     final rows = <List<String>>[
-      ['Sổ điểm toàn trường', lockLabel(locks['so_diem'] ?? locks['diem'])],
-      ['Điểm danh chuyên cần', lockLabel(locks['diem_danh'])],
-      ['Đánh giá Hạnh kiểm / Rèn luyện', lockLabel(locks['hanh_kiem'])],
+      ['Sổ điểm toàn trường', lockLabel(states[0])],
+      ['Điểm danh chuyên cần', lockLabel(states[1])],
+      ['Đánh giá Hạnh kiểm / Rèn luyện', lockLabel(states[2])],
     ];
 
     final sb = StringBuffer()
       ..writeln('🔐 TRẠNG THÁI KHÓA SỔ TOÀN TRƯỜNG ($dateStr)')
       ..writeln('• Đơn vị: $school');
-    for (final r in rows) {
-      sb.writeln('• ${r[0]}: ${r[1]}');
+    if (hasData) {
+      if (knownCount > 0) {
+        sb.writeln(
+            '• Tỷ lệ sổ đã khóa: $lockedCount/$knownCount (${_fmtPct(lockedCount, knownCount)})');
+      }
+      for (final r in rows) {
+        sb.writeln('• ${r[0]}: ${r[1]}');
+      }
+    } else {
+      sb.writeln('• Chưa tải trạng thái khóa sổ từ phân hệ Giám sát BGH (chạm "Cập nhật vnEdu").');
     }
 
     return ReportDispatchBlock(
@@ -645,26 +807,31 @@ class ReportQuickDispatchService {
       category: 'Quản trị & Toàn trường',
       allowedRoles: const {ReportRoleGroup.bgh},
       hasData: hasData,
-      kpiBadge: hasData ? 'Đã đồng bộ' : 'Chưa tải BGH',
+      kpiBadge: hasData
+          ? (knownCount > 0 ? 'Khóa $lockedCount/$knownCount sổ' : 'Đã đồng bộ')
+          : 'Chưa tải BGH',
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_bgh_locks',
         heading: 'CÔNG TÁC QUẢN LÝ KHÓA SỔ ĐIỆN TỬ TRÊN VNEDU',
-        body:
-            'Trạng thái khóa/mở các phân hệ sổ điện tử của $school tại thời điểm báo cáo ($dateStr):',
-        tables: [
-          ReportTableData(
-            title: 'Trạng thái khóa sổ điện tử ($dateStr)',
-            headers: const ['Phân hệ sổ điện tử', 'Trạng thái'],
-            rows: rows,
-            colWeights: const [65, 35],
-          ),
-        ],
+        body: hasData
+            ? 'Trạng thái khóa/mở các phân hệ sổ điện tử của $school tại thời điểm báo cáo ($dateStr)${knownCount > 0 ? " ($lockedCount/$knownCount sổ đang khóa — ${_fmtPct(lockedCount, knownCount)})" : ""}:'
+            : 'Chưa đồng bộ trạng thái khóa sổ điện tử từ hệ thống vnEdu.',
+        tables: hasData
+            ? [
+                ReportTableData(
+                  title: 'Trạng thái khóa sổ điện tử ($dateStr)',
+                  headers: const ['Phân hệ sổ điện tử', 'Trạng thái'],
+                  rows: rows,
+                  colWeights: const [65, 35],
+                ),
+              ]
+            : const [],
         phraseCategoryKey: 'ket_qua_giang_day',
       ),
       csvRows: [
         const ['Phân hệ', 'Trạng thái'],
-        ...rows,
+        if (hasData) ...rows,
       ],
     );
   }
@@ -677,7 +844,8 @@ class ReportQuickDispatchService {
     final lopName = store.activeHomeroomLopName.isNotEmpty
         ? store.activeHomeroomLopName
         : (store.lopCnList.isNotEmpty
-            ? (store.lopCnList.first['ten'] ?? store.lopCnList.first['ten_lop'] ?? 'Lớp CN').toString()
+            ? (store.lopCnList.first['ten'] ?? store.lopCnList.first['ten_lop'] ?? 'Lớp CN')
+                .toString()
             : 'Lớp chủ nhiệm');
     final classStudents = snap.dashboard.students
         .where((s) => s.lop.trim().toLowerCase() == lopName.trim().toLowerCase())
@@ -691,60 +859,91 @@ class ReportQuickDispatchService {
             : 0);
     final femaleCount = classStudents.isNotEmpty && classStudents.first.classFemale > 0
         ? classStudents.first.classFemale
-        : classStudents
-            .where((s) => s.gioiTinh.toLowerCase().contains('nữ'))
-            .length;
+        : classStudents.where((s) => s.gioiTinh.toLowerCase().contains('nữ')).length;
+    final maleCount = (hsCount > 0 && femaleCount > 0 && hsCount >= femaleCount)
+        ? (hsCount - femaleCount)
+        : 0;
     final att = snap.attendanceHistory.where((a) => a.total > 0).toList();
     final hasData = hsCount > 0 || att.isNotEmpty;
 
     final rows = <List<String>>[];
-    for (int i = 0; i < att.length && i < 20; i++) {
+    int sumAttTotal = 0;
+    int sumAttPresent = 0;
+    int sumAttAbsent = 0;
+    for (int i = 0; i < att.length; i++) {
       final a = att[i];
-      final rate = '${((a.present * 100.0) / a.total).toStringAsFixed(1)}%';
+      sumAttTotal += a.total;
+      sumAttPresent += a.present;
+      sumAttAbsent += a.absent;
+      if (i < 20) {
+        rows.add([
+          a.dateLabel.trim().isNotEmpty ? a.dateLabel.trim() : dateStr,
+          a.className,
+          '${a.total}',
+          '${a.present}',
+          '${a.absent}',
+          _fmtPct(a.present, a.total),
+        ]);
+      }
+    }
+
+    final avgAttPct = sumAttTotal > 0 ? _fmtPct(sumAttPresent, sumAttTotal) : '';
+    if (att.length > 1 && sumAttTotal > 0) {
       rows.add([
-        a.dateLabel.trim().isNotEmpty ? a.dateLabel.trim() : dateStr,
-        a.className,
-        '${a.total}',
-        '${a.present}',
-        '${a.absent}',
-        rate,
+        'Bình quân (${att.length} buổi)',
+        lopName,
+        '$sumAttTotal',
+        '$sumAttPresent',
+        '$sumAttAbsent',
+        avgAttPct,
       ]);
     }
 
-    final sb = StringBuffer()
-      ..writeln('📋 BÁO CÁO SĨ SỐ & CHUYÊN CẦN — $lopName ($dateStr)')
-      ..writeln(
-          '• Sĩ số lớp hiện tại: ${hsCount > 0 ? "$hsCount học sinh${femaleCount > 0 ? " (Nữ: $femaleCount)" : ""}" : "chưa đồng bộ"}');
+    final sb = StringBuffer()..writeln('📋 BÁO CÁO SĨ SỐ & CHUYÊN CẦN — $lopName ($dateStr)');
+    if (hsCount > 0) {
+      final genderStr = femaleCount > 0
+          ? ' (Nữ: $femaleCount — ${_fmtPct(femaleCount, hsCount)}, Nam: $maleCount — ${_fmtPct(maleCount, hsCount)})'
+          : '';
+      sb.writeln('• Sĩ số lớp hiện tại: $hsCount học sinh$genderStr');
+    } else if (att.isEmpty) {
+      sb.writeln('• Chưa đồng bộ sĩ số và điểm danh lớp $lopName (chạm "Cập nhật vnEdu" để tải).');
+    }
     if (att.isNotEmpty) {
       final latest = att.first;
-      final rate = ((latest.present * 100.0) / latest.total).toStringAsFixed(1);
+      final rate = _fmtPct(latest.present, latest.total);
       final dLbl = latest.dateLabel.trim();
       final ctxLbl = dLbl.isNotEmpty ? '$dLbl — ${latest.className}' : latest.className;
-      sb.writeln('• Buổi điểm danh gần nhất ($ctxLbl): Có mặt ${latest.present}/${latest.total} ($rate%), Vắng ${latest.absent}.');
+      sb.writeln(
+          '• Buổi điểm danh gần nhất ($ctxLbl): Có mặt ${latest.present}/${latest.total} ($rate), Vắng ${latest.absent}.');
+      if (att.length > 1 && avgAttPct.isNotEmpty) {
+        sb.writeln(
+            '• Tỷ lệ chuyên cần bình quân (${att.length} buổi): $avgAttPct (tổng lượt vắng: $sumAttAbsent).');
+      }
     } else if (hsCount > 0) {
-      sb.writeln('• Điểm danh ngày: Chưa ghi nhận buổi điểm danh mới hôm nay.');
+      sb.writeln('• Điểm danh ngày: Chưa có lượt điểm danh nào được lưu cho ngày $dateStr.');
     }
 
     return ReportDispatchBlock(
       id: 'gvcn_attendance',
       title: 'Sĩ số & Điểm danh / Chuyên cần',
-      subtitle: 'Sĩ số lớp chủ nhiệm, có mặt/vắng và tỷ lệ duy trì chuyên cần',
+      subtitle: 'Sĩ số lớp chủ nhiệm, tỷ lệ Nam/Nữ và tỷ lệ duy trì chuyên cần bình quân',
       category: 'Học sinh & Chuyên cần',
       allowedRoles: const {ReportRoleGroup.gvcn, ReportRoleGroup.bgh},
       hasData: hasData,
       kpiBadge: hsCount > 0
-          ? '$lopName • $hsCount HS'
-          : (att.isNotEmpty ? '${att.length} buổi ĐD' : 'Chưa đồng bộ'),
+          ? '$lopName • $hsCount HS${avgAttPct.isNotEmpty ? " • CC $avgAttPct" : ""}'
+          : (att.isNotEmpty ? '${att.length} buổi • $avgAttPct' : 'Chưa đồng bộ'),
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_gvcn_attendance',
         heading: 'SĨ SỐ VÀ TÌNH HÌNH CHUYÊN CẦN LỚP $lopName',
-        body:
-            'Tính đến ngày $dateStr, lớp $lopName duy trì sĩ số $hsCount học sinh. Tình hình chuyên cần qua các buổi điểm danh gần nhất được tổng hợp dưới đây:',
+        body: hasData
+            ? 'Tính đến ngày $dateStr, lớp $lopName duy trì sĩ số $hsCount học sinh${femaleCount > 0 ? " (trong đó có $femaleCount học sinh nữ, chiếm ${_fmtPct(femaleCount, hsCount)})" : ""}.${avgAttPct.isNotEmpty ? " Tỷ lệ chuyên cần bình quân đạt $avgAttPct qua ${att.length} buổi điểm danh." : ""}'
+            : 'Chưa đồng bộ sĩ số và lịch sử điểm danh lớp $lopName từ hệ thống vnEdu.',
         tables: rows.isNotEmpty
             ? [
                 ReportTableData(
-                  title: 'Bảng tổng hợp chuyên cần gần nhất',
+                  title: 'Bảng tổng hợp chuyên cần lớp $lopName',
                   headers: const ['Ngày', 'Lớp', 'Sĩ số', 'Có mặt', 'Vắng', 'Tỷ lệ'],
                   rows: rows,
                   colWeights: const [20, 16, 14, 16, 14, 20],
@@ -756,7 +955,7 @@ class ReportQuickDispatchService {
       ),
       csvRows: [
         const ['Ngày', 'Lớp', 'Sĩ số', 'Có mặt', 'Vắng', 'Tỷ lệ chuyên cần'],
-        if (rows.isNotEmpty) ...rows else [dateStr, lopName, '$hsCount', '—', '—', '—'],
+        if (rows.isNotEmpty) ...rows else if (hsCount > 0) [dateStr, lopName, '$hsCount', '—', '—', '—'],
       ],
     );
   }
@@ -769,7 +968,10 @@ class ReportQuickDispatchService {
     final gvcn = store.gvcnHomeroomData;
     final lopName = store.activeHomeroomLopName.isNotEmpty ? store.activeHomeroomLopName : 'Lớp CN';
     final rawStudents = (gvcn['students'] is List)
-        ? (gvcn['students'] as List).whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList()
+        ? (gvcn['students'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList()
         : store.homeroomStudents;
     final students = rawStudents.isNotEmpty
         ? rawStudents
@@ -794,40 +996,60 @@ class ReportQuickDispatchService {
       }
     }
     final total = students.length;
-    final hasData = total > 0;
-    String pct(int n) => total > 0 ? '${((n * 100.0) / total).toStringAsFixed(1)}%' : '0%';
+    final graded = tot + kha + dat + chuaDat;
+    final hasConductData = graded > 0;
 
-    final rows = <List<String>>[
-      ['Tốt', '$tot', pct(tot)],
-      ['Khá', '$kha', pct(kha)],
-      ['Đạt', '$dat', pct(dat)],
-      ['Chưa đạt', '$chuaDat', pct(chuaDat)],
-      if (chuaXep > 0) ['Chưa xếp loại', '$chuaXep', pct(chuaXep)],
-    ];
+    final rows = <List<String>>[];
+    if (hasConductData) {
+      rows.addAll([
+        ['Tốt', '$tot', _fmtPct(tot, graded)],
+        ['Khá', '$kha', _fmtPct(kha, graded)],
+        ['Đạt', '$dat', _fmtPct(dat, graded)],
+        ['Chưa đạt', '$chuaDat', _fmtPct(chuaDat, graded)],
+        ['Tổng Khá – Tốt', '${tot + kha}', _fmtPct(tot + kha, graded)],
+        ['Đạt trở lên', '${tot + kha + dat}', _fmtPct(tot + kha + dat, graded)],
+        if (chuaXep > 0) ['Chưa xếp loại', '$chuaXep', _fmtPct(chuaXep, total)],
+      ]);
+    }
 
-    final sb = StringBuffer()
-      ..writeln('🎓 HẠNH KIỂM / RÈN LUYỆN (TT 22) — $lopName ($hocKy)')
-      ..writeln('• Sĩ số: $total HS')
-      ..writeln('• Tốt: $tot (${pct(tot)}) • Khá: $kha (${pct(kha)}) • Đạt: $dat (${pct(dat)}) • Chưa đạt: $chuaDat (${pct(chuaDat)})');
-    if (chuaXep > 0) {
-      sb.writeln('• Chưa xếp loại: $chuaXep HS');
+    final sb = StringBuffer()..writeln('🎓 HẠNH KIỂM / RÈN LUYỆN (TT 22) — $lopName ($hocKy)');
+    if (hasConductData) {
+      sb
+        ..writeln('• Sĩ số lớp: $total HS (Đã xếp loại: $graded/$total — ${_fmtPct(graded, total)})')
+        ..writeln(
+            '• Tốt: $tot (${_fmtPct(tot, graded)}) • Khá: $kha (${_fmtPct(kha, graded)}) • Đạt: $dat (${_fmtPct(dat, graded)}) • Chưa đạt: $chuaDat (${_fmtPct(chuaDat, graded)})')
+        ..writeln(
+            '• Tỷ lệ Khá – Tốt: ${tot + kha}/$graded (${_fmtPct(tot + kha, graded)}) • Đạt trở lên: ${tot + kha + dat}/$graded (${_fmtPct(tot + kha + dat, graded)})');
+      if (chuaXep > 0) {
+        sb.writeln('• Chưa xếp loại: $chuaXep HS (${_fmtPct(chuaXep, total)})');
+      }
+    } else if (total > 0) {
+      sb.writeln(
+          '• Sĩ số lớp: $total HS — Chưa có kết quả xếp loại Rèn luyện $hocKy từ vnEdu (chạm "Cập nhật vnEdu" để tải).');
+    } else {
+      sb.writeln('• Chưa đồng bộ danh sách & xếp loại Rèn luyện lớp $lopName (chạm "Cập nhật vnEdu").');
     }
 
     return ReportDispatchBlock(
       id: 'gvcn_conduct_tt22',
       title: 'Hạnh kiểm / Rèn luyện & Học bạ TT22',
-      subtitle: 'Thống kê số lượng & tỷ lệ Tốt / Khá / Đạt / Chưa đạt của lớp chủ nhiệm',
+      subtitle: 'Số lượng & tỷ lệ % Tốt / Khá / Đạt / Chưa đạt và tổng Khá–Tốt của lớp CN',
       category: 'Học sinh & Chuyên cần',
       allowedRoles: const {ReportRoleGroup.gvcn, ReportRoleGroup.bgh},
-      hasData: hasData,
-      kpiBadge: hasData ? '$total HS • Tốt: $tot' : 'Chưa tải GVCN',
+      hasData: hasConductData,
+      kpiBadge: hasConductData
+          ? '$graded/$total HS • Khá-Tốt ${_fmtPct(tot + kha, graded)}'
+          : (total > 0 ? '$total HS • Chưa tải HK' : 'Chưa tải GVCN'),
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_gvcn_conduct',
         heading: 'KẾT QUẢ RÈN LUYỆN / HẠNH KIỂM HỌC SINH ($hocKy)',
-        body:
-            'Kết quả đánh giá mức rèn luyện của $total học sinh lớp $lopName trong $hocKy theo Thông tư 22/2021/TT-BGDĐT:',
-        tables: hasData
+        body: hasConductData
+            ? 'Kết quả đánh giá mức rèn luyện của $graded/$total học sinh lớp $lopName trong $hocKy theo Thông tư 22/2021/TT-BGDĐT (tỷ lệ Khá – Tốt đạt ${_fmtPct(tot + kha, graded)}, Đạt trở lên ${_fmtPct(tot + kha + dat, graded)}):'
+            : (total > 0
+                ? 'Lớp $lopName hiện có $total học sinh; chưa đồng bộ kết quả xếp loại Rèn luyện $hocKy từ vnEdu.'
+                : 'Chưa đồng bộ dữ liệu xếp loại Rèn luyện lớp $lopName từ vnEdu.'),
+        tables: hasConductData
             ? [
                 ReportTableData(
                   title: 'Thống kê xếp loại Rèn luyện lớp $lopName ($hocKy)',
@@ -856,16 +1078,23 @@ class ReportQuickDispatchService {
     final kl = (gvcn['kyLuat'] is List) ? (gvcn['kyLuat'] as List) : const [];
     final lopName = store.activeHomeroomLopName.isNotEmpty ? store.activeHomeroomLopName : 'Lớp CN';
     final hasData = gvcn.isNotEmpty;
+    final totalEvents = kt.length + kl.length;
 
     final rows = <List<String>>[
-      ['Khen thưởng / Tuyên dương', '${kt.length}'],
-      ['Kỷ luật / Nhắc nhở nề nếp', '${kl.length}'],
+      ['Khen thưởng / Tuyên dương', '${kt.length}', totalEvents > 0 ? _fmtPct(kt.length, totalEvents) : '—'],
+      ['Kỷ luật / Nhắc nhở nề nếp', '${kl.length}', totalEvents > 0 ? _fmtPct(kl.length, totalEvents) : '—'],
     ];
 
-    final sb = StringBuffer()
-      ..writeln('🏅 NỀ NẾP – KHEN THƯỞNG – KỶ LUẬT — $lopName ($hocKy)')
-      ..writeln('• Lượt khen thưởng: ${kt.length}')
-      ..writeln('• Lượt kỷ luật / vi phạm nề nếp: ${kl.length}');
+    final sb = StringBuffer()..writeln('🏅 NỀ NẾP – KHEN THƯỞNG – KỶ LUẬT — $lopName ($hocKy)');
+    if (hasData) {
+      sb
+        ..writeln(
+            '• Lượt khen thưởng: ${kt.length}${totalEvents > 0 ? " (${_fmtPct(kt.length, totalEvents)})" : ""}')
+        ..writeln(
+            '• Lượt kỷ luật / vi phạm nề nếp: ${kl.length}${kl.isEmpty ? " (100% ổn định nề nếp)" : (totalEvents > 0 ? " (${_fmtPct(kl.length, totalEvents)})" : "")}');
+    } else {
+      sb.writeln('• Chưa tải dữ liệu Khen thưởng – Kỷ luật lớp $lopName từ vnEdu (chạm "Cập nhật vnEdu").');
+    }
 
     return ReportDispatchBlock(
       id: 'gvcn_discipline_awards',
@@ -879,22 +1108,25 @@ class ReportQuickDispatchService {
       section: ReportSectionDraft(
         id: 'sec_gvcn_discipline',
         heading: 'CÔNG TÁC NỀ NẾP, KHEN THƯỞNG VÀ KỶ LUẬT ($hocKy)',
-        body:
-            'Trong $hocKy, lớp $lopName ghi nhận ${kt.length} lượt khen thưởng/tuyên dương và ${kl.length} lượt nhắc nhở kỷ luật nề nếp trên hệ thống vnEdu.',
-        tables: [
-          ReportTableData(
-            title: 'Tổng hợp Khen thưởng – Kỷ luật lớp $lopName',
-            headers: const ['Nội dung', 'Số lượt ghi nhận'],
-            rows: rows,
-            colWeights: const [65, 35],
-            numericCols: const {1},
-          ),
-        ],
+        body: hasData
+            ? 'Trong $hocKy, lớp $lopName ghi nhận ${kt.length} lượt khen thưởng/tuyên dương và ${kl.length} lượt nhắc nhở kỷ luật nề nếp trên hệ thống vnEdu.'
+            : 'Chưa đồng bộ dữ liệu khen thưởng, kỷ luật lớp $lopName từ vnEdu.',
+        tables: hasData
+            ? [
+                ReportTableData(
+                  title: 'Tổng hợp Khen thưởng – Kỷ luật lớp $lopName',
+                  headers: const ['Nội dung', 'Số lượt', 'Tỷ trọng'],
+                  rows: rows,
+                  colWeights: const [55, 22, 23],
+                  numericCols: const {1, 2},
+                ),
+              ]
+            : const [],
         phraseCategoryKey: 'hanh_kiem_ren_luyen',
       ),
       csvRows: [
-        const ['Nội dung', 'Số lượt'],
-        ...rows,
+        const ['Nội dung', 'Số lượt', 'Tỷ trọng'],
+        if (hasData) ...rows,
       ],
     );
   }
@@ -911,49 +1143,75 @@ class ReportQuickDispatchService {
     final classStudents = snap.dashboard.students
         .where((s) => s.lop.trim().toLowerCase() == lopName.trim().toLowerCase())
         .toList();
+    final hsCount = store.homeroomStudents.isNotEmpty
+        ? store.homeroomStudents.length
+        : (classStudents.isNotEmpty
+            ? (classStudents.first.classTotal > 0
+                ? classStudents.first.classTotal
+                : classStudents.length)
+            : 0);
     final boardingCount = banTru.isNotEmpty
         ? banTru.length
-        : (classStudents.isNotEmpty ? classStudents.first.classBoarding : 0);
-    final hasData = boardingCount > 0 || sucKhoe.isNotEmpty;
+        : (classStudents.isNotEmpty
+            ? (classStudents.first.classBoarding > 0
+                ? classStudents.first.classBoarding
+                : classStudents.where((s) => s.isBoarding).length)
+            : 0);
+    final hasData = gvcn.isNotEmpty || boardingCount > 0 || sucKhoe.isNotEmpty;
+
+    final boardingPct = hsCount > 0 ? _fmtPct(boardingCount, hsCount) : '—';
+    final healthPct = hsCount > 0 ? _fmtPct(sucKhoe.length, hsCount) : '—';
 
     final rows = <List<String>>[
-      ['Học sinh đăng ký bán trú / suất ăn', '$boardingCount'],
-      ['Hồ sơ theo dõi sức khỏe y tế', '${sucKhoe.length}'],
+      ['Học sinh đăng ký bán trú / suất ăn', '$boardingCount${hsCount > 0 ? "/$hsCount" : ""}', boardingPct],
+      ['Hồ sơ theo dõi sức khỏe y tế', '${sucKhoe.length}${hsCount > 0 ? "/$hsCount" : ""}', healthPct],
     ];
 
     final sb = StringBuffer()
-      ..writeln('🍱 BÁN TRÚ (BÁO ĂN) & Y TẾ HỌC ĐƯỜNG — $lopName ($dateStr)')
-      ..writeln('• Số HS bán trú: $boardingCount em')
-      ..writeln('• Hồ sơ sức khỏe y tế: ${sucKhoe.length} hồ sơ');
+      ..writeln('🍱 BÁN TRÚ (BÁO ĂN) & Y TẾ HỌC ĐƯỜNG — $lopName ($dateStr)');
+    if (hasData) {
+      sb
+        ..writeln(
+            '• Số HS bán trú: $boardingCount${hsCount > 0 ? "/$hsCount em ($boardingPct)" : " em"}')
+        ..writeln(
+            '• Hồ sơ sức khỏe y tế: ${sucKhoe.length}${hsCount > 0 ? "/$hsCount hồ sơ ($healthPct)" : " hồ sơ"}');
+    } else {
+      sb.writeln('• Chưa tải dữ liệu Bán trú & Y tế học đường lớp $lopName (chạm "Cập nhật vnEdu").');
+    }
 
     return ReportDispatchBlock(
       id: 'gvcn_boarding_health',
       title: 'Bán trú (Báo ăn) & Y tế học đường',
-      subtitle: 'Số suất ăn bán trú trong ngày và theo dõi sức khỏe học sinh',
+      subtitle: 'Số suất ăn bán trú, tỷ lệ % theo sĩ số lớp và hồ sơ sức khỏe học sinh',
       category: 'Học sinh & Chuyên cần',
       allowedRoles: const {ReportRoleGroup.gvcn, ReportRoleGroup.bgh},
       hasData: hasData,
-      kpiBadge: hasData ? 'Bán trú: $boardingCount • Y tế: ${sucKhoe.length}' : 'Chưa tải GVCN',
+      kpiBadge: hasData
+          ? 'Bán trú: $boardingCount${hsCount > 0 ? " ($boardingPct)" : ""} • Y tế: ${sucKhoe.length}'
+          : 'Chưa tải GVCN',
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_gvcn_boarding',
         heading: 'CÔNG TÁC BÁN TRÚ VÀ Y TẾ HỌC ĐƯỜNG',
-        body:
-            'Tính đến ngày $dateStr, lớp $lopName có $boardingCount học sinh tham gia bán trú và ${sucKhoe.length} hồ sơ theo dõi y tế học đường đã được cập nhật trên vnEdu.',
-        tables: [
-          ReportTableData(
-            title: 'Số liệu Bán trú & Y tế lớp $lopName ($dateStr)',
-            headers: const ['Hạng mục', 'Số lượng'],
-            rows: rows,
-            colWeights: const [70, 30],
-            numericCols: const {1},
-          ),
-        ],
+        body: hasData
+            ? 'Tính đến ngày $dateStr, lớp $lopName có $boardingCount${hsCount > 0 ? "/$hsCount học sinh ($boardingPct)" : " học sinh"} tham gia bán trú và ${sucKhoe.length}${hsCount > 0 ? "/$hsCount ($healthPct)" : ""} hồ sơ theo dõi y tế học đường đã được cập nhật trên vnEdu.'
+            : 'Chưa đồng bộ dữ liệu bán trú và y tế học đường lớp $lopName từ vnEdu.',
+        tables: hasData
+            ? [
+                ReportTableData(
+                  title: 'Số liệu Bán trú & Y tế lớp $lopName ($dateStr)',
+                  headers: const ['Hạng mục', 'Số lượng', 'Tỷ lệ / Sĩ số'],
+                  rows: rows,
+                  colWeights: const [55, 22, 23],
+                  numericCols: const {1, 2},
+                ),
+              ]
+            : const [],
         phraseCategoryKey: 'chuyen_can_si_so',
       ),
       csvRows: [
-        const ['Hạng mục', 'Số lượng'],
-        ...rows,
+        const ['Hạng mục', 'Số lượng', 'Tỷ lệ'],
+        if (hasData) ...rows,
       ],
     );
   }
@@ -972,8 +1230,46 @@ class ReportQuickDispatchService {
     final sb = StringBuffer()
       ..writeln('📝 BÁO CÁO CHẤT LƯỢNG & NHẬP ĐIỂM BỘ MÔN — $teacher ($hocKy)');
 
+    int gradedClassCount = 0;
+    int sumGraded = 0;
+    int sumTotal = 0;
+    int sumTot = 0;
+    int sumKha = 0;
+    int sumDat = 0;
+    int sumChuaDat = 0;
+
     if (stats.isNotEmpty) {
-      for (final g in stats.take(25)) {
+      final gradedList = stats.where((g) => g.gradedCount > 0).toList();
+      final ungradedList = stats.where((g) => g.gradedCount == 0).toList();
+      gradedClassCount = gradedList.length;
+
+      for (final g in stats) {
+        sumGraded += g.gradedCount;
+        sumTotal += g.totalStudents;
+        sumTot += g.totCount;
+        sumKha += g.khaCount;
+        sumDat += g.datCount;
+        sumChuaDat += g.chuaDatCount;
+      }
+
+      if (sumGraded > 0) {
+        final passAll = sumTot + sumKha + sumDat;
+        final ktAll = sumTot + sumKha;
+        sb
+          ..writeln(
+              '• Tổng hợp chung ($gradedClassCount/${stats.length} lớp có điểm, $sumGraded/$sumTotal HS — ${_fmtPct(sumGraded, sumTotal)}):')
+          ..writeln(
+              '  - Đạt trở lên: $passAll/$sumGraded (${_fmtPct(passAll, sumGraded)}) • Khá–Tốt: $ktAll/$sumGraded (${_fmtPct(ktAll, sumGraded)})')
+          ..writeln(
+              '  - Chi tiết mức: Tốt $sumTot (${_fmtPct(sumTot, sumGraded)}) • Khá $sumKha (${_fmtPct(sumKha, sumGraded)}) • Đạt $sumDat (${_fmtPct(sumDat, sumGraded)}) • Chưa đạt $sumChuaDat (${_fmtPct(sumChuaDat, sumGraded)})');
+      } else {
+        sb.writeln(
+            '• Hiện có ${stats.length} lớp/môn nhưng chưa có cột điểm tổng kết nào được nhập.');
+      }
+
+      for (final g in gradedList.take(25)) {
+        final passPct = _fmtPct(g.totCount + g.khaCount + g.datCount, g.gradedCount);
+        final ktPct = _fmtPct(g.totCount + g.khaCount, g.gradedCount);
         rows.add([
           g.className,
           g.subjectName,
@@ -982,31 +1278,64 @@ class ReportQuickDispatchService {
           '${g.khaCount}',
           '${g.datCount}',
           '${g.chuaDatCount}',
-          '${g.passRate.toStringAsFixed(1)}%',
+          passPct,
         ]);
-        if (g.gradedCount == 0) {
-          sb.writeln('• ${g.className} (${g.subjectName}): Chưa có điểm tổng kết');
-        } else {
-          sb.writeln(
-              '• ${g.className} (${g.subjectName}): Đạt ${g.passRate.toStringAsFixed(1)}% (T:${g.totCount}, K:${g.khaCount}, Đ:${g.datCount}, CĐ:${g.chuaDatCount})');
-        }
+        sb.writeln(
+            '• ${g.className} (${g.subjectName}): Đạt $passPct • Khá–Tốt $ktPct (T:${g.totCount}, K:${g.khaCount}, Đ:${g.datCount}, CĐ:${g.chuaDatCount})');
+      }
+
+      for (final g in ungradedList.take(25)) {
+        rows.add([
+          g.className,
+          g.subjectName,
+          '0/${g.totalStudents}',
+          '—',
+          '—',
+          '—',
+          '—',
+          'Chưa chấm',
+        ]);
+      }
+      if (ungradedList.isNotEmpty) {
+        final names = ungradedList.take(8).map((g) => '${g.className} (${g.subjectName})').join(', ');
+        sb.writeln(
+            '• Chưa có điểm tổng kết (${ungradedList.length} lớp): $names${ungradedList.length > 8 ? ", ..." : ""}');
+      }
+
+      if (sumGraded > 0) {
+        rows.add([
+          'TỔNG',
+          '$gradedClassCount/${stats.length} lớp',
+          '$sumGraded/$sumTotal',
+          '$sumTot',
+          '$sumKha',
+          '$sumDat',
+          '$sumChuaDat',
+          _fmtPct(sumTot + sumKha + sumDat, sumGraded),
+        ]);
       }
     } else if (lopMon.isNotEmpty) {
-      sb.writeln('• Phụ trách giảng dạy ${lopMon.length} lớp/môn:');
+      sb.writeln('• Phụ trách giảng dạy ${lopMon.length} lớp/môn (chưa tải điểm tổng kết):');
       for (final m in lopMon.take(15)) {
         final lop = (m['ten_lop'] ?? m['lop'] ?? '').toString();
         final mon = (m['ten_mon'] ?? m['mon'] ?? '').toString();
-        rows.add([lop, mon, '—', '—', '—', '—', '—', '—']);
+        rows.add([lop, mon, '—', '—', '—', '—', '—', 'Chưa tải']);
         sb.writeln('  - $lop: $mon');
       }
     } else {
-      sb.writeln('• Chưa đồng bộ dữ liệu sổ điểm bộ môn.');
+      sb.writeln('• Chưa đồng bộ dữ liệu sổ điểm bộ môn (chạm "Cập nhật vnEdu" để tải).');
     }
+
+    final badge = sumGraded > 0
+        ? '$gradedClassCount/${stats.length} lớp • Đạt ${_fmtPct(sumTot + sumKha + sumDat, sumGraded)}'
+        : (stats.isNotEmpty
+            ? '${stats.length} lớp (chưa có điểm TK)'
+            : (lopMon.isNotEmpty ? '${lopMon.length} lớp/môn' : 'Chưa đồng bộ'));
 
     return ReportDispatchBlock(
       id: 'gvbm_grade_audit',
       title: 'Tiến độ nhập điểm & Phổ điểm GVBM',
-      subtitle: 'Tỷ lệ đạt, phổ điểm Tốt/Khá/Đạt/Chưa đạt theo từng lớp giảng dạy',
+      subtitle: 'Tỷ lệ Đạt chung, Khá–Tốt & phổ điểm từng lớp giảng dạy (lọc riêng lớp chưa chấm)',
       category: 'Chuyên môn & Điểm số',
       allowedRoles: const {
         ReportRoleGroup.gvbm,
@@ -1014,15 +1343,14 @@ class ReportQuickDispatchService {
         ReportRoleGroup.bgh,
       },
       hasData: hasData,
-      kpiBadge: stats.isNotEmpty
-          ? '${stats.length} lớp có phổ điểm'
-          : (lopMon.isNotEmpty ? '${lopMon.length} lớp/môn' : 'Chưa đồng bộ'),
+      kpiBadge: badge,
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_gvbm_grade',
         heading: 'KẾT QUẢ GIẢNG DẠY VÀ NHẬP ĐIỂM BỘ MÔN ($hocKy)',
-        body:
-            'Kết quả thực hiện chương trình và chất lượng học tập bộ môn do đồng chí $teacher phụ trách trong $hocKy:',
+        body: sumGraded > 0
+            ? 'Trong $hocKy, đồng chí $teacher đã hoàn thành nhập điểm $sumGraded/$sumTotal lượt học sinh (${_fmtPct(sumGraded, sumTotal)}) tại $gradedClassCount/${stats.length} lớp; tỷ lệ Đạt trở lên đạt ${_fmtPct(sumTot + sumKha + sumDat, sumGraded)} và Khá – Tốt đạt ${_fmtPct(sumTot + sumKha, sumGraded)}:'
+            : 'Kết quả thực hiện chương trình và tình hình cập nhật sổ điểm bộ môn do đồng chí $teacher phụ trách trong $hocKy:',
         tables: rows.isNotEmpty
             ? [
                 ReportTableData(
@@ -1052,25 +1380,32 @@ class ReportQuickDispatchService {
     final kySoGvbm = store.kySoGvbmPending;
     final kySoGvcn = store.kySoGvcnReady;
     final signedSdb = snap.dashboard.signedSlotKeys.length;
-    final hasData = signedSdb > 0 || unsignedSdb > 0 || kySoGvbm > 0 || kySoGvcn > 0;
+    final totalSdb = signedSdb + unsignedSdb;
+    final totalKySoPending = kySoGvbm + kySoGvcn;
+    final hasData = totalSdb > 0 || totalKySoPending > 0;
+    final signedPct = totalSdb > 0 ? _fmtPct(signedSdb, totalSdb) : '—';
 
     final rows = <List<String>>[
-      ['Tiết Sổ đầu bài đã ghi nhận', '$signedSdb'],
-      ['Tiết Sổ đầu bài chưa ký', '$unsignedSdb'],
-      ['Sổ chờ ký số SmartCA (GVBM)', '$kySoGvbm'],
-      ['Sổ sẵn sàng ký (GVCN)', '$kySoGvcn'],
+      ['Tiết Sổ đầu bài đã ký / ghi nhận', '$signedSdb', signedPct],
+      ['Tiết Sổ đầu bài chưa ký', '$unsignedSdb', totalSdb > 0 ? _fmtPct(unsignedSdb, totalSdb) : '—'],
+      ['Sổ chờ ký số SmartCA (GVBM)', '$kySoGvbm', kySoGvbm == 0 ? 'Đã hoàn thành' : 'Cần ký'],
+      ['Sổ sẵn sàng ký (GVCN)', '$kySoGvcn', kySoGvcn == 0 ? 'Đã hoàn thành' : 'Chờ ký'],
     ];
 
-    final sb = StringBuffer()
-      ..writeln('✍️ TÌNH HÌNH SỔ ĐẦU BÀI & KÝ SỐ SMARTCA — $teacher')
-      ..writeln('• Tiết SĐB đã ghi nhận: $signedSdb')
-      ..writeln('• Tiết SĐB chưa ký: $unsignedSdb')
-      ..writeln('• Sổ chờ ký số SmartCA: GVBM ($kySoGvbm) • GVCN ($kySoGvcn)');
+    final sb = StringBuffer()..writeln('✍️ TÌNH HÌNH SỔ ĐẦU BÀI & KÝ SỐ SMARTCA — $teacher');
+    if (hasData) {
+      sb
+        ..writeln('• Tiến độ ký Sổ đầu bài: $signedSdb/$totalSdb tiết (đạt $signedPct)${unsignedSdb > 0 ? " • Còn chưa ký: $unsignedSdb tiết" : " — Đủ 100%"}')
+        ..writeln(
+            '• Ký số SmartCA: ${totalKySoPending == 0 ? "Đã hoàn thành (0 sổ tồn đọng)" : "GVBM chờ ký ($kySoGvbm) • GVCN sẵn sàng ký ($kySoGvcn)"}');
+    } else {
+      sb.writeln('• Chưa đồng bộ dữ liệu Sổ đầu bài & Ký số SmartCA (chạm "Cập nhật vnEdu").');
+    }
 
     return ReportDispatchBlock(
       id: 'gvbm_sdb_kyso',
       title: 'Sổ đầu bài & Ký số SmartCA',
-      subtitle: 'Số tiết SĐB đã ký, còn thiếu chữ ký và tiến độ ký số SmartCA',
+      subtitle: 'Tỷ lệ % tiết SĐB đã ký, số tiết còn thiếu và tiến độ ký số SmartCA',
       category: 'Hồ sơ & Ký số',
       allowedRoles: const {
         ReportRoleGroup.gvbm,
@@ -1078,27 +1413,32 @@ class ReportQuickDispatchService {
         ReportRoleGroup.bgh,
       },
       hasData: hasData,
-      kpiBadge: hasData ? 'SĐB: $signedSdb • Chưa ký: $unsignedSdb' : 'Chưa đồng bộ',
+      kpiBadge: hasData
+          ? (totalSdb > 0 ? 'SĐB $signedPct ($signedSdb/$totalSdb)' : 'Chờ ký: $totalKySoPending')
+          : 'Chưa đồng bộ',
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_gvbm_sdb',
         heading: 'THỰC HIỆN QUY CHẾ SỔ ĐẦU BÀI VÀ KÝ SỐ ĐIỆN TỬ',
-        body:
-            'Tình hình ghi chép sổ đầu bài và thực hiện ký số SmartCA của đồng chí $teacher tính đến thời điểm báo cáo:',
-        tables: [
-          ReportTableData(
-            title: 'Thống kê Sổ đầu bài & Ký số ($teacher)',
-            headers: const ['Chỉ tiêu theo dõi', 'Số lượng'],
-            rows: rows,
-            colWeights: const [70, 30],
-            numericCols: const {1},
-          ),
-        ],
+        body: hasData
+            ? 'Tính đến thời điểm báo cáo, đồng chí $teacher đã ghi nhận và ký $signedSdb/$totalSdb tiết Sổ đầu bài (đạt $signedPct, còn chưa ký $unsignedSdb tiết); hồ sơ chờ ký số SmartCA gồm $kySoGvbm sổ GVBM và $kySoGvcn sổ GVCN:'
+            : 'Chưa đồng bộ dữ liệu Sổ đầu bài và ký số SmartCA từ hệ thống vnEdu.',
+        tables: hasData
+            ? [
+                ReportTableData(
+                  title: 'Thống kê Sổ đầu bài & Ký số ($teacher)',
+                  headers: const ['Chỉ tiêu theo dõi', 'Số lượng', 'Tỷ lệ / Trạng thái'],
+                  rows: rows,
+                  colWeights: const [55, 20, 25],
+                  numericCols: const {1, 2},
+                ),
+              ]
+            : const [],
         phraseCategoryKey: 'ket_qua_giang_day',
       ),
       csvRows: [
-        const ['Chỉ tiêu', 'Số lượng'],
-        ...rows,
+        const ['Chỉ tiêu', 'Số lượng', 'Tỷ lệ / Trạng thái'],
+        if (hasData) ...rows,
       ],
     );
   }
@@ -1111,24 +1451,33 @@ class ReportQuickDispatchService {
     final lessons = store.lessonsCount > 0 ? store.lessonsCount : snap.dashboard.lessons.length;
     final gaUnsigned = store.giaoAnUnsignedGv;
     final gaPending = store.giaoAnPendingReview;
-    final hasData = lessons > 0 || gaUnsigned > 0 || gaPending > 0;
+    final gaTotalAction = gaUnsigned + gaPending;
+    final hasData = lessons > 0 || gaTotalAction > 0;
 
     final rows = <List<String>>[
-      ['Tổng số tiết Lịch báo giảng / TKB đã đồng bộ', '$lessons'],
-      ['Giáo án điện tử chưa ký số GV', '$gaUnsigned'],
-      ['Giáo án đang chờ Tổ/BGH duyệt', '$gaPending'],
+      ['Tổng số tiết Lịch báo giảng / TKB đã đồng bộ', '$lessons', lessons > 0 ? 'Đã đồng bộ' : 'Chưa có'],
+      ['Giáo án điện tử chưa ký số GV', '$gaUnsigned', gaUnsigned == 0 ? 'Hoàn thành' : 'Cần ký số'],
+      ['Giáo án đang chờ Tổ/BGH duyệt', '$gaPending', gaPending == 0 ? 'Đã duyệt đủ' : 'Đang chờ duyệt'],
     ];
 
-    final sb = StringBuffer()
-      ..writeln('📅 LỊCH BÁO GIẢNG & GIÁO ÁN ĐIỆN TỬ — $teacher')
-      ..writeln('• Số tiết LBG/TKB đã đồng bộ: $lessons tiết')
-      ..writeln('• Giáo án chưa ký số: $gaUnsigned')
-      ..writeln('• Giáo án đang chờ duyệt: $gaPending');
+    final sb = StringBuffer()..writeln('📅 LỊCH BÁO GIẢNG & GIÁO ÁN ĐIỆN TỬ — $teacher');
+    if (hasData) {
+      sb.writeln('• Số tiết LBG/TKB đã đồng bộ: $lessons tiết');
+      if (gaTotalAction == 0) {
+        sb.writeln('• Giáo án điện tử: Đã ký số & trình duyệt đầy đủ (0 tồn đọng).');
+      } else {
+        sb
+          ..writeln('• Giáo án chưa ký số GV: $gaUnsigned')
+          ..writeln('• Giáo án đang chờ Tổ/BGH duyệt: $gaPending');
+      }
+    } else {
+      sb.writeln('• Chưa đồng bộ Lịch báo giảng & Giáo án điện tử (chạm "Cập nhật vnEdu").');
+    }
 
     return ReportDispatchBlock(
       id: 'gvbm_lbg_giaoan',
       title: 'Lịch báo giảng (LBG) & Giáo án điện tử',
-      subtitle: 'Tiến độ lên LBG, thời khóa biểu và tình trạng ký/duyệt giáo án',
+      subtitle: 'Tổng số tiết LBG/TKB đã lên và trạng thái ký/duyệt giáo án điện tử',
       category: 'Hồ sơ & Ký số',
       allowedRoles: const {
         ReportRoleGroup.gvbm,
@@ -1136,27 +1485,32 @@ class ReportQuickDispatchService {
         ReportRoleGroup.bgh,
       },
       hasData: hasData,
-      kpiBadge: hasData ? '$lessons tiết • GA chưa ký: $gaUnsigned' : 'Chưa đồng bộ',
+      kpiBadge: hasData
+          ? '$lessons tiết${gaTotalAction > 0 ? " • GA tồn: $gaTotalAction" : " • GA đủ 100%"}'
+          : 'Chưa đồng bộ',
       plainSummary: sb.toString().trim(),
       section: ReportSectionDraft(
         id: 'sec_gvbm_lbg',
         heading: 'THỰC HIỆN LỊCH BÁO GIẢNG VÀ HỒ SƠ GIÁO ÁN ĐIỆN TỬ',
-        body:
-            'Tình hình cập nhật Lịch báo giảng và ký duyệt Giáo án điện tử của đồng chí $teacher:',
-        tables: [
-          ReportTableData(
-            title: 'Thống kê LBG & Giáo án ($teacher)',
-            headers: const ['Nội dung hồ sơ', 'Số lượng'],
-            rows: rows,
-            colWeights: const [70, 30],
-            numericCols: const {1},
-          ),
-        ],
+        body: hasData
+            ? 'Đồng chí $teacher đã đồng bộ $lessons tiết Lịch báo giảng/TKB; tình trạng hồ sơ Giáo án điện tử: ${gaTotalAction == 0 ? "đã ký số và phê duyệt đầy đủ, không có tồn đọng" : "còn $gaUnsigned giáo án chưa ký số và $gaPending giáo án chờ duyệt"}:'
+            : 'Chưa đồng bộ dữ liệu Lịch báo giảng và Giáo án điện tử từ vnEdu.',
+        tables: hasData
+            ? [
+                ReportTableData(
+                  title: 'Thống kê LBG & Giáo án ($teacher)',
+                  headers: const ['Nội dung hồ sơ', 'Số lượng', 'Trạng thái'],
+                  rows: rows,
+                  colWeights: const [55, 20, 25],
+                  numericCols: const {1},
+                ),
+              ]
+            : const [],
         phraseCategoryKey: 'ket_qua_giang_day',
       ),
       csvRows: [
-        const ['Nội dung hồ sơ', 'Số lượng'],
-        ...rows,
+        const ['Nội dung hồ sơ', 'Số lượng', 'Trạng thái'],
+        if (hasData) ...rows,
       ],
     );
   }
