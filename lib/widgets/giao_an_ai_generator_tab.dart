@@ -152,7 +152,7 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
       }
     }
 
-    final key = (await TeacherGradebookService().getGeminiApiKey()).trim();
+    final key = (await TeacherGradebookService.instance.getGeminiApiKey()).trim();
     final prefs = await SharedPreferences.getInstance();
     final rawHist = prefs.getString(_kHistoryPref);
     final loadedHist = <_AiLessonHistory>[];
@@ -299,7 +299,7 @@ class _GiaoAnAiGeneratorTabState extends State<GiaoAnAiGeneratorTab>
 
   Future<void> _saveApiKey() async {
     final k = _apiKeyCtrl.text.trim();
-    await TeacherGradebookService().saveGeminiApiKey(k);
+    await TeacherGradebookService.instance.saveGeminiApiKey(k);
     if (!mounted) return;
     setState(() {
       _hasSavedKey = k.isNotEmpty;
