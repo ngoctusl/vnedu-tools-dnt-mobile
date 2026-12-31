@@ -69,6 +69,7 @@ class AppSharedDataStore extends ChangeNotifier {
 
   List<String> fullRoles = const [];
   List<String> shortRoles = const [];
+  String recommendedTier = '';
   bool isAdmin = false;
   bool isBgh = false;
   bool isToTruong = false;
@@ -288,6 +289,17 @@ class AppSharedDataStore extends ChangeNotifier {
     isToTruong = upper.contains('TTCM');
     isGvcn = upper.contains('GVCN');
     isGvbm = upper.contains('GVBM');
+
+    final rec = (res['recommendedTier'] ?? '').toString().trim().toUpperCase();
+    if (rec.isNotEmpty) {
+      recommendedTier = rec;
+    } else if (isAdmin || isBgh || isToTruong) {
+      recommendedTier = 'BGH';
+    } else if (isGvcn) {
+      recommendedTier = 'GVCN';
+    } else if (isGvbm) {
+      recommendedTier = 'GVBM';
+    }
 
     _lastSyncAt = DateTime.now();
     if (!silent) notifyListeners();

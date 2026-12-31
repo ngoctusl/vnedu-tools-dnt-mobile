@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../main.dart';
+import '../services/app_shared_data_store.dart';
 import '../services/vip_feature_gate.dart';
 import '../app_version.dart';
 import '../services/app_update_service.dart';
@@ -3458,6 +3459,9 @@ class _AccountsScreenState extends State<AccountsScreen>
     setState(() => _detectingRoles = true);
     try {
       final res = await widget.onDetectVnEduRoles!.call();
+      if (res['ok'] == true) {
+        AppSharedDataStore.instance.ingestRoleDetection(res);
+      }
       if (!mounted) return;
       setState(() {
         _detectingRoles = false;
@@ -3503,7 +3507,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v3.1.007)',
+                'Bảng quyền lợi 4 gói VIP (v3.1.008)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),
@@ -3598,21 +3602,33 @@ class _AccountsScreenState extends State<AccountsScreen>
 
   Widget _buildVipRolesAndMatrixCard(ColorScheme cs) {
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final res = _detectedRolesResult;
-    final rawRoleList = (res?['shortRoles'] is List && (res!['shortRoles'] as List).isNotEmpty)
-        ? (res['shortRoles'] as List)
-        : ((res?['roles'] is List) ? (res!['roles'] as List) : const []);
-    final roles = rawRoleList.map((e) => e.toString()).toList();
-    final recTier = (res?['recommendedTier'] ?? '').toString().toUpperCase();
-    final err = (res?['ok'] == false) ? (res?['error'] ?? '').toString() : '';
+    final store = AppSharedDataStore.instance;
 
-    return ValueListenableBuilder<String>(
-      valueListenable: appVipThemeNotifier,
-      builder: (context, activeTier, _) {
+    return AnimatedBuilder(
+      animation: Listenable.merge([store, appVipThemeNotifier]),
+      builder: (context, _) {
+        final activeTier = appVipThemeNotifier.value;
         final activeBadge = VipFeatureGate.badgeForUtilityTier(activeTier);
         final activeLabel = (activeBadge == 'ADMIN' || activeBadge == 'FREE')
             ? activeBadge
             : 'VIP $activeBadge';
+
+        // Lấy trực tiếp vai trò & gói đề xuất từ Kho dữ liệu chung (fallback về kết quả cục bộ nếu có)
+        final res = _detectedRolesResult;
+        final List<String> roles = store.shortRoles.isNotEmpty
+            ? store.shortRoles
+            : ((res?['shortRoles'] is List && (res!['shortRoles'] as List).isNotEmpty)
+                ? (res['shortRoles'] as List).map((e) => e.toString()).toList()
+                : ((res?['roles'] is List)
+                    ? (res!['roles'] as List).map((e) => e.toString()).toList()
+                    : const <String>[]));
+        final recTier = store.recommendedTier.isNotEmpty
+            ? store.recommendedTier
+            : (res?['recommendedTier'] ?? '').toString().toUpperCase();
+        final err = (roles.isEmpty && res?['ok'] == false)
+            ? (res?['error'] ?? '').toString()
+            : '';
+
         return Container(
           decoration: BoxDecoration(
             gradient: LinearGradient(
@@ -3701,47 +3717,7 @@ class _AccountsScreenState extends State<AccountsScreen>
                   ],
                 ),
                 const SizedBox(height: 8),
-                Text(
-                  'Tự kiểm tra vai trò thực trên vnEdu (GVBM / GVCN / Tổ trưởng / BGH / Admin) và so sánh quyền lợi 4 gói VIP.',
-                  style: TextStyle(fontSize: 12.2, color: cs.onSurfaceVariant),
-                ),
-                const SizedBox(height: 12),
-                Row(
-                  children: [
-                    Expanded(
-                      child: FilledButton.icon(
-                        onPressed: _detectingRoles ? null : _runDetectVnEduRoles,
-                        icon: _detectingRoles
-                            ? const SizedBox(
-                                width: 15,
-                                height: 15,
-                                child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
-                              )
-                            : const Icon(Icons.verified_user_rounded, size: 17),
-                        label: Text(
-                          _detectingRoles ? 'Đang kiểm tra...' : 'Kiểm tra vai trò',
-                          style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: OutlinedButton.icon(
-                        onPressed: _showVipMatrixSheet,
-                        style: OutlinedButton.styleFrom(
-                          side: BorderSide(color: cs.primary.withValues(alpha: 0.55)),
-                        ),
-                        icon: const Icon(Icons.view_list_rounded, size: 17),
-                        label: const Text(
-                          'Quyền lợi 4 gói',
-                          style: TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
                 if (roles.isNotEmpty) ...[
-                  const SizedBox(height: 10),
                   Wrap(
                     spacing: 6,
                     runSpacing: 6,
@@ -3775,9 +3751,9 @@ class _AccountsScreenState extends State<AccountsScreen>
                           const SizedBox(width: 5),
                           Expanded(
                             child: Text(
-                              'Gói đề xuất phù hợp nhất: $recTier',
+                              'Gói đề xuất theo chức vụ: $recTier',
                               style: TextStyle(
-                                fontSize: 12.3,
+                                fontSize: 12.4,
                                 fontWeight: FontWeight.w800,
                                 color: cs.primary,
                               ),
@@ -3786,7 +3762,38 @@ class _AccountsScreenState extends State<AccountsScreen>
                         ],
                       ),
                     ),
-                ],
+                ] else
+                  Text(
+                    'Chức vụ & gói đề xuất sẽ tự động hiển thị từ Kho dữ liệu chung ngay khi bạn đăng nhập vnEdu.',
+                    style: TextStyle(fontSize: 12.2, color: cs.onSurfaceVariant),
+                  ),
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: _showVipMatrixSheet,
+                        icon: const Icon(Icons.view_list_rounded, size: 18),
+                        label: const Text(
+                          'So sánh quyền lợi 4 gói VIP',
+                          style: TextStyle(fontSize: 12.8, fontWeight: FontWeight.w800),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    IconButton.filledTonal(
+                      tooltip: 'Đồng bộ lại chức vụ từ vnEdu',
+                      onPressed: _detectingRoles ? null : _runDetectVnEduRoles,
+                      icon: _detectingRoles
+                          ? const SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Icon(Icons.refresh_rounded, size: 19),
+                    ),
+                  ],
+                ),
                 if (err.isNotEmpty) ...[
                   const SizedBox(height: 8),
                   Text(err, style: TextStyle(fontSize: 12, color: cs.error)),
