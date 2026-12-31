@@ -1216,12 +1216,12 @@ class _AccountsScreenState extends State<AccountsScreen>
                   ),
                   const SizedBox(height: 16),
                   const Text(
-                    'Bố cục Tab Tiện ích (10 mẫu chọn thử)',
+                    'Bố cục & Phong cách Toàn Ứng Dụng (10 mẫu chọn thử)',
                     style: TextStyle(fontSize: 13.5, fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    'Chạm chọn trực tiếp để đổi kiểu hiển thị Tab Tiện ích ngay lập tức và trải nghiệm thực tế',
+                    'Đổi đồng bộ khung điều hướng toàn app (thanh đáy / thanh bay / rail trái), bo góc & mật độ thẻ bên trong mọi màn hình con và Tab Tiện ích',
                     style: TextStyle(fontSize: 11.5, color: cs.onSurfaceVariant),
                   ),
                   const SizedBox(height: 8),
@@ -3666,7 +3666,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v3.0.002)',
+                'Bảng quyền lợi 4 gói VIP (v3.1.001)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),

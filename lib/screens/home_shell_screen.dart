@@ -5339,7 +5339,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   Widget _buildScrollableBottomBar({
     required bool isDark,
     required int totalAlerts,
+    required UtilityLayoutSpec layoutSpec,
   }) {
+    final navStyle = layoutSpec.navStyle;
+    final isCompact = navStyle == 'compact_bar';
+    final isFloating = navStyle == 'floating_pill';
+    final isMinimal = navStyle == 'minimal_line';
     final cs = Theme.of(context).colorScheme;
     final spec = appVipThemeSpec(appVipThemeNotifier.value);
     final bgColor = isDark
@@ -5386,35 +5391,52 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
       return InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(isFloating ? 20 : 14),
         child: Container(
-          constraints: const BoxConstraints(minWidth: 78),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          constraints: BoxConstraints(minWidth: isCompact ? 64 : 76),
+          padding: EdgeInsets.symmetric(
+            horizontal: isCompact ? 7 : 10,
+            vertical: isCompact ? 3 : 5,
+          ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                padding: EdgeInsets.symmetric(
+                  horizontal: isCompact ? 10 : 14,
+                  vertical: isCompact ? 2.5 : 4,
+                ),
                 decoration: BoxDecoration(
-                  color: selected ? pill : Colors.transparent,
-                  borderRadius: BorderRadius.circular(16),
+                  color: (selected && !isMinimal) ? pill : Colors.transparent,
+                  borderRadius: BorderRadius.circular(isFloating ? 999 : 14),
                 ),
                 child: iconWidget,
               ),
-              const SizedBox(height: 3),
+              SizedBox(height: isCompact ? 1.5 : 3),
               Text(
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  fontSize: isCompact ? 10.6 : 11.8,
+                  fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
                   color: fg,
                 ),
               ),
+              if (isMinimal) ...[
+                const SizedBox(height: 2),
+                AnimatedContainer(
+                  duration: const Duration(milliseconds: 180),
+                  width: selected ? 20 : 0,
+                  height: 2.5,
+                  decoration: BoxDecoration(
+                    color: fg,
+                    borderRadius: BorderRadius.circular(99),
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -5481,60 +5503,201 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     final anyDirectSelected = _bottomBarIds.any(isItemSelected);
     final isUtilitiesSelected = _currentTab == 7 || !anyDirectSelected;
 
+    final navScroll = SizedBox(
+      height: isCompact ? 54 : (isFloating ? 62 : 68),
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        physics: const BouncingScrollPhysics(),
+        padding: EdgeInsets.symmetric(horizontal: isFloating ? 10 : 6),
+        child: Row(
+          children: _bottomBarIds.map((id) {
+            final f = _featureMetaById(id);
+            if (f == null) return const SizedBox.shrink();
+            final isUtil = id == '__tab_utilities';
+            final ic = f['icon'] as IconData;
+            return buildItem(
+              label: _shortNavLabel(f),
+              icon: ic,
+              activeIcon: ic,
+              selected: isUtil ? isUtilitiesSelected : isItemSelected(id),
+              isOrangeAccent: isUtil,
+              badgeCount: id == '__tab_alerts' ? totalAlerts : 0,
+              onTap: () => _openAppFeature(id, f['title'] as String),
+            );
+          }).toList(),
+        ),
+      ),
+    );
+
+    if (isFloating) {
+      return SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 4, 12, 10),
+          child: Container(
+            decoration: BoxDecoration(
+              color: bgColor,
+              borderRadius: BorderRadius.circular(24),
+              border: Border.all(
+                color: activePrimary.withValues(alpha: isDark ? 0.42 : 0.28),
+                width: 1.2,
+              ),
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.40 : 0.12),
+                  blurRadius: 16,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(24),
+              child: navScroll,
+            ),
+          ),
+        ),
+      );
+    }
+
     return Container(
       decoration: BoxDecoration(
         color: bgColor,
-        border: Border(top: BorderSide(color: borderColor, width: 0.8)),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.07),
-            blurRadius: 10,
-            offset: const Offset(0, -2),
-          ),
-        ],
+        border: Border(top: BorderSide(color: borderColor, width: isMinimal ? 1.0 : 0.8)),
+        boxShadow: isMinimal
+            ? const []
+            : [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: isDark ? 0.30 : 0.07),
+                  blurRadius: 10,
+                  offset: const Offset(0, -2),
+                ),
+              ],
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            height: 2,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                colors: spec.gradientColors
-                    .map((c) => c.withValues(alpha: isDark ? 0.85 : 0.72))
-                    .toList(),
+          if (!isMinimal)
+            Container(
+              height: isCompact ? 1.5 : 2,
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: spec.gradientColors
+                      .map((c) => c.withValues(alpha: isDark ? 0.85 : 0.72))
+                      .toList(),
+                ),
               ),
             ),
-          ),
           SafeArea(
-        top: false,
-        child: SizedBox(
-          height: 68,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            physics: const BouncingScrollPhysics(),
-            padding: const EdgeInsets.symmetric(horizontal: 6),
-            child: Row(
-              children: _bottomBarIds.map((id) {
-                final f = _featureMetaById(id);
-                if (f == null) return const SizedBox.shrink();
-                final isUtil = id == '__tab_utilities';
-                final ic = f['icon'] as IconData;
-                return buildItem(
-                  label: _shortNavLabel(f),
-                  icon: ic,
-                  activeIcon: ic,
-                  selected: isUtil ? isUtilitiesSelected : isItemSelected(id),
-                  isOrangeAccent: isUtil,
-                  badgeCount: id == '__tab_alerts' ? totalAlerts : 0,
-                  onTap: () => _openAppFeature(id, f['title'] as String),
-                );
-              }).toList(),
-            ),
-          ),
-        ),
+            top: false,
+            child: navScroll,
           ),
         ],
+      ),
+    );
+  }
+
+  Widget _buildLeftNavRail({
+    required bool isDark,
+    required int totalAlerts,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    final spec = appVipThemeSpec(appVipThemeNotifier.value);
+    final bgColor = isDark
+        ? spec.darkSurface
+        : Color.alphaBlend(
+            spec.lightPrimary.withValues(alpha: 0.03),
+            Colors.white,
+          );
+    final borderColor = isDark ? spec.darkCardBorder : spec.lightCardBorder;
+
+    bool isItemSelected(String id) {
+      switch (id) {
+        case '__tab_vnedu':
+          return _currentTab == 0;
+        case '__tab_tkb':
+          return _currentTab == 1;
+        case '__tab_alerts':
+          return _currentTab == 2;
+        case '__tab_search':
+          return _currentTab == 3;
+        case '__tab_settings':
+          return _currentTab == 4;
+        case '__tab_utilities':
+          return _currentTab == 7;
+        default:
+          return _currentTab == 5 && _activeFeatureId == id;
+      }
+    }
+
+    final anyDirectSelected = _bottomBarIds.any(isItemSelected);
+    final isUtilitiesSelected = _currentTab == 7 || !anyDirectSelected;
+
+    return Container(
+      width: 64,
+      decoration: BoxDecoration(
+        color: bgColor,
+        border: Border(right: BorderSide(color: borderColor, width: 0.9)),
+      ),
+      child: SafeArea(
+        right: false,
+        top: false,
+        child: ListView(
+          padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 5),
+          children: _bottomBarIds.map((id) {
+            final f = _featureMetaById(id);
+            if (f == null) return const SizedBox.shrink();
+            final isUtil = id == '__tab_utilities';
+            final selected = isUtil ? isUtilitiesSelected : isItemSelected(id);
+            final fg = selected
+                ? (isUtil ? cs.secondary : cs.primary)
+                : cs.onSurfaceVariant;
+            final ic = f['icon'] as IconData;
+            final badgeCount = id == '__tab_alerts' ? totalAlerts : 0;
+            Widget iconW = Icon(ic, size: 21, color: fg);
+            if (badgeCount > 0) {
+              iconW = Badge(
+                backgroundColor: const Color(0xFFF37021),
+                label: Text('$badgeCount'),
+                child: iconW,
+              );
+            }
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 6),
+              child: InkWell(
+                borderRadius: BorderRadius.circular(13),
+                onTap: () => _openAppFeature(id, f['title'] as String),
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 3),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? fg.withValues(alpha: isDark ? 0.22 : 0.14)
+                        : Colors.transparent,
+                    borderRadius: BorderRadius.circular(13),
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      iconW,
+                      const SizedBox(height: 3),
+                      Text(
+                        _shortNavLabel(f),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 9.8,
+                          fontWeight: selected ? FontWeight.w800 : FontWeight.w500,
+                          color: fg,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+          }).toList(),
+        ),
       ),
     );
   }
@@ -5657,8 +5820,16 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           SystemNavigator.pop();
         }
       },
-      child: Scaffold(
+      child: ValueListenableBuilder<String>(
+        valueListenable: appUtilityLayoutNotifier,
+        builder: (context, activeLayoutId, _) {
+          final activeLayoutSpec = utilityLayoutSpecById(activeLayoutId);
+          final isLeftRailShell = activeLayoutSpec.navStyle == 'left_rail';
+          return Scaffold(
         appBar: AppBar(
+          toolbarHeight: activeLayoutSpec.headerStyle == 'compact'
+              ? 48
+              : (activeLayoutSpec.headerStyle == 'clean_flat' ? 54 : 58),
           leading: (_currentTab == 5 || _currentTab == 6 || _currentTab == 8 || _currentTab == 9 || _currentTab == 10 || _currentTab == 11 || _currentTab == 12 || _currentTab == 13 || _currentTab == 14 || _currentTab == 15 || _currentTab == 16 || _currentTab == 17 || _currentTab == 18 || _currentTab == 19 || _currentTab == 20 || _currentTab == 21 || _currentTab == 22 || _currentTab == 23 || _currentTab == 24 || _currentTab == 25)
               ? IconButton(
                   icon: const Icon(Icons.arrow_back_rounded),
@@ -5987,7 +6158,15 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             ),
           ),
         ),
-        body: Column(
+        body: Row(
+          children: [
+            if (isLeftRailShell)
+              _buildLeftNavRail(
+                isDark: isDark,
+                totalAlerts: totalAlerts,
+              ),
+            Expanded(
+              child: Column(
           children: [
             if (!_vnEduOnline) _buildOfflineBanner(),
             if (_currentTab == 8 || (_currentTab == 5 && _activeFeatureId == 'autosign'))
@@ -6456,10 +6635,18 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             ),
           ],
         ),
-        bottomNavigationBar: _buildScrollableBottomBar(
-          isDark: isDark,
-          totalAlerts: totalAlerts,
+            ),
+          ],
         ),
+        bottomNavigationBar: isLeftRailShell
+            ? null
+            : _buildScrollableBottomBar(
+                isDark: isDark,
+                totalAlerts: totalAlerts,
+                layoutSpec: activeLayoutSpec,
+              ),
+      );
+        },
       ),
     );
   }
