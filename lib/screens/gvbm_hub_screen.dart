@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import '../services/vnedu_v2_api_service.dart';
 import '../services/app_shared_data_store.dart';
+import '../services/teacher_gradebook_service.dart';
 
 /// Trung tâm GVBM 2.1 (Gói GVBM — 100% API xác thực + mở nhanh phân hệ vnEdu):
 /// - Tab 1: Quét thiếu điểm, Lớp/Môn giảng dạy & Giám sát điểm GV
@@ -49,6 +50,9 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   dynamic _khcnRole;
 
   String _selectedLopId = '';
+  List<GradebookSheet> _savedSheets = [];
+  bool _loadingSheets = false;
+  String _selectedSheetKey = '__ALL__';
   final TextEditingController _sllCtrl = TextEditingController();
 
   static const List<String> _sllTemplates = [
@@ -91,11 +95,12 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 3, vsync: this);
+    _tabCtrl = TabController(length: 4, vsync: this);
     final st = AppSharedDataStore.instance;
     _hocKy = st.hocKy;
     _hydrateFromStore(st);
     st.addListener(_onSharedStoreChanged);
+    _loadSavedSheets();
   }
 
   @override
@@ -108,6 +113,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
         _seenDomainVer = ver;
         _loadGradeAudit();
       }
+      _loadSavedSheets();
     }
   }
 
@@ -235,14 +241,17 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
           color: isDark ? cs.surfaceContainerHighest.withOpacity(0.35) : cs.surface,
           child: TabBar(
             controller: _tabCtrl,
+            isScrollable: true,
+            tabAlignment: TabAlignment.start,
             labelColor: accent,
             unselectedLabelColor: cs.onSurfaceVariant,
             indicatorColor: accent,
-            labelStyle: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+            labelStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
             tabs: const [
-              Tab(icon: Icon(Icons.fact_check_rounded, size: 18), text: 'Thiếu điểm'),
-              Tab(icon: Icon(Icons.sms_rounded, size: 18), text: 'SLL GVBM'),
-              Tab(icon: Icon(Icons.verified_outlined, size: 18), text: 'HB & KHCN'),
+              Tab(icon: Icon(Icons.fact_check_rounded, size: 17), text: 'Thiếu điểm'),
+              Tab(icon: Icon(Icons.bar_chart_rounded, size: 17), text: 'Phổ điểm'),
+              Tab(icon: Icon(Icons.sms_rounded, size: 17), text: 'SLL GVBM'),
+              Tab(icon: Icon(Icons.verified_outlined, size: 17), text: 'HB & KHCN'),
             ],
           ),
         ),
@@ -251,6 +260,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
             controller: _tabCtrl,
             children: [
               _buildAuditTab(cs, isDark, accent),
+              _buildAnalyticsTab(cs, isDark, accent),
               _buildSllTab(cs, accent),
               _buildHocBaKhcnTab(cs, isDark, accent),
             ],
@@ -292,6 +302,7 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
                           setState(() => _hocKy = v);
                           AppSharedDataStore.instance.setHocKy(v);
                           _loadGradeAudit(force: true);
+                          _loadSavedSheets();
                         }
                       },
                     ),
@@ -611,6 +622,393 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
     );
   }
 
+  Future<void> _loadSavedSheets() async {
+    if (_loadingSheets) return;
+    setState(() => _loadingSheets = true);
+    try {
+      final sem = 'HK$_hocKy';
+      final sheets = await TeacherGradebookService.instance
+          .loadAllSavedSheets(semester: sem);
+      if (!mounted) return;
+      setState(() {
+        _savedSheets = sheets;
+        _loadingSheets = false;
+        if (_selectedSheetKey != '__ALL__' &&
+            !sheets.any((sh) => sh.storageKey == _selectedSheetKey)) {
+          _selectedSheetKey = '__ALL__';
+        }
+      });
+    } catch (_) {
+      if (mounted) setState(() => _loadingSheets = false);
+    }
+  }
+
+  _GradeAnalytics _computeGradeAnalytics() {
+    final targetSheets = _selectedSheetKey == '__ALL__'
+        ? _savedSheets
+        : _savedSheets.where((sh) => sh.storageKey == _selectedSheetKey).toList();
+
+    int tot = 0, kha = 0, dat = 0, chuaDat = 0, noScore = 0;
+    int commentDat = 0, commentCd = 0;
+    double sumDtb = 0;
+    int cntDtb = 0;
+    final weakStudents = <_WeakStudentAlert>[];
+    final dropStudents = <_DropStudentAlert>[];
+
+    for (final sh in targetSheets) {
+      for (final row in sh.rows) {
+        final name = row.hoTen.trim();
+        if (name.isEmpty) continue;
+        if (sh.isCommentOnly) {
+          final r = row.computeCommentRating();
+          if (r == 'Đ') {
+            commentDat++;
+          } else if (r == 'CĐ') {
+            commentCd++;
+            weakStudents.add(_WeakStudentAlert(
+              name: name,
+              className: sh.className,
+              subjectName: sh.subjectName,
+              scoreLabel: 'CĐ',
+              detail: 'Môn đánh giá bằng nhận xét chưa đạt',
+              sortScore: 0.0,
+            ));
+          } else {
+            noScore++;
+          }
+          continue;
+        }
+
+        final dtb = row.computeDtb();
+        if (dtb == null) {
+          noScore++;
+          continue;
+        }
+        sumDtb += dtb;
+        cntDtb++;
+        if (dtb >= 8.0) {
+          tot++;
+        } else if (dtb >= 6.5) {
+          kha++;
+        } else if (dtb >= 5.0) {
+          dat++;
+        } else {
+          chuaDat++;
+          final parts = <String>[];
+          final txScores = row.tx
+              .map(GradeStudentRow.parseScore)
+              .whereType<double>()
+              .toList();
+          if (txScores.isNotEmpty) {
+            final txAvg = txScores.reduce((a, b) => a + b) / txScores.length;
+            parts.add('TX TB: ${txAvg.toStringAsFixed(1)}');
+          }
+          if (row.gk.trim().isNotEmpty) parts.add('GK: ${row.gk.trim()}');
+          if (row.ck.trim().isNotEmpty) parts.add('CK: ${row.ck.trim()}');
+          weakStudents.add(_WeakStudentAlert(
+            name: name,
+            className: sh.className,
+            subjectName: sh.subjectName,
+            scoreLabel: dtb.toStringAsFixed(1),
+            detail: parts.join(' • '),
+            sortScore: dtb,
+          ));
+        }
+
+        // Cảnh báo tụt điểm sớm (>= 1.5 điểm giữa TX TB -> GK hoặc GK -> CK)
+        final txVals = row.tx
+            .map(GradeStudentRow.parseScore)
+            .whereType<double>()
+            .toList();
+        final vGk = GradeStudentRow.parseScore(row.gk);
+        final vCk = GradeStudentRow.parseScore(row.ck);
+        double maxDrop = 0;
+        String dropText = '';
+        if (vGk != null && vCk != null && (vGk - vCk) >= 1.5) {
+          maxDrop = vGk - vCk;
+          dropText =
+              'GK ${vGk.toStringAsFixed(1)} → CK ${vCk.toStringAsFixed(1)} (-${maxDrop.toStringAsFixed(1)}đ)';
+        }
+        if (txVals.isNotEmpty && vGk != null) {
+          final txAvg = txVals.reduce((a, b) => a + b) / txVals.length;
+          if ((txAvg - vGk) >= 1.5 && (txAvg - vGk) > maxDrop) {
+            maxDrop = txAvg - vGk;
+            dropText =
+                'TX TB ${txAvg.toStringAsFixed(1)} → GK ${vGk.toStringAsFixed(1)} (-${maxDrop.toStringAsFixed(1)}đ)';
+          }
+        }
+        if (maxDrop >= 1.5) {
+          dropStudents.add(_DropStudentAlert(
+            name: name,
+            className: sh.className,
+            subjectName: sh.subjectName,
+            dropAmount: maxDrop,
+            detail: dropText,
+          ));
+        }
+      }
+    }
+
+    weakStudents.sort((a, b) => a.sortScore.compareTo(b.sortScore));
+    dropStudents.sort((a, b) => b.dropAmount.compareTo(a.dropAmount));
+
+    return _GradeAnalytics(
+      sheetCount: targetSheets.length,
+      tot: tot,
+      kha: kha,
+      dat: dat,
+      chuaDat: chuaDat,
+      noScore: noScore,
+      commentDat: commentDat,
+      commentCd: commentCd,
+      avgDtb: cntDtb > 0 ? sumDtb / cntDtb : null,
+      scoredCount: cntDtb,
+      weakStudents: weakStudents,
+      dropStudents: dropStudents,
+    );
+  }
+
+  Future<void> _copyAnalyticsZalo(_GradeAnalytics an) async {
+    final scope = _selectedSheetKey == '__ALL__'
+        ? 'Tất cả ${an.sheetCount} sổ điểm HK $_hocKy'
+        : _savedSheets
+            .where((sh) => sh.storageKey == _selectedSheetKey)
+            .map((sh) => '${sh.className} - ${sh.subjectName} (HK $_hocKy)')
+            .join();
+    final buf = StringBuffer()
+      ..writeln('PHỔ ĐIỂM & CẢNH BÁO HS YẾU — $scope:');
+    if (an.scoredCount > 0) {
+      String pct(int n) => '${((n * 100) / an.scoredCount).toStringAsFixed(1)}%';
+      buf
+        ..writeln('- ĐTB chung: ${an.avgDtb?.toStringAsFixed(2) ?? "-"} (${an.scoredCount} HS có điểm)')
+        ..writeln('- Tốt (≥8.0): ${an.tot} (${pct(an.tot)}) • Khá: ${an.kha} (${pct(an.kha)})')
+        ..writeln('- Đạt (5.0-6.4): ${an.dat} (${pct(an.dat)}) • Chưa đạt (<5.0): ${an.chuaDat} (${pct(an.chuaDat)})');
+    }
+    if (an.commentDat > 0 || an.commentCd > 0) {
+      buf.writeln('- Môn nhận xét: Đạt ${an.commentDat} • Chưa đạt ${an.commentCd}');
+    }
+    if (an.weakStudents.isNotEmpty) {
+      buf.writeln('
+HS cần kèm ngay (${an.weakStudents.length} HS):');
+      for (final w in an.weakStudents.take(20)) {
+        buf.writeln('- ${w.name} (${w.className} • ${w.subjectName}): ${w.scoreLabel} [${w.detail}]');
+      }
+    }
+    if (an.dropStudents.isNotEmpty) {
+      buf.writeln('
+Cảnh báo tụt điểm sớm ≥1.5đ (${an.dropStudents.length} HS):');
+      for (final d in an.dropStudents.take(15)) {
+        buf.writeln('- ${d.name} (${d.className} • ${d.subjectName}): ${d.detail}');
+      }
+    }
+    await Clipboard.setData(ClipboardData(text: buf.toString().trim()));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Đã copy báo cáo Phổ điểm & Cảnh báo HS yếu để gửi Zalo!'),
+        backgroundColor: Color(0xFF059669),
+      ),
+    );
+  }
+
+  Widget _buildAnalyticsTab(ColorScheme cs, bool isDark, Color accent) {
+    final an = _computeGradeAnalytics();
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(14),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(Icons.bar_chart_rounded, color: accent),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        'Phổ điểm & Cảnh báo HS yếu (HK $_hocKy)',
+                        style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 14),
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip: 'Làm mới từ Sổ điểm GV',
+                      onPressed: _loadingSheets ? null : _loadSavedSheets,
+                      icon: const Icon(Icons.refresh_rounded, size: 20),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                if (_savedSheets.isNotEmpty) ...[
+                  DropdownButtonFormField<String>(
+                    value: _selectedSheetKey,
+                    decoration: const InputDecoration(
+                      labelText: 'Phạm vi phân tích (từ Sổ điểm GV đã đồng bộ)',
+                      border: OutlineInputBorder(),
+                      isDense: true,
+                    ),
+                    items: [
+                      DropdownMenuItem(
+                        value: '__ALL__',
+                        child: Text('Tất cả lớp/môn đã tải (${_savedSheets.length} sổ)'),
+                      ),
+                      ..._savedSheets.map((sh) => DropdownMenuItem(
+                            value: sh.storageKey,
+                            child: Text('${sh.className} - ${sh.subjectName} (${sh.rows.length} HS)'),
+                          )),
+                    ],
+                    onChanged: (v) {
+                      if (v != null) setState(() => _selectedSheetKey = v);
+                    },
+                  ),
+                  const SizedBox(height: 10),
+                  SizedBox(
+                    width: double.infinity,
+                    child: FilledButton.tonalIcon(
+                      onPressed: () => _copyAnalyticsZalo(an),
+                      icon: const Icon(Icons.copy_rounded, size: 17),
+                      label: const Text('Copy Phổ điểm & HS cần kèm (Zalo)'),
+                    ),
+                  ),
+                ] else
+                  Text(
+                    'Chưa có sổ điểm HK $_hocKy nào được tải về máy. Hãy mở tiện ích "Sổ điểm GV" và đồng bộ lớp/môn một lần — Phổ điểm & Cảnh báo HS tụt điểm sẽ tự động phân tích ngay tại đây.',
+                    style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        if (_savedSheets.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              _statPill('ĐTB chung', an.avgDtb != null ? an.avgDtb!.toStringAsFixed(2) : '-', accent, isDark),
+              const SizedBox(width: 6),
+              _statPill('HS yếu', '${an.weakStudents.length}', Colors.red, isDark),
+              const SizedBox(width: 6),
+              _statPill('Tụt ≥1.5đ', '${an.dropStudents.length}', Colors.deepOrange, isDark),
+            ],
+          ),
+          if (an.scoredCount > 0) ...[
+            const SizedBox(height: 10),
+            Card(
+              child: Padding(
+                padding: const EdgeInsets.all(14),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Phổ điểm chuẩn TT22 (${an.scoredCount} HS có điểm${an.noScore > 0 ? ' • ${an.noScore} chưa có điểm' : ''})',
+                      style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13.5),
+                    ),
+                    const SizedBox(height: 10),
+                    _distBar('Tốt (≥ 8.0)', an.tot, an.scoredCount, Colors.green),
+                    const SizedBox(height: 7),
+                    _distBar('Khá (6.5 – 7.9)', an.kha, an.scoredCount, Colors.blue),
+                    const SizedBox(height: 7),
+                    _distBar('Đạt (5.0 – 6.4)', an.dat, an.scoredCount, Colors.amber.shade800),
+                    const SizedBox(height: 7),
+                    _distBar('Chưa đạt (< 5.0)', an.chuaDat, an.scoredCount, Colors.red),
+                  ],
+                ),
+              ),
+            ),
+          ],
+          if (an.dropStudents.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            Text(
+              'Cảnh báo tụt điểm sớm ≥ 1.5 điểm (${an.dropStudents.length} HS)',
+              style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+            ),
+            const SizedBox(height: 6),
+            ...an.dropStudents.take(25).map((d) => Card(
+                  margin: const EdgeInsets.only(bottom: 7),
+                  child: ListTile(
+                    dense: true,
+                    leading: const CircleAvatar(
+                      backgroundColor: Color(0x22EA580C),
+                      child: Icon(Icons.trending_down_rounded, color: Colors.deepOrange, size: 19),
+                    ),
+                    title: Text(
+                      '${d.name} (${d.className} • ${d.subjectName})',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                    subtitle: Text(d.detail, style: const TextStyle(fontSize: 12)),
+                  ),
+                )),
+          ],
+          const SizedBox(height: 12),
+          Text(
+            'Học sinh dưới trung bình / Chưa đạt (${an.weakStudents.length} HS)',
+            style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13),
+          ),
+          const SizedBox(height: 6),
+          if (an.weakStudents.isEmpty)
+            _emptyHint(cs, 'Không có học sinh nào dưới 5.0 hoặc Chưa đạt trong phạm vi đã chọn.')
+          else
+            ...an.weakStudents.take(30).map((w) => Card(
+                  margin: const EdgeInsets.only(bottom: 7),
+                  child: ListTile(
+                    dense: true,
+                    leading: CircleAvatar(
+                      backgroundColor: Colors.red.withOpacity(0.14),
+                      child: Text(
+                        w.scoreLabel,
+                        style: const TextStyle(
+                          color: Colors.red,
+                          fontWeight: FontWeight.w900,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      '${w.name} (${w.className} • ${w.subjectName})',
+                      style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
+                    ),
+                    subtitle: w.detail.isEmpty
+                        ? null
+                        : Text(w.detail, style: const TextStyle(fontSize: 12)),
+                  ),
+                )),
+        ],
+      ],
+    );
+  }
+
+  Widget _distBar(String label, int count, int total, Color color) {
+    final ratio = total > 0 ? (count / total).clamp(0.0, 1.0) : 0.0;
+    final pct = (ratio * 100).toStringAsFixed(1);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text(label, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            ),
+            Text(
+              '$count HS ($pct%)',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w800, color: color),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(
+            value: ratio,
+            minHeight: 8,
+            backgroundColor: color.withOpacity(0.14),
+            valueColor: AlwaysStoppedAnimation<Color>(color),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _statPill(String label, String val, Color color, bool isDark) {
     return Expanded(
       child: Container(
@@ -637,4 +1035,68 @@ class _GvbmHubScreenState extends State<GvbmHubScreen>
       child: Text(text, textAlign: TextAlign.center, style: TextStyle(color: cs.onSurfaceVariant, fontSize: 13)),
     );
   }
+}
+
+class _WeakStudentAlert {
+  final String name;
+  final String className;
+  final String subjectName;
+  final String scoreLabel;
+  final String detail;
+  final double sortScore;
+
+  const _WeakStudentAlert({
+    required this.name,
+    required this.className,
+    required this.subjectName,
+    required this.scoreLabel,
+    required this.detail,
+    required this.sortScore,
+  });
+}
+
+class _DropStudentAlert {
+  final String name;
+  final String className;
+  final String subjectName;
+  final double dropAmount;
+  final String detail;
+
+  const _DropStudentAlert({
+    required this.name,
+    required this.className,
+    required this.subjectName,
+    required this.dropAmount,
+    required this.detail,
+  });
+}
+
+class _GradeAnalytics {
+  final int sheetCount;
+  final int tot;
+  final int kha;
+  final int dat;
+  final int chuaDat;
+  final int noScore;
+  final int commentDat;
+  final int commentCd;
+  final double? avgDtb;
+  final int scoredCount;
+  final List<_WeakStudentAlert> weakStudents;
+  final List<_DropStudentAlert> dropStudents;
+
+  const _GradeAnalytics({
+    required this.sheetCount,
+    required this.tot,
+    required this.kha,
+    required this.dat,
+    required this.chuaDat,
+    required this.noScore,
+    required this.commentDat,
+    required this.commentCd,
+    required this.avgDtb,
+    required this.scoredCount,
+    required this.weakStudents,
+    required this.dropStudents,
+  });
 }

@@ -840,6 +840,36 @@ class TeacherGradebookService {
     await prefs.setString(key, jsonEncode(sheet.toJson()));
   }
 
+  /// Đọc toàn bộ sổ điểm đã đồng bộ/lưu cục bộ (dùng cho Phổ điểm & Cảnh báo HS yếu GVBM)
+  Future<List<GradebookSheet>> loadAllSavedSheets({String? semester}) async {
+    final prefs = await SharedPreferences.getInstance();
+    final out = <GradebookSheet>[];
+    final targetSem = semester?.trim().toUpperCase();
+    for (final k in prefs.getKeys()) {
+      if (!k.startsWith(_sheetsPrefix)) continue;
+      final raw = prefs.getString(k);
+      if (raw == null || raw.trim().isEmpty) continue;
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is! Map) continue;
+        final sheet = GradebookSheet.fromJson(Map<String, dynamic>.from(decoded));
+        if (sheet.rows.isEmpty) continue;
+        if (targetSem != null &&
+            targetSem.isNotEmpty &&
+            sheet.semester.trim().toUpperCase() != targetSem) {
+          continue;
+        }
+        out.add(sheet);
+      } catch (_) {}
+    }
+    out.sort((a, b) {
+      final c = a.className.compareTo(b.className);
+      if (c != 0) return c;
+      return a.subjectName.compareTo(b.subjectName);
+    });
+    return out;
+  }
+
   Future<SubjectCommentRule> loadRule(String subjectName) async {
     final prefs = await SharedPreferences.getInstance();
     final key = '$_rulesPrefix${subjectName.trim()}';

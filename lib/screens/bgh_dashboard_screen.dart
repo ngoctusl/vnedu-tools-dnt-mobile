@@ -172,6 +172,269 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
     AppSharedDataStore.instance.ingestBghDashboard(res);
   }
 
+  List<Map<String, dynamic>> _buildBghRedAlertItems() {
+    final st = AppSharedDataStore.instance;
+    final items = <Map<String, dynamic>>[];
+
+    if (st.unsignedSdbCount > 0) {
+      items.add({
+        'label': 'Sổ đầu bài chưa ký',
+        'count': st.unsignedSdbCount,
+        'detail': '${st.unsignedSdbCount} tiết SĐB chưa ký xác nhận',
+        'level': 'red',
+        'tabIndex': -1,
+      });
+    }
+    if (st.kySoTotalPending > 0) {
+      final parts = <String>[
+        if (st.kySoBghPending > 0) 'BGH: ${st.kySoBghPending}',
+        if (st.kySoGvcnReady > 0) 'GVCN: ${st.kySoGvcnReady}',
+        if (st.kySoGvbmPending > 0) 'GVBM: ${st.kySoGvbmPending}',
+      ];
+      items.add({
+        'label': 'Ký số SĐB chờ xử lý',
+        'count': st.kySoTotalPending,
+        'detail': parts.join(' • '),
+        'level': 'red',
+        'tabIndex': -1,
+      });
+    }
+    if (st.giaoAnTotalPending > 0) {
+      final parts = <String>[
+        if (st.giaoAnPendingReview > 0) 'Chờ duyệt: ${st.giaoAnPendingReview}',
+        if (st.giaoAnRejected > 0) 'Bị trả: ${st.giaoAnRejected}',
+        if (st.giaoAnUnsignedGv > 0) 'Chưa ký: ${st.giaoAnUnsignedGv}',
+        if (st.giaoAnDraft > 0) 'Nháp: ${st.giaoAnDraft}',
+      ];
+      items.add({
+        'label': 'Giáo án tồn / chờ duyệt',
+        'count': st.giaoAnTotalPending,
+        'detail': parts.join(' • '),
+        'level': st.giaoAnRejected > 0 ? 'red' : 'orange',
+        'tabIndex': 1,
+      });
+    }
+    if (_pheDuyetScn.isNotEmpty) {
+      items.add({
+        'label': 'Sổ chủ nhiệm chờ phê duyệt',
+        'count': _pheDuyetScn.length,
+        'detail': '${_pheDuyetScn.length} hồ sơ cần BGH duyệt',
+        'level': 'red',
+        'tabIndex': 2,
+      });
+    }
+    if (_gsDiemGv.isNotEmpty) {
+      items.add({
+        'label': 'Cảnh báo tiến độ nhập điểm GV',
+        'count': _gsDiemGv.length,
+        'detail': '${_gsDiemGv.length} mục giám sát điểm cần đôn đốc',
+        'level': 'orange',
+        'tabIndex': 0,
+      });
+    }
+    if (st.soKetMissingCount > 0) {
+      items.add({
+        'label': 'Sơ kết / Nhận xét còn thiếu',
+        'count': st.soKetMissingCount,
+        'detail': '${st.soKetMissingCount} mục chưa hoàn tất',
+        'level': 'orange',
+        'tabIndex': -1,
+      });
+    }
+    if (st.lbgMaxApprovedWeek > 0 && st.denTuan > st.lbgMaxApprovedWeek) {
+      final lag = st.denTuan - st.lbgMaxApprovedWeek;
+      items.add({
+        'label': 'Lịch báo giảng chưa duyệt đến Tuần ${st.denTuan}',
+        'count': lag,
+        'detail': 'BGH mới duyệt đến Tuần ${st.lbgMaxApprovedWeek} (chậm $lag tuần)',
+        'level': 'orange',
+        'tabIndex': 1,
+      });
+    }
+    return items;
+  }
+
+  Future<void> _copyBghRedAlertZalo() async {
+    final st = AppSharedDataStore.instance;
+    final alerts = _buildBghRedAlertItems();
+    final now = DateTime.now();
+    final d =
+        '${now.day.toString().padLeft(2, '0')}/${now.month.toString().padLeft(2, '0')}/${now.year}';
+    final school = st.effectiveSchoolName.isNotEmpty
+        ? st.effectiveSchoolName
+        : 'NHÀ TRƯỜNG';
+    final buf = StringBuffer()
+      ..writeln('BẢNG ĐỎ NHẮC VIỆC CHUYÊN MÔN - $school ($d)')
+      ..writeln('Học kỳ $_hocKy • Tuần ${st.tuTuan}-${st.denTuan}:');
+    if (alerts.isEmpty) {
+      buf.writeln('- Hiện chưa ghi nhận đầu mục tồn đọng cần nhắc.');
+    } else {
+      for (final a in alerts) {
+        buf.writeln('- ${a['label']}: ${a['detail']}');
+      }
+    }
+    if (_gsDiemGv.isNotEmpty) {
+      buf.writeln('
+Danh sách GV cần đôn đốc tiến độ điểm:');
+      for (final row in _gsDiemGv.take(15)) {
+        final name = (row['ho_ten'] ?? row['ten_gv'] ?? 'GV').toString();
+        final lop = (row['ten_lop'] ?? '').toString();
+        final mon = (row['ten_mon'] ?? '').toString();
+        final tt = (row['trang_thai'] ?? '').toString();
+        final parts = [
+          if (lop.isNotEmpty) 'Lớp $lop',
+          if (mon.isNotEmpty) mon,
+          if (tt.isNotEmpty) tt,
+        ].join(' • ');
+        buf.writeln('  + $name${parts.isNotEmpty ? ' ($parts)' : ''}');
+      }
+    }
+    await Clipboard.setData(ClipboardData(text: buf.toString().trim()));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text('Đã copy Bảng đỏ Nhắc việc toàn trường để dán vào nhóm Zalo BGH/Hội đồng!'),
+        backgroundColor: Color(0xFF059669),
+      ),
+    );
+  }
+
+  Widget _buildBghRedAlertCard(ColorScheme cs, bool isDark) {
+    final alerts = _buildBghRedAlertItems();
+    final totalCount = alerts.fold<int>(0, (s, e) => s + ((e['count'] as int?) ?? 0));
+    final hasRed = alerts.any((e) => e['level'] == 'red');
+    final bannerColor = alerts.isEmpty
+        ? Colors.green
+        : (hasRed ? Colors.red : Colors.orange);
+
+    return Card(
+      color: bannerColor.withOpacity(isDark ? 0.14 : 0.06),
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: BorderSide(color: bannerColor.withOpacity(0.35)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(13),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(
+                  alerts.isEmpty
+                      ? Icons.verified_rounded
+                      : Icons.notification_important_rounded,
+                  color: bannerColor,
+                  size: 20,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    alerts.isEmpty
+                        ? 'Bảng đỏ Nhắc việc toàn trường • 0 tồn đọng'
+                        : 'Bảng đỏ Nhắc việc toàn trường ($totalCount đầu mục)',
+                    style: TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 13.5,
+                      color: bannerColor,
+                    ),
+                  ),
+                ),
+                FilledButton.tonalIcon(
+                  style: FilledButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                  ),
+                  onPressed: _copyBghRedAlertZalo,
+                  icon: const Icon(Icons.copy_rounded, size: 15),
+                  label: const Text('Copy Zalo', style: TextStyle(fontSize: 11.5)),
+                ),
+              ],
+            ),
+            if (alerts.isEmpty) ...[
+              const SizedBox(height: 6),
+              Text(
+                'Tất cả đầu mục đã đồng bộ (SĐB, Ký số, Giáo án, LBG, Phê duyệt SCN, Tiến độ điểm) đều sạch tồn.',
+                style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+              ),
+            ] else ...[
+              const SizedBox(height: 8),
+              ...alerts.map((a) {
+                final itemColor =
+                    a['level'] == 'red' ? Colors.red : Colors.orange;
+                final tabIdx = (a['tabIndex'] as int?) ?? -1;
+                return InkWell(
+                  borderRadius: BorderRadius.circular(8),
+                  onTap: tabIdx >= 0 && tabIdx < _tabCtrl.length
+                      ? () => _tabCtrl.animateTo(tabIdx)
+                      : null,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5, horizontal: 4),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 8,
+                          height: 8,
+                          decoration: BoxDecoration(
+                            color: itemColor,
+                            shape: BoxShape.circle,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                a['label'].toString(),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                              Text(
+                                a['detail'].toString(),
+                                style: TextStyle(
+                                  fontSize: 11.5,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: itemColor.withOpacity(0.16),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Text(
+                            '${a['count']}',
+                            style: TextStyle(
+                              fontWeight: FontWeight.w900,
+                              fontSize: 12,
+                              color: itemColor,
+                            ),
+                          ),
+                        ),
+                        if (tabIdx >= 0)
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 18,
+                            color: cs.onSurfaceVariant,
+                          ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
   Future<void> _copyListZalo(String header, List<Map<String, dynamic>> rows) async {
     final lines = <String>['$header (${rows.length} mục):'];
     for (final row in rows.take(30)) {
@@ -433,6 +696,8 @@ class _BghDashboardScreenState extends State<BghDashboardScreen>
             ),
           ),
         ),
+        const SizedBox(height: 10),
+        _buildBghRedAlertCard(cs, isDark),
         const SizedBox(height: 10),
         Row(
           children: [
