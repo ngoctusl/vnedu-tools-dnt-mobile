@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
 import '../services/app_shared_data_store.dart';
+import '../widgets/giao_an_ai_generator_tab.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -3902,6 +3903,8 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                           ],
                           const SizedBox(width: 6),
                           _buildSubTabPill(2, 'Tổng quan', Icons.insights_rounded),
+                          const SizedBox(width: 6),
+                          _buildSubTabPill(3, 'Soạn AI', Icons.auto_awesome_rounded),
                         ],
                       ),
                     ),
@@ -3957,7 +3960,33 @@ class _GiaoAnScreenState extends State<GiaoAnScreen> {
                   ? _buildMyTab(isDark, cs)
                   : (_subTab == 1 && _canReview
                       ? _buildReviewTab(isDark, cs)
-                      : _buildOverviewTab(isDark, cs)),
+                      : (_subTab == 3
+                          ? GiaoAnAiGeneratorTab(
+                              monHocs: _monHocs,
+                              khoiHocs: _khoiHocs,
+                              onCreateVnEduWithFile: ({
+                                required String title,
+                                required String monName,
+                                required String khoi,
+                                required String savedDocxPath,
+                              }) {
+                                setState(() => _subTab = 0);
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  SnackBar(
+                                    content: Text(
+                                      'Đã lưu ${savedDocxPath.split('/').last}. Bạn có thể chọn tệp hoặc nộp ngay lên vnEdu.',
+                                    ),
+                                  ),
+                                );
+                                _openCreateOrEditSheet(
+                                  existing: {
+                                    'ten': title,
+                                    'khoi_id': khoi,
+                                  },
+                                );
+                              },
+                            )
+                          : _buildOverviewTab(isDark, cs))),
             ),
           ],
         ),
