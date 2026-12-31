@@ -2986,14 +2986,21 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
   }
 
-  Future<Map<String, dynamic>> _detectAndSyncVnEduRoles({bool force = false}) async {
+  Future<Map<String, dynamic>> _detectAndSyncVnEduRoles({
+    bool force = false,
+    bool showFeedback = false,
+  }) async {
     if (_roleDetectRunning) {
       return _detectedVnEduRoles ?? {'ok': false, 'error': 'Đang kiểm tra vai trò...'};
     }
     if (!force && _hasAutoDetectedRolesThisSession && _detectedVnEduRoles != null) {
       return _detectedVnEduRoles!;
     }
-    _roleDetectRunning = true;
+    if (mounted) {
+      setState(() => _roleDetectRunning = true);
+    } else {
+      _roleDetectRunning = true;
+    }
     try {
       final res = await VnEduV2ApiService.detectVnEduRoles(_bridge.pageController);
       if (res['ok'] == true) {
@@ -3013,9 +3020,26 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
           );
         } catch (_) {}
       }
+      if (showFeedback && mounted) {
+        final sr = (res['shortRoles'] is List)
+            ? (res['shortRoles'] as List).map((e) => e.toString()).join(' • ')
+            : '';
+        final msg = res['ok'] == true
+            ? (sr.isNotEmpty
+                ? 'Đã nhận diện chức vị: $sr'
+                : 'Đã quét phiên vnEdu (chưa rõ chức vị cụ thể).')
+            : (res['error'] ?? 'Chưa nhận diện được chức vị. Hãy mở tab vnEdu và đăng nhập trước.').toString();
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(msg), duration: const Duration(seconds: 3)),
+        );
+      }
       return res;
     } finally {
-      _roleDetectRunning = false;
+      if (mounted) {
+        setState(() => _roleDetectRunning = false);
+      } else {
+        _roleDetectRunning = false;
+      }
     }
   }
 
@@ -3609,6 +3633,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
     if (tabId == '__tab_utilities') {
       setState(() => _currentTab = 7);
+      if (_detectedVnEduRoles == null && !_roleDetectRunning) {
+        _detectAndSyncVnEduRoles();
+      }
       return;
     }
     if (tabId == '__native_khdh') {
@@ -4705,7 +4732,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                           borderRadius: BorderRadius.circular(8),
                         ),
                         child: Text(
-                          'VIP $activeVipBadge',
+                          (activeVipBadge == 'ADMIN' || activeVipBadge == 'FREE')
+                              ? activeVipBadge
+                              : 'VIP $activeVipBadge',
                           style: const TextStyle(
                             fontSize: 10.5,
                             fontWeight: FontWeight.w900,
@@ -4717,9 +4746,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                       const SizedBox(width: 8),
                       Expanded(
                         child: Text(
-                          shortRoles.isNotEmpty
-                              ? shortRoles.join(' • ')
-                              : 'Chạm làm mới để nhận diện chức vị',
+                          _roleDetectRunning
+                              ? 'Đang nhận diện chức vị từ vnEdu...'
+                              : (shortRoles.isNotEmpty
+                                  ? shortRoles.join(' • ')
+                                  : 'Chạm làm mới để nhận diện chức vị'),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
@@ -4731,10 +4762,21 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                       ),
                       InkWell(
                         borderRadius: BorderRadius.circular(8),
-                        onTap: () => _detectAndSyncVnEduRoles(force: true),
+                        onTap: _roleDetectRunning
+                            ? null
+                            : () => _detectAndSyncVnEduRoles(force: true, showFeedback: true),
                         child: Padding(
                           padding: const EdgeInsets.all(4),
-                          child: Icon(Icons.refresh_rounded, size: 16, color: cs.primary),
+                          child: _roleDetectRunning
+                              ? SizedBox(
+                                  width: 15,
+                                  height: 15,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: cs.primary,
+                                  ),
+                                )
+                              : Icon(Icons.refresh_rounded, size: 16, color: cs.primary),
                         ),
                       ),
                     ],

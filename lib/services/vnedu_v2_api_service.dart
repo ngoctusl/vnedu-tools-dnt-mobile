@@ -224,33 +224,68 @@ try {
     window.location.href = `${ctx.origin}/v5/?${qs.toString()}`;
     return { ok: true, method: 'app_url_nav', openClass: target };
   }
-  // Cách 2: Mở qua ExtJS Desktop (tự nạp lười bằng Ext.require nếu class chưa có, sau đó gọi createWindow/show)
+  // Cách 2: Tìm trực tiếp MenuItem/Shortcut đã có sẵn trên vnEdu Desktop khớp open_class và kích hoạt handler thật
+  if (window.Ext && window.Ext.ComponentQuery && typeof window.Ext.ComponentQuery.query === 'function') {
+    try {
+      const items = window.Ext.ComponentQuery.query('menuitem') || [];
+      for (const it of items) {
+        const oc = String(it.open_class || (it.initialConfig && it.initialConfig.open_class) || '').trim();
+        if (oc === target) {
+          if (typeof it.handler === 'function') {
+            it.handler.call(it.scope || it, it);
+            maximizeActive();
+            return { ok: true, method: 'menuitem.handler', openClass: target };
+          }
+          if (typeof it.fireEvent === 'function') {
+            it.fireEvent('click', it);
+            maximizeActive();
+            return { ok: true, method: 'menuitem.fireEvent', openClass: target };
+          }
+        }
+      }
+    } catch (_) {}
+  }
+
+  // Cách 3: Nạp script ứng dụng vnEdu + Ext.require + createWindow / myDesktopApp.createWindow(inst)
   if (window.Ext) {
+    if (typeof window.Ext.loadApplicationScript === 'function') {
+      try { window.Ext.loadApplicationScript(target); } catch (_) {}
+    }
     const tryInstantiate = () => {
       try {
-        if (window.myDesktopApp && typeof window.myDesktopApp.getModule === 'function') {
-          const mod = window.myDesktopApp.getModule(target);
+        // 3a: Thử qua myDesktopApp / app Desktop toàn cục
+        const appRef = window.myDesktopApp || (window.MyDesktop && window.MyDesktop.app) || null;
+        if (appRef && typeof appRef.getModule === 'function') {
+          const mod = appRef.getModule(target);
           if (mod && typeof mod.createWindow === 'function') {
             const w = mod.createWindow();
             if (w && typeof w.show === 'function') w.show();
             maximizeActive();
-            return { ok: true, method: 'myDesktopApp.getModule', openClass: target };
+            return { ok: true, method: 'appRef.getModule', openClass: target };
           }
         }
-        const inst = window.Ext.create(target);
-        if (inst && typeof inst.createWindow === 'function') {
-          const w = inst.createWindow({ title: fallbackTitle || target });
-          if (w && typeof w.show === 'function') w.show();
-          maximizeActive();
-          return { ok: true, method: 'Ext.create.createWindow', openClass: target };
-        }
-        if (inst && typeof inst.show === 'function') {
-          inst.show();
-          maximizeActive();
-          return { ok: true, method: 'Ext.create.show', openClass: target };
+        // 3b: Tạo instance ExtJS và mở bằng createWindow / appRef.createWindow / show
+        const inst = window.Ext.create(target, appRef ? { app: appRef } : {});
+        if (inst) {
+          if (typeof inst.createWindow === 'function') {
+            const w = inst.createWindow({ title: fallbackTitle || target });
+            if (w && typeof w.show === 'function') w.show();
+            maximizeActive();
+            return { ok: true, method: 'Ext.create.createWindow', openClass: target };
+          }
+          if (appRef && typeof appRef.createWindow === 'function') {
+            appRef.createWindow(inst);
+            maximizeActive();
+            return { ok: true, method: 'appRef.createWindow(inst)', openClass: target };
+          }
+          if (typeof inst.show === 'function') {
+            inst.show();
+            maximizeActive();
+            return { ok: true, method: 'Ext.create.show', openClass: target };
+          }
         }
       } catch (err) {
-        return { ok: false, error: String(err && err.message ? err.message : err) };
+        return { ok: false, error: `Không mở được "${fallbackTitle || target}": ${err && err.message ? err.message : err}` };
       }
       return { ok: false, error: `Không tìm thấy hàm mở cửa sổ cho "${fallbackTitle || target}".` };
     };
@@ -382,13 +417,35 @@ const isAdmin =
   truthyFlag(adminLopRes) || truthyFlag(adminGvRes) ||
   hasId(adminList, ['user_id', 'id', 'gv_id'], ctx.userId || gvId);
 
+// Bổ sung nhận diện từ cây start_menu_data đã nạp sẵn trên vnEdu Desktop (nếu có)
+let menuHasBgh = false, menuHasAdmin = false, menuHasGvcn = false, menuHasGvbm = false;
+try {
+  const smTxt = window.start_menu_data ? JSON.stringify(window.start_menu_data) : '';
+  if (smTxt) {
+    if (smTxt.includes('Lich_Cong_Tac_Tuan.Lich_Cong_Tac"') || smTxt.includes('Vb_Publish.List')) menuHasBgh = true;
+    if (smTxt.includes('Copy_Lop.List') || smTxt.includes('Cau_hinh_cot_diem')) menuHasAdmin = true;
+    if (smTxt.includes('app.sochunhiem') || smTxt.includes('Chuyen_Lop.List')) menuHasGvcn = true;
+    if (smTxt.includes('so_diem') || smTxt.includes('lich_bao_giang')) menuHasGvbm = true;
+  }
+} catch (_) {}
+
+const finalGvbm = isGvbm || menuHasGvbm;
+const finalGvcn = isGvcn || (menuHasGvcn && lopCn.length > 0);
+const finalTtcm = isTtcm;
+const finalBgh = isBgh || (menuHasBgh && !isAdmin);
+const finalAdmin = isAdmin || (menuHasAdmin && (ctx.isAdmin || ctx.isAdminPhanHieu));
+
 const roles = [];
 const shortRoles = [];
-if (isGvbm) { roles.push('Giáo viên bộ môn'); shortRoles.push('GVBM'); }
-if (isGvcn) { roles.push('Giáo viên chủ nhiệm'); shortRoles.push('GVCN'); }
-if (isTtcm) { roles.push('Tổ trưởng / Tổ phó chuyên môn'); shortRoles.push('TTCM'); }
-if (isBgh) { roles.push('Ban Giám hiệu'); shortRoles.push('BGH'); }
-if (isAdmin) { roles.push('Admin trường'); shortRoles.push('Admin'); }
+if (finalGvbm) { roles.push('Giáo viên bộ môn'); shortRoles.push('GVBM'); }
+if (finalGvcn) { roles.push('Giáo viên chủ nhiệm'); shortRoles.push('GVCN'); }
+if (finalTtcm) { roles.push('Tổ trưởng / Tổ phó chuyên môn'); shortRoles.push('TTCM'); }
+if (finalBgh) { roles.push('Ban Giám hiệu'); shortRoles.push('BGH'); }
+if (finalAdmin) { roles.push('Admin trường'); shortRoles.push('Admin'); }
+if (roles.length === 0 && (ctx.userId || gvId)) {
+  roles.push('Giáo viên / Cán bộ');
+  shortRoles.push('GV');
+}
 
 let recommendedTier = 'free';
 if (isAdmin || isBgh || isTtcm) recommendedTier = 'bgh';
