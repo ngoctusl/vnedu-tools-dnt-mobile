@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -505,10 +506,28 @@ class HoSoGiaoDucService {
 
   // ---------------- JS Runner helper ----------------
 
+  static final Map<String, Future<Map<String, dynamic>>> _inFlightReads = {};
+  static DateTime? _lastCredsCheckAt;
+
+  static void clearSessionCache() {
+    _inFlightReads.clear();
+    _lastCredsCheckAt = null;
+  }
+
+  static bool _isReadOnlyBody(String bodyJs) {
+    final upper = bodyJs.toUpperCase();
+    return !upper.contains("'POST'") &&
+        !upper.contains('"POST"') &&
+        !upper.contains('MUTATION: TRUE');
+  }
+
   static Future<Map<String, dynamic>> _runJs(
     InAppWebViewController? controller,
     String bodyJs, {
     Map<String, dynamic> args = const {},
+    Duration timeout = const Duration(seconds: 22),
+    bool? allowRetry,
+    String? dedupeKey,
   }) async {
     if (controller == null) {
       return {
@@ -516,12 +535,35 @@ class HoSoGiaoDucService {
         'error': 'Chưa kết nối phiên vnEdu. Hãy mở tab vnEdu để tự động đăng nhập.',
       };
     }
-    try {
-      await VnEduV2ApiService.checkKySoCredentials(controller);
-    } catch (_) {}
-    try {
-      final res = await controller.callAsyncJavaScript(
-        functionBody: '''
+
+    final isRead = _isReadOnlyBody(bodyJs);
+    final canRetry = allowRetry ?? isRead;
+    final String? effectiveDedupeKey =
+        dedupeKey ?? (isRead ? '${bodyJs.hashCode}:${jsonEncode(args)}' : null);
+
+    if (effectiveDedupeKey != null &&
+        _inFlightReads.containsKey(effectiveDedupeKey)) {
+      return _inFlightReads[effectiveDedupeKey]!;
+    }
+
+    Future<Map<String, dynamic>> runWithRetry() async {
+      // Cache kiểm tra chứng thư ký số 60 giây để tránh gọi thừa IPC mỗi lần mở thư mục
+      final now = DateTime.now();
+      if (_lastCredsCheckAt == null ||
+          now.difference(_lastCredsCheckAt!) > const Duration(seconds: 60)) {
+        try {
+          await VnEduV2ApiService.checkKySoCredentials(controller)
+              .timeout(const Duration(seconds: 5));
+          _lastCredsCheckAt = DateTime.now();
+        } catch (_) {}
+      }
+
+      final maxAttempts = canRetry ? 2 : 1;
+      for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          final res = await controller
+              .callAsyncJavaScript(
+                functionBody: '''
 return (async () => {
   try {
     if (typeof window.__v2Call !== 'function') {
@@ -533,22 +575,62 @@ return (async () => {
   }
 })();
 ''',
-        arguments: args,
-      );
-      if (res == null) {
-        return {'ok': false, 'error': 'Không nhận được phản hồi từ phiên vnEdu.'};
+                arguments: args,
+              )
+              .timeout(timeout);
+          if (res == null) {
+            if (attempt < maxAttempts) {
+              await Future<void>.delayed(const Duration(milliseconds: 350));
+              continue;
+            }
+            return {'ok': false, 'error': 'Không nhận được phản hồi từ phiên vnEdu.'};
+          }
+          if (res.error != null && res.error!.trim().isNotEmpty) {
+            return {'ok': false, 'error': res.error!.trim()};
+          }
+          final val = res.value;
+          if (val is Map) {
+            final mapped = Map<String, dynamic>.from(val);
+            if (mapped['ok'] == false &&
+                mapped['transient'] == true &&
+                attempt < maxAttempts) {
+              await Future<void>.delayed(const Duration(milliseconds: 350));
+              continue;
+            }
+            return mapped;
+          }
+          return {'ok': false, 'error': 'Phản hồi dữ liệu không hợp lệ.'};
+        } on TimeoutException {
+          if (attempt < maxAttempts) {
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+            continue;
+          }
+          return {
+            'ok': false,
+            'timeout': true,
+            'error': 'Tải Hồ sơ giáo dục quá thời gian chờ (${timeout.inSeconds}s). Vui lòng thử lại.',
+          };
+        } catch (e) {
+          if (attempt < maxAttempts) {
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+            continue;
+          }
+          return {'ok': false, 'error': 'Lỗi kết nối vnEdu: $e'};
+        }
       }
-      if (res.error != null && res.error!.trim().isNotEmpty) {
-        return {'ok': false, 'error': res.error!.trim()};
-      }
-      final val = res.value;
-      if (val is Map) {
-        return Map<String, dynamic>.from(val);
-      }
-      return {'ok': false, 'error': 'Phản hồi dữ liệu không hợp lệ.'};
-    } catch (e) {
-      return {'ok': false, 'error': 'Lỗi kết nối vnEdu: $e'};
+      return {'ok': false, 'error': 'Không thể kết nối dịch vụ Hồ sơ giáo dục.'};
     }
+
+    final future = runWithRetry();
+    if (effectiveDedupeKey != null) {
+      _inFlightReads[effectiveDedupeKey] = future;
+      future.whenComplete(() {
+        if (_inFlightReads[effectiveDedupeKey] == future) {
+          _inFlightReads.remove(effectiveDedupeKey);
+        }
+      });
+    }
+    return future;
   }
 
   // ---------------- Tree & File APIs (`app.kyso.serv.*`) ----------------

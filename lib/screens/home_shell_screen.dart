@@ -44,6 +44,7 @@ import 'hoso_giaoduc_screen.dart';
 import 'school_info_hub_screen.dart';
 import '../services/vip_feature_gate.dart';
 import '../services/vnedu_v2_api_service.dart';
+import '../services/hoso_giaoduc_service.dart';
 import '../services/app_shared_data_store.dart';
 import 'giao_an_screen.dart';
 import 'khdh_lbg_screen.dart';
@@ -1584,6 +1585,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     _postLessonExactTimer?.cancel();
     _storageReloadDebounce?.cancel();
     _offlineReconnectTimer?.cancel();
+    _webProgressNotifier.dispose();
     super.dispose();
   }
 
@@ -3075,6 +3077,14 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
   }
 
   int _accountSessionEpoch = 0;
+  final Set<int> _visitedTabs = <int>{0, 1};
+
+  Widget _lazyTab(int tabIndex, Widget Function() builder) {
+    if (_currentTab == tabIndex || _visitedTabs.contains(tabIndex)) {
+      return builder();
+    }
+    return const SizedBox.shrink();
+  }
   bool _isAccountDialogShowing = false;
   bool _isSwitchingAccount = false;
   String _accountSwitchStatus = '';
@@ -3216,6 +3226,11 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
 
           // 2. Reset triệt để Singleton & RAM Cache trong AppSharedDataStore
           await AppSharedDataStore.instance.resetAllForAccountSwitch();
+          VnEduV2ApiService.clearDartInflight();
+          HoSoGiaoDucService.clearSessionCache();
+          _visitedTabs
+            ..clear()
+            ..addAll(const <int>{0, 1});
 
           // 3. Xóa bộ nhớ phiên của bridge & reset toàn bộ State trên RAM
           try {
@@ -6681,6 +6696,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
       );
     }
 
+    _visitedTabs.add(_currentTab);
     final themeNow = Theme.of(context);
     final csNow = themeNow.colorScheme;
     final isDark = themeNow.brightness == Brightness.dark;
@@ -7404,7 +7420,9 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             ),
 
             // 6: Lịch báo giảng (quản lý, tạo tuần mới, chỉnh sửa & kiểm tra PPCT)
-            KhdhLbgScreen(
+            _lazyTab(
+              6,
+              () => KhdhLbgScreen(
               data: _dashboardData,
               onSaveLocalEdit: (key, edit) async {
                 await _offlineCache.saveLocalLbgEdit(key, edit);
@@ -7435,6 +7453,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
+            ),
 
             // 7: Tiện ích (gom toàn bộ chức năng mở rộng)
             ValueListenableBuilder<String>(
@@ -7443,21 +7462,29 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
             ),
 
             // 8: Ký số Sổ điểm tổng hợp (SmartCA)
-            KySoSoDiemScreen(
+            _lazyTab(
+              8,
+              () => KySoSoDiemScreen(
               openTrigger: _kySoOpenTrigger,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
               onOpenSdbStats: () => _openAppFeature('sdb', 'Thống kê SĐB'),
             ),
+            ),
 
             // 9: Nhắc nhở hàng ngày (Chuẩn bị đi trường & GVCN)
-            DailyReminderScreen(
+            _lazyTab(
+              9,
+              () => DailyReminderScreen(
               data: _dashboardData,
               bellSettings: _bellSettings,
             ),
+            ),
 
             // 10: Đếm học sinh theo lớp (AI phát hiện người & quét khuôn mặt điểm danh)
-            StudentCountScreen(
+            _lazyTab(
+              10,
+              () => StudentCountScreen(
               data: _dashboardData,
               onSyncAttendanceToDiemDanh: (className, statusByName) {
                 setState(() {
@@ -7472,14 +7499,20 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
                 });
               },
             ),
+            ),
 
             // 11: Nhật ký các tác vụ tự động
-            AutoLogScreen(
+            _lazyTab(
+              11,
+              () => AutoLogScreen(
               refreshTrigger: _autoLogRefreshTrigger,
+            ),
             ),
 
             // 12: Quản lý Giáo án điện tử
-            GiaoAnScreen(
+            _lazyTab(
+              12,
+              () => GiaoAnScreen(
               openTrigger: _giaoAnOpenTrigger,
               initialSubTab: _giaoAnInitialSubTab,
               initialMineFilter: _giaoAnInitialMineFilter,
@@ -7488,78 +7521,111 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
+            ),
 
             // 13: Điểm danh học sinh GVCN
-            DiemDanhScreen(
+            _lazyTab(
+              13,
+              () => DiemDanhScreen(
               openTrigger: _diemDanhOpenTrigger,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
               pendingFaceSync: _pendingFaceAttendanceSync,
               faceSyncTrigger: _faceAttendanceSyncTrigger,
             ),
+            ),
 
             // 14: Lớp & Ảnh học sinh (GVCN + AI ảnh thẻ)
-            LopVaAnhScreen(
+            _lazyTab(
+              14,
+              () => LopVaAnhScreen(
               openTrigger: _lopVaAnhOpenTrigger,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
+            ),
 
             // 15: Sổ điểm giáo viên (Nhập tạm, tự động NX, AI chấm bài, đồng bộ khóa màn hình)
-            SoDiemGvScreen(
+            _lazyTab(
+              15,
+              () => SoDiemGvScreen(
               openTrigger: _soDiemGvOpenTrigger,
               dashboardData: _dashboardData,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
+            ),
 
             // 16: Tìm tiết trống toàn trường (Sáng/Chiều theo LBG & trạng thái nghỉ)
-            FreePeriodsScreen(
+            _lazyTab(
+              16,
+              () => FreePeriodsScreen(
               openTrigger: _freePeriodsOpenTrigger,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
+            ),
 
             // 17: Scan chữ viết tay -> Soạn thảo & Xuất Word (.docx)
-            HandwritingScanScreen(
+            _lazyTab(
+              17,
+              () => HandwritingScanScreen(
               openTrigger: _handwritingScanOpenTrigger,
+            ),
             ),
 
             // 18: Tạo TKB thông minh (tự động xếp, ràng buộc, xuất Excel/PDF/Word)
-            TimetableBuilderScreen(
+            _lazyTab(
+              18,
+              () => TimetableBuilderScreen(
               openTrigger: _tkbBuilderOpenTrigger,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
+            ),
 
             // 19: Lương & Chế độ (Hạng bậc, thâm niên, phụ cấp & nhắc hạn theo luật)
-            SalaryAllowanceScreen(
+            _lazyTab(
+              19,
+              () => SalaryAllowanceScreen(
               openTrigger: _salaryAllowanceOpenTrigger,
               onBridgeCall: _callBridgeAction,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
+            ),
 
             // 20: Báo cáo & Gửi số liệu thông minh (BGH, Tổ CM, GVCN, GVBM + 36 mẫu NĐ 30)
-            ReportBuilderScreen(
+            _lazyTab(
+              20,
+              () => ReportBuilderScreen(
               openTrigger: _reportBuilderOpenTrigger,
               getWebController: () => _bridge.pageController,
             ),
+            ),
 
             // 21: Xếp lịch coi thi thông minh cho Ban Giám hiệu
-            ExamScheduleScreen(
+            _lazyTab(
+              21,
+              () => ExamScheduleScreen(
               openTrigger: _examScheduleOpenTrigger,
+            ),
             ),
 
             // 22: Trung tâm GVBM 2.1 (Thiếu điểm, SLL & Học bạ môn)
-            GvbmHubScreen(
+            _lazyTab(
+              22,
+              () => GvbmHubScreen(
               openTrigger: _gvbmHubOpenTrigger,
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
               onOpenVnEduModule: _openVnEduExtModule,
             ),
+            ),
 
             // 23: Trợ lý GVCN 2.1 (Hạnh kiểm & Học bạ, KT-KL, SLL & Bán trú/Y tế)
-            GvcnHubScreen(
+            _lazyTab(
+              23,
+              () => GvcnHubScreen(
               openTrigger: _gvcnHubOpenTrigger,
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
@@ -7567,9 +7633,12 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               onOpenHocBaSllHub: () => _openAppFeature(
                   '__native_hocba_sll_hub', 'Học bạ số & SLL'),
             ),
+            ),
 
             // 24: Điều hành BGH & Tổ CM 2.1 (Giám sát, Tổ CM, Phê duyệt, PCGD/MOET & Khóa sổ)
-            BghDashboardScreen(
+            _lazyTab(
+              24,
+              () => BghDashboardScreen(
               openTrigger: _bghDashboardOpenTrigger,
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
@@ -7577,28 +7646,38 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               onOpenKySoSmartCa: () => _openAppFeature('__native_kyso_sdth', 'Ký số Sổ điểm & Học bạ'),
               onOpenVnEduModule: _openVnEduExtModule,
             ),
+            ),
 
             // 25: Trung tâm Thông tin nhà trường 2.1 (Cổng nhanh ExtJS & Hồ sơ GV - FREE)
-            SchoolInfoHubScreen(
+            _lazyTab(
+              25,
+              () => SchoolInfoHubScreen(
               openTrigger: _schoolInfoHubOpenTrigger,
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
               onOpenVnEduModule: _openVnEduExtModule,
             ),
+            ),
 
             // 26: Trung tâm Học bạ số, SLL Thông minh & Nề nếp – Bán trú (GVCN / BGH)
-            HocBaSllHubScreen(
+            _lazyTab(
+              26,
+              () => HocBaSllHubScreen(
               openTrigger: _hocBaSllHubOpenTrigger,
               getWebController: () => _bridge.pageController,
               onOpenVnEduWeb: _switchBackToVnEduTab,
               onOpenVnEduModule: _openVnEduExtModule,
             ),
+            ),
 
             // 27: Hồ sơ giáo dục & Ký số 100% Native (Cây thư mục, Yêu thích & 4 cơ chế Ký số)
-            HoSoGiaoDucScreen(
+            _lazyTab(
+              27,
+              () => HoSoGiaoDucScreen(
               openTrigger: _hosoGiaoDucOpenTrigger,
               getWebController: () => _bridge.pageController,
               onBridgeCall: _callBridgeAction,
+            ),
             ),
           ],
         ),

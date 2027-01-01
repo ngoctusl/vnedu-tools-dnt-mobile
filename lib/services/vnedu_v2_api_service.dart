@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'app_shared_data_store.dart';
@@ -381,10 +382,26 @@ if (window.__v2CoreVer !== 8) {
 }
 ''';
 
+  static final Map<String, Future<Map<String, dynamic>>> _dartInflight = {};
+
+  static void clearDartInflight() {
+    _dartInflight.clear();
+  }
+
+  static bool _isReadOnlyBody(String bodyJs) {
+    final upper = bodyJs.toUpperCase();
+    return !upper.contains("'POST'") &&
+        !upper.contains('"POST"') &&
+        !upper.contains('MUTATION: TRUE');
+  }
+
   static Future<Map<String, dynamic>> _runJs(
     InAppWebViewController? controller,
     String bodyJs, {
     Map<String, dynamic> args = const {},
+    Duration timeout = const Duration(seconds: 22),
+    bool? allowRetry,
+    String? dedupeKey,
   }) async {
     if (controller == null) {
       return {
@@ -392,51 +409,122 @@ if (window.__v2CoreVer !== 8) {
         'error': 'WebView vnEdu chưa sẵn sàng. Hãy mở tab vnEdu và đăng nhập trước.',
       };
     }
-    try {
-      final url = (await controller.getUrl())?.toString() ?? '';
-      if (!url.toLowerCase().contains('vnedu.vn')) {
-        return {
-          'ok': false,
-          'error': 'Bạn chưa đăng nhập vào hệ thống vnEdu. Hãy mở tab vnEdu trước.',
-        };
-      }
-      // Nạp lõi 1 lần mỗi phiên trang WebView; các lần gọi sau chỉ chạy đoạn bodyJs siêu nhẹ
-      final sharedNamHoc = AppSharedDataStore.instance.appNamHocCode;
-      final coreReady = await controller.evaluateJavascript(
-        source: 'window.__dntSharedNamHoc = ${jsonEncode(sharedNamHoc)}; window.__v2CoreVer === 8',
-      );
-      if (coreReady != true && coreReady?.toString() != 'true') {
-        await controller.evaluateJavascript(source: 'window.__dntSharedNamHoc = ${jsonEncode(sharedNamHoc)};\n$_coreBootstrapJs');
-      }
-      final res = await controller.callAsyncJavaScript(
-        functionBody: bodyJs,
-        arguments: args,
-      );
-      if (res == null) {
-        return {'ok': false, 'error': 'Không nhận được phản hồi từ trang vnEdu.'};
-      }
-      if (res.error != null && res.error!.isNotEmpty) {
-        return {'ok': false, 'error': res.error};
-      }
-      final val = res.value;
-      if (val is Map) {
-        return Map<String, dynamic>.from(jsonDecode(jsonEncode(val)) as Map);
-      }
-      if (val is String && val.trim().startsWith('{')) {
-        return Map<String, dynamic>.from(jsonDecode(val) as Map);
-      }
-      return {'ok': true, 'data': val};
-    } catch (e) {
-      return {'ok': false, 'error': e.toString()};
+
+    final isRead = _isReadOnlyBody(bodyJs);
+    final canRetry = allowRetry ?? isRead;
+    final String? effectiveDedupeKey =
+        dedupeKey ?? (isRead ? '${bodyJs.hashCode}:${jsonEncode(args)}' : null);
+
+    if (effectiveDedupeKey != null &&
+        _dartInflight.containsKey(effectiveDedupeKey)) {
+      return _dartInflight[effectiveDedupeKey]!;
     }
+
+    Future<Map<String, dynamic>> runWithRetry() async {
+      final maxAttempts = canRetry ? 2 : 1;
+      for (int attempt = 1; attempt <= maxAttempts; attempt++) {
+        try {
+          final url = (await controller
+                  .getUrl()
+                  .timeout(const Duration(seconds: 5), onTimeout: () => null))
+              ?.toString() ??
+              '';
+          if (!url.toLowerCase().contains('vnedu.vn')) {
+            return {
+              'ok': false,
+              'error': 'Bạn chưa đăng nhập vào hệ thống vnEdu. Hãy mở tab vnEdu trước.',
+            };
+          }
+          // Nạp lõi 1 lần mỗi phiên trang WebView; các lần gọi sau chỉ chạy đoạn bodyJs siêu nhẹ
+          final sharedNamHoc = AppSharedDataStore.instance.appNamHocCode;
+          final coreReady = await controller
+              .evaluateJavascript(
+                source:
+                    'window.__dntSharedNamHoc = ${jsonEncode(sharedNamHoc)}; window.__v2CoreVer === 8',
+              )
+              .timeout(const Duration(seconds: 6));
+          if (coreReady != true && coreReady?.toString() != 'true') {
+            await controller
+                .evaluateJavascript(
+                  source:
+                      'window.__dntSharedNamHoc = ${jsonEncode(sharedNamHoc)};\n$_coreBootstrapJs',
+                )
+                .timeout(const Duration(seconds: 8));
+          }
+          final res = await controller
+              .callAsyncJavaScript(
+                functionBody: bodyJs,
+                arguments: args,
+              )
+              .timeout(timeout);
+          if (res == null) {
+            if (attempt < maxAttempts) {
+              await Future<void>.delayed(const Duration(milliseconds: 350));
+              continue;
+            }
+            return {'ok': false, 'error': 'Không nhận được phản hồi từ trang vnEdu.'};
+          }
+          if (res.error != null && res.error!.isNotEmpty) {
+            return {'ok': false, 'error': res.error};
+          }
+          final val = res.value;
+          Map<String, dynamic> mapped;
+          if (val is Map) {
+            mapped = Map<String, dynamic>.from(jsonDecode(jsonEncode(val)) as Map);
+          } else if (val is String && val.trim().startsWith('{')) {
+            mapped = Map<String, dynamic>.from(jsonDecode(val) as Map);
+          } else {
+            mapped = {'ok': true, 'data': val};
+          }
+          if (mapped['ok'] == false &&
+              mapped['transient'] == true &&
+              attempt < maxAttempts) {
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+            continue;
+          }
+          return mapped;
+        } on TimeoutException {
+          if (attempt < maxAttempts) {
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+            continue;
+          }
+          return {
+            'ok': false,
+            'timeout': true,
+            'error': 'Kết nối vnEdu quá thời gian chờ (${timeout.inSeconds}s). Vui lòng thử lại.',
+          };
+        } catch (e) {
+          if (attempt < maxAttempts) {
+            await Future<void>.delayed(const Duration(milliseconds: 350));
+            continue;
+          }
+          return {'ok': false, 'error': e.toString()};
+        }
+      }
+      return {'ok': false, 'error': 'Không thể kết nối máy chủ vnEdu.'};
+    }
+
+    final future = runWithRetry();
+    if (effectiveDedupeKey != null) {
+      _dartInflight[effectiveDedupeKey] = future;
+      future.whenComplete(() {
+        if (_dartInflight[effectiveDedupeKey] == future) {
+          _dartInflight.remove(effectiveDedupeKey);
+        }
+      });
+    }
+    return future;
   }
 
   /// Xóa bộ nhớ đệm RAM (khi đổi tài khoản hoặc đăng xuất)
   static Future<void> clearRamCache(InAppWebViewController? controller) async {
+    _dartInflight.clear();
     try {
-      await controller?.evaluateJavascript(
-        source: 'window.__v2ClearRamCache && window.__v2ClearRamCache();',
-      );
+      await controller
+          ?.evaluateJavascript(
+            source: 'window.__v2ClearRamCache && window.__v2ClearRamCache();',
+          )
+          .timeout(const Duration(seconds: 4));
     } catch (_) {}
   }
 
