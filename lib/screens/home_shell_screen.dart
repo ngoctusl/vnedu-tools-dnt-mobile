@@ -3071,6 +3071,168 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
     }
   }
 
+  bool _boundAccountPromptOpen = false;
+
+  /// Kiểm tra ID tài khoản vnEdu vừa đăng nhập so với tài khoản đã gắn trên máy.
+  /// Nếu khác nhau -> hỏi người dùng 2 lựa chọn:
+  /// 1) Đăng nhập lại tài khoản cũ (giữ nguyên dữ liệu hiện có)
+  /// 2) Dùng tài khoản mới & xóa toàn bộ dữ liệu cũ để tránh lẫn thông tin giữa 2 tài khoản
+  Future<bool> _verifyBoundAccountOrPrompt(Map<String, dynamic> roleRes) async {
+    final newUserId = (roleRes['userId'] ??
+            roleRes['uid'] ??
+            roleRes['user_id'] ??
+            roleRes['accountId'] ??
+            '')
+        .toString()
+        .trim();
+    final newUserName = (roleRes['fullName'] ??
+            roleRes['userName'] ??
+            roleRes['name'] ??
+            roleRes['hoTen'] ??
+            '')
+        .toString()
+        .trim();
+    final newUsername =
+        (roleRes['username'] ?? roleRes['user_name'] ?? '').toString().trim();
+
+    if (newUserId.isEmpty) {
+      return true;
+    }
+
+    final bound = await _vault.loadBoundIdentity();
+    final savedId = (bound['userId'] ?? '').trim();
+    final savedName = (bound['userName'] ?? '').trim();
+    final savedUsername = (bound['username'] ?? '').trim();
+
+    // Lần đầu tiên hoặc đúng cùng tài khoản đã lưu
+    if (savedId.isEmpty || savedId == newUserId) {
+      await _vault.saveBoundIdentity(
+        userId: newUserId,
+        userName: newUserName,
+        username: newUsername,
+      );
+      return true;
+    }
+
+    // Khác ID tài khoản đã gắn trên máy -> hiển thị hộp thoại 2 lựa chọn
+    if (_boundAccountPromptOpen || !mounted) {
+      return false;
+    }
+    _boundAccountPromptOpen = true;
+    try {
+      final oldLabel = savedName.isNotEmpty
+          ? '$savedName (ID: $savedId)'
+          : (savedUsername.isNotEmpty
+              ? '$savedUsername (ID: $savedId)'
+              : 'ID: $savedId');
+      final newLabel = newUserName.isNotEmpty
+          ? '$newUserName (ID: $newUserId)'
+          : (newUsername.isNotEmpty
+              ? '$newUsername (ID: $newUserId)'
+              : 'ID: $newUserId');
+
+      final choice = await showDialog<String>(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) {
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.switch_account_rounded, color: Color(0xFFD97706)),
+                SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'Phát hiện tài khoản vnEdu khác',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.w800),
+                  ),
+                ),
+              ],
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Ứng dụng đang lưu dữ liệu của tài khoản khác với tài khoản bạn vừa đăng nhập:',
+                  style: TextStyle(fontSize: 13),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  '• Tài khoản cũ trên máy: $oldLabel',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 4),
+                Text(
+                  '• Tài khoản mới đăng nhập: $newLabel',
+                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  'Vui lòng chọn cách xử lý để tránh sai lệch và lẫn dữ liệu giữa 2 tài khoản:',
+                  style: TextStyle(fontSize: 12.5),
+                ),
+              ],
+            ),
+            actions: [
+              OutlinedButton(
+                onPressed: () => Navigator.pop(ctx, 'old'),
+                child: const Text('1. Đăng nhập tài khoản cũ'),
+              ),
+              FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: const Color(0xFFDC2626),
+                ),
+                onPressed: () => Navigator.pop(ctx, 'new'),
+                child: const Text('2. Dùng tài khoản mới (Xóa dữ liệu cũ)'),
+              ),
+            ],
+          );
+        },
+      );
+
+      if (choice == 'new') {
+        await _vault.wipeAllUserDataForAccountSwitch();
+        await _vault.saveBoundIdentity(
+          userId: newUserId,
+          userName: newUserName,
+          username: newUsername,
+        );
+        if (mounted) {
+          setState(() {
+            _detectedVnEduRoles = null;
+            _hasAutoSyncedThisSession = false;
+            _hasAutoDetectedRolesThisSession = false;
+          });
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text(
+                'Đã xóa toàn bộ dữ liệu tài khoản cũ và chuyển sang tài khoản vnEdu mới.',
+              ),
+              duration: Duration(seconds: 3),
+            ),
+          );
+        }
+        return true;
+      }
+
+      // Mặc định / chọn 1: Quay lại đăng nhập tài khoản cũ, giữ nguyên dữ liệu cũ
+      await _openSsoLogin(clearCookiesFirst: true);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Đã giữ nguyên dữ liệu cũ. Vui lòng đăng nhập lại bằng tài khoản cũ.',
+            ),
+            duration: Duration(seconds: 3),
+          ),
+        );
+      }
+      return false;
+    } finally {
+      _boundAccountPromptOpen = false;
+    }
+  }
+
   Future<Map<String, dynamic>> _detectAndSyncVnEduRoles({
     bool force = false,
     bool showFeedback = false,
