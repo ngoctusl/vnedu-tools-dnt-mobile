@@ -1603,12 +1603,12 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (meta.status === 'ok') {
             lbgSyncSummary.classList.add('ok');
-            lbgSyncSummary.textContent = `✅ LBG HK${meta.hocKy || '1'}: ${meta.assignmentCount || 0} môn/khối (${meta.totalRawRows || 0} dòng gốc, ${meta.format || ''}) — Bấm xem`;
+            const _hkDisp1 = String(meta.hocKy || 'ALL').toUpperCase() === 'ALL' ? 'Cả năm' : `HK${meta.hocKy}`; lbgSyncSummary.textContent = `✅ LBG ${_hkDisp1}: ${meta.assignmentCount || 0} môn/khối (${meta.totalRawRows || 0} dòng gốc, ${meta.format || ''}) — Bấm xem`;
             return;
         }
         if (meta.status === 'empty') {
             lbgSyncSummary.classList.add('warn');
-            lbgSyncSummary.textContent = `⚠️ LBG HK${meta.hocKy || '1'}: 0 phân công (${meta.totalRawRows || 0} dòng gốc) — Bấm xem chi tiết`;
+            const _hkDisp2 = String(meta.hocKy || 'ALL').toUpperCase() === 'ALL' ? 'Cả năm' : `HK${meta.hocKy}`; lbgSyncSummary.textContent = `⚠️ LBG ${_hkDisp2}: 0 phân công (${meta.totalRawRows || 0} dòng gốc) — Bấm xem chi tiết`;
             return;
         }
         lbgSyncSummary.classList.add('err');
@@ -1624,7 +1624,7 @@ document.addEventListener('DOMContentLoaded', () => {
             lbgModalParsedBody.innerHTML = '<tr><td colspan="5" style="text-align:center;color:#94a3b8;">Trống</td></tr>';
             lbgModalRawBody.innerHTML = '<tr><td style="text-align:center;color:#94a3b8;">Trống</td></tr>';
         } else {
-            lbgModalTitle.textContent = `📅 Chi tiết Lịch báo giảng HK${m.hocKy || '1'} (${m.updatedAt || ''})`;
+            const _hkDisp3 = String(m.hocKy || 'ALL').toUpperCase() === 'ALL' ? 'Cả năm' : `HK${m.hocKy}`; lbgModalTitle.textContent = `📅 Chi tiết Lịch báo giảng ${_hkDisp3} (${m.updatedAt || ''})`;
             lbgModalMeta.innerHTML =
                 `<b>Trạng thái:</b> ${escHtmlLbg(m.message || m.status)}<br>` +
                 `<b>ID GV:</b> <code>${escHtmlLbg(m.gvId || '—')}</code> | <b>Năm học:</b> ${escHtmlLbg(m.year || '—')} | ` +
@@ -3935,7 +3935,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 showToast('✅ Không có lỗi nhảy tiết nào để copy!');
                 return;
             }
-            const lines = [`BÁO CÁO KIỂM TRA NHẢY TIẾT LBG (HK${cachedKhdhData.hocKy || '1'})`];
+            const _hkDisp4 = String(cachedKhdhData.hocKy || 'ALL').toUpperCase() === 'ALL' ? 'Cả năm' : `HK${cachedKhdhData.hocKy}`; const lines = [`BÁO CÁO KIỂM TRA NHẢY TIẾT LBG (${_hkDisp4})`];
             errGroups.forEach(g => {
                 lines.push(`\n• ${g.lop} - ${g.label} (${g.issues.length} lỗi):`);
                 g.issues.forEach(it => lines.push(`  - ${it.text}`));

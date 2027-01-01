@@ -68,14 +68,19 @@ class AppSharedDataStore extends ChangeNotifier {
   String truongId = '';
   String detectedSchoolName = '';
   String namHoc = '';
-  int _hocKy = 1; // 1 hoặc 2
+  static int _defaultHocKyForNow() {
+    final m = DateTime.now().month;
+    return (m >= 1 && m <= 6) ? 2 : 1;
+  }
+
+  int _hocKy = _defaultHocKyForNow(); // 1 hoặc 2
   int _capHoc = 2; // 1: Tiểu học, 2: THCS, 3: THPT
   bool _hocKyUserLocked = false;
   bool _capHocUserLocked = false;
   bool _namHocUserLocked = false;
   final Set<String> _cachedYears = <String>{};
-  int _tuTuan = 1;
-  int _denTuan = 18;
+  int _tuTuan = _defaultHocKyForNow() == 2 ? 19 : 1;
+  int _denTuan = _defaultHocKyForNow() == 2 ? 35 : 18;
 
   // ── 2. Hồ sơ Giáo viên & Vai trò (RAM) ──
   String userId = '';
@@ -169,14 +174,14 @@ class AppSharedDataStore extends ChangeNotifier {
     truongId = '';
     detectedSchoolName = '';
     namHoc = '';
-    _hocKy = 1;
+    _hocKy = _defaultHocKyForNow();
     _capHoc = 2;
     _hocKyUserLocked = false;
     _capHocUserLocked = false;
     _namHocUserLocked = false;
     _cachedYears.clear();
-    _tuTuan = 1;
-    _denTuan = 18;
+    _tuTuan = _hocKy == 2 ? 19 : 1;
+    _denTuan = _hocKy == 2 ? 35 : 18;
 
     userId = '';
     gvId = '';

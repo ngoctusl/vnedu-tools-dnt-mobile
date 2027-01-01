@@ -169,6 +169,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   bool _showAllProgressGroups = false;
   bool _autoCreateWeekend = false;
   bool _busy = false;
+  List<Map<String, dynamic>> _officialWeeks = const [];
   final TextEditingController _searchCtrl = TextEditingController();
 
   @override
@@ -176,6 +177,25 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
     super.initState();
     _syncDefaultWeek();
     _loadAutoCreatePref();
+    _loadOfficialWeeksSilent();
+  }
+
+  Future<void> _loadOfficialWeeksSilent() async {
+    if (widget.onBridgeCall == null) return;
+    try {
+      final res = await widget.onBridgeCall!('MOBILE_LBG_GET_WEEKS', {});
+      if (!mounted) return;
+      if (res['ok'] == true && res['weeks'] is List) {
+        final list = (res['weeks'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .where((e) => ((e['tuan'] as num?)?.toInt() ?? 0) > 0)
+            .toList();
+        if (list.isNotEmpty) {
+          setState(() => _officialWeeks = list);
+        }
+      }
+    } catch (_) {}
   }
 
   @override
@@ -235,11 +255,50 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
         weeks.isNotEmpty &&
         _selectedWeek == oldWeeks.last &&
         weeks.last != oldWeeks.last;
+    final selectable = _selectableWeeks;
     if (_selectedWeek.isEmpty ||
         hadNewerWeekAdded ||
-        (_selectedWeek != 'ALL' && !weeks.contains(_selectedWeek))) {
+        (_selectedWeek != 'ALL' && !selectable.contains(_selectedWeek))) {
       _syncDefaultWeek();
     }
+  }
+
+  List<String> get _selectableWeeks {
+    final lessonWeeks = _availableWeeks;
+    final keyByNum = <int, String>{};
+    int maxNum = 35;
+    for (final w in lessonWeeks) {
+      final n = _weekNum(w);
+      if (n > 0) {
+        keyByNum[n] = w;
+        if (n + 1 > maxNum) maxNum = n + 1;
+      }
+    }
+    for (final ow in _officialWeeks) {
+      final n = (ow['tuan'] as num?)?.toInt() ?? 0;
+      if (n > 0) {
+        keyByNum.putIfAbsent(n, () => '$n');
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    for (int n = 1; n <= maxNum; n++) {
+      keyByNum.putIfAbsent(n, () => '$n');
+    }
+    final nums = keyByNum.keys.toList()..sort();
+    return nums.map((n) => keyByNum[n]!).toList();
+  }
+
+  bool _weekHasLessons(String weekKey) {
+    final n = _weekNum(weekKey);
+    if (n <= 0) return false;
+    return widget.data.lessons.any((l) => _weekNum(l.weekKey) == n);
+  }
+
+  void _selectWeekByNum(int targetWeekNum) {
+    final match = _selectableWeeks.where((w) => _weekNum(w) == targetWeekNum);
+    setState(() {
+      _selectedWeek = match.isNotEmpty ? match.first : '$targetWeekNum';
+    });
   }
 
   List<String> get _availableWeeks {
@@ -344,7 +403,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   }
 
   void _stepWeek(int delta) {
-    final weeks = _availableWeeks;
+    final weeks = _selectableWeeks;
     if (weeks.isEmpty) return;
     if (_selectedWeek == 'ALL') {
       setState(() => _selectedWeek = delta > 0 ? weeks.first : weeks.last);
@@ -866,11 +925,13 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   }
 
   // ==================== TẠO LBG TUẦN MỚI (THEO TUẦN CŨ / TKB VNEDU) ====================
-  Future<void> _openCreateWeekSheet() async {
+  Future<void> _openCreateWeekSheet({int? initialTargetWeek}) async {
     final weeks = _availableWeeks;
     final defaultSourceWeek = weeks.isNotEmpty ? weeks.last : '';
     final defaultSourceNum = _weekNum(defaultSourceWeek);
-    int targetWeekNum = defaultSourceNum > 0 ? defaultSourceNum + 1 : 1;
+    int targetWeekNum = (initialTargetWeek != null && initialTargetWeek > 0)
+        ? initialTargetWeek
+        : (defaultSourceNum > 0 ? defaultSourceNum + 1 : 1);
     String sourceWeekKey = defaultSourceWeek;
     bool autoIncrementPpct = true;
     bool skipNghi = true;
@@ -878,7 +939,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
     bool loadingWeeks = false;
     bool loadingPpct = false;
     bool submitting = false;
-    List<Map<String, dynamic>> vnEduWeeks = [];
+    List<Map<String, dynamic>> vnEduWeeks = List<Map<String, dynamic>>.from(_officialWeeks);
 
     List<LessonEntry> previewLessons = sourceWeekKey.isNotEmpty
         ? buildNextWeekLessonsFromOld(
@@ -963,7 +1024,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
             }
             final res = await widget.onBridgeCall!(
               'MOBILE_LBG_LOOKUP_PPCT_BATCH',
-              {'tuan': _weekNum(sourceWeekKey), 'items': items},
+              {'tuan': targetWeekNum, 'items': items},
             );
             if (!ctx.mounted) return;
             int filled = 0;
@@ -1332,39 +1393,45 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                 ),
                               )
                             else
-                              DropdownButtonFormField<int>(
-                                value: targetWeekNum.clamp(1, 38),
-                                isExpanded: true,
-                                decoration: const InputDecoration(
-                                  labelText: 'Chọn tuần cần tạo trên vnEdu',
-                                ),
-                                items: (vnEduWeeks.isNotEmpty
-                                        ? vnEduWeeks.map((w) {
-                                            final n =
-                                                (w['tuan'] as num?)?.toInt() ??
-                                                    1;
-                                            final range = (w['tu_ngay'] ?? '')
-                                                    .toString()
-                                                    .isNotEmpty
-                                                ? ' (${w['tu_ngay']} - ${w['den_ngay']})'
-                                                : '';
-                                            return DropdownMenuItem(
-                                              value: n,
-                                              child: Text('Tuần $n$range'),
-                                            );
-                                          }).toList()
-                                        : List.generate(38, (i) => i + 1)
-                                            .map((n) => DropdownMenuItem(
-                                                  value: n,
-                                                  child: Text('Tuần $n'),
-                                                ))
-                                            .toList()),
-                                onChanged: (v) {
-                                  if (v != null) {
-                                    setModalState(() => targetWeekNum = v);
+                              Builder(
+                                builder: (_) {
+                                  final byNum = <int, String>{};
+                                  for (final w in vnEduWeeks) {
+                                    final n = (w['tuan'] as num?)?.toInt() ?? 0;
+                                    if (n <= 0) continue;
+                                    final range = (w['tu_ngay'] ?? '').toString().isNotEmpty
+                                        ? ' (${w['tu_ngay']} - ${w['den_ngay']})'
+                                        : '';
+                                    byNum.putIfAbsent(n, () => 'Tuần $n$range');
                                   }
+                                  for (int n = 1; n <= 38; n++) {
+                                    byNum.putIfAbsent(n, () => 'Tuần $n');
+                                  }
+                                  final sortedNums = byNum.keys.toList()..sort();
+                                  final safeVal = byNum.containsKey(targetWeekNum)
+                                      ? targetWeekNum
+                                      : sortedNums.first;
+                                  return DropdownButtonFormField<int>(
+                                    value: safeVal,
+                                    isExpanded: true,
+                                    decoration: const InputDecoration(
+                                      labelText: 'Chọn tuần cần tạo trên vnEdu',
+                                    ),
+                                    items: sortedNums
+                                        .map((n) => DropdownMenuItem(
+                                              value: n,
+                                              child: Text(byNum[n]!),
+                                            ))
+                                        .toList(),
+                                    onChanged: (v) {
+                                      if (v != null) {
+                                        setModalState(() => targetWeekNum = v);
+                                      }
+                                    },
+                                  );
                                 },
                               ),
+
                           ],
                         ),
                 ),
@@ -1393,8 +1460,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                               'Đã tạo ${previewLessons.length} tiết trên máy.',
                                         );
                                         if (ctx.mounted) Navigator.pop(ctx);
-                                        setState(() =>
-                                            _selectedWeek = '$targetWeekNum');
+                                        _selectWeekByNum(targetWeekNum);
                                         AppSharedDataStore.instance.markDirty(SharedDataDomain.lbg);
                                         _snack(
                                             'Đã lưu LBG Tuần $targetWeekNum (${previewLessons.length} tiết) vào app!');
@@ -1461,8 +1527,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                           status: logStatus,
                                         );
                                         if (ctx.mounted) Navigator.pop(ctx);
-                                        setState(() =>
-                                            _selectedWeek = '$targetWeekNum');
+                                        _selectWeekByNum(targetWeekNum);
                                         _snack(statusMsg);
                                       },
                                 icon: submitting
@@ -1508,8 +1573,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                               'Đã tạo LBG Tuần $targetWeekNum thành công!')
                                           .toString());
                                       await widget.onSyncLbgFromWeb();
-                                      setState(() =>
-                                          _selectedWeek = '$targetWeekNum');
+                                      _selectWeekByNum(targetWeekNum);
                                     } else {
                                       setModalState(() => submitting = false);
                                       _snack(
@@ -1824,7 +1888,8 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     final isDark = Theme.of(context).brightness == Brightness.dark;
-    final weeks = _availableWeeks;
+    final lessonWeeks = _availableWeeks;
+    final weeks = _selectableWeeks;
 
     final classes = widget.data.lessons
         .map((l) => l.lop)
@@ -1843,11 +1908,14 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
     final currentWeekValue =
         (_selectedWeek == 'ALL' || weeks.contains(_selectedWeek))
             ? _selectedWeek
-            : (weeks.isNotEmpty ? weeks.last : 'ALL');
+            : (lessonWeeks.isNotEmpty
+                ? lessonWeeks.last
+                : (weeks.isNotEmpty ? weeks.first : 'ALL'));
 
     final query = _searchCtrl.text.trim().toLowerCase();
+    final currentWeekNum = _weekNum(currentWeekValue);
     final filtered = widget.data.lessons.where((l) {
-      if (currentWeekValue != 'ALL' && l.weekKey != currentWeekValue) {
+      if (currentWeekValue != 'ALL' && _weekNum(l.weekKey) != currentWeekNum) {
         return false;
       }
       if (_selectedClass != 'ALL' && l.lop != _selectedClass) return false;
@@ -1911,10 +1979,22 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                         const DropdownMenuItem(
                             value: 'ALL', child: Text('Tất cả tuần')),
                         ...weeks.map(
-                          (w) => DropdownMenuItem(
-                            value: w,
-                            child: Text('Tuần ${_weekNum(w)}'),
-                          ),
+                          (w) {
+                            final hasData = _weekHasLessons(w);
+                            return DropdownMenuItem(
+                              value: w,
+                              child: Text(
+                                hasData
+                                    ? 'Tuần ${_weekNum(w)}'
+                                    : 'Tuần ${_weekNum(w)} (Chưa tạo)',
+                                style: hasData
+                                    ? null
+                                    : TextStyle(
+                                        color: cs.onSurfaceVariant,
+                                      ),
+                              ),
+                            );
+                          },
                         ),
                       ],
                       onChanged: (v) =>
@@ -2577,13 +2657,65 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
               ? Center(
                   child: Padding(
                     padding: const EdgeInsets.all(24),
-                    child: Text(
-                      widget.data.lessons.isEmpty
-                          ? 'Chưa có dữ liệu Lịch báo giảng offline.\nHãy đăng nhập vnEdu và bấm nút Đồng bộ ở góc trên.'
-                          : 'Không có tiết học nào khớp bộ lọc.',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(color: cs.onSurfaceVariant),
-                    ),
+                    child: (currentWeekValue != 'ALL' && !_weekHasLessons(currentWeekValue))
+                        ? Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                Icons.event_note_rounded,
+                                size: 42,
+                                color: cs.primary.withValues(alpha: 0.75),
+                              ),
+                              const SizedBox(height: 10),
+                              Text(
+                                'Tuần $currentWeekNum chưa có Lịch báo giảng',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 15,
+                                  fontWeight: FontWeight.w700,
+                                  color: cs.onSurface,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              Text(
+                                'Bạn có thể tạo ngay Tuần $currentWeekNum từ tuần cũ / TKB vnEdu hoặc đồng bộ lại từ vnEdu.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  fontSize: 12.5,
+                                  color: cs.onSurfaceVariant,
+                                ),
+                              ),
+                              const SizedBox(height: 14),
+                              Wrap(
+                                spacing: 8,
+                                runSpacing: 8,
+                                alignment: WrapAlignment.center,
+                                children: [
+                                  FilledButton.icon(
+                                    onPressed: _busy
+                                        ? null
+                                        : () => _openCreateWeekSheet(
+                                              initialTargetWeek: currentWeekNum,
+                                            ),
+                                    icon: const Icon(Icons.add_circle_outline_rounded, size: 18),
+                                    label: Text('Tạo LBG Tuần $currentWeekNum'),
+                                  ),
+                                  OutlinedButton.icon(
+                                    onPressed: _busy ? null : widget.onSyncLbgFromWeb,
+                                    icon: const Icon(Icons.sync_rounded, size: 18),
+                                    label: const Text('Đồng bộ từ vnEdu'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          )
+                        : Text(
+                            widget.data.lessons.isEmpty
+                                ? 'Chưa có dữ liệu Lịch báo giảng offline.\nHãy đăng nhập vnEdu và bấm nút Đồng bộ ở góc trên.'
+                                : 'Không có tiết học nào khớp bộ lọc.',
+                            textAlign: TextAlign.center,
+                            style: TextStyle(color: cs.onSurfaceVariant),
+                          ),
                   ),
                 )
               : ListView.builder(
