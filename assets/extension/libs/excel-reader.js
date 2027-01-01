@@ -1036,7 +1036,7 @@
         return uniq.length;
     }
 
-    function analyzeLbgLessons(lessons, hocKy = '1', minConsecutiveWeeks = 2, schoolRefLessons = null, signedRefLessons = null) {
+    function analyzeLbgLessons(lessons, hocKy = 'ALL', minConsecutiveWeeks = 2, schoolRefLessons = null, signedRefLessons = null) {
         const minWeeks = Math.max(1, parseInt(minConsecutiveWeeks, 10) || 2);
         const makeGroupKey = (ls) => `${normalizeHeader(ls.mon)}||${normalizeHeader(ls.phanMon)}||${(ls.lop || '').toUpperCase()}`;
         const makeLooseKey = (ls) => `${normalizeHeader(ls.mon)}||${(ls.lop || '').toUpperCase()}`;

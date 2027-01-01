@@ -827,7 +827,7 @@ return {
     String? namHocOverride,
     bool force = false,
     int page = 1,
-    int limit = 100,
+    int limit = 500,
   }) async {
     final effectiveNamHoc = resolveAppNamHoc(override: namHocOverride);
     final res = await _runJs(
@@ -901,7 +901,7 @@ const r = await window.__v2Call('app.kyso.serv.file.getListFileDaXoa', {
   nam_hoc: year,
   page: 1,
   start: 0,
-  limit: 100,
+  limit: 500,
 }, 'GET', 12000, { force: !!force, ttlMs: 30000 });
 const rows = window.__v2ExtractList ? window.__v2ExtractList(r) : [];
 return {

@@ -39,7 +39,7 @@ class BghDashboardScreen extends StatefulWidget {
 class _BghDashboardScreenState extends State<BghDashboardScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
-  int _hocKy = 1;
+  int _hocKy = AppSharedDataStore.instance.hocKy;
   int _capHoc = 2; // 1: Tiểu học, 2: THCS, 3: THPT
   bool _loading = false;
   int _seenDomainVer = -1;

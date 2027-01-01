@@ -642,7 +642,7 @@
                     my_user_id: uid,
                     app_nam_hoc: year,
                     my_token: token,
-                    cap_hoc: '2',
+                    cap_hoc: String(window.__dntSharedCapHoc || info?.capHoc || latestLoginInfoFromPage?.capHoc || '2'),
                     tuan_hoc: '1',
                     diem_truong_id: '0',
                     page: '1',
@@ -2626,7 +2626,7 @@
                     folder_id: folderId,
                     page: '1',
                     start: '0',
-                    limit: '50'
+                    limit: '500'
                 });
                 const fResp = await fetch(`${origin}/v5/?${fQs.toString()}`, {
                     method: 'GET',
@@ -2725,7 +2725,7 @@
                 folder_id: folderId,
                 page: '1',
                 start: '0',
-                limit: '50'
+                limit: '500'
             });
             const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
                 method: 'GET',
@@ -4384,7 +4384,7 @@
                                 type: 'html',
                                 mau: '2',
                                 orient: 'true',
-                                cap_hoc: '2',
+                                cap_hoc: String(window.__dntSharedCapHoc || latestLoginInfoFromPage?.capHoc || '2'),
                                 diem_truong_id: '0',
                                 khoi: '0',
                                 lop_id: '0',
@@ -6493,7 +6493,7 @@
                 const body = new URLSearchParams({
                     my_token: token, my_user_id: String(uid), app_nam_hoc: year,
                     winId: '1', type: 'html', mau: '1', orient: 'true',
-                    cap_hoc: '2', diem_truong_id: '0', khoi: '0', lop_id: '0', tuan_hoc: wStr
+                    cap_hoc: String(window.__dntSharedCapHoc || latestLoginInfoFromPage?.capHoc || '2'), diem_truong_id: '0', khoi: '0', lop_id: '0', tuan_hoc: wStr
                 });
                 const resp = await fetch(url, {
                     method: 'POST', credentials: 'include',
@@ -6675,7 +6675,7 @@
                 type: 'html',
                 mau: '1',
                 orient: 'true',
-                cap_hoc: '2',
+                cap_hoc: String(window.__dntSharedCapHoc || latestLoginInfoFromPage?.capHoc || '2'),
                 diem_truong_id: '0',
                 khoi: '0',
                 lop_id: '0',

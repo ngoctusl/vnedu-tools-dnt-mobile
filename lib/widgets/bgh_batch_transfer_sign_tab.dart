@@ -100,7 +100,7 @@ class _BghBatchTransferSignTabState extends State<BghBatchTransferSignTab>
 
   // 0 = Tất cả cấp (trường liên cấp), 1 = Tiểu học, 2 = THCS, 3 = THPT
   int _selectedCapHoc = 2;
-  int _hocKy = 1;
+  int _hocKy = AppSharedDataStore.instance.hocKy;
   int _selectedTuan = 1;
 
   bool _loading = false;

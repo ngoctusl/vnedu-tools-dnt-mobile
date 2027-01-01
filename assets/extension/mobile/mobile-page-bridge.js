@@ -604,7 +604,7 @@
         query: q,
         page: '1',
         start: '0',
-        limit: '30',
+        limit: '200',
       });
       const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
         credentials: 'include',
@@ -1515,7 +1515,7 @@
       lop_hoc_id: lopHocId,
       page: '1',
       start: '0',
-      limit: '50',
+      limit: '500',
     });
     const resp = await fetch(`${origin}/v5/?${qs.toString()}`, {
       credentials: 'include',
@@ -3135,7 +3135,7 @@
       my_token: ctx.token,
       my_user_id: String(ctx.uid || ''),
       app_nam_hoc: ctx.year,
-      khoi_hoc: khoiHoc || '7',
+      khoi_hoc: khoiHoc || (String(item?.lop || '').trim().match(/^(\d{1,2})/) || [])[1] || '7',
       lop_hoc_id: lopId,
       mon_hoc_id: monId,
       phan_mon_id: phanMonId || '0',
@@ -4205,8 +4205,8 @@
     const auth = await getAuthContext();
     if (!auth.token) return { ok: false, error: 'Chưa đăng nhập vnEdu.' };
     const [mineRes, tbmReviewRes] = await Promise.all([
-      gadtList({ mode: 'mine', limit: 150 }).catch(() => ({ ok: false, items: [] })),
-      gadtGet('edu.gadt.dsToBoMonQuyenKiemTra', { page: 1, start: 0, limit: 50 }).catch(() => null),
+      gadtList({ mode: 'mine', limit: 500 }).catch((e) => ({ ok: false, items: [], error: String(e?.message || e) })),
+      gadtGet('edu.gadt.dsToBoMonQuyenKiemTra', { page: 1, start: 0, limit: 200 }).catch((e) => ({ ok: false, error: String(e?.message || e) })),
     ]);
     const mine = (mineRes && mineRes.items) || [];
     let draftCount = 0;
@@ -4268,8 +4268,8 @@
             mode: 'review',
             to_chuyen_mon: tbm.id,
             status: 3,
-            limit: 100,
-          }).catch(() => ({ ok: false, items: [] }))
+            limit: 500,
+          }).catch((e) => ({ ok: false, items: [], error: String(e?.message || e) }))
         )
       );
       for (const r of revList) collectReviewItems(r && r.items);
@@ -4277,8 +4277,8 @@
       const revRes = await gadtList({
         mode: 'review',
         status: 3,
-        limit: 100,
-      }).catch(() => ({ ok: false, items: [] }));
+        limit: 500,
+      }).catch((e) => ({ ok: false, items: [], error: String(e?.message || e) }));
       collectReviewItems(revRes && revRes.items);
     }
     return {

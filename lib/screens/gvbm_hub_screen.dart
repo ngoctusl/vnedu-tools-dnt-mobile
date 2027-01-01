@@ -30,7 +30,7 @@ class GvbmHubScreen extends StatefulWidget {
 class _GvbmHubScreenState extends State<GvbmHubScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
-  int _hocKy = 1;
+  int _hocKy = AppSharedDataStore.instance.hocKy;
   bool _loadingAudit = false;
   int _seenDomainVer = -1;
   int _currentDomainVer() {

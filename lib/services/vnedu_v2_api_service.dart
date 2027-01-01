@@ -873,7 +873,7 @@ if (!hasRealProfileFields(profileObj)) {
 // 3) Fallback sang danh sách GV Tổ bộ môn (edu.gadt.dsGiaoVienTbm)
 if (!hasRealProfileFields(profileObj)) {
   try {
-    const tbmRes = await window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: 1, cap_hoc: ctx.capHoc || 2, gv_id: gvId, start: 0, limit: 200 }, 'GET', 9000, callOpts);
+    const tbmRes = await window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: Number(hocKy) || 1, cap_hoc: ctx.capHoc || 2, gv_id: gvId, start: 0, limit: 500 }, 'GET', 9000, callOpts);
     const matched = matchTeacherInList(window.__v2ExtractList(tbmRes));
     if (matched) profileObj = matched;
   } catch (_) {}
@@ -893,7 +893,7 @@ return {
   error: hasRealProfileFields(profileObj) ? '' : (hsRes.error || ''),
 };
 ''',
-      args: {'force': force},
+      args: {'force': force, 'hocKy': AppSharedDataStore.instance.hocKy},
     );
   }
 
@@ -913,9 +913,9 @@ const opts = { force: !!force, ttlMs: 60000 };
 const ch = String(capHoc || ctx.capHoc || '2');
 const [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes] = await window.__v2Pool([
   () => window.__v2Call('edu.giao_vien.getLopMonDay', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
-  () => window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSThieuDiemHocSinh', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 500 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 500 }, 'GET', 7000, opts),
+  () => window.__v2Call('app.kyso.hocba.serv.hoc_ba_dien_tu.danhSachKyMonPhu', { gv_id: gvId, hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 500 }, 'GET', 7000, opts),
   () => window.__v2Call('edu.khcn.checkRole', { gv_id: gvId }, 'GET', 5000, opts),
 ], 4);
 const expired = [lopMonRes, thieuHsRes, gsGvRes, hbMonRes, khcnRoleRes].find(r => r && r.sessionExpired);
@@ -924,10 +924,10 @@ return {
   ok: true,
   hocKy,
   namHoc: ctx.namHoc,
-  lopMon: window.__v2ExtractList(lopMonRes).slice(0, 40),
-  thieuDiemHs: window.__v2ExtractList(thieuHsRes).slice(0, 60),
-  gsDiemGv: window.__v2ExtractList(gsGvRes).slice(0, 40),
-  hocBaMonPhu: window.__v2ExtractList(hbMonRes).slice(0, 50),
+  lopMon: window.__v2ExtractList(lopMonRes).slice(0, 200),
+  thieuDiemHs: window.__v2ExtractList(thieuHsRes).slice(0, 500),
+  gsDiemGv: window.__v2ExtractList(gsGvRes).slice(0, 250),
+  hocBaMonPhu: window.__v2ExtractList(hbMonRes).slice(0, 300),
   khcnRole: khcnRoleRes.data,
 };
 ''',
@@ -1068,11 +1068,11 @@ const [
   tkDiemRes, gsGvRes, gaHtRes, gaTtRes, dsGvTbmRes,
   lbgToRes, scnRes, pcgdRes, tt25Res, kcRes
 ] = await window.__v2Pool([
-  () => window.__v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.so_diem_report.getTkTinhHinhNhapDiem', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, start: 0, limit: 500 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.so_diem_report.getGSDiemGV', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, start: 0, limit: 500 }, 'GET', 7000, opts),
   () => window.__v2Call('edu.gadt.tongquanht', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, tu_tuan: fromW, den_tuan: toW }, 'GET', 7000, opts),
   () => window.__v2Call('edu.gadt.tongquantt', { hoc_ky: hocKy, cap_hoc: ch, cap_hoc_id: ch, tu_tuan: fromW, den_tuan: toW, gv_id: gvId }, 'GET', 7000, opts),
-  () => window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, cap_hoc: ch, gv_id: gvId, start: 0, limit: 100 }, 'GET', 7000, opts),
+  () => window.__v2Call('edu.gadt.dsGiaoVienTbm', { hoc_ky: hocKy, cap_hoc: ch, gv_id: gvId, start: 0, limit: 500 }, 'GET', 7000, opts),
   () => window.__v2Call('edu.lich_bao_giang.getListGvUyQuyenByTo', { gv_id: gvId, cap_hoc: ch }, 'GET', 7000, opts),
   () => window.__v2Call('edu.emis.getPheDuyetSochunhiem', { hoc_ky: hocKy, cap_hoc: ch, start: 0, limit: 60 }, 'GET', 7000, opts),
   () => window.__v2Call('edu.pcgd.getList', { cap_hoc: ch, start: 0, limit: 60 }, 'GET', 7000, opts),
@@ -1083,14 +1083,14 @@ const expired = [tkDiemRes, gsGvRes, gaHtRes, gaTtRes, dsGvTbmRes, lbgToRes, scn
 if (expired) return { ok: false, sessionExpired: true, error: expired.error };
 return {
   ok: true, hocKy,
-  tkNhapDiem: window.__v2ExtractList(tkDiemRes).slice(0, 60),
-  gsDiemGv: window.__v2ExtractList(gsGvRes).slice(0, 60),
+  tkNhapDiem: window.__v2ExtractList(tkDiemRes).slice(0, 300),
+  gsDiemGv: window.__v2ExtractList(gsGvRes).slice(0, 300),
   gadtHt: gaHtRes.data,
-  tongQuanTt: window.__v2ExtractList(gaTtRes).slice(0, 50),
-  dsGvTbm: window.__v2ExtractList(dsGvTbmRes).slice(0, 50),
-  lbgUyQuyenTo: window.__v2ExtractList(lbgToRes).slice(0, 40),
-  pheDuyetScn: window.__v2ExtractList(scnRes).slice(0, 40),
-  pcgd: window.__v2ExtractList(pcgdRes).slice(0, 50),
+  tongQuanTt: window.__v2ExtractList(gaTtRes).slice(0, 200),
+  dsGvTbm: window.__v2ExtractList(dsGvTbmRes).slice(0, 200),
+  lbgUyQuyenTo: window.__v2ExtractList(lbgToRes).slice(0, 200),
+  pheDuyetScn: window.__v2ExtractList(scnRes).slice(0, 200),
+  pcgd: window.__v2ExtractList(pcgdRes).slice(0, 300),
   tt25: tt25Res.data,
   ketChuyen: kcRes.data,
 };
@@ -1884,7 +1884,7 @@ const baseP = {
   lop_hoc_id: lopId || '',
   id_lop: lopId || '',
   start: 0,
-  limit: 100,
+  limit: 500,
   page: 1,
 };
 
@@ -1927,7 +1927,7 @@ for (const callName of directCalls) {
         if (arr.length > 0) {
           return {
             ok: true,
-            items: arr.slice(0, 120),
+            items: arr.slice(0, 500),
             summary: { tong: res.data.total || arr.length },
             source: 'API vnEdu trực tiếp',
           };

@@ -33,7 +33,7 @@ class GvcnHubScreen extends StatefulWidget {
 class _GvcnHubScreenState extends State<GvcnHubScreen>
     with SingleTickerProviderStateMixin {
   late final TabController _tabCtrl;
-  int _hocKy = 1;
+  int _hocKy = AppSharedDataStore.instance.hocKy;
   int _seenDomainVer = -1;
   DateTime? _lastAttendanceSyncAt;
 

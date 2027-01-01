@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'app_shared_data_store.dart';
 
 class _HubCacheEntry {
   final Map<String, dynamic> data;
@@ -140,20 +141,26 @@ class SharedSyncHubService {
     'MOBILE_SODIEM_GV_UPLOAD': ['MOBILE_SODIEM_GV_FETCH'],
   };
 
+  static String _contextPrefix() {
+    final st = AppSharedDataStore.instance;
+    return '${st.sessionEpoch}|${st.namHoc}|${st.hocKy}|${st.capHoc}';
+  }
+
   static String _buildKey(String action, Map<String, dynamic> payload) {
-    if (payload.isEmpty) return action;
+    final ctx = _contextPrefix();
+    if (payload.isEmpty) return '$action@@$ctx';
     final clean = Map<String, dynamic>.from(payload)
       ..remove('forceRefresh')
       ..remove('forceFullRescan');
-    if (clean.isEmpty) return action;
+    if (clean.isEmpty) return '$action@@$ctx';
     try {
       final sortedKeys = clean.keys.toList()..sort();
       final ordered = <String, dynamic>{
         for (final k in sortedKeys) k: clean[k],
       };
-      return '$action::${jsonEncode(ordered)}';
+      return '$action@@$ctx::${jsonEncode(ordered)}';
     } catch (_) {
-      return '$action::${clean.toString()}';
+      return '$action@@$ctx::${clean.toString()}';
     }
   }
 

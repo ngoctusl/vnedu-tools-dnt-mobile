@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 import 'package:flutter/material.dart';
+import '../services/app_shared_data_store.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
@@ -117,7 +118,7 @@ class _BghPcgdManagerTabState extends State<BghPcgdManagerTab>
 
   // 0 = Tất cả cấp, 1 = Tiểu học, 2 = THCS, 3 = THPT
   int _selectedCapHoc = 2;
-  int _hocKy = 1;
+  int _hocKy = AppSharedDataStore.instance.hocKy;
 
   bool _loading = false;
   bool _hasLoaded = false;
