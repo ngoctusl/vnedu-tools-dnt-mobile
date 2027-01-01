@@ -330,6 +330,9 @@ class HoSoGiaoDucService {
 
   static const String _prefFavFolders = 'dnt_hoso_fav_folders_v1';
   static const String _prefFavFiles = 'dnt_hoso_fav_files_v1';
+  static const String _prefFavFoldersV2 = 'dnt_hoso_fav_folders_v2_';
+  static const String _prefFavFilesV2 = 'dnt_hoso_fav_files_v2_';
+  static const String _prefTreeCachePrefix = 'dnt_hoso_tree_cache_v1_';
   static const String _prefKySoConfig = 'dnt_hoso_kyso_config_v1';
 
   /// Lấy mã năm học 4 chữ số chuẩn vnEdu (vd: tháng 1/2027 -> "2026", từ "2026 - 2027" -> "2026")
@@ -362,9 +365,10 @@ class HoSoGiaoDucService {
 
   // ---------------- Favorites & Config Persistence ----------------
 
-  static Future<List<HoSoFavoriteFolder>> loadFavoriteFolders() async {
+  static Future<List<HoSoFavoriteFolder>> loadFavoriteFolders({String? namHoc}) async {
+    final year = resolveAppNamHoc(override: namHoc);
     final sp = await SharedPreferences.getInstance();
-    final raw = sp.getString(_prefFavFolders);
+    final raw = sp.getString('$_prefFavFoldersV2$year') ?? sp.getString(_prefFavFolders);
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw);
@@ -380,9 +384,10 @@ class HoSoGiaoDucService {
     return [];
   }
 
-  static Future<List<HoSoFavoriteFile>> loadFavoriteFiles() async {
+  static Future<List<HoSoFavoriteFile>> loadFavoriteFiles({String? namHoc}) async {
+    final year = resolveAppNamHoc(override: namHoc);
     final sp = await SharedPreferences.getInstance();
-    final raw = sp.getString(_prefFavFiles);
+    final raw = sp.getString('$_prefFavFilesV2$year') ?? sp.getString(_prefFavFiles);
     if (raw == null || raw.isEmpty) return [];
     try {
       final list = jsonDecode(raw);
@@ -399,9 +404,11 @@ class HoSoGiaoDucService {
   }
 
   static Future<List<HoSoFavoriteFolder>> toggleFavoriteFolder(
-    HoSoFolder folder,
-  ) async {
-    final current = await loadFavoriteFolders();
+    HoSoFolder folder, {
+    String? namHoc,
+  }) async {
+    final year = resolveAppNamHoc(override: namHoc);
+    final current = await loadFavoriteFolders(namHoc: year);
     final idx = current.indexWhere((e) => e.id == folder.id);
     if (idx >= 0) {
       current.removeAt(idx);
@@ -418,16 +425,18 @@ class HoSoGiaoDucService {
     }
     final sp = await SharedPreferences.getInstance();
     await sp.setString(
-      _prefFavFolders,
+      '$_prefFavFoldersV2$year',
       jsonEncode(current.map((e) => e.toJson()).toList()),
     );
     return current;
   }
 
   static Future<List<HoSoFavoriteFile>> toggleFavoriteFile(
-    HoSoFile file,
-  ) async {
-    final current = await loadFavoriteFiles();
+    HoSoFile file, {
+    String? namHoc,
+  }) async {
+    final year = resolveAppNamHoc(override: namHoc);
+    final current = await loadFavoriteFiles(namHoc: year);
     final idx = current.indexWhere((e) => e.id == file.id);
     if (idx >= 0) {
       current.removeAt(idx);
@@ -448,10 +457,32 @@ class HoSoGiaoDucService {
     }
     final sp = await SharedPreferences.getInstance();
     await sp.setString(
-      _prefFavFiles,
+      '$_prefFavFilesV2$year',
       jsonEncode(current.map((e) => e.toJson()).toList()),
     );
     return current;
+  }
+
+  /// Nạp nhanh cây thư mục đã lưu riêng cho năm học (chống nhầm lẫn khi đổi năm học)
+  static Future<List<HoSoFolder>> loadCachedFolderTree({String? namHoc}) async {
+    final year = resolveAppNamHoc(override: namHoc);
+    try {
+      final sp = await SharedPreferences.getInstance();
+      final raw = sp.getString('$_prefTreeCachePrefix$year');
+      if (raw == null || raw.isEmpty) return [];
+      final decoded = jsonDecode(raw);
+      return _parseFolderList(decoded, parentPath: '');
+    } catch (_) {
+      return [];
+    }
+  }
+
+  static Future<void> _saveCachedFolderTree(String year, dynamic rawTree) async {
+    try {
+      if (rawTree == null) return;
+      final sp = await SharedPreferences.getInstance();
+      await sp.setString('$_prefTreeCachePrefix$year', jsonEncode(rawTree));
+    } catch (_) {}
   }
 
   static Future<KySoConfig> loadKySoConfig() async {
@@ -624,6 +655,9 @@ return {
 
     if (res['ok'] != true) return res;
     final folders = _parseFolderList(res['tree'], parentPath: '');
+    if (folders.isNotEmpty && !hopTaiLieu) {
+      await _saveCachedFolderTree(effectiveNamHoc, res['tree']);
+    }
     return {
       'ok': true,
       'namHoc': (res['namHoc'] ?? effectiveNamHoc).toString(),

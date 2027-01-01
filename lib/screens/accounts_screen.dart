@@ -785,6 +785,9 @@ class _AccountsScreenState extends State<AccountsScreen>
         // 0. NỔI BẬT TRÊN CÙNG: GÓI VIP & VAI TRÒ VNEDU
         _buildVipRolesAndMatrixCard(cs),
         const SizedBox(height: 12),
+        // 0.5. NĂM HỌC & HỌC KỲ MẶC ĐỊNH (TÁCH KHO DỮ LIỆU THEO NĂM HỌC)
+        _buildAcademicPeriodCard(cs),
+        const SizedBox(height: 12),
         // 1. TÀI KHOẢN & ĐĂNG NHẬP VNEDU
         Card(
           clipBehavior: Clip.antiAlias,
@@ -3507,7 +3510,7 @@ class _AccountsScreenState extends State<AccountsScreen>
               ),
               const SizedBox(height: 14),
               const Text(
-                'Bảng quyền lợi 4 gói VIP (v3.1.043)',
+                'Bảng quyền lợi 4 gói VIP (v3.1.044)',
                 style: TextStyle(fontSize: 17, fontWeight: FontWeight.w900),
               ),
               const SizedBox(height: 4),
@@ -3595,6 +3598,188 @@ class _AccountsScreenState extends State<AccountsScreen>
                 ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildAcademicPeriodCard(ColorScheme cs) {
+    final store = AppSharedDataStore.instance;
+    final activeYear = store.appNamHocCode;
+    final activeHk = store.hocKy;
+    final activeCap = store.capHoc;
+    final years = store.selectableSchoolYears;
+    final cachedYears = store.cachedYears;
+
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.calendar_month_rounded, color: cs.primary),
+                const SizedBox(width: 8),
+                const Expanded(
+                  child: Text(
+                    'Năm học & Học kỳ mặc định',
+                    style: TextStyle(fontSize: 15.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                  decoration: BoxDecoration(
+                    color: cs.primaryContainer,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Text(
+                    '${store.effectiveSchoolYear} • HK$activeHk',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: cs.onPrimaryContainer,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              'Áp dụng đồng bộ cho toàn bộ tiện ích (Hồ sơ giáo dục, Sổ điểm, Học bạ, LBG, BGH). Dữ liệu được tách riêng theo từng năm học để chống nhầm lẫn.',
+              style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+            ),
+            const SizedBox(height: 12),
+            const Text(
+              'Năm học mặc định',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              runSpacing: 6,
+              children: years.map((yCode) {
+                final yInt = int.tryParse(yCode) ?? 2026;
+                final selected = yCode == activeYear;
+                return ChoiceChip(
+                  label: Text('$yInt - ${yInt + 1}'),
+                  selected: selected,
+                  onSelected: (_) async {
+                    if (selected) return;
+                    await store.setNamHoc(yCode);
+                    if (!mounted) return;
+                    setState(() {});
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          'Đã chuyển sang năm học $yInt - ${yInt + 1} (dữ liệu đã tách riêng).',
+                        ),
+                      ),
+                    );
+                  },
+                );
+              }).toList(),
+            ),
+            const SizedBox(height: 10),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Học kỳ mặc định',
+                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                      ),
+                      const SizedBox(height: 6),
+                      Wrap(
+                        spacing: 8,
+                        children: [1, 2].map((hk) {
+                          final selected = activeHk == hk;
+                          return ChoiceChip(
+                            label: Text('Học kỳ $hk'),
+                            selected: selected,
+                            onSelected: (_) async {
+                              await store.setHocKy(hk);
+                              if (mounted) setState(() {});
+                            },
+                          );
+                        }).toList(),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
+            const Text(
+              'Cấp học mặc định',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+            const SizedBox(height: 6),
+            Wrap(
+              spacing: 8,
+              children: const [
+                (1, 'Tiểu học'),
+                (2, 'THCS'),
+                (3, 'THPT'),
+              ].map((item) {
+                final selected = activeCap == item.$1;
+                return ChoiceChip(
+                  label: Text(item.$2),
+                  selected: selected,
+                  onSelected: (_) async {
+                    await store.setCapHoc(item.$1);
+                    if (mounted) setState(() {});
+                  },
+                );
+              }).toList(),
+            ),
+            if (cachedYears.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              Text(
+                'Kho lưu trữ theo năm học (${cachedYears.length} năm đã tạo)',
+                style: TextStyle(fontSize: 11.5, fontWeight: FontWeight.w700, color: cs.onSurfaceVariant),
+              ),
+              const SizedBox(height: 6),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: cachedYears.map((yCode) {
+                  final yInt = int.tryParse(yCode) ?? 2026;
+                  final isCurrent = yCode == activeYear;
+                  return InputChip(
+                    label: Text(
+                      isCurrent ? '$yInt-${yInt + 1} (Đang dùng)' : '$yInt-${yInt + 1}',
+                      style: const TextStyle(fontSize: 11.5),
+                    ),
+                    selected: isCurrent,
+                    onPressed: isCurrent
+                        ? null
+                        : () async {
+                            await store.setNamHoc(yCode);
+                            if (mounted) setState(() {});
+                          },
+                    onDeleted: isCurrent
+                        ? null
+                        : () async {
+                            await store.clearYearBucket(yCode);
+                            if (!mounted) return;
+                            setState(() {});
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(
+                                content: Text('Đã xóa bộ nhớ đệm năm học $yInt - ${yInt + 1}.'),
+                              ),
+                            );
+                          },
+                    deleteIconTooltipMessage: 'Xóa cache năm học này',
+                  );
+                }).toList(),
+              ),
+            ],
+          ],
         ),
       ),
     );

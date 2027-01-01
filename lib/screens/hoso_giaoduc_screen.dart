@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:share_plus/share_plus.dart';
+import '../services/app_shared_data_store.dart';
 import '../services/hoso_giaoduc_service.dart';
 
 /// Màn hình Hồ sơ giáo dục & Ký số 100% Native (KHÔNG nhảy qua web).
@@ -77,6 +78,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    AppSharedDataStore.instance.addListener(_onSharedStoreChanged);
     _tabController = TabController(length: 3, vsync: this);
     _tabController.addListener(() {
       if (!_tabController.indexIsChanging && _tabController.index == 2 && _trashFiles.isEmpty) {
@@ -114,12 +116,43 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    AppSharedDataStore.instance.removeListener(_onSharedStoreChanged);
     _tabController.dispose();
     _searchCtrl.dispose();
     super.dispose();
   }
 
+  void _onSharedStoreChanged() {
+    if (!mounted) return;
+    final sharedYear = AppSharedDataStore.instance.appNamHocCode;
+    if (sharedYear.isNotEmpty && sharedYear != _namHoc) {
+      setState(() {
+        _namHoc = sharedYear;
+        _breadcrumb = [];
+        _activeFolderId = '';
+        _activeFolderName = '';
+        _currentFiles = [];
+        _rootFolders = [];
+        _trashFiles = [];
+      });
+      _loadYearSnapshotAndRefresh();
+    }
+  }
+
+  Future<void> _loadYearSnapshotAndRefresh() async {
+    final cached = await HoSoGiaoDucService.loadCachedFolderTree(namHoc: _namHoc);
+    if (mounted && cached.isNotEmpty && _rootFolders.isEmpty) {
+      setState(() => _rootFolders = cached);
+    }
+    await _loadFavorites();
+    await _loadFolderTree(force: true);
+  }
+
   Future<void> _bootstrap() async {
+    final cached = await HoSoGiaoDucService.loadCachedFolderTree(namHoc: _namHoc);
+    if (mounted && cached.isNotEmpty) {
+      setState(() => _rootFolders = cached);
+    }
     await Future.wait([
       _loadFavorites(),
       _loadKySoConfigAndAutoFetch(),
@@ -129,8 +162,8 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
 
   Future<void> _loadFavorites() async {
     final results = await Future.wait([
-      HoSoGiaoDucService.loadFavoriteFolders(),
-      HoSoGiaoDucService.loadFavoriteFiles(),
+      HoSoGiaoDucService.loadFavoriteFolders(namHoc: _namHoc),
+      HoSoGiaoDucService.loadFavoriteFiles(namHoc: _namHoc),
     ]);
     if (!mounted) return;
     setState(() {
@@ -365,7 +398,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
 
   Future<void> _toggleFolderFavorite(HoSoFolder folder) async {
     final wasFav = _isFolderFav(folder.id);
-    final updated = await HoSoGiaoDucService.toggleFavoriteFolder(folder);
+    final updated = await HoSoGiaoDucService.toggleFavoriteFolder(folder, namHoc: _namHoc);
     if (!mounted) return;
     setState(() => _favFolders = updated);
     _showSnack(
@@ -377,7 +410,7 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
 
   Future<void> _toggleFileFavorite(HoSoFile file) async {
     final wasFav = _isFileFav(file.id);
-    final updated = await HoSoGiaoDucService.toggleFavoriteFile(file);
+    final updated = await HoSoGiaoDucService.toggleFavoriteFile(file, namHoc: _namHoc);
     if (!mounted) return;
     setState(() => _favFiles = updated);
     _showSnack(
@@ -1247,14 +1280,17 @@ class _HoSoGiaoDucScreenState extends State<HoSoGiaoDucScreen>
                                     .toList(),
                               );
                               if (picked != null && picked != _namHoc && mounted) {
+                                await AppSharedDataStore.instance.setNamHoc(picked);
+                                if (!mounted) return;
                                 setState(() {
                                   _namHoc = picked;
                                   _breadcrumb = [];
                                   _activeFolderId = '';
                                   _activeFolderName = '';
                                   _currentFiles = [];
+                                  _rootFolders = [];
                                 });
-                                _loadFolderTree(force: true);
+                                _loadYearSnapshotAndRefresh();
                               }
                             },
                             child: Row(

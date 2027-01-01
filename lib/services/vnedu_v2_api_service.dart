@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
+import 'app_shared_data_store.dart';
 import 'vnedu_api_endpoints.dart';
 
 /// Dịch vụ gọi API vnEdu v5 thế hệ 3.0 (Tối ưu tối đa tốc độ & độ ổn định):
@@ -86,8 +87,8 @@ class VnEduV2ApiService {
   static const String kModTaiSanThietBi = 'app.taisanthietbi.main';
 
   static const String _coreBootstrapJs = r'''
-if (window.__v2CoreVer !== 7) {
-  window.__v2CoreVer = 7;
+if (window.__v2CoreVer !== 8) {
+  window.__v2CoreVer = 8;
   window.__v2Inflight = window.__v2Inflight || {};
   window.__v2RamCache = window.__v2RamCache || new Map();
 
@@ -110,6 +111,7 @@ if (window.__v2CoreVer !== 7) {
     const _nowDt = new Date();
     const _vnDefaultNamHoc = String(_nowDt.getMonth() < 7 ? (_nowDt.getFullYear() - 1) : _nowDt.getFullYear());
     const namHoc = String(
+      window.__dntSharedNamHoc ||
       window.app_nam_hoc ||
       window.__autoNamHoc ||
       window.phpviet_nam_hoc ||
@@ -399,11 +401,12 @@ if (window.__v2CoreVer !== 7) {
         };
       }
       // Nạp lõi 1 lần mỗi phiên trang WebView; các lần gọi sau chỉ chạy đoạn bodyJs siêu nhẹ
+      final sharedNamHoc = AppSharedDataStore.instance.appNamHocCode;
       final coreReady = await controller.evaluateJavascript(
-        source: 'window.__v2CoreVer === 6',
+        source: 'window.__dntSharedNamHoc = ${jsonEncode(sharedNamHoc)}; window.__v2CoreVer === 8',
       );
       if (coreReady != true && coreReady?.toString() != 'true') {
-        await controller.evaluateJavascript(source: _coreBootstrapJs);
+        await controller.evaluateJavascript(source: 'window.__dntSharedNamHoc = ${jsonEncode(sharedNamHoc)};\n$_coreBootstrapJs');
       }
       final res = await controller.callAsyncJavaScript(
         functionBody: bodyJs,

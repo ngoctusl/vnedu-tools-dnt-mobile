@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
@@ -36,6 +37,9 @@ class AppSharedDataStore extends ChangeNotifier {
   AppSharedDataStore._();
   static final AppSharedDataStore instance = AppSharedDataStore._();
 
+  static const String _kPrefNamHoc = 'dnt_shared_nam_hoc';
+  static const String _kPrefCachedYears = 'dnt_shared_cached_years';
+  static const String _kPrefYearBucketPrefix = 'dnt_year_bucket_';
   static const String _kPrefHocKy = 'dnt_shared_hoc_ky';
   static const String _kPrefCapHoc = 'dnt_shared_cap_hoc';
   static const String _kPrefTuTuan = 'dnt_shared_tu_tuan';
@@ -68,6 +72,8 @@ class AppSharedDataStore extends ChangeNotifier {
   int _capHoc = 2; // 1: Tiểu học, 2: THCS, 3: THPT
   bool _hocKyUserLocked = false;
   bool _capHocUserLocked = false;
+  bool _namHocUserLocked = false;
+  final Set<String> _cachedYears = <String>{};
   int _tuTuan = 1;
   int _denTuan = 18;
 
@@ -203,7 +209,46 @@ class AppSharedDataStore extends ChangeNotifier {
   String get effectiveDepartment =>
       customDepartment.trim().isNotEmpty ? customDepartment.trim() : detectedDepartment.trim();
 
+  static String normalizeNamHocCode(String raw) {
+    final now = DateTime.now();
+    final vnDefault = (now.month < 8 ? now.year - 1 : now.year).toString();
+    final m = RegExp(r'(\d{4})').firstMatch(raw.trim());
+    if (m != null) {
+      final y = int.tryParse(m.group(1)!) ?? 0;
+      if (y >= 2018 && y <= now.year + 1) return y.toString();
+    }
+    return vnDefault;
+  }
+
+  /// Mã năm học 4 chữ số chuẩn vnEdu (vd: "2026" cho năm học 2026 - 2027)
+  String get appNamHocCode => normalizeNamHocCode(namHoc);
+
+  /// Danh sách năm học đã có kho dữ liệu riêng trên máy (sắp xếp mới -> cũ)
+  List<String> get cachedYears {
+    final all = <String>{appNamHocCode, ..._cachedYears};
+    final list = all.toList()..sort((a, b) => b.compareTo(a));
+    return list;
+  }
+
+  /// Danh sách năm học gợi ý chọn nhanh trong Cài đặt
+  List<String> get selectableSchoolYears {
+    final now = DateTime.now();
+    final base = now.month < 8 ? now.year - 1 : now.year;
+    final set = <String>{
+      base.toString(),
+      (base - 1).toString(),
+      (base - 2).toString(),
+      (base - 3).toString(),
+      appNamHocCode,
+      ..._cachedYears,
+    };
+    final list = set.toList()..sort((a, b) => b.compareTo(a));
+    return list;
+  }
+
   String get effectiveSchoolYear {
+    final y = int.tryParse(appNamHocCode);
+    if (y != null) return '$y - ${y + 1}';
     if (namHoc.trim().isNotEmpty) return namHoc.trim();
     final now = DateTime.now();
     return now.month >= 8 ? '${now.year} - ${now.year + 1}' : '${now.year - 1} - ${now.year}';
@@ -214,6 +259,20 @@ class AppSharedDataStore extends ChangeNotifier {
     _prefsLoaded = true;
     try {
       final prefs = await SharedPreferences.getInstance();
+      final savedNh = prefs.getString(_kPrefNamHoc);
+      if (savedNh != null && savedNh.trim().isNotEmpty) {
+        namHoc = normalizeNamHocCode(savedNh);
+        _namHocUserLocked = true;
+      } else {
+        namHoc = normalizeNamHocCode('');
+      }
+      final savedYears = prefs.getStringList(_kPrefCachedYears) ?? const <String>[];
+      _cachedYears
+        ..clear()
+        ..addAll(savedYears.map(normalizeNamHocCode))
+        ..add(appNamHocCode);
+      await _restoreYearBucket(prefs, appNamHocCode);
+
       final savedHk = prefs.getInt(_kPrefHocKy);
       if (savedHk == 1 || savedHk == 2) {
         _hocKy = savedHk!;
@@ -284,6 +343,88 @@ class AppSharedDataStore extends ChangeNotifier {
     if (changed) notifyListeners();
   }
 
+  /// Đổi Năm học mặc định toàn app + lưu/nạp riêng kho dữ liệu từng năm học để chống nhầm lẫn.
+  Future<void> setNamHoc(String rawYear, {bool persist = true}) async {
+    final prevCode = appNamHocCode;
+    final nextCode = normalizeNamHocCode(rawYear);
+    final changed = prevCode != nextCode || !_namHocUserLocked;
+    _namHocUserLocked = true;
+    namHoc = nextCode;
+    _cachedYears.add(prevCode);
+    _cachedYears.add(nextCode);
+
+    if (persist) {
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        // 1. Lưu snapshot nhẹ của năm học cũ trước khi chuyển
+        await _saveYearBucket(prefs, prevCode);
+        // 2. Xóa bộ đếm tạm của năm học cũ trong RAM để chống nhầm lẫn
+        if (prevCode != nextCode) {
+          kySoGvbmPending = 0;
+          kySoGvcnReady = 0;
+          kySoBghPending = 0;
+        }
+        // 3. Nạp snapshot của năm học mới (nếu đã từng tải)
+        await _restoreYearBucket(prefs, nextCode);
+        await prefs.setString(_kPrefNamHoc, nextCode);
+        await prefs.setStringList(_kPrefCachedYears, _cachedYears.toList()..sort((a, b) => b.compareTo(a)));
+      } catch (_) {}
+    }
+    if (changed) notifyListeners();
+  }
+
+  Future<void> _saveYearBucket(SharedPreferences prefs, String yearCode) async {
+    try {
+      final payload = <String, dynamic>{
+        'year': yearCode,
+        'hocKy': _hocKy,
+        'tuTuan': _tuTuan,
+        'denTuan': _denTuan,
+        'activeHomeroomLopId': activeHomeroomLopId,
+        'activeHomeroomLopName': activeHomeroomLopName,
+        'kySoGvbmPending': kySoGvbmPending,
+        'kySoGvcnReady': kySoGvcnReady,
+        'kySoBghPending': kySoBghPending,
+        'savedAt': DateTime.now().millisecondsSinceEpoch,
+      };
+      await prefs.setString('$_kPrefYearBucketPrefix$yearCode', jsonEncode(payload));
+    } catch (_) {}
+  }
+
+  Future<void> _restoreYearBucket(SharedPreferences prefs, String yearCode) async {
+    try {
+      final raw = prefs.getString('$_kPrefYearBucketPrefix$yearCode');
+      if (raw == null || raw.isEmpty) return;
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final m = Map<String, dynamic>.from(decoded);
+        final lopId = (m['activeHomeroomLopId'] ?? '').toString();
+        final lopName = (m['activeHomeroomLopName'] ?? '').toString();
+        if (lopId.isNotEmpty) activeHomeroomLopId = lopId;
+        if (lopName.isNotEmpty) activeHomeroomLopName = lopName;
+        kySoGvbmPending = (m['kySoGvbmPending'] as num?)?.toInt() ?? 0;
+        kySoGvcnReady = (m['kySoGvcnReady'] as num?)?.toInt() ?? 0;
+        kySoBghPending = (m['kySoBghPending'] as num?)?.toInt() ?? 0;
+      }
+    } catch (_) {}
+  }
+
+  /// Xóa dữ liệu lưu trữ cục bộ của một năm học cũ (không ảnh hưởng năm học đang chọn)
+  Future<void> clearYearBucket(String yearCode) async {
+    final code = normalizeNamHocCode(yearCode);
+    if (code == appNamHocCode) return;
+    _cachedYears.remove(code);
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.remove('$_kPrefYearBucketPrefix$code');
+      await prefs.remove('dnt_hoso_fav_folders_v2_$code');
+      await prefs.remove('dnt_hoso_fav_files_v2_$code');
+      await prefs.remove('dnt_hoso_tree_cache_v1_$code');
+      await prefs.setStringList(_kPrefCachedYears, _cachedYears.toList()..sort((a, b) => b.compareTo(a)));
+    } catch (_) {}
+    notifyListeners();
+  }
+
   Future<void> setWeekRange(int fromWeek, int toWeek) async {
     final f = fromWeek.clamp(1, 40);
     final t = toWeek.clamp(f, 40);
@@ -351,7 +492,7 @@ class AppSharedDataStore extends ChangeNotifier {
     if (uid.isNotEmpty) userId = uid;
     if (gid.isNotEmpty) gvId = gid;
     if (tid.isNotEmpty) truongId = tid;
-    if (nh.isNotEmpty) namHoc = nh;
+    if (nh.isNotEmpty && !_namHocUserLocked) namHoc = normalizeNamHocCode(nh);
     final sn = (res['schoolName'] ?? '').toString().trim();
     if (sn.isNotEmpty) {
       detectedSchoolName = sn;
@@ -426,8 +567,8 @@ class AppSharedDataStore extends ChangeNotifier {
     if (dash.teacherName.trim().isNotEmpty && detectedTeacherName.isEmpty) {
       detectedTeacherName = dash.teacherName.trim();
     }
-    if (dash.schoolYear.trim().isNotEmpty && namHoc.isEmpty) {
-      namHoc = dash.schoolYear.trim();
+    if (dash.schoolYear.trim().isNotEmpty && namHoc.isEmpty && !_namHocUserLocked) {
+      namHoc = normalizeNamHocCode(dash.schoolYear);
     }
     if (!_hocKyUserLocked && (dash.hocKy == '1' || dash.hocKy == '2')) {
       _hocKy = dash.hocKy == '2' ? 2 : 1;
@@ -523,7 +664,7 @@ class AppSharedDataStore extends ChangeNotifier {
           .toList();
     }
     final nh = (res['namHoc'] ?? '').toString().trim();
-    if (nh.isNotEmpty) namHoc = nh;
+    if (nh.isNotEmpty && !_namHocUserLocked) namHoc = normalizeNamHocCode(nh);
     _lastSyncAt = DateTime.now();
     if (!silent) notifyListeners();
   }
