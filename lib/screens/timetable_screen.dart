@@ -17,6 +17,8 @@ class TimetableScreen extends StatefulWidget {
       onGetSingleLessonDetail;
   final Future<Map<String, dynamic>> Function(Map<String, dynamic> payload)?
       onDeleteSingleLesson;
+  final Future<Map<String, dynamic>> Function(Map<String, dynamic> payload)?
+      onLookupPpct;
   final Future<void> Function(String lop, String tuan) onOpenSdbClassPage;
   final VoidCallback onOpenVnEduWeb;
 
@@ -32,6 +34,7 @@ class TimetableScreen extends StatefulWidget {
     required this.onSignSingleLesson,
     this.onGetSingleLessonDetail,
     this.onDeleteSingleLesson,
+    this.onLookupPpct,
     required this.onOpenSdbClassPage,
     required this.onOpenVnEduWeb,
   });
@@ -485,6 +488,10 @@ class _TimetableScreenState extends State<TimetableScreen> {
     final bool isSignedLesson = _signStatusText(lesson) == 'Đã ký SĐB';
     bool loadingDetail = isSignedLesson && widget.onGetSingleLessonDetail != null;
     bool detailFetchStarted = false;
+    bool lookingUpPpct = false;
+    bool initialPpctChecked = false;
+    Timer? ppctDebounce;
+    int ppctSeq = 0;
     String loadedChitietId = '';
 
     await showModalBottomSheet(
@@ -602,32 +609,87 @@ class _TimetableScreenState extends State<TimetableScreen> {
                     ),
                   ],
                   const SizedBox(height: 14),
-                  Row(
-                    children: [
-                      Expanded(
-                        flex: 3,
-                        child: TextField(
-                          controller: tenBaiCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'Tên bài dạy',
-                            border: OutlineInputBorder(),
-                            isDense: true,
+                  Builder(
+                    builder: (_) {
+                      Future<void> runSdbPpctLookup() async {
+                        if (widget.onLookupPpct == null) return;
+                        final tiet = ppctCtrl.text.trim();
+                        if (tiet.isEmpty) return;
+                        final seq = ++ppctSeq;
+                        if (ctx.mounted) setSheetState(() => lookingUpPpct = true);
+                        try {
+                          final res = await widget.onLookupPpct!({
+                            'tuan': int.tryParse(lesson.weekKey.replaceAll(RegExp(r'\D'), '')) ?? 0,
+                            'lop': lesson.lop,
+                            'mon': lesson.mon,
+                            'phanMon': lesson.phanMon,
+                            'khoi': lesson.khoi,
+                            'tiet': tiet,
+                          });
+                          if (!ctx.mounted || seq != ppctSeq) return;
+                          setSheetState(() => lookingUpPpct = false);
+                          final tb = (res['tenBai'] ?? '').toString().trim();
+                          if (res['ok'] == true && tb.isNotEmpty) {
+                            tenBaiCtrl.text = tb;
+                          }
+                        } catch (_) {
+                          if (ctx.mounted && seq == ppctSeq) {
+                            setSheetState(() => lookingUpPpct = false);
+                          }
+                        }
+                      }
+
+                      if (!initialPpctChecked &&
+                          !isSignedLesson &&
+                          widget.onLookupPpct != null &&
+                          tenBaiCtrl.text.trim().isEmpty &&
+                          ppctCtrl.text.trim().isNotEmpty) {
+                        initialPpctChecked = true;
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (ctx.mounted) runSdbPpctLookup();
+                        });
+                      }
+
+                      return Row(
+                        children: [
+                          Expanded(
+                            flex: 3,
+                            child: TextField(
+                              controller: tenBaiCtrl,
+                              decoration: InputDecoration(
+                                labelText: lookingUpPpct
+                                    ? 'Tên bài dạy (đang tra...)'
+                                    : 'Tên bài dạy',
+                                border: const OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      Expanded(
-                        flex: 1,
-                        child: TextField(
-                          controller: ppctCtrl,
-                          decoration: const InputDecoration(
-                            labelText: 'PPCT',
-                            border: OutlineInputBorder(),
-                            isDense: true,
+                          const SizedBox(width: 8),
+                          Expanded(
+                            flex: 1,
+                            child: TextField(
+                              controller: ppctCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'PPCT',
+                                border: OutlineInputBorder(),
+                                isDense: true,
+                              ),
+                              onChanged: (_) {
+                                ppctDebounce?.cancel();
+                                if (widget.onLookupPpct == null) return;
+                                if (ppctCtrl.text.trim().isEmpty) return;
+                                ppctDebounce = Timer(
+                                  const Duration(milliseconds: 450),
+                                  runSdbPpctLookup,
+                                );
+                              },
+                            ),
                           ),
-                        ),
-                      ),
-                    ],
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 10),
                   const Text(
@@ -916,6 +978,7 @@ class _TimetableScreenState extends State<TimetableScreen> {
         },
       ),
     );
+    ppctDebounce?.cancel();
   }
 
   @override

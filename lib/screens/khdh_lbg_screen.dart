@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/app_shared_data_store.dart';
 import 'package:flutter/services.dart';
@@ -446,6 +447,8 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
         : 0;
     bool lookingUp = false;
     bool pushing = false;
+    Timer? ppctDebounce;
+    int ppctLookupSeq = 0;
 
     final existingClasses = widget.data.lessons
         .map((e) => e.lop)
@@ -649,66 +652,88 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                     ),
                   ],
                   const SizedBox(height: 12),
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: TextField(
-                          controller: ppctCtrl,
-                          keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(
-                            labelText: 'Tiết PPCT',
+                  Builder(
+                    builder: (_) {
+                      Future<void> runPpctLookup({bool silent = false}) async {
+                        if (widget.onBridgeCall == null) return;
+                        final tiet = ppctCtrl.text.trim();
+                        if (tiet.isEmpty) return;
+                        final seq = ++ppctLookupSeq;
+                        if (ctx.mounted) setModalState(() => lookingUp = true);
+                        final res = await widget.onBridgeCall!(
+                          'MOBILE_LBG_LOOKUP_PPCT',
+                          {
+                            'tuan': _weekNum(lesson.weekKey),
+                            'lop': isNewLesson
+                                ? lopCtrl.text.trim()
+                                : lesson.lop,
+                            'mon': isNewLesson
+                                ? monCtrl.text.trim()
+                                : lesson.mon,
+                            'phanMon': lesson.phanMon,
+                            'khoi': lesson.khoi,
+                            'tiet': tiet,
+                          },
+                        );
+                        if (!ctx.mounted || seq != ppctLookupSeq) return;
+                        setModalState(() => lookingUp = false);
+                        final tb = (res['tenBai'] ?? '').toString().trim();
+                        if (res['ok'] == true && tb.isNotEmpty) {
+                          tenBaiCtrl.text = tb;
+                          if (!silent) _snack('Đã lấy tên bài từ PPCT vnEdu!');
+                        } else if (!silent) {
+                          _snack(
+                            (res['error'] ??
+                                    'Không thấy tên bài cho tiết PPCT $tiet.')
+                                .toString(),
+                            isError: true,
+                          );
+                        }
+                      }
+
+                      return Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: TextField(
+                              controller: ppctCtrl,
+                              keyboardType: TextInputType.number,
+                              decoration: const InputDecoration(
+                                labelText: 'Tiết PPCT',
+                              ),
+                              onChanged: (_) {
+                                ppctDebounce?.cancel();
+                                if (widget.onBridgeCall == null) return;
+                                final t = ppctCtrl.text.trim();
+                                if (t.isEmpty) return;
+                                ppctDebounce = Timer(
+                                  const Duration(milliseconds: 450),
+                                  () => runPpctLookup(silent: true),
+                                );
+                              },
+                            ),
                           ),
-                        ),
-                      ),
-                      const SizedBox(width: 8),
-                      if (widget.onBridgeCall != null)
-                        FilledButton.tonalIcon(
-                          onPressed: lookingUp
-                              ? null
-                              : () async {
-                                  final tiet = ppctCtrl.text.trim();
-                                  if (tiet.isEmpty) return;
-                                  setModalState(() => lookingUp = true);
-                                  final res = await widget.onBridgeCall!(
-                                    'MOBILE_LBG_LOOKUP_PPCT',
-                                    {
-                                      'tuan': _weekNum(lesson.weekKey),
-                                      'lop': isNewLesson
-                                          ? lopCtrl.text.trim()
-                                          : lesson.lop,
-                                      'mon': isNewLesson
-                                          ? monCtrl.text.trim()
-                                          : lesson.mon,
-                                      'phanMon': lesson.phanMon,
-                                      'khoi': lesson.khoi,
-                                      'tiet': tiet,
+                          const SizedBox(width: 8),
+                          if (widget.onBridgeCall != null)
+                            FilledButton.tonalIcon(
+                              onPressed: lookingUp
+                                  ? null
+                                  : () {
+                                      ppctDebounce?.cancel();
+                                      runPpctLookup(silent: false);
                                     },
-                                  );
-                                  setModalState(() => lookingUp = false);
-                                  final tb = (res['tenBai'] ?? '').toString().trim();
-                                  if (res['ok'] == true && tb.isNotEmpty) {
-                                    tenBaiCtrl.text = tb;
-                                    _snack('Đã lấy tên bài từ PPCT vnEdu!');
-                                  } else {
-                                    _snack(
-                                      (res['error'] ??
-                                              'Không thấy tên bài cho tiết PPCT $tiet.')
-                                          .toString(),
-                                      isError: true,
-                                    );
-                                  }
-                                },
-                          icon: lookingUp
-                              ? const SizedBox(
-                                  width: 15,
-                                  height: 15,
-                                  child: CircularProgressIndicator(strokeWidth: 2),
-                                )
-                              : const Icon(Icons.auto_fix_high_rounded, size: 17),
-                          label: const Text('Tra tên bài'),
-                        ),
-                    ],
+                              icon: lookingUp
+                                  ? const SizedBox(
+                                      width: 15,
+                                      height: 15,
+                                      child: CircularProgressIndicator(strokeWidth: 2),
+                                    )
+                                  : const Icon(Icons.auto_fix_high_rounded, size: 17),
+                              label: const Text('Tra tên bài'),
+                            ),
+                        ],
+                      );
+                    },
                   ),
                   const SizedBox(height: 10),
                   TextField(
@@ -922,6 +947,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
         },
       ),
     );
+    ppctDebounce?.cancel();
   }
 
   // ==================== TẠO LBG TUẦN MỚI (THEO TUẦN CŨ / TKB VNEDU) ====================
@@ -939,6 +965,8 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
     bool loadingWeeks = false;
     bool loadingPpct = false;
     bool submitting = false;
+    bool initialAutoLookupStarted = false;
+    int batchLookupSeq = 0;
     List<Map<String, dynamic>> vnEduWeeks = List<Map<String, dynamic>>.from(_officialWeeks);
 
     List<LessonEntry> previewLessons = sourceWeekKey.isNotEmpty
@@ -1006,9 +1034,10 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
             });
           }
 
-          Future<void> lookupAllTitlesFromVnEdu() async {
+          Future<void> lookupAllTitlesFromVnEdu({bool silent = false}) async {
             if (widget.onBridgeCall == null || previewLessons.isEmpty) return;
-            setModalState(() => loadingPpct = true);
+            final seq = ++batchLookupSeq;
+            if (ctx.mounted) setModalState(() => loadingPpct = true);
             final items = <Map<String, dynamic>>[];
             for (int i = 0; i < previewLessons.length; i++) {
               final l = previewLessons[i];
@@ -1022,11 +1051,17 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                 'tiet': l.ppctRaw,
               });
             }
+            if (items.isEmpty) {
+              if (ctx.mounted && seq == batchLookupSeq) {
+                setModalState(() => loadingPpct = false);
+              }
+              return;
+            }
             final res = await widget.onBridgeCall!(
               'MOBILE_LBG_LOOKUP_PPCT_BATCH',
               {'tuan': targetWeekNum, 'items': items},
             );
-            if (!ctx.mounted) return;
+            if (!ctx.mounted || seq != batchLookupSeq) return;
             int filled = 0;
             if (res['ok'] == true && res['results'] is Map) {
               final map = Map<String, dynamic>.from(res['results'] as Map);
@@ -1039,12 +1074,24 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
               }
             }
             setModalState(() => loadingPpct = false);
-            _snack(
-              filled > 0
-                  ? 'Đã tự động điền $filled/${previewLessons.length} tên bài từ vnEdu!'
-                  : 'Chưa kéo được tên bài mới (hãy kiểm tra kết nối phiên vnEdu).',
-              isError: filled == 0,
-            );
+            if (!silent) {
+              _snack(
+                filled > 0
+                    ? 'Đã tự động điền $filled/${previewLessons.length} tên bài từ vnEdu!'
+                    : 'Chưa kéo được tên bài mới (hãy kiểm tra kết nối phiên vnEdu).',
+                isError: filled == 0,
+              );
+            }
+          }
+
+          if (!initialAutoLookupStarted &&
+              mode == 0 &&
+              widget.onBridgeCall != null &&
+              previewLessons.any((l) => l.tenBai.trim().isEmpty && l.ppctRaw.trim().isNotEmpty)) {
+            initialAutoLookupStarted = true;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (ctx.mounted) lookupAllTitlesFromVnEdu(silent: true);
+            });
           }
 
           Future<void> editPreviewItem(int index) async {
@@ -1053,10 +1100,39 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
             final baiC = TextEditingController(text: cur.tenBai);
             final gcC = TextEditingController(text: cur.ghiChu);
             int st = cur.trangThai;
+            bool itemLookingUp = false;
+            Timer? itemDebounce;
+            int itemSeq = 0;
             await showDialog(
               context: ctx,
               builder: (dCtx) => StatefulBuilder(
-                builder: (dCtx, setDState) => AlertDialog(
+                builder: (dCtx, setDState) {
+                  Future<void> lookupItemPpct() async {
+                    if (widget.onBridgeCall == null) return;
+                    final tiet = ppctC.text.trim();
+                    if (tiet.isEmpty) return;
+                    final seq = ++itemSeq;
+                    if (dCtx.mounted) setDState(() => itemLookingUp = true);
+                    final res = await widget.onBridgeCall!(
+                      'MOBILE_LBG_LOOKUP_PPCT',
+                      {
+                        'tuan': targetWeekNum,
+                        'lop': cur.lop,
+                        'mon': cur.mon,
+                        'phanMon': cur.phanMon,
+                        'khoi': cur.khoi,
+                        'tiet': tiet,
+                      },
+                    );
+                    if (!dCtx.mounted || seq != itemSeq) return;
+                    setDState(() => itemLookingUp = false);
+                    final tb = (res['tenBai'] ?? '').toString().trim();
+                    if (res['ok'] == true && tb.isNotEmpty) {
+                      baiC.text = tb;
+                    }
+                  }
+
+                  return AlertDialog(
                   title: Text(
                     'Thứ ${cur.thuNum} • Tiết ${cur.tietTkb} (${cur.lop})',
                     style: const TextStyle(fontSize: 15),
@@ -1068,7 +1144,37 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                         TextField(
                           controller: ppctC,
                           keyboardType: TextInputType.number,
-                          decoration: const InputDecoration(labelText: 'Tiết PPCT'),
+                          decoration: InputDecoration(
+                            labelText: 'Tiết PPCT',
+                            suffixIcon: widget.onBridgeCall == null
+                                ? null
+                                : (itemLookingUp
+                                    ? const Padding(
+                                        padding: EdgeInsets.all(12),
+                                        child: SizedBox(
+                                          width: 16,
+                                          height: 16,
+                                          child: CircularProgressIndicator(strokeWidth: 2),
+                                        ),
+                                      )
+                                    : IconButton(
+                                        tooltip: 'Tra tên bài PPCT',
+                                        icon: const Icon(Icons.auto_fix_high_rounded, size: 18),
+                                        onPressed: () {
+                                          itemDebounce?.cancel();
+                                          lookupItemPpct();
+                                        },
+                                      )),
+                          ),
+                          onChanged: (_) {
+                            itemDebounce?.cancel();
+                            if (widget.onBridgeCall == null) return;
+                            if (ppctC.text.trim().isEmpty) return;
+                            itemDebounce = Timer(
+                              const Duration(milliseconds: 450),
+                              lookupItemPpct,
+                            );
+                          },
                         ),
                         const SizedBox(height: 8),
                         TextField(
@@ -1117,9 +1223,11 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                       child: const Text('Cập nhật'),
                     ),
                   ],
-                ),
+                );
+                },
               ),
             );
+            itemDebounce?.cancel();
           }
 
           return SizedBox(
@@ -1215,6 +1323,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                         targetWeekNum = _weekNum(v) + 1;
                                         rebuildPreview();
                                       });
+                                      lookupAllTitlesFromVnEdu(silent: true);
                                     },
                                   ),
                                 ),
@@ -1239,6 +1348,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                         targetWeekNum = v;
                                         rebuildPreview();
                                       });
+                                      lookupAllTitlesFromVnEdu(silent: true);
                                     },
                                   ),
                                 ),
@@ -1257,6 +1367,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                       autoIncrementPpct = v;
                                       rebuildPreview();
                                     });
+                                    if (v) lookupAllTitlesFromVnEdu(silent: true);
                                   },
                                 ),
                                 FilterChip(
@@ -1267,6 +1378,7 @@ class _KhdhLbgScreenState extends State<KhdhLbgScreen> {
                                       skipNghi = v;
                                       rebuildPreview();
                                     });
+                                    lookupAllTitlesFromVnEdu(silent: true);
                                   },
                                 ),
                                 if (widget.onBridgeCall != null)

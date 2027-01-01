@@ -7275,6 +7275,7 @@ class _HomeShellScreenState extends State<HomeShellScreen> with WidgetsBindingOb
               onSignSingleLesson: _signSingleLesson,
               onGetSingleLessonDetail: _getSingleLessonDetail,
               onDeleteSingleLesson: _deleteSingleLesson,
+              onLookupPpct: (p) => _callBridgeAction('MOBILE_LBG_LOOKUP_PPCT', p),
               onOpenSdbClassPage: _openSdbClassPage,
               onOpenVnEduWeb: _switchBackToVnEduTab,
             ),
