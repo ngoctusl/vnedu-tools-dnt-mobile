@@ -3,7 +3,7 @@ import 'dart:io';
 import 'package:flutter_inappwebview/flutter_inappwebview.dart';
 import 'package:path_provider/path_provider.dart';
 
-/// Công cụ Admin v8 (100% chỉ-đọc, sửa triệt để lỗi desktop*/module fallback + tải trực tiếp /v5/app/**/*.js + đọc sâu ExtJS Store/iframe/Live XHR):
+/// Công cụ Admin v9 (100% chỉ-đọc, 0 lỗi CSRF, vét cạn đa tầng /v5/app/**/*.js + ExtJS MVC views/stores/controllers + Live XHR):
 /// - Tự thu thập live CSRF token (`my_token`, `vnedu_csrf_token`, `Ext.Ajax.extraParams`/`defaultHeaders`,
 ///   `<meta>`, `<input>`) chỉ dùng trong RAM cho GET chỉ-đọc (tuyệt đối không lưu ra JSON).
 /// - Định tuyến mọi request `?call=` qua `Ext.Ajax.request` (kích hoạt hook `beforerequest` gốc của vnEdu v5)
@@ -664,17 +664,12 @@ return (async function () {
     if (extRes.ok && extRes.text && !isCsrfErrorText(extRes.text)) {
       return extRes;
     }
-    // Fallback 1: plain script-style GET without X-Requested-With (for JS wrappers)
-    const plainRes = await rawFetchGet(u, true, true);
-    if (plainRes.ok && plainRes.text && !isCsrfErrorText(plainRes.text)) {
-      return plainRes;
-    }
-    // Fallback 2: fetch with harvested my_token + X-CSRF-Token headers
+    // Fallback: fetch with harvested my_token + X-CSRF-Token headers (NEVER send tokenless ?call= GET)
     const fetchRes = await rawFetchGet(u, true, false);
     if (fetchRes.ok && fetchRes.text && !isCsrfErrorText(fetchRes.text)) {
       return fetchRes;
     }
-    return (fetchRes.text ? fetchRes : (plainRes.text ? plainRes : extRes));
+    return (fetchRes.text ? fetchRes : extRes);
   }
 
   const endpointMap = new Map();
@@ -795,6 +790,29 @@ return (async function () {
       }
     }
 
+    // Pattern E2: ExtJS MVC arrays (views/stores/controllers/models) inside /v5/app/<mod>/...js
+    const appModM = /\/v5\/(app\/[a-zA-Z0-9_]+(?:\/[a-zA-Z0-9_]+)?)\//i.exec(base);
+    if (appModM) {
+      const appBasePath = appModM[1];
+      const reMvcArr = /\b(views|stores|controllers|models)\s*:\s*\[([^\]]{2,800})\]/g;
+      let mvc;
+      while ((mvc = reMvcArr.exec(text)) !== null) {
+        const subDir = mvc[1].slice(0, -1); // view, store, controller, model
+        const itemsRe = /['"`]([a-zA-Z0-9_./-]+)['"`]/g;
+        let it;
+        while ((it = itemsRe.exec(mvc[2])) !== null) {
+          const item = it[1].replace(/\.js$/i, '');
+          if (!item || item.length > 80) continue;
+          if (/^app\./i.test(item)) {
+            enqueueAppClassCandidates(item, PRIORITY_HINT_RE.test(item), false);
+          } else {
+            const relItem = item.replace(/\./g, '/');
+            enqueueUrl(`/v5/${appBasePath}/${subDir}/${relItem}.js`, PRIORITY_HINT_RE.test(appBasePath + relItem), origin + '/v5/');
+          }
+        }
+      }
+    }
+
     // Diagnostic: capture how vnEdu's desktop JS loads open_class (max 4 snippets)
     if (openClassLoaderSnippets.length < 4 && /open_class/.test(text) && !/window\.start_menu_data/.test(srcName)) {
       const ocIdx = text.indexOf('open_class');
@@ -824,7 +842,7 @@ return (async function () {
   // (A) FIRST put direct static /v5/app/...js for ALL open_class app.* at the VERY FRONT of Priority queue
   for (const oc of openClasses) {
     if (/^app\./i.test(oc)) {
-      enqueueAppClassCandidates(oc, true, true);
+      enqueueAppClassCandidates(oc, true, false);
     } else if (/^(MyDesktop|Module|module)\./i.test(oc)) {
       const resolvedPath = resolveExtClassPath(oc);
       if (resolvedPath) enqueueUrl(resolvedPath, PRIORITY_HINT_RE.test(oc), origin + '/v5/');
@@ -1029,7 +1047,7 @@ return (async function () {
   return {
     ok: true,
     readOnlyVerified: true,
-    scannerVersion: 8,
+    scannerVersion: 9,
     startedAt,
     finishedAt: new Date().toISOString(),
     summary: {
@@ -1319,7 +1337,7 @@ return (async function () {
     return {
       'ok': true,
       'readOnlyVerified': true,
-      'scannerVersion': 8,
+      'scannerVersion': 9,
       'runCount': prevRuns + 1,
       'lastUpdatedAt': DateTime.now().toIso8601String(),
       'scannedAccounts': scannedAccounts.toList()..sort(),
